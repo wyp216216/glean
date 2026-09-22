@@ -2,6 +2,13 @@ const { app, BrowserWindow, ipcMain, dialog, shell, safeStorage, nativeTheme } =
 const path = require('path');
 const fs = require('fs');
 
+// ---------- v2.9 P1：SQLite 数据层（《v2.9 SQLite 落地方案》§1.7 定案 node-sqlite3-wasm）----------
+// 这里只引入两个门面：`node-sqlite3-wasm` 的 require 被压在 db/db.js 内部，
+// 因此「DB 未打开」时连 wasm 都不加载 —— 冒烟测试（纯 Node 劫持 require('electron')）不受影响。
+// 换引擎（备选 better-sqlite3）只改 db/db.js 一个文件。
+const dbLayer = require('./db/db');
+const statsAgg = require('./db/stats');
+
 // 兼容无 GPU / 远程桌面 / 受限环境，避免 GPU 或渲染进程被杀导致白屏
 app.disableHardwareAcceleration();
 app.commandLine.appendSwitch('disable-gpu');
@@ -166,9 +173,15 @@ const TEMPLATES = [
       '',
       '## 待办事项',
       '',
-      '| 事项 | 负责人 | 截止时间 |',
-      '| --- | --- | --- |',
-      '|  |  |  |',
+      // v2.9 P1/P2：《方案》§3.5「会议模板改动」（用户已拍板选项 A）——待办小节由表格改 checkbox 列表。
+      // 原因：表格行不是 checkbox，索引层扫不到 → 会议闭环率分母恒 0、待办视图也收不到会议待办。
+      // 上方「时间 / 地点 / 参与人 / 记录人」表格与议题 / 讨论要点 / 结论小节一律不动
+      // （doc_people 的「| 参与人 | 张三、李四 |」解析依赖那张表）。
+      // 保留一行**真实示例**教格式（`@负责人` / `截止 YYYY-MM-DD` 是 TODO_MENTION_RE / TODO_DUE_RE 的写法），
+      // 否则用户不知道这两个约定，doc_people 与 due_date 永远为空；示例行是占位，请改写或删除。
+      '<!-- 格式：- [ ] 事项描述 @负责人 截止 YYYY-MM-DD（下面这行是占位示例） -->',
+      '- [ ] 事项描述 @负责人 截止 2026-09-30',
+      '- [ ] ',
       '',
     ].join('\n'),
   },
@@ -205,6 +218,32 @@ const TEMPLATES = [
       '## 参考',
       '',
       '- ',
+      '',
+    ].join('\n'),
+  },
+  {
+    // v2.8 #4：待办清单模板（规范五 §2 数据口径）。
+    // type: 'todo' + 标签行「待办事项」+ defPath「待办」三处一致（类型归档与计数按标签行首词统计）；
+    // 预置两条空 - [ ] 保证「新建即落待完成组」，且待办视图靠扫描行内 checkbox 聚合，不依赖类型。
+    id: 'todo',
+    name: '待办清单',
+    desc: '复选框清单，勾完自动进已完成组',
+    icon: '☑',
+    type: 'todo',
+    body: [
+      '# {{title}}',
+      '',
+      '**标签：** 待办事项',
+      '',
+      '**日期：** {{date}}',
+      '',
+      '## 待办',
+      '',
+      '- [ ] ',
+      '- [ ] ',
+      '',
+      '## 备注',
+      '',
       '',
     ].join('\n'),
   },
@@ -267,7 +306,13 @@ function bootstrap() {
     }
   }
   (function migrateUserData() {
-    const DATA_MARKERS = ['settings.json', 'sync-config.json', 'sync-state.json'];
+    // v2.9 P1：新增本地库文件 glean.db 作为「有用户数据」的判据（《方案》§5.1）
+    // 为什么要加：用户若在「有 db 的机器」上用过 v2.9 再升级重装，旧目录里可能只有 glean.db
+    // 而没有 settings.json（手动删过设置 / 极早期就生成了 db）→ 不加这一项，整场迁移会被静默跳过。
+    // 两处 hasAny 共用同一个数组（旧目录 + 新目录），一次改到位：新目录只有 db 时也不会重复搬。
+    // 副作用的唯一风险是「全新安装被误判为有数据」——只有 legacyDir 存在才可能，而全新安装时
+    // 该目录本身不存在，分支在更早的 !hasAny(legacyDir) 之前就退出了（前提：别在启动早期 mkdir 旧目录）。
+    const DATA_MARKERS = ['settings.json', 'sync-config.json', 'sync-state.json', 'glean.db'];
     const hasAny = (dir) => DATA_MARKERS.some((n) => fs.existsSync(path.join(dir, n)));
     try {
       const newDir = app.getPath('userData');
@@ -347,7 +392,10 @@ function bootstrap() {
       mindmapStyle: 'mono', // v2.5 R6 脑图风格（mono/level/branch/board）
       diaryTemplate: null, // F1 日记模板；null → 渲染层 DEFAULT_DIARY_TPL 兜底
       // ---- v2.7.0 新增（17 需求 R3）：Object.assign 兜底即兼容旧配置，无需迁移 ----
-      typePaths: { diary: '日记', note: '笔记', meeting: '会议' }, // 类型归档路径（相对当前库，用户可在类型工具列右键改）
+      typePaths: { diary: '日记', note: '笔记', meeting: '会议', todo: '待办' }, // 类型归档路径（相对当前库，用户可在类型工具列右键改）
+      // ---- v2.8.0 新增（规范五）：Object.assign 兜底即兼容旧配置，无需迁移 ----
+      todoFilter: 'all', // 待办视图筛选：all | open | done
+      todoCollapsedRels: [], // 待办视图折叠态组（按来源文档 rel 记忆，[] = 全展开）
     };
     let s = defaults;
     try {
@@ -607,6 +655,7 @@ function bootstrap() {
     settings.libraries.push(lib);
     settings.activeLibraryId = lib.id;
     saveSettings();
+    scheduleIndex(lib); // v2.9 P1：新库立即入索引（后台分批，不阻塞 addLibrary 返回）
     return { ok: true, activeId: lib.id };
   });
 
@@ -617,6 +666,11 @@ function bootstrap() {
       settings.activeLibraryId = settings.libraries.length ? settings.libraries[0].id : null;
     }
     saveSettings();
+    // v2.9 P1：DB 里的库投影一并删除（FK 级联清 documents/doc_tags/todos/doc_people）。
+    // 失败只记 diag —— 磁盘文件才是真源，索引残留不影响任何功能。
+    try {
+      if (dbOn()) dbLayer.run('DELETE FROM libraries WHERE id = ?', [id]);
+    } catch (err) { diag('移除库时清理索引失败（忽略）: ' + (err && err.message)); }
     return { activeId: settings.activeLibraryId };
   });
 
@@ -624,6 +678,7 @@ function bootstrap() {
     if (findLib(id)) {
       settings.activeLibraryId = id;
       saveSettings();
+      scheduleIndex(activeLib()); // v2.9 P1：切库即对账（mtime+size 双判，通常零解析）
     }
     return { activeId: settings.activeLibraryId };
   });
@@ -752,10 +807,13 @@ function bootstrap() {
     const items = flat.map((f) => {
       let author = '';
       let tags = [];
+      let book = '';
       try {
         const raw = fs.readFileSync(safeJoin(lib.path, f.rel), 'utf-8');
         author = parseAuthor(raw);
         tags = parseTags(raw);
+        // v2.9 P2：摘抄视图「按来源书分组」的依据（E4）。与 DB documents.book_title 同口径（同一 parseBookTitle）。
+        book = parseBookTitle(raw);
       } catch {}
       return {
         file: f.rel,
@@ -764,6 +822,7 @@ function bootstrap() {
         date: f.date,
         title: f.title,
         author,
+        book, // v2.9 P2 新增（只增不破）：来源书名，缺省 ''
         tags, // v2.2 #2 新增（只增不破）：文档「标签：」行多值
         // type 优先级：文档标签行 > 文件名覆盖表 > 作者自动分类（无作者行 type='' → 渲染层归「未分类」）
         type: tags.length ? tags[0] : (TYPE_OVERRIDES[f.name] || classifyType(author)),
@@ -846,6 +905,8 @@ function bootstrap() {
     }
     if (!fs.existsSync(abs)) return { ok: false, error: '文件不存在' };
     const raw = fs.readFileSync(abs, 'utf-8');
+    // v2.9 P1：打开次数入 stats_daily（fire-and-forget，DB 不可用时只是一次布尔判断）
+    recordDaily(lib, { opened: 1 });
     return { ok: true, raw, html: renderMarkdown(raw), mtime: fs.statSync(abs).mtimeMs, rel };
   });
 
@@ -860,8 +921,21 @@ function bootstrap() {
     if (!lib) return { ok: false, error: '未选择文档库' };
     try {
       const abs = safeJoin(lib.path, rel);
+      const text = String(content == null ? '' : content);
+      // v2.9 P1：保存次数 + 净增字数（净增 = 新字数 − DB 里记录的旧字数）。
+      // 旧字数取自 DB（不是再读一遍盘）：DB 没有该行时按 0 计 —— 宁可少记一次，
+      // 也不能为记账多一次读盘（写路径是最热的路径）。
+      let prevWords = null;
+      if (dbOn()) {
+        try {
+          const row = dbLayer.get('SELECT word_count FROM documents WHERE library_id = ? AND rel = ?', [lib.id, rel]);
+          prevWords = row ? Number(row.word_count) || 0 : 0;
+        } catch (err) { diag('读旧字数失败（按 0 计）: ' + (err && err.message)); }
+      }
       fs.mkdirSync(path.dirname(abs), { recursive: true });
-      fs.writeFileSync(abs, String(content == null ? '' : content), 'utf-8');
+      fs.writeFileSync(abs, text, 'utf-8');
+      if (prevWords !== null) recordDaily(lib, { saved: 1, wordsAdded: docWordCount(text) - prevWords });
+      scheduleIndex(lib); // v2.9 P1：写盘后立即对账（mtime 变 → 只重解析这一篇）
       return { ok: true, mtime: fs.statSync(abs).mtimeMs };
     } catch (err) {
       return { ok: false, error: err.message };
@@ -1146,6 +1220,666 @@ function bootstrap() {
     return out;
   });
 
+  // ---------- v2.8 #4 待办聚合（规范五 §2/§3）----------
+  // 数据口径：扫全库所有 md 的行内 checkbox（不只「待办事项」类型文档）——会议/日记里的待办小节
+  // 同样是真待办。逐行正则匹配，主进程做 IO（渲染层零文件访问）。
+  // 缓存：按 libraryId 缓存 { rel → { mtime, lines, fileTitle } }，mtime 不变不重扫；
+  // 失效：目录监听（onExcerptsChanged 的 changeTimer）只标记「有变动」，下次取数按 mtime 自然重扫，
+  //       切库换缓存键。上限 2000 条（超出截断并出参标记）。
+  const TODO_LINE_RE = /^\s*[-*]\s+\[( |x|X)\]\s+/;
+  const TODO_MAX_ITEMS = 2000;
+  // v2.9 P1：从 checkbox 行解析「截止 YYYY-MM-DD」与「@责任人」（《方案》§3.6 字段口径写死）
+  const TODO_DUE_RE = /截止\s*(\d{4}-\d{2}-\d{2})/;
+  const TODO_MENTION_RE = /@([^\s@，。、,;；]+)/g;
+  // v2.9 P1：待办小节标题（含「待办事项 / 待办 / Action / TODO」），用于给 checkbox 打 scope 标
+  const TODO_SECTION_HEAD_RE = /^#{1,6}\s*(待办|待办事项|Action|TODO)/i;
+  const TODO_HEAD_RE = /^(#{1,6})\s*/;
+
+  /**
+   * v2.9 P1 —— checkbox 行扫描「唯一实现」（《方案》§3.6「共用同一段解析」）
+   *
+   * 抽取消扫的动机：v2.8 的 todo:scan 内联了一段正则；v2.9 起「待办视图」与「索引层」
+   * 必须出自同一处，才能保证 todos 全量行与每行的 scope / due_date / @责任人 口径不漂。
+   *
+   * 与 v2.8 的**行为等价性是硬约束**（_check_v28.js D 段逐条断言）：行号 1-based、
+   * text 剥掉 checkbox 前缀、done 由 `[x]/[X]` 判定 —— 三条都不变，只**增**了
+   * scope / dueDate 两个字段。
+   *
+   * @param {string} raw  文档正文
+   * @param {object} [opts] { collectPeople }
+   * @returns {{ lines:Array<{line,text,done,scope,dueDate}>, people:string[] }}
+   */
+  function scanCheckboxLines(raw, opts) {
+    const o = opts || {};
+    const all = String(raw == null ? '' : raw).split('\n');
+    const hits = [];
+    const people = [];
+    const seen = new Set();
+    let inSection = false;
+    let sectionLevel = 0;
+    let fence = false; // 只用于「标题识别」——代码围栏里的 ## 不算标题；
+    //                  checkbox 抽取仍与 v2.8 完全一致（不跳围栏），保证行为等价
+    for (let i = 0; i < all.length; i++) {
+      const ln = all[i];
+      if (/^\s*(```|~~~)/.test(ln)) fence = !fence;
+      if (!fence) {
+        const h = TODO_HEAD_RE.exec(ln);
+        if (h) {
+          const lv = h[1].length;
+          if (TODO_SECTION_HEAD_RE.test(ln)) { inSection = true; sectionLevel = lv; }
+          else if (inSection && lv <= sectionLevel) { inSection = false; }
+          continue;
+        }
+      }
+      const mm = TODO_LINE_RE.exec(ln);
+      if (!mm) continue;
+      const text = ln.replace(TODO_LINE_RE, '');
+      const due = TODO_DUE_RE.exec(text);
+      hits.push({
+        line: i + 1,
+        text,
+        done: mm[1].toLowerCase() === 'x',
+        // scope 是「标记」不是「过滤条件」：待办视图收录全部 scope，
+        // 只有会议闭环率那一处聚合用它过滤（《方案》§3.6「scope 列的使用边界」）
+        scope: inSection ? 'meeting_todo_section' : 'body',
+        dueDate: due ? due[1] : null,
+      });
+      if (o.collectPeople) {
+        TODO_MENTION_RE.lastIndex = 0;
+        let m2;
+        while ((m2 = TODO_MENTION_RE.exec(text)) !== null) {
+          const who = m2[1].trim();
+          if (who && !seen.has(who)) { seen.add(who); people.push(who); }
+        }
+      }
+    }
+    return { lines: hits, people };
+  }
+
+  let todoCacheLibId = null;
+  let todoCache = new Map(); // rel → { mtime, lines: [{ line, text, done }], fileTitle }
+
+  function todoCacheFor(lib) {
+    if (todoCacheLibId !== lib.id) { todoCacheLibId = lib.id; todoCache = new Map(); }
+    return todoCache;
+  }
+  // 文档标题：首行 # 文本；缺省用文件名去扩展名
+  function todoFileTitle(raw, name) {
+    const m = /^\s*#\s+(.+)$/m.exec(raw.slice(0, 400));
+    return m ? m[1].trim() : String(name || '').replace(/\.(md|markdown)$/i, '');
+  }
+  function scanTodoFile(abs, name) {
+    const raw = fs.readFileSync(abs, 'utf-8');
+    // v2.9 P1：改走共享扫描（同一实现，多带 scope/dueDate 两个字段，渲染层可忽略）
+    const hits = scanCheckboxLines(raw).lines;
+    return { lines: hits, fileTitle: todoFileTitle(raw, name) };
+  }
+  ipcMain.handle('todo:scan', (_e, args) => {
+    const lib = (args && args.libraryId) ? findLib(args.libraryId) : activeLib();
+    const t0 = Date.now();
+    if (!lib || !fs.existsSync(lib.path)) return { items: [], scannedFiles: 0, durationMs: 0, truncated: false };
+    const cache = todoCacheFor(lib);
+    const items = [];
+    let scanned = 0;
+    let truncated = false;
+    for (const f of flatten(scanTree(lib.path, '', 0), [], '')) {
+      let abs;
+      try { abs = safeJoin(lib.path, f.rel); } catch { continue; }
+      let mtime = f.mtime || 0;
+      try { if (!mtime) mtime = fs.statSync(abs).mtimeMs; } catch { continue; }
+      let entry = cache.get(f.rel);
+      if (!entry || entry.mtime !== mtime) {
+        try {
+          entry = Object.assign({ mtime }, scanTodoFile(abs, f.name));
+          cache.set(f.rel, entry);
+          scanned++;
+        } catch { continue; }
+      }
+      if (!entry.lines.length) continue;
+      for (const it of entry.lines) {
+        if (items.length >= TODO_MAX_ITEMS) { truncated = true; break; }
+        items.push({
+          rel: f.rel, line: it.line, text: it.text, done: it.done,
+          // v2.9 P1：出参**只增不破** —— scope / dueDate 供待办视图筛选与会议闭环率展示，
+          // v2.8 的渲染层不认识这两个字段（忽略即兼容）。
+          scope: it.scope || 'body', dueDate: it.dueDate || null,
+          fileTitle: entry.fileTitle, mtime: entry.mtime,
+        });
+      }
+      if (truncated) break;
+    }
+    return { items, scannedFiles: scanned, durationMs: Date.now() - t0, truncated };
+  });
+  // 勾选回写：三道闸（规范五 §3）——闸一 行内容重验（±5 行唯一命中，绝不做模糊匹配）；
+  // 闸二 mtime 比对（变了仍走闸一重验，文本对上即允许写）；闸三 dirty 由渲染层协调
+  // （rel === currentRel 且有未保存改动 → 渲染层先 askConfirm+save 再调本通道）。
+  ipcMain.handle('todo:toggle', (_e, args) => {
+    const a = args || {};
+    const lib = a.libraryId ? findLib(a.libraryId) : activeLib();
+    if (!lib) return { ok: false, error: 'IO' };
+    let abs;
+    try { abs = safeJoin(lib.path, a.rel); } catch { return { ok: false, error: 'IO' }; }
+    if (!fs.existsSync(abs)) return { ok: false, error: 'IO' };
+    let raw;
+    try { raw = fs.readFileSync(abs, 'utf-8'); } catch { return { ok: false, error: 'IO' }; }
+    const mtimeBefore = fs.statSync(abs).mtimeMs;
+    const lines = String(raw).split('\n');
+    const wantDone = !!a.done;
+    const stripText = (s) => s.replace(TODO_LINE_RE, '');
+    const target0 = Number(a.line) - 1;
+    let idx = -1;
+    // 闸一（主判）：目标行仍是 checkbox 且正文与条目 text 全等
+    if (target0 >= 0 && target0 < lines.length && TODO_LINE_RE.test(lines[target0])
+      && stripText(lines[target0]) === String(a.text == null ? '' : a.text)) {
+      idx = target0;
+    } else {
+      // 闸一（漂移补偿）：±5 行窗口内按 text 精确匹配，唯一命中才用
+      const lo = Math.max(0, target0 - 5);
+      const hi = Math.min(lines.length - 1, target0 + 5);
+      const found = [];
+      for (let i = lo; i <= hi; i++) {
+        if (TODO_LINE_RE.test(lines[i]) && stripText(lines[i]) === String(a.text == null ? '' : a.text)) found.push(i);
+      }
+      if (found.length === 1) idx = found[0];
+      else return { ok: false, error: 'LINE_MOVED', mtime: mtimeBefore };
+    }
+    // 闸二：mtime 变化只作留痕（闸一已用文本重验兜底，文本对上即允许写）
+    const mtimeChanged = !!a.mtime && a.mtime !== mtimeBefore;
+    // v2.9 P1：**落盘前的磁盘前值** —— todos_done 净额制的唯一依据。
+    // 关键：只能读磁盘（或 DB 前值），绝不能拿渲染层传来的 a.done 当「前值」，
+    // 否则前端重试 / 双击 / 程序化重复调用都会重复计数（《方案》§3.5(2) 实现硬约束）。
+    const prevDone = /\[[xX]\]/.test(lines[idx]);
+    // 只改 checkbox 一处，其余字节不动
+    lines[idx] = lines[idx].replace(/\[( |x|X)\]/, wantDone ? '[x]' : '[ ]');
+    try {
+      fs.writeFileSync(abs, lines.join('\n'), 'utf-8');
+    } catch {
+      return { ok: false, error: 'IO' };
+    }
+    const mtimeAfter = fs.statSync(abs).mtimeMs;
+    // 缓存按新 mtime 失效（下次 scan 重扫该文件，行号随之刷新）
+    const cache = todoCacheFor(lib);
+    const prev = cache.get(a.rel);
+    if (prev) cache.set(a.rel, Object.assign({}, prev, { mtime: mtimeAfter }));
+    // v2.9 P1：DB 侧记账（todos.done 同步 + stats_daily.todos_done 净额）
+    // 记账失败**绝不回滚已落盘的勾选**（DB 是加速层，不是必经层 —— 《方案》§4.3）
+    let statsDelta = null;
+    try {
+      statsDelta = recordTodoToggle(lib, a.rel, idx + 1, wantDone, prevDone, stripText(lines[idx]));
+    } catch (err) {
+      diag('todos_done 记账失败（不影响勾选本身）: ' + (err && err.message));
+    }
+    return { ok: true, line: idx + 1, mtime: mtimeAfter, mtimeChanged, statsDelta };
+  });
+
+  // ==========================================================================================
+  // v2.9 P1 —— SQLite 索引层 + 统计通道（《v2.9 SQLite 落地方案》§3 / §4）
+  // ==========================================================================================
+  // 三条必须记住的设计红线（改这段前先读《方案》）：
+  //   ① **DB 是加速层，不是必经层**（§4.3）：任何 DB 异常都降级到「原有磁盘扫描路径」，
+  //      绝不冒泡到 IPC handler 外、绝不阻塞文件读写。现有 fs 扫描代码一行不删。
+  //   ② **聚合只有一份实现**（§3.6）：本段禁止内联 SQL 做聚合 —— 一律调 db/stats.js。
+  //      `stats:overview` 只做编排（type 分发 + 拼 summaries/charts）。
+  //   ③ **净额制**（§3.5(2)）：todos_done 按「状态跃迁」计数，前值只认 DB / 磁盘，
+  //      绝不认渲染层传来的目标状态。
+  // ==========================================================================================
+
+  function dbFilePath() { return path.join(app.getPath('userData'), 'glean.db'); }
+  function localDayISO(d) { return dbLayer.localDayISO(d); }
+  function dbOn() { return dbLayer.isAvailable(); }
+  /** 所有 stats:* 通道的统一降级出口（§3.6「失败返回 { ok:false, error }」） */
+  function dbGuard() { return dbOn() ? null : { ok: false, error: 'INDEX_UNAVAILABLE' }; }
+
+  function yieldToLoop() { return new Promise((r) => setImmediate(r)); }
+
+  function sendIndexProgress(payload) {
+    try { if (win && !win.isDestroyed()) win.webContents.send('stats:index-progress', payload); } catch {}
+  }
+
+  /** 摘抄卡片「**书名：**」行（与 parseAuthor 同区、同口径；缺省 ''） */
+  function parseBookTitle(raw) {
+    const m = /\*\*书名：\*\*\s*(.+)/.exec(String(raw).slice(0, 600));
+    return m ? m[1].trim() : '';
+  }
+
+  /**
+   * 次数口径：**与渲染层状态栏 updateStatus() 完全一致**（`text.replace(/\s/g,'').length`）。
+   * 《方案》§5.3 建议的「CJK 按字 + 非 CJK 分词」与状态栏现有实现不同；§5.3 结尾明确要求
+   * 「与渲染层状态栏现有字数统计保持同一口径（否则 DB 统计和状态栏对不上，用户会来问）」，
+   * 故取状态栏的实际实现，不用建议口径。
+   */
+  function docWordCount(raw) { return String(raw).replace(/\s/g, '').length; }
+
+  /** 参会人：主路径=会议模板表格行 `| 参与人 | 张三、李四 |`；兜底=「参与人：…」行（§3.6） */
+  function parseMeetingPeople(raw) {
+    const head = String(raw || '').slice(0, 4000);
+    let m = /^\|\s*参与人\s*\|\s*(.+?)\s*\|\s*$/m.exec(head);
+    if (!m) m = /^\*{0,2}(?:参与人|参会人|与会人)\*{0,2}\s*[：:]\s*(.+)$/m.exec(head);
+    if (!m) return [];
+    return String(m[1]).split(/[、,，;；/\s]+/).map((s) => s.trim()).filter(Boolean);
+  }
+
+  function ensureTag(name) {
+    const n = String(name || '').trim();
+    if (!n) return null;
+    const row = dbLayer.get('SELECT id FROM tags WHERE name = ?', [n]);
+    if (row) return row.id;
+    const r = dbLayer.run('INSERT INTO tags(name) VALUES (?)', [n]);
+    return Number(r.lastInsertRowid);
+  }
+
+  /** 库行 upsert（libraries 是 settings.libraries 的投影，只为 FK 提供锚点） */
+  function upsertLibraryRow(lib) {
+    const byId = dbLayer.get('SELECT id FROM libraries WHERE id = ?', [lib.id]);
+    if (byId) {
+      dbLayer.run('UPDATE libraries SET name = ?, path = ? WHERE id = ?', [lib.name, lib.path, lib.id]);
+      return lib.id;
+    }
+    // 同路径不同 id（重新添加过库）：删旧投影（FK 级联清 documents/doc_tags/todos/doc_people）
+    const byPath = dbLayer.get('SELECT id FROM libraries WHERE path = ?', [lib.path]);
+    if (byPath && byPath.id !== lib.id) dbLayer.run('DELETE FROM libraries WHERE id = ?', [byPath.id]);
+    dbLayer.run('INSERT INTO libraries(id, name, path, added_at_ms, last_scan_ms) VALUES (?,?,?,?,NULL)',
+      [lib.id, lib.name, lib.path, Date.now()]);
+    return lib.id;
+  }
+
+  /**
+   * 单篇文档入库（**必须在调用方的事务里跑** —— 每批 50 篇一个事务，
+   * 避免 synchronous=FULL 下「每篇一次 fsync」把全量索引拖到几十秒）。
+   */
+  function indexDocRowInner(lib, f, raw) {
+    const parsed = parseFileName(f.name);
+    const tags = parseTags(raw);
+    const author = parseAuthor(raw);
+    const bookTitle = parseBookTitle(raw);
+    const type = tags.length ? tags[0] : (TYPE_OVERRIDES[f.name] || classifyType(author));
+    const scan = scanCheckboxLines(raw, { collectPeople: true });
+    const now = Date.now();
+    let docId = null;
+    const row = dbLayer.get('SELECT id FROM documents WHERE library_id = ? AND rel = ?', [lib.id, f.rel]);
+    if (row) {
+      docId = row.id;
+      dbLayer.run('UPDATE documents SET abs_path=?, dir_rel=?, name=?, title=?, doc_date=?, author=?,'
+        + ' book_title=?, doc_type=?, word_count=?, size_bytes=?, mtime_ms=?, indexed_at_ms=? WHERE id=?',
+        [safeJoin(lib.path, f.rel), f.dirRel || '', f.name, todoFileTitle(raw, f.name),
+          parsed ? parsed.date : null, author, bookTitle, type, docWordCount(raw), f.size || 0, f.mtime || 0, now, docId]);
+    } else {
+      const r = dbLayer.run('INSERT INTO documents(library_id, rel, abs_path, dir_rel, name, title, doc_date,'
+        + ' author, book_title, doc_type, word_count, size_bytes, mtime_ms, content_hash, indexed_at_ms)'
+        + ' VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        [lib.id, f.rel, safeJoin(lib.path, f.rel), f.dirRel || '', f.name, todoFileTitle(raw, f.name),
+          parsed ? parsed.date : null, author, bookTitle, type, docWordCount(raw), f.size || 0, f.mtime || 0, null, now]);
+      docId = Number(r.lastInsertRowid);
+    }
+    // 明细行整批重建（§4.2：先删该 doc 的 doc_tags/todos/doc_people 再重建，幂等）
+    dbLayer.run('DELETE FROM doc_tags WHERE doc_id = ?', [docId]);
+    dbLayer.run('DELETE FROM todos WHERE doc_id = ?', [docId]);
+    dbLayer.run('DELETE FROM doc_people WHERE doc_id = ?', [docId]);
+    for (const t of tags) {
+      const tid = ensureTag(t);
+      if (tid) dbLayer.run('INSERT OR IGNORE INTO doc_tags(doc_id, tag_id) VALUES (?,?)', [docId, tid]);
+    }
+    for (const it of scan.lines) {
+      dbLayer.run('INSERT INTO todos(doc_id, line_no, text, done, due_date, scope, created_at_ms) VALUES (?,?,?,?,?,?,?)',
+        [docId, it.line, it.text, it.done ? 1 : 0, it.dueDate, it.scope, now]);
+    }
+    // 关系人 = 正式参与人（表格行）+ checkbox 里被 @ 的负责人（同一张表，不区分来源 —— §3.6 定案）
+    const seenP = new Set();
+    for (const p of parseMeetingPeople(raw).concat(scan.people)) {
+      const who = String(p || '').trim();
+      if (!who || seenP.has(who)) continue;
+      seenP.add(who);
+      dbLayer.run('INSERT OR IGNORE INTO doc_people(doc_id, person) VALUES (?,?)', [docId, who]);
+    }
+  }
+
+  const INDEX_BATCH = 50; // 《方案》§4.1：每批 50 篇 + setImmediate 让出事件循环（同步 API 会阻塞主进程）
+
+  /**
+   * 全量/增量索引一个库。
+   * 增量靠 **mtime + size 双判**（§4.2）：两者都一致 → 跳过（不做无谓读盘解析）；
+   * 否则重新解析 + upsert；磁盘已不存在的 rel → 删行（级联清明细）。
+   */
+  async function indexLibrary(lib) {
+    if (!dbOn()) return { ok: false, error: 'INDEX_UNAVAILABLE' };
+    if (!lib || !fs.existsSync(lib.path)) return { ok: false, error: 'NO_LIB' };
+    const t0 = Date.now();
+    dbLayer.tx(() => { upsertLibraryRow(lib); });
+
+    const files = flatten(scanTree(lib.path, '', 0), [], '');
+    const known = new Map();
+    for (const r of dbLayer.all('SELECT rel, mtime_ms, size_bytes FROM documents WHERE library_id = ?', [lib.id])) {
+      known.set(r.rel, r);
+    }
+    const seen = new Set();
+    let parsed = 0;
+    let skipped = 0;
+    let failed = 0;
+    let batch = [];
+    const commitBatch = async () => {
+      if (!batch.length) return;
+      const b = batch;
+      batch = [];
+      try {
+        dbLayer.tx(() => { for (const it of b) indexDocRowInner(lib, it.f, it.raw); });
+        parsed += b.length;
+      } catch (err) {
+        failed += b.length;
+        diag('索引批次写入失败（已整批回滚，下次启动重试）: ' + (err && err.message));
+      }
+      await yieldToLoop(); // 每批让出事件循环：建窗后界面全程可交互（§1.5 / §4.1）
+    };
+
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      seen.add(f.rel);
+      const prev = known.get(f.rel);
+      let size = f.size || 0;
+      let mtime = f.mtime || 0;
+      if (!mtime) {
+        try { const st = fs.statSync(safeJoin(lib.path, f.rel)); size = st.size; mtime = st.mtimeMs; } catch { failed++; continue; }
+      }
+      if (prev && Number(prev.mtime_ms) === mtime && Number(prev.size_bytes) === size) { skipped++; }
+      else {
+        try {
+          batch.push({ f: { rel: f.rel, name: f.name, dirRel: f.dirRel, size, mtime }, raw: fs.readFileSync(safeJoin(lib.path, f.rel), 'utf-8') });
+        } catch (err) { failed++; diag('读盘失败（跳过） ' + f.rel + ': ' + (err && err.message)); }
+      }
+      if (batch.length >= INDEX_BATCH) {
+        sendIndexProgress({ libraryId: lib.id, phase: 'building', done: i + 1, total: files.length, parsed, skipped, failed });
+        await commitBatch();
+      }
+    }
+    await commitBatch();
+
+    // 幽灵行清理：DB 有、磁盘无（§4.2 第 3 步）
+    const ghosts = [...known.keys()].filter((rel) => !seen.has(rel));
+    if (ghosts.length) {
+      try {
+        dbLayer.tx(() => { for (const rel of ghosts) dbLayer.run('DELETE FROM documents WHERE library_id = ? AND rel = ?', [lib.id, rel]); });
+      } catch (err) { diag('幽灵行清理失败: ' + (err && err.message)); }
+    }
+    dbLayer.run('UPDATE libraries SET last_scan_ms = ? WHERE id = ?', [Date.now(), lib.id]);
+    const res = { ok: true, libraryId: lib.id, total: files.length, parsed, skipped, failed, ghosts: ghosts.length, durationMs: Date.now() - t0 };
+    diag('索引完成 lib=' + lib.id + ' total=' + res.total + ' parsed=' + parsed + ' skipped=' + skipped
+      + ' failed=' + failed + ' ghosts=' + ghosts.length + ' ms=' + res.durationMs);
+    sendIndexProgress(Object.assign({ phase: 'done' }, res));
+    return res;
+  }
+
+  // 索引任务队列：串行执行（同一条 DB 连接，并发没有收益只有风险）
+  let indexRunning = false;
+  const indexPending = new Map();
+  function scheduleIndex(lib) {
+    if (!dbOn() || !lib) return;
+    indexPending.set(lib.id, lib);
+    runIndexQueue();
+  }
+  async function runIndexQueue() {
+    if (indexRunning) return;
+    indexRunning = true;
+    try {
+      while (indexPending.size) {
+        const it = indexPending.entries().next().value;
+        indexPending.delete(it[0]);
+        try { await indexLibrary(it[1]); } catch (err) { diag('索引任务异常（已忽略）: ' + (err && err.stack)); }
+      }
+    } finally {
+      indexRunning = false;
+    }
+  }
+
+  /**
+   * todos_done 净额制记账（《方案》§3.5(2)）——**已落盘的勾选是既成事实，记账失败不回滚它**。
+   * @param {boolean} prevDone 落盘前的磁盘前值（唯一依据，与渲染层传参无关）
+   */
+  function recordTodoToggle(lib, rel, lineNo, newDone, prevDone, text) {
+    if (!dbOn()) return null;
+    if (!!prevDone === !!newDone) return { delta: 0, noop: true }; // 状态没跃迁 → 不计数
+    const delta = newDone ? 1 : -1;
+    const day = localDayISO();
+    const out = { delta, prev: !!prevDone, next: !!newDone, day };
+    try {
+      dbLayer.tx(() => {
+        const doc = dbLayer.get('SELECT id FROM documents WHERE library_id = ? AND rel = ?', [lib.id, rel]);
+        if (doc) {
+          let row = dbLayer.get('SELECT id, done FROM todos WHERE doc_id = ? AND line_no = ?', [doc.id, lineNo]);
+          if (!row && text) {
+            // 行号漂移：按文本唯一命中（与 todo:toggle 闸一同口径）
+            const alt = dbLayer.all('SELECT id, done FROM todos WHERE doc_id = ? AND text = ?', [doc.id, String(text)]);
+            if (alt.length === 1) row = alt[0];
+          }
+          if (row) {
+            if (Number(row.done) !== (prevDone ? 1 : 0)) out.dbPrevMismatch = Number(row.done); // 索引陈旧，留痕
+            dbLayer.run('UPDATE todos SET done = ? WHERE id = ?', [newDone ? 1 : 0, row.id]);
+          } else {
+            out.dbRowMissing = true;
+          }
+        } else {
+          out.docNotIndexed = true; // 记账照做，索引跟随后续 watch 补
+        }
+        // 只写「真实库 id」行；不写 library_id IS NULL 的合计行 —— 否则聚合 SUM 会双重计数
+        dbLayer.run('INSERT INTO stats_daily(day, library_id, todos_done) VALUES (?,?,?)'
+          + ' ON CONFLICT(day, library_id) DO UPDATE SET todos_done = todos_done + excluded.todos_done',
+          [day, lib.id, delta]);
+      });
+    } catch (err) {
+      diag('todos_done 记账失败: ' + (err && err.message));
+      out.error = String(err && err.message);
+    }
+    return out;
+  }
+
+  /**
+   * 时间序列顺手记账（打开/保存次数、保存净增字数）——fire-and-forget。
+   * DB 不可用时只花一次布尔判断；任何异常只记 diag，绝不影响文件读写。
+   */
+  function recordDaily(lib, patch) {
+    if (!dbOn() || !lib) return;
+    try {
+      dbLayer.run('INSERT INTO stats_daily(day, library_id, docs_opened, docs_saved, words_added) VALUES (?,?,?,?,?)'
+        + ' ON CONFLICT(day, library_id) DO UPDATE SET'
+        + ' docs_opened = docs_opened + excluded.docs_opened,'
+        + ' docs_saved  = docs_saved  + excluded.docs_saved,'
+        + ' words_added = words_added + excluded.words_added',
+        [localDayISO(), lib.id, patch.opened || 0, patch.saved || 0, patch.wordsAdded || 0]);
+    } catch (err) { diag('stats_daily 记账失败: ' + (err && err.message)); }
+  }
+
+  // ---------------- stats:* 四通道（入参/出参照《方案》§3.6） ----------------
+  // 通道公共壳：库解析（不传 libraryId → 用 activeLibraryId 同口径）+ 降级 + 错误收敛
+  function statsShell(fn) {
+    // v2.9 P1：Electron 的 invoke handler 签名是 (event, ...args)。
+    // 早期写成单参 (args) 会把 IpcMainInvokeEvent 当 payload —— 生产环境里
+    // 四条 stats 通道的入参会全部丢失（overview 恒为 diary、series 拿不到 dim）。
+    return (_e, args) => {
+      const a = args || {};
+      const un = dbGuard();
+      if (un) return un;
+      const lib = a.libraryId ? findLib(a.libraryId) : activeLib();
+      try {
+        return fn(lib ? lib.id : null, a, lib);
+      } catch (err) {
+        if (err && err.code === 'BAD_RANGE') return { ok: false, error: 'BAD_RANGE' };
+        diag('stats 通道异常: ' + (err && err.stack));
+        return { ok: false, error: 'INDEX_UNAVAILABLE' };
+      }
+    };
+  }
+
+  // 通道 1：字数/篇数时间序列（单图精确取数）
+  ipcMain.handle('stats:words-series', statsShell((libId, a) => {
+    const r = statsAgg.bucketDocuments(null, libId, { docType: a.docType, dim: a.dim, from: a.from, to: a.to });
+    return { ok: true, xAxis: r.xAxis, series: r.series, meta: r.meta };
+  }));
+
+  // 通道 2：来源/类型分布（饼图）
+  ipcMain.handle('stats:source-dist', statsShell((libId, a) => {
+    const r = statsAgg.distribute(null, libId, { by: a.by, limit: a.limit });
+    return { ok: true, series: r.series, meta: r.meta };
+  }));
+
+  // 通道 3：待办完成率 + 趋势（一通道给全）
+  ipcMain.handle('stats:todo-rate', statsShell((libId, a) => {
+    const r = statsAgg.todoStats(null, libId, { from: a.from, to: a.to });
+    return { ok: true, kpi: r.kpi, xAxis: r.xAxis, series: r.series, meta: r.meta };
+  }));
+
+  // 通道 4：总览页「一次取全」（进视图一次铺满；与上面三条并存、不互相替代）
+  ipcMain.handle('stats:overview', statsShell((libId, a) => buildOverview(libId, a)));
+
+  const OVERVIEW_DEFAULT_DAYS = { diary: 26 * 7, note: 365, meeting: 12 * 7, todo: 30 };
+
+  /** 总览页编排层：**只做 type 分发 + 拼 {summaries, charts}**，一句 SQL 都不写（§3.6 硬约定） */
+  function buildOverview(libId, a) {
+    const type = ['diary', 'note', 'meeting', 'todo'].includes(a.type) ? a.type : 'diary';
+    const range = statsAgg.resolveRange(a.range && a.range.from, a.range && a.range.to, OVERVIEW_DEFAULT_DAYS[type]);
+    if (type === 'note') return overviewNote(libId, range);
+    if (type === 'meeting') return overviewMeeting(libId, range);
+    if (type === 'todo') return overviewTodo(libId, range);
+    return overviewDiary(libId, range);
+  }
+
+  // ① 日记：热力图日序列 + 连续记录天数（补《方案》§3.6 的覆盖缺口）
+  function overviewDiary(libId, range) {
+    const daily = statsAgg.bucketDocuments(null, libId, { docType: 'diary', dim: 'day', from: range.from, to: range.to, single: 'words' });
+    const weekly = statsAgg.bucketDocuments(null, libId, { docType: 'diary', dim: 'week', from: range.from, to: range.to, single: 'docs' });
+    const sh = statsAgg.streakAndHeatmap(null, libId, { weeks: 26, to: range.to });
+    const totals = statsAgg.documentTotals(null, libId, { docType: 'diary', month: range.to.slice(0, 7) });
+    // 本周（周一为界）：仍走 bucketDocuments 的同一份实现，不在编排层重算聚合
+    const week = statsAgg.bucketDocuments(null, libId, { docType: 'diary', dim: 'day', from: statsAgg.mondayOf(range.to), to: range.to });
+    return {
+      ok: true,
+      type: 'diary',
+      summaries: [
+        { key: 'weekWords', label: '本周字数', value: week.totals.words, unit: '字' },
+        { key: 'weekDocs', label: '本周篇数', value: week.totals.docs, unit: '篇' },
+        { key: 'streakDays', label: '连续记录', value: sh.streak.current, unit: '天' },
+        { key: 'monthDocs', label: '本月篇数', value: totals.monthDocs, unit: '篇' },
+        { key: 'totalDocs', label: '累计篇数', value: totals.total, unit: '篇' },
+      ],
+      charts: {
+        dailyWords: { xAxis: daily.xAxis, series: daily.series },
+        weeklyDocs: { xAxis: weekly.xAxis, series: weekly.series },
+        heatmap: sh.heatmap,
+      },
+      meta: { type: 'diary', range, statsEpochDay: statsEpochDayOf() },
+    };
+  }
+  function statsEpochDayOf() {
+    try {
+      const r = dbLayer.get("SELECT value FROM app_kv WHERE key = 'stats_epoch_day'");
+      return (r && r.value) || null;
+    } catch { return null; }
+  }
+
+  // ② 摘抄：来源书分布 + 摘抄摘要 4 指标
+  function overviewNote(libId, range) {
+    const topBooks = statsAgg.distribute(null, libId, { by: 'book', docType: 'note', limit: 10, dropEmpty: true });
+    const typePie = statsAgg.distribute(null, libId, { by: 'type', docType: 'note' });
+    const monthly = statsAgg.bucketDocuments(null, libId, { docType: 'note', dim: 'month', from: range.from, to: range.to, single: 'words', name: '摘抄量' });
+    const ns = statsAgg.noteSummaries(null, libId, { month: range.to.slice(0, 7) });
+    return {
+      ok: true,
+      type: 'note',
+      summaries: [
+        { key: 'totalDocs', label: '总条数', value: ns.totalDocs, unit: '条' },
+        { key: 'bookCount', label: '覆盖书目', value: ns.bookCount, unit: '本' },
+        { key: 'monthAdded', label: '本月新增', value: ns.monthAdded, unit: '条' },
+        { key: 'noSourceCount', label: '未标来源', value: ns.noSourceCount, unit: '条' },
+      ],
+      charts: {
+        // 横向条形：xAxis 已按值降序（排序在主进程做，前端不排）—— §3.6 ②
+        topBooks: { xAxis: topBooks.pairs.map((p) => p.name), series: [{ name: '摘抄数', type: 'bar', data: topBooks.pairs.map((p) => p.value) }] },
+        typePie: { series: typePie.series },
+        monthlyVolume: { xAxis: monthly.xAxis, series: monthly.series },
+      },
+      meta: { type: 'note', range, topBooksLimit: topBooks.meta.limit },
+    };
+  }
+
+  // ③ 会议：周频次 + 闭环率 + 会议内部分类 + 参与人 Top
+  function overviewMeeting(libId, range) {
+    const ms = statsAgg.meetingStats(null, libId, { from: range.from, to: range.to });
+    return {
+      ok: true,
+      type: 'meeting',
+      summaries: [
+        { key: 'monthMeetings', label: '本月会议', value: ms.summaries.monthMeetings, unit: '场' },
+        { key: 'closureRate', label: '闭环率', value: ms.summaries.closureRate, unit: '' },
+        { key: 'openTodos', label: '未闭环待办', value: ms.summaries.openTodos, unit: '条' },
+        { key: 'topPerson', label: '最常出现', value: ms.summaries.topPerson, unit: '' },
+      ],
+      charts: {
+        weeklyFrequency: ms.weeklyFrequency,
+        closureTrend: ms.closureTrend,
+        typeDist: { series: ms.typeDist.series },
+        topPeople: ms.topPeople,
+      },
+      meta: Object.assign({ type: 'meeting', range }, ms.meta),
+    };
+  }
+
+  // ④ 待办：完成率环 + 日趋势 + 按来源文档分布（**增量**：不动 v2.8 已冻结的勾选链路）
+  function overviewTodo(libId, range) {
+    const ts = statsAgg.todoStats(null, libId, { from: range.from, to: range.to });
+    const ex = statsAgg.todoExtras(null, libId, { to: range.to });
+    return {
+      ok: true,
+      type: 'todo',
+      // 《方案》§3.6 ④ 的前 4 项 + 《UI 规范》E4 侧栏摘要要的 3 项，一并给（前端按位取用）
+      summaries: [
+        { key: 'total', label: '待办总数', value: ts.kpi.total, unit: '条' },
+        { key: 'rate', label: '完成率', value: ts.kpi.rate, unit: '' },
+        { key: 'openCount', label: '未完成', value: ts.kpi.openCount, unit: '条' },
+        { key: 'overdue', label: '已过期', value: ts.kpi.overdue, unit: '条' },
+        { key: 'doneLast30', label: '近 30 天完成数', value: ex.doneLast30, unit: '条' },
+        { key: 'streakClearDays', label: '连续清空天数', value: ex.streakClearDays, unit: '天' },
+        { key: 'docCount', label: '涉及文档数', value: ex.docCount, unit: '篇' },
+      ],
+      charts: {
+        rateRing: {
+          series: [{ name: '完成率', type: 'pie', radius: ['60%', '80%'], avoidLabelOverlap: true,
+            data: [{ name: '已完成', value: ts.kpi.done }, { name: '未完成', value: ts.kpi.undone }] }],
+          center: { value: ts.kpi.rate, label: '完成率' },
+        },
+        dailyTrend: { xAxis: ts.xAxis, series: ts.series },
+        // E6 要「未完成条数」Top 8、§3.6 ④ 是「全部条数」——两口径都给，渲染层选用
+        bySourceDoc: ts.bySourceDoc,
+        bySourceDocOpen: ts.bySourceDocOpen,
+      },
+      meta: Object.assign({ type: 'todo' }, ts.meta),
+    };
+  }
+
+  /**
+   * 启动链路（《方案》§4.1 / §4.2）：窗口照常创建、UI 立刻可用；DB 与索引全部后台异步。
+   * 首次建库（userData 下无 glean.db）→ 全量分批索引（每批 50 篇 + setImmediate）；
+   * 已有库 → 轻量对账（mtime+size 双判，未变文件不重解析）。
+   */
+  function initDbIndex() {
+    const dbPath = dbFilePath();
+    const existed = fs.existsSync(dbPath);
+    const d = dbLayer.openDb({ dbPath, diag });
+    if (!d) {
+      // 降级红线（§4.3）：只提示，不阻塞任何文件读写；文档/阅读/编辑全部照常
+      diag('DB 不可用 → 无索引模式运行（文档读写不受影响）');
+      try {
+        if (win && !win.isDestroyed()) {
+          win.webContents.send('app:notice', '索引库不可用，已降级运行；文档读写不受影响，可稍后在设置里重建索引');
+        }
+      } catch {}
+      return;
+    }
+    const st = dbLayer.getStatus();
+    diag('DB 就绪：schemaVersion=' + st.schemaVersion + ' 首次建库=' + !existed
+      + ' 库数=' + settings.libraries.length);
+    for (const lib of settings.libraries.slice()) scheduleIndex(lib);
+    const lib = activeLib();
+    if (lib && fs.existsSync(lib.path)) setupWatch(lib.path);
+  }
+
+
   // ---------- 目录监听：外部新增/修改自动刷新 ----------
   let watcher = null;
   let watchDir = null;
@@ -1154,6 +1888,9 @@ function bootstrap() {
   function notifyChange() {
     clearTimeout(changeTimer);
     changeTimer = setTimeout(() => {
+      // v2.9 P1：索引跟得上外部改动（《方案》§4.2）—— 与渲染层刷新同一节拍。
+      // 靠 mtime + size 双判，未变文件不重解析，故这里直接排一次对账是安全的（单文件 < 150ms）。
+      scheduleIndex(activeLib());
       if (win && !win.isDestroyed()) win.webContents.send('excerpts:changed');
     }, 900);
   }
@@ -1307,6 +2044,16 @@ function bootstrap() {
     }
     const lib = activeLib();
     if (lib && fs.existsSync(lib.path)) setupWatch(lib.path);
+
+    // ---------- v2.9 P1：SQLite 索引库（db/ 模块，后台建库 + 分批索引，不阻塞窗口） ----------
+    // 启动即用：窗口此时已创建；建库/索引全部异步，每批 50 篇 setImmediate 让出事件循环。
+    // 失败只会降级（toast 提示 + 走原有磁盘扫描路径），绝不阻塞任何文件读写（《方案》§4.3）。
+    try {
+      initDbIndex();
+      diag('db 模块已挂载（4 通道 stats:words-series/source-dist/todo-rate/overview）');
+    } catch (err) {
+      diag('db 模块挂载失败（统计/图表功能不可用，文档读写不受影响）: ' + (err && err.message));
+    }
 
     // ---------- v2.0.0 图床与文档同步（sync/ 模块，§1.3） ----------
     // 挂载在 whenReady 之后：同步组件加载不阻塞窗口创建；

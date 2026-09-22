@@ -382,6 +382,57 @@ body[data-theme='yan'] {
    收敛为全项目统一法则 --on-accent（各主题块内定义；浅 accent 取 #0A0A0A）。
    原按主题点名的字色覆盖已移除，见 docs/v2/11-修复说明-M1M2S1.md（§15.1.1 修订）。 */
 
+/* ==================================================================
+   v2.9 P3 图表分类色板：--chart-1 … --chart-4（UI 规范块 E §E7，18 套逐套给值）
+
+   为什么必须有这 4 个变量：既有 token 里只有**一个**强调色 --accent，而
+   「摘抄类型占比」「会议系列分布」这类多分类图需要 ≥3 个可区分的分类色；
+   靠 color-mix 从 accent 派生的全是同色系，在饼图里肉眼分不开。
+   （单系列图仍然只用 --chart-1，不因为有了 4 个色就乱上多色。）
+
+   语义分工（先定语义，再定颜色）：
+     --chart-1  主系列 / 达标   —— 单系列图、占比最大扇区、完成率环
+     --chart-2  次系列          —— 饼 / 环第二扇区、多系列第二线
+     --chart-3  第三系列        —— 饼 / 环第三扇区
+     --chart-4  第四系列        —— 饼 / 环第四扇区
+     中性 / 无数据 / 余量 → --text-dim、--line（未分类、补 0 段、环的余量）
+     告警 → --warning（闭环率 < 80% 的点）· 阻断 → --danger（< 50% 的点）
+     ★ 不做股票化红绿：涨跌那一套色只属于行情图，本项目的「好 / 坏」用
+       accent（达标）/ warning（注意）/ danger（阻断）三档语义色。
+
+   取值规则（后人改值前先读这四条）：
+     1. --chart-1 **一律等于**该主题的 --accent（图表主色必须与全应用强调色同一锚点）；
+     2. 亮色组 chart-2/3/4 取该主题传统色谱的「压深」档，暗色组取「提亮」档——
+        原色多是装饰用低饱和色，直接铺在浅底上会糊成一片；
+     3. ★ 硬门槛：每个 --chart-* 对**该主题的 --panel** ≥ 3:1
+        （非文本图形对比度，WCAG 2.1 AA 1.4.11；饼 / 条 / 线是图形元素，按 3:1 而非文本 4.5:1）
+        —— 由 `node _wcag_chart_v29.js` 逐套实测，任何一行不达标**就地调该值后重跑**，
+        别只信这张表（表是「按口径取值」，不是逐值实算的结果）；
+     4. 饼 / 环的相邻扇区还要互相可辨（明度差 ≥ 10%）——同一脚本一起断言。
+   ================================================================== */
+/* 亮色组（10 套） */
+:root,
+body[data-theme='light'],
+body[data-theme='paper']  { --chart-1: #92663c; --chart-2: #4f6b78; --chart-3: #7d6a2e; --chart-4: #9b5b62; }
+body[data-theme='sepia']  { --chart-1: #965f28; --chart-2: #4a6b73; --chart-3: #7a662c; --chart-4: #8f5560; }
+body[data-theme='green']  { --chart-1: #467655; --chart-2: #3b6a86; --chart-3: #7f6528; --chart-4: #8a4d5a; }
+body[data-theme='celadon']{ --chart-1: #2d777f; --chart-2: #3f5f8a; --chart-3: #86682c; --chart-4: #8c4f57; }
+body[data-theme='sujuan'] { --chart-1: #146A96; --chart-2: #6E8757; --chart-3: #7E552F; --chart-4: #9C5064; }
+body[data-theme='yuguo']  { --chart-1: #1F6F68; --chart-2: #456084; --chart-3: #7A662F; --chart-4: #86535D; }
+body[data-theme='songci'] { --chart-1: #4A5B6A; --chart-2: #48705A; --chart-3: #5F8390; --chart-4: #855645; }
+body[data-theme='taoyao'] { --chart-1: #A83A4A; --chart-2: #55768F; --chart-3: #6F7C28; --chart-4: #7F4F66; }
+body[data-theme='zhi']    { --chart-1: #44403A; --chart-2: #3A6270; --chart-3: #656F35; --chart-4: #6F4650; }
+body[data-theme='yan']    { --chart-1: #57534E; --chart-2: #3B606E; --chart-3: #62673A; --chart-4: #6F4A53; }
+/* 暗色组（8 套） */
+body[data-theme='dark']     { --chart-1: #c98f56; --chart-2: #7fa8c9; --chart-3: #a9c78d; --chart-4: #d09aa6; }
+body[data-theme='night']    { --chart-1: #6f9ae0; --chart-2: #cf9f6f; --chart-3: #8fc0a8; --chart-4: #b295d1; }
+body[data-theme='ink']      { --chart-1: #c9a227; --chart-2: #7fa8d0; --chart-3: #96c79a; --chart-4: #d0949e; }
+body[data-theme='songyan']  { --chart-1: #FF8560; --chart-2: #7BCFA6; --chart-3: #E8B930; --chart-4: #76BECC; }
+body[data-theme='gongqiang']{ --chart-1: #D4A843; --chart-2: #50B7AE; --chart-3: #76BECC; --chart-4: #EE7A6E; }
+body[data-theme='dunhuang'] { --chart-1: #E8865C; --chart-2: #6FAFC8; --chart-3: #D4A843; --chart-4: #7FBFAE; }
+body[data-theme='xinghan']  { --chart-1: #D4A843; --chart-2: #6AB0C8; --chart-3: #DE8A78; --chart-4: #8FBFA6; }
+body[data-theme='mo']       { --chart-1: #D8D2C4; --chart-2: #8FB0D0; --chart-3: #B9C9A0; --chart-4: #D0A0A8; }
+
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -509,6 +560,56 @@ body.side-tools-folded #side-tools {
   visibility: hidden;
 }
 body.side-tools-folded #btn-lib-path .fold-ico { transform: scaleX(-1); }
+/* v2.8 #5：折叠作用域扩展——现象：折叠钮收不进日记本（类型工具列）等栏目。
+   根因：v2.6 R11 的折叠作用域只有 #side-tools，v2.7 新增的 #type-dock 与文档窗格
+   （#tree/#list）都不在其内。修法：折叠态扩展为侧栏中部全部内容（路径行 / 工具区 /
+   类型工具列 / 文档窗格），只保留库切换行（.lib-row）与底部（#sync-bar / .dir-hint）；
+   过渡沿用 R13 口径（max-height/flex-grow + opacity + visibility，visibility 收尾脱离焦点序）。 */
+#lib-path {
+  transition: max-height var(--motion-normal) var(--ease-inout),
+              opacity var(--motion-normal) var(--ease-inout),
+              visibility var(--motion-normal),
+              margin var(--motion-normal) var(--ease-inout);
+}
+body.side-tools-folded #lib-path {
+  max-height: 0;
+  opacity: 0;
+  visibility: hidden;
+  margin-top: 0;
+  margin-bottom: 0;
+}
+#type-dock {
+  transition: max-height var(--motion-normal) var(--ease-inout),
+              opacity var(--motion-normal) var(--ease-inout),
+              visibility var(--motion-normal),
+              padding var(--motion-normal) var(--ease-inout);
+}
+body.side-tools-folded #type-dock {
+  max-height: 0;
+  opacity: 0;
+  visibility: hidden;
+  padding-top: 0;
+  padding-bottom: 0;
+  overflow: hidden;
+  border-bottom: none;
+}
+.pane {
+  min-height: 0; /* flex 子项默认 min-height:auto 会顶住高度收缩，折叠前先放开 */
+  transition: flex-grow var(--motion-normal) var(--ease-inout),
+              flex-basis var(--motion-normal) var(--ease-inout),
+              opacity var(--motion-normal) var(--ease-inout),
+              visibility var(--motion-normal),
+              padding var(--motion-normal) var(--ease-inout);
+}
+body.side-tools-folded .pane {
+  flex-grow: 0;
+  flex-basis: 0%;
+  opacity: 0;
+  visibility: hidden;
+  padding-top: 0;
+  padding-bottom: 0;
+  overflow: hidden;
+}
 
 /* ---------- v2.7 R3：类型工具列 ----------
    常显在侧栏（不随 #side-tools 折叠一起消失）——「类型 → 归档路径」的直达入口。
@@ -637,15 +738,33 @@ body.side-tools-folded #btn-lib-path .fold-ico { transform: scaleX(-1); }
   font-size: 12px;
   font-weight: 600;
   color: var(--accent);
-  padding: 12px 8px 4px;
+  /* v2.8 #8：条目间距 8px 后，分组标题上下留白各 +4px（12/4 → 16/8），组间呼吸不粘 */
+  padding: 16px 8px 8px;
   letter-spacing: 1px;
 }
 /* r4 反馈「扩大行高，列表内容块提升高度」：条目卡整体加高、行距放宽 */
-.item { padding: 12px 12px; border-radius: 8px; cursor: pointer; user-select: none; }
-.item:hover { background: var(--accent-soft); }
+/* v2.8 #8：列表条目卡片化（规范三）——「行」改「卡」：--bg 实底 + 1px --line 描边 + 10px 圆角
+   + 8px 条目间距。层次不靠阴影：卡底 --bg 对侧栏 --panel 有一阶底色差 + 描边可辨，
+   18 套主题（含深色）沿用同一逻辑，阴影只走 var(--shadow) 不做主题例外。
+   hover 三件套（抬升 -2px / 描边 accent / ::after 阴影）与选中态 D9 三件套在动效区/下方维护。 */
+.item {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  cursor: pointer;
+  user-select: none;
+}
+.item + .item { margin-top: 8px; }
 /* v2.6 D9：选中态弃用 accent 实底 + on-accent 白字（浅强调色主题下对比度崩），
    改 accent-soft 底 + accent 文字 + 左侧指示条——与 D7「激活感交给底色/指示条」口径一致 */
-.item.active { background: var(--accent-soft); color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
+/* v2.8 #8：选中态追加 border-color: var(--accent)，与左指示条同色呼应（D9 三件套原样保留） */
+.item.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
 .item .t { font-size: 14px; line-height: 1.6; }
 .item .d { font-size: 11px; color: var(--text-dim); margin-top: 4px; line-height: 1.5; }
 .item.active .d { color: var(--text-dim); }
@@ -1685,7 +1804,9 @@ body[data-preview='on'] #editor {
    visibility 收尾同时把面板移出焦点序，避免 Tab 摸到隐藏控件。 */
 .ai-pane {
   position: fixed;
-  top: 0;
+  /* v2.8 #2：头部原 top:0 落在 titleBarOverlay 系统窗控钮（高 40、盖于 Web 之上）之下，
+     不可见也点不到。修法：top 让位到标题栏区下方；env() 不可用时回落 0px（同 #topbar 套路）。 */
+  top: env(titlebar-area-height, 0px);
   right: 0;
   bottom: 0;
   width: 360px;
@@ -1824,6 +1945,9 @@ body[data-preview='on'] #editor {
   --motion-mote: 5400ms;     /* 单粒微光上浮一周期 */
   --motion-mote-d1: 1800ms;  /* 微光错峰延迟 ① */
   --motion-mote-d2: 3600ms;  /* 微光错峰延迟 ② */
+  /* v2.8 #7：悬浮球移入波纹（单次不循环；与氛围循环分开命名，避免误当氛围档） */
+  --motion-ripple: 480ms;    /* 单圈波纹一周期 */
+  --motion-ripple-gap: 90ms; /* 次圈错峰延迟 */
   --ease-out: cubic-bezier(0, 0, 0.2, 1);
   --ease-in: cubic-bezier(0.4, 0, 1, 1); /* R13：出场曲线（从哪来回哪去：入场 out / 出场 in） */
   --ease-inout: cubic-bezier(0.4, 0, 0.2, 1);
@@ -1859,8 +1983,15 @@ button:hover:where(:not(.primary)):where(:not(.active)):where(:not(:disabled)) {
 button:active:not(:disabled) { transform: scale(0.97); }
 button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-/* ---- B2 列表悬停浮起（§15.2.2）：阴影烘焙 ::after，动画只走 opacity ---- */
-.item { position: relative; transition: transform var(--motion-normal) var(--ease-out); }
+/* ---- B2 列表悬停浮起（§15.2.2）：阴影烘焙 ::after，动画只走 opacity ----
+   v2.8 #8：卡片化后 hover 反馈收敛为三件套（抬升 + 描边 accent + 阴影显现），
+   原 accent-soft 实底改 8% 混色弱化，避免「底色+描边+阴影+浮起」四重反馈过度。 */
+.item {
+  position: relative;
+  transition: transform var(--motion-normal) var(--ease-out),
+              background-color var(--motion-fast) var(--ease-out),
+              border-color var(--motion-fast) var(--ease-out);
+}
 .item::after {
   content: '';
   position: absolute;
@@ -1872,7 +2003,11 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   transition: opacity var(--motion-normal) var(--ease-out);
   pointer-events: none;
 }
-.item:hover { transform: translateY(-2px); }
+.item:hover {
+  transform: translateY(-2px);
+  background: color-mix(in srgb, var(--accent) 8%, var(--bg));
+  border-color: var(--accent);
+}
 .item:hover::after { opacity: 1; }
 /* 滚动中清悬停：滚动容器挂 .is-scrolling，120ms 无滚动后由 JS 移除 */
 .is-scrolling .item { transform: none; }
@@ -1899,26 +2034,16 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .modal-mask.is-closing { animation: mask-out var(--motion-fast) var(--ease-out) forwards; }
 
 /* ---- v2.5 R9 动效扩展（借鉴 animate.css 曲线；只走 opacity/transform；Token 时长） ---- */
-/* 批一：列表条目划过光带（与 B2 悬停浮起并存：::after 阴影 / ::before 光带） */
-.item::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  border-radius: inherit;
-  background: var(--accent-soft);
-  transform: scaleX(0);
-  transform-origin: left center;
-  transition: transform var(--motion-fast) var(--ease-out);
-  pointer-events: none;
-}
-.item:hover::before { transform: scaleX(1); }
-.is-scrolling .item::before { transform: scaleX(0); }
+/* 批一：列表条目划过光带 → v2.8 #8 停用（卡片加 --bg 实底后光带被卡底完全遮住，功能已死）。
+   已 grep 确认 .item::before 无其它选择器复用（仅本段与 .is-scrolling 抑制两条），
+   故清空列表条目上唯一的 ::before 占用；hover 反馈由三件套（抬升/描边/阴影）承担。 */
 /* 交错入场：JS 渲染后给前 12 项设 --i，delay = i×20ms 封顶 */
 @keyframes list-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 .list-enter .item { animation: list-in var(--motion-normal) var(--ease-out) both; animation-delay: calc(var(--i, 0) * var(--motion-stagger)); }
 /* v2.7 D1：当前选中项不参与交错入场——位置从首帧起即最终值，指示条测量不再受动画时序影响 */
 .list-enter .item.active { animation: none; }
+/* v2.8 #4：待办条目复用同一套交错入场（同 keyframes / Token；类名不同故补一条选择器） */
+.list-enter .todo-item { animation: list-in var(--motion-normal) var(--ease-out) both; animation-delay: calc(var(--i, 0) * var(--motion-stagger)); }
 /* 批二：shakeX 错误抖动（表单校验失败挂 .invalid 时自动播放） */
 @keyframes anim-shake-x {
   10%, 90% { transform: translateX(-2px); }
@@ -2155,6 +2280,41 @@ body.boot-enter { animation: boot-in var(--motion-slow) var(--ease-out); }
 }
 .fab-motes i:nth-child(2) { animation-delay: var(--motion-mote-d1); }
 .fab-motes i:nth-child(3) { animation-delay: var(--motion-mote-d2); }
+
+/* ---- v2.8 #7 悬浮球移入圆形扩散波纹（纯 CSS，:hover 触发，单次不循环） ----
+   现象：移入球体没有任何「响应你进来了」的事件感反馈（只有氛围呼吸，无事件反馈）。
+   修法：两圈错峰描边环——主圈 ::after 40→120px（探到环形菜单内侧），次圈 ::before
+   40→88px 作余响；单次播放（:hover 断开动画源即消失，重进重播，无需 JS 摘挂类）。
+   槽位说明：球的 ::before/::after 原本空置（氛围光晕走 .fab-aura 元素、微光走 .fab-motes
+   子元素），不覆盖任何既有氛围。选择器用 .fab-ball 类别名——本区禁 id 选择器：
+   三位十六进制的 fab 会被本区的色值扫描误判为裸色值（先例见 index.html 该钮注释）。 */
+@keyframes fab-ripple-main {
+  from { transform: scale(1); opacity: 0.45; }
+  to { transform: scale(3); opacity: 0; }
+}
+@keyframes fab-ripple-sub {
+  from { transform: scale(1); opacity: 0.3; }
+  to { transform: scale(2.2); opacity: 0; }
+}
+.fab-ball::before,
+.fab-ball::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 2px solid var(--accent);
+  opacity: 0; /* 非 hover 基础态不可见（动画终态同 0，不用 fill-mode，无残留静环） */
+  pointer-events: none; /* 不参与命中，避免抢球与环项的点击 */
+}
+.fab-ball:hover::after { animation: fab-ripple-main var(--motion-ripple) var(--ease-out); }
+.fab-ball:hover::before { animation: fab-ripple-sub var(--motion-ripple) var(--ease-out) var(--motion-ripple-gap); }
+/* 减弱动效：显式 display:none 短路（不走「时长压 0」——0.45 首帧会闪一帧）；应用内闸 + 系统闸双写 */
+body[data-reduced-motion] .fab-ball::before,
+body[data-reduced-motion] .fab-ball::after { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .fab-ball::before,
+  .fab-ball::after { display: none; }
+}
 /* ==================================================================
    v2.3 动效区 end
    ================================================================== */
@@ -2416,8 +2576,19 @@ body[data-mindmap-dual='on'] #mindmap {
   color: var(--accent);
   letter-spacing: 1px;
 }
-.diary-item { padding: 8px 10px; border-radius: 6px; cursor: pointer; user-select: none; }
-.diary-item:hover { background: var(--accent-soft); }
+/* v2.8 #8：日记条目与列表条目同为平铺清单，卡片骨架同步（圆角/描边/底色/间距 + hover 语言） */
+.diary-item {
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  cursor: pointer;
+  user-select: none;
+  transition: background-color var(--motion-fast) var(--ease-out),
+              border-color var(--motion-fast) var(--ease-out);
+}
+.diary-item + .diary-item { margin-top: 8px; }
+.diary-item:hover { background: color-mix(in srgb, var(--accent) 8%, var(--bg)); border-color: var(--accent); }
 .diary-item.dim { opacity: 0.55; }
 .diary-item.dim:hover { opacity: 1; }
 .diary-item .t { font-size: 13px; line-height: 1.6; }
@@ -2434,6 +2605,98 @@ body[data-mindmap-dual='on'] #mindmap {
   padding: 8px 10px;
   resize: vertical;
 }
+
+/* ==================================================================
+   v2.8 #4 待办事项独立视图（规范五）
+   条目卡复用规范三骨架（10px 圆角 / --bg 底 / --line 描边 / hover 描边 accent）；
+   本视图只管「看与勾」：勾选框自绘、已完成走 dim 档位（不加删除线）。
+   零硬编码色值——全部走 18 套主题变量；动效走 Token。
+   ================================================================== */
+.todo-bar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: -6px -8px 4px; /* 抵消 .pane 的 padding，sticky 底不留缝 */
+  padding: 8px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+.todo-chips { display: flex; }
+/* 分段按钮组泛化（与 .view-toggle 同语言）：首尾圆角、中缝去掉 */
+.todo-chips .chip { border-radius: 0; }
+.todo-chips .chip:not(:first-child) { border-left: none; }
+.todo-chips .chip:first-child { border-radius: 6px 0 0 6px; }
+.todo-chips .chip:last-child { border-radius: 0 6px 6px 0; }
+.todo-count { font-size: 11px; color: var(--text-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.todo-hint { padding: 8px 4px; }
+
+.todo-list { display: flex; flex-direction: column; }
+.todo-group { margin-top: 6px; }
+.todo-group:first-child { margin-top: 0; }
+.todo-group-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  cursor: pointer;
+  user-select: none;
+  border-radius: 7px;
+  transition: background-color var(--motion-fast) var(--ease-out);
+}
+.todo-group-head:hover { background: var(--accent-soft); }
+.todo-group-head:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.todo-group-head .sec-arrow { flex: none; color: var(--text-dim); transition: transform var(--motion-normal) var(--ease-out); }
+.todo-group-head[aria-expanded='false'] .sec-arrow { transform: rotate(-90deg); }
+.todo-group-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.todo-group-badge { flex: none; color: var(--accent); font-variant-numeric: tabular-nums; }
+.todo-group-body { display: flex; flex-direction: column; }
+.todo-group-head + .todo-group-body { margin-top: 2px; }
+
+/* 条目卡：复用规范三卡片骨架；单行文本档 padding 8px 12px */
+.todo-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  cursor: pointer;
+  user-select: none;
+  transition: transform var(--motion-normal) var(--ease-out),
+              background-color var(--motion-fast) var(--ease-out),
+              border-color var(--motion-fast) var(--ease-out);
+}
+.todo-item + .todo-item { margin-top: 8px; }
+.todo-item:hover { transform: translateY(-2px); background: color-mix(in srgb, var(--accent) 8%, var(--bg)); border-color: var(--accent); }
+.todo-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.todo-item.done { opacity: 0.55; } /* 复用 dim 档位；不加删除线（规范五 §4） */
+.todo-item.done:hover { opacity: 1; }
+
+/* 勾选框：18×18 + 外层 3px 内边距 → ≥24px 点击热区（规范五 §4） */
+.todo-check { flex: none; padding: 3px; line-height: 0; }
+.todo-box {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: 1.5px solid var(--text-dim);
+  border-radius: 4px;
+  font-size: 12px;
+  line-height: 1;
+}
+.todo-item.done .todo-box { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.todo-text { flex: 1; min-width: 0; font-size: 13px; line-height: 1.5; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.todo-open { flex: none; opacity: 0; }
+.todo-item:hover .todo-open, .todo-item:focus-within .todo-open { opacity: 1; }
 
 /* wiki 链接（[[目标]]）：虚线下划线区别于普通外链 */
 #content a.wikilink {

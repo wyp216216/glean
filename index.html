@@ -29,6 +29,9 @@
             <button id="btn-view-tree" class="active" title="目录树视图">目录树</button>
             <button id="btn-view-list" title="列表视图（含类型分组）">列表</button>
             <button id="btn-view-diary" title="日记视图（按年 / 月 / 日）">日记</button>
+            <!-- v2.9 P2（UI 规范块 E §E1）：待办入口从 .view-toggle 第四段迁到 #type-dock 第四行。
+                 原因：六档塞进这一排必然溢出（侧栏内容宽 292px，单段 ≈44px，六段 ≈333px > 292px）；
+                 且四个内容类型视图的入口形态统一后不再出现「日记在 A 处、待办在 B 处」的不一致。 -->
           </div>
           <label class="chk" title="在正文内容中搜索"><input type="checkbox" id="fulltext" /> 搜正文</label>
         </div>
@@ -41,6 +44,11 @@
     <div id="type-dock" class="type-dock"></div>
     <div id="tree" class="pane"></div>
     <div id="list" class="pane hidden"></div>
+    <!-- v2.8 #4：待办聚合视图（规范五）——与 #tree/#list 同级的主数据面板；
+         阅读区不接管（currentRel 不动），条目勾选只回写状态位，内容改动回源文档。
+         结构：筛选行 + 分组容器（渲染层填充，见 renderTodo）。
+         v2.9 P2：入口由 .view-toggle 第四段迁到 #type-dock 第四行「待办事项」，本容器不变。 -->
+    <div id="todo-pane" class="pane hidden"></div>
     <div id="sync-bar" class="sync-bar">
       <div id="sync-info" class="sync-info" title="云同步与图床设置">
         <span id="sync-icon">☁</span>
@@ -176,7 +184,9 @@
     <span class="fab-aura" aria-hidden="true"></span>
     <span class="fab-motes" aria-hidden="true"><i></i><i></i><i></i></span>
     <div id="fab-menu" class="fab-menu" hidden></div>
-    <button id="fab-ball" title="快捷操作（可拖动，滑入即展开）">✦</button>
+    <!-- v2.8 #7：fab-ball 类名为动效区（v2.3 zone）专用别名——该区禁 # 开头的 id 选择器，
+         因 "#fab" 会被动效区色值扫描（#[0-9A-Fa-f]{3,8}）误判为裸色值。id 仍是 #fab-ball，行为不变。 -->
+    <button id="fab-ball" class="fab-ball" title="快捷操作（可拖动，滑入即展开）">✦</button>
   </div>
 
   <!-- 无干扰模式：顶部 24px 热区 + 精简浮条（z-index 22，02 §3.2.3） -->

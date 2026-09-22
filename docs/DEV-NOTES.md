@@ -15,8 +15,21 @@ npm run dist     # 打包 NSIS 安装包（需管理员终端，输出到 dist/�
 
 ```
 node ./node_modules/electron-builder/cli.js --win --dir -c.win.signAndEditExecutable=false
-"C:\Users\71941\AppData\Local\electron-builder\Cache\winCodeSign\rcedit-x64.exe" dist/win-unpacked/Glean.exe --set-version-string ProductName "Glean" --set-version-string FileDescription "Glean 拾穗 - Markdown 文档管理编辑器" --set-file-version "2.7.0" --set-product-version "2.7.0"
+"C:\Users\71941\AppData\Local\electron-builder\Cache\winCodeSign\rcedit-x64.exe" dist/win-unpacked/Glean.exe --set-icon "build\icon.ico" --set-version-string ProductName "Glean" --set-version-string FileDescription "Glean 拾穗 - Markdown 文档管理编辑器" --set-file-version "2.8.0" --set-product-version "2.8.0"
 ```
+
+> **v2.8 #1 修复**：rcedit 命令补 `--set-icon`——现象：任务栏/资源管理器显示 Electron 默认图标。
+> 根因：`signAndEditExecutable=false` 跳过自动 rcedit 后，手工补元信息的命令只写了
+> `--set-version-string` / `--set-file-version`，没人给 exe 打图标资源。
+> 同时 `build.files` 白名单补 `build/icon.ico`（asar 内没有它 → `main.js` 的 `fs.existsSync`
+> 判空 → 窗口图标静默回落 Electron 默认）。
+> **核验状态（2026-09-22，S4 复审修）**：已按 `scripts/build/_stage280.py` stage 并
+> `asar pack` 出 `build-tmp/app-2.8.0.asar`，`node _check_v28.js build-tmp/app-2.8.0.asar`
+> 的 #1 产物断言**全绿**（asar 内含 `build/icon.ico`、ICO 魔数 `00000100`、与源文件
+> md5 `37358f01f463be1c33185a797821ada5` 字节级一致）。
+> **仍未核验**：exe 资源图标（rcedit 段，需先 `electron-builder --dir`）与最终
+> `dist/Glean-便携版-2.8.0.zip` —— 本轮**不出包**，故这两项记「修复完成、验收挂起」，
+> 出包后跑 `node _check_v28.js dist/Glean-便携版-2.8.0.zip` 复核，**不得据 asar 全绿判放行**。
 
 > `productName` 是 `Glean`，所以免签后产物是 `dist/win-unpacked/Glean.exe`；rcedit 补的元信息要与上一版同格式（`Glean 拾穗 - Markdown 文档管理编辑器`），核验方式：`node build-tmp/_exestr.js dist/win-unpacked/Glean.exe` 应能扫出该串与版本号。
 
@@ -248,13 +261,15 @@ node ./node_modules/electron-builder/cli.js --win --dir -c.win.signAndEditExecut
 主进程业务逻辑可在纯 Node 下跑冒烟测试：用 `Module._resolveFilename` 劫持 `require('electron')` 返回 stub 对象，再直接调用注册的 IPC handler，在临时沙箱目录里验证建/读/写/改/移/删/搜/导出。注意 stub 调用 handler 时要传 `event` 占位参数（`handler({}, ...args)`），否则参数错位。
 
 ```
-node smoke.test.js   # IPC / 模板 / 文件操作 / 字体槽与阅读形式 链路（153 项断言，含 v2.6 组）
+node smoke.test.js   # IPC / 模板 / 文件操作 / 字体槽与阅读形式 链路（158 项断言，含 v2.6 组与 v2.8 #4 待办模板）
 node theme.test.js   # 主题色板完整性 + WCAG AA 对比度（164 项断言）
 ```
 
-> v2.5~v2.7 追加的核验脚本：`_probe_v23.js`（渲染层 133，含 D8 行为级）、`_probe_sync.js`（同步弹窗 53）、`_wcag_v23.js`（84）、`_check_v24_features.js`（12）、`_check_v24_d1d2.js`（17）、`_verify_launch.js`（49）、`_check_v27.js`（v2.7 迭代专项 106）、`_check_asar270.js`（打包产物结构 + require 链路 136）、`_check_asar_requires.js`（asar 内 require 链闭合，无数字断言）、`bash _launch_check.sh`（真实启动 16）、`bash _all_checks_270.sh`（12 道防线一键汇总）。
+> v2.5~v2.8 追加的核验脚本：`_probe_v23.js`（渲染层 133，含 D8 行为级）、`_probe_sync.js`（同步弹窗 53）、`_wcag_v23.js`（84）、`_check_v24_features.js`（12）、`_check_v24_d1d2.js`（17）、`_verify_launch.js`（49）、`_check_v27.js`（v2.7 迭代专项 108）、`_check_v28.js`（v2.8 专项：图标 / 预览恢复 / 折叠作用域 / FAB hover / 波纹 / 卡片化 / 待办写闸）、`_check_asar270.js`（打包产物结构 + require 链路 136）、`_check_asar_requires.js`（asar 内 require 链闭合，无数字断言）、`bash _launch_check.sh`（真实启动 16）、`bash _all_checks_270.sh`（12 道防线一键汇总）。
 
-> **打包链（v2.7 实测口径）**：`scripts/build/_stage270.py`（按 `build.files` 白名单 stage，自动剔除 `*.md`/`*.d.ts`/`*.map`/test 目录）→ `asar.createPackage` → `node _check_asar270.js` + `node _check_asar_requires.js` → electron-builder `--dir` → rcedit 补元信息 → `scripts/build/_pkg270.py` 装配便携版（换 asar / 补 outputs 与说明）→ `scripts/build/_zip270.py` → `scripts/build/_extract_zip_asar270.py` 四方 md5 对表 → `bash _launch_check.sh`。
+> **v2.8 #4 待办独立视图**：数据口径取「跨全库扫 checkbox 行」（主进程 `todo:scan`，按 `libraryId` + `mtime` 缓存，上限 2000 条），**不是**只读「待办事项」类型文档——会议记录 / 日记里的 `- [ ]` 小节也是真待办。条目勾选走 `todo:toggle`，**三道写闸缺一不可**：① 行内容重验（目标行剥掉 checkbox 前缀后与条目 `text` 全等；不等则在 ±5 行窗口内按 text 精确匹配，**唯一命中**才写并回传补偿后的真实行号，零 / 多命中一律 `LINE_MOVED` 拒写，绝不做子串 / 模糊匹配）② mtime 比对（变了仍走 ① 重验，文本对上即允许写，出参带 `mtimeChanged` 留痕）③ dirty 协调（`rel === currentRel` 且编辑器有未保存改动时，渲染层先 `askConfirm` + `save()` 再回写——不静默写、也不直接拒）。聚合视图**只写状态位**（只换 `[ ]` / `[x]` 一处字节），不改文字不删行；内容改动一律 `openTodoSource` 回源文档打开并按行号占全文比例滚动。`_check_v28.js` 的 C5 段做渲染层行为级断言（分组 / 筛选 / 折叠 / roving 键盘 / 闸三弹层），D 段用临时库跑 `todo:scan` / `todo:toggle` **真读写**逐闸断言。
+
+> **打包链（v2.7 实测口径）**：`scripts/build/_stage270.py`（按 `build.files` 白名单 stage，自动剔除 `*.md`/`*.d.ts`/`*.map`/test 目录）→ `asar.createPackage` → `node _check_asar270.js` + `node _check_asar_requires.js` → electron-builder `--dir` → rcedit 补元信息（**v2.8 起必须带 `--set-icon`**）→ `scripts/build/_pkg270.py` 装配便携版（换 asar / 补 outputs 与说明）→ `scripts/build/_zip270.py` → `scripts/build/_extract_zip_asar270.py` 四方 md5 对表 → `bash _launch_check.sh` → `node _check_v28.js`（v2.8 新增：zip 内 asar 的图标核验等专项）。
 > 打包脚本已从 `build-tmp/` 迁到 `scripts/build/` 入库（`build-tmp/` 整体进 `.gitignore`）；下个版本复制上一版脚本改版本号即可，历史版本在 git 里。
 > 两个必须记住的坑：① `glob_match` 里 `relpath` 的 `\` 与 pattern 的 `/` 必须先归一化，否则 `lib/markmap/**`、`node_modules/**` 这类多级 pattern **静默全漏拷**；② 白名单要包含**传递依赖**（`abort-controller`/`event-target-shim`/`base64-js`/`ieee754`），否则 asar 结构核验全绿但真跑到那条分支才炸。
 

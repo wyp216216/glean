@@ -140,8 +140,8 @@ function call(ch, ...args) {
   const tpls = await call('templates:list');
   const ids = tpls.map((t) => t.id);
   console.log('[3] 模板 %d 套：%s', tpls.length, ids.join(', '));
-  ok(tpls.length === 6, `模板应 6 套，实际 ${tpls.length}`);
-  for (const need of ['blank', 'excerpt', 'reading', 'diary', 'meeting', 'tech']) {
+  ok(tpls.length === 7, `模板应 7 套，实际 ${tpls.length}`); // v2.8 #4：新增待办模板（规范一 §4 保留），6→7
+  for (const need of ['blank', 'excerpt', 'reading', 'diary', 'meeting', 'tech', 'todo']) {
     ok(ids.includes(need), `缺少模板 ${need}`);
   }
   ok(
@@ -175,7 +175,7 @@ function call(ch, ...args) {
       ok(content.includes('测试-' + t.id), `模板 ${t.id} 未注入标题`);
     }
   }
-  console.log('[5] 6 套模板各建一份文档 ✓');
+  console.log('[5] 7 套模板各建一份文档 ✓');
 
   // [6] 建子目录 + 在子目录里建文件
   const mk = await call('file:create', '', '子目录', 'dir');
@@ -362,7 +362,7 @@ function call(ch, ...args) {
   const cssH = fs.readFileSync(path.join(__dirname, 'styles.css'), 'utf-8');
   const fabCount = (srcR.slice(srcR.indexOf('const FAB_ACTIONS')).match(/\{ id: '/g) || []).length;
   ok(fabCount === 12, 'R3：FAB_ACTIONS 应为 12 项，实际 ' + fabCount);
-  ok(srcR.includes('const R = 96;') && srcR.includes('Math.PI * 2'), 'R3：环形菜单 R=96 全圆均布 + 视口钳制');
+  ok(srcR.includes('const FAB_RING_R = 96;') && srcR.includes('Math.PI * 2'), 'R3：环形菜单 R=96 全圆均布 + 视口钳制（v2.8 #6 常量收拢后锚 FAB_RING_R）');
   ok(srcR.includes('TOPBAR_SECONDARY') && idxH.includes('id="btn-more"') && idxH.includes('id="more-menu"'), 'R1：顶栏「⋯」收纳（btn-more + more-menu + 清单）');
   ok(srcR.includes('topbarCompact: true'), 'R1：settings.topbarCompact 默认 true');
   ok(idxH.includes('id="btn-lib-path"') && cssH.includes('.lib-caret'), 'R2：库路径折叠（箭头 + 收起样式）');
@@ -388,8 +388,8 @@ function call(ch, ...args) {
     'D10：sanitizeMindmapOpts 归一化（非函数 lineWidth 删除）');
   ok(srcR.includes("typeof mmInstance.options.lineWidth !== 'function'"), 'D10：applyMindmapStyle 污染自愈');
   // D8 悬浮球环心=2×球心（坐标系错配）
-  ok(srcR.includes('const R = 96;') && srcR.includes('const vcx = Math.min(Math.max(cx, M)'),
-    'D8：相对球心偏移 + 虚拟环心钳制');
+  ok(srcR.includes('const FAB_RING_R = 96;') && srcR.includes('const vcx = Math.min(Math.max(cx, M)'),
+    'D8：相对球心偏移 + 虚拟环心钳制（v2.8 #6 后钳制收拢在 fabRingCenter，锚 FAB_RING_R）');
   ok(srcR.includes("b.style.left = (ox + dx - 17) + 'px';"), 'D8：写入相对偏移而非视口坐标');
   // D9 列表条目半透明残留
   ok(/@keyframes list-in[^}]*\}[\s\S]*?to\s*\{\s*opacity:\s*1/.test(cssH) || /@keyframes list-in\s*\{[^]*?to\s*\{\s*opacity:\s*1;\s*transform:\s*none;\s*\}/.test(cssH),

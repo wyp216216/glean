@@ -196,13 +196,13 @@ console.log('\n--- R3 模板关联与类型工具列（三处一致链） ---');
   const tplBlock = M.slice(M.indexOf('const TEMPLATES'), M.indexOf('templates:list') > 0 ? M.indexOf('templates:list') : M.length);
   const defs = M.match(/id: '([a-z]+)',[\s\S]{0,400}?type: '([a-z]*)'/g) || [];
   const pairs = defs.map((s) => { const m = s.match(/id: '([a-z]+)',[\s\S]*?type: '([a-z]*)'/); return { id: m[1], type: m[2] }; });
-  ok(pairs.length >= 6, 'TEMPLATES 六套均补 type 字段', pairs.map((p) => p.id + '=' + (p.type || '∅')).join(' '));
+  ok(pairs.length >= 7, 'TEMPLATES 七套均补 type 字段', pairs.map((p) => p.id + '=' + (p.type || '∅')).join(' '));
   const typed = pairs.filter((p) => p.type);
-  ok(typed.length === 5, '五套参与类型归档（blank 无类型归属）', typed.map((p) => p.id + ':' + p.type).join(' '));
+  ok(typed.length === 6, '六套参与类型归档（blank 无类型归属）', typed.map((p) => p.id + ':' + p.type).join(' '));
   // 编排 id → type
   const typeOf = {}; pairs.forEach((p) => { typeOf[p.id] = p.type; });
   // 每套非 blank 模板的 body 必须含 **标签：** 行，且与 type 对应的 label 一致
-  const labels = { diary: '日记', note: '摘抄笔记', meeting: '会议周报' };
+  const labels = { diary: '日记', note: '摘抄笔记', meeting: '会议周报', todo: '待办事项' }; // v2.8 #4：+待办
   for (const p of typed) {
     const at = tplBlock.indexOf("id: '" + p.id + "'");
     const seg = tplBlock.slice(at, at + 1600);
@@ -221,7 +221,7 @@ console.log('\n--- R3 模板关联与类型工具列（三处一致链） ---');
     && /key: 'meeting'[\s\S]{0,120}?defPath: '会议'/.test(RDefs),
     'TYPE_DEFS 三类 defPath 缺省 日记/笔记/会议');
 }
-ok(/typePaths: \{ diary: '日记', note: '笔记', meeting: '会议' \}/.test(M), 'defaults 预置 typePaths 三键');
+ok(/typePaths: \{ diary: '日记', note: '笔记', meeting: '会议', todo: '待办' \}/.test(M), 'defaults 预置 typePaths 四键（v2.8 #4 +待办）');
 ok(/<div id="type-dock" class="type-dock"><\/div>/.test(H), 'index.html 有 #type-dock 类型工具列容器');
 ok(/\.type-dock \{/.test(S) && /\.type-row \{/.test(S) && /\.tadd/.test(S),
   'styles.css：类型工具列 / 行 / ＋钮 样式齐备（＋钮默认隐藏，hover 显形）');

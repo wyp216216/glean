@@ -44,6 +44,21 @@ contextBridge.exposeInMainWorld('api', {
   exportPdf: (rel) => ipcRenderer.invoke('export:pdf', rel),
   exportMindmap: (payload) => ipcRenderer.invoke('export:mindmap', payload), // v2.5 R5 脑图导出
 
+  // ---------- v2.8 #4（规范五：待办聚合视图）----------
+  // todo:scan 全库扫 checkbox 行（主进程做 IO + mtime 缓存）；todo:toggle 只改 checkbox 状态位
+  todoScan: (args) => ipcRenderer.invoke('todo:scan', args),
+  todoToggle: (args) => ipcRenderer.invoke('todo:toggle', args),
+
+  // ---------- v2.9 P1（SQLite 索引 + 统计聚合，契约冻结于 docs/v2.9 SQLite 落地方案.md §3.6）----------
+  // 渲染层不做任何聚合：主进程用 SQL 算完、直接返回 ECharts 能吃到的结构（xAxis + series）。
+  // 统一失败口径：{ ok:false, error:'INDEX_UNAVAILABLE' | 'BAD_RANGE' } → 前端画空图 + 提示。
+  statsWordsSeries: (args) => ipcRenderer.invoke('stats:words-series', args),   // { libraryId, dim, from, to, docType }
+  statsSourceDist: (args) => ipcRenderer.invoke('stats:source-dist', args),     // { libraryId, by, limit }
+  statsTodoRate: (args) => ipcRenderer.invoke('stats:todo-rate', args),         // { libraryId, from, to }
+  statsOverview: (args) => ipcRenderer.invoke('stats:overview', args),          // { libraryId, type, range }
+  // 首次建库/增量索引的进度事件（建窗后台跑，UI 可显示「正在建立文档索引 n/N」）
+  onIndexProgress: (cb) => ipcRenderer.on('stats:index-progress', (_e, d) => cb(d)),
+
   // 外部变更通知
   onExcerptsChanged: (cb) => ipcRenderer.on('excerpts:changed', () => cb()),
   // v2.2 主进程通知（userData 迁移回退等）→ 渲染层 toast

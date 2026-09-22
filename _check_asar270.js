@@ -17,8 +17,8 @@ const top = list.filter((p) => /^\/[^/]+$/.test(p)).map((p) => p.slice(1));
 
 // 一级：顶层
 ok(['package.json', 'main.js', 'preload.js', 'index.html', 'renderer.js', 'styles.css',
-  'fonts', 'sync', 'ai', 'node_modules', 'mcp-server.js', 'lib'].every((n) => top.includes(n)),
-'顶层 12 项齐备（v2.7 新增 ai/）', top.join(','));
+  'fonts', 'sync', 'ai', 'db', 'node_modules', 'mcp-server.js', 'lib'].every((n) => top.includes(n)),
+'顶层 13 项齐备（v2.9 P1 新增 db/）', top.join(','));
 
 // 二级：package.json
 const pkg = JSON.parse(asar.extractFile(ASAR, 'package.json').toString('utf8'));
@@ -58,7 +58,9 @@ ok(/append_diary/.test(mcp) && /list_docs/.test(mcp) && /search_notes/.test(mcp)
   && /read_note/.test(mcp) && /recent_notes/.test(mcp) && /list_diary/.test(mcp), 'MCP 6 工具齐备');
 ok(/startsWith\(root \+ path\.sep\)/.test(mcp), '越库防护（路径前缀校验）');
 ok(/diaryEnsure/.test(pre) && /onOpenRel/.test(pre), 'preload v2.4 两通道');
-ok((main.match(/ipcMain\.handle\(/g) || []).length === 27, 'IPC 通道数=27（+export:mindmap）',
+// v2.9 P1 校正：v2.7 的 27 条 → v2.8 加 todo:scan/todo:toggle（2）→ 29；v2.9 P1 加 stats:*（4）→ 33。
+// （v2.8 那两条当时没同步到这个脚本，因为本轮「先不出包」没跑打包链；此处一次性校正到位。）
+ok((main.match(/ipcMain\.handle\(/g) || []).length === 33, 'IPC 通道数=33（v2.7 的 27 + v2.8 的 2 + v2.9 P1 的 4 条 stats:*）',
   String((main.match(/ipcMain\.handle\(/g) || []).length));
 
 // 四级 B：v2.4 C1-C3 收纳 + 悬浮球（保持项）
@@ -196,7 +198,7 @@ console.log('  --- v2.7 新增（R1~R6 · D1~D3 · R5）---');
 // 包完整性：ai 模块本体与 require 链路
 ok(list.includes('/ai/index.js'), '★ ai/index.js 本体在包内（v2.2 #1 教训：只进 package.json 列表不算数）');
 ok(/require\('\.\/ai\/index'\)\.createAi\(/.test(main), '★ main.js 挂载 ai 模块（require 链路闭合）');
-ok((main.match(/ipcMain\.handle\(/g) || []).length === 27, 'main.js IPC 仍 27 条（ai 的 5 条在模块内自治）',
+ok((main.match(/ipcMain\.handle\(/g) || []).length === 33, 'main.js IPC 33 条（27 + v2.8 的 2 + v2.9 P1 的 4；ai 的 5 条在模块内自治）',
   String((main.match(/ipcMain\.handle\(/g) || []).length));
 ok((aiMod.match(/ipcMain\.handle\(/g) || []).length === 5, 'ai/index.js 注册 5 条 IPC（config:get/set · test · chat · abort）',
   String((aiMod.match(/ipcMain\.handle\(/g) || []).length));
@@ -259,6 +261,53 @@ ok(/let fabLocked = false;/.test(ren) && /function scheduleFabClose\(\)/.test(re
   && /document\.addEventListener\('mousemove', \(e\) => \{/.test(ren) && /fabEl\.contains\(e\.target\)/.test(ren),
   'R6 滑入即展示状态机（mousemove 子树判定 + 180ms 消抖）');
 ok(/fabMaskEl\.classList\.toggle\('open', !!withMask\)/.test(ren), 'R6 遮罩仅锁定态（滑入展开不挂）');
+
+// ========== v2.9 P1 断言组（SQLite 数据层 · 纯 wasm 随包） ==========
+console.log('  --- v2.9 P1 新增（db/ + node-sqlite3-wasm 随包）---');
+// 模块本体与迁移文件必须真在包内（v2.2 #1 教训：只进 build.files 列表不算数）
+ok(list.includes('/db/db.js'), '★ db/db.js 本体在包内');
+ok(list.includes('/db/stats.js'), '★ db/stats.js 本体在包内');
+ok(list.includes('/db/migrations/0001_init.sql'), '★ db/migrations/0001_init.sql 在包内（漏了则首次建库无声失败）');
+ok(/require\('\.\/db\/db'\)/.test(main) && /require\('\.\/db\/stats'\)/.test(main), '★ main.js require 链路闭合（db/db + db/stats）');
+// node-sqlite3-wasm：纯 wasm，0 依赖、无需 asarUnpack（.wasm 走 fs.readFileSync 字节，不是 dlopen）
+ok(list.includes('/node_modules/node-sqlite3-wasm/package.json'), '★ node-sqlite3-wasm/package.json 在包内');
+ok(list.includes('/node_modules/node-sqlite3-wasm/dist/node-sqlite3-wasm.js'), '★ node-sqlite3-wasm JS 本体在包内');
+ok(list.includes('/node_modules/node-sqlite3-wasm/dist/node-sqlite3-wasm.wasm'), '★ sqlite3 .wasm 在包内（缺它 = 真启动才炸）');
+{
+  const dbMod = read('db/db.js');
+  const stMod = read('db/stats.js');
+  const mig = read('db/migrations/0001_init.sql');
+  ok(/require\('node-sqlite3-wasm'\)/.test(dbMod), 'db.js 才 require wasm（main.js 不直接引，纯 Node 冒烟不加载）');
+  ok(/PRAGMA journal_mode = DELETE;/.test(dbMod) && /PRAGMA synchronous  = FULL;/.test(dbMod)
+    && /PRAGMA foreign_keys = ON;/.test(dbMod) && /PRAGMA busy_timeout = 4000;/.test(dbMod),
+    '连接级 PRAGMA 四条齐备（不用 WAL，避免 -wal/-shm 派生文件）');
+  ok(/integrity_check/.test(dbMod) && /degrade\(/.test(dbMod), 'DB 降级红线：integrity_check 失败即降级，异常不冒泡');
+  ok(/DB_UNAVAILABLE/.test(dbMod), '统一降级错误码 DB_UNAVAILABLE');
+  ok(/CREATE TABLE IF NOT EXISTS documents/.test(mig) && /book_title/.test(mig)
+    && /due_date/.test(mig) && /scope/.test(mig) && /CREATE TABLE IF NOT EXISTS doc_people/.test(mig)
+    && /CREATE TABLE IF NOT EXISTS stats_daily/.test(mig), '0001_init.sql 与《方案》§3.1 同构（含 book_title/due_date/scope）');
+  ok(!/source\s+TEXT/.test(mig), 'doc_people 无 source 列（§3.6 定案）');
+  ok(/function bucketDocuments/.test(stMod) && /function distribute/.test(stMod) && /function todoStats/.test(stMod)
+    && /function streakAndHeatmap/.test(stMod) && /function meetingStats/.test(stMod),
+    'db/stats.js 五个聚合单一真源齐备');
+  // 口径防漂：stats:* handler 里不得出现内联 SQL
+  const statsBlock = main.slice(main.indexOf("ipcMain.handle('stats:words-series'"), main.indexOf('function initDbIndex'));
+  ok(!/SELECT |INSERT |UPDATE |DELETE /i.test(statsBlock), '★ stats:* handler 内零内联 SQL（只有编排，零口径漂移风险）');
+}
+// preload 四通道 + 进度事件
+ok(/statsWordsSeries:/.test(pre) && /statsSourceDist:/.test(pre) && /statsTodoRate:/.test(pre)
+  && /statsOverview:/.test(pre) && /onIndexProgress:/.test(pre), 'preload stats 四通道 + 进度事件齐备');
+// 降级与迁移链路
+ok(/DATA_MARKERS = \['settings\.json', 'sync-config\.json', 'sync-state\.json', 'glean\.db'\]/.test(main),
+  '★ DATA_MARKERS 两处共用的数组已含 glean.db（漏了则「只有 db 的旧目录」整场迁移被跳过）');
+ok(/scanCheckboxLines\(/.test(main) && /scope: inSection \? 'meeting_todo_section' : 'body'/.test(main),
+  'scanCheckboxLines 抽取（待办视图与索引层共用同一段解析）');
+ok(/ON CONFLICT\(day, library_id\) DO UPDATE SET todos_done = todos_done \+ excluded\.todos_done/.test(main),
+  'todos_done 净额制（UPSERT 累加，可为负）');
+ok(/const prevDone = \/\\\[\[xX\]\\\]\/\.test\(lines\[idx\]\)/.test(main), '前值取「落盘前的磁盘状态」（不认渲染层目标态）');
+ok(/const INDEX_BATCH = 50;/.test(main) && /setImmediate/.test(main), '首次建库分批 50 篇 + setImmediate 让出事件循环');
+ok(/statsEpochDay/.test(read('db/db.js')) && /app_kv/.test(read('db/migrations/0001_init.sql')),
+  '趋势起点 stats_epoch_day 播种链路齐备');
 
 console.log('=======================================');
 console.log('asar 核验：' + pass + ' 通过 / ' + fail + ' 失败');

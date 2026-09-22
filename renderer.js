@@ -18,12 +18,13 @@ function toggleLibPath(force) {
   }
 }
 // v2.6 R11：侧栏工具区整块折叠（库路径/搜索/视图/搜正文/分类）——持久化 + 图标镜像
+// v2.8 #5：作用域扩展为侧栏中部全部内容（+ 类型工具列 / 文档窗格），文案同步
 function applySideFold() {
   document.body.classList.toggle('side-tools-folded', !!settings.sidebarPanelFold);
   if (btnLibPath) {
     btnLibPath.title = settings.sidebarPanelFold
-      ? '展开工具区（库路径 / 搜索 / 视图 / 分类）'
-      : '收起工具区（库路径 / 搜索 / 视图 / 分类）';
+      ? '展开侧栏内容（路径 / 搜索 / 视图 / 分类 / 类型 / 文档列表）'
+      : '收起侧栏内容（路径 / 搜索 / 视图 / 分类 / 类型 / 文档列表）';
   }
 }
 function toggleSideFold() {
@@ -60,6 +61,7 @@ const typeChipsEl = el('type-chips');
 const typeDockEl = el('type-dock'); // v2.7 R3：类型工具列（常显，不随工具区折叠）
 const treeEl = el('tree');
 const listEl = el('list');
+const todoPaneEl = el('todo-pane'); // v2.8 #4 待办聚合视图面板（与 #tree/#list 同级，不参与工具区折叠）
 const dirTextEl = el('dir-text');
 const btnRandom = el('btn-random');
 
@@ -78,6 +80,8 @@ const btnTheme = el('btn-theme');
 const btnViewTree = el('btn-view-tree');
 const btnViewList = el('btn-view-list');
 const btnViewDiary = el('btn-view-diary'); // v2.4 F1 日记视图
+// v2.9 P2：#btn-view-todo 已从 .view-toggle 删除，待办入口改挂 #type-dock 第四行
+// （入口坐标变了，view 值 'todo' 与 #todo-pane 容器完全不变）。故此处不再有 btnViewTodo。
 
 const readerEl = el('reader');
 const contentEl = el('content');
@@ -169,16 +173,27 @@ const LINE_HEIGHTS = [1.8, 2, 2.4];
 const FONT_MIN = 14;
 const FONT_MAX = 22;
 const TYPE_ORDER = ['现代散文随笔', '古典诗词文赋', '中外文学经典'];
-// v2.7 R3：类型工具列定义（17 需求 R3 拍板三类）。
+// v2.7 R3：类型工具列定义（17 需求 R3 拍板三类；v2.9 P2 待办升为第四行入口）。
 // type 列的取值 = 文档「**标签：**」行的首个标签（main.js parseTags → it.type），必须与
 // 主进程 TEMPLATES[].type 以及模板 body 里的标签行三处一致——同组模板统一打同一个标签，
 // 否则同类文档会散到不同列里。
+//
+// ★ v2.9 P2：match[] = 该类型在「已落库 it.type」上的匹配集（键 → 落库值）。
+//   口径与主进程 db/stats.js 的 TYPE_KEY_TO_DOC_TYPES **必须一致**：那是统计口径真源，
+//   这里只服务侧栏列表筛选。note 必须收编三档作者自动分类——真实摘抄库里大量文档
+//   没有「**标签：**」行（如 2026-09-20_荷塘月色.md 只有「**作者：**」行），
+//   其 it.type 取的是作者分类；只match '摘抄笔记' 会让摘抄视图在真实库显示 0 条。
+//   改这张表必须同步改 db/stats.js 那张，反之亦然（同一张表、两个消费点）。
 const TYPE_DEFS = [
-  { key: 'diary',   label: '日记',     icon: '☀', tpl: 'diary',   defPath: '日记' },
-  { key: 'note',    label: '摘抄笔记', icon: '❝', tpl: 'excerpt', defPath: '笔记' },
-  { key: 'meeting', label: '会议周报', icon: '👥', tpl: 'meeting', defPath: '会议' },
+  { key: 'diary',   label: '日记',     icon: '☀', tpl: 'diary',   defPath: '日记', match: ['日记'] },
+  { key: 'note',    label: '摘抄笔记', icon: '❝', tpl: 'excerpt', defPath: '笔记',
+    match: ['摘抄笔记', '现代散文随笔', '古典诗词文赋', '中外文学经典'] },
+  { key: 'meeting', label: '会议周报', icon: '👥', tpl: 'meeting', defPath: '会议', match: ['会议周报'] },
+  // v2.9 P2：待办升为第 type-dock 第四行（入口从 .view-toggle 第四段迁入，UI 规范 E1）
+  { key: 'todo',    label: '待办事项', icon: '☑', tpl: 'todo',    defPath: '待办', match: ['待办事项'] },
 ];
 function typeDef(key) { return TYPE_DEFS.find((d) => d.key === key) || null; }
+function typeDefByLabel(label) { return TYPE_DEFS.find((d) => d.label === label) || null; }
 // 归档路径（相对当前库）：用户可在类型工具列右键修改；缺省回落到定义里的 defPath
 function typePathOf(key) {
   const m = (settings.typePaths && typeof settings.typePaths === 'object') ? settings.typePaths : {};
@@ -1860,22 +1875,70 @@ libSelect.addEventListener('change', async () => {
 });
 
 // ===== 视图切换 =====
+// v2.9 P2（UI 规范块 E §E2）：view 由 tree|list|diary 三值扩到六值
+//   tree | list | diary | note | meeting | todo
+// 面板落点：tree → #tree；list / note / meeting → #list（摘抄·会议复用列表面板，只改过滤口径与
+// 分组维度）；diary → #list（既有 renderDiary 本就渲染进 #list）；todo → #todo-pane（v2.8 既有）。
+// 沿用既有 setView() + persist({ sidebarView })，不新增状态管理、不新增面板。
 function setView(v) {
+  const prev = view; // v2.9 P2：类型视图 → 结构视图时要用（见下方「回结构视图清类型过滤」）
   view = v;
   btnViewTree.classList.toggle('active', v === 'tree');
   btnViewList.classList.toggle('active', v === 'list');
   btnViewDiary.classList.toggle('active', v === 'diary'); // v2.4 F1
+  // ★ #list 是三个视图共用的宿主面板（list / diary / note / meeting）。判据漏掉 diary 会让
+  //   日记视图把内容渲染进一个 display:none 的面板里（面板可见性必须与渲染目标一致）。
+  const inListPane = v === 'list' || v === 'diary' || v === 'note' || v === 'meeting';
+  // note / meeting 是「列表面板 + 类型过滤」的组合，进入时必须把 currentType 对齐到该类型标签：
+  //   ① 启动恢复 view='note' 时 tagSelection 里可能记着别的标签 → 不对齐列表会空；
+  //   ② 列表过滤 / prev-next 序列 / 统计口径都靠 currentType，一处对齐三处一致。
+  //   diary 不在此列（renderDiary 自渲染，不走 matchesFilters）。
+  if (v === 'note' || v === 'meeting') {
+    const d = typeDef(v);
+    if (d && currentType !== d.label) { currentType = d.label; setTagMemory(currentType); }
+  }
+  // ★ v2.9 P2：从「内容类型视图」回「结构视图」（tree / list）时清掉类型过滤。
+  //   结构视图的语义是「换排列（全库）」，类型过滤只属于①类型视图 ②列表视图内的 #type-chips 胶囊。
+  //   不清的后果：点完「摘抄笔记」再点「列表」，只看到那 3 条，用户以为文档丢了；
+  //   更隐蔽的是 prev / next 序列（sequence() 也走 matchesFilters）被悄悄收窄到一类，Ctrl+↓ 跳不出摘抄。
+  //   旧 v2.7 的「列表内按类型筛」语义一条没丢——胶囊仍是它的入口。
+  if ((v === 'tree' || v === 'list') && ['diary', 'note', 'meeting', 'todo'].indexOf(prev) >= 0 && currentType) {
+    currentType = '';
+    setTagMemory('');
+  }
   treeEl.classList.toggle('hidden', v !== 'tree');
-  listEl.classList.toggle('hidden', v !== 'list');
+  listEl.classList.toggle('hidden', !inListPane);
+  // 类型筛选胶囊只属于「列表视图」这一档；它与 type-dock 行是两套独立语义（详见 renderTypeDock 注释）
   typeChipsEl.classList.toggle('hidden', v !== 'list');
+  if (todoPaneEl) todoPaneEl.classList.toggle('hidden', v !== 'todo'); // v2.8 #4
+  renderTypeDock(); // v2.9 P2：dock 行 active 跟随 view（不再跟 currentType）
   persist({ sidebarView: v });
   if (v === 'tree') renderTree();
   else if (v === 'diary') renderDiary();
+  else if (v === 'todo') renderTodo(); // v2.8 #4：进视图时全量扫（主进程 mtime 缓存，重扫廉价）
   else renderList();
 }
+/**
+ * v2.9 P2：进入内容类型视图（type-dock 行点击的唯一入口）。
+ * 待办视图是跨文档聚合（#todo-pane），不按类型过滤 → 不动 currentType（避免污染 prev/next 序列）。
+ */
+function enterTypeView(key) {
+  const d = typeDef(key);
+  if (!d) return;
+  if (key !== 'todo') { currentType = d.label; setTagMemory(currentType); }
+  setView(key);
+}
+/**
+ * v2.9 P2：是否处于「列表面板族」视图。
+ * #list 面板在 list / note / meeting 三档下渲染同一套 .item 列表（只差过滤口径），
+ * 因此列表指示条 / 日期过滤 / 全文搜索 / prev-next 序列都要认这三档。
+ * 单处定义，避免四处各写一遍 === 链（diary 走自渲染，不在此列——与 v2.8 前行为一致）。
+ */
+function inListPaneView() { return view === 'list' || view === 'note' || view === 'meeting'; }
 btnViewTree.addEventListener('click', () => setView('tree'));
 btnViewList.addEventListener('click', () => setView('list'));
 btnViewDiary.addEventListener('click', () => setView('diary'));
+// v2.9 P2：待办入口不再有独立按钮——由 #type-dock 第四行（renderTypeDock → enterTypeView）承担
 
 // ===== 数据刷新 =====
 async function refresh(silent) {
@@ -1895,8 +1958,10 @@ async function refresh(silent) {
   items = listRes.items || [];
   renderTypeChips();
   renderTree();
-  if (view === 'list') renderList(silent); // v2.6 D9：silent=外部变更，不重播交错入场
+  // v2.9 P2：list / note / meeting / diary 四种视图共用 #list 面板（note、meeting 只差过滤口径）
+  if (view === 'list' || view === 'note' || view === 'meeting') renderList(silent); // v2.6 D9：silent=外部变更，不重播交错入场
   if (view === 'diary') renderDiary(); // v2.4 F1：外部变更/新建后日记视图同步
+  if (view === 'todo') renderTodo(silent); // v2.8 #4：外部变更/切库后待办视图同步（主进程按 mtime 自然重扫变动文件）
 }
 
 function resolveInitialFile() {
@@ -2028,9 +2093,25 @@ function setTagMemory(tagId) {
 function syncTagSelection() {
   const remembered = currentTagMemory();
   if (!remembered) { currentType = ''; return; }
-  const exists = items.some((it) => (it.type || TAG_NONE) === remembered);
+  // v2.9 P2：存在性判定走类型匹配集——否则「摘抄笔记」的记忆会在只有作者分类档的库里被误清
+  const exists = items.some((it) => typeMatches(it, remembered));
   if (exists) currentType = remembered;
   else { currentType = ''; setTagMemory(''); }
+}
+/**
+ * v2.9 P2：类型筛选的匹配集（标签 → 允许的 `it.type` 取值集合）——**唯一实现**。
+ * 被 chips 计数 / chips 过滤 / 类型视图过滤 / 记忆校验四处共用，保证
+ * 「chip 上显示几条」与「点进去看到几条」永远一致。
+ * 非类型标签（库里自有标签如「甲」）退化为精确匹配。
+ */
+function typeMatchSet(label) {
+  const d = typeDefByLabel(label);
+  return (d && d.match && d.match.length) ? d.match : [label];
+}
+function typeMatches(it, label) {
+  if (label === TAG_NONE) return !it.type;
+  if (!label) return true;
+  return typeMatchSet(label).includes(it.type || '');
 }
 // 顺序：全部（固定第一）→ TYPE_ORDER 命中 → 其余标签按首次出现顺序 → 未分类（固定最后，仅计数>0 渲染）
 function orderedTypeKeys(counts) {
@@ -2048,6 +2129,12 @@ function renderTypeChips() {
   for (const it of items) {
     if (it.type) counts[it.type] = (counts[it.type] || 0) + 1;
     else noneCount++;
+  }
+  // v2.9 P2：类型标签（如「摘抄笔记」）的计数按匹配集统计——否则 chip 写 3、点进去看到 8 条
+  for (const d of TYPE_DEFS) {
+    if (d.match && d.match.length > 1 && d.match.some((l) => counts[l])) {
+      counts[d.label] = d.match.reduce((a, l) => a + (counts[l] || 0), 0);
+    }
   }
   typeChipsEl.innerHTML = '';
   const defs = [{ key: '', label: '全部', count: items.length }]; // 空库也只保留「全部」
@@ -2072,19 +2159,35 @@ function renderTypeChips() {
   renderTypeDock(); // v2.7 R3：类型工具列与标签 chip 双向同步选中态
 }
 
-// ===== v2.7 R3：类型工具列 =====
-// 三类各一行：点击 = 按该类型筛选（等价于点同名标签 chip）；＋ = 用该类模板新建并归档；
-// 右键 = 改归档路径。计数与目录树 / 列表同源（都来自 items）。
+// ===== v2.7 R3 类型工具列 → v2.9 P2 升级为「内容类型视图入口」 =====
+// 每行：点击 = 进入该类型视图（view = diary / note / meeting / todo）；右侧 ＋ = 用该类模板新建
+// 并归档到配置路径；右键 = 改归档路径。计数与目录树 / 列表同源（都来自 items）。
+//
+// ★ v2.9 P2：旧语义（点行 = 在列表视图里筛该类型）与新语义（点行 = 进类型视图）如何共存——
+//   拍板「各自独立，互不替代」：
+//     ① 入口层（本工具列）：点行 = 进该类型视图，active 判定 = `view === d.key`
+//        （旧判定 `currentType === d.label` 已废弃——它把「筛选了什么」误当作「我在哪个视图」）。
+//     ② 过滤层（#type-chips 胶囊，仅列表视图内可见）：点胶囊 = 在列表里筛该标签，行为一字未改。
+//   两处不共用 active：dock 行回答「我在哪个视图」，胶囊回答「列表筛了什么类型」。
+//   进类型视图时会顺带把 currentType 设为该类型标签，于是「摘抄视图」= 列表面板 + 摘抄过滤，
+//   口径天然一致；**回结构视图（目录树 / 列表）时由 setView 清掉该过滤**——结构视图的语义是
+//   「换排列（全库）」，留着过滤会让用户点完「摘抄视图」再点「列表」只看到那几条，像是文档丢了
+//   （prev / next 序列也会被悄悄收窄）。列表视图内想按类型筛，用 #type-chips 胶囊（v2.7 旧入口一条没丢）。
 function renderTypeDock() {
   if (!typeDockEl) return;
   const counts = {};
   for (const it of items) if (it.type) counts[it.type] = (counts[it.type] || 0) + 1;
+  // v2.9 P2：类型行的计数按匹配集统计（摘抄 = 摘抄笔记 + 三档作者分类），与视图里看到的条数一致
+  const countOf = (d) => (d.match && d.match.length > 1
+    ? d.match.reduce((a, l) => a + (counts[l] || 0), 0)
+    : (counts[d.label] || 0));
   typeDockEl.innerHTML = '';
   for (const d of TYPE_DEFS) {
     const path = typePathOf(d.key);
     const row = document.createElement('div');
-    row.className = 'type-row' + (currentType === d.label ? ' active' : '');
-    row.title = d.label + ' · 归档到「' + path + '」\n点击筛选 · ＋ 新建 · 右键改路径';
+    // v2.9 P2：active 跟 view 走（四类内容视图入口形态统一，不再出现「待办在别处」的不一致）
+    row.className = 'type-row' + (view === d.key ? ' active' : '');
+    row.title = d.label + ' · 进类型视图（归档到「' + path + '」）\n点击进入视图 · ＋ 新建 · 右键改路径';
 
     const ic = document.createElement('span');
     ic.className = 'ti';
@@ -2094,7 +2197,7 @@ function renderTypeDock() {
     nm.textContent = d.label;
     const ct = document.createElement('span');
     ct.className = 'tc';
-    ct.textContent = String(counts[d.label] || 0);
+    ct.textContent = String(countOf(d));
     const tp = document.createElement('span');
     tp.className = 'tp';
     tp.textContent = path;
@@ -2107,13 +2210,8 @@ function renderTypeDock() {
       e.stopPropagation();
       newFile('', { typeKey: d.key });
     });
-    row.addEventListener('click', () => {
-      currentType = currentType === d.label ? '' : d.label;
-      setTagMemory(currentType);
-      if (view !== 'list') setView('list');
-      else { renderTypeChips(); renderList(); }
-      renderTypeDock();
-    });
+    // v2.9 P2：点行 = 进入该类型视图（唯一入口函数；type-dock 行不再切换筛选胶囊）
+    row.addEventListener('click', () => enterTypeView(d.key));
     row.addEventListener('contextmenu', (e) => {
       e.preventDefault();
       e.stopPropagation();
@@ -2144,7 +2242,8 @@ let currentDate = ''; // 'YYYY-MM-DD'；'' = 不过滤
 function setDateFilter(date) {
   currentDate = date || '';
   renderDateFilter();
-  if (view !== 'list') setView('list');
+  // v2.9 P2：日期过滤对 list / note / meeting 三档都生效（不再一律弹回列表视图）
+  if (!inListPaneView()) setView('list');
   else renderList();
 }
 function renderDateFilter() {
@@ -2166,7 +2265,8 @@ function renderDateFilter() {
 // 标签 + 日期联合过滤（供 renderList / sequence 共用，保证导航与列表一致）
 function matchesFilters(it, kw) {
   if (kw && !(it.title.toLowerCase().includes(kw) || it.file.toLowerCase().includes(kw))) return false;
-  if (currentType && (currentType === TAG_NONE ? !!it.type : it.type !== currentType)) return false;
+  // v2.9 P2：类型筛选走 typeMatches（唯一实现，含类型匹配集；TAG_NONE / '' 语义不变）
+  if (!typeMatches(it, currentType)) return false;
   if (currentDate && it.date !== currentDate) return false;
   return true;
 }
@@ -2247,7 +2347,7 @@ function renderList(silent) {
 // ===== v2.3 B7 列表指示条（06 §15.2.7，修正 #8）=====
 // 全列表共享一条绝对定位竖条：translateY 过渡（normal 档），height 直接赋值不动画（只动 transform/opacity）。
 function updateListIndicator(instant, autoScroll) {
-  if (view !== 'list') return;
+  if (!inListPaneView()) return; // v2.9 P2：note / meeting 复用 #list，指示条同样要生效
   let bar = listEl.querySelector('.list-indicator');
   if (!bar) {
     bar = document.createElement('div');
@@ -2325,7 +2425,8 @@ async function renderFulltext(kw, silent) {
 
 // ===== 打开 / 渲染 =====
 function sequence() {
-  if (view === 'list' && !(fulltextEl.checked && currentKw())) {
+  // v2.9 P2：类型视图（note / meeting）下 prev/next 跟随该视图的过滤后列表（与列表视图同纪律）
+  if (inListPaneView() && !(fulltextEl.checked && currentKw())) {
     const kw = currentKw();
     return items.filter((it) => matchesFilters(it, kw)).map((it) => it.file);
   }
@@ -2346,7 +2447,7 @@ async function openFile(rel) {
   await renderCurrent();
   persist({ lastFile: { libraryId: activeLibId, rel } });
   renderTree();
-  if (view === 'list') renderList();
+  if (inListPaneView()) renderList(); // v2.9 P2：note / meeting 复用 #list，打开文档后 active 高亮要跟上
 }
 
 let lastDocEnterAt = 0; // v2.3 B3：上次进入文档的时刻（800ms 内连续切换取消动画，跨调用保持）
@@ -2362,7 +2463,24 @@ async function renderCurrent() {
     editorEl.classList.remove('hidden');
     contentEl.classList.add('hidden');
     emptyEl.style.display = 'none';
+    // v2.8 #3：编辑态滚动位置记忆（与阅读态 F13 同一套 settings.scroll，键名加 edit: 前缀防撞）
+    // v2.8 S3 复审修：恢复动作移入 requestAnimationFrame + clientHeight 守卫，与阅读态
+    // restoreScroll()（renderer.js:3204）同款口径。原实现同步读 scrollHeight/clientHeight，
+    // 启动期窗口 show:false 时 clientHeight 可能为 0 → erMax 失真 → 比例恢复越界。
+    const erRatio = settings.scroll['edit:' + activeLibId + ':' + currentRel] || 0;
+    requestAnimationFrame(() => {
+      if (editorEl.clientHeight <= 0) return; // 未完成布局不出手（守卫生效时保持顶部，绝不越界）
+      const erMax = editorEl.scrollHeight - editorEl.clientHeight;
+      if (erMax > 0 && erRatio > 0) editorEl.scrollTop = erRatio * erMax;
+    });
     editorEl.focus();
+    // v2.8 #3：预览区空白——现象：双栏（编辑+预览）态重启后预览区空白、编辑区正常。
+    // 根因：启动恢复链路里 applyPreview()（init 早期）先于 openFile() 执行，其调度的
+    // renderPreview 读到空 editorEl.value 渲染了一帧空白；而后续文档载入（renderCurrent）
+    // 不会触发预览重渲——预览重渲只有 input 事件和 setMode 两条路径，启动恢复都不经过。
+    // 修法：文档内容就绪后按当前预览态补一次渲染调度（previewSeq 保证新渲染覆盖旧帧），
+    // 顺带修复「编辑态下切换文档预览不同步」的同源问题。
+    if (document.body.dataset.preview === 'on') schedulePreviewRender(0);
   } else {
     const res = await window.api.readFile(currentRel);
     contentEl.innerHTML = res.ok ? res.html : '<p>读取失败：' + res.error + '</p>';
@@ -2795,6 +2913,11 @@ const AI_SYSTEM = '你是 Markdown 文档编辑助手。直接输出处理后的
 
 let aiCfg = { baseUrl: '', model: '', hasKey: false, keyTail: '' };
 let aiBusyReqId = '';    // 当前进行中的请求 id（'' = 空闲）
+// v2.8 S2 复审修：被「用户主动中止」的 reqId（关面板 / 点停止）。中止会产生 code 1007
+// （'已中止生成'），若照常渲染 error 气泡，会在「关掉面板再打开」时残留红条。
+// 记录 reqId 后，runAi 的收尾对该次中止改走中性态（不写红条）。reqId 全局唯一，
+// 不会与新请求撞号，故无需清理。
+let aiAbortedReqId = '';
 let aiSeq = 0;
 let aiStreamHandler = null;
 
@@ -2859,7 +2982,19 @@ function openAiPane() {
   renderAiModel();
   if (aiReady()) setTimeout(() => { try { aiInputEl.focus(); } catch {} }, 60);
 }
-function closeAiPane() { aiPaneEl.classList.remove('open'); }
+// v2.8 #2：关闭面板时一并中止进行中的流式请求——现象：面板开着时点 × 关闭，浮层状态残留
+// （「停止」钮仍挂着、气泡停在「生成中…」）。根因：closeAiPane 只摘 .open 类，不管在途请求。
+// 修法：关闭时对在途 reqId 发 aiAbort，runAi 的 finally 会复位 aiBusyReqId / 按钮态。
+// v2.8 S2 复审修：中止前记 aiAbortedReqId —— 主动关闭属「静默收尾」，runAi 不再把
+// code 1007 渲染成 red 气泡（否则重开面板时残留红条，违反「浮层状态清干净」验收）。
+function closeAiPane() {
+  aiPaneEl.classList.remove('open');
+  if (aiBusyReqId) {
+    const id = aiBusyReqId;
+    aiAbortedReqId = id;
+    try { window.api.aiAbort(id); } catch (_) {}
+  }
+}
 function toggleAiPane() {
   if (aiPaneEl.classList.contains('open')) closeAiPane();
   else openAiPane();
@@ -2967,6 +3102,7 @@ async function runAi(kind, cmd) {
     + (cmd ? '\n' + cmd : ''));
   const bubble = aiAppendBubble('assistant pending', '生成中…');
   aiBusyReqId = 'ai' + (++aiSeq);
+  const myReqId = aiBusyReqId; // v2.8 S2：finally 会清空 aiBusyReqId，收尾判定要先留住本次 id
   setAiBusy(true);
   let acc = '';
   aiStreamHandler = (d) => {
@@ -2984,6 +3120,13 @@ async function runAi(kind, cmd) {
     const res = await window.api.aiChat(aiBusyReqId, messages);
     aiStreamHandler = null;
     if (!res || !res.ok) {
+      // v2.8 S2：主动中止（关面板 / 点停止 → code 1007「已中止生成」）静默收尾为中性气泡，
+      // 不写 red 条 —— 否则用户「关掉再打开」会看到上一次中止的残留红字。
+      if (myReqId === aiAbortedReqId || (res && res.code === 1007)) {
+        bubble.className = 'ai-msg assistant';
+        bubble.textContent = '（已停止生成）';
+        return;
+      }
       bubble.className = 'ai-msg error';
       bubble.textContent = (res && res.error) || '请求失败';
       return;
@@ -2993,6 +3136,12 @@ async function runAi(kind, cmd) {
     bubble.textContent = text || '（AI 返回了空内容）';
     if (text) aiAppendDiff(s.text, text, s);
   } catch (err) {
+    // v2.8 S2：中止也可能以 reject 形式到达 —— 同样中性收尾
+    if (myReqId === aiAbortedReqId) {
+      bubble.className = 'ai-msg assistant';
+      bubble.textContent = '（已停止生成）';
+      return;
+    }
     bubble.className = 'ai-msg error';
     bubble.textContent = '请求异常：' + ((err && err.message) || String(err));
   } finally {
@@ -3105,6 +3254,8 @@ if (aiSendBtn) aiSendBtn.addEventListener('click', () => {
 });
 if (aiStopBtn) aiStopBtn.addEventListener('click', async () => {
   if (!aiBusyReqId) return;
+  // v2.8 S2：点「停止」同属用户主动中止 —— 与关面板同一收尾口径（记 reqId → 中性态不进红条）
+  aiAbortedReqId = aiBusyReqId;
   try { await window.api.aiAbort(aiBusyReqId); } catch (_) {}
 });
 if (aiInputEl) aiInputEl.addEventListener('keydown', (e) => {
@@ -3180,6 +3331,19 @@ function restoreScroll() {
     readerEl.scrollTop = max > 0 ? ratio * max : 0;
   });
 }
+// v2.8 #3：编辑态滚动记忆——编辑模式下滚的是 #editor（absolute 铺满 #reader）而非 #reader，
+// 阅读态的滚动记忆在编辑态恒为 0；双栏预览的同步以编辑器滚动为源，编辑器不回位预览就回不到位。
+let editScrollTimer = null;
+editorEl.addEventListener('scroll', () => {
+  if (!currentRel) return;
+  clearTimeout(editScrollTimer);
+  editScrollTimer = setTimeout(() => {
+    const max = editorEl.scrollHeight - editorEl.clientHeight;
+    const ratio = max > 0 ? editorEl.scrollTop / max : 0;
+    settings.scroll['edit:' + activeLibId + ':' + currentRel] = Math.round(ratio * 1000) / 1000;
+    persist({ scroll: settings.scroll });
+  }, 500); // 与阅读态滚动记忆同款 500ms 防抖
+});
 
 // ===== 翻页模式（02 §3.2.5 定稿：滚动位移式）=====
 function prefersReducedMotion() {
@@ -3639,7 +3803,7 @@ searchEl.addEventListener('input', () => {
 });
 fulltextEl.addEventListener('change', () => {
   if (fulltextEl.checked && view === 'tree') setView('list');
-  else if (view === 'list') renderList();
+  else if (inListPaneView()) renderList(); // v2.9 P2：note / meeting 档下切「搜正文」同样即时重渲
 });
 
 btnNewFile.addEventListener('click', (e) => {
@@ -3695,7 +3859,15 @@ document.addEventListener('keydown', async (e) => {
     tocPanelEl.classList.add('hidden');
     hideThemePanel();
     hideInsertPanel();
-    if (!hadPanel && isFullscreen) toggleFullscreen(); // v2.2 #11：无弹层且全屏态才退全屏
+    // v2.8 S1 复审修：本分支必须排在「先关浮层」之后。原实现把它插在浮层清理之前，
+    // 于是待办视图开着主题面板/大纲/插入面板时按 Esc → 视图跳回 list 而浮层不关，
+    // 违反上文自述优先级「有弹层先关弹层」。有关闭动作发生过就不再抢后续 Esc 语义。
+    if (hadPanel) return;
+    if (view === 'todo' && todoPaneEl && !todoPaneEl.classList.contains('hidden')) {
+      setView('list'); // v2.8 #4：待办视图 Esc 固定回列表视图（规范五 §6；面板内 Esc 由面板自身 keydown 先消费）
+      return;
+    }
+    if (isFullscreen) toggleFullscreen(); // v2.2 #11：无弹层且全屏态才退全屏
     return;
   }
   // 日历面板键盘导航（§14.4，面板打开时）：←→ 切日、PgUp/PgDn 切月、Enter 选择
@@ -5741,18 +5913,29 @@ function syncFabItems() {
     b.classList.toggle('active', on);
   });
 }
+// v2.8 #6：环几何常量收拢——摆项（fabPlaceItems）与 hover 命中判定必须用同一套数字与
+// 同一个「钳制后虚拟环心」，否则判定区和实际环错位（球贴边时环心已被向视口内平移）。
+const FAB_RING_R = 96;    // 环半径（与原 fabPlaceItems 内 R 一致）
+const FAB_ITEM_R = 17;    // 环项半径（项 34×34，定位时 -17 即半径）
+const FAB_SLACK = 21;     // 余量（阴影 + 手感缓冲，与原 M = R + 21 一致）
+function fabRingCenter() {
+  const vw = document.documentElement.clientWidth, vh = document.documentElement.clientHeight;
+  const fr = fabEl.getBoundingClientRect();
+  const cx = fr.left + fr.width / 2, cy = fr.top + fr.height / 2;
+  const M = FAB_RING_R + FAB_SLACK;
+  const vcx = Math.min(Math.max(cx, M), Math.max(M, vw - M));
+  const vcy = Math.min(Math.max(cy, M), Math.max(M, vh - M));
+  return { vcx, vcy };
+}
 function fabPlaceItems() {
   const N = FAB_ACTIONS.length;
   // v2.6 D8：坐标系统一。CSS 里 .fab-item 是 absolute、基准是 #fab-menu（钉在球心），
   // 所以写入的必须是「相对球心的偏移」——v2.5 误写视口坐标，实际环心变成 2×球心。
   // 视口钳制改在「虚拟环心」上做：球贴角时环心向视口内平移（环完整、12 项不重叠），而非逐项拍扁。
-  const R = 96;
-  const vw = document.documentElement.clientWidth, vh = document.documentElement.clientHeight;
+  const R = FAB_RING_R;
+  const { vcx, vcy } = fabRingCenter();
   const fr = fabEl.getBoundingClientRect();
   const cx = fr.left + fr.width / 2, cy = fr.top + fr.height / 2;
-  const M = R + 21; // 环外沿 113px（R+项半径17+阴影余量4）
-  const vcx = Math.min(Math.max(cx, M), Math.max(M, vw - M));
-  const vcy = Math.min(Math.max(cy, M), Math.max(M, vh - M));
   const ox = vcx - cx, oy = vcy - cy; // 虚拟环心相对球心的平移量（球在视口内时为 0）
   FAB_ACTIONS.forEach((a, i) => {
     const ang = (i / N) * Math.PI * 2;
@@ -5826,9 +6009,15 @@ function initFab() {
   let suppressMoveClick = false;
   fabBallEl.addEventListener('click', () => { if (suppressMoveClick) return; toggleFab(); });
   if (fabMaskEl) fabMaskEl.addEventListener('click', closeFab);
-  // v2.7 R6：滑入即展示——统一用 document mousemove 判定指针是否落在「球 / 环项」子树内。
+  // v2.7 R6：滑入即展示——统一用 document mousemove 判定指针是否落在命中区内。
   // 不用 mouseenter/mouseleave：从球经环上 12 项之间的空隙再回到环项时，子树的 mouseenter
   // 不会二次触发，180ms 消抖窗口无法被续命，菜单会误收。
+  // v2.8 #6：命中区修正——现象：指针从球移向环项、途经项与项之间的空隙时菜单被误收。
+  // 根因：原判定只认 fabEl 子树（球+菜单 DOM），环带空隙处 e.target 是环外元素，被判
+  // 「离开」后 180ms 消抖续不上命，菜单在用户正要点击时收掉。
+  // 修法：命中区 = 球子树 ∪ 环带几何范围（以与摆项同一套「钳制后虚拟环心」为圆心，
+  // 半径 = R96 + 项半径17 + 余量21 = 134px）；环带内不收，移出整体范围才走消抖收起。
+  // 点击锁定（fabLocked）、拖动抑制（fabHoverSuppressUntil）、消抖时长均不受影响。
   document.addEventListener('mousemove', (e) => {
     if (fabLocked) return;
     if (Date.now() < fabHoverSuppressUntil) return;
@@ -5836,7 +6025,10 @@ function initFab() {
       cancelFabClose();
       if (!fabOpen) openFab(false);
     } else if (fabOpen) {
-      scheduleFabClose();
+      const { vcx, vcy } = fabRingCenter();
+      const d = Math.hypot(e.clientX - vcx, e.clientY - vcy);
+      if (d <= FAB_RING_R + FAB_ITEM_R + FAB_SLACK) cancelFabClose(); // 环带外沿之内=没离开
+      else scheduleFabClose();
     }
   });
   // 拖动：>5px 位移算拖拽（不触发菜单）；位置记忆
@@ -6242,6 +6434,372 @@ function renderDiary() {
   }
 }
 
+// ==================================================================
+// v2.8 #4 待办事项独立视图（规范五）
+// 现象：全库 `- [ ]` 待办散落在会议 / 日记 / 清单各处，没有聚合入口。
+// 根因：视图状态机只有 tree/list/diary 三档，缺跨文档聚合的第四档。
+// 修法：新增第四档视图 view='todo'（#todo-pane 与 #tree/#list 同级，阅读区不接管）。
+//   数据口径取「② 跨全库扫 checkbox 行」——主进程 todo:scan（按 libraryId + mtime 缓存）；
+//   本视图只管「看与勾」：勾选只回写状态位（todo:toggle，三道写闸），
+//   不改文字、不删行；内容改动一律回源文档打开（openTodoSource）。
+// ==================================================================
+let todoItems = [];      // 当前内存条目（渲染与回写共用）
+let todoScanSeq = 0;     // 异步渲染序号（竞态保护：过期扫描结果丢弃）
+let todoScanTipTimer = null;
+
+function todoFilterValue() {
+  const f = settings.todoFilter;
+  return f === 'open' || f === 'done' ? f : 'all';
+}
+
+// 进视图全量扫：>100ms 出「正在扫描…」一行（量级小，不做骨架屏）；主进程 mtime 缓存让重扫近乎零成本
+async function renderTodo(silent) {
+  if (view !== 'todo') return;
+  if (!window.api || typeof window.api.todoScan !== 'function') return; // 无通道环境静默降级（探针）
+  const seq = ++todoScanSeq;
+  clearTimeout(todoScanTipTimer);
+  todoScanTipTimer = setTimeout(() => { if (seq === todoScanSeq && view === 'todo') showTodoScanning(); }, 100);
+  let res;
+  try {
+    res = await window.api.todoScan({ libraryId: activeLibId });
+  } catch (e) {
+    clearTimeout(todoScanTipTimer);
+    if (seq !== todoScanSeq) return;
+    todoPaneEl.innerHTML = '';
+    todoPaneEl.appendChild(todoTip('待办扫描失败：' + (e && e.message ? e.message : e)));
+    return;
+  }
+  clearTimeout(todoScanTipTimer);
+  if (seq !== todoScanSeq) return; // 已被更新的渲染取代
+  todoItems = (res && res.items) || [];
+  paintTodo(silent === true, res);
+}
+
+function showTodoScanning() {
+  todoPaneEl.innerHTML = '';
+  todoPaneEl.appendChild(todoTip('正在扫描全库待办…', 'todo-hint'));
+}
+
+function todoTip(text, cls) {
+  const tip = document.createElement('div');
+  tip.className = 'empty-tip' + (cls ? ' ' + cls : '');
+  tip.textContent = text;
+  return tip;
+}
+
+function paintTodo(silent, res) {
+  if (view !== 'todo') return;
+  todoPaneEl.innerHTML = '';
+  const filter = todoFilterValue();
+  const collapsed = new Set(Array.isArray(settings.todoCollapsedRels) ? settings.todoCollapsedRels : []);
+
+  const totalOpen = todoItems.filter((it) => !it.done).length;
+  const totalDone = todoItems.length - totalOpen;
+
+  // ---- 顶部筛选行（sticky）+ 计数（aria-live 播报） ----
+  const bar = document.createElement('div');
+  bar.className = 'todo-bar';
+  const chips = document.createElement('div');
+  chips.className = 'todo-chips';
+  [['all', '全部'], ['open', '待完成'], ['done', '已完成']].forEach(([key, label]) => {
+    const b = document.createElement('button');
+    b.className = 'chip' + (filter === key ? ' active' : '');
+    b.textContent = label;
+    b.addEventListener('click', () => {
+      if (todoFilterValue() === key) return;
+      settings.todoFilter = key;
+      persist({ todoFilter: key });
+      paintTodo(true, res); // 只切筛选：用内存条目重绘，不重扫
+    });
+    chips.appendChild(b);
+  });
+  bar.appendChild(chips);
+  const count = document.createElement('span');
+  count.className = 'todo-count';
+  count.setAttribute('aria-live', 'polite');
+  count.textContent = totalOpen + ' 未完成 · ' + totalDone + ' 已完成';
+  bar.appendChild(count);
+  todoPaneEl.appendChild(bar);
+
+  if (res && res.truncated) todoPaneEl.appendChild(todoTip('条目过多，仅显示前 ' + todoItems.length + ' 条', 'todo-hint'));
+
+  // ---- 全量分组（计数 / 组间排序用全量，显示按筛选裁剪） ----
+  const groups = new Map();
+  for (const it of todoItems) {
+    let g = groups.get(it.rel);
+    if (!g) { g = { rel: it.rel, fileTitle: it.fileTitle, items: [], openCount: 0 }; groups.set(it.rel, g); }
+    g.items.push(it);
+    if (!it.done) g.openCount++;
+  }
+  const shownGroups = [];
+  for (const g of groups.values()) {
+    const disp = g.items.filter((it) => filter === 'all' || (filter === 'open' ? !it.done : it.done));
+    if (!disp.length) continue;
+    disp.sort((a, b) => (a.done === b.done ? a.line - b.line : (a.done ? 1 : -1))); // 组内：未完成在前 + 行号升序
+    shownGroups.push({ g, disp });
+  }
+  if (!shownGroups.length) {
+    if (!todoItems.length) todoPaneEl.appendChild(todoTip('还没有待办。在任意文档里写一行 - [ ] 要做的事，就会出现在这里。'));
+    else if (filter === 'open') todoPaneEl.appendChild(todoTip('全部完成，今天很清爽 ☀'));
+    else if (filter === 'done') todoPaneEl.appendChild(todoTip('还没有已完成的待办。'));
+    else todoPaneEl.appendChild(todoTip('没有待办。'));
+    applyTodoFocusables();
+    return;
+  }
+  // 组间：未完成数降序，全完成的组沉底
+  shownGroups.sort((a, b) => {
+    const af = a.g.openCount === 0 ? 1 : 0;
+    const bf = b.g.openCount === 0 ? 1 : 0;
+    if (af !== bf) return af - bf;
+    if (b.g.openCount !== a.g.openCount) return b.g.openCount - a.g.openCount;
+    return String(a.g.fileTitle || a.g.rel).localeCompare(String(b.g.fileTitle || b.g.rel), 'zh');
+  });
+
+  const list = document.createElement('div');
+  list.className = 'todo-list';
+  list.setAttribute('role', 'list');
+  for (const { g, disp } of shownGroups) list.appendChild(todoGroupEl(g, disp, collapsed));
+  todoPaneEl.appendChild(list);
+  applyTodoFocusables();
+  applyTodoStagger(silent);
+}
+
+function todoGroupEl(g, disp, collapsed) {
+  const wrap = document.createElement('div');
+  wrap.className = 'todo-group';
+  const isCollapsed = collapsed.has(g.rel);
+
+  const head = document.createElement('div');
+  head.className = 'todo-group-head todo-focusable';
+  head.setAttribute('role', 'button');
+  head.setAttribute('tabindex', '-1');
+  head.setAttribute('aria-expanded', String(!isCollapsed));
+  head.dataset.rel = g.rel;
+  const arrow = document.createElement('span');
+  arrow.className = 'sec-arrow';
+  arrow.setAttribute('aria-hidden', 'true');
+  arrow.textContent = isCollapsed ? '▸' : '▾';
+  head.appendChild(arrow);
+  const title = document.createElement('span');
+  title.className = 'todo-group-title';
+  title.textContent = g.fileTitle || g.rel;
+  title.title = g.rel;
+  head.appendChild(title);
+  const badge = document.createElement('span');
+  badge.className = 'todo-group-badge';
+  badge.textContent = g.openCount ? String(g.openCount) : '✓';
+  head.appendChild(badge);
+  head.addEventListener('click', (e) => { e.stopPropagation(); toggleTodoGroup(g.rel); });
+  wrap.appendChild(head);
+
+  if (!isCollapsed) {
+    const body = document.createElement('div');
+    body.className = 'todo-group-body';
+    body.setAttribute('role', 'list');
+    for (const it of disp) body.appendChild(todoItemEl(it));
+    wrap.appendChild(body);
+  }
+  return wrap;
+}
+
+function todoItemEl(it) {
+  const row = document.createElement('div');
+  row.className = 'todo-item todo-focusable' + (it.done ? ' done' : '');
+  row.setAttribute('role', 'checkbox');
+  row.setAttribute('aria-checked', it.done ? 'true' : 'false');
+  row.setAttribute('aria-label', it.text || '待办事项');
+  row.setAttribute('tabindex', '-1');
+  row.dataset.rel = it.rel;
+  row.dataset.line = String(it.line);
+  row.dataset.text = it.text == null ? '' : String(it.text);
+  row.dataset.mtime = String(it.mtime || 0);
+
+  // 勾选框：自绘 18×18 + 外层 3px 内边距凑 ≥24px 点击热区（规范五 §4）
+  const check = document.createElement('span');
+  check.className = 'todo-check';
+  const box = document.createElement('span');
+  box.className = 'todo-box';
+  box.setAttribute('aria-hidden', 'true');
+  box.textContent = it.done ? '✓' : '';
+  check.appendChild(box);
+  row.appendChild(check);
+
+  const txt = document.createElement('span');
+  txt.className = 'todo-text';
+  txt.textContent = it.text || '(空待办)';
+  row.appendChild(txt);
+
+  const open = document.createElement('button');
+  open.type = 'button';
+  open.className = 'todo-open tadd';
+  open.title = '打开源文档并定位到该行';
+  open.setAttribute('aria-label', '打开源文档');
+  open.textContent = '↗';
+  open.addEventListener('click', (e) => { e.stopPropagation(); openTodoSource(it.rel, it.line); });
+  row.appendChild(open);
+
+  // 行本体点击 = 打开源文档；点勾选框 = 勾选（规范五 §3/§4）；↗ 已自带 stopPropagation
+  row.addEventListener('click', (e) => {
+    const t = e.target;
+    if (t && t.closest && t.closest('.todo-open')) return;
+    if (t && t.closest && t.closest('.todo-check')) { toggleTodoItem(row); return; }
+    openTodoSource(it.rel, it.line);
+  });
+  return row;
+}
+
+function applyTodoStagger(silent) {
+  const items = todoPaneEl.querySelectorAll('.todo-item');
+  for (let i = 0; i < items.length; i++) {
+    if (i < 12) items[i].style.setProperty('--i', String(i));
+    else break;
+  }
+  todoPaneEl.classList.remove('list-enter');
+  if (silent === true) return;
+  void todoPaneEl.offsetWidth;
+  todoPaneEl.classList.add('list-enter');
+  clearTimeout(applyTodoStagger._t);
+  applyTodoStagger._t = setTimeout(() => todoPaneEl.classList.remove('list-enter'), 600);
+}
+
+// roving tabindex：面板内只留一个 tabindex=0，↑/↓ 在组头与条目间移动
+function applyTodoFocusables(focusNode) {
+  const nodes = todoPaneEl.querySelectorAll('.todo-focusable');
+  let on = null;
+  nodes.forEach((n) => { if (n === focusNode) on = n; });
+  nodes.forEach((n) => n.setAttribute('tabindex', n === (on || nodes[0]) ? '0' : '-1'));
+  return nodes;
+}
+
+function moveTodoFocus(dir) {
+  const nodes = todoPaneEl.querySelectorAll('.todo-focusable');
+  if (!nodes.length) return;
+  let i = -1;
+  for (let k = 0; k < nodes.length; k++) if (nodes[k] === document.activeElement) { i = k; break; }
+  let ni = i < 0 ? (dir > 0 ? 0 : nodes.length - 1) : i + dir;
+  ni = Math.max(0, Math.min(nodes.length - 1, ni));
+  nodes.forEach((n, k) => n.setAttribute('tabindex', k === ni ? '0' : '-1'));
+  if (nodes[ni].focus) nodes[ni].focus();
+}
+
+function toggleTodoGroup(rel) {
+  if (!rel) return;
+  const set = new Set(Array.isArray(settings.todoCollapsedRels) ? settings.todoCollapsedRels : []);
+  if (set.has(rel)) set.delete(rel); else set.add(rel);
+  settings.todoCollapsedRels = Array.from(set);
+  persist({ todoCollapsedRels: settings.todoCollapsedRels });
+  paintTodo(true, null); // 折叠只重绘内存条目，不重扫
+}
+
+// 面板级键盘：Esc 回列表 / ↑↓ roving / Space·Enter 勾选或折叠；
+// stopPropagation 防止冒泡到全局 keydown（否则 ↑↓ 会被当成上下篇翻文档、Space 触发翻页）
+if (todoPaneEl) {
+  todoPaneEl.addEventListener('keydown', (e) => {
+    if (view !== 'todo') return;
+    const t = e.target;
+    if (!t || !t.closest) return;
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setView('list'); return; }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); moveTodoFocus(e.key === 'ArrowDown' ? 1 : -1); return; }
+    if (e.key === ' ' || e.key === 'Enter') {
+      const item = t.closest('.todo-item');
+      if (item) { e.preventDefault(); e.stopPropagation(); toggleTodoItem(item); return; }
+      const head = t.closest('.todo-group-head');
+      if (head) { e.preventDefault(); e.stopPropagation(); toggleTodoGroup(head.dataset.rel); }
+    }
+  });
+}
+
+function setTodoItemVisual(el, done) {
+  el.setAttribute('aria-checked', done ? 'true' : 'false');
+  el.classList.toggle('done', done);
+  const box = el.querySelector('.todo-box');
+  if (box) box.textContent = done ? '✓' : '';
+}
+
+// 勾选回写：闸三（dirty 协调）→ 乐观更新 → todo:toggle（主进程闸一/闸二）→ 失败回滚
+async function toggleTodoItem(el) {
+  if (!el) return;
+  const rel = el.dataset.rel;
+  const line = Number(el.dataset.line);
+  const text = el.dataset.text == null ? '' : el.dataset.text;
+  const mtime = Number(el.dataset.mtime) || 0;
+  const nextDone = el.getAttribute('aria-checked') !== 'true';
+
+  // 闸三：rel === currentRel 且有未保存改动 → 不静默写、也不直接拒；askConfirm + save（规范五 §3）
+  if (rel === currentRel && dirty) {
+    const choice = await askConfirm('有未保存的修改', '勾选需要改动这篇文档，先保存编辑器里的内容？', '保存并勾选');
+    if (choice === null) return; // 取消：回写不生效，视觉回弹（此处尚未乐观更新）
+    const saved = await save();
+    if (!saved) return;          // 保存失败：不回写
+  }
+
+  setTodoItemVisual(el, nextDone); // 乐观更新
+
+  let res;
+  try {
+    res = await window.api.todoToggle({ libraryId: activeLibId, rel, line, text, done: nextDone, mtime });
+  } catch (e2) {
+    res = { ok: false, error: String(e2 && e2.message ? e2.message : e2) };
+  }
+  if (!res || !res.ok) {
+    setTodoItemVisual(el, !nextDone); // 失败回滚
+    if (res && res.error === 'LINE_MOVED') {
+      toast('文件已变动，待办列表已刷新');
+      renderTodo(true); // 重扫该库（主进程已按 mtime 失效漂移文件缓存）
+    } else {
+      toast('勾选失败：' + ((res && res.error) || 'IO'), true);
+    }
+    return;
+  }
+
+  // 成功：同步内存（含主进程漂移补偿后的真实行号）
+  const realLine = res.line || line;
+  const rec = todoItems.find((it) => it.rel === rel && Number(it.line) === line && it.text === text);
+  if (rec) { rec.done = nextDone; rec.line = realLine; rec.mtime = res.mtime || mtime; }
+
+  // rel === currentRel：回写成功后重载该文档保持显示一致（滚动位置保留，参照 v2.8 #3 手法）
+  if (rel === currentRel && window.api && typeof window.api.readFile === 'function') {
+    const max = readerEl.scrollHeight - readerEl.clientHeight;
+    const ratio = max > 0 ? readerEl.scrollTop / max : 0;
+    const rr = await window.api.readFile(currentRel);
+    if (rr && rr.ok) {
+      currentRaw = rr.raw;
+      if (ratio > 0) settings.scroll[activeLibId + ':' + currentRel] = Math.round(ratio * 1000) / 1000;
+      await renderCurrent();
+    }
+  }
+  // 重绘：按排序规则刷新（未完成在前 / 组间重排），焦点跟随原条目
+  paintTodo(true, null);
+  let target = null;
+  todoPaneEl.querySelectorAll('.todo-item').forEach((n) => {
+    if (!target && n.dataset.rel === rel && Number(n.dataset.line) === realLine) target = n;
+  });
+  applyTodoFocusables(target);
+  if (target && target.focus) target.focus();
+}
+
+// 条目本体点击 / ↗：打开源文档并按行号占全文比例滚动到该行（规范五 §3）
+async function openTodoSource(rel, line) {
+  if (!rel) return;
+  if (rel === currentRel) { applyTodoScroll(rel, line); return; }
+  await openFile(rel);
+  if (currentRel === rel) applyTodoScroll(rel, line);
+}
+
+function applyTodoScroll(rel, line) {
+  if (currentRel !== rel) return;
+  const total = (currentRaw || '').split('\n').length || 1;
+  const ratio = Math.max(0, Math.min(1, (Number(line) - 1) / total));
+  const target = mode === 'edit' ? editorEl : readerEl;
+  requestAnimationFrame(() => {
+    const max = target.scrollHeight - target.clientHeight;
+    if (max > 0) target.scrollTop = ratio * max;
+    const key = (mode === 'edit' ? 'edit:' : '') + activeLibId + ':' + rel;
+    settings.scroll[key] = Math.round(ratio * 1000) / 1000;
+    persist({ scroll: settings.scroll });
+  });
+}
+
 // ---- wiki 链接：[[目标]] 点击跳转（主进程 marked 扩展渲染，此处解析库内文件） ----
 function resolveWikiTarget(t) {
   const key = String(t || '').trim().replace(/\\/g, '/').replace(/\.(md|markdown)$/i, '');
@@ -6409,7 +6967,8 @@ if (tipEl) {
   }
 
   await loadLibraries();
-  view = ['list', 'diary'].includes(settings.sidebarView) ? settings.sidebarView : 'tree'; // v2.4 F1：日记视图可恢复
+  // v2.9 P2：六值视图全部可恢复（tree / list / diary / note / meeting / todo）
+  view = ['list', 'diary', 'note', 'meeting', 'todo'].includes(settings.sidebarView) ? settings.sidebarView : 'tree'; // v2.4 F1 日记可恢复；v2.8 #4 待办可恢复；v2.9 P2 摘抄 / 会议可恢复
   setView(view);
 
   await refresh();
