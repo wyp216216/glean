@@ -1,0 +1,89 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('api', {
+  // 设置
+  getSettings: () => ipcRenderer.invoke('settings:get'),
+  setSettings: (patch) => ipcRenderer.invoke('settings:set', patch),
+
+  // 库
+  listLibraries: () => ipcRenderer.invoke('library:list'),
+  addLibrary: () => ipcRenderer.invoke('library:add'),
+  removeLibrary: (id) => ipcRenderer.invoke('library:remove', id),
+  setActiveLibrary: (id) => ipcRenderer.invoke('library:setActive', id),
+  renameLibrary: (id, name) => ipcRenderer.invoke('library:rename', id, name),
+
+  // 目录树与列表
+  listTree: () => ipcRenderer.invoke('tree:list'),
+  listExcerpts: () => ipcRenderer.invoke('excerpts:list'),
+  searchFulltext: (kw) => ipcRenderer.invoke('excerpts:search', kw),
+
+  // 模板
+  listTemplates: () => ipcRenderer.invoke('templates:list'),
+  createFromTemplate: (parentRel, name, templateId, ensureDir) =>
+    ipcRenderer.invoke('file:createFromTemplate', parentRel, name, templateId, ensureDir),
+
+  // 文件操作
+  readFile: (rel) => ipcRenderer.invoke('file:read', rel),
+  // v2.2 #8 编辑预览：{content} → {ok, html}（主进程 marked 渲染，渲染层零 nodeIntegration）
+  previewFile: (content) => ipcRenderer.invoke('file:preview', { content }),
+  // v2.2 #7 阅读背景：无参 = 弹选图对话框；传路径 = 读回该背景 dataURL（启动恢复，不弹框）
+  pickBackground: (existingPath) => ipcRenderer.invoke('app:pick-background', existingPath),
+  // v2.2 #13 顶栏随主题：切主题时下发 {color,symbolColor}（Win10 老版本不支持时主进程静默降级）
+  setTitleBarOverlay: (opts) => ipcRenderer.invoke('app:titlebar-overlay', opts),
+  // v2.2 #11 沉浸全屏：按钮 / Esc 调 toggle；全屏态变化由主进程事件回推
+  toggleFullscreen: () => ipcRenderer.invoke('app:toggle-fullscreen'),
+  onFullscreenChanged: (cb) => ipcRenderer.on('app:fullscreen-changed', (_e, v) => cb(!!v)),
+  writeFile: (rel, content) => ipcRenderer.invoke('file:write', rel, content),
+  createEntry: (parentRel, name, kind) => ipcRenderer.invoke('file:create', parentRel, name, kind),
+  renameEntry: (rel, newName) => ipcRenderer.invoke('file:rename', rel, newName),
+  deleteEntry: (rel) => ipcRenderer.invoke('file:delete', rel),
+  moveEntry: (srcRel, destDirRel) => ipcRenderer.invoke('file:move', srcRel, destDirRel),
+
+  // 导出（html 支持传当前正文字体栈文本内联，02 §5 D5；pdf 固定系统字体栈）
+  exportHtml: (rel, fontFamily) => ipcRenderer.invoke('export:html', rel, fontFamily),
+  exportPdf: (rel) => ipcRenderer.invoke('export:pdf', rel),
+  exportMindmap: (payload) => ipcRenderer.invoke('export:mindmap', payload), // v2.5 R5 脑图导出
+
+  // 外部变更通知
+  onExcerptsChanged: (cb) => ipcRenderer.on('excerpts:changed', () => cb()),
+  // v2.2 主进程通知（userData 迁移回退等）→ 渲染层 toast
+  onAppNotice: (cb) => ipcRenderer.on('app:notice', (_e, msg) => cb(msg)),
+
+  // 渲染层异常回传（写入 diag.log，见 renderer.js 全局错误捕获）
+  appendDiag: (kind, detail) => ipcRenderer.invoke('diag:append', kind, detail),
+
+  // ---------- v2.0.0 图床与文档同步（契约冻结于 docs/v2/03 §4.2） ----------
+  getSyncConfig: () => ipcRenderer.invoke('sync:config:get'),
+  setSyncConfig: (patch) => ipcRenderer.invoke('sync:config:set', patch),
+  // v2.1 §10.4：setSyncToken 平台签名 (platform, pat, username?)；v1 兼容 (pat) 单参
+  setSyncToken: (a, b, c) => {
+    if (typeof a === 'string' && b === undefined) return ipcRenderer.invoke('sync:token:set', a);
+    return ipcRenderer.invoke('sync:token:set', { platform: a, pat: b, username: c });
+  },
+  clearSyncToken: (platform) => ipcRenderer.invoke('sync:token:clear', platform ? { platform } : null),
+  setSyncPassword: (username, password) => ipcRenderer.invoke('sync:password:set', { username, password }),
+  clearSyncPassword: () => ipcRenderer.invoke('sync:password:clear'),
+  testSyncConnection: (target) => ipcRenderer.invoke('sync:test', target),
+  syncNow: (args) => ipcRenderer.invoke('sync:now', args),
+  getSyncStatus: (args) => ipcRenderer.invoke('sync:status', args),
+  getSyncHistory: (args) => ipcRenderer.invoke('sync:history', args),
+  resolveConflict: (args) => ipcRenderer.invoke('sync:conflict:resolve', args),
+  uploadImage: (args) => ipcRenderer.invoke('image:upload', args),
+  uploadImageFromDataUrl: (args) => ipcRenderer.invoke('image:uploadData', args),
+  listImageRepo: (args) => ipcRenderer.invoke('image:list', args),
+
+  // ---------- v2.4（docs/v2/12 需求） ----------
+  // F1 日记本：按日期确保存在（无则用模板创建），返回 { ok, rel }
+  diaryEnsure: (dateISO, template) => ipcRenderer.invoke('diary:ensure', dateISO, template),
+  // F4 CLI `glean open`：主进程转发 --open-rel，渲染层定位打开
+  onOpenRel: (cb) => ipcRenderer.on('app:open-rel', (_e, rel) => cb(rel)),
+
+  // ---------- v2.7（docs/v2/17 需求 R2：编辑器 AI） ----------
+  // OpenAI 兼容自定义接入：配置三件套 + 流式对话。请求由主进程代理，key 不进渲染层。
+  aiGetConfig: () => ipcRenderer.invoke('ai:config:get'),
+  aiSetConfig: (patch) => ipcRenderer.invoke('ai:config:set', patch),
+  aiTest: () => ipcRenderer.invoke('ai:test'),
+  aiChat: (reqId, messages) => ipcRenderer.invoke('ai:chat', reqId, messages),
+  aiAbort: (reqId) => ipcRenderer.invoke('ai:abort', reqId),
+  onAiStream: (cb) => ipcRenderer.on('ai:stream', (_e, d) => cb(d)),
+});

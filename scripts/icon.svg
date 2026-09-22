@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- Glean 正式 logo：麦穗「拾穗」（设计小张 §14.1 概念① ★推荐，比稿在 docs/v2/06 §14.1）
+       底：松烟入墨 #2C363F（玄青）；穗：素绢 #E8DCC5（胡粉）。16px 档轮廓可辨。
+       改稿后重跑 npm run build:icon 即出 build/icon.ico（16/32/48/64/128/256 六档）。 -->
+  <rect x="0" y="0" width="256" height="256" rx="56" fill="#2C363F"/>
+  <g transform="translate(128,131) scale(2.62) translate(-32,-30)"
+     fill="none" stroke="#E8DCC5" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M32 58 C 31 46 33 32 32 12"/>
+    <path d="M32 12 C 28.5 9 28.5 4.5 32 2 C 35.5 4.5 35.5 9 32 12 Z"/>
+    <path d="M32 22 C 37 20.5 41 16 42.5 10.5 C 37 12.5 33.5 17 32 22 Z"/>
+    <path d="M32 22 C 27 20.5 23 16 21.5 10.5 C 27 12.5 30.5 17 32 22 Z"/>
+    <path d="M32 33 C 38 31.5 42.5 26.5 44 20.5 C 38 23 34 28 32 33 Z"/>
+    <path d="M32 33 C 26 31.5 21.5 26.5 20 20.5 C 26 23 30 28 32 33 Z"/>
+    <path d="M32 44 Q 22 47 16 55 Q 27 53 32 46"/>
+  </g>
+</svg>

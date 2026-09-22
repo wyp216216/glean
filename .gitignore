@@ -1,0 +1,29 @@
+# ---------- 依赖 ----------
+node_modules/
+
+# ---------- 打包产物 / 中间产物（可随时由打包链重建）----------
+dist/
+build-tmp/
+*.asar
+*.zip
+
+# ---------- 用户数据（首启自动登记的样例库 / 个人文档）----------
+outputs/
+
+# ---------- 历次调试遗留的临时输出（保留 _check_*.js / _probe_*.js 等核验脚本）----------
+/_*.txt
+/_*.log
+/_patch*
+/_run_*
+/_reg_*
+
+# ---------- 环境与系统 ----------
+.workbuddy/
+.DS_Store
+Thumbs.db
+npm-debug.log*
+*.log
+
+# v1.x 时代的一次性抽取脚本（已留在本地，不入库）
+/_extract_md_*.js
+/_extract_wb_*.js
