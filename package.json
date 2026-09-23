@@ -7,6 +7,10 @@
   "scripts": {
     "start": "electron .",
     "dist": "electron-builder --win",
+    "dist:mac": "electron-builder --mac --x64 --arm64",
+    "dist:mac:x64": "electron-builder --mac --x64",
+    "dist:mac:arm64": "electron-builder --mac --arm64",
+    "dist:mac:dir": "electron-builder --mac --dir",
     "build:icon": "node scripts/build-icon.js"
   },
   "devDependencies": {
@@ -97,6 +101,14 @@
     "nsis": {
       "oneClick": true,
       "perMachine": false
+    },
+    "mac": {
+      "target": "dmg",
+      "category": "public.app-category.productivity",
+      "icon": "build/icon.icns",
+      "artifactName": "${productName}-${version}-mac-${arch}.${ext}",
+      "identity": null,
+      "notarize": false
     }
   },
   "dependencies": {
