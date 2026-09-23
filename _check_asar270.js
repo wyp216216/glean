@@ -195,8 +195,9 @@ ok(/id="btn-lib-path"/.test(html) && /lib-caret/.test(css) && /#lib-path\.open/.
 ok(/toggleLibPath/.test(ren) && /libPathTimer/.test(ren), 'R2 renderer toggleLibPath 与自动收');
 // R3 悬浮球 12 项
 ok(/FAB_ACTIONS/.test(ren) && /const R = 96/.test(ren), 'R3 FAB 半径 R=96');
-ok((ren.match(/\{\s*id:\s*'(save|mode|sidebar|topbar|theme|search|diary|random|new|zen|shortcuts|top)'/g) || []).length === 12,
-  'R3 FAB 动作 12 项', String((ren.match(/\{\s*id:\s*'(save|mode|sidebar|topbar|theme|search|diary|random|new|zen|shortcuts|top)'/g) || []).length));
+// v2.9 P4-B：FAB 换项——「快捷键一览」(shortcuts) 下架换入 AI (ai)，仍 12 项
+ok((ren.match(/\{\s*id:\s*'(save|mode|sidebar|topbar|theme|search|ai|diary|random|new|zen|top)'/g) || []).length === 12,
+  'R3 FAB 动作 12 项', String((ren.match(/\{\s*id:\s*'(save|mode|sidebar|topbar|theme|search|ai|diary|random|new|zen|top)'/g) || []).length));
 ok(/syncFabItems/.test(ren) && /fabPlaceItems/.test(ren), 'R3 状态同步 + 环形布局');
 // R5 脑图导出
 ok(/id="mindmap-export-png"/.test(html) && /id="mindmap-export-svg"/.test(html), 'R5 HTML 导出双钮');
@@ -333,7 +334,8 @@ ok(/fs\.mkdirSync\(dirAbs, \{ recursive: true \}\)/.test(main) && /if \(!ensureD
   'R3 ensureDir 参数化（保留「目录不存在即拒绝」原语义）');
 // R4 粒子
 ok(/const FX_MAX = 200;/.test(ren), 'R4 粒子预算 FX_MAX=200');
-ok(/function fxAllowed\(\) \{ return !!fxCtx && !motionReduce\(\); \}/.test(ren), 'R4 reduced-motion 一票否决粒子');
+// v2.9 P4-A：fxAllowed 追加粒子强度档（fxLevelOf() !== 'off'），改钉语义——reduced-motion 仍一票否决
+ok(/function fxAllowed\(\) \{[^}]*motionReduce\(\)/.test(ren), 'R4 reduced-motion 一票否决粒子');
 ok(/id="fx-layer"/.test(html) && /#fx-layer \{[\s\S]{0,160}?z-index: 15;/.test(css), 'R4 全屏粒子层（z-index 15 低于浮层）');
 ok(/FX\.burst\(bx, by\)/.test(ren) && /FX\.sparkle\(\)/.test(ren) && /FX\.shatter\(fxRect\)/.test(ren) && /FX\.trail\(/.test(ren),
   'R4 四场景挂钩齐备（切换迸发/保存星屑/删除碎裂/菜单拖尾）');
@@ -399,9 +401,11 @@ ok(/const INDEX_BATCH = 50;/.test(main) && /setImmediate/.test(main), '首次建
 // v2.9 P2：播种链路在 db/db.js 里的实现名是 ensureStatsEpoch()（P1 落地时定的名）；
 // 原断言找的是 main.js 侧消费端符号 statsEpochDay，在 db.js 里当然找不到 → 断言口径纠正为
 // 「db.js 里的 ensureStatsEpoch 定义 + 被 openDb 调用 + 落到 app_kv 的 stats_epoch_day 键」。
+// v2.9 P1 收敛：db.js 的 key 与 SQL 抽成模块常量（STATS_EPOCH_KEY / SQL_SELECT_STATS_EPOCH），
+// 字面量 key='stats_epoch_day' 不再内联 → 断言改钉常量定义 + ensureStatsEpoch 调用 + 迁移表 app_kv
 ok(hasDb && /function ensureStatsEpoch\(/.test(read('db/db.js'))
   && /ensureStatsEpoch\(d\)/.test(read('db/db.js'))
-  && /key='stats_epoch_day'/.test(read('db/db.js'))
+  && /STATS_EPOCH_KEY = 'stats_epoch_day'/.test(read('db/db.js'))
   && /app_kv/.test(read('db/migrations/0001_init.sql')),
   '趋势起点 stats_epoch_day 播种链路齐备（ensureStatsEpoch → app_kv）');
 
