@@ -396,6 +396,8 @@ function bootstrap() {
       // ---- v2.8.0 新增（规范五）：Object.assign 兜底即兼容旧配置，无需迁移 ----
       todoFilter: 'all', // 待办视图筛选：all | open | done
       todoCollapsedRels: [], // 待办视图折叠态组（按来源文档 rel 记忆，[] = 全展开）
+      // ---- v2.9.0 新增（P4 块 A 粒子预算）：Object.assign 兜底即兼容旧配置，无需迁移 ----
+      fxLevel: 'standard', // 粒子强度（off/standard/rich）；reducedMotion 优先级更高（渲染层 fxAllowed 裁决）
     };
     let s = defaults;
     try {
@@ -1767,10 +1769,9 @@ function bootstrap() {
     };
   }
   function statsEpochDayOf() {
-    try {
-      const r = dbLayer.get("SELECT value FROM app_kv WHERE key = 'stats_epoch_day'");
-      return (r && r.value) || null;
-    } catch { return null; }
+    // 数据访问收敛（v2.9 技术债）：编排层不再内联 SQL —— KV 表名 / key 字面量只存在于 db/db.js。
+    // 纯读、无副作用；DB 不可用时 dbLayer.getStatsEpochDay() 内部已 return null（降级口径与原先一致，绝不抛）。
+    return dbLayer.getStatsEpochDay();
   }
 
   // ② 摘抄：来源书分布 + 摘抄摘要 4 指标

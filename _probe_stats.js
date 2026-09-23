@@ -48,14 +48,18 @@ const insDoc = (rel, title, docDate, type, wc, author, book) => db.run(
   'INSERT INTO documents(library_id,rel,abs_path,dir_rel,name,title,doc_date,author,book_title,doc_type,word_count,size_bytes,mtime_ms,indexed_at_ms)'
   + ' VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
   ['lib-1', rel, path.join(dir, rel), rel.includes('/') ? rel.split('/')[0] : '', path.basename(rel), title, docDate, author, book, type, wc, 100, 111, now]);
-insDoc('日记/2026-09-20_a.md', 'a', '2026-09-20', 'diary', 300, '', '');
-insDoc('日记/2026-09-21_b.md', 'b', '2026-09-21', 'diary', 500, '', '');
-insDoc('日记/2026-09-22_c.md', 'c', '2026-09-22', 'diary', 200, '', '');
-insDoc('笔记/2026-08-30_x.md', 'x', '2026-08-30', 'note', 120, '余华', '《活着》');
-insDoc('笔记/2026-09-01_y.md', 'y', '2026-09-01', 'note', 80, '余华', '《活着》');
-insDoc('笔记/2026-09-02_z.md', 'z', '2026-09-02', 'note', 60, '', '');
-insDoc('会议/2026-09-15_m1.md', 'm1', '2026-09-15', 'meeting', 400, '', '');
-insDoc('会议/2026-09-22_m2.md', 'm2', '2026-09-22', 'meeting', 350, '', '');
+// ★ 修正（v2.9 P3 复核发现）：doc_type 必须落**落库值**，不是类型键。
+//   stats.docTypeValues('note') → TYPE_KEY_TO_DOC_TYPES.note = ['摘抄笔记','现代散文随笔','古典诗词文赋','中外文学经典']，
+//   生成 `doc_type IN (...)`。原探针把 'note' 字面量塞进 doc_type → 任何带 docType 的聚合都匹配 0 行（静默假失败）。
+//   本文件是 P1 authoring 期的临时探针（头部自注「验证完即删」），口径已被 _check_v29.js 的 D-P1 取代。
+insDoc('日记/2026-09-20_a.md', 'a', '2026-09-20', '日记', 300, '', '');
+insDoc('日记/2026-09-21_b.md', 'b', '2026-09-21', '日记', 500, '', '');
+insDoc('日记/2026-09-22_c.md', 'c', '2026-09-22', '日记', 200, '', '');
+insDoc('笔记/2026-08-30_x.md', 'x', '2026-08-30', '摘抄笔记', 120, '余华', '《活着》');
+insDoc('笔记/2026-09-01_y.md', 'y', '2026-09-01', '摘抄笔记', 80, '余华', '《活着》');
+insDoc('笔记/2026-09-02_z.md', 'z', '2026-09-02', '摘抄笔记', 60, '', '');
+insDoc('会议/2026-09-15_m1.md', 'm1', '2026-09-15', '会议周报', 400, '', '');
+insDoc('会议/2026-09-22_m2.md', 'm2', '2026-09-22', '会议周报', 350, '', '');
 const docId = (rel) => db.get('SELECT id FROM documents WHERE rel=?', [rel]).id;
 db.run('INSERT INTO tags(name) VALUES (?)', ['周会']);
 const tagId = db.get("SELECT id FROM tags WHERE name='周会'").id;

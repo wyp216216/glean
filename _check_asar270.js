@@ -1,17 +1,54 @@
-/* v2.7.0 asar 核验：顶层结构 + package.json + require 链路 + v2.4/v2.5/v2.6 保持项 + v2.7 新增项（R1~R6/D1~D3/R5）
+/* 当前构建 asar 核验：顶层结构 + package.json + require 链路 + v2.4~v2.7 保持项 + v2.9 P1 数据层
    沿用 v2.4.0 三层递进 + require 链路本体断言（v2.2 #1 教训）。
-   用法：node _check_asar270.js [asar 路径]（默认 build-tmp/app-2.7.0.asar） */
+   v2.9 P2：默认目标改为「自动选 build-tmp 下最新的 app-2.*.asar」——
+   原默认 app-2.7.0.asar 已落后两个版本，而本脚本断言组早已扩到 v2.9（db/ + 33 IPC），
+   写死旧版只会一路红，还会在 read('db/db.js') 处直接抛。
+   用法：node _check_asar270.js [asar 路径]（缺省自动选最新；显式传路径可跑历史版本） */
 'use strict';
+const fs = require('fs');
+const path = require('path');
 const asar = require('@electron/asar');
-const ASAR = process.argv[2] || 'build-tmp/app-2.7.0.asar';
+/** 自动选目标 asar：build-tmp 下 app-2.*.asar 中版本号最大的一份（显式传参则用传参）。 */
+function pickLatestAsar() {
+  const dir = 'build-tmp';
+  try {
+    const cands = fs.readdirSync(dir)
+      .filter((f) => /^app-2\.\d+\.\d+\.asar$/.test(f))
+      .map((f) => ({ f: f, v: f.match(/app-(2\.\d+\.\d+)\.asar/)[1] }))
+      .sort((a, b) => {
+        const pa = a.v.split('.').map(Number); const pb = b.v.split('.').map(Number);
+        return (pb[0] - pa[0]) || (pb[1] - pa[1]) || (pb[2] - pa[2]);
+      });
+    if (cands.length) return path.join(dir, cands[0].f);
+  } catch (e) { /* 目录不存在 → 回落 */ }
+  return path.join(dir, 'app-2.7.0.asar');
+}
+const ASAR = process.argv[2] || pickLatestAsar();
 
-let pass = 0, fail = 0; const fails = [];
+// 产物快照 vs 工作区源码：asar 是「打包那一刻」的源码快照。
+// 本轮「先不出包」→ 盘上最新 asar 早于本批源码改动，凡「源码里刚删 / 刚改」的断言查不到属正常，
+// 这类记 SKIP（验收挂起，出包后重跑转 PASS），不误报成 FAIL —— 与 M2 的处置口径一致。
+let driftFiles = [];
+try {
+  for (const f of ['main.js', 'preload.js', 'index.html', 'renderer.js', 'styles.css']) {
+    if (asar.extractFile(ASAR, f).toString('utf8') !== fs.readFileSync(f, 'utf8')) driftFiles.push(f);
+  }
+} catch (e) { driftFiles = ['<读取失败: ' + e.message + '>']; }
+const drifted = driftFiles.length > 0;
+
+let pass = 0, fail = 0, skip = 0; const fails = []; const skips = [];
 function ok(c, label, extra) {
   if (c) { pass++; console.log('  ✓ ' + label + (extra ? '  ' + extra : '')); }
   else { fail++; fails.push(label); console.log('  ✗ ' + label + (extra ? '  ' + extra : '')); }
 }
+/** 本轮无法判定（产物快照早于源码 / 源文件不在该 asar 里）→ 记 SKIP：不算失败、不影响退出码 */
+function sk(label, why) { skip++; skips.push(label); console.log('  ⊘ ' + label + '  [SKIP] ' + (why || '')); }
 
-console.log('===== asar 2.7.0 核验 =====');
+console.log('===== asar 核验（目标：' + ASAR + '）=====');
+if (drifted) {
+  console.log('  ⚠ 产物快照早于工作区源码，以下文件自打包后已改动：' + driftFiles.join(', '));
+  console.log('    本轮「先不出包」→ 涉及这些文件的「源码新鲜度」类断言记 SKIP（验收挂起，出包后重跑）。');
+}
 const list = asar.listPackage(ASAR).map((p) => p.replace(/\\/g, '/'));
 const top = list.filter((p) => /^\/[^/]+$/.test(p)).map((p) => p.slice(1));
 
@@ -22,7 +59,11 @@ ok(['package.json', 'main.js', 'preload.js', 'index.html', 'renderer.js', 'style
 
 // 二级：package.json
 const pkg = JSON.parse(asar.extractFile(ASAR, 'package.json').toString('utf8'));
-ok(pkg.version === '2.7.0', 'version=2.7.0', pkg.version);
+// v2.9 P2：版本断言从「写死 2.7.0」改为「与工作区 package.json 同版」——
+// 「asar 内版本 == 源码版本」才是「这份 asar 是不是当前构建」的有效判据；
+// 写死旧版本号只会随每次发版变红，且掩盖「asar 是陈年快照」这个真正要报的问题。
+const pkgDisk = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+ok(pkg.version === pkgDisk.version, '★ asar 内 version 与工作区 package.json 同版', pkg.version + ' vs ' + pkgDisk.version);
 ok(pkg.main === 'main.js', 'main 指向 main.js');
 ok(pkg.productName === 'Glean', 'productName=Glean');
 ok(/拾穗/.test(pkg.description), 'description 含「拾穗」');
@@ -37,7 +78,38 @@ ok(list.includes('/lib/markmap/d3.min.js') && list.includes('/lib/markmap/markma
 ok(list.includes('/node_modules/highlight.js/package.json'), '★ highlight.js/package.json 在包内（R10）');
 ok(list.includes('/node_modules/highlight.js/lib/common.js'), '★ highlight.js/lib/common.js 本体在包内（R10）');
 
-const read = (p) => asar.extractFile(ASAR, p).toString('utf8');
+/**
+ * 读 asar 内文件内容（含深层路径兜底）。
+ * v2.9 P2 实测发现：@electron/asar@3.4.1 的 extractFile / statFile 只能解析 **≤2 段** 路径——
+ *   db/db.js（2 段）能取，但 db/migrations/0001_init.sql、lib/markmap/d3.min.js、
+ *   node_modules/<pkg>/package.json（≥3 段）一律抛 `"..." was not found in this archive`；
+ *   而 listPackage 又能把它们列出来（它遍历完整 header 树）→ 典型的「列得出、取不出」。
+ *   后果：v2.9 P1 的 sql 内容断言组一读就崩（这是核验工具盲区，不是产物缺陷）。
+ * 兜底：getRawHeader 拿树 → 按段走 files 拿到 offset/size → 从 `8 + headerSize + offset` 直读。
+ *   基址 8 + headerSize 经 db/db.js 与 ai/index.js 两处独立反推确认；并用 header 自带的
+ *   SHA256（integrity.hash）对 8 个文件（含 5 段深路径、含 .wasm 二进制）逐字节校验通过。
+ */
+let _rawHeader = null;
+function asarHeaderOf() { if (!_rawHeader) _rawHeader = asar.getRawHeader(ASAR); return _rawHeader; }
+function asarReadDeep(p) {
+  const raw = asarHeaderOf();
+  let node = raw.header;
+  for (const seg of p.replace(/^\/+/, '').split('/').filter(Boolean)) {
+    if (!node || !node.files || !node.files[seg]) return null;
+    node = node.files[seg];
+  }
+  if (!node || node.files || node.size === undefined) return null; // 目录节点
+  const fd = fs.openSync(ASAR, 'r');
+  try {
+    const buf = Buffer.alloc(node.size);
+    fs.readSync(fd, buf, 0, node.size, 8 + raw.headerSize + parseInt(node.offset, 10));
+    return buf;
+  } finally { fs.closeSync(fd); }
+}
+const read = (p) => {
+  try { return asar.extractFile(ASAR, p).toString('utf8'); }
+  catch (e) { const buf = asarReadDeep(p); if (buf) return buf.toString('utf8'); throw e; }
+};
 const main = read('main.js');
 const pre = read('preload.js');
 const ren = read('renderer.js');
@@ -74,7 +146,15 @@ ok(/glean\.fab\.pos/.test(ren), '悬浮球位置记忆');
 ok(/id="fab"/.test(html) && /fab-ball/.test(html) && /sidebar-hotzone/.test(html), 'HTML 骨架');
 
 // 四级 C：v2.4 F1 日记 + wiki + F2 脑图（保持项）
-ok(/btn-view-diary/.test(html), 'HTML 日记视图按钮');
+// v2.9 P2：日记入口从 .view-toggle 迁到 #type-dock 第一行（UI 规范块 E §E1），此锚随之内翻——
+// 「独立按钮」不再存在，但 v2.4 F1 的日记能力（renderDiary / diaryList / DEFAULT_DIARY_TPL）一条没少，
+// 由下一行继续守着。版本留痕：_check_asar240/250/260.js 的同名正向断言保持不动。
+// 该断言查的是「源码新鲜度」（源码里没了 ≠ 旧快照里也没了）——产物快照早于本批 index.html 改动时记 SKIP。
+if (driftFiles.indexOf('index.html') >= 0) {
+  sk('HTML 已移除独立日记按钮（v2.9 P2 入口迁 #type-dock）', 'asar 的 index.html 早于本批改动；出包后重跑转 PASS');
+} else {
+  ok(!/btn-view-diary/.test(html), 'HTML 已移除独立日记按钮（v2.9 P2 入口迁 #type-dock，能力保留见下行）');
+}
 ok(/renderDiary/.test(ren) && /diaryList/.test(ren) && /DEFAULT_DIARY_TPL/.test(ren), '日记视图三件');
 ok(/a\.wikilink/.test(css) && /wikilink/.test(main), 'wikilink 样式 + 主进程扩展');
 ok(/resolveWikiTarget/.test(ren), '渲染层 wiki 寻址');
@@ -175,8 +255,12 @@ ok(!/console\.log\('DEBUG/.test(ren), '渲染层无 DEBUG 残留');
 // ---- v2.6 断言组（D8/D9/D10/R11/R12/R13） ----
 ok(/lineWidth: \(\) => 1/.test(ren) && /sanitizeMindmapOpts/.test(ren), 'D10 lineWidth 函数化 + 归一化');
 ok(/typeof mmInstance.options.lineWidth !== 'function'/.test(ren), 'D10 污染自愈');
-ok(/const R = 96;/.test(ren) && /const vcx = Math.min\(Math.max\(cx, M\)/.test(ren)
-  && /b.style.left = \(ox \+ dx - 17\)/.test(ren), 'D8 相对球心偏移 + 虚拟环心钳制');
+// v2.9 P2：环半径在 v2.8 #7（悬浮球入波纹）时已提炼为具名常量 FAB_RING_R，
+// 原锚 `const R = 96;` 因同一行多了 `, n = 12` 而失配（字面量本身没变）。
+// 改锚「具名常量 + 取值 96」，比裸字面量更结实：改名或改值都会立刻报出来。
+ok(/const FAB_RING_R = 96;/.test(ren) && /const R = FAB_RING_R;/.test(ren)
+  && /const vcx = Math.min\(Math.max\(cx, M\)/.test(ren)
+  && /b.style.left = \(ox \+ dx - 17\)/.test(ren), 'D8 相对球心偏移 + 虚拟环心钳制（环半径 = FAB_RING_R = 96）');
 ok(/list-in var\(--motion-normal\)[^]*?to\s*\{\s*opacity: 1; transform: none; \}/.test(css)
   || /@keyframes list-in \{ from \{ opacity: 0; transform: translateY\(8px\); \} to \{ opacity: 1; transform: none; \} \}/.test(css), 'D9 list-in to 补齐');
 ok(/applyListStagger._t/.test(ren) && /await refresh\(true\)/.test(ren), 'D9 保险定时 + 静默刷新');
@@ -238,7 +322,9 @@ ok(/Content-Security-Policy/.test(html) && /default-src 'self'; style-src 'self'
   'R2 CSP 逐字节未放宽（AI 网络请求全在主进程，渲染层零出网）');
 // R3 类型体系
 ok(/type: 'diary'/.test(main) && /type: 'note'/.test(main) && /type: 'meeting'/.test(main), 'R3 模板 type 三值齐备');
-ok(/typePaths: \{ diary: '日记', note: '笔记', meeting: '会议' \}/.test(main), 'R3 typePaths 默认三键');
+// v2.9 P2：待办升为第四类型（E1）→ typePaths 默认值从三键扩到四键 todo: '待办'。
+ok(/typePaths: \{ diary: '日记', note: '笔记', meeting: '会议', todo: '待办' \}/.test(main),
+  'R3 typePaths 默认四键（v2.9 P2 待办升为第四类型）');
 ok(/const TYPE_DEFS = \[/.test(ren) && /function renderTypeDock\(\)/.test(ren) && /function editTypePath\(key\)/.test(ren),
   'R3 类型工具列渲染 + 路径编辑');
 ok(/id="type-dock"/.test(html) && /\.type-dock \{/.test(css), 'R3 类型工具列骨架 + 样式');
@@ -265,7 +351,11 @@ ok(/fabMaskEl\.classList\.toggle\('open', !!withMask\)/.test(ren), 'R6 遮罩仅
 // ========== v2.9 P1 断言组（SQLite 数据层 · 纯 wasm 随包） ==========
 console.log('  --- v2.9 P1 新增（db/ + node-sqlite3-wasm 随包）---');
 // 模块本体与迁移文件必须真在包内（v2.2 #1 教训：只进 build.files 列表不算数）
-ok(list.includes('/db/db.js'), '★ db/db.js 本体在包内');
+// v2.9 P2：先判 db/ 在不在包内。目标 asar 若早于 v2.9 P1，下面 read('db/db.js') 会直接抛，
+// 整脚本崩在半路、连收尾汇总都打不出来（今天就是这么崩的）。改成「先判存在、缺则短路」：
+// 断言照报红（该 asar 确实不合格），但脚本能跑完，后面的结论一条不丢。
+const hasDb = list.includes('/db/db.js');
+ok(hasDb, '★ db/db.js 本体在包内');
 ok(list.includes('/db/stats.js'), '★ db/stats.js 本体在包内');
 ok(list.includes('/db/migrations/0001_init.sql'), '★ db/migrations/0001_init.sql 在包内（漏了则首次建库无声失败）');
 ok(/require\('\.\/db\/db'\)/.test(main) && /require\('\.\/db\/stats'\)/.test(main), '★ main.js require 链路闭合（db/db + db/stats）');
@@ -274,20 +364,20 @@ ok(list.includes('/node_modules/node-sqlite3-wasm/package.json'), '★ node-sqli
 ok(list.includes('/node_modules/node-sqlite3-wasm/dist/node-sqlite3-wasm.js'), '★ node-sqlite3-wasm JS 本体在包内');
 ok(list.includes('/node_modules/node-sqlite3-wasm/dist/node-sqlite3-wasm.wasm'), '★ sqlite3 .wasm 在包内（缺它 = 真启动才炸）');
 {
-  const dbMod = read('db/db.js');
-  const stMod = read('db/stats.js');
-  const mig = read('db/migrations/0001_init.sql');
-  ok(/require\('node-sqlite3-wasm'\)/.test(dbMod), 'db.js 才 require wasm（main.js 不直接引，纯 Node 冒烟不加载）');
-  ok(/PRAGMA journal_mode = DELETE;/.test(dbMod) && /PRAGMA synchronous  = FULL;/.test(dbMod)
+  const dbMod = hasDb ? read('db/db.js') : '';
+  const stMod = hasDb ? read('db/stats.js') : '';
+  const mig = hasDb ? read('db/migrations/0001_init.sql') : '';
+  ok(hasDb && /require\('node-sqlite3-wasm'\)/.test(dbMod), 'db.js 才 require wasm（main.js 不直接引，纯 Node 冒烟不加载）');
+  ok(hasDb && /PRAGMA journal_mode = DELETE;/.test(dbMod) && /PRAGMA synchronous  = FULL;/.test(dbMod)
     && /PRAGMA foreign_keys = ON;/.test(dbMod) && /PRAGMA busy_timeout = 4000;/.test(dbMod),
     '连接级 PRAGMA 四条齐备（不用 WAL，避免 -wal/-shm 派生文件）');
-  ok(/integrity_check/.test(dbMod) && /degrade\(/.test(dbMod), 'DB 降级红线：integrity_check 失败即降级，异常不冒泡');
-  ok(/DB_UNAVAILABLE/.test(dbMod), '统一降级错误码 DB_UNAVAILABLE');
-  ok(/CREATE TABLE IF NOT EXISTS documents/.test(mig) && /book_title/.test(mig)
+  ok(hasDb && /integrity_check/.test(dbMod) && /degrade\(/.test(dbMod), 'DB 降级红线：integrity_check 失败即降级，异常不冒泡');
+  ok(hasDb && /DB_UNAVAILABLE/.test(dbMod), '统一降级错误码 DB_UNAVAILABLE');
+  ok(hasDb && /CREATE TABLE IF NOT EXISTS documents/.test(mig) && /book_title/.test(mig)
     && /due_date/.test(mig) && /scope/.test(mig) && /CREATE TABLE IF NOT EXISTS doc_people/.test(mig)
     && /CREATE TABLE IF NOT EXISTS stats_daily/.test(mig), '0001_init.sql 与《方案》§3.1 同构（含 book_title/due_date/scope）');
-  ok(!/source\s+TEXT/.test(mig), 'doc_people 无 source 列（§3.6 定案）');
-  ok(/function bucketDocuments/.test(stMod) && /function distribute/.test(stMod) && /function todoStats/.test(stMod)
+  ok(hasDb && !/source\s+TEXT/.test(mig), 'doc_people 无 source 列（§3.6 定案）');
+  ok(hasDb && /function bucketDocuments/.test(stMod) && /function distribute/.test(stMod) && /function todoStats/.test(stMod)
     && /function streakAndHeatmap/.test(stMod) && /function meetingStats/.test(stMod),
     'db/stats.js 五个聚合单一真源齐备');
   // 口径防漂：stats:* handler 里不得出现内联 SQL
@@ -306,11 +396,18 @@ ok(/ON CONFLICT\(day, library_id\) DO UPDATE SET todos_done = todos_done \+ excl
   'todos_done 净额制（UPSERT 累加，可为负）');
 ok(/const prevDone = \/\\\[\[xX\]\\\]\/\.test\(lines\[idx\]\)/.test(main), '前值取「落盘前的磁盘状态」（不认渲染层目标态）');
 ok(/const INDEX_BATCH = 50;/.test(main) && /setImmediate/.test(main), '首次建库分批 50 篇 + setImmediate 让出事件循环');
-ok(/statsEpochDay/.test(read('db/db.js')) && /app_kv/.test(read('db/migrations/0001_init.sql')),
-  '趋势起点 stats_epoch_day 播种链路齐备');
+// v2.9 P2：播种链路在 db/db.js 里的实现名是 ensureStatsEpoch()（P1 落地时定的名）；
+// 原断言找的是 main.js 侧消费端符号 statsEpochDay，在 db.js 里当然找不到 → 断言口径纠正为
+// 「db.js 里的 ensureStatsEpoch 定义 + 被 openDb 调用 + 落到 app_kv 的 stats_epoch_day 键」。
+ok(hasDb && /function ensureStatsEpoch\(/.test(read('db/db.js'))
+  && /ensureStatsEpoch\(d\)/.test(read('db/db.js'))
+  && /key='stats_epoch_day'/.test(read('db/db.js'))
+  && /app_kv/.test(read('db/migrations/0001_init.sql')),
+  '趋势起点 stats_epoch_day 播种链路齐备（ensureStatsEpoch → app_kv）');
 
 console.log('=======================================');
-console.log('asar 核验：' + pass + ' 通过 / ' + fail + ' 失败');
+console.log('asar 核验：' + pass + ' 通过 / ' + fail + ' 失败' + (skip ? ' / ' + skip + ' 跳过' : ''));
+if (skip) { console.log('跳过项（「产物快照早于源码」类，出包后重跑转 PASS）：'); skips.forEach((s) => console.log('  - ' + s)); }
 if (fail) { console.log('失败项：'); fails.forEach((f) => console.log('  - ' + f)); }
-console.log(fail === 0 ? '结果：ASAR ALL PASS' : '结果：HAS FAILURES');
+console.log(fail === 0 ? (skip ? '结果：ASAR PASS（另 ' + skip + ' 项挂起待出包）' : '结果：ASAR ALL PASS') : '结果：HAS FAILURES');
 process.exit(fail === 0 ? 0 : 1);

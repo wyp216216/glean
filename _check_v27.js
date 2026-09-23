@@ -238,7 +238,9 @@ ok(/#tpl-archive-hint/.test(H) || /tpl-archive-hint/.test(R), '新建弹窗有�
 /* ============================ R4 粒子动效 ============================ */
 console.log('\n--- R4 粒子动效（预算 / 总闸 / 四场景） ---');
 ok(/const FX_MAX = 200;/.test(R), 'FX_MAX = 200（同屏粒子硬预算）');
-ok(/function fxAllowed\(\) \{ return !!fxCtx && !motionReduce\(\); \}/.test(R),
+// v2.9 P4-A：fxAllowed 追加粒子强度档判断（&& 链），故改钉语义——motionReduce() 在 fxAllowed 体内短路即可，
+// 不再钉整行字面量（v2.9 实现已变为 !!fxCtx && !motionReduce() && fxLevelOf() !== 'off'，一票否决语义未丢）
+ok(/function fxAllowed\(\) \{[^}]*motionReduce\(\)/.test(R),
   'fxAllowed() 含 motionReduce() 短路（reduced-motion 一票否决）');
 ok(/if \(!fxAllowed\(\)\) return;/g.test(R) || /if \(!fxAllowed\(\)\) return;/.test(R),
   'FX 各方法入口先过 fxAllowed');

@@ -28,10 +28,14 @@
           <div class="view-toggle">
             <button id="btn-view-tree" class="active" title="目录树视图">目录树</button>
             <button id="btn-view-list" title="列表视图（含类型分组）">列表</button>
-            <button id="btn-view-diary" title="日记视图（按年 / 月 / 日）">日记</button>
             <!-- v2.9 P2（UI 规范块 E §E1）：待办入口从 .view-toggle 第四段迁到 #type-dock 第四行。
                  原因：六档塞进这一排必然溢出（侧栏内容宽 292px，单段 ≈44px，六段 ≈333px > 292px）；
                  且四个内容类型视图的入口形态统一后不再出现「日记在 A 处、待办在 B 处」的不一致。 -->
+            <!-- v2.9 P2（同批，UI 规范块 E §E1）：日记入口一并从本排删除，改挂 #type-dock 第一行。
+                 .view-toggle 从此只留「结构视图」两档（目录树 / 列表）——这两档换的是「排列（全库）」；
+                 四个内容类型视图（日记 / 摘抄 / 会议 / 待办）的入口一律归 #type-dock，形态统一。
+                 view 值 'diary' 与 renderDiary() 渲染逻辑一字未动，只挪入口坐标。
+                 同批连带：renderer.js 的 btnViewDiary 三处 / _check_asar270.js / _check_v29.js。 -->
           </div>
           <label class="chk" title="在正文内容中搜索"><input type="checkbox" id="fulltext" /> 搜正文</label>
         </div>
@@ -42,6 +46,8 @@
     <!-- v2.7 R3：类型工具列（日记 / 摘抄笔记 / 会议周报）——常显，不随工具区折叠一起消失。
          每类：点击筛选该类型；右侧 ＋ 用该类模板新建并归档到配置路径；右键改归档路径（相对当前库）。 -->
     <div id="type-dock" class="type-dock"></div>
+    <!-- v2.9 用户验证反馈：列表条形态（收侧栏但保留卡片列表）下的恢复入口，仅该形态可见 -->
+    <button id="btn-sb-restore" class="hidden" title="展开侧栏（Ctrl+\）">»</button>
     <div id="tree" class="pane"></div>
     <div id="list" class="pane hidden"></div>
     <!-- v2.8 #4：待办聚合视图（规范五）——与 #tree/#list 同级的主数据面板；
@@ -84,6 +90,8 @@
       <button id="btn-toc" class="hidden" title="文档大纲">大纲</button>
       <button id="btn-mindmap" class="hidden" title="脑图预览（md 结构转思维导图，Esc 返回）">脑图</button>
       <button id="btn-export" title="导出为 HTML / PDF">导出</button>
+      <!-- v2.9 P4-B：顶栏常驻 AI 入口（编辑态 btn-ai 之外的常驻入口；未配置角标由 renderer.js syncAiEntry 摘挂） -->
+      <button id="btn-ai-topbar" title="AI 助手（Ctrl+Shift+A）">✦ AI</button>
       <button id="btn-theme" title="切换主题（多套配色）">◐ 主题</button>
       <button id="btn-more" title="更多功能（字号 / 行距 / 大纲 / 脑图 / 导出 / 主题）">⋯</button>
       <!-- v2.6 R12：常驻布局开关（面板折叠图标，CSS 绘制）——收回入口不再依赖「⋯」菜单，任何宽度下不被挤压 -->
@@ -102,6 +110,11 @@
       <!-- 阅读背景层（§14.2）：最底层，z-index 0，恒在内容层之下；关闭时整体移除渲染 -->
       <div id="bg-layer" class="bg-layer hidden"></div>
       <div id="empty-state">从左侧选择一篇文档开始阅读</div>
+      <!-- v2.9 P3（UI 规范块 E §E3/E4）：类型视图（日记/摘抄/会议；待办为增量）的右侧总览页。
+           接管边界（E3 五条）：仅在「进入类型视图且用户未主动打开文档」时显示；点条目 / Ctrl+E
+           进编辑立即让位给 #content；不写 settings.lastFile；zen 态不渲染；退出类型视图即隐藏。
+           内部结构由 renderOverview() 填充（摘要条 + 图表卡网格）。 -->
+      <div id="overview" class="overview hidden"></div>
       <article id="content" class="hidden"></article>
       <textarea id="editor" class="hidden" spellcheck="false" placeholder="在此撰写 Markdown…"></textarea>
       <!-- 脑图预览（v2.4 F2）：与 #content 互斥；markmap 本地库渲染 -->
@@ -146,6 +159,7 @@
   <aside id="ai-pane" class="ai-pane" aria-label="AI 助手">
     <div class="ai-head">
       <span class="ai-title">AI 助手</span>
+      <span id="ai-busy-tag" class="ai-busy-tag hidden">生成中…</span>
       <span id="ai-model" class="ai-model"></span>
       <span class="flex-sp"></span>
       <button id="ai-cfg" class="icon-btn" title="AI 设置（接口地址 / 模型名 / ApiKey）">⚙</button>
@@ -218,6 +232,14 @@
   <script src="lib/markmap/d3.min.js"></script>
   <script src="lib/markmap/markmap-view.js"></script>
   <script src="lib/markmap/markmap-lib.js"></script>
+  <!-- v2.9 P3（UI 规范块 E §E8）：ECharts 本地随包，禁 CDN（CSP default-src 'self' 也不允许外部脚本）。
+       引入方式与上面 lib/markmap/* 完全一致：普通 <script> + 全局 echarts，不引入打包器。
+       ★ 规范 §E8 原定「按需构建 echarts.custom.min.js ≈380–460KB」，但本工程**无打包器**
+         （package.json 无 esbuild/rollup/vite，scripts 里也没有构建步骤），按需构建产物无法生成；
+         故取 npm 包完整 dist/echarts.min.js（≈1.07MB min / gzip ≈330KB）随包，功能全集。
+         体积代价已上报主理人（经验回写：无 bundler 时 §E8 的 380–460KB 不可达）。
+       ★ 必须在 renderer.js 之前加载（renderOverview 依赖全局 echarts 已就绪）。 -->
+  <script src="lib/echarts/echarts.min.js"></script>
   <script src="renderer.js"></script>
 </body>
 </html>

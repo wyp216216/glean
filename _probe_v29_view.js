@@ -119,8 +119,32 @@ ok(/\.item \{[^}]*padding:\s*12px 14px;[^}]*border-radius:\s*10px;[^}]*backgroun
 ok(/\.item \+ \.item \{ margin-top: 8px; \}/.test(S), '#8 条目间距 8px');
 ok(/\.item\.active \{[^}]*background:\s*var\(--accent-soft\);[^}]*color:\s*var\(--accent\);[^}]*border-color:\s*var\(--accent\);[^}]*box-shadow:\s*inset 3px 0 0 var\(--accent\);/.test(S),
   '#8 选中态 = D9 三件套（accent-soft 底 + accent 字 + 左指示条）原样保留 + 追加 border-color:var(--accent)');
-ok(/\.item:hover \{\s*transform:\s*translateY\(-2px\);\s*background:\s*color-mix\(in srgb, var\(--accent\) 8%, var\(--bg\)\);\s*border-color:\s*var\(--accent\);\s*\}/.test(S),
-  '#8 hover 三件套：抬升 -2px + 底色 8% 混色 + 描边 accent');
+// v2.9 P4 块 C 已把卡身 hover 从「裸 transform 字面量」改为「通道变量」，并抬到 -3px：
+// 断言随之更新（旧写法 `transform: translateY(-2px)` 已不存在 → 否则本条必假失败）。
+ok(/\.item:hover \{\s*--card-ty:\s*-3px;\s*background:\s*color-mix\(in srgb, var\(--accent\) 8%, var\(--bg\)\);\s*border-color:\s*var\(--accent\);\s*\}/.test(S),
+  '#8/P4 hover 三件套：抬升 -3px（走 --card-ty 通道）+ 底色 8% 混色 + 描边 accent');
+ok(/\.item \{[^}]*transform:\s*translateY\(var\(--card-ty, 0\)\) scale\(var\(--card-sc, 1\)\);/.test(S)
+  && /\.item:focus-visible \{ --card-sc: 1\.02; \}/.test(S)
+  && /\.item:active \{ --card-ty: 0; --card-sc: 0\.98; \}/.test(S)
+  && /\.is-scrolling \.item \{[^}]*--card-ty:\s*0;\s*--card-sc:\s*1;[^}]*\}/.test(S),
+  'P4 §C2 卡身 transform 单出口双通道（位移 --card-ty + 缩放 --card-sc）；焦点 1.02 / 按压 0.98 / 滚动归零');
+ok(/\.list-enter \.item,\s*\n\.list-enter \.todo-item \{ transition: none; \}/.test(S),
+  'P4 §C4 入场期卡身 transition: none（list-in 关键帧同动 transform，避免与通道过渡争属性；摘类即恢复）');
+ok(/body\[data-reduced-motion\] \.item:hover,[\s\S]{0,140}?transform: none; \}/.test(S),
+  'P4 §C5 reduced-motion 取消位移/缩放（保留描边/阴影/焦点环——本条只动 transform）');
+ok(/\.todo-item \{[^}]*opacity var\(--motion-normal\) var\(--ease-out\);[^}]*\}/.test(S),
+  'P4 §C1 .todo-item 补 opacity 过渡（勾选后 .done 的 0.55 降权不再瞬时跳变）');
+ok(/#fab-ball:hover \{ opacity: 1; transform: scale\(1\.08\); \}/.test(S),
+  'P4 §D1 主球 hover 1.06 → 1.08（时长/缓动沿用 --motion-fast + --ease-out，主球不回弹）');
+ok(/#fab-menu\.open \.fab-item:hover \{[\s\S]{0,220}?transform: scale\(1\.18\);/.test(S)
+  && /#fab-menu\.open \.fab-item:hover \{[\s\S]{0,320}?transition-duration: var\(--motion-fast\);/.test(S),
+  'P4 §D1 环项 hover 1.18（带 #fab-menu.open 前缀压过基准 1,2,0；hover 期时长 --motion-fast）');
+ok(/#fab-menu\.open \.fab-item:active \{[\s\S]{0,180}?transform: scale\(0\.95\);/.test(S)
+  && /#fab-menu\.open \.fab-item:active \{[\s\S]{0,260}?transition-duration: var\(--motion-press\);[\s\S]{0,80}?transition-timing-function: var\(--ease-out\);/.test(S),
+  'P4 §D1 环项按压 0.95（--motion-press + --ease-out）');
+ok(/#fab\.fab-dragging #fab-ball \{ transform: scale\(1\); opacity: 1;/.test(S)
+  && /#fab\.fab-locked #fab-ball \{ transform: scale\(1\.06\); opacity: 1; \}/.test(S),
+  'P4 §D4 拖动期强制 scale(1)（「抓住」用 opacity+阴影）/ 锁定态常显 1.06（不叠加 hover 1.08）');
 ok(/\.item::after \{[^}]*box-shadow:\s*0 4px 12px var\(--shadow\);[^}]*opacity:\s*0;[^}]*transition:\s*opacity var\(--motion-normal\) var\(--ease-out\);/.test(S)
   && /\.item:hover::after \{ opacity: 1; \}/.test(S),
   '#8 hover 阴影走烘焙 ::after（阴影只 var(--shadow)，动画只动 opacity）');
@@ -576,8 +600,8 @@ const F = (name) => sandbox[name];
     + ' paneKids=' + elById('todo-pane').children.length
     + ' row3hasListener=' + !!listeners.get(todoRow()));
   // 直接点：确认 click 是否真的进了 enterTypeView
-  const r3 = todoRow();
-  fire(r3, 'click');
+  const r3p = todoRow();
+  fire(r3p, 'click');
   await sleep(30);
   console.log('  [diag2] after 2nd click: todo.hidden=' + elById('todo-pane').classList.contains('hidden')
     + ' rows=' + JSON.stringify(dockRows().map((r) => r.className))

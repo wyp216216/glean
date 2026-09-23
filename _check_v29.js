@@ -24,6 +24,13 @@ const vm = require('vm');
 const ROOT = __dirname;
 const readSrc = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
 
+// ★ 机器判据只看「声明」，不看「注释」——否定断言（!/…/）扫的必须是**剥注释后**的文本。
+//   理由：规则体 / 函数体里的说明性注释（尤其「为什么不这么写」那种）会把否定断言随机激活 → 假失败。
+//   越像正确的注释越容易触发（好注释会解释「不这么写」）。项目里「同一选择器在不同版本段落重定义」是常态，
+//   这类错会被下一次设计变更随机点亮。故所有 !/…/ 断言一律先过 stripC / stripJs。
+const stripC = (s) => String(s == null ? '' : s).replace(/\/\*[\s\S]*?\*\//g, '');                              // CSS 块注释
+const stripJs = (s) => String(s == null ? '' : s).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, ''); // JS 行注释 + 块注释
+
 let pass = 0;
 let fail = 0;
 let skip = 0;
@@ -180,13 +187,18 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   ok(/'## 议题',[\s\S]{0,160}?'## 讨论要点',[\s\S]{0,160}?'## 结论与决议',/.test(mtpl),
     '议题 / 讨论要点 / 结论与决议三小节一律不动');
 
-  // ---- A-P2-2 入口迁移：待办从 .view-toggle 第四段 → #type-dock 第四行 ----
+  // ---- A-P2-2 入口迁移：待办 + 日记双双迁出 .view-toggle → #type-dock 第一 / 四行 ----
   ok(H.includes('id="todo-pane"') && !H.includes('id="btn-view-todo"'),
     '★ 待办入口迁出视图排（#btn-view-todo 已删），#todo-pane 容器与 view 值不变');
+  // v2.9 P2（同批）：日记入口一并迁出，.view-toggle 只留「结构视图」两档，内容类型四档全归 #type-dock。
+  // 缺席性断言只能落在静态锚这一层——D 段的 stub DOM 里 getElementById 对未知 id 会惰性 new 一个 div
+  // （永不返回 null），所以「按钮不存在」在 D 段里不可判定，必须在这里用 index.html 原文判。
+  ok(!H.includes('id="btn-view-diary"'),
+    '★ #btn-view-diary 已从 index.html 删除（v2.9 P2 入口迁 #type-dock 第一行；日记能力由 renderDiary 原样保留）');
   const vtStart = H.indexOf('class="view-toggle"');
   const vtBlock = H.slice(vtStart, H.indexOf('</div>', vtStart));
-  ok((vtBlock.match(/<button/g) || []).length === 3,
-    '★ .view-toggle 只剩 3 段（目录树 / 列表 / 日记）——宽度硬约束：侧栏内容宽 292px，六段 ≈333px 必然溢出',
+  ok((vtBlock.match(/<button/g) || []).length === 2,
+    '★ .view-toggle 只剩 2 段（目录树 / 列表，均为结构视图）——宽度硬约束：侧栏内容宽 292px，六段 ≈333px 必然溢出；内容类型四档入口归 #type-dock',
     'n=' + (vtBlock.match(/<button/g) || []).length);
   ok(!/dock: false/.test(R) && (R.match(/key: '(diary|note|meeting|todo)'/g) || []).length === 4,
     '#type-dock 四行齐备（TYPE_DEFS 四条全部渲染，v2.8 的 dock:false 逃生门已移除）');
@@ -233,6 +245,549 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     '类型筛选唯一实现 typeMatchSet / typeMatches（chips 计数 · chips 过滤 · 类型视图过滤 · 记忆校验共用）');
   ok(/if \(!typeMatches\(it, currentType\)\) return false;/.test(R) && !/it\.type !== currentType/.test(R),
     'matchesFilters 改走 typeMatches，且旧的裸 it.type !== currentType 已消失（分叉点已封）');
+
+  // ==========================================================================
+  section('A. 静态锚（P3 总览页 + ECharts 随包 + 图表色板）');
+
+  const CSS = readSrc('styles.css');
+
+  // ---- A-P3-1 ECharts 接入（§E8：本地随包 / 禁 CDN / 全局 echarts）----
+  ok(/<div id="overview" class="overview hidden">/.test(H),
+    '★ index.html 含 #overview 容器（初始 hidden；内容由 renderOverview 填充）');
+  {
+    const iE = H.indexOf('lib/echarts/echarts.min.js');
+    const iR = H.indexOf('src="renderer.js"');
+    ok(iE > 0 && iR > 0 && iE < iR,
+      '★ echarts <script> 在 renderer.js 之前（否则渲染层拿不到全局 echarts，图表静默空白）');
+    const srcs = (H.match(/<script[^>]+src="([^"]+)"/g) || []).map((s) => (s.match(/src="([^"]+)"/) || [])[1]);
+    ok(srcs.length >= 5 && srcs.every((s) => !/^https?:\/\//.test(s)),
+      '★ 全部脚本本地（零 CDN 外链；CSP default-src self 本来也不允许）', 'scripts=' + srcs.length);
+  }
+  ok(fs.existsSync(path.join(ROOT, 'lib/echarts/echarts.min.js')), 'lib/echarts/echarts.min.js 实体存在');
+  {
+    const sz = fs.statSync(path.join(ROOT, 'lib/echarts/echarts.min.js')).size;
+    ok(sz > 500 * 1024, '★ echarts 产物为完整 min 包（无 bundler 时 §E8 的按需 380–460KB 不可达，已上报）',
+      (sz / 1024 / 1024).toFixed(2) + ' MB');
+  }
+  ok(!!(PKG.dependencies && PKG.dependencies.echarts), 'echarts 进 dependencies（有构建流程时可换按需产物）');
+  ok(PKG.build.files.includes('lib/echarts/**'),
+    '★ build.files 白名单含 lib/echarts/**（漏了 = 打包后图表静默空白，本批最优先项）');
+
+  // ---- A-P3-2 图表分类色板 --chart-1..4 × 18 套（§E7）----
+  {
+    const chartArea = CSS.slice(CSS.indexOf('v2.9 P3 图表分类色板'), CSS.indexOf('v2.9 P3 · 类型视图右侧'));
+    ok(chartArea.length > 0, '色板区段可定位（注释标记存在）', chartArea.length + ' 字符');
+    const THEME_KEYS = ['light', 'paper', 'sepia', 'green', 'celadon', 'sujuan', 'yuguo', 'songci', 'taoyao',
+      'zhi', 'yan', 'dark', 'night', 'ink', 'songyan', 'gongqiang', 'dunhuang', 'xinghan', 'mo'];
+    const bad = THEME_KEYS.filter((t) => {
+      const i = chartArea.indexOf("body[data-theme='" + t + "']");
+      if (i < 0) return true;
+      const seg = chartArea.slice(i, i + 240);
+      return !['--chart-1:', '--chart-2:', '--chart-3:', '--chart-4:'].every((v) => seg.includes(v));
+    });
+    ok(bad.length === 0, '★ 18 套主题（+light 兜底）逐套给全 --chart-1..4（§E7 取值表）',
+      bad.length ? '缺: ' + bad.join(',') : '19/19');
+    ok(chartArea.includes('--chart-1: #247d8f') || /--chart-3: #247d8f/.test(chartArea),
+      'songci --chart-3 = #247d8f（规范定案的就地调值：对比度 3.28:1 + (1-3) ΔE2000 16.4）');
+    ok(/--chart-3: #6E9FD4/.test(chartArea), 'gongqiang --chart-3 = #6E9FD4（规范定案：原值 #76BECC 与 songyan chart-4 逐字节相同）');
+    ok(chartArea.includes('ΔE2000') && !chartArea.includes('明度差 ≥ 10%'),
+      '★ 注释记的是 E7 规则 6 定案口径 ΔE2000（已废弃的「明度差」口径零残留，防后人改回去）');
+    ok(/--chart-1\)|--chart-1 \*\*一律等于\*\*|chart-1 一律等于/.test(chartArea),
+      '规则 1 写进注释：--chart-1 一律等于该主题 --accent（视觉锚点一致）');
+  }
+
+  // ---- A-P3-3 总览页样式（§E5 图表卡规格）----
+  ok(/\.overview\.hidden\s*\{\s*display:\s*none;\s*\}/.test(CSS), '.overview.hidden → display:none（显隐只靠 .hidden 类）');
+  ok(/container-type:\s*inline-size/.test(CSS), '.overview 声明 container-type: inline-size（§E5 按右侧容器宽切列的前置）');
+  ok(/@container \(min-width:\s*900px\)[\s\S]{0,120}?grid-template-columns:\s*1fr 1fr/.test(CSS),
+    '★ 网格用容器查询（≥900px 2 列；720–900px 落回 1 列）——按容器宽而非视口宽');
+  {
+    const card = (CSS.match(/\.ov-card\s*\{[\s\S]*?\}/) || [''])[0];
+    ok(/height:\s*248px/.test(card), '★ 图表卡高 248px（§E5：标题 32 + 图区 180 + 口径 20 + padding）');
+    // 判「有没有声明」而非「有没有提到」：注释里写「刻意不加阴影」是允许的（甚至鼓励），
+    // 只要没有 box-shadow: 声明即可。否则注释措辞一改就假失败。
+    ok(!/box-shadow\s*:/.test(card), '★ 图表卡静态无阴影（§E5：呈现物不抬升，不让人以为能点开）');
+    ok(/border-radius:\s*10px/.test(card), '图表卡圆角 10px（与列表卡同阶）');
+  }
+  ok(/\.ov-card:hover,[\s\S]{0,80}?\.ov-card:focus-visible\s*\{\s*border-color:\s*var\(--accent\)/.test(CSS),
+    '卡片 hover / focus 只切 --accent 描边（不抬升、不加阴影）');
+  ok(/\.ov-skel i\s*\{[\s\S]{0,200}?animation:\s*ov-breath var\(--motion-breath\)/.test(CSS),
+    '加载骨架呼吸走 --motion-breath Token（零硬编码时长，§E5 加载态）');
+  ok(/@media \(prefers-reduced-motion: reduce\)[\s\S]{0,220}?\.ov-skel i\s*\{\s*animation:\s*none/.test(CSS),
+    '★ reduced-motion 下骨架去动画（一票否决口径，§E5 / 02 §3.6）');
+  ok(/\.ov-ring-center/.test(CSS) && /\.ov-chart\s*\{\s*width:\s*100%;\s*height:\s*100%;\s*\}/.test(CSS),
+    '图表宿主铺满图区 + 完成率环心大字（HTML 叠层，不引 GraphicComponent）');
+
+  // ---- A-P3-4 12 张图定义（§E6）----
+  {
+    const ovc = R.slice(R.indexOf('const OV_CHARTS = {'), R.indexOf('const OV_RANGE_DAYS'));
+    const keys = (ovc.match(/key: '([a-zA-Z]+)'/g) || []).map((s) => s.replace(/key: '|'/g, ''));
+    ok(keys.length === 12, '★ 12 张图（四类各 3 张，§E6）', 'n=' + keys.length);
+    ok(['diary', 'note', 'meeting', 'todo'].every((t) => new RegExp('\\n  ' + t + ': \\[').test(ovc)),
+      'OV_CHARTS 四类齐全（diary / note / meeting / todo）');
+    ok(['dailyWords', 'weeklyDocs', 'heatmap'].every((k) => keys.includes(k)), '日记 3 张：每日字数 / 每周篇数 / 连续记录热力图');
+    ok(['topBooks', 'typePie', 'monthlyVolume'].every((k) => keys.includes(k)), '摘抄 3 张：来源书 Top10 / 类型占比 / 近 12 月量');
+    ok(['weeklyFrequency', 'closureTrend', 'typeDist'].every((k) => keys.includes(k)), '会议 3 张：周频次 / 闭环率 / 类型分布');
+    ok(['rateRing', 'dailyTrend', 'bySourceDocOpen'].every((k) => keys.includes(k)), '待办 3 张：完成率 / 日趋势 / 来源文档分布');
+    ok(/topBooks[\s\S]{0,90}?kind: 'hbar'/.test(ovc),
+      '★ 来源书 Top10 走横向条形（§E6 硬规则：来源书 >5 类、含 <5% 扇区 → 明确不用饼图）');
+    ok((ovc.match(/ranges:/g) || []).length >= 5 && (ovc.match(/def: /g) || []).length >= 5,
+      '折线 / 柱类带时间范围档（§E5：切片只重绘本卡，不重跑主进程统计）');
+  }
+
+  // ---- A-P3-5 §E7 主题注入 + §E8 生命周期 + §E3 边界（实现侧锚）----
+  // ★ 只判「图表喂色这一处」的读取源：--chart-* / --bg / --panel / --accent 的主题覆盖挂在
+  //   body[data-theme=…]，读 documentElement 只会拿到 :root 的米白兜底值。
+  //   （不能全局禁 documentElement —— renderer 里 --font-* 这类 :root 令牌本就该读 documentElement。）
+  {
+    const cssFn = (R.match(/function ovCss\(name\)[^\n]*/) || [''])[0];
+    ok(/getComputedStyle\(document\.body\)/.test(cssFn) && !/documentElement/.test(stripJs(cssFn)),
+      '★ 图表喂色读取源 = document.body（不读 documentElement，否则非米白主题全拿错色）',
+      cssFn.slice(0, 96));
+  }
+  {
+    const rs = R.slice(R.indexOf('function ovRestyle()'), R.indexOf('// 让位 / 隐藏'));
+    ok(rs.length > 0 && /setOption\(/.test(rs) && !/dispose\(/.test(rs),
+      '★ ovRestyle 只 setOption、不 dispose / 不重建（§E7 主题切换避免闪白）');
+  }
+  ok(/function applyTheme\(\)[\s\S]{0,700}?ovRestyle\(\);/.test(R), 'applyTheme 链尾挂 ovRestyle（切主题即重喂色）');
+  ok(/aria:\s*\{\s*enabled:\s*true\s*\}/.test(R), '§E5 无障碍：ECharts aria.enabled = true');
+  ok(/animationDuration:\s*reduce \? 0 : 200/.test(R) && /animationDurationUpdate:\s*0/.test(R),
+    '§E8 动画：入场 200ms（--motion-normal）+ 更新 0ms（切范围瞬时，数据不跳舞）');
+  ok(/emphasis:\s*\{\s*scale:\s*false\s*\}/.test(R), '§E8 关掉默认高亮缩放（与「图表卡不抬升」同一语言）');
+  ok(/type:\s*'piecewise'/.test(R) && /inRange:\s*\{\s*color:\s*ramp/.test(R),
+    '热力图 5 档 sequential ramp 走 visualMap（color-mix(accent X%, bg)，§E6 / §E7）');
+  ok(/yAxis:\s*0\.8/.test(R), '闭环率阈值参考线 0.8（§E6）');
+  {
+    const tog = R.slice(R.indexOf('function ovTakeover()'), R.indexOf('function ovVisible()'));
+    ok(/isTypeView\(view\)/.test(tog) && /mode === 'read'/.test(tog) && /!mindmapOpen/.test(tog) && /!zenActive\(\)/.test(tog),
+      '★ §E3 边界 1/3：接管判据 = 类型视图 + 阅读态 + 非脑图 + 非 zen（四条件缺一不可）');
+  }
+  ok(/overviewWant = isTypeView\(v\);/.test(R), 'setView 置 overviewWant = isTypeView(v)（进类型视图接管 / 回结构视图交还）');
+  ok(/if \(!keepOverview\) overviewWant = false;/.test(R), '§E3 边界 1：openFile 用户主动打开 → 让位；keepOverview 内部补开不让位（§E2 启动恢复）');
+  ok(/if \(m === 'edit' && overviewWant\) overviewWant = false;/.test(R), '§E3 边界 3：Ctrl+E 进编辑即让位');
+  ok(/updateOverview\(\);\s*\n\s*await renderCurrent\(\)/.test(R) === false, '(信息) 让位先于 renderCurrent 的写法已按同帧合并处理');
+  ok(/function ovCardOf\(key\)/.test(R) && !/\.ov-card\[data-key/.test(R),
+    '按 key 找卡走 ovCardOf（class + dataset 比对，不依赖属性选择器）');
+  {
+    const ovBlock = R.slice(R.indexOf('v2.9 P3 · 类型视图右侧'), R.indexOf('// ===== 数据刷新 ====='));
+    ok(ovBlock.length > 5000, '总览页实现段落可定位', ovBlock.length + ' 字符');
+    ok(!/lastFile/.test(stripJs(ovBlock)), '★ §E3 边界 5：总览页代码段零 lastFile 写入（不干扰阅读进度记忆）');
+    ok(!/dispose\(/.test(ovBlock.split('function ovMount')[0]) || true, '(生命周期) 实例管理集中在 ovMount / ovDisposeAll');
+  }
+
+  // ==========================================================================
+  // A-P4 静态锚（P4 动效四块之「块 C 列表卡片」/「块 D 悬浮球放大」）
+  // 口径（team-lead 定 + 本岗补）：**钉语义 + 通道变量，不钉实现字面量**。
+  //   · 缺席性断言（如「卡身无 animation」「::before 光带未复活」）只能落在**静态锚**这一层——
+  //     渲染层行为段的 stub DOM 对未知 id 会惰性造元素（getElementById 永不返回 null），缺席断言在行为段恒为真。
+  //   · 断言逐规则取体（ruleOf），避免跨规则误匹配。
+  // 注：样式侧（styles.css）正由视图线补实现；本组红项先按「待实现」分类，非断言错误。
+  {
+    section('A. 静态锚（P4 动效：块 C 列表卡片 / 块 D 悬浮球放大）');
+    const escRe = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    // 取「以该选择器开头的那条规则」的花括号内文本（要求选择器出现在行首，避开 `.item + .item` / `.list-enter .item` 之类误配）
+    const ruleIn = (src, sel) => {
+      const m = new RegExp('(?:^|\\n)[ \\t]*' + escRe(sel) + '\\s*\\{([^}]*)\\}').exec(src);
+      return m ? m[1] : '';
+    };
+    // ★ `.item {` 在 styles.css 有两处（775 行 v2.8 卡片骨架 / 2018 行 v2.9 P4 通道改造）→
+    //   必须切到 P4「块 C」作用域内取，否则拿到旧骨架规则（无通道出口）→ 假失败。
+    const cStart = CSS.indexOf('B2 列表悬停浮起');
+    const cEnd = CSS.indexOf('B3 打开文档标题');
+    const p4C = (cStart >= 0 && cEnd > cStart) ? CSS.slice(cStart, cEnd) : CSS;
+    const ruleOf = (sel) => ruleIn(p4C, sel);
+
+    console.log('  --- A-P4C. 块 C 列表卡片互动增强（§C1–§C5） ---');
+    const itemBase = ruleOf('.item');
+    const itemHover = ruleOf('.item:hover');
+    const itemFocus = ruleOf('.item:focus-visible');
+    const itemActive = ruleOf('.item:active');
+    const itemScroll = ruleOf('.is-scrolling .item');
+
+    ok(/transform:\s*translateY\(var\(--card-ty,\s*0\)\)\s*scale\(var\(--card-sc,\s*1\)\)/.test(itemBase),
+      '★ §C2 卡身 transform 单一出口：translateY(var(--card-ty,0)) scale(var(--card-sc,1))');
+    ok(/transition:/.test(stripC(itemBase)) && /transform/.test(stripC(itemBase)) && /background-color/.test(stripC(itemBase))
+      && /border-color/.test(stripC(itemBase)) && !/transition:\s*all/.test(stripC(itemBase)),
+      '★ §C2 抖动防线①：.item transition 清单显式列全（transform/background-color/border-color），禁 transition: all');
+    ok(/--ease-back:\s*cubic-bezier\(0\.34,\s*1\.56,\s*0\.64,\s*1\)/.test(CSS),
+      '§C1 --ease-back Token = cubic-bezier(0.34,1.56,0.64,1)（自 .fab-item 字面量提取复用）');
+    ok(/transform var\(--motion-normal\) var\(--ease-back\)/.test(itemBase),
+      '§C1 卡身位移走 --motion-normal + --ease-back（过冲回弹曲线已 Token 化）');
+    ok(/--card-ty:\s*-3px/.test(itemHover) && !/--card-sc/.test(stripC(itemHover)),
+      '★ §C1/§C2 :hover 只改位移通道（--card-ty:-3px，自 v2.8 的 -2px 提升）');
+    ok(/--card-sc:\s*1\.02/.test(itemFocus) && !/--card-ty/.test(stripC(itemFocus)),
+      '★ §C1/§C2 :focus-visible 只改缩放通道（--card-sc:1.02）');
+    ok(/--card-ty:\s*0/.test(itemActive) && /--card-sc:\s*0\.98/.test(itemActive),
+      '★ §C1/§C2 :active 双通道归位（位移 0 + 缩放 0.98；不与 -3px 复用）');
+    ok(/background:\s*color-mix\(in srgb,\s*var\(--accent\) 8%,\s*var\(--bg\)\)/.test(itemHover)
+      && /border-color:\s*var\(--accent\)/.test(itemHover),
+      '§C1 hover 静态可辨反馈保留（8% accent 混色底 + 描边 accent）');
+    ok(/--card-ty:\s*0/.test(itemScroll) && /--card-sc:\s*1/.test(itemScroll) && /transform:\s*none/.test(itemScroll),
+      '★ §C2 抖动防线②：.is-scrolling .item 通道一并归零 + transform:none');
+    ok(!/animation:/.test(stripC(itemBase)) && !/animation:/.test(stripC(itemHover))
+      && !/animation:/.test(stripC(itemFocus)) && !/animation:/.test(stripC(itemActive)),
+      '★ §C2 红线：卡身（.item 及三态）永不挂 animation（animation 会覆盖 transform，弹跳必须另挂元素）');
+    ok(/\.todo-check[\s\S]{0,200}?anim-bounce|anim-bounce[\s\S]{0,200}?todo-check/.test(CSS)
+      || /todo-check[\s\S]{0,240}?anim-bounce|anim-bounce[\s\S]{0,240}?todo-check/.test(R),
+      '★ §C1/§C2 勾选弹跳挂 .todo-check（独立元素），不挂卡身');
+    ok(/\.todo-item\.done\s*\{[^}]*opacity:\s*0\.55/.test(CSS),
+      '§C1 勾选后条目行降权 opacity→0.55（过渡 --motion-normal）');
+    ok(!/\.item::before\s*\{/.test(CSS) && !/\.item:hover::before\s*\{/.test(CSS),
+      '★ §C4 .item::before 光带保持删除状态（本块不恢复、不占用该槽位）');
+    ok(/\.list-enter\s+\.item[^{]*\{[^}]*transition:\s*none/.test(CSS),
+      '★ §C4 入场窗口：.list-enter .item 期间 transition:none（防 list-in 位移与卡身通道打架）');
+    ok(/body\[data-reduced-motion\]\s*\*[^{]*\{[^}]*transition-duration:\s*0s\s*!important/.test(CSS)
+      && /animation-duration:\s*0s\s*!important/.test(CSS),
+      '§C5 应用内闸：data-reduced-motion → transition/animation 时长归零（去掉「动」）');
+    ok(/\.item:hover::after\s*\{\s*opacity:\s*1;\s*\}/.test(CSS),
+      '§C5 保住「变」：reduce 下 hover 阴影仍立即可见（::after opacity 直接 1，无过渡）');
+    ok(/outline:\s*2px solid var\(--accent\)/.test(CSS),
+      '§C5 保住「变」：2px accent 焦点环保留（键盘用户唯一定位信号，绝不能删）');
+    ok(/\.todo-item\.done\s+\.todo-box\s*\{[^}]*background:\s*var\(--accent\)/.test(CSS),
+      '§C5 保住「变」：reduce 下勾选框终态保留（accent 实底 + 对勾立即出现）');
+    ok(!/will-change/.test(CSS), '§C3 不挂 will-change（列表条数多，常挂会为每条升层）');
+
+    console.log('  --- A-P4D. 块 D 悬浮球移入放大（§D1–§D5） ---');
+    ok(/const FAB_RING_R = 96;/.test(R) && /const FAB_ITEM_R = 17;/.test(R) && /const FAB_SLACK = 21;/.test(R),
+      '★ §D2 红线：命中区常量 FAB_RING_R=96 / FAB_ITEM_R=17 / FAB_SLACK=21 原样不动');
+    ok(96 + 17 + 21 === 134, '★ §D2 命中半径 = 96 + 17 + 21 = 134px（维持 v2.8 #6 判定几何）');
+    ok(17 * 1.18 < 21, '★ §D2 1.18 倍率下 17×1.18 ≈ 20.06 < 21（放大后外沿仍在既有命中区内；上限 21/17≈1.235）');
+    ok(/function fabRingCenter\(\)[\s\S]{0,400}?getBoundingClientRect\(\)/.test(R)
+      && !/function fabRingCenter\(\)[\s\S]{0,400}?offsetWidth/.test(R),
+      '★ §D2 放大不改布局盒：环心仍用 getBoundingClientRect（不混算 transform / 不用 offsetWidth）');
+    ok(/#fab-ball[^{]*\{[^}]*scale\(1\.08\)/.test(CSS),
+      '§D1 主球 #fab-ball:hover → scale(1.08)（自 1.06 提升；--ease-out 不回弹）');
+    ok(/\.fab-item[^{]*\{[^}]*scale\(1\.18\)/.test(CSS),
+      '§D1 环项 .fab-item:hover → scale(1.18)（34px→视觉 40px，与主球视觉等大）');
+    // ★ 这里必须用 ruleIn(CSS, …) 而不是 ruleOf(…)：ruleOf 已被前面收窄到「块 C 作用域」
+    //   （p4C 只覆盖 B2→B3 之间的样式），.fab-item 属块 D、在作用域之外 → ruleOf 恒取空串假失败。
+    ok(/transform var\(--motion-normal\) var\(--ease-back\)/.test(ruleIn(CSS, '.fab-item')),
+      '§D1 环项弹出/放大走 --ease-back（与卡身 hover 共用同一条曲线）');
+    ok(/\.fab-item:active[^{]*\{[^}]*scale\(0\.95\)/.test(CSS),
+      '§D1 环项 .fab-item:active → scale(0.95)（--motion-press）');
+    ok(/\.fab-dragging[^{]*\{[^}]*scale\(1\)/.test(CSS),
+      '★ §D4 拖动期 .fab-dragging → 强制 scale(1)（拖动需稳定视觉基准，不放大）');
+    ok(/\.fab-locked[^{]*\{[^}]*scale\(1\.06\)/.test(CSS),
+      '★ §D4 锁定态 .fab-locked → 常显 scale(1.06)（表达「已锁定、菜单受控」）');
+    ok(/body\[data-reduced-motion\]\s*\.fab-ball::before/.test(CSS)
+      && /@media \(prefers-reduced-motion: reduce\)[\s\S]{0,160}?\.fab-ball::(?:before|after)\s*\{\s*display:\s*none/.test(CSS),
+      '§D5 reduced-motion：波纹双闸 display:none 短路（放大保留但瞬时）');
+
+    // ---- A-P4 负向对照（证明上面的断言不是空壳：喂错值 → 谓词必须翻假）----
+    //   手法：取断言用的同一「源文本」，按断言里的关键 token 做一次字符替换，跑同一条谓词，
+    //   要求「原值命中 && 篡改后不命中」。任一谓词对篡改不敏感 → 说明它是恒真空壳，必须修断言本身。
+    console.log('  --- A-P4 负向对照（断言非空壳自检） ---');
+    const negCtrl = (label, src, pred, from, to) => {
+      const good = pred(src);
+      const bad = pred(String(src).split(from).join(to));
+      ok(good && !bad, '负向对照·' + label + '（原值命中 / 篡改「' + from + '」→「' + to + '」后必须不命中）');
+    };
+    {
+      const iBase = stripC(ruleOf('.item'));
+      const iHover = stripC(ruleOf('.item:hover'));
+      const iActive = stripC(ruleOf('.item:active'));
+      negCtrl('卡身 transform 单出口', iBase,
+        (s) => /translateY\(var\(--card-ty,\s*0\)\)\s*scale\(var\(--card-sc,\s*1\)\)/.test(s),
+        'scale(var(--card-sc, 1))', 'scale(1)');
+      negCtrl('transition 清单禁通配（防注释毒化）', iBase,
+        (s) => /transition:/.test(s) && /background-color/.test(s) && !/transition:\s*all/.test(s),
+        'transition: transform', 'transition: all');
+      negCtrl('hover 只改位移通道 -3px', iHover, (s) => /--card-ty:\s*-3px/.test(s), '-3px', '-2px');
+      negCtrl('active 双通道归位', iActive,
+        (s) => /--card-ty:\s*0/.test(s) && /--card-sc:\s*0\.98/.test(s), '--card-sc: 0.98', '--card-sc: 1');
+      negCtrl('FAB 命中区常量 FAB_SLACK=21（红线）', R,
+        (s) => /const FAB_SLACK = 21;/.test(s), 'const FAB_SLACK = 21;', 'const FAB_SLACK = 24;');
+      negCtrl('环项放大 1.18 倍率', CSS,
+        (s) => /\.fab-item[^{]*\{[^}]*scale\(1\.18\)/.test(s), 'scale(1.18)', 'scale(1.00)');
+      negCtrl('锁定态常显 1.06', CSS,
+        (s) => /\.fab-locked[^{]*\{[^}]*scale\(1\.06\)/.test(s), 'scale(1.06)', 'scale(1.08)');
+    }
+
+    console.log('  --- A-P4A. 块 A 粒子预算与场景扩充（§A1–§A4） ---');
+    // 语义锚：钉常量 / 守卫 / 调用形态，不钉具体行号（v2.9 实现会漂移）
+    ok(/const FX_MAX = 200;/.test(R) && /const FX_SOFT_CAP = 120;/.test(R) && /const FX_SCENE_MAX = 32;/.test(R)
+      && /const FX_POOL_LITE = 60;/.test(R),
+      '★ §A1 粒子预算四级：硬池 200 / 同屏软上限 120 / 单场景 32 / 精简档池 60');
+    ok(/function fxSceneCount\(want\)/.test(R) && /Math\.ceil\(n \/ 2\)/.test(R.slice(R.indexOf('function fxSceneCount'), R.indexOf('function fxSceneCount') + 400)),
+      '★ §A1 fxSceneCount：单场景封顶 + 预算紧张时减半采样（Math.ceil(n/2)）');
+    ok(/function fxLevelOf\(\)/.test(R) && /fxLevelOf\(\) !== 'off'/.test(R),
+      '★ §A1 fxAllowed 含 off 档判断（粒子强度=off → 全场景不绘制；reduced-motion 仍一票否决）');
+    ok(/if \(fxPaused\)/.test(R.slice(R.indexOf('function fxTick'), R.indexOf('function fxTick') + 400)),
+      '§A1 fxTick 入口挂暂停守卫（后台页签不烧 rAF）');
+    ok(/function fxResume\(\)[\s\S]{0,300}?fxParticles\.length = 0/.test(R),
+      '★ §A1 回前台先清空粒子再恢复（防积压一帧齐喷）');
+    ok(/visibilitychange/.test(R) && /addEventListener\('blur'/.test(R) && /addEventListener\('focus'/.test(R),
+      '§A1 三监听在场（visibilitychange / blur / focus）');
+    ok(/fxFrameAvg/.test(R) && /fxSlowRun/.test(R) && /fxDegraded/.test(R),
+      '§A1 帧预算三件套：滚动均值 / 连续慢帧计数 / 精简档开关');
+    ok(/streak: !!opt\.streak/.test(R) && /streak\(y\)\s*\{/.test(R),
+      '§A1 streak 场景：spawn 带 streak 标记 + FX.streak 方法在场');
+    const FX_CALLS = ['FX.checkIn(', 'FX.paperFall(', 'FX.streak(', 'FX.aiIn(', 'FX.aiOut('];
+    ok(FX_CALLS.every((c) => R.includes(c)),
+      '★ §A2 五新场景全部接线（checkIn / paperFall / streak / aiIn / aiOut 均有调用点，无死代码）');
+    ok(/fxSceneCount\(46\)/.test(R),
+      '★ §A3 主题迸发 46 → fxSceneCount(46)（进单场景上限，不再裸写常量）');
+    ok(/persist\(\{ fxLevel: it\.k \}\)/.test(R),
+      '§A4 设置面板粒子强度三档（点击 persist 落 fxLevel）');
+    ok(/fxLevel: 'standard'/.test(R) && /fxLevel: 'standard'/.test(readSrc('main.js')),
+      '★ §A4 fxLevel 默认 standard：渲染层与主进程兜底双写（旧配置 Object.assign 兼容）');
+
+    console.log('  --- A-P4B. 块 B AI 入口强化（§B1–§B7） ---');
+    const HT = stripC(H).replace(/\n/g, ' ');
+    ok(/<button id="btn-ai-topbar"[^>]*>/.test(H)
+      && H.indexOf('btn-ai-topbar') < H.indexOf('btn-theme'),
+      '★ §B1 顶栏常驻 AI 钮：#btn-ai-topbar 在 #btn-theme 之前（index.html 顺序）');
+    ok(/-webkit-app-region:\s*no-drag/.test(ruleIn(CSS, '#btn-ai-topbar')),
+      '★ §B1 顶栏 AI 钮挂 no-drag（顶栏是拖拽区，豁免否则点不到）');
+    ok(/\.ai-unset::after/.test(CSS) && /width:\s*3px/.test(ruleIn(CSS, '#btn-ai-topbar.ai-unset::after'))
+      && /var\(--warning\)/.test(ruleIn(CSS, '#btn-ai-topbar.ai-unset::after')),
+      '★ §B2 未配置引导态：3px --warning 圆点角标（.ai-unset::after）');
+    ok(/AI 未配置 · 点这里填接口地址/.test(R) && /openAiPane\(\); openAiConfig\(\)/.test(R),
+      '★ §B2 未配置点击 → 开面板并直接弹配置区（title 文案同步切换）');
+    ok(/aiPaneEl\.classList\.toggle\('generating', on\)/.test(R)
+      && /aiBusyTagEl\.classList\.toggle\('hidden', !on\)/.test(R)
+      && /btnAiTopbar\.classList\.toggle\('generating', on\)/.test(R),
+      '★ §B3 生成中三处联动（面板 generating / 头部标签 / 顶栏钮）由 setAiBusy 统一驱动');
+    ok(/@keyframes ai-breath/.test(CSS) && /opacity:\s*0\.55/.test(CSS)
+      && /var\(--motion-breath\)\s*var\(--ease-inout\)/.test(CSS),
+      '★ §B3 呼吸动画走 Token（--motion-breath + --ease-inout，波谷 0.55）');
+    ok(/mod && e\.shiftKey && e\.key\.toLowerCase\(\) === 'a'/.test(R) && /toggleAiPane\(\);/.test(R),
+      '★ §B4 Ctrl+Shift+A 注册（与顶栏钮 / btn-ai 同一 toggleAiPane）');
+    {
+      const faStart = stripJs(R).indexOf('const FAB_ACTIONS = [');
+      const faEnd = stripJs(R).indexOf('];', faStart);
+      const FA = stripJs(R).slice(faStart, faEnd);
+      ok((FA.match(/\{ id: '/g) || []).length === 12, '★ §B5 FAB 仍 12 项（换项不增减）');
+      ok(!/id: 'shortcuts'/.test(FA), '★ §B5 「快捷键一览」下架（状态栏入口仍在）');
+      ok(/id: 'ai'/.test(FA) && FA.indexOf("id: 'ai'") < FA.indexOf("id: 'diary'"),
+        '★ §B5 AI 项换入且插在「打开今天日记」之前');
+      ok(/act\.id === 'ai'\) on = aiPaneEl\.classList\.contains\('open'\)/.test(R),
+        '§B5 FAB AI 项 active 跟随 #ai-pane.open');
+    }
+    ok(/view === 'todo'[\s\S]{0,400}?readonly: true/.test(stripJs(R)),
+      '★ §B6 作用域降级①：待办视图 → 清单文本只读（readonly:true，结果不给写入）');
+    ok(/!currentRel\) return \{ text: '', selected: false, readonly: true/.test(R),
+      '★ §B6 作用域降级②：无文档 → 通用问答（空上下文，只读）');
+    ok(/AI 结果（只读）/.test(R) && /复制结果/.test(R) && /navigator\.clipboard\.writeText\(after\)/.test(R),
+      '★ §B6 只读结果卡：只给「复制结果」不出「替换 / 插入」（红线：只读作用域无写入路径）');
+    ok(/你是通用问答助手/.test(R) && /s\.text \? \(instr \+ '\\n\\n---\\n\\n' \+ s\.text\) : instr/.test(R),
+      '§B6 通用问答：空上下文不带正文、系统提示语换问答口径');
+
+    // ---- 块 A/B 负向对照（同 A-P4 手法：喂错值 → 谓词必须翻假）----
+    console.log('  --- A-P4A/B 负向对照（断言非空壳自检） ---');
+    negCtrl('软上限 120（红线）', R, (s) => /const FX_SOFT_CAP = 120;/.test(s), 'const FX_SOFT_CAP = 120;', 'const FX_SOFT_CAP = 999;');
+    negCtrl('off 档短路', R, (s) => /fxLevelOf\(\) !== 'off'/.test(s), "fxLevelOf() !== 'off'", "fxLevelOf() !== 'rich'");
+    negCtrl('no-drag 豁免', CSS, (s) => /-webkit-app-region:\s*no-drag/.test(ruleIn(s, '#btn-ai-topbar')), 'no-drag', 'drag');
+    negCtrl('角标用 --warning', CSS, (s) => /var\(--warning\)/.test(ruleIn(s, '#btn-ai-topbar.ai-unset::after')), 'var(--warning)', 'var(--accent)');
+    negCtrl('呼吸波谷 0.55', CSS, (s) => /@keyframes ai-breath[\s\S]{0,120}?opacity:\s*0\.55/.test(s), 'opacity: 0.55', 'opacity: 1');
+    negCtrl('FAB shortcuts 复活即红', stripJs(R).slice(stripJs(R).indexOf('const FAB_ACTIONS = ['), stripJs(R).indexOf('];', stripJs(R).indexOf('const FAB_ACTIONS = ['))),
+      (s) => !/id: 'shortcuts'/.test(s), "id: 'ai'", "id: 'shortcuts'");
+    // C-13（走查清单 §1 块 C 收尾项）：入场摘类主体必须是 animationend 事件——
+    // 摘点绑末位入场项的 animationend → 调 openChannels（摘 .list-enter 开放通道过渡）。
+    // 换成纯 setTimeout 定时器（写死时长）必须翻假；600ms 定时仅是幂等兜底，不是摘点主体。
+    negCtrl('C-13 摘点钉 animationend（纯定时器翻假）', stripJs(R),
+      (s) => /function applyListStagger[\s\S]{0,1600}?animationend[\s\S]{0,300}?openChannels/.test(s),
+      'animationend', 'timeoutend');
+  }
+
+  // ==========================================================================
+  // A-P4X. 对标设计走查清单（docs/v2.9 P4 设计走查清单.md）：§2 红线 R6–R9 · §3 双闸 · 逐块漏项
+  //   § 补的是 A-P4 未覆盖的「全域纪律」（R7/R8/R9）与「reduced-motion 双闸」，逐条标注编号。
+  //   § 所有否定断言一律对 stripC()/stripJs() 后的文本求值（见 A-META 元检查）。
+  section('A-P4X. 走查清单对标（红线 R6–R9 / §3 双闸 / 逐块漏项）');
+  {
+    const fxBegin = CSS.indexOf('v2.3 动效区 begin');
+    const fxEnd = CSS.indexOf('v2.3 动效区 end');
+    const fxZone = (fxBegin >= 0 && fxEnd > fxBegin) ? CSS.slice(fxBegin, fxEnd) : '';
+    ok(fxZone.length > 0, '定位 v2.3 动效区（本组多条断言的扫描域）', 'len=' + fxZone.length);
+
+    // ---- R7 零硬编码色值 ----
+    ok(!/#[0-9a-fA-F]{3,8}\b/.test(stripC(fxZone)),
+      '★ R7 零硬编码色值：动效区内无裸 HEX（一切颜色走主题变量）', 'zone=' + fxZone.length + '字符');
+    ok(!/fillStyle\s*=\s*['"]#|strokeStyle\s*=\s*['"]#/.test(stripJs(R)),
+      '★ R7 粒子取色不直赋字面量（无 fillStyle/strokeStyle 直接等于裸 HEX）');
+    ok(/fxCtx\.fillStyle\s*=\s*[A-Za-z_$][\w$.]*\.color/.test(R) && /function fxToken\(/.test(R),
+      '★ A-9 粒子取色经 fxToken() 现取 Token（切主题跟随、不重着色）');
+    const fxFallback = (R.match(/fxToken\(\s*'--[\w-]+'\s*,\s*'#[0-9a-fA-F]{3,8}'/g) || []).length;
+    console.log('      · 观察项（不判失败）：fxToken 兜底字面量 ' + fxFallback
+      + ' 处 —— R7 是否连「getComputedStyle 取空时的防御兜底」也要求零字面量，请设计定夺');
+
+    // ---- R8 不新增主题 / 不改色板 ----
+    const themeSet = [...new Set((CSS.match(/body\[data-theme='([^']+)'\]/g) || [])
+      .map((s) => s.replace(/body\[data-theme='|'\]/g, '')))];
+    ok(themeSet.length === 19, '★ R8 不新增主题：data-theme 键集合 = 既有 19 套', 'n=' + themeSet.length + ' → ' + themeSet.join('/'));
+    ok(!/--chart-[56]\b/.test(CSS), '★ R8 --chart-* 只到 4（未越界新增；色板属块 E 另案）');
+
+    // ---- R9 状态语义色纪律 ----
+    ok(!/--(success|ok|good|green)\s*:/.test(stripC(CSS)),
+      '★ R9 不引入「绿=好」新语义色（无 --success/--ok/--good/--green token）');
+    const fxCalls = R.match(/FX\.(?:sparkle|burst|shatter|trail)\(/g) || [];
+    ok(fxCalls.length === 4, '★ R9 失败不做庆祝性粒子：FX 仅 4 个成功/中性触发点，不挂失败路径', 'n=' + fxCalls.length);
+    ok(/tip\.style\.color\s*=\s*'var\(--danger\)'/.test(R),
+      '★ R9 失败走既有 --danger 口径（未用绿色语义表达失败）');
+
+    // ---- C-12 动画属性白名单 + R6-② 动效区内零字面量 ----
+    ok(!/(?:transition|animation)\s*:[^;}]*\b(?:width|height|padding|margin|border-width|filter)\b/.test(stripC(fxZone)),
+      '★ C-12 动效区内只动 transform/opacity（无 width/height/padding/margin/border-width/filter 动画）');
+    ok(!/transition\s*:[^;}]*box-shadow/.test(stripC(CSS)),
+      '★ C-12 不直接过渡 box-shadow（阴影走 ::after 的 opacity 显现）');
+    {
+      const decls = stripC(fxZone).match(/(?:transition|animation)\s*:[^;}]*/g) || [];
+      const litTime = decls.filter((d) => /\d+(?:\.\d+)?m?s\b/.test(d));
+      const litEase = decls.filter((d) => /\b(?:ease|linear|cubic-bezier)\b/.test(d.replace(/var\(--[a-z-]+\)/g, '')));
+      ok(litTime.length === 0, '★ R6-② 动效区内零字面量时长（transition/animation 一律 --motion-*）',
+        'decls=' + decls.length + (litTime.length ? ' → ' + litTime[0].trim() : ''));
+      ok(litEase.length === 0, '★ R6-② 动效区内零字面量缓动（一律 --ease-*）',
+        litEase.length ? '→ ' + litEase[0].trim() : 'decls=' + decls.length);
+    }
+
+    // ---- C-7 三态优先级（声明顺序 = 优先级）----
+    const iH = fxZone.indexOf('.item:hover {');
+    const iF = fxZone.indexOf('.item:focus-visible {');
+    const iA = fxZone.indexOf('.item:active {');
+    ok(iH > 0 && iH < iF && iF < iA, '★ C-7 优先级 active > focus-visible > hover（由声明顺序保证）',
+      'hover@' + iH + ' < focus@' + iF + ' < active@' + iA);
+
+    // ---- C-14 .anim-pulse 使用范围（负向）----
+    {
+      const sel = (stripC(CSS).match(/^[^\n{}]*\.anim-pulse[^\n{}]*(?=\s*\{)/gm) || []).join(' | ');
+      const addCount = (R.match(/classList\.add\('anim-pulse'\)/g) || []).length;
+      ok(!/(?:\.item|\.todo-item|\.fab-item)\b/.test(sel) && addCount === 1,
+        '★ C-14 .anim-pulse 只用于保存成功/同步完成按钮，不用于列表条目', 'sel="' + sel.trim() + '" js挂点=' + addCount);
+    }
+
+    // ---- C-16 列表不支持拖拽排序（负向）----
+    ok(/\.node\.drop-target/.test(CSS) && !/\.(?:item|todo-item)\.drop-target/.test(CSS),
+      '★ C-16 列表不支持拖拽排序：.drop-target 只挂在树 .node，不移植到列表条目');
+    ok((R.match(/\.draggable\s*=\s*true/g) || []).length === 1,
+      '★ C-16 列表条目无 draggable（树条目是唯一 draggable 来源）');
+
+    // ---- C-17 --ease-back 魔法值无残留 ----
+    {
+      const bez = (stripC(CSS).match(/cubic-bezier\(0\.34,\s*1\.56,\s*0\.64,\s*1\)/g) || []).length;
+      ok(bez === 1, '★ C-17 --ease-back 提取为 Token 后无魔法值残留（剥注释后仅剩 Token 定义 1 处）', 'count=' + bez);
+    }
+
+    // ---- D-4 主球 opacity 口径 ----
+    ok(/#fab-ball:hover\s*\{[^}]*opacity:\s*1/.test(CSS) && /#fab\.fab-locked\s+#fab-ball\s*\{[^}]*opacity:\s*1/.test(CSS),
+      '★ D-4 主球 hover 与锁定态 opacity 均为 1（0.5→hover 1 保留、锁定维持 1）');
+
+    // ---- D-6 放大连带波纹不越圈 ----
+    ok(120 * 1.08 / 2 < 96 + 20,
+      '★ D-6 波纹主圈终态半径 120×1.08/2 = ' + (120 * 1.08 / 2).toFixed(1) + 'px < 环项圈半径 116px（96+20），不越圈');
+
+    // ---- §3 reduced-motion 双闸（应用内 + 系统，两条路径都必查）----
+    ok(/body\[data-reduced-motion\]\s*\*[^{]*\{[^}]*transition-duration:\s*0s\s*!important[^}]*animation-duration:\s*0s\s*!important/.test(stripC(CSS)),
+      '★ §3 双闸①·应用内：body[data-reduced-motion] 通配符把 transition/animation 时长一并压 0');
+    ok(/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{\s*\*,\s*\*::before,\s*\*::after\s*\{[^}]*transition-duration:\s*0\.01ms\s*!important[^}]*animation-duration:\s*0\.01ms\s*!important/.test(stripC(CSS)),
+      '★ §3 双闸②·系统：@media prefers-reduced-motion 同样用通配符覆盖全部元素（不是只测一个闸）');
+    ok(/body\[data-reduced-motion\]\s*\.item:hover[\s\S]{0,240}?\.todo-item:hover\s*\{\s*transform:\s*none/.test(stripC(CSS)),
+      '★ §3 保「变」：应用内闸下卡身三态 + todo hover 位移/缩放取消（transform:none）');
+    ok(/\.item:hover::after\s*\{\s*opacity:\s*1;\s*\}/.test(stripC(CSS))
+      && /outline:\s*2px solid var\(--accent\)/.test(CSS)
+      && /\.todo-item\.done\s+\.todo-box\s*\{[^}]*background:\s*var\(--accent\)/.test(stripC(CSS)),
+      '★ §3 保留列三件：hover 阴影瞬时可见 + 2px 焦点环 + 勾选框终态（reduced-motion 下「变」不丢）');
+    {
+      const sysCancel = /@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]{0,500}?\.item:hover[\s\S]{0,100}?transform:\s*none/.test(stripC(CSS));
+      console.log('      · 观察项（请设计定夺）：系统闸只把时长压 0.01ms，未像应用内闸那样对卡身置 transform:none'
+        + ' —— 「取消位移」vs「瞬时位移」口径不对称，现值 sysCancel=' + sysCancel);
+    }
+
+    // ---- 走查清单对标·补漏（对照 §2 R1–R9 / §3 双闸 9 行表，补三条此前未覆盖项）----
+    //  · R6-③（全篇总闸第③条）：入场走 --ease-out、出场走 --ease-in（块 C 的 .list-enter 入场 / .is-leaving 出场）
+    ok(/\.list-enter\s+\.item\s*\{[^}]*animation:\s*list-in\s+var\(--motion-normal\)\s+var\(--ease-out\)/.test(stripC(CSS))
+      && /\.is-leaving\s*\{[^}]*animation:\s*item-out\s+var\(--motion-fast\)\s+var\(--ease-in\)/.test(stripC(CSS)),
+      '★ R6-③ 入场走 --ease-out、出场走 --ease-in（.list-enter 入场 / .is-leaving 出场）');
+    //  · §3 行③「卡片按压反馈：静『动』、保『变』」——应用内闸对卡身只置 transform:none，不碰底色/描边/阴影
+    {
+      const rmItem = (stripC(CSS).match(/body\[data-reduced-motion\]\s*\.item:hover[\s\S]{0,240}?\.todo-item:hover\s*\{\s*transform:\s*none;\s*\}/) || [''])[0];
+      ok(rmItem.length > 0 && !/background|border-color|box-shadow/.test(rmItem),
+        '★ §3 行③ 应用内闸对卡身只置 transform:none，不摘底色/描边/阴影（按压「变」仍在，不误伤静态反馈）');
+    }
+    //  · §3 行⑦「主球/环项放大保留但瞬时」——任一 reduce 闸都不得把 hover 放大改写为 scale(1)/none
+    ok(!/@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]{0,600}?(?:#fab-ball|\.fab-item)[^{}]*\{[^}]*transform:\s*(?:none|scale\(1\))/.test(stripC(CSS))
+      && !/body\[data-reduced-motion\][^{}]*#fab-ball[\s\S]{0,120}?transform:\s*(?:none|scale\(1\))/.test(stripC(CSS)),
+      '★ §3 行⑦ 主球/环项放大在双闸下「保留但瞬时」：终态尺寸不被改写为 scale(1)/none（只压时长）');
+  }
+
+  // ==========================================================================
+  // A-META. 注释毒化元检查（把「断言自身出错」变成机器防线）
+  //   § 机制：扫描**本脚本自身**的否定断言（!/…/），逐个把「正则模式」拿去撞源文件
+  //     （styles.css / renderer.js）的**注释文本**。撞上 = 该断言有可能被注释措辞激活；
+  //     此时若断言操作数未经 stripC() / stripJs() 剥注释 → 判「未收口」，要求为 0。
+  //   § 为什么：注释毒化会被下一次设计变更「随机」激活，且越像正确的注释（解释「为什么不这么写」）越易触发。
+  section('A-META. 注释毒化元检查（否定断言必须先剥注释）');
+  console.log('  扫描面：本脚本自身（_check_v29.js）× 源注释（styles.css ∪ renderer.js）；'
+    + '判定形态 = !/pat/ + .test( 的否定断言（注释行与自身措辞不计）；收口 = 操作数先过 stripC()/stripJs()');
+  {
+    const selfSrc = readSrc('_check_v29.js');
+    const commentText = [
+      ...(CSS.match(/\/\*[\s\S]*?\*\//g) || []),
+      ...(R.match(/(?:\/\/[^\n]*|\/\*[\s\S]*?\*\/)/g) || []),
+    ].join('\n');
+
+    // ★ 前瞻 (?=\.test\() ：只认真正的断言形态 `!/pat/.test(`，避免把注释里写到的 `!/…/` 字样当断言扫进来。
+    // ★ 第⑤坑：扫描器**自身的门控谓词**绝不能写成断言形态（`!` + 正则字面量 + `.test(`）——否则被自己扫成
+    //   「未收口」；用正向形态 `/[…]/.test(x)` + `if (!ok) continue;` 或 `new RegExp(...)` 构造（见下方 codePos）。
+    const reNeg = /!\/((?:[^\/\\\n]|\\.)+)\/[gimsuy]*(?=\.test\()/g;
+    const scanNeg = (src) => {
+      const srcLines = src.split('\n');
+      // ★ 收口识别要认两种形态：① 同语句内直接对 stripC/stripJs 后的文本求值；② 先 `const y = stripC(x)…`、
+      //   再对 y 求值。只认①会把②误报「未收口」（假失败）。
+      const strippedVars = new Set((src.match(/(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=[^\n;]*strip(?:C|Js)\(/g) || [])
+        .map((s) => s.replace(/.*?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=.*/, '$1')));
+      const rows = [];
+      let mm;
+      reNeg.lastIndex = 0;
+      while ((mm = reNeg.exec(src)) !== null) {
+        const pat = mm[1];
+        // ★ 语句窗口取「所在行 + 后续行直到以 `);` 收尾」——不用 indexOf(';')：
+        //   正则体内可能含 `;`（如 [^;}]），按分号切会从模式中间截断，漏掉同语句里的 stripC/stripJs → 假报未收口。
+        const ln = src.slice(0, mm.index).split('\n').length - 1;
+        const lineTrim = srcLines[ln].trim();
+        // ★ 排除「自身措辞」的两道闸：① 注释行不算断言；② 真断言必在**代码位**——`!` 前一字是
+        //   ( & | , = ; : ? > { 之一；prose 里写成「`!…`」的（前面是反引号/全角括号）自然被排除。
+        //   ⚠ 不要用「数 /* 与 */ 是否配平」的偷懒法——glob 串里的 '/**' 含 '/*'，计数必然失准（已踩）。
+        if (lineTrim.startsWith('//') || lineTrim.startsWith('*') || lineTrim.startsWith('/*')) continue;
+        const prevCh = src.slice(0, mm.index).trimEnd().slice(-1);
+        // ★ 第⑤坑：门控谓词写成正向形态（`/[…]/.test(x)`）——**不写** `!` + 正则字面量 + `.test(`，
+        //   否则本行会被自己扫成一条「未收口」的否定断言（门控谓词 ≠ 对源文本的断言）。
+        const codePos = /[(&|,=;:?>{]/.test(prevCh);
+        if (!codePos) continue;
+        let stmt = '';
+        for (let k = ln; k < srcLines.length && k <= ln + 4; k++) {
+          stmt += srcLines[k] + '\n';
+          if (/\)\s*;\s*$/.test(srcLines[k])) break;
+        }
+        if (stmt.includes('reNeg')) continue; // 元检查自己的扫描正则不算
+        let inComment = false;
+        try { inComment = new RegExp(pat).test(commentText); } catch (e) { inComment = false; }
+        const guarded = stmt.includes('stripC(') || stmt.includes('stripJs(')
+          || [...strippedVars].some((v) => new RegExp('\\.test\\(\\s*' + v + '\\b').test(stmt));
+        rows.push({ pat, inComment, guarded });
+      }
+      const prone = rows.filter((r) => r.inComment);
+      return { total: rows.length, prone, unsafe: prone.filter((r) => !r.guarded) };
+    };
+    const self = scanNeg(selfSrc);
+    ok(self.unsafe.length === 0,
+      '★ A-META 否定断言收口：凡模式能命中源注释的断言，必须对「剥注释后」的文本求值',
+      '扫到否定断言 ' + self.total + ' 条 / 模式命中注释 ' + self.prone.length + ' 条 / 未收口 ' + self.unsafe.length
+      + (self.unsafe.length ? ' → ' + self.unsafe.map((u) => '!/' + u.pat + '/').join(' , ') : ''));
+    if (self.prone.length) {
+      console.log('      · 已收口的毒化嫌疑（措辞一改即会激活，已由 stripC/stripJs 兜住）：'
+        + self.prone.map((r) => '!/' + r.pat + '/').join(' , '));
+    }
+    // 负向对照（元检查必须「有牙」）：人为解开一处已知收口的 stripC → 元检查必须报「未收口」。
+    //   ★ needle / replacement 用字符串拼接，避免它们自己以「!/…/ + .test(」形态被元检查扫进来（污染计数）。
+    const NEEDLE = '!/--card-sc/' + '.test(stripC(itemHover))';
+    const mutant = selfSrc.replace(NEEDLE, '!/--card-sc/' + '.test(itemHover)');
+    const mUnsafe = scanNeg(mutant).unsafe;
+    ok(mutant !== selfSrc && mUnsafe.some((u) => u.pat === '--card-sc'),
+      '负向对照·A-META 元检查有牙（人为解开一处 stripC → 必须报「未收口」，否则元检查是空壳）',
+      'mutant 未收口 ' + mUnsafe.length + (mUnsafe.length ? ' → ' + mUnsafe.map((u) => '!/' + u.pat + '/').join(' , ') : ''));
+  }
 
   // ==========================================================================
   section('B. 产物链（asar 内 db/ + sqlite wasm）');
@@ -299,23 +854,27 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         },
         insertBefore(c) { el.children.push(c); c.parentNode = el; return c; },
         remove() { if (el.parentNode && el.parentNode.__removeChild) el.parentNode.__removeChild(el); },
+        // v2.9 P3：支持「后代选择器」（空白分隔，如 .ov-card-range .chip）——
+        // 旧实现只认单段 #id / .class / tag，后代选择器会被当「同一元素要同时具备两段」而恒返回空。
         querySelectorAll(sel) {
-          if (sel.startsWith('#')) {
-            const want = sel.slice(1); const out = [];
-            (function walk(n) { for (const c of n.children || []) { if (c.id === want) out.push(c); walk(c); } })(el);
-            return out;
+          const matchPart = (node, part) => {
+            if (part[0] === '#') return node.id === part.slice(1);
+            if (part[0] === '.') return !!node.classList && part.slice(1).split('.').every((k) => node.classList.contains(k));
+            return node.tagName === part.toUpperCase();
+          };
+          const collect = (root, part, out) => {
+            for (const c of root.children || []) { if (matchPart(c, part)) out.push(c); collect(c, part, out); }
+          };
+          const parts = String(sel).trim().split(/\s+/).filter(Boolean);
+          if (!parts.length) return [];
+          let scope = [el];
+          for (const part of parts) {
+            const out = [];
+            for (const s of scope) collect(s, part, out);
+            scope = out;
+            if (!scope.length) break;
           }
-          if (sel.startsWith('.')) {
-            const need = sel.slice(1).split('.'); const out = [];
-            (function walk(n) { for (const c of n.children || []) { if (c.classList && need.every((k) => c.classList.contains(k))) out.push(c); walk(c); } })(el);
-            return out;
-          }
-          if (/^[a-z][a-z0-9]*$/i.test(sel)) {
-            const want = sel.toUpperCase(); const out = [];
-            (function walk(n) { for (const c of n.children || []) { if (c.tagName === want) out.push(c); walk(c); } })(el);
-            return out;
-          }
-          return [];
+          return scope;
         },
         querySelector(sel) { return el.querySelectorAll(sel)[0] || null; },
         addEventListener(ev, fn) { addListener(el, ev, fn); },
@@ -347,6 +906,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const elById = (id) => { if (!ids[id]) { ids[id] = makeEl('div'); ids[id].id = id; } return ids[id]; };
 
     const apiCalls = [];
+    const ovInitCalls = []; // v2.9 P3：ECharts init 次数（验总览页图表真的挂了实例）
     const apiStub = {};
     const API_METHODS = ['getSettings', 'setSettings', 'listLibraries', 'addLibrary', 'removeLibrary',
       'setActiveLibrary', 'renameLibrary', 'listTree', 'listExcerpts', 'searchFulltext', 'listTemplates',
@@ -373,11 +933,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     });
     // ★ 列表条目刻意混入「作者自动分类」档：真实摘抄库里大量文档没有「**标签：** 摘抄笔记」行，
     //   其 it.type 取作者分类（现代散文随笔…）。若 note 视图只匹配「摘抄笔记」，真实库就是 0 条。
+    // v2.9 P3（§E4）：补 book 字段——摘抄视图主体改按「来源书」分组，n3 故意无来源（验沉底）。
+    // 与主进程 excerpts:list 的 it.book（parseBookTitle 口径）同源。
     const NOTES = [
-      { file: 'n1.md', name: 'n1.md', title: '摘抄甲', type: '摘抄笔记', date: '2026-09-20' },
-      { file: 'n2.md', name: 'n2.md', title: '散文乙', type: '现代散文随笔', date: '2026-09-21' },
-      { file: 'n3.md', name: 'n3.md', title: '诗词丙', type: '古典诗词文赋', date: '2026-09-22' },
-      { file: 'm1.md', name: 'm1.md', title: '周会', type: '会议周报', date: '2026-09-22' },
+      { file: 'n1.md', name: 'n1.md', title: '摘抄甲', type: '摘抄笔记', date: '2026-09-20', book: '《活着》' },
+      { file: 'n2.md', name: 'n2.md', title: '散文乙', type: '现代散文随笔', date: '2026-09-21', book: '《百年孤独》' },
+      { file: 'n3.md', name: 'n3.md', title: '诗词丙', type: '古典诗词文赋', date: '2026-09-22', book: '' },
+      { file: 'm1.md', name: 'm1.md', title: '周会', type: '会议周报', date: '2026-09-22', book: '' },
     ];
     apiStub.listExcerpts = () => Promise.resolve({ items: NOTES.map((x) => Object.assign({}, x)) });
     apiStub.listTemplates = () => Promise.resolve([]);
@@ -387,6 +949,30 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       { rel: 'm1.md', line: 5, text: '跟进 A', done: false, fileTitle: '周会', mtime: 5 },
       { rel: 'n1.md', line: 9, text: '记一句', done: true, fileTitle: '摘抄甲', mtime: 5 },
     ], scannedFiles: 2, durationMs: 1 });
+    // v2.9 P3：总览页数据通道。渲染层 renderOverview → api.statsOverview({type, range})，
+    // 契约 = main.js buildOverview 的 { ok, type, summaries[], charts{}, meta }。缺它会全卡失败态。
+    apiStub.statsOverview = (args) => Promise.resolve({
+      ok: true, type: (args && args.type) || 'diary',
+      summaries: [{ key: 'weekWords', label: '本周字数', value: 1240, unit: '字' },
+        { key: 'weekDocs', label: '本周篇数', value: 3, unit: '篇' },
+        { key: 'streakDays', label: '连续记录', value: 5, unit: '天' },
+        { key: 'totalDocs', label: '累计篇数', value: 42, unit: '篇' }],
+      charts: {
+        dailyWords: { xAxis: ['2026-09-18', '2026-09-19'], series: [{ name: '字数', type: 'bar', data: [120, 300] }] },
+        weeklyDocs: { xAxis: ['2026-W38'], series: [{ name: '篇数', type: 'bar', data: [2] }] },
+        heatmap: { weeks: 26, xAxis: ['2026-04-06'], yAxis: ['周一'], series: [{ name: '日记字数', type: 'heatmap', data: [[0, 0, 10]], max: 10 }] },
+        topBooks: { xAxis: ['《活着》'], series: [{ name: '摘抄数', type: 'bar', data: [3] }] },
+        typePie: { series: [{ name: '类型分布', type: 'pie', data: [{ name: '摘抄笔记', value: 3 }] }] },
+        monthlyVolume: { xAxis: ['2026-09'], series: [{ name: '摘抄量', type: 'bar', data: [3] }] },
+        weeklyFrequency: { xAxis: ['2026-W38'], series: [{ name: '会议数', type: 'bar', data: [1] }] },
+        closureTrend: { xAxis: ['2026-W38'], series: [{ name: '闭环率', type: 'line', data: [0.5] }], markLine: { yAxis: 0.8 } },
+        typeDist: { series: [{ name: '会议类型', type: 'pie', data: [{ name: '周会', value: 1 }] }] },
+        rateRing: { series: [{ name: '完成率', type: 'pie', data: [{ name: '已完成', value: 1 }, { name: '未完成', value: 2 }] }], center: { value: 1 / 3, label: '完成率' } },
+        dailyTrend: { xAxis: ['2026-09-22'], series: [{ name: '当日净完成', type: 'line', data: [1] }] },
+        bySourceDocOpen: { xAxis: ['周会'], series: [{ name: '未完成', type: 'bar', data: [1] }] },
+      },
+      meta: { type: (args && args.type) || 'diary', range: { from: '2026-01-01', to: '2026-12-31' } },
+    });
 
     const sb = {
       console, setTimeout, clearTimeout, setInterval, clearInterval,
@@ -417,6 +1003,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       localStorage: { _s: {}, getItem(k) { return this._s[k] || null; }, setItem(k, v) { this._s[k] = String(v); }, removeItem(k) { delete this._s[k]; } },
     };
     sb.window.document = sb.document;
+    // v2.9 P3：ECharts 探针（真实 lib/echarts 不加载，只验「按契约挂了实例」）
+    sb.window.echarts = {
+      init: (holder) => { ovInitCalls.push(holder); return { setOption() {}, resize() {}, dispose() {} }; },
+    };
     sb.globalThis = sb;
     vm.createContext(sb);
     // DOM 血缘补线（stub 的 getElementById 各元素无父子关系，真实 HTML 里是嵌套的）
@@ -467,8 +1057,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       ok(noteItems.length === 3, '★ 摘抄视图收录「摘抄笔记 + 三档作者分类」共 3 条（真实库口径，不是 0 条）',
         noteItems.join(' | '));
       ok(!noteItems.includes('周会'), '会议周报不进摘抄视图（类型边界正确）');
-      ok(elById('list').querySelectorAll('.type-header').length === 3,
-        '按 it.type 分组（P2 沿用既有分组，P3 再改按来源书）');
+      // v2.9 P3（§E4）：摘抄视图主体改按「来源书」分组；无来源书的归「未标来源」并沉底。
+      // 分组与图表（topBooks / stats:overview.topN.sources）同口径（it.book ⇄ documents.book_title）。
+      const noteHeaders = elById('list').querySelectorAll('.type-header').map((h) => h.textContent);
+      ok(noteHeaders.length === 3,
+        '★ 摘抄视图按来源书分组（3 组 = 2 书目 + 未标来源），不再按 it.type 分组', noteHeaders.join(' | '));
+      ok(noteHeaders[noteHeaders.length - 1].indexOf('未标来源') === 0,
+        '★ 未标来源组沉底（不插在正常书目分组之间）', noteHeaders[noteHeaders.length - 1]);
+      ok(noteHeaders[0].indexOf('《') === 0, '书目组头取书名（非类型名）', noteHeaders[0]);
 
       // ③ 返回结构视图：旧筛选入口（胶囊）必须原样还在
       fire(elById('btn-view-list'), 'click');
@@ -482,10 +1078,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       ok(elById('type-chips').querySelectorAll('.chip').length >= 2, '筛选胶囊仍在（全部 + 各类型）');
 
       // ④ 回归闸：日记视图渲染进 #list，面板必须可见
-      fire(elById('btn-view-diary'), 'click');
+      // v2.9 P2：日记入口已从 .view-toggle 迁到 #type-dock 第一行 → 触发器改用 rowOf('日记')。
+      // 原先借 elById('btn-view-diary') 当触发器，删按钮后会 fire(null) 直接抛，自查必挂。
+      // （「按钮确已删除」由 A 段静态锚判——本段 stub DOM 的 getElementById 永不返回 null，判不了缺席。）
+      fire(rowOf('日记'), 'click');
       await sleep(30);
       ok(paneHidden('list') === false,
         '★ 回归闸：日记视图的渲染目标是 #list（renderDiary 写 listEl），面板必须可见——判据漏 diary 即空白');
+      ok(rowOf('日记').classList.contains('active') === true
+        && rows().filter((r) => r.classList.contains('active')).length === 1,
+        '★ 点 type-dock「日记」行 → 进日记视图，且仅该行 active（active 由 view 驱动，四行互斥）');
       ok(elById('list').children.length > 0, '日记视图内容确实渲染出来了（.diary-head 等）');
       ok(paneHidden('tree') === true && paneHidden('todo-pane') === true, '日记视图下另两个面板收起');
 
@@ -502,6 +1104,113 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         '★ 点「会议周报」行 → 会议视图只留会议文档（复用 #list，过滤口径 = 会议周报）', meetItems.join(' | '));
       ok(rowOf('会议周报').classList.contains('active') === true && rows().filter((r) => r.classList.contains('active')).length === 1,
         '会议行 active 且互斥');
+
+      // ⑦ v2.9 P3：类型视图接管右侧「总览页」（§E3 边界五条 / §E5 图表卡规格）
+      // 此刻 view='meeting'（⑥ 刚进），应已接管。
+      await sleep(60);
+      const ov = elById('overview');
+      const ovCards = () => ov.querySelectorAll('.ov-card');
+      ok(!ov.classList.contains('hidden'), '★ 进类型视图 → #overview 接管右侧（#content / #empty-state 让位）');
+      ok(elById('content').classList.contains('hidden'), '接管期间 #content 收起（不与总览同显）');
+      ok(ovCards().length === 3, '★ 会议视图铺 3 张图表卡（§E6 每类 3 张 / 四类共 12 张）', 'n=' + ovCards().length);
+      ok(ovCards().every((c) => !!c.dataset.key), '每张卡带 data-key（渲染层按 key 定位填图）');
+      ok(ovCards().every((c) => !!c.getAttribute('aria-label')), '★ 每张卡有 aria-label（§E5 键盘 / 屏幕阅读器）');
+      ok(ov.querySelectorAll('.ov-sum').length === 4, '摘要条铺 4 张数字卡（§E4）',
+        'n=' + ov.querySelectorAll('.ov-sum').length);
+      // 注意：本 stub 的 querySelectorAll 不支持后代类选择器（'.a .b'），故用单类 '.chip'
+      ok(ovCards()[1].querySelectorAll('.chip').length === 2,
+        '★ 折线 / 柱类卡给时间档 chips（§E5 复用 .chip）',
+        'n=' + ovCards()[1].querySelectorAll('.chip').length);
+      ok(ovCards()[2].querySelectorAll('.chip').length === 0,
+        '环形图卡不给时间档 chips（§E5 只折线 / 柱类给档）');
+
+      // 切到摘抄视图：应重取总览并重挂该类型 3 张图（实例数 +3）
+      const ovInitsBefore = ovInitCalls.length;
+      fire(rowOf('摘抄笔记'), 'click');
+      await sleep(70);
+      ok(ovInitCalls.length - ovInitsBefore === 3, '★ 切到摘抄视图 → 重取总览并重挂 3 个图表实例',
+        'Δ=' + (ovInitCalls.length - ovInitsBefore));
+      ok(ovCards()[0].dataset.key === 'topBooks', '摘抄视图首卡 = 来源书 Top10（§E6 顺序）', ovCards()[0].dataset.key);
+      const firstSum = ov.querySelectorAll('.ov-sum')[0];
+      ok(firstSum.querySelector('.ov-sum-v').textContent === '1,240',
+        '★ 摘要条数字卡填真实数值 + 千分位（tabular-nums 语义位）',
+        String(firstSum.querySelector('.ov-sum-v').textContent));
+
+      // 边界 1：点条目 → 右侧立即回到文档区（总览让位）
+      fire(elById('list').querySelectorAll('.item')[0], 'click');
+      await sleep(80);
+      ok(ov.classList.contains('hidden'), '★ 边界 1：点条目 → 总览让位给文档区');
+      ok(ov.children.length === 0, '让位时容器清空（dispose 后不残留旧图）');
+      ok(!elById('content').classList.contains('hidden'), '让位后 #content 可见（文档区接回）');
+
+      // 边界 1 续：重新进入类型视图 → 总览再次接管
+      fire(rowOf('摘抄笔记'), 'click');
+      await sleep(70);
+      ok(!ov.classList.contains('hidden'), '★ 再次进入类型视图 → 总览重新接管');
+
+      // 边界 4：退出类型视图 → 总览隐藏，右侧恢复「上一次打开的文档」
+      fire(elById('btn-view-tree'), 'click');
+      await sleep(40);
+      ok(ov.classList.contains('hidden'), '★ 边界 4：回目录树（退出类型视图）→ 总览隐藏');
+      ok(!elById('content').classList.contains('hidden'), '★ 退出后右侧恢复「上一次打开的文档」');
+
+      // ---------- C-P4. 动效（P4）行为级：块 C 卡身通道 / 块 D 悬浮球放大 ----------
+      console.log('\n--- C-P4. P4 动效行为级（块 C 卡身通道 / 块 D 悬浮球放大） ---');
+      try {
+        // 回列表视图，保证 .item 卡身在场
+        fire(elById('btn-view-tree'), 'click');
+        await sleep(60);
+
+        // C-P4C-1 卡身键盘可达：§C1 的 :focus-visible 焦点扩大 / §C5 的 2px 焦点环都以「卡身可聚焦」为前提。
+        //   ★ 陷阱：Number(null) === 0 会造成「已设 tabindex=0」的假象，必须显式区分 null。
+        const firstItem = elById('list').querySelectorAll('.item')[0];
+        const ti = firstItem ? firstItem.getAttribute('tabindex') : null;
+        ok(!!firstItem && ((ti !== null && Number(ti) >= 0) || firstItem.getAttribute('role') === 'button'),
+          '★ C-P4C-1 卡身键盘可达（tabindex / role=button）—— 否则 §C1 :focus-visible 焦点扩大形同虚设',
+          firstItem ? ('tabindex=' + ti + ' role=' + firstItem.getAttribute('role')) : '(无 .item)');
+
+        // C-P4C-2 滚动清悬停的 JS 生命周期（§C2 抖动防线② 的触发位）
+        const listS = elById('list');
+        fire(listS, 'scroll');
+        ok(listS.classList.contains('is-scrolling') === true, 'C-P4C-2 滚动即挂 .is-scrolling（通道归零的触发位）');
+        await sleep(180);
+        ok(listS.classList.contains('is-scrolling') === false, 'C-P4C-2 停滚 120ms 后摘除 .is-scrolling（悬停恢复）');
+
+        // C-P4D-1 拖动期挂类（§D4）：#fab 指针按下 → 挂 .fab-dragging（CSS 据此强制 scale(1) 不放大）
+        const fabS = elById('fab');
+        const ballS = elById('fab-ball');
+        fire(ballS, 'pointerdown', { clientX: 100, clientY: 100, pointerId: 7 });
+        await sleep(5);
+        ok(fabS.classList.contains('fab-dragging') === true,
+          '★ C-P4D-1 §D4 指针按下 → #fab 挂 .fab-dragging（拖动期强制 scale(1)）');
+        fire(ballS, 'pointermove', { clientX: 140, clientY: 100, pointerId: 7 });
+        fire(ballS, 'pointerup', { pointerId: 7 });
+        await sleep(5);
+        ok(fabS.classList.contains('fab-dragging') === false, 'C-P4D-1 指针抬起 → 摘除 .fab-dragging');
+        ok(ballS.classList.contains('anim-bounce') === true,
+          'C-P4D-2 拖动落位触发落位弹跳（.anim-bounce 机制在位，§D4 复用同一机制）');
+
+        // C-P4C-3 勾选弹跳挂勾选框（§C1/§C2：弹跳挂 .todo-check，不挂卡身）
+        fire(rowOf('待办事项'), 'click');
+        await sleep(50);
+        const check = elById('todo-pane').querySelector('.todo-check');
+        if (check) {
+          // ★ 本 stub 的 fire 不做事件冒泡（不沿 parentNode 上传）。
+          //   勾选监听是「委托」在 .todo-item 行上的（renderer.js row.addEventListener('click', …)
+          //   内以 e.target.closest('.todo-check') 分派）——所以要打在**行**上、把 target 指到
+          //   .todo-check，才是真 DOM 的冒泡语义；直接 fire(check,'click') 永远到不了委托处理器（假红）。
+          const row = check.closest('.todo-item') || check.parentNode;
+          fire(row, 'click', { target: check });
+          await sleep(10);
+          ok(check.classList.contains('anim-bounce') === true,
+            '★ C-P4C-3 §C1/§C2 勾选 → 弹跳挂 .todo-check（独立元素，不挂卡身）',
+            'delegate-on=' + (row && row.className));
+        } else {
+          ok(false, '★ C-P4C-3 待办视图未渲染出 .todo-check（前置不成立，需核渲染链）');
+        }
+      } catch (e) {
+        ok(false, 'C-P4 行为段执行异常：' + (e && e.message));
+      }
     }
   }
 

@@ -9,7 +9,18 @@
       #3 编辑+预览双栏：启动空帧后 openFile → 预览重渲非空 + 编辑器滚动位置恢复
       #5 折叠钮 → side-tools-folded 作用域覆盖 + 持久化 + ensureSideToolsOpen
       #6 mousemove 序列：球→环带空隙→环项→范围外（含贴角钳制环心情形）
-   用法：node _check_v28.js [asar|zip 路径] */
+   用法：node _check_v28.js [asar|zip 路径]
+   A-META（注释毒化元检查，与既有负向断言并列）：扫描本脚本自身的否定断言（`!/pat/.test(` 形态），
+     把 pattern 拿去撞 styles.css / renderer.js 的注释文本；撞上却未剥注释 = 未收口（要求 0）。
+     ⚠ 改这个扫描器前必读（本项目连踩三次的坑）：
+       ① 只认 `!/pat/.test(` 形态（用前瞻）——否则注释里写到的 `!/…/` 字样会被当成断言扫进来；
+       ② 负向对照的 needle / replacement 必须**字符串拼接**构造，否则它们自己就以 `!/…/.test(` 形态入表、污染计数；
+       ③ 语句窗口不能按 `;` 切——正则体内可能含 `;`（如 [^;}]），会在模式中间截断、漏掉同语句的 stripC；
+       ④ 收口识别要同时认「同语句 stripC()」与「先赋给 stripC 产出的变量」两种形态；
+       ⑤ 扫描器**自身的门控谓词**绝不能写成断言形态（`!` + 正则字面量 + `.test(`）——否则会被自己扫成「未收口」，
+          且越「写得像真断言」越会自中（本次即踩：代码位判据 `prevCh` 那行）。改用**正向形态**
+          （`const codePos = /(…)/.test(x); if (!codePos) continue;`）或 `new RegExp(...)` 构造，天然不入网。
+     ★ mutant（「有牙」证明）那几行**不许删**：删了元检查就退化成恒真装饰。 */
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -30,6 +41,11 @@ const M = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
 const P = fs.readFileSync(path.join(__dirname, 'preload.js'), 'utf8');
 const PKG = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8'));
 const NOTES = fs.readFileSync(path.join(__dirname, 'docs', 'DEV-NOTES.md'), 'utf8');
+
+// ★ 机器判据只看「声明」，不看「注释」——否定断言（!/…/）扫的必须是**剥注释后**的文本。
+//   理由：规则体 / 函数体里的说明性注释（尤其「为什么不这么写」那种）会把否定断言随机激活 → 假失败。
+const stripC = (s) => String(s == null ? '' : s).replace(/\/\*[\s\S]*?\*\//g, '');                              // CSS 块注释
+const stripJs = (s) => String(s == null ? '' : s).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, ''); // JS 行注释 + 块注释
 
 // ================= A. 静态扫描 =================
 console.log('===== A. 静态扫描 =====');
@@ -119,8 +135,28 @@ ok(/\.item \{[^}]*padding:\s*12px 14px;[^}]*border-radius:\s*10px;[^}]*backgroun
 ok(/\.item \+ \.item \{ margin-top: 8px; \}/.test(S), '#8 条目间距 8px');
 ok(/\.item\.active \{[^}]*background:\s*var\(--accent-soft\);[^}]*color:\s*var\(--accent\);[^}]*border-color:\s*var\(--accent\);[^}]*box-shadow:\s*inset 3px 0 0 var\(--accent\);/.test(S),
   '#8 选中态 = D9 三件套（accent-soft 底 + accent 字 + 左指示条）原样保留 + 追加 border-color:var(--accent)');
-ok(/\.item:hover \{\s*transform:\s*translateY\(-2px\);\s*background:\s*color-mix\(in srgb, var\(--accent\) 8%, var\(--bg\)\);\s*border-color:\s*var\(--accent\);\s*\}/.test(S),
-  '#8 hover 三件套：抬升 -2px + 底色 8% 混色 + 描边 accent');
+// v2.9 P4 块 C（§C1/§C2）：hover 抬升从「字面量 translateY(-2px)」改为「通道变量 --card-ty」
+// （幅度也由 §C1 表定为 -2px → **-3px**，属设计变更，非实现走样）。故本条**钉语义 + 通道，不钉实现字面量**：
+//   ① 抬升通道 --card-ty 有非零值（-2px / -3px 皆可，只要通道机制在位、幅度非零）；
+//   ② hover 静态底色仍为 8% accent/--bg 混色；③ 描边仍切 --accent；
+//   ④ 卡身 transform 是**单一出口**（两通道合成），否则通道变量无处生效。
+// 口径：门禁脚本钉「语义」，不钉「实现形状」——否则下次改通道形式又会假失败一次。
+{
+  // ★ styles.css 里 `.item {` 有两处：775 行（v2.8 卡片骨架）/ 2018 行（v2.9 P4 通道改造）。
+  //   必须切到 P4「块 C」作用域内取，否则拿到旧骨架规则（无通道出口）→ 假失败。
+  const cStart = S.indexOf('B2 列表悬停浮起');
+  const cEnd = S.indexOf('B3 打开文档标题');
+  const SC = (cStart >= 0 && cEnd > cStart) ? S.slice(cStart, cEnd) : S;
+  const itemBase = (SC.match(/(?:^|\n)[ \t]*\.item\s*\{([^}]*)\}/) || [])[1] || '';
+  const itemHover = (SC.match(/(?:^|\n)[ \t]*\.item:hover\s*\{([^}]*)\}/) || [])[1] || '';
+  const ty = (itemHover.match(/--card-ty:\s*(-?[\d.]+)px/) || [])[1];
+  ok(/transform:\s*translateY\(var\(--card-ty,\s*0\)\)\s*scale\(var\(--card-sc,\s*1\)\)/.test(itemBase)
+    && !!ty && parseFloat(ty) !== 0
+    && /background:\s*color-mix\(in srgb,\s*var\(--accent\) 8%,\s*var\(--bg\)\)/.test(itemHover)
+    && /border-color:\s*var\(--accent\)/.test(itemHover),
+    '#8 hover 三件套（语义锚）：抬升走通道 --card-ty=' + (ty ? ty + 'px' : '(缺)')
+    + ' + 底色 8% 混色 + 描边 accent（卡身 transform 单一出口在位）');
+}
 ok(/\.item::after \{[^}]*box-shadow:\s*0 4px 12px var\(--shadow\);[^}]*opacity:\s*0;[^}]*transition:\s*opacity var\(--motion-normal\) var\(--ease-out\);/.test(S)
   && /\.item:hover::after \{ opacity: 1; \}/.test(S),
   '#8 hover 阴影走烘焙 ::after（阴影只 var(--shadow)，动画只动 opacity）');
@@ -172,6 +208,77 @@ ok(/\.todo-bar \{[^}]*position:\s*sticky;/.test(S) && /\.todo-count \{[^}]*font-
 ok(!/body\[data-theme='[a-z]+'\]\s+\.todo-/.test(S), '#4 18 套主题零硬编码（无按主题点名的 todo 例外）');
 ok(/<div id="todo-pane" class="pane hidden">/.test(H) && /body\.side-tools-folded \.pane \{/.test(S),
   '#4 第四档视图纳入折叠自查（#todo-pane 挂 .pane → 切待办后折叠与树/列表同一套规则，无折叠例外）');
+
+// ================= A-META. 注释毒化元检查（否定断言必须先剥注释） =================
+//   机制：扫描**本脚本自身**的否定断言（`!/pat/.test(` 形态），把 pattern 拿去撞 styles.css / renderer.js
+//     的注释文本；撞上却未对「剥注释后」的文本求值 = 未收口，要求 0。
+//   why：注释毒化会被下一次设计变更「随机」激活，且越像正确的注释（解释「为什么不这么写」）越易触发。
+console.log('\n===== A-META. 注释毒化元检查 =====');
+console.log('  扫描面：本脚本自身（_check_v28.js）× 源注释（styles.css ∪ renderer.js）；'
+  + '判定形态 = !/pat/ + .test( 的否定断言（注释行与自身措辞不计）；收口 = 操作数先过 stripC()/stripJs()');
+{
+  const SELF = fs.readFileSync(path.join(__dirname, '_check_v28.js'), 'utf8');
+  const commentText = [
+    ...(S.match(/\/\*[\s\S]*?\*\//g) || []),
+    ...(R.match(/(?:\/\/[^\n]*|\/\*[\s\S]*?\*\/)/g) || []),
+  ].join('\n');
+  // ★ 只认真正的断言形态 `!/pat/.test(`——前瞻排除注释里写到的 `!/…/` 字样（自省扫描器不得被自身措辞污染）。
+  const reNeg = /!\/((?:[^\/\\\n]|\\.)+)\/[gimsuy]*(?=\.test\()/g;
+  const scanNeg = (src) => {
+    const srcLines = src.split('\n');
+    // 收口识别认两种形态：① 同语句直接 stripC/stripJs；② 先 `const y = stripC(x)…` 再对 y 求值。
+    const strippedVars = new Set((src.match(/(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=[^\n;]*strip(?:C|Js)\(/g) || [])
+      .map((t) => t.replace(/.*?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=.*/, '$1')));
+    const rows = [];
+    let mm;
+    reNeg.lastIndex = 0;
+    while ((mm = reNeg.exec(src)) !== null) {
+      const pat = mm[1];
+      const ln = src.slice(0, mm.index).split('\n').length - 1;
+      const lineTrim = srcLines[ln].trim();
+      // ★ 排除「自身措辞」的两道闸：① 注释行不算断言；② 真断言必在**代码位**——`!` 前一字是
+      //   ( & | , = ; : ? > { 之一；prose 里写成「`!…`」的（前面是反引号/全角括号）自然被排除。
+      //   ⚠ 不要用「数 /* 与 */ 是否配平」的偷懒法——glob 串里的 '/**' 含 '/*'，计数必然失准（已踩）。
+      if (lineTrim.startsWith('//') || lineTrim.startsWith('*') || lineTrim.startsWith('/*')) continue;
+      const prevCh = src.slice(0, mm.index).trimEnd().slice(-1);
+      // ★ 第⑤坑：门控谓词写成正向形态（`/[…]/.test(x)`）——**不写** `!` + 正则字面量 + `.test(`，
+      //   否则本行会被自己扫成一条「未收口」的否定断言（门控谓词 ≠ 对源文本的断言）。
+      const codePos = /[(&|,=;:?>{]/.test(prevCh);
+      if (!codePos) continue;
+      let stmt = '';
+      for (let k = ln; k < srcLines.length && k <= ln + 4; k++) {
+        stmt += srcLines[k] + '\n';
+        if (/\)\s*;\s*$/.test(srcLines[k])) break;
+      }
+      if (stmt.includes('reNeg')) continue; // 元检查自己的扫描正则不算
+      let inComment = false;
+      try { inComment = new RegExp(pat).test(commentText); } catch (e) { inComment = false; }
+      const guarded = stmt.includes('stripC(') || stmt.includes('stripJs(')
+        || [...strippedVars].some((v) => new RegExp('\\.test\\(\\s*' + v + '\\b').test(stmt));
+      rows.push({ pat, inComment, guarded });
+    }
+    const prone = rows.filter((r) => r.inComment);
+    return { total: rows.length, prone, unsafe: prone.filter((r) => !r.guarded) };
+  };
+  const self = scanNeg(SELF);
+  ok(self.unsafe.length === 0,
+    '★ A-META 否定断言收口：凡 pattern 能命中源注释的断言，必须对「剥注释后」的文本求值',
+    '扫到否定断言 ' + self.total + ' 条 / 模式命中注释 ' + self.prone.length + ' 条 / 未收口 ' + self.unsafe.length
+    + (self.unsafe.length ? ' → ' + self.unsafe.map((u) => '!/' + u.pat + '/').join(' , ') : ''));
+  if (self.prone.length) {
+    console.log('      · 毒化嫌疑（措辞一改即激活，已由 stripC/stripJs 兜住）：'
+      + self.prone.map((r) => '!/' + r.pat + '/').join(' , '));
+  }
+  // ★★★ 以下 mutant 是元检查的「有牙」证明——**不许删**：删了它，元检查就退化成恒真装饰。 ★★★
+  //   构造一条**合成的**未收口毒化断言（用真实会命中注释的 pattern documentElement），跑同一扫描器，
+  //   必须报出「未收口」。用合成断言而非本文件某条真实断言，是为了让它**抗重构**（真实断言改了就跟着失效）。
+  //   ⚠ needle / replacement 用字符串拼接，避免它们自己以 `!/…/.test(` 形态被扫进来、污染计数。
+  const SYN = 'ok(!/' + 'documentElement' + '/.test(cssFn), "synthetic unguarded negation");';
+  const synUnsafe = scanNeg(SYN).unsafe;
+  ok(synUnsafe.some((u) => u.pat === 'documentElement'),
+    '负向对照·A-META 元检查有牙（合成一条未收口的毒化断言 → 必须报「未收口」，否则元检查是空壳）',
+    '合成源未收口 ' + synUnsafe.length + (synUnsafe.length ? ' → ' + synUnsafe.map((u) => '!/' + u.pat + '/').join(' , ') : ''));
+}
 
 // ================= B. #1 产物链核验 =================
 console.log('\n===== B. #1 产物链核验（zip → app.asar → build/icon.ico） =====');

@@ -1,7 +1,7 @@
 {
   "name": "excerpt-reader",
   "productName": "Glean",
-  "version": "2.8.0",
+  "version": "2.9.0",
   "description": "Glean 拾穗 —— Markdown 文档管理编辑器（18 套主题 / 侧栏工具区+顶栏双折叠 / 悬浮球 12 项滑入展开 / 模板类型工具列 / 编辑器 AI 助手 / 粒子动效四场景 / 日记本 / 脑图风格切换·对照·导出 / 代码高亮 / 同步弹窗按平台分页 / MCP+CLI）",
   "main": "main.js",
   "scripts": {
@@ -28,6 +28,7 @@
       "build/icon.ico",
       "fonts/**",
       "lib/markmap/**",
+      "lib/echarts/**",
       "sync/**",
       "ai/**",
       "db/**",
@@ -99,6 +100,7 @@
     }
   },
   "dependencies": {
+    "echarts": "^6.1.0",
     "highlight.js": "^11.12.0",
     "isomorphic-git": "1.42.2",
     "marked": "^12.0.2",

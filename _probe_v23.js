@@ -138,7 +138,9 @@ ok(/\.cal-day:hover:not\(\.today\)\s*\{\s*background:\s*var\(--accent-soft\);\s*
   'S1 延伸：日历 hover 排除 .today（today 保持 accent 底，on-accent 前景不落 accent-soft）');
 has(/button:active:not\(:disabled\)\s*\{\s*transform:\s*scale\(0\.97\)/, 'B1 按压 scale(0.97)');
 has(/\.item::after[\s\S]*?box-shadow:[\s\S]*?opacity:\s*0/, 'B2 阴影烘焙 ::after（动画走 opacity）');
-has(/\.is-scrolling \.item\s*\{\s*transform:\s*none/, 'B2 滚动中清悬停');
+// v2.9 P4 块 C 在清悬停规则里追加了通道归零（--card-ty / --card-sc），transform 不再紧跟 `{`：
+// 正则放宽到「块内出现 transform: none」（旧写法钉死开头 → 否则必假失败）。
+has(/\.is-scrolling \.item\s*\{[^}]*transform:\s*none/, 'B2 滚动中清悬停（含 P4 通道归零）');
 has(/\.doc-enter > \.doc-title[\s\S]*?\.doc-enter > \*:not\(\.doc-title\)/, 'B3 标题先起/正文延迟级联');
 has(/\.modal-mask\.is-closing\s*\{\s*animation:\s*mask-out/, 'B4 遮罩关闭 mask-out');
 has(/transform-origin:\s*var\(--origin-x,\s*50%\)\s*var\(--origin-y,\s*100%\)/, 'B4 transform-origin 变量化');

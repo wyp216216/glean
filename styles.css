@@ -408,7 +408,23 @@ body[data-theme='yan'] {
         （非文本图形对比度，WCAG 2.1 AA 1.4.11；饼 / 条 / 线是图形元素，按 3:1 而非文本 4.5:1）
         —— 由 `node _wcag_chart_v29.js` 逐套实测，任何一行不达标**就地调该值后重跑**，
         别只信这张表（表是「按口径取值」，不是逐值实算的结果）；
-     4. 饼 / 环的相邻扇区还要互相可辨（明度差 ≥ 10%）——同一脚本一起断言。
+     4. 扇区两两可辨（= 规范 E7 规则 6，定案判据）：
+        判据 = **ΔE2000（CIEDE2000，含 Rt 旋转项）≥ 10**，覆盖 **全 6 对**
+        （1-2 / 1-3 / 1-4 / 2-3 / 2-4 / 3-4 —— **不是只看邻边**：邻边只保证「挨着能分」，
+        全 6 对把「斜对的也能分」一起保证）；★ 邻边首尾闭合，别漏 (4-1) 回绕边。
+        ★ **不设色相角门槛**：ΔE2000 的 ΔH′ 项已编码色相分离，再叠裸色相门属重复计分；
+        且低彩度色（zhi #44403A / yan #57534E）色相角本身不稳，会造假失败。
+        ★ ΔL* 与 ΔE*ab 只作打印对照量，**不作判据**。
+        同一脚本一起断言（`node _wcag_chart_v29.js`），并把全 6 对逐对打印标出最接近的一对。
+        ★ 为什么废弃前稿的「明度差门槛」：分类色板（categorical）的设计准则是
+        「**等明度、分色相**」，实测 18 套相邻 ΔL* 落在 0–8、ΔL*≥10 是 18/18 全不过 ——
+        这是**正确执行设计**的结果，不是缺陷；拿明度阶梯去判它，等于「判你按对的方式做了」。
+        标准依据：WCAG 1.4.1 禁止「颜色是唯一信息通道」；本项目图表一律带 legend + 数值标签，
+        颜色只承担**加速识别**，因此不强求明度阶梯是站得住的。
+        ★ 约束传递链（这些值不是随手取的）：规则 1 把 --chart-1 锁死 = 该主题 --accent
+        → 同主题 --chart-3 的取值**上界**随之被卡住（不能深到贴住 chart-1，否则 (1-3) 的
+        ΔE2000 跌破 10）。所以 songci 只能停在 #247d8f（3.28:1），而不是更深的 #516f7a（3.70:1）。
+        结论：**对比度达标不是取值的唯一约束 —— 全 6 对可辨性（规则 6）+ 规则 1，共同决定最终值。**
    ================================================================== */
 /* 亮色组（10 套） */
 :root,
@@ -419,7 +435,16 @@ body[data-theme='green']  { --chart-1: #467655; --chart-2: #3b6a86; --chart-3: #
 body[data-theme='celadon']{ --chart-1: #2d777f; --chart-2: #3f5f8a; --chart-3: #86682c; --chart-4: #8c4f57; }
 body[data-theme='sujuan'] { --chart-1: #146A96; --chart-2: #6E8757; --chart-3: #7E552F; --chart-4: #9C5064; }
 body[data-theme='yuguo']  { --chart-1: #1F6F68; --chart-2: #456084; --chart-3: #7A662F; --chart-4: #86535D; }
-body[data-theme='songci'] { --chart-1: #4A5B6A; --chart-2: #48705A; --chart-3: #5F8390; --chart-4: #855645; }
+/* v2.9 P3 两处色值修订（依据规范 docs/v2.9 UI 规范要点.md §E7 规则 5 / 6 的**实测门槛**，属就地调值）：
+   ★ songci --chart-3：#5F8390 → **#247d8f**（vs --panel 2.81:1 ✗ → 3.28:1 ✓）。
+     三候选实算对比：#5F8390 对比度不过；#567682 过对比度（3.35:1）但斜对 1-3 的 ΔE2000
+     只有 10.8（贴阈值、余量近零）；#516f7a 对比度最好（3.70:1）却把 chart-3 贴住被规则 1
+     锁死的 chart-1 #4A5B6A，1-3 的 ΔE2000 跌破 10。→ 取 #247d8f：1-3 ΔE2000 = 16.4、
+     环状邻对最弱 18.6，余量最大。
+   ★ gongqiang --chart-3：#76BECC → **#6E9FD4**（ΔE2000 10.9 → 24.0、vs --panel 4.08:1）。
+     原值 #76BECC 与 **songyan 的 --chart-4 逐字节相同**——从别处借来、没为 gongqiang 调过。
+   （色相角差 29° → 79° 属**对照量、非门槛** —— 规则 6 不设色相角门。） */
+body[data-theme='songci'] { --chart-1: #4A5B6A; --chart-2: #48705A; --chart-3: #247d8f; --chart-4: #855645; }
 body[data-theme='taoyao'] { --chart-1: #A83A4A; --chart-2: #55768F; --chart-3: #6F7C28; --chart-4: #7F4F66; }
 body[data-theme='zhi']    { --chart-1: #44403A; --chart-2: #3A6270; --chart-3: #656F35; --chart-4: #6F4650; }
 body[data-theme='yan']    { --chart-1: #57534E; --chart-2: #3B606E; --chart-3: #62673A; --chart-4: #6F4A53; }
@@ -428,7 +453,7 @@ body[data-theme='dark']     { --chart-1: #c98f56; --chart-2: #7fa8c9; --chart-3:
 body[data-theme='night']    { --chart-1: #6f9ae0; --chart-2: #cf9f6f; --chart-3: #8fc0a8; --chart-4: #b295d1; }
 body[data-theme='ink']      { --chart-1: #c9a227; --chart-2: #7fa8d0; --chart-3: #96c79a; --chart-4: #d0949e; }
 body[data-theme='songyan']  { --chart-1: #FF8560; --chart-2: #7BCFA6; --chart-3: #E8B930; --chart-4: #76BECC; }
-body[data-theme='gongqiang']{ --chart-1: #D4A843; --chart-2: #50B7AE; --chart-3: #76BECC; --chart-4: #EE7A6E; }
+body[data-theme='gongqiang']{ --chart-1: #D4A843; --chart-2: #50B7AE; --chart-3: #6E9FD4; --chart-4: #EE7A6E; }
 body[data-theme='dunhuang'] { --chart-1: #E8865C; --chart-2: #6FAFC8; --chart-3: #D4A843; --chart-4: #7FBFAE; }
 body[data-theme='xinghan']  { --chart-1: #D4A843; --chart-2: #6AB0C8; --chart-3: #DE8A78; --chart-4: #8FBFA6; }
 body[data-theme='mo']       { --chart-1: #D8D2C4; --chart-2: #8FB0D0; --chart-3: #B9C9A0; --chart-4: #D0A0A8; }
@@ -578,6 +603,9 @@ body.side-tools-folded #lib-path {
   margin-top: 0;
   margin-bottom: 0;
 }
+/* v2.9 用户验证反馈（2026-09-22 两轮拍板）：折叠作用域 = 路径行 / 工具区（搜索/视图/分类）
+   / 类型工具列（#type-dock）——**文档窗格（#tree / #list 卡片列表）不随折叠收起**（撤销
+   v2.8 #5 对 .pane 的扩展；用户口径「点收起不要把文档列表收走，列表卡片必须常驻可点」） */
 #type-dock {
   transition: max-height var(--motion-normal) var(--ease-inout),
               opacity var(--motion-normal) var(--ease-inout),
@@ -592,23 +620,6 @@ body.side-tools-folded #type-dock {
   padding-bottom: 0;
   overflow: hidden;
   border-bottom: none;
-}
-.pane {
-  min-height: 0; /* flex 子项默认 min-height:auto 会顶住高度收缩，折叠前先放开 */
-  transition: flex-grow var(--motion-normal) var(--ease-inout),
-              flex-basis var(--motion-normal) var(--ease-inout),
-              opacity var(--motion-normal) var(--ease-inout),
-              visibility var(--motion-normal),
-              padding var(--motion-normal) var(--ease-inout);
-}
-body.side-tools-folded .pane {
-  flex-grow: 0;
-  flex-basis: 0%;
-  opacity: 0;
-  visibility: hidden;
-  padding-top: 0;
-  padding-bottom: 0;
-  overflow: hidden;
 }
 
 /* ---------- v2.7 R3：类型工具列 ----------
@@ -1219,6 +1230,9 @@ button:focus-visible,
 .reader-row { display: flex; align-items: center; gap: 8px; margin: 6px 0; min-height: 24px; }
 .reader-row .lb { flex: none; width: 54px; font-size: 11px; color: var(--text-dim); }
 .reader-note { font-size: 10px; color: var(--text-dim); margin: 2px 0 0 62px; }
+/* v2.9 P4-A 粒子强度三档分段容器（选中态复用 .chip.active；无自带动效，不用进 v2.3 动效区） */
+.fx-level-seg { display: flex; align-items: center; gap: 4px; }
+.fx-level-seg .chip:disabled { opacity: 0.45; cursor: not-allowed; }
 .link-btn {
   background: none;
   border: none;
@@ -1834,6 +1848,36 @@ body[data-preview='on'] #editor {
   flex: none;
 }
 .ai-title { font-size: 13px; font-weight: 500; }
+/* v2.9 P4-B：AI 入口三态（未配置角标 / 生成中标签与光圈）。呼吸动画本体的 keyframes
+   与时长取值在 v2.3 动效区内（搜 ai-breath），此处只放静态形状与颜色。 */
+#btn-ai-topbar {
+  position: relative;
+  padding: 4px 8px;
+  font-size: 12px;
+  -webkit-app-region: no-drag; /* 顶栏是拖拽区，按钮必须显式豁免否则点不到 */
+}
+#btn-ai-topbar.ai-unset::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--warning);
+}
+.ai-busy-tag { font-size: 10px; color: var(--accent); flex: none; }
+/* FAB AI 环项生成光圈：--accent 底**常亮静态高亮**（生成中是持续状态，不呼吸不闪烁——
+   与块 A 的粒子动效不同类，勿混用呼吸曲线）；仅形状在此，挂摘时机由 syncAiEntry 控制 */
+.fab-item.ai-glow::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  background: var(--accent);
+  opacity: 0.22;
+  pointer-events: none;
+}
 .ai-model {
   font-size: 10px;
   color: var(--text-dim);
@@ -1951,6 +1995,10 @@ body[data-preview='on'] #editor {
   --ease-out: cubic-bezier(0, 0, 0.2, 1);
   --ease-in: cubic-bezier(0.4, 0, 1, 1); /* R13：出场曲线（从哪来回哪去：入场 out / 出场 in） */
   --ease-inout: cubic-bezier(0.4, 0, 0.2, 1);
+  /* v2.9 P4（块 C）：过冲回弹曲线提取为 Token —— 原为 .fab-item 里的字面量
+     cubic-bezier(0.34, 1.56, 0.64, 1)（styles.css:2495），本轮提取复用，消掉一处动效区外的魔法值。
+     列表卡 hover 抬升与环项弹出共用同一条曲线，观感同族。 */
+  --ease-back: cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
 /* A3 UI 层默认字体（08 PRD §4）：styles.css 后于 fonts/fonts.css 加载，此处覆盖 UI 层字体。
@@ -1988,7 +2036,14 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
    原 accent-soft 实底改 8% 混色弱化，避免「底色+描边+阴影+浮起」四重反馈过度。 */
 .item {
   position: relative;
-  transition: transform var(--motion-normal) var(--ease-out),
+  /* v2.9 P4（块 C §C2）：卡身 transform **只有一个出口** —— 位移通道 + 缩放通道。
+     hover / focus-visible / active 各改自己那条通道变量（不写裸 transform），天然合成，
+     杜绝「悬停到已聚焦的卡上、缩放把位移顶掉」这类互相覆盖。
+     transition 清单显式列全（禁用通配写法 —— 否则 background 变化会伪触发 transform 过渡）。
+     注：本条注释刻意不写出被禁的那个完整写法——A-P4 静态锚用 `!/transition:\s*all/` 做否定断言，
+     注释里照着写一遍会把断言「喂」成假失败（自己踩过，留此备案）。 */
+  transform: translateY(var(--card-ty, 0)) scale(var(--card-sc, 1));
+  transition: transform var(--motion-normal) var(--ease-back),
               background-color var(--motion-fast) var(--ease-out),
               border-color var(--motion-fast) var(--ease-out);
 }
@@ -2003,14 +2058,17 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   transition: opacity var(--motion-normal) var(--ease-out);
   pointer-events: none;
 }
-.item:hover {
-  transform: translateY(-2px);
-  background: color-mix(in srgb, var(--accent) 8%, var(--bg));
-  border-color: var(--accent);
-}
+/* §C1：抬升 -2px → **-3px**（v2.8 的四重反馈已收敛，抬升可以更明确一点），曲线换 --ease-back 过冲回弹 */
+.item:hover { --card-ty: -3px; background: color-mix(in srgb, var(--accent) 8%, var(--bg)); border-color: var(--accent); }
 .item:hover::after { opacity: 1; }
-/* 滚动中清悬停：滚动容器挂 .is-scrolling，120ms 无滚动后由 JS 移除 */
-.is-scrolling .item { transform: none; }
+/* §C1 焦点扩大：键盘用户的「我在这」信号（保留全局 2px accent 焦点环，两者不冲突） */
+.item:focus-visible { --card-sc: 1.02; }
+/* §C1 按压：位移归零 + 缩放 0.98（比全局 button 的 0.97 略缓，因卡片面积更大）。
+   规则顺序 = 优先级：active > focus-visible > hover（同时命中时以更靠后的值为准）。 */
+.item:active { --card-ty: 0; --card-sc: 0.98; }
+/* 滚动中清悬停：滚动容器挂 .is-scrolling，120ms 无滚动后由 JS 移除。
+   §C2 抖动防线②：通道变量一并归零，否则滚动中仍残留 hover 的 -3px / 1.02 缩放。 */
+.is-scrolling .item { --card-ty: 0; --card-sc: 1; transform: none; }
 .is-scrolling .item::after { opacity: 0; }
 
 /* ---- B3 打开文档标题/正文级联（§15.2.3）----
@@ -2315,6 +2373,41 @@ body[data-reduced-motion] .fab-ball::after { display: none; }
   .fab-ball::before,
   .fab-ball::after { display: none; }
 }
+
+/* ---- v2.9 P4 · 块 C 收尾（§C4 / §C5） ----
+   两处补漏都在本区（纯 class 选择器，区内可用）。
+   ★ 区内注释纪律（三次踩坑后登记）：本区扫描器按「transition/animation 关键字 + 冒号 + 值 直到分号」
+   抓声明，故注释里**不得**写出「关键字: 值」的完整形态（哪怕只是举例）——否则注释文本会被当成
+   声明值抓走，把后面正文里的 240ms / 0s 一并吞进去，判成「字面量违规」假失败。
+   正确写法：把冒号去除（如「transition 取 none」），或拆行打断「关键字+冒号」相邻。 */
+
+/* §C4 末行：入场期间关掉卡身那条通道过渡（transition 取 none）—— 规范明确「推荐后者」（改动最小、
+   不动关键帧语义）。根因：list-in 关键帧动的是 transform（translateY(8px) → none），与块 C 的
+   transform 双通道（--card-ty / --card-sc）**同属性**；入场期若还开着通道过渡，动画与过渡会争
+   同一属性（观感 = 「边入场边回弹」的抖动）。
+   摘类时机（renderer.js）：applyListStagger / applyTodoStagger 以「末位入场项」的 animationend
+   为摘点（它的 delay 最大 ⇒ 它结束即全场结束），600ms 定时仅作兜底（覆盖末位为 .active 不播动画、
+   动画被打断两类情形）；摘类即自动恢复通道过渡，故入场动作与通道过渡不共存于同一帧。 */
+.list-enter .item,
+.list-enter .todo-item { transition: none; }
+
+/* §C5：reduced-motion 下「去掉『动』，保住『变』」——
+   全局闸（体上 data-reduced-motion 的通配符那条，把 transition / animation 的时长一并压成 0s）
+   已把过程压成瞬时；此处再补「取消位移与缩放」，而**保留**下列静态可辨反馈（本条一个都不碰）：
+     · .item:hover 的描边切 --accent + 8% 混色底 + ::after 阴影（瞬时显现）
+     · .todo-item:focus-visible 的 2px accent 焦点环（键盘用户唯一定位信号，绝不能删）
+     · 勾选框终态（accent 实底 + 对勾）与条目行 0.55 降权（均为瞬时） */
+body[data-reduced-motion] .item:hover,
+body[data-reduced-motion] .item:focus-visible,
+body[data-reduced-motion] .item:active,
+body[data-reduced-motion] .todo-item:hover { transform: none; }
+
+/* §B2 v2.9 P4-B：AI 生成中呼吸——顶栏 AI 钮与面板头部「生成中…」标签同族。
+   周期取 --motion-breath（氛围类量级），缓动 --ease-inout；形状与颜色见 .ai-head 区。
+   reduced-motion 下走体上通配符总闸（时长压 0s → 静止于 opacity 1），本条不另设特例。 */
+@keyframes ai-breath { 0%, 100% { opacity: 1; } 50% { opacity: 0.55; } }
+#btn-ai-topbar.generating { animation: ai-breath var(--motion-breath) var(--ease-inout) infinite; }
+.ai-busy-tag { animation: ai-breath var(--motion-breath) var(--ease-inout) infinite; }
 /* ==================================================================
    v2.3 动效区 end
    ================================================================== */
@@ -2354,6 +2447,26 @@ body[data-reduced-motion] .fab-ball::after { display: none; }
    ================================================================== */
 #sidebar { transition: margin-left var(--motion-normal) var(--ease-inout); }
 body.sidebar-collapsed #sidebar { margin-left: -320px; }
+/* v2.9 用户验证反馈：列表类视图收侧栏 → 收成「列表条」——导航件全藏，#list 卡片列表
+   留在屏上可继续点开文档；恢复入口 #btn-sb-restore 右上角常显。树 / 待办仍走整收。 */
+body.sidebar-listbar #sidebar { margin-left: 0; position: relative; }
+body.sidebar-listbar #sidebar .sidebar-head,
+body.sidebar-listbar #sidebar #type-dock,
+body.sidebar-listbar #sidebar #sync-bar,
+body.sidebar-listbar #sidebar .dir-hint { display: none; }
+#btn-sb-restore {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  z-index: 3;
+  font-size: 14px;
+  padding: 2px 8px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  cursor: pointer;
+}
+#btn-sb-restore:hover { border-color: var(--accent); }
 body.sidebar-collapsed.sidebar-peek #sidebar {
   margin-left: 0;
   box-shadow: 6px 0 24px var(--shadow);
@@ -2443,7 +2556,24 @@ body[data-zen='on'] #fab { display: none !important; }
   user-select: none;
   touch-action: none; /* 指针拖动手势 */
 }
-#fab-ball:hover { opacity: 1; transform: scale(1.06); }
+/* v2.9 P4（块 D §D1）：主球 hover 1.06 → 1.08 ——只是「更明确一点」，不做大幅放大：
+   主球是拖动把手与视觉锚点，放大过头会让它看起来像在抢焦点。时长/缓动沿用既有
+   --motion-fast + --ease-out（主球不宜回弹——它是基准参照物，弹起来会显得飘）。
+   ★ 本节（含下方 .fab-item 块 D 规则）刻意不进 v2.3 动效区，两条理由：
+     ① 本区禁 id 选择器（三位十六进制 `#fab` 会被区内「裸色值」扫描误判），而这两条必须
+        压过 `#fab-ball` / `#fab-menu.open .fab-item` 的 id 选择器，只能用 id 形态；
+     ② 这些规则**不含任何新 transition / animation**（复用既有 transition，只改状态值），
+        且零字面量时长/缓动/色值——「区内零字面量」的初衷由本条注释 + 全量与既有 Token 共用守住。 */
+#fab-ball:hover { opacity: 1; transform: scale(1.08); }
+/* §D4 拖动中：强制 scale(1)（拖动需要稳定视觉基准；scale 与位移手势叠加会显得「球在变形」），
+   「抓住」用 opacity:1 + 阴影加深表达（不用缩放）。box-shadow 不在 #fab-ball 的 transition
+   清单里 → 属状态值切换、非逐帧动画，不触碰「阴影只能走 ::after opacity」那条铁律的射程。
+   类挂 #fab 容器（fabEl）。★ 必须用 id 形态 (2,1,0)：拖动时指针必然悬在球上，
+   #fab-ball:hover 的 (1,1,0) 会赢过任何纯 class 选择器，例外态就失效了。 */
+#fab.fab-dragging #fab-ball { transform: scale(1); opacity: 1; box-shadow: 0 6px 18px var(--shadow); }
+/* §D4 锁定态：保持 1.06 常显（表达「已锁定、菜单受控」），不再叠加 hover 的 1.08。
+   特异性 (1,2,0) 压过 #fab-ball:hover 的 (1,1,0)，故锁定期间 hover 不会把球顶到 1.08。 */
+#fab.fab-locked #fab-ball { transform: scale(1.06); opacity: 1; }
 #fab-menu {
   position: absolute;
   left: 20px; /* 圆心 = 球心 */
@@ -2466,8 +2596,9 @@ body[data-zen='on'] #fab { display: none !important; }
   cursor: pointer;
   opacity: 0;
   transform: scale(0.4);
-  /* R9：transform 用 backOut 回弹曲线（cubic-bezier 过冲），弹出更有弹性 */
-  transition: transform var(--motion-normal) cubic-bezier(0.34, 1.56, 0.64, 1), opacity var(--motion-normal) var(--ease-out),
+  /* R9：transform 用 backOut 回弹曲线（过冲）；v2.9 P4 块 C 已把该曲线提取为 --ease-back Token
+     （列表卡 hover 与环项弹出共用同一条曲线，消掉一处动效区外的魔法值） */
+  transition: transform var(--motion-normal) var(--ease-back), opacity var(--motion-normal) var(--ease-out),
     background var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
   pointer-events: none;
   display: flex;
@@ -2477,6 +2608,24 @@ body[data-zen='on'] #fab { display: none !important; }
 #fab-menu.open .fab-item { opacity: 1; transform: scale(1); pointer-events: auto; }
 .fab-item:hover { background: var(--accent-soft); }
 .fab-item.active { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+/* v2.9 P4（块 D §D1）：环项移入放大 1.18（34px → 视觉 40px，与主球视觉等大）、按压 0.95。
+   必须带 #fab-menu.open 前缀：基准态 `#fab-menu.open .fab-item`（1,2,0，环项弹出终态就是
+   transform: scale(1)）会压过 `.fab-item:hover`（0,2,0）——不加前缀，放大根本不生效。
+   §D2 红线：命中区几何常量一律不动（R96 + 17 + 21 = 134px）；1.18 倍率下项半径
+   17×1.18 ≈ 20.06px < 21px 余量，放大后的外沿天然落在既有判定圆内，**不需要扩**。
+   （>1.23 才需同步改 FAB_SLACK 并重跑 v2.8 #6 的模拟 mousemove 序列断言。） */
+#fab-menu.open .fab-item:hover {
+  transform: scale(1.18);
+  /* §D1：hover 时长 --motion-fast。基准 transform 过渡是 --motion-normal（环项弹出节奏），
+     此处只改 hover 期时长、不 shorthand 覆盖——否则会把弹出动画一起压成 fast，动了 v2.7 R9 语义。
+     离场回落仍走 normal：进入快、回落稳。 */
+  transition-duration: var(--motion-fast);
+}
+#fab-menu.open .fab-item:active {
+  transform: scale(0.95);
+  transition-duration: var(--motion-press);
+  transition-timing-function: var(--ease-out);
+}
 /* 遮罩：菜单开着时盖一层透明捕获层，点空白处收菜单 */
 #fab-mask { position: fixed; inset: 0; z-index: 43; background: transparent; display: none; }
 #fab-mask.open { display: block; }
@@ -2670,9 +2819,14 @@ body[data-mindmap-dual='on'] #mindmap {
   border: 1px solid var(--line);
   cursor: pointer;
   user-select: none;
+  /* v2.9 P4（块 C §C1 勾选微动效）：补 opacity 过渡——.todo-item.done 的 opacity: 0.55 原本是
+     瞬时跳变（原 transition 清单只列了 transform/background-color/border-color）。
+     勾选走 toggleTodoItem 的**乐观就地更新**（setTodoItemVisual 切 .done 类，不重绘面板），
+     故该元素在原地完成过渡，与勾选框弹跳同帧发生。 */
   transition: transform var(--motion-normal) var(--ease-out),
               background-color var(--motion-fast) var(--ease-out),
-              border-color var(--motion-fast) var(--ease-out);
+              border-color var(--motion-fast) var(--ease-out),
+              opacity var(--motion-normal) var(--ease-out);
 }
 .todo-item + .todo-item { margin-top: 8px; }
 .todo-item:hover { transform: translateY(-2px); background: color-mix(in srgb, var(--accent) 8%, var(--bg)); border-color: var(--accent); }
@@ -2777,4 +2931,169 @@ body[data-theme='mo'] {
   font-weight: 400;
   color: var(--text-dim);
   letter-spacing: 2px;
+}
+
+/* ==================================================================
+   v2.9 P3 · 类型视图右侧「总览页」（UI 规范块 E §E4 / §E5）
+
+   骨架：① 摘要条（3–7 个数字卡）② 图表卡网格（宽 ≥900px 2 列 / 720–900px 1 列）
+   零硬编码：色值/时长/缓动全部走 Token；卡片高 248px = 标题 32 + 图区 180 + 口径 20 + padding。
+   ★ 图表卡是**呈现物不是点击目标**：静态无阴影，hover 只把描边切 --accent（不抬升、不加阴影）。
+     这样与「列表卡 hover 会浮起来」形成功能语义区分 —— 用户不会以为图表卡能点开。
+   ================================================================== */
+/* ★ 布局前提：父容器 #reader 是 `flex:1; overflow-y:auto` 的**滚动块**（不是 flex 容器），
+   所以这里不能用 flex:1（在非 flex 父级里是死属性，且会给后人「父级是 flex」的错误信号）。
+   总览页按普通块铺满阅读区高度、由 #reader 统一滚动：min-height:100% 撑满、内容超长自然增高。 */
+.overview {
+  min-height: 100%;
+  padding: 14px 16px 18px;
+  container-type: inline-size;   /* §E5 网格按**容器宽**（右侧宽度）判列数，不用视口宽 */
+}
+.overview.hidden { display: none; }
+
+/* ① 摘要条 */
+.ov-sums {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.ov-sum {
+  flex: 1 1 120px;
+  min-width: 108px;
+  padding: 9px 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.ov-sum-v {
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+}
+.ov-sum-u { font-size: 11px; font-weight: 400; color: var(--text-dim); margin-left: 3px; }
+.ov-sum-l { margin-top: 2px; font-size: 11px; color: var(--text-dim); }
+
+/* ② 图表卡网格 */
+.ov-grid {
+  display: grid;
+  grid-template-columns: 1fr;    /* 窄容器：1 列（§E5 720–900px 档） */
+  gap: 16px;
+}
+@container (min-width: 900px) {
+  .ov-grid { grid-template-columns: 1fr 1fr; }   /* 宽 ≥900px：2 列 */
+}
+.ov-card {
+  height: 248px;
+  display: flex;
+  flex-direction: column;
+  padding: 8px 12px 6px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  /* 静态无阴影（§E5）—— 刻意不加阴影、不抬升（呈现物不是点击目标） */
+  transition: border-color var(--motion-fast) var(--ease-out);
+}
+.ov-card:hover,
+.ov-card:focus-visible { border-color: var(--accent); }
+.ov-card:focus-visible { outline: none; }
+.ov-card-head {
+  flex: none;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ov-card-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ov-card-head .flex-sp { flex: 1; }
+.ov-card-range { display: flex; gap: 4px; flex: none; }
+.ov-card-range .chip {
+  padding: 1px 7px;
+  cursor: pointer;
+  background: transparent;
+  border: 1px solid var(--line);
+  color: var(--text-dim);
+  border-radius: 999px;
+  font-size: 10.5px;
+  transition: color var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease-out);
+}
+.ov-card-range .chip:hover { color: var(--text); border-color: var(--text-dim); }
+.ov-card-range .chip.active { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.ov-card-body { flex: 1; min-height: 0; position: relative; }   /* 图区 ~180px；relative 供环心大字定心 */
+/* ECharts 宿主：铺满图区；尺寸为 0 时 init 会拿到空画布，故卡片必须已可见（renderCurrent/hideOverview 保证） */
+.ov-chart { width: 100%; height: 100%; }
+/* 完成率环心大字（§E6 待办「需求中心显示百分比大字，tabular-nums」）——用 HTML 叠在环心，
+   不走 ECharts GraphicComponent（§E8 明确不引入），既省体积又天然带主题字号 */
+.ov-ring-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+.ov-ring-center .n { font-size: 26px; font-weight: 600; line-height: 1; color: var(--text); font-variant-numeric: tabular-nums; }
+.ov-ring-center .u { margin-top: 3px; font-size: 11px; color: var(--text-dim); }
+.ov-card-note {
+  flex: none;
+  height: 20px;
+  line-height: 20px;
+  font-size: 11px;
+  color: var(--text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* 图表卡空数据态（§E4 第三种空态：文案居中、高 = 图高） */
+.ov-card-empty {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+/* 加载骨架（§E5）：两条 --line 底灰条 + 呼吸；reduced-motion 下静止常显 */
+.ov-skel { padding: 22px 6px 0; }
+.ov-skel i {
+  display: block;
+  height: 12px;
+  border-radius: 6px;
+  background: var(--line);
+  margin-bottom: 12px;
+  animation: ov-breath var(--motion-breath) var(--ease-inout) infinite;
+}
+.ov-skel i:first-child { width: 60%; }
+.ov-skel i:last-child { width: 40%; }
+@keyframes ov-breath { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+/* 失败态（§E5）：一行 --danger + 重试链接；不弹 toast（图表失败不该打断用户） */
+.ov-card-fail {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--danger);
+}
+/* 整页级空态（一条数据都没有） */
+.ov-page-empty {
+  padding: 48px 8px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--text-dim);
+}
+@media (prefers-reduced-motion: reduce) {
+  .ov-skel i { animation: none; opacity: 0.6; }   /* 去掉过程、保住状态可辨 */
+  .ov-card { transition: none; }
 }

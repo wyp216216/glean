@@ -131,20 +131,42 @@ function runMigrations(d, dbPath) {
   return cur;
 }
 
+// ---------- 统计趋势起点（stats_epoch_day）：KV 的 key 与读取 SQL **只在此处定义一处** ----------
+// 消费点有两个（ensureStatsEpoch 播种 / getStatsEpochDay 纯读），两者共用下面两个常量；
+// 编排层（main.js）一律经 getStatsEpochDay()，不得再出现 app_kv 表名与 key 字面量。
+const STATS_EPOCH_KEY = 'stats_epoch_day';
+const SQL_SELECT_STATS_EPOCH = 'SELECT value FROM app_kv WHERE key = ?';
+
 /**
  * 统计趋势起点（《方案》§3.5(3)）：建库完成时写一次，**只在缺失时写**。
  * 不是「首次使用应用」（应用早就在用，那时没有 DB），也不是「首个勾选动作」。
+ * 注意：本函数语义是「确保存在（必要时播种）」，**不是纯读** —— 纯读取用 getStatsEpochDay()。
  */
 function ensureStatsEpoch(d) {
   try {
-    const row = d.get("SELECT value FROM app_kv WHERE key='stats_epoch_day'");
+    const row = d.get(SQL_SELECT_STATS_EPOCH, [STATS_EPOCH_KEY]);
     if (row && row.value) return row.value;
     const day = localDayISO();
-    d.run("INSERT OR REPLACE INTO app_kv(key, value) VALUES ('stats_epoch_day', ?)", [day]);
+    d.run('INSERT OR REPLACE INTO app_kv(key, value) VALUES (?, ?)', [STATS_EPOCH_KEY, day]);
     diag('stats_epoch_day 已播种 = ' + day);
     return day;
   } catch (err) {
     diag('stats_epoch_day 播种失败（不影响其它功能）: ' + err.message);
+    return null;
+  }
+}
+
+/**
+ * 统计趋势起点 —— **纯读、无副作用**，与 ensureStatsEpoch 共用同一处 SQL（不散落第二份字面量）。
+ * 供主进程编排层（main.js）取用，使「app_kv 表名 / key 字面量」只存在于本模块，
+ * 未来表名或存储格式变更时只需改这里一处。
+ * 降级红线（《方案》§4.3）：DB 不可用时返回 null，**绝不抛**（编排层原实现即 catch → null）。
+ */
+function getStatsEpochDay() {
+  try {
+    const row = requireDb().get(SQL_SELECT_STATS_EPOCH, [STATS_EPOCH_KEY]);
+    return (row && row.value) || null;
+  } catch {
     return null;
   }
 }
@@ -199,7 +221,26 @@ function openDb(opts) {
     for (const p of CONNECTION_PRAGMAS) d.exec(p);
   } catch (err) {
     try { d.close(); } catch {}
-    return degrade('连接级 PRAGMA 执行失败', err);
+    // v2.9 加固：node-sqlite3-wasm 在 Windows 用 <dbPath>.lock 目录做进程间互斥，
+    // 进程被强杀（任务管理器/会话回收）时锁目录残留 → 此后每次启动都 locked → 永久降级。
+    // 本应用默认单实例（requestSingleInstanceLock），能走到这里说明没有别的存活实例；
+    // 仅当锁目录 mtime 距今超 30 秒（活实例建连在秒级完成）才判孤儿，清理后重试一次；
+    // 刚创建的锁（≤30s）可能是 --allow-multi-instance 逃生下的真竞争 → 照旧降级，不冒险。
+    const lockDir = dbPath + '.lock';
+    try {
+      const st = fs.statSync(lockDir);
+      const ageMs = Date.now() - st.mtimeMs;
+      if (st.isDirectory() && ageMs > 30 * 1000) {
+        fs.rmSync(lockDir, { recursive: true, force: true });
+        diag('发现孤儿锁目录（mtime ' + Math.round(ageMs / 1000) + 's 前），已清理并重试连接');
+        d = new Database(dbPath);
+        for (const p of CONNECTION_PRAGMAS) d.exec(p);
+      } else {
+        return degrade('连接级 PRAGMA 执行失败', err);
+      }
+    } catch (err2) {
+      return degrade('连接级 PRAGMA 执行失败（孤儿锁清理后重试仍失败）', err2);
+    }
   }
 
   // 启动自检（《方案》§4.3 第 1 条）：垃圾字节/截断文件在这里被拦下 → 降级而非崩溃
@@ -335,6 +376,8 @@ module.exports = {
   DB_UNAVAILABLE,
   CONNECTION_PRAGMAS,
   localDayISO,
+  ensureStatsEpoch,
+  getStatsEpochDay,
   openDb,
   close,
   destroyAndRebuild,

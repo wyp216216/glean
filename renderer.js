@@ -22,9 +22,10 @@ function toggleLibPath(force) {
 function applySideFold() {
   document.body.classList.toggle('side-tools-folded', !!settings.sidebarPanelFold);
   if (btnLibPath) {
+    // v2.9 用户验证反馈：折叠范围 = 路径 / 搜索 / 视图 / 分类 / 类型；文档列表常驻不收
     btnLibPath.title = settings.sidebarPanelFold
-      ? '展开侧栏内容（路径 / 搜索 / 视图 / 分类 / 类型 / 文档列表）'
-      : '收起侧栏内容（路径 / 搜索 / 视图 / 分类 / 类型 / 文档列表）';
+      ? '展开侧栏内容（路径 / 搜索 / 视图 / 分类 / 类型）'
+      : '收起侧栏内容（路径 / 搜索 / 视图 / 分类 / 类型）';
   }
 }
 function toggleSideFold() {
@@ -79,7 +80,10 @@ const btnExport = el('btn-export');
 const btnTheme = el('btn-theme');
 const btnViewTree = el('btn-view-tree');
 const btnViewList = el('btn-view-list');
-const btnViewDiary = el('btn-view-diary'); // v2.4 F1 日记视图
+// v2.9 P2：v2.4 F1 的「日记」独立按钮已从 .view-toggle 删除，日记入口改挂 #type-dock 第一行
+// （renderTypeDock → enterTypeView('diary')）。view 值 'diary' 与 renderDiary() 一字未动——
+// 只挪入口坐标，能力零损失。故此处不再有 btnViewDiary。
+// 同批连带：index.html / _check_asar270.js:77 / _check_v29.js:485。
 // v2.9 P2：#btn-view-todo 已从 .view-toggle 删除，待办入口改挂 #type-dock 第四行
 // （入口坐标变了，view 值 'todo' 与 #todo-pane 容器完全不变）。故此处不再有 btnViewTodo。
 
@@ -87,6 +91,17 @@ const readerEl = el('reader');
 const contentEl = el('content');
 const editorEl = el('editor');
 const emptyEl = el('empty-state');
+// v2.9 P3：类型视图右侧「总览页」容器（ECharts 图表宿主，见 index.html #overview）。
+// 状态在此集中声明 → 保证在任何函数（含启动早期的 setMode / openFile / setView）调用前
+// 就已初始化，杜绝 TDZ；渲染与生命周期函数见本文件「v2.9 P3 · 总览页」区段。
+const overviewEl = el('overview');
+let overviewWant = false;   // §E3 边界 1：进入类型视图后，右侧是否交棒给总览页
+const ovInstances = {};     // 图 key → ECharts 实例（进视图 init / 让位 dispose，§E8 生命周期）
+let overviewData = null;    // 最近一次 stats:overview 取回的数据（§E9 契约）
+let overviewType = '';      // 当前已渲染的类型（'' = 未渲染）
+let overviewSeq = 0;        // 请求序号，防乱序回填
+let overviewLoading = false;
+const ovRangeSel = {};      // 图 key → 当前时间档 n（记住用户选择，§E5）
 const tocPanelEl = el('toc-panel');
 const themePanelEl = el('theme-panel');
 const insertPanelEl = el('insert-panel');
@@ -151,6 +166,7 @@ let settings = { theme: 'auto', fontSize: 16, lineHeight: 2, mode: 'read', sideb
   sidebarPanelFold: false,                                      // v2.6 R11 侧栏工具区整块折叠（false=展开）
   topbarCompact: true,                                          // v2.5 R1 顶栏次级控件收纳（默认极简）
   mindmapStyle: 'mono',                                         // v2.5 R6 脑图风格
+  fxLevel: 'standard',                                          // v2.9 P4-A 粒子强度（off/standard/rich，真默认由主进程兜底）
   diaryTemplate: null,                                          // v2.4 F1 日记模板（null=内置兜底）
   readingBg: { path: null, enabled: false, opacity: 12, blur: 0 }, // 阅读背景（§14.2）
   previewOn: false,                                             // 编辑同步预览开关（§14.3）
@@ -320,6 +336,9 @@ function applyTheme() {
   // 背景图不透明度按主题明暗分档：切主题后重算（超出档位时 clamp 并即时生效，§14.2）
   if (typeof clampBgOpacity === 'function') { clampBgOpacity(); applyBackground(); }
   applyTitleBarOverlay(); // v2.2 #13：顶栏（系统标题栏 overlay）配色随主题
+  // v2.9 P3（§E7 图表主题注入）：ECharts 不认 CSS 变量，切主题后必须对已挂载图表逐个 setOption
+  // 重新喂色——**不 dispose、不重建**（避免闪白）；总览不可见时不动作（懒重绘）。
+  ovRestyle();
 }
 
 // v2.2 #13：把当前主题配色下发给主进程 titleBarOverlay（色取 THEMES.panel —— 与顶栏实际底色
@@ -589,6 +608,59 @@ function renderThemePanel() {
   secTheme.body.appendChild(
     chkControl('减弱动效', motionReduce(), (v) => setReducedMotion(v), false, '', motionHintText())
   );
+  // v2.9 P4（块 A §A5）：粒子强度三档（settings.fxLevel）。优先级：减弱动效总闸 > fxLevel——
+  //   减弱动效开启时三档置灰并提示「已由减弱动效接管」，但值保留（关掉减弱动效后原档位生效）。
+  {
+    const LV = [
+      { k: 'off', label: '关' },
+      { k: 'standard', label: '标准' },
+      { k: 'rich', label: '丰富' },
+    ];
+    const cur = fxLevelOf();
+    const row = document.createElement('div');
+    row.className = 'reader-row';
+    const lab = document.createElement('span');
+    lab.textContent = '粒子强度';
+    lab.style.cssText = 'font-size:12px;color:var(--text);margin-right:8px;';
+    row.appendChild(lab);
+    const seg = document.createElement('div');
+    seg.className = 'fx-level-seg';
+    seg.setAttribute('role', 'radiogroup');
+    seg.setAttribute('aria-label', '粒子强度');
+    const gate = motionReduce();
+    for (const it of LV) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'chip' + (cur === it.k ? ' active' : '');
+      b.textContent = it.label;
+      b.dataset.level = it.k;
+      b.setAttribute('role', 'radio');
+      b.setAttribute('aria-checked', cur === it.k ? 'true' : 'false');
+      if (gate) {
+        b.disabled = true;
+        b.title = '已由减弱动效接管';
+      } else {
+        b.title = it.k === 'off' ? '不绘制任何粒子'
+          : it.k === 'rich' ? '单场景粒子更密（仍受上限与帧预算约束）'
+          : '出厂默认';
+        b.addEventListener('click', () => {
+          if (fxLevelOf() === it.k) return;
+          persist({ fxLevel: it.k });
+          renderThemePanel(); // 重绘以刷新选中态与提示
+        });
+      }
+      seg.appendChild(b);
+    }
+    row.appendChild(seg);
+    if (gate) {
+      const note = document.createElement('div');
+      note.className = 'reader-note';
+      note.style.margin = '4px 0 0';
+      note.textContent = '已由减弱动效接管（减弱动效优先级高于粒子强度）';
+      row.appendChild(note);
+    }
+    secTheme.body.appendChild(row);
+  }
   themePanelEl.appendChild(secTheme.head);
   themePanelEl.appendChild(secTheme.body);
 
@@ -1840,7 +1912,8 @@ btnAddLib.addEventListener('click', async () => {
   await refresh();
   autoExpandRootDirs();
   renderTree();
-  if (flatFiles.length) await openFile(resolveInitialFile());
+  // v2.9 P3：切库补开不是「用户主动打开文档」→ 传 keepOverview，类型视图下总览继续接管（§E3 边界 1）
+  if (flatFiles.length) await openFile(resolveInitialFile(), true);
   if (res.reused) toast('该文件夹已在库列表中，已切换过去');
 });
 
@@ -1855,7 +1928,8 @@ btnRemoveLib.addEventListener('click', async () => {
   currentRel = null;
   expanded.clear();
   await refresh();
-  if (flatFiles.length) await openFile(resolveInitialFile());
+  // v2.9 P3：移除库后补开不是「用户主动打开文档」→ keepOverview（类型视图下总览继续接管）
+  if (flatFiles.length) await openFile(resolveInitialFile(), true);
 });
 
 libSelect.addEventListener('change', async () => {
@@ -1871,7 +1945,8 @@ libSelect.addEventListener('change', async () => {
   await refresh();
   autoExpandRootDirs();
   renderTree();
-  if (flatFiles.length) await openFile(resolveInitialFile());
+  // v2.9 P3：切库补开不是「用户主动打开文档」→ 传 keepOverview，类型视图下总览继续接管（§E3 边界 1）
+  if (flatFiles.length) await openFile(resolveInitialFile(), true);
 });
 
 // ===== 视图切换 =====
@@ -1885,7 +1960,8 @@ function setView(v) {
   view = v;
   btnViewTree.classList.toggle('active', v === 'tree');
   btnViewList.classList.toggle('active', v === 'list');
-  btnViewDiary.classList.toggle('active', v === 'diary'); // v2.4 F1
+  // v2.9 P2：日记档的 active 改由 #type-dock 第一行承担（renderTypeDock 里 view === d.key 判定），
+  // 此处不再有 btnViewDiary——.view-toggle 只剩结构视图两档，内容类型 active 归 dock。
   // ★ #list 是三个视图共用的宿主面板（list / diary / note / meeting）。判据漏掉 diary 会让
   //   日记视图把内容渲染进一个 display:none 的面板里（面板可见性必须与渲染目标一致）。
   const inListPane = v === 'list' || v === 'diary' || v === 'note' || v === 'meeting';
@@ -1913,10 +1989,16 @@ function setView(v) {
   if (todoPaneEl) todoPaneEl.classList.toggle('hidden', v !== 'todo'); // v2.8 #4
   renderTypeDock(); // v2.9 P2：dock 行 active 跟随 view（不再跟 currentType）
   persist({ sidebarView: v });
+  applyCollapse(); // v2.9：收起状态下切视图 → 列表条 / 整收形态跟随当前视图重算
+  // v2.9 P3（§E3 边界 1 / 边界 4）：进入内容类型视图 → 右侧交棒总览页（overviewWant=true）；
+  // 回结构视图（tree / list）→ 交还文档区（false，右侧恢复「上一次打开的文档」，无文档则 #empty-state）。
+  // 面板/图表生命周期统一在末尾 updateOverview() 一次收口（不在两处各写一遍显隐）。
+  overviewWant = isTypeView(v);
   if (v === 'tree') renderTree();
   else if (v === 'diary') renderDiary();
   else if (v === 'todo') renderTodo(); // v2.8 #4：进视图时全量扫（主进程 mtime 缓存，重扫廉价）
   else renderList();
+  updateOverview(); // v2.9 P3：统一裁决右侧归属（总览页 ↔ 文档区）
 }
 /**
  * v2.9 P2：进入内容类型视图（type-dock 行点击的唯一入口）。
@@ -1937,8 +2019,558 @@ function enterTypeView(key) {
 function inListPaneView() { return view === 'list' || view === 'note' || view === 'meeting'; }
 btnViewTree.addEventListener('click', () => setView('tree'));
 btnViewList.addEventListener('click', () => setView('list'));
-btnViewDiary.addEventListener('click', () => setView('diary'));
+// v2.9 P2：日记入口不再有独立按钮——由 #type-dock 第一行（renderTypeDock → enterTypeView('diary')）承担
 // v2.9 P2：待办入口不再有独立按钮——由 #type-dock 第四行（renderTypeDock → enterTypeView）承担
+
+// ==================================================================
+// v2.9 P3 · 类型视图右侧「总览页」（日记 / 摘抄 / 会议 / 待办）
+//
+// 规范依据：docs/v2.9 UI 规范要点.md 块 E —— §E2（落点 / 启动恢复）、§E3（接管边界五条）、
+//   §E4（信息架构）、§E5（图表卡规格）、§E6（每张图类型与口径，共 12 张）、§E7（配色 / 主题注入）、
+//   §E8（ECharts 接入规格）。
+// 项目工厂已查：无对应能力（既无 ECharts 图表块，也无「类型视图总览页」模板）→ 回退标准体系手工实现。
+// 数据契约：main.js buildOverview()（通道 stats:overview）→ { ok, type, summaries[], charts{}, meta }。
+//   ★ 图表数据一律取主进程算好的序列（xAxis / series[].data / rows），渲染层只做「呈现 + 范围切片」，
+//     绝不重算聚合（§3.6 单一真源）；切片所需的更宽时间窗由本次请求一次性取回。
+// ==================================================================
+
+const OV_TYPES = ['diary', 'note', 'meeting', 'todo'];
+function isTypeView(v) { return OV_TYPES.indexOf(v) >= 0; }
+
+// 每类 3 张（§E6：日记 3 + 摘抄 3 + 会议 3 + 待办 3 = 12 张）；顺序 = 渲染顺序。
+//   kind   → option 组装分支；ranges → 「时间范围档」（§E5：折线 / 柱类给档，切换只重绘该卡）；
+//   empty  → §E4 第三种空态（图表卡空数据）文案。
+const OV_CHARTS = {
+  diary: [
+    { key: 'dailyWords', title: '近 30 天每日记录字数', kind: 'area', empty: '这段时间没有记录',
+      note: '按日期聚合日记正文字数，无记录日补 0（不连线跳空）',
+      ranges: [{ l: '近 7 天', n: 7 }, { l: '近 30 天', n: 30 }], def: 30 },
+    { key: 'weeklyDocs', title: '近 12 周每周篇数', kind: 'bar', empty: '这段时间没有记录',
+      note: '按 ISO 周聚合日记篇数（Y 轴从 0 起）',
+      ranges: [{ l: '近 12 周', n: 12 }, { l: '近 26 周', n: 26 }], def: 12 },
+    { key: 'heatmap', title: '连续记录热力图', kind: 'heatmap', empty: '这段时间没有记录',
+      note: '近 26 周 × 7 天；色深 = 当日字数（5 档，0 字为底）' },
+  ],
+  note: [
+    { key: 'topBooks', title: '来源书 Top 10', kind: 'hbar', empty: '没有可统计的来源书',
+      note: '按摘抄正文「书名：」行聚合条数；未标来源条数见上方摘要卡（不入图）' },
+    { key: 'typePie', title: '摘抄类型占比', kind: 'ring', empty: '没有可统计的类型',
+      note: '按类型标签聚合；扇区 ≤4 且无 <5% 扇区，故用环形合法' },
+    { key: 'monthlyVolume', title: '近 12 月摘抄量', kind: 'line', empty: '这段时间没有摘抄',
+      note: '按 YYYY-MM 聚合摘抄条数',
+      ranges: [{ l: '近 6 月', n: 6 }, { l: '近 12 月', n: 12 }], def: 12 },
+  ],
+  meeting: [
+    { key: 'weeklyFrequency', title: '近 12 周会议频次', kind: 'bar', empty: '这段时间没有会议',
+      note: '按 ISO 周聚合会议文档数（Y 轴从 0 起）',
+      ranges: [{ l: '近 12 周', n: 12 }, { l: '近 26 周', n: 26 }], def: 12 },
+    { key: 'closureTrend', title: '待办闭环率（按周）', kind: 'closure', empty: '这段时间没有会议',
+      note: '会议「待办」小节已完成 ÷ 全部；虚线为目标 80%，无会议周断线（<50% 红 / <80% 黄）',
+      ranges: [{ l: '近 12 周', n: 12 }, { l: '近 26 周', n: 26 }], def: 12 },
+    { key: 'typeDist', title: '会议类型分布', kind: 'ring', empty: '没有可统计的会议类型',
+      note: '按会议文档标签关键词归类（周会 / 项目 / 评审 / 其他）' },
+  ],
+  todo: [
+    { key: 'rateRing', title: '待办完成率', kind: 'ring2', empty: '还没有待办',
+      note: '已完成 ÷ 全部待办（收取全部 scope）' },
+    { key: 'dailyTrend', title: '近 30 天完成趋势', kind: 'bar', empty: '还没有完成记录',
+      note: '按日聚合当天被勾完成的条数（自建库之日起记录）',
+      ranges: [{ l: '近 7 天', n: 7 }, { l: '近 30 天', n: 30 }], def: 30 },
+    { key: 'bySourceDocOpen', title: '按来源文档分布', kind: 'hbar', empty: '还没有未完成的待办',
+      note: '未完成条数 Top 8，标签用文档标题' },
+  ],
+};
+// 取数窗口天数：≥ 该类型最大档位，保证范围切片有料（§E5「用已取回的粗粒度序列在渲染层切片」）
+const OV_RANGE_DAYS = { diary: 26 * 7, note: 365, meeting: 26 * 7, todo: 30 };
+const OV_EMPTY_TEXT = {
+  diary: '还没有日记。点上方「今天」写第一篇。',
+  note: '还没有摘抄。在任意文档写「标签：摘抄笔记」就会出现在这里。',
+  meeting: '还没有会议记录。点 ＋ 用「会议记录」模板新建一篇。',
+  todo: '还没有待办。在文档里写 - [ ] 待办项即可。',
+};
+
+// §E3 边界 1/3：接管仅发生在「进入内容类型视图 + 阅读态 + 未主动打开文档 + 非 zen + 非脑图」
+function ovTakeover() {
+  return !!overviewWant && isTypeView(view) && mode === 'read' && !mindmapOpen && !zenActive();
+}
+function ovVisible() { return !!overviewEl && !overviewEl.classList.contains('hidden'); }
+function ovRangeOf(c) { return ovRangeSel[c.key] || c.def || 0; }
+
+// ---- §E7 图表配色注入：ECharts 不认 CSS 变量，必须显式喂色 ----
+// ★ 从 document.body 读，不是 document.documentElement —— --bg / --panel / --accent / --chart-* 的
+//   主题覆盖都挂在 body[data-theme=…] 上，:root 只留「米白」兜底值；读 documentElement 会在任何
+//   非米白主题下拿到错色。这是本轮读码复核发现并纠正的、规范 §E7 文字「documentElement」的偏差。
+function ovCss(name) { return (getComputedStyle(document.body).getPropertyValue(name) || '').trim(); }
+function ovParseColor(s) {
+  s = String(s || '').trim();
+  let m = /^#([0-9a-f]{3,8})$/i.exec(s);
+  if (m) {
+    let h = m[1];
+    if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+    if (h.length === 6) h += 'ff';
+    return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16), parseInt(h.slice(6, 8), 16)];
+  }
+  m = /^rgba?\(([^)]+)\)$/i.exec(s);
+  if (m) {
+    const p = m[1].split(/[,\s/]+/).filter(Boolean).map(Number);
+    return [p[0] || 0, p[1] || 0, p[2] || 0, p.length > 3 ? p[3] : 1];
+  }
+  return [0, 0, 0, 1];
+}
+function ovRgba(s, a) { const c = ovParseColor(s); return 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + (a === undefined ? c[3] : a) + ')'; }
+// color-mix(in srgb, A X%, B) 等价：sRGB 直插（t = B 占比）
+function ovMix(a, b, t) {
+  const x = ovParseColor(a); const y = ovParseColor(b);
+  const r = (i) => Math.round(x[i] + (y[i] - x[i]) * t);
+  return 'rgb(' + r(0) + ',' + r(1) + ',' + r(2) + ')';
+}
+function ovPalette() {
+  const p = {
+    c1: ovCss('--chart-1') || '#92663c', c2: ovCss('--chart-2') || '#4f6b78',
+    c3: ovCss('--chart-3') || '#7d6a2e', c4: ovCss('--chart-4') || '#9b5b62',
+    text: ovCss('--text') || '#3a352c', dim: ovCss('--text-dim') || '#756e61',
+    line: ovCss('--line') || '#ddd8cc', panel: ovCss('--panel') || '#efece4',
+    accent: ovCss('--accent') || '#92663c', bg: ovCss('--bg') || '#f7f5f0',
+    warning: ovCss('--warning') || '#7A5000', danger: ovCss('--danger') || '#b4453a',
+  };
+  p.cat = [p.c1, p.c2, p.c3, p.c4];
+  return p;
+}
+function ovEllipsis(s, n) { s = String(s == null ? '' : s); return s.length > n ? s.slice(0, n) + '…' : s; }
+
+// ---- 日期小工具（范围切片 / 取数窗口用；不引第三方库） ----
+function ovTodayISO() {
+  const d = new Date();
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+function ovAddDays(iso, n) {
+  const p = iso.split('-').map(Number);
+  const d = new Date(p[0], p[1] - 1, p[2] + n);
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+
+function ovAxis(p) {
+  return { axisLine: { lineStyle: { color: p.line } }, axisTick: { show: false }, axisLabel: { color: p.dim, fontSize: 10.5 } };
+}
+function ovSplit(p) { return { show: true, lineStyle: { color: p.line, opacity: 0.6 } }; }
+function ovBase(p) {
+  const reduce = motionReduce(); // v2.9：reduced-motion → 全局关动画（§E8）
+  return {
+    animation: !reduce,
+    animationDuration: reduce ? 0 : 200,       // --motion-normal（§E8 入场动画压到 200ms）
+    animationDurationUpdate: 0,                 // 切范围瞬时更新（§E8：不让数据「跳舞」）
+    aria: { enabled: true },                    // §E5 屏幕阅读器
+    textStyle: { color: p.text, fontSize: 11 },
+    legend: { show: false },
+    tooltip: {
+      trigger: 'axis', backgroundColor: p.text, borderWidth: 0,
+      textStyle: { color: p.bg, fontSize: 11 }, extraCssText: 'border-radius:6px;padding:6px 9px;',
+    },
+  };
+}
+// 单图 option 组装（kind 分派）。d = 该图在主进程算好的数据；pal = 主题色；n = 当前时间档位（切片用）
+function ovOption(kind, d, pal, n) {
+  d = d || {};
+  const sl = (arr) => (n && arr && arr.length > n ? arr.slice(arr.length - n) : (arr || []));
+  const o = ovBase(pal);
+  const series0 = (d.series && d.series[0]) || { name: '', data: [] };
+
+  if (kind === 'area' || kind === 'line' || kind === 'bar' || kind === 'closure') {
+    const xs = sl(d.xAxis);
+    const data = sl(series0.data);
+    o.grid = { left: 6, right: 12, top: 16, bottom: 4, containLabel: true };
+    o.xAxis = Object.assign({ type: 'category', data: xs, boundaryGap: kind === 'bar', splitLine: { show: false } }, ovAxis(pal));
+    o.yAxis = Object.assign({ type: 'value', min: 0, splitLine: ovSplit(pal) }, ovAxis(pal));
+    if (kind === 'bar') {
+      o.series = [{ name: series0.name, type: 'bar', data: data, barMaxWidth: 20,
+        itemStyle: { color: pal.c1, borderRadius: [3, 3, 0, 0] }, emphasis: { scale: false } }];
+    } else if (kind === 'area' || kind === 'line') {
+      o.xAxis.boundaryGap = false;
+      const ser = { name: series0.name, type: 'line', smooth: true, showSymbol: false, data: data,
+        lineStyle: { color: pal.c1, width: 2 }, itemStyle: { color: pal.c1 }, emphasis: { scale: false } };
+      if (kind === 'area') ser.areaStyle = { color: ovRgba(pal.c1, 0.16) };
+      o.series = [ser];
+    } else { // closure：闭环率折线 + 阈值参考线 + 阈值状态点色（§E6）
+      o.yAxis.max = 1;
+      o.yAxis.axisLabel = Object.assign({}, o.yAxis.axisLabel, { formatter: (v) => Math.round(v * 100) + '%' });
+      o.tooltip = Object.assign({}, o.tooltip, {
+        formatter: (ps) => {
+          const it = ps && ps[0];
+          if (!it) return '';
+          const v = it.value;
+          return it.axisValue + '<br/>' + it.marker + (v === null || v === undefined ? '无会议' : (v * 100).toFixed(0) + '%');
+        },
+      });
+      o.series = [{
+        name: series0.name, type: 'line', data: data, connectNulls: false, showSymbol: true, symbolSize: 6,
+        lineStyle: { color: pal.c1, width: 2 },
+        itemStyle: { color: (q) => (q.value === null || q.value === undefined ? pal.dim : (q.value < 0.5 ? pal.danger : (q.value < 0.8 ? pal.warning : pal.c1))) },
+        markLine: { silent: true, symbol: 'none', lineStyle: { color: pal.line, type: 'dashed', width: 1 },
+          label: { formatter: '目标 80%', color: pal.dim, fontSize: 10.5, position: 'insideEndTop' }, data: [{ yAxis: 0.8 }] },
+        emphasis: { scale: false },
+      }];
+    }
+    return o;
+  }
+
+  if (kind === 'hbar') { // 横向条形（§E6 明确不用饼图：来源书 / 文档数通常 >5 类）
+    const vals = series0.data || [];
+    const pairs = (d.xAxis || []).map((nm, i) => ({ n: nm, v: Number(vals[i]) || 0 })).sort((a, b) => b.v - a.v);
+    o.grid = { left: 6, right: 20, top: 6, bottom: 4, containLabel: true };
+    o.xAxis = Object.assign({ type: 'value', min: 0, splitLine: ovSplit(pal) }, ovAxis(pal));
+    o.yAxis = Object.assign({ type: 'category', inverse: true, data: pairs.map((x) => ovEllipsis(x.n, 12)), splitLine: { show: false } }, ovAxis(pal));
+    o.tooltip = Object.assign({}, o.tooltip, { formatter: (ps) => { const q = pairs[ps[0].dataIndex]; return (q ? q.n : '') + '：' + (q ? q.v : 0) + (series0.name ? ' ' + series0.name : ''); } });
+    o.series = [{ name: series0.name, type: 'bar', data: pairs.map((x) => x.v), barMaxWidth: 14,
+      itemStyle: { color: pal.c1, borderRadius: [0, 3, 3, 0] }, emphasis: { scale: false } }];
+    return o;
+  }
+
+  if (kind === 'ring' || kind === 'ring2') { // 环形（§E6：扇区 ≤4 且无 <5% 才合法）
+    const NEUTRAL = ['未分类', '未标注', '未标来源', '其他', '其它', '无来源'];
+    const data = (series0.data || []).map((x, i) => ({
+      name: x.name,
+      value: x.value,
+      itemStyle: { color: kind === 'ring2' ? (i === 0 ? pal.c1 : pal.line) : (NEUTRAL.indexOf(x.name) >= 0 ? pal.dim : pal.cat[i % pal.cat.length]) },
+    }));
+    o.tooltip = { trigger: 'item', backgroundColor: pal.text, borderWidth: 0, textStyle: { color: pal.bg, fontSize: 11 }, extraCssText: 'border-radius:6px;padding:6px 9px;' };
+    o.legend = { show: data.length > 1, orient: 'vertical', right: 2, top: 'middle', itemWidth: 8, itemHeight: 8, itemGap: 7,
+      textStyle: { color: pal.dim, fontSize: 11 }, formatter: (nm) => ovEllipsis(nm, 9) };
+    o.series = [{ name: series0.name, type: 'pie', radius: kind === 'ring2' ? ['62%', '82%'] : ['42%', '72%'],
+      center: kind === 'ring2' ? ['50%', '52%'] : ['36%', '52%'], avoidLabelOverlap: true,
+      label: { show: false }, labelLine: { show: false }, emphasis: { scale: false }, data: data }];
+    return o;
+  }
+
+  if (kind === 'heatmap') { // 连续记录热力图（§E6 / §E7 5 档 sequential ramp）
+    const mx = Math.max(1, series0.max || 1);
+    const ramp = [10, 28, 48, 72, 100].map((x) => ovMix(pal.accent, pal.bg, 1 - x / 100));
+    o.grid = { left: 30, right: 8, top: 8, bottom: 26, containLabel: false };
+    o.xAxis = { type: 'category', data: (d.xAxis || []).map((s) => String(s).slice(5)), splitLine: { show: false }, axisLine: { show: false }, axisTick: { show: false }, axisLabel: { show: false } };
+    o.yAxis = Object.assign({ type: 'category', data: d.yAxis || [], splitLine: { show: false } }, ovAxis(pal));
+    o.tooltip = { trigger: 'item', backgroundColor: pal.text, borderWidth: 0, textStyle: { color: pal.bg, fontSize: 11 }, extraCssText: 'border-radius:6px;padding:6px 9px;',
+      formatter: (q) => (d.xAxis && d.xAxis[q.value[0]] ? d.xAxis[q.value[0]] : '') + ' ' + ((d.yAxis && d.yAxis[q.value[1]]) || '') + '：' + q.value[2] + ' 字' };
+    o.visualMap = { type: 'piecewise', min: 0, max: mx, splitNumber: 5, calculable: false,
+      orient: 'horizontal', left: 'center', bottom: 0, itemWidth: 12, itemHeight: 90,
+      textStyle: { color: pal.dim, fontSize: 10 }, inRange: { color: ramp } };
+    o.series = [{ name: series0.name, type: 'heatmap', data: series0.data || [],
+      itemStyle: { borderColor: pal.panel, borderWidth: 2 }, emphasis: { scale: false } }];
+    return o;
+  }
+  return o;
+}
+
+// 空数据判定（§E4 第三种空态）
+function ovIsEmpty(kind, d) {
+  if (!d) return true;
+  const s0 = (d.series && d.series[0]) || null;
+  if (kind === 'heatmap') return !((s0 && s0.data) || []).some((x) => x[2] > 0);
+  if (kind === 'ring' || kind === 'ring2') return !((s0 && s0.data) || []).some((x) => Number(x.value) > 0);
+  if (kind === 'hbar') return !((s0 && s0.data) || []).some((v) => Number(v) > 0);
+  if (kind === 'closure') return !((s0 && s0.data) || []).some((v) => v !== null && v !== undefined);
+  return !((s0 && s0.data) || []).some((v) => Number(v) > 0);
+}
+
+function ovSumEl(s) {
+  const wrap = document.createElement('div');
+  wrap.className = 'ov-sum';
+  const v = document.createElement('div');
+  v.className = 'ov-sum-v';
+  let val = s.value;
+  if (typeof val === 'number') {
+    // unit 为空且值 ≤1 → 主进程给的是「率」（闭环率 / 完成率）小数，显示成百分比
+    val = (s.unit === '' && val <= 1) ? Math.round(val * 100) + '%' : val.toLocaleString('zh-CN');
+  }
+  if (val === null || val === undefined || val === '') val = '—';
+  v.textContent = String(val);
+  if (s.unit) {
+    const u = document.createElement('span');
+    u.className = 'ov-sum-u';
+    u.textContent = s.unit;
+    v.appendChild(u);
+  }
+  const l = document.createElement('div');
+  l.className = 'ov-sum-l';
+  l.textContent = s.label;
+  wrap.appendChild(v);
+  wrap.appendChild(l);
+  return wrap;
+}
+
+function ovCardEl(c) {
+  const card = document.createElement('div');
+  card.className = 'ov-card';
+  card.dataset.key = c.key;
+  card.tabIndex = 0; // §E5 键盘可达
+  card.setAttribute('aria-label', c.title + '。口径：' + c.note);
+  const head = document.createElement('div');
+  head.className = 'ov-card-head';
+  const ti = document.createElement('div');
+  ti.className = 'ov-card-title';
+  ti.textContent = c.title;
+  head.appendChild(ti);
+  const sp = document.createElement('span');
+  sp.className = 'flex-sp';
+  head.appendChild(sp);
+  if (c.ranges && c.ranges.length > 1) {
+    const rg = document.createElement('div');
+    rg.className = 'ov-card-range';
+    const cur = ovRangeOf(c);
+    c.ranges.forEach((r) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'chip' + (r.n === cur ? ' active' : '');
+      btn.dataset.n = String(r.n);
+      btn.textContent = r.l;
+      btn.title = '切换该图时间范围（只重绘本卡）';
+      btn.addEventListener('click', (e) => { e.stopPropagation(); ovSetRange(c.key, r.n); });
+      rg.appendChild(btn);
+    });
+    head.appendChild(rg);
+  }
+  card.appendChild(head);
+  const body = document.createElement('div');
+  body.className = 'ov-card-body';
+  card.appendChild(body);
+  const note = document.createElement('div');
+  note.className = 'ov-card-note';
+  note.textContent = c.note;
+  note.title = c.note;
+  card.appendChild(note);
+  return card;
+}
+
+function ovBuildSkeleton(type) {
+  if (!overviewEl) return;
+  overviewEl.innerHTML = '';
+  const sums = document.createElement('div');
+  sums.className = 'ov-sums';
+  for (let i = 0; i < 4; i++) { // 加载期占位，避免摘要条塌陷
+    const s = document.createElement('div');
+    s.className = 'ov-sum';
+    const v = document.createElement('div');
+    v.className = 'ov-sum-v';
+    v.textContent = '—';
+    const l = document.createElement('div');
+    l.className = 'ov-sum-l';
+    l.textContent = '加载中';
+    s.appendChild(v); s.appendChild(l); sums.appendChild(s);
+  }
+  overviewEl.appendChild(sums);
+  const grid = document.createElement('div');
+  grid.className = 'ov-grid';
+  (OV_CHARTS[type] || []).forEach((c) => {
+    const card = ovCardEl(c);
+    const body = card.querySelector('.ov-card-body');
+    const sk = document.createElement('div');
+    sk.className = 'ov-skel';
+    sk.innerHTML = '<i></i><i></i>'; // 两条 --line 底灰条 + 呼吸（§E5 加载态）
+    body.appendChild(sk);
+    grid.appendChild(card);
+  });
+  overviewEl.appendChild(grid);
+}
+
+function ovDisposeAll() {
+  for (const k in ovInstances) { try { ovInstances[k].dispose(); } catch (_) {} delete ovInstances[k]; }
+}
+
+// 按 key 找图表卡：用 class 选择器 + dataset 逐卡比对（不用属性选择器——vm/stub 解析不了它）
+// （属性选择器在最小 DOM stub / 老引擎上支持不一，且这样只走一条 code path）
+function ovCardOf(key) {
+  if (!overviewEl) return null;
+  const list = overviewEl.querySelectorAll('.ov-card');
+  for (let i = 0; i < list.length; i++) if (list[i].dataset && list[i].dataset.key === key) return list[i];
+  return null;
+}
+
+function ovMount(key, holder, opt) {
+  if (!window.echarts) return false;
+  try {
+    if (ovInstances[key]) ovInstances[key].dispose();
+    const inst = window.echarts.init(holder, null, { renderer: 'canvas' });
+    inst.setOption(opt, true);
+    ovInstances[key] = inst;
+    return true;
+  } catch (_) { return false; }
+}
+
+function ovCardFail(body, type) {
+  body.innerHTML = '';
+  const f = document.createElement('div');
+  f.className = 'ov-card-fail';
+  const t = document.createElement('span');
+  t.textContent = '统计加载失败';
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'link-btn';
+  b.textContent = '重试';
+  b.addEventListener('click', (e) => { e.stopPropagation(); ovRender(type); });
+  f.appendChild(t); f.appendChild(b); body.appendChild(f);
+}
+
+function ovRenderFail(type) {
+  ovDisposeAll();
+  if (!overviewEl) return;
+  (OV_CHARTS[type] || []).forEach((c) => {
+    const card = ovCardOf(c.key);
+    if (card) ovCardFail(card.querySelector('.ov-card-body'), type);
+  });
+}
+
+function ovPaint(type, res) {
+  if (!overviewEl) return;
+  const sums = overviewEl.querySelector('.ov-sums');
+  if (sums) {
+    sums.innerHTML = '';
+    (res.summaries || []).forEach((s) => sums.appendChild(ovSumEl(s)));
+  }
+  const charts = OV_CHARTS[type] || [];
+  if (!window.echarts) {
+    charts.forEach((c) => { const card = ovCardOf(c.key); if (card) ovCardFail(card.querySelector('.ov-card-body'), type); });
+    return;
+  }
+  const pal = ovPalette();
+  let anyData = false;
+  charts.forEach((c) => {
+    const card = ovCardOf(c.key);
+    if (!card) return;
+    const body = card.querySelector('.ov-card-body');
+    const d = res.charts ? res.charts[c.key] : null;
+    if (ovIsEmpty(c.kind, d)) {
+      body.innerHTML = '';
+      const e = document.createElement('div');
+      e.className = 'ov-card-empty';
+      e.textContent = c.empty;
+      body.appendChild(e);
+      return;
+    }
+    anyData = true;
+    body.innerHTML = '';
+    const holder = document.createElement('div');
+    holder.className = 'ov-chart';
+    body.appendChild(holder);
+    if (c.kind === 'ring2' && d.center) { // 环心大字用 HTML（E8 未引入 GraphicComponent，不走 ECharts 画字）
+      const ce = document.createElement('div');
+      ce.className = 'ov-ring-center';
+      const nEl = document.createElement('div');
+      nEl.className = 'n';
+      nEl.textContent = Math.round((Number(d.center.value) || 0) * 100) + '%';
+      const uEl = document.createElement('div');
+      uEl.className = 'u';
+      uEl.textContent = d.center.label || '';
+      ce.appendChild(nEl); ce.appendChild(uEl); body.appendChild(ce);
+    }
+    if (!ovMount(c.key, holder, ovOption(c.kind, d, pal, ovRangeOf(c)))) ovCardFail(body, type);
+  });
+  if (charts.length && !anyData) { // §E4 第一种空态：一条数据都没有 → 整页级文案
+    const grid = overviewEl.querySelector('.ov-grid');
+    if (grid) {
+      grid.innerHTML = '';
+      const pe = document.createElement('div');
+      pe.className = 'ov-page-empty';
+      pe.textContent = OV_EMPTY_TEXT[type] || '暂无数据';
+      grid.appendChild(pe);
+    }
+  }
+}
+
+// §E5：时间范围切换「只重绘该卡」——用已取回的粗粒度序列在渲染层切片，不重跑主进程统计
+function ovSetRange(key, n) {
+  ovRangeSel[key] = n;
+  if (!overviewData) return;
+  const type = overviewType || view;
+  const card = ovCardOf(key);
+  if (!card) return;
+  Array.prototype.forEach.call(card.querySelectorAll('.ov-card-range .chip'), (ch) => {
+    ch.classList.toggle('active', Number(ch.dataset.n) === n);
+  });
+  const c = (OV_CHARTS[type] || []).filter((x) => x.key === key)[0];
+  const holder = card.querySelector('.ov-chart');
+  if (!c || !holder || !ovInstances[key]) return;
+  try { ovInstances[key].setOption(ovOption(c.kind, overviewData.charts[key], ovPalette(), n), true); } catch (_) {}
+}
+
+// §E7：主题切换 → 对已挂载图表逐个 setOption 重新喂色（不 dispose、不重建，避免闪白）
+function ovRestyle() {
+  if (!ovVisible() || !overviewData || !window.echarts || !overviewType) return;
+  const pal = ovPalette();
+  (OV_CHARTS[overviewType] || []).forEach((c) => {
+    if (!ovInstances[c.key]) return;
+    try { ovInstances[c.key].setOption(ovOption(c.kind, overviewData.charts[c.key], pal, ovRangeOf(c)), true); } catch (_) {}
+  });
+}
+
+// 让位 / 隐藏（§E3 边界 4）：dispose 全部实例，右侧交还文档区
+function hideOverview() {
+  if (!overviewEl) return;
+  if (!overviewEl.classList.contains('hidden')) {
+    ovDisposeAll();
+    overviewEl.classList.add('hidden');
+    overviewEl.innerHTML = '';
+  }
+  overviewType = '';
+  overviewData = null;
+  overviewLoading = false;
+  if (mindmapOpen || mode === 'edit') return; // 编辑 / 脑图通道各管各的右侧，不在此插手
+  if (currentRel) {
+    contentEl.classList.remove('hidden');
+    emptyEl.style.display = 'none';
+  } else {
+    contentEl.classList.add('hidden');
+    editorEl.classList.add('hidden');
+    emptyEl.style.display = '';
+  }
+}
+
+async function ovRender(type) {
+  if (!overviewEl || !isTypeView(type)) return;
+  const seq = ++overviewSeq;
+  overviewLoading = true;
+  overviewType = type;
+  overviewData = null;
+  ovBuildSkeleton(type);
+  const to = ovTodayISO();
+  const days = OV_RANGE_DAYS[type] || 30;
+  let res = null;
+  try {
+    res = await window.api.statsOverview({ type: type, range: { from: ovAddDays(to, -(days - 1)), to: to } });
+  } catch (err) {
+    res = { ok: false, error: (err && err.message) || 'IPC_FAIL' };
+  }
+  if (seq !== overviewSeq) return;               // 已被更新的请求取代
+  if (!ovVisible() || view !== type) return;     // 期间已让位 / 换了视图 → 丢弃回填
+  overviewLoading = false;
+  if (!res || !res.ok) { ovRenderFail(type); return; } // §E5 失败态：卡内 --danger + 重试，不弹 toast
+  overviewData = res;
+  ovPaint(type, res);
+}
+
+// 唯一裁决点：总览页 ↔ 文档区 / #empty-state 的归属全在这里收口
+function updateOverview() {
+  if (!overviewEl) return;
+  if (!ovTakeover()) { hideOverview(); return; }
+  // ★ 接管右侧必须**同时收起文档区 / #empty-state**：否则「进入类型视图时已有一篇文档打开」
+  //   会变成总览与文档两区同显（#content 与 #overview 是 #reader 的兄弟节点，各自管各自显隐）。
+  //   与 renderCurrent（阅读分支的 ovTakeover() 判断）互为逆操作，两处都改才闭环。
+  overviewEl.classList.remove('hidden');
+  contentEl.classList.add('hidden');
+  emptyEl.style.display = 'none';
+  const type = view;
+  // §E8 生命周期：类型切换 = 离开上一个视图 → 先 dispose 旧类型全部实例再重建，
+  // 否则旧 3 张图的 canvas / 内部缓存会随「换个视图」越积越多（长挂机内存增长）。
+  if (overviewType !== type) ovDisposeAll();
+  if (overviewType !== type || (!overviewData && !overviewLoading)) ovRender(type);
+}
+
+// §E8 生命周期：窗口 resize → 已挂载图表统一 resize()（沿用既有节流风格 ≥120ms）
+let ovResizeTimer = null;
+window.addEventListener('resize', () => {
+  if (!ovVisible()) return;
+  clearTimeout(ovResizeTimer);
+  ovResizeTimer = setTimeout(() => {
+    for (const k in ovInstances) { try { ovInstances[k].resize(); } catch (_) {} }
+  }, 150);
+});
 
 // ===== 数据刷新 =====
 async function refresh(silent) {
@@ -1962,6 +2594,9 @@ async function refresh(silent) {
   if (view === 'list' || view === 'note' || view === 'meeting') renderList(silent); // v2.6 D9：silent=外部变更，不重播交错入场
   if (view === 'diary') renderDiary(); // v2.4 F1：外部变更/新建后日记视图同步
   if (view === 'todo') renderTodo(silent); // v2.8 #4：外部变更/切库后待办视图同步（主进程按 mtime 自然重扫变动文件）
+  // v2.9 P3：类型视图下数据源变化（切库 / 外部文件变更 / 新建 / 删除）→ 总览页图表随侧栏同步重取。
+  // 只在「已渲染过一次」时动作（overviewData 非空），避免启动时与 setView 的首次取数重复一遍。
+  if (ovVisible() && overviewData && isTypeView(view)) ovRender(view);
 }
 
 function resolveInitialFile() {
@@ -2284,11 +2919,27 @@ function applyListStagger(animate) {
   if (animate === false) return;
   void listEl.offsetWidth; // 重挂即重放
   listEl.classList.add('list-enter');
-  clearTimeout(applyListStagger._t);
-  applyListStagger._t = setTimeout(() => {
+  // v2.9 P4（块 C §C4 推荐口径）：入场期卡身 transition:none（styles.css 动效区
+  //   `.list-enter .item { transition: none }`），「入场动画结束」即摘 .list-enter 开放通道过渡。
+  //   摘点绑**末位入场项**的 animationend（delay 最大 ⇒ 它结束即全场结束），比固定时长准；
+  //   末位若是 .active（`animation: none`，不派发 animationend）或动画被中断，则由 600ms 兜底。
+  const openChannels = () => {
+    if (!listEl.classList.contains('list-enter')) return; // 幂等：animationend 与兜底只生效一次
     listEl.classList.remove('list-enter');
     updateListIndicator(true); // v2.7 D1：动画结束后补测兜底（渲染瞬间量到的是中间态）
-  }, 600);
+  };
+  const ender = items[Math.min(11, items.length - 1)];
+  if (ender) {
+    const onEnd = (e) => {
+      if (e && e.target !== ender) return; // animationend 会冒泡，只认末位入场项自身
+      if (e && e.animationName && e.animationName !== 'list-in') return;
+      ender.removeEventListener('animationend', onEnd);
+      openChannels();
+    };
+    ender.addEventListener('animationend', onEnd);
+  }
+  clearTimeout(applyListStagger._t);
+  applyListStagger._t = setTimeout(openChannels, 600);
 }
 function renderList(silent) {
   const kw = currentKw();
@@ -2307,19 +2958,23 @@ function renderList(silent) {
     listEl.appendChild(tip);
     return;
   }
-  let lastGroup = null;
-  for (const it of shown) {
-    const group = it.type || '其它文档';
-    if (group !== lastGroup) {
-      lastGroup = group;
-      const count = shown.filter((x) => (x.type || '其它文档') === group).length;
-      const header = document.createElement('div');
-      header.className = 'type-header';
-      header.textContent = group + '（' + count + '）';
-      listEl.appendChild(header);
-    }
+  // v2.9 P3（§E4）：侧栏主体「分组维度」按视图分流——
+  //   note    → 按「来源书」分组（it.book，主进程 parseBookTitle 口径，与 DB documents.book_title 同源），
+  //             无来源书的归「未标来源」组并**沉底**
+  //   meeting → 按周次分组（周一为界），组头「第 N 周 · n 场」
+  //   list    → 沿用 v2.7「按类型」分组（旧语义一条不丢）
+  // ★ 用「先见即建桶」而不是相邻比较：items 本就按日期倒序，类型 / 书目交错分布，
+  //   相邻比较会在同一组被隔断时**重复吐组头**（同一类型拆成多个头）。
+  const addItem = (it) => {
     const div = document.createElement('div');
     div.className = 'item' + (it.file === currentRel ? ' active' : '');
+    // v2.9 P4（块 C §C1 / §C5 的前置）：卡身必须键盘可达 ——
+    // §C1 的 :focus-visible 焦点扩大与 §C5 的「2px accent 焦点环」都以「卡身可聚焦」为前提，
+    // 卡身是 div 且此前无 tabindex → 两条规则全是死代码（键盘用户根本落不到条目上）。
+    // 语义补 role=button（点击即打开文档），tabindex 交给 applyListFocusables() 做 roving
+    // （组内只留一个 0，避免几百条各占一个 Tab 位）。
+    div.setAttribute('role', 'button');
+    div.setAttribute('tabindex', '-1');
     const t = document.createElement('div');
     t.className = 't';
     t.textContent = it.title;
@@ -2339,9 +2994,91 @@ function renderList(silent) {
       showCtxMenu(e.clientX, e.clientY, { kind: 'file', rel: it.file, name: it.name, title: it.title });
     });
     listEl.appendChild(div);
+  };
+  const buckets = new Map();
+  const order = [];
+  for (const it of shown) {
+    const g = listGroupOf(it);
+    if (!buckets.has(g.key)) { buckets.set(g.key, { label: g.label, sink: !!g.sink, items: [] }); order.push(g.key); }
+    buckets.get(g.key).items.push(it);
   }
+  const groupKeys = order.filter((k) => !buckets.get(k).sink).concat(order.filter((k) => buckets.get(k).sink));
+  for (const gk of groupKeys) {
+    const g = buckets.get(gk);
+    const header = document.createElement('div');
+    header.className = 'type-header';
+    header.textContent = listGroupHeader(g.label, g.items.length);
+    listEl.appendChild(header);
+    g.items.forEach(addItem);
+  }
+  applyListFocusables(); // v2.9 P4：roving tabindex 复位（组内仅一个 Tab 停靠点）
   applyListStagger(silent !== true); // v2.5 R9 交错入场；v2.6 D9 静默刷新不重播
   updateListIndicator(true); // v2.3 B7：筛选/重渲后直接定位（无过渡，§15.2.7）
+}
+
+/**
+ * v2.9 P4（块 C §C1/C5 前置）：列表条目键盘可达 —— roving tabindex（组内只留一个 0）。
+ * 优先停靠在当前「打开的那条」（.item.active），否则第一条；与待办面板 applyTodoFocusables 同族手法。
+ */
+function applyListFocusables(focusNode) {
+  const nodes = listEl.querySelectorAll('.item');
+  let on = null;
+  nodes.forEach((n) => { if (n === focusNode) on = n; });
+  const target = on || listEl.querySelector('.item.active') || nodes[0];
+  nodes.forEach((n) => n.setAttribute('tabindex', n === target ? '0' : '-1'));
+}
+
+// v2.9 P4（块 C）：列表条目键盘导航 —— ↑/↓ 移位（roving）+ Enter/Space 激活。
+// stopPropagation 与待办面板同因：否则会冒泡到全局 keydown，被当成「上下篇翻文档」。
+if (listEl) {
+  listEl.addEventListener('keydown', (e) => {
+    const t = e.target;
+    if (!t || !t.closest) return;
+    const item = t.closest('.item');
+    if (!item) return;
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      e.stopPropagation();
+      item.click(); // 复用既有 click 委托（打开文档），不另写一份打开逻辑
+      return;
+    }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      e.stopPropagation();
+      const all = listEl.querySelectorAll('.item');
+      let i = -1;
+      all.forEach((n, k) => { if (n === item) i = k; });
+      const next = all[Math.min(Math.max(i + (e.key === 'ArrowDown' ? 1 : -1), 0), all.length - 1)];
+      if (next && next !== item) { applyListFocusables(next); next.focus(); }
+    }
+  });
+}
+
+// v2.9 P3（§E4）：列表分组键 / 标签。sink=true 的组沉底（如「未标来源」）。
+function listGroupOf(it) {
+  if (view === 'note') {
+    const b = String(it.book || '').trim();
+    return b ? { key: 'b:' + b, label: b } : { key: '\u0000nosrc', label: '未标来源', sink: true };
+  }
+  if (view === 'meeting') {
+    const w = isoWeekNo(it.date);
+    return w ? { key: 'w:' + w, label: '第 ' + w + ' 周' } : { key: '\u0000nodate', label: '未定周次', sink: true };
+  }
+  const g = it.type || '其它文档';
+  return { key: 't:' + g, label: g };
+}
+function listGroupHeader(label, count) {
+  return view === 'meeting' ? (label + ' · ' + count + ' 场') : (label + '（' + count + '）');
+}
+// ISO 8601 周序号（周一为界、周四定年）
+function isoWeekNo(iso) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(iso || ''))) return 0;
+  const d = new Date(iso + 'T00:00:00');
+  const day = (d.getDay() + 6) % 7; // 0 = 周一
+  const thu = new Date(d.getFullYear(), d.getMonth(), d.getDate() - day + 3);
+  const firstThu = new Date(thu.getFullYear(), 0, 4);
+  const fday = (firstThu.getDay() + 6) % 7;
+  return 1 + Math.round(((thu - firstThu) / 86400000 - 3 + fday) / 7);
 }
 
 // ===== v2.3 B7 列表指示条（06 §15.2.7，修正 #8）=====
@@ -2433,9 +3170,21 @@ function sequence() {
   return flatFiles.map((f) => f.rel);
 }
 
-async function openFile(rel) {
-  if (rel === currentRel) return;
-  if (!(await guardDirty())) return;
+/**
+ * 打开文档。
+ * @param {string} rel
+ * @param {boolean} [keepOverview] v2.9 P3：true 表示这是内部补开（启动恢复 / 切库补开），
+ *   不触发「总览让位」——保住 §E2「启动恢复到类型视图时右侧同屏恢复总览页」。
+ *   用户主动打开（点条目 / prev-next / 新建 / 随机 / 右键打开…）一律不传，默认让位（§E3 边界 1）。
+ */
+async function openFile(rel, keepOverview) {
+  if (rel === currentRel) {
+    // 已是当前文档：用户点它 = 想看文档 → 让位（不必重读，但要重裁决面板归属）
+    if (!keepOverview) overviewWant = false;
+    updateOverview();
+    return;
+  }
+  if (!(await guardDirty())) return; // 取消「放弃未保存改动」→ 状态不变、总览也不动（§E3 边界 2）
   const res = await window.api.readFile(rel);
   if (!res.ok) {
     toast('打开失败：' + res.error, true);
@@ -2444,10 +3193,14 @@ async function openFile(rel) {
   currentRel = rel;
   currentRaw = res.raw;
   dirty = false;
+  if (!keepOverview) overviewWant = false; // §E3 边界 1：用户主动打开 → 让位
+  // renderCurrent 的阅读分支会在**同一个同步块**内「收起总览 + 揭示 #content」，
+  // 故这里无需先 updateOverview()（那会把总览与旧文档各显一帧）。
   await renderCurrent();
-  persist({ lastFile: { libraryId: activeLibId, rel } });
+  persist({ lastFile: { libraryId: activeLibId, rel } }); // §E3 边界 5：只记文档，不因总览写 lastFile
   renderTree();
   if (inListPaneView()) renderList(); // v2.9 P2：note / meeting 复用 #list，打开文档后 active 高亮要跟上
+  updateOverview(); // 统一收口：总览 / 文档区 / #empty-state 归属（keepOverview 时补回接管）
 }
 
 let lastDocEnterAt = 0; // v2.3 B3：上次进入文档的时刻（800ms 内连续切换取消动画，跨调用保持）
@@ -2497,7 +3250,14 @@ async function renderCurrent() {
     } else {
       contentEl.classList.remove('doc-enter');
     }
-    contentEl.classList.remove('hidden');
+    // v2.9 P3（§E3 边界 1）：揭示文档区与收起总览放在同一同步块内，避免「两区同显一帧」；
+    // 若总览仍在接管（类型视图 + 未主动打开文档，如启动恢复），则保持 #content 隐藏。
+    if (ovTakeover()) {
+      contentEl.classList.add('hidden');
+    } else {
+      if (overviewEl && !overviewEl.classList.contains('hidden')) hideOverview();
+      contentEl.classList.remove('hidden');
+    }
     editorEl.classList.add('hidden');
     emptyEl.style.display = 'none';
     buildToc();
@@ -2587,6 +3347,9 @@ async function setMode(m) {
     toast('已退出编辑，打字机定位已关闭');
   }
   mode = m;
+  // v2.9 P3（§E3 边界 3）：进编辑态即让位（Ctrl+E 与点「编辑」是同一路径）；回阅读态不自动抢回，
+  // 用户再点类型入口即重新接管——避免「切模式 / 开关预览」把总览反复弹进弹出。
+  if (m === 'edit' && overviewWant) overviewWant = false;
   syncModeSeg(m);
   btnSave.classList.toggle('hidden', m !== 'edit');
   editorEl.classList.toggle('hidden', m !== 'edit');
@@ -2607,6 +3370,7 @@ async function setMode(m) {
     readerEl.classList.add('mode-fade');
   }
   if (currentRel) await renderCurrent();
+  updateOverview(); // v2.9 P3：模式切换后统一裁决右侧归属（编辑态 → 总览让位已在上文置位）
 }
 btnModeRead.addEventListener('click', (e) => { e.stopPropagation(); requestMode('read'); });
 btnModeEdit.addEventListener('click', (e) => { e.stopPropagation(); requestMode('edit'); });
@@ -2901,6 +3665,9 @@ const aiScopeEl = el('ai-scope');
 const aiSendBtn = el('ai-send');
 const aiStopBtn = el('ai-stop');
 const btnAi = el('btn-ai');
+// v2.9 P4-B：顶栏常驻 AI 入口 + 面板头部「生成中…」标签
+const btnAiTopbar = el('btn-ai-topbar');
+const aiBusyTagEl = el('ai-busy-tag');
 
 const AI_ACTIONS = {
   continue: '请接着下面这段内容继续写下去，保持同样的风格、语气与 Markdown 结构：',
@@ -2923,19 +3690,28 @@ let aiStreamHandler = null;
 
 function aiReady() { return !!(aiCfg.hasKey && aiCfg.baseUrl && aiCfg.model); }
 
-// 作用域：编辑模式且有选区 → 选中文本；否则整篇
+// 作用域：编辑模式且有选区 → 选中文本；否则整篇。
+// v2.9 P4-B 作用域降级：待办视图 → 当前清单文本（**只读**，结果只给复制不给写入）；
+// 无打开文档 → 通用问答（空上下文，结果只读）；readonly=true 时 aiAppendDiff 不出写入按钮。
 function aiScope() {
+  if (view === 'todo') {
+    const lines = (todoItems || []).map((it) => (it.done ? '- [x] ' : '- [ ] ') + (it.text || ''));
+    return { text: lines.join('\n'), selected: false, readonly: true, label: '待办清单（只读）' };
+  }
+  if (!currentRel) return { text: '', selected: false, readonly: true, label: '通用问答' };
   const raw = (mode === 'edit' ? editorEl.value : currentRaw) || '';
   if (mode === 'edit' && typeof editorEl.selectionStart === 'number'
     && editorEl.selectionEnd > editorEl.selectionStart) {
-    return { text: raw.slice(editorEl.selectionStart, editorEl.selectionEnd), selected: true };
+    return { text: raw.slice(editorEl.selectionStart, editorEl.selectionEnd), selected: true, readonly: false };
   }
-  return { text: raw, selected: false };
+  return { text: raw, selected: false, readonly: false };
 }
 function renderAiScope() {
   if (!aiScopeEl) return;
   const s = aiScope();
-  const where = s.selected ? '选中文本' : (mode === 'edit' ? '整篇（未选中）' : '整篇');
+  const where = s.readonly
+    ? (s.text ? s.label : '通用问答（无文档上下文）')
+    : (s.selected ? '选中文本' : (mode === 'edit' ? '整篇（未选中）' : '整篇'));
   aiScopeEl.textContent = '作用域：' + where + ' · ' + s.text.length + ' 字';
 }
 function renderAiModel() {
@@ -2951,6 +3727,7 @@ async function loadAiConfig() {
     if (c) aiCfg = Object.assign(aiCfg, c);
   } catch (_) { /* 老版本主进程无此通道 → 保持未配置态 */ }
   renderAiModel();
+  syncAiEntry(); // v2.9 P4-B：配置载入后刷新顶栏角标
 }
 function aiLogEmpty() {
   aiLogEl.innerHTML = '';
@@ -2973,6 +3750,20 @@ function aiAppendBubble(cls, text) {
 function setAiBusy(on) {
   if (aiSendBtn) aiSendBtn.classList.toggle('hidden', on);
   if (aiStopBtn) aiStopBtn.classList.toggle('hidden', !on);
+  // v2.9 P4-B：生成中三处联动——面板头部「生成中…」标签、顶栏钮呼吸、FAB AI 环项光圈
+  if (aiPaneEl) aiPaneEl.classList.toggle('generating', on);
+  if (aiBusyTagEl) aiBusyTagEl.classList.toggle('hidden', !on);
+  if (btnAiTopbar) btnAiTopbar.classList.toggle('generating', on);
+  syncAiEntry();
+}
+// v2.9 P4-B：AI 入口状态同步——未配置 → 顶栏钮挂角标换提示语；生成中 → FAB AI 环项挂光圈
+function syncAiEntry() {
+  if (btnAiTopbar) {
+    btnAiTopbar.classList.toggle('ai-unset', !aiReady());
+    btnAiTopbar.title = aiReady() ? 'AI 助手（Ctrl+Shift+A）' : 'AI 未配置 · 点这里填接口地址';
+  }
+  const fabAi = fabMenuEl && fabMenuEl.querySelector('[data-act="ai"]');
+  if (fabAi) fabAi.classList.toggle('ai-glow', !!aiBusyReqId);
 }
 function openAiPane() {
   if (aiPaneEl.classList.contains('open')) return;
@@ -2981,6 +3772,7 @@ function openAiPane() {
   renderAiScope();
   renderAiModel();
   if (aiReady()) setTimeout(() => { try { aiInputEl.focus(); } catch {} }, 60);
+  syncFabItems(); // v2.9 P4-B：FAB AI 项 active 跟随面板开合
 }
 // v2.8 #2：关闭面板时一并中止进行中的流式请求——现象：面板开着时点 × 关闭，浮层状态残留
 // （「停止」钮仍挂着、气泡停在「生成中…」）。根因：closeAiPane 只摘 .open 类，不管在途请求。
@@ -2989,6 +3781,7 @@ function openAiPane() {
 // code 1007 渲染成 red 气泡（否则重开面板时残留红条，违反「浮层状态清干净」验收）。
 function closeAiPane() {
   aiPaneEl.classList.remove('open');
+  syncFabItems(); // v2.9 P4-B：FAB AI 项 active 跟随面板开合
   if (aiBusyReqId) {
     const id = aiBusyReqId;
     aiAbortedReqId = id;
@@ -3049,6 +3842,8 @@ function aiWriteEditor(text, how, wasSelected) {
   toast('已' + (how === 'replace' ? '替换' : '插入') + ' AI 结果');
 }
 function aiAppendDiff(before, after, scope) {
+  // v2.9 P4-B：只读作用域（待办清单 / 通用问答）——结果只给复制，不出「替换 / 插入」写入按钮
+  const ro = !!(scope && scope.readonly);
   const rows = lineDiff(before, after);
   const adds = rows.filter((r) => r.t === 'add').length;
   const dels = rows.filter((r) => r.t === 'del').length;
@@ -3056,7 +3851,9 @@ function aiAppendDiff(before, after, scope) {
   card.className = 'ai-diff';
   const head = document.createElement('div');
   head.className = 'ai-diff-head';
-  head.textContent = '变更预览 · +' + adds + ' 行 / −' + dels + ' 行（确认后再写入）';
+  head.textContent = ro
+    ? 'AI 结果（只读）· 可复制，不提供写入操作'
+    : '变更预览 · +' + adds + ' 行 / −' + dels + ' 行（确认后再写入）';
   const body = document.createElement('div');
   body.className = 'ai-diff-body';
   for (const r of rows) {
@@ -3079,12 +3876,19 @@ function aiAppendDiff(before, after, scope) {
     if (mode !== 'edit') { toast('先切到编辑模式（Ctrl+E）再写入', true); return false; }
     return true;
   };
-  mk(scope.selected ? '替换选区' : '替换全文', '用 AI 结果替换原文', () => {
-    if (canWrite()) aiWriteEditor(after, 'replace', scope.selected);
-  });
-  mk('插入到光标', '在光标处插入 AI 结果，原内容保留', () => {
-    if (canWrite()) aiWriteEditor(after, 'insert', false);
-  });
+  if (ro) {
+    mk('复制结果', '复制 AI 结果到剪贴板', async () => {
+      try { await navigator.clipboard.writeText(after); toast('已复制'); }
+      catch (_) { toast('复制失败', true); }
+    });
+  } else {
+    mk(scope.selected ? '替换选区' : '替换全文', '用 AI 结果替换原文', () => {
+      if (canWrite()) aiWriteEditor(after, 'replace', scope.selected);
+    });
+    mk('插入到光标', '在光标处插入 AI 结果，原内容保留', () => {
+      if (canWrite()) aiWriteEditor(after, 'insert', false);
+    });
+  }
   mk('丢弃', '不写入文档，仅保留在对话框里', () => { card.remove(); });
   card.appendChild(head);
   card.appendChild(body);
@@ -3096,14 +3900,21 @@ async function runAi(kind, cmd) {
   if (aiBusyReqId) { toast('AI 正在生成，请等它结束或点「停止」', true); return; }
   if (!aiReady()) { toast('请先配置 AI（接口地址 / 模型 / ApiKey）', true); openAiConfig(); return; }
   const s = aiScope();
-  if (!s.text.trim()) { toast('当前没有可处理的文本', true); return; }
-  const label = (kind && AI_ACTION_LABEL[kind]) || '自定义指令';
-  aiAppendBubble('user', label + ' · ' + (s.selected ? '选中 ' + s.text.length + ' 字' : '整篇 ' + s.text.length + ' 字')
+  // v2.9 P4-B：通用问答（无文档、空上下文）允许空文本；文档作用域仍要求非空
+  if (!s.text.trim() && !(s.readonly && !s.text)) { toast('当前没有可处理的文本', true); return; }
+  // 只读作用域（待办清单 / 通用问答）不给写入路径，标注进 user 气泡
+  const label = (s.readonly && s.label) || (kind && AI_ACTION_LABEL[kind]) || '自定义指令';
+  aiAppendBubble('user', label + ' · ' + (s.readonly ? '只读 · ' : (s.selected ? '选中 ' : '整篇 ')) + s.text.length + ' 字'
     + (cmd ? '\n' + cmd : ''));
   const bubble = aiAppendBubble('assistant pending', '生成中…');
   aiBusyReqId = 'ai' + (++aiSeq);
   const myReqId = aiBusyReqId; // v2.8 S2：finally 会清空 aiBusyReqId，收尾判定要先留住本次 id
   setAiBusy(true);
+  // v2.9 P4（块 A §A2）：生成开始 → 内向聚拢，锚在输入框中心（吸聚感指向「要处理的东西」）
+  try {
+    const ir = aiInputEl ? aiInputEl.getBoundingClientRect() : null;
+    if (ir && ir.height) FX.aiIn(ir.left + ir.width / 2, ir.top + ir.height / 2);
+  } catch (_) {}
   let acc = '';
   aiStreamHandler = (d) => {
     if (!d || d.reqId !== aiBusyReqId) return;
@@ -3112,9 +3923,13 @@ async function runAi(kind, cmd) {
     aiLogEl.scrollTop = aiLogEl.scrollHeight;
   };
   const instr = (kind && AI_ACTIONS[kind]) || (cmd || '请处理下面的内容：');
+  // v2.9 P4-B：通用问答（空上下文）不带文档正文，系统提示语换为问答口径；其余沿用文档助手口径
+  const sys = (s.readonly && !s.text)
+    ? '你是通用问答助手，直接回答用户的问题，不要客套、不要包裹代码围栏。'
+    : AI_SYSTEM;
   const messages = [
-    { role: 'system', content: AI_SYSTEM },
-    { role: 'user', content: instr + '\n\n---\n\n' + s.text },
+    { role: 'system', content: sys },
+    { role: 'user', content: s.text ? (instr + '\n\n---\n\n' + s.text) : instr },
   ];
   try {
     const res = await window.api.aiChat(aiBusyReqId, messages);
@@ -3134,7 +3949,14 @@ async function runAi(kind, cmd) {
     const text = res.text || acc;
     bubble.className = 'ai-msg assistant';
     bubble.textContent = text || '（AI 返回了空内容）';
-    if (text) aiAppendDiff(s.text, text, s);
+    if (text) {
+      aiAppendDiff(s.text, text, s);
+      // v2.9 P4（块 A §A2）：结果落定 → 从气泡顶边上浮；**只在成功路径**（失败/中止不给庆祝性粒子）
+      try {
+        const br = bubble.getBoundingClientRect();
+        if (br && br.height) FX.aiOut(br.left + br.width / 2, br.top);
+      } catch (_) {}
+    }
   } catch (err) {
     // v2.8 S2：中止也可能以 reject 形式到达 —— 同样中性收尾
     if (myReqId === aiAbortedReqId) {
@@ -3228,6 +4050,7 @@ async function openAiConfig() {
       const r = await saveNow();
       if (!r || !r.ok) { toast((r && r.error) || '保存失败', true); return false; }
       aiLogEmpty();
+      syncAiEntry(); // v2.9 P4-B：配置齐备后摘掉顶栏「未配置」角标
       toast('AI 设置已保存');
       return true;
     },
@@ -3239,6 +4062,12 @@ try {
   }
 } catch (_) {}
 if (btnAi) btnAi.addEventListener('click', (e) => { e.stopPropagation(); toggleAiPane(); });
+// v2.9 P4-B：顶栏常驻 AI 入口——未配置时开面板并直接弹出配置区（引导态）；已配置则同 btn-ai 开合
+if (btnAiTopbar) btnAiTopbar.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (!aiReady()) { openAiPane(); openAiConfig(); return; }
+  toggleAiPane();
+});
 el('ai-close').addEventListener('click', closeAiPane);
 el('ai-cfg').addEventListener('click', (e) => { e.stopPropagation(); openAiConfig(); });
 el('ai-quick').addEventListener('click', (e) => {
@@ -3450,6 +4279,7 @@ function enterZen(silent) {
   hideCtxMenu();
   zenHotzoneEl.classList.remove('hidden');
   syncStatusButtons();
+  updateOverview(); // v2.9 P3（§E3 边界 3）：zen 下不渲染总览（updateOverview 内含 zenActive() 判据）
   if (!silent) toast('无干扰模式 · 按 Esc 或移鼠标到顶部退出');
 }
 function exitZen() {
@@ -3461,6 +4291,7 @@ function exitZen() {
   zenHotzoneEl.classList.add('hidden');
   clearTimeout(zenHideTimer);
   syncStatusButtons();
+  updateOverview(); // v2.9 P3：退出 zen → 重新裁决（类型视图下总览恢复）
 }
 function toggleZen() {
   if (zenActive()) exitZen();
@@ -3565,6 +4396,15 @@ async function newFile(parentRel, opts) {
   await refresh();
   await openFile(res.rel);
   toast('已创建 ' + res.rel + '（模板：' + (tpl ? tpl.name : '空白') + '）');
+  // v2.9 P4（块 A §A2）：新建成功 → 碎纸飘落，起点=新建入口（＋ 钮）中心；取不到就落编辑区顶缘
+  try {
+    const src = el('btn-new-file');
+    const r = src && !src.classList.contains('hidden') ? src.getBoundingClientRect() : null;
+    FX.paperFall(
+      r ? r.left + r.width / 2 : window.innerWidth / 2,
+      r ? r.top + r.height / 2 : 96
+    );
+  } catch (_) {}
 }
 
 async function newFolder(parentRel) {
@@ -3898,6 +4738,12 @@ document.addEventListener('keydown', async (e) => {
     else toggleSidebar();
     return;
   }
+  if (mod && e.shiftKey && e.key.toLowerCase() === 'a') {
+    // v2.9 P4-B：AI 面板开合（须先于无 shift 的 Ctrl+A 全选分支；与顶栏钮 / btn-ai 同一 toggleAiPane）
+    e.preventDefault();
+    toggleAiPane();
+    return;
+  }
   if (mod && e.key.toLowerCase() === 's') {
     e.preventDefault();
     await save();
@@ -4195,8 +5041,17 @@ async function doSyncNow(strategy) {
     if (res.ok && res.code === 0) {
       const d = res.data || {};
       toast('同步完成：推送 ' + (d.pushed || 0) + ' · 拉取 ' + (d.pulled || 0) + ' · 删除 ' + (d.deleted || 0));
+      // v2.9 P4（块 A §A2）：同步成功 → 流光掠行，y 取侧栏同步条中线（与成功 toast 同帧）
+      try {
+        const sb = syncBarEl ? syncBarEl.getBoundingClientRect() : null;
+        if (sb && sb.height) FX.streak(sb.top + sb.height / 2);
+      } catch (_) {}
     } else if (res.ok && res.code === 6003) {
       toast('已是最新，无变更');
+      try {
+        const sb2 = syncBarEl ? syncBarEl.getBoundingClientRect() : null;
+        if (sb2 && sb2.height) FX.streak(sb2.top + sb2.height / 2);
+      } catch (_) {}
     } else if (res.ok && res.code === 6001) {
       const d = res.data || {};
       const list = d.conflicts || [];
@@ -5606,15 +6461,25 @@ const fabMenuEl = el('fab-menu');
 const fabMaskEl = el('fab-mask');
 
 function applyCollapse() {
-  document.body.classList.toggle('sidebar-collapsed', !!settings.sidebarCollapsed);
+  // v2.9 用户验证反馈（2026-09-22）：列表类视图下收侧栏 → 收成「列表条」——只藏导航件
+  // （库行/工具区/类型 dock/同步栏），#list 卡片列表留在屏上可继续点；树 / 待办视图维持整收。
+  const listbar = !!settings.sidebarCollapsed && SIDEBAR_LISTBAR_VIEWS.includes(view);
+  document.body.classList.toggle('sidebar-listbar', listbar);
+  document.body.classList.toggle('sidebar-collapsed', !!settings.sidebarCollapsed && !listbar);
   document.body.classList.toggle('topbar-collapsed', !!settings.topbarCollapsed);
   document.body.classList.remove('sidebar-peek', 'topbar-peek');
+  if (btnSbRestore) btnSbRestore.classList.toggle('hidden', !listbar);
 }
+// 侧栏主面板为 #list（文档卡片列表）的视图集合——收侧栏时走「列表条」形态；todo 用独立面板，整收
+const SIDEBAR_LISTBAR_VIEWS = ['list', 'note', 'meeting', 'diary'];
+const btnSbRestore = el('btn-sb-restore');
 function toggleSidebar() {
   persist({ sidebarCollapsed: !settings.sidebarCollapsed });
   applyCollapse();
   syncFabItems();
 }
+// v2.9：列表条形态下的「展开侧栏」入口（完整侧栏恢复）
+if (btnSbRestore) btnSbRestore.addEventListener('click', (e) => { e.stopPropagation(); toggleSidebar(); });
 function toggleTopbar() {
   persist({ topbarCollapsed: !settings.topbarCollapsed });
   applyCollapse();
@@ -5713,7 +6578,13 @@ let fxParticles = [];
 if (fxLayerEl && typeof fxLayerEl.getContext === 'function') {
   try { fxCtx = fxLayerEl.getContext('2d'); } catch (_) { fxCtx = null; }
 }
-function fxAllowed() { return !!fxCtx && !motionReduce(); }
+// v2.9 P4（块 A §A5）：粒子强度三档 —— off 档让 fxAllowed() 恒 false，全场景不绘制。
+// 优先级：减弱动效总闸 > fxLevel（减弱动效开启时档位在设置面板置灰，见 renderThemePanel）。
+function fxLevelOf() {
+  const v = settings && settings.fxLevel;
+  return (v === 'off' || v === 'rich') ? v : 'standard';
+}
+function fxAllowed() { return !!fxCtx && !motionReduce() && fxLevelOf() !== 'off'; }
 function fxToken(name, fallback) {
   try {
     const v = getComputedStyle(document.documentElement).getPropertyValue(name);
@@ -5749,10 +6620,31 @@ function fxSpawn(x, y, o) {
     grav: (opt.grav != null) ? opt.grav : 0.012,
     drag: (opt.drag != null) ? opt.drag : 0.985,
     square: !!opt.square,
+    // v2.9 P4（块 A §A3）：流光 streak —— 本轮唯一新增品种，沿速度方向画 3–6px 短线
+    streak: !!opt.streak,
   });
+}
+// ---------- v2.9 P4（块 A §A4）：性能预算 / 软上限 / 精简档 / 挂后台暂停 ----------
+const FX_SOFT_CAP = 120;        // 同屏软上限，达到后新场景 ×50% 采样
+const FX_SCENE_MAX = 32;        // 单次场景上限（主题迸发 46 → 32，§A4）
+const FX_SCENE_MAX_LITE = 16;   // 精简档单场景
+const FX_POOL_LITE = 60;        // 精简档同屏
+let fxFrameAvg = 16.7;          // 60 帧滚动均值
+let fxSlowRun = 0;              // 连续慢帧计数
+let fxDegraded = false;         // 精简档：同屏 60 / 单场景 16 / 禁 trail 与 streak
+let fxPaused = false;           // 挂后台：rAF 停，粒子保留、age 不推进
+// 场景取样（§A4）：单场景上限 + rich ×1.5（仍受上限约束）+ 软上限/预算达标 ×50% 采样
+function fxSceneCount(want) {
+  const lv = fxLevelOf();
+  const cap = fxDegraded ? FX_SCENE_MAX_LITE : FX_SCENE_MAX;
+  let n = Math.min(want, cap);
+  if (lv === 'rich') n = Math.min(Math.round(want * 1.5), cap);
+  else if (fxDegraded || fxParticles.length >= FX_SOFT_CAP || fxFrameAvg > 16.7) n = Math.ceil(n / 2);
+  return Math.max(0, n);
 }
 function fxTick(ts) {
   if (!fxCtx) { fxRaf = 0; return; }
+  if (fxPaused) { fxRaf = 0; return; }  // §A4：暂停期间不得 self-requeue（age 不推进）
   const dt = Math.min(48, (ts - fxLast) || 16);
   fxLast = ts;
   const w = window.innerWidth, h = window.innerHeight;
@@ -5769,17 +6661,49 @@ function fxTick(ts) {
     const t = p.age / p.life;
     const alpha = t < 0.15 ? (t / 0.15) : (1 - (t - 0.15) / 0.85);
     fxCtx.globalAlpha = Math.max(0, Math.min(1, alpha));
-    fxCtx.fillStyle = p.color;
     const s = Math.max(0.4, p.size * (1 - t * 0.5));
-    if (p.square) fxCtx.fillRect(p.x - s / 2, p.y - s / 2, s, s);
-    else { fxCtx.beginPath(); fxCtx.arc(p.x, p.y, s, 0, Math.PI * 2); fxCtx.fill(); }
+    if (p.streak) {
+      // v2.9 P4（块 A §A3）：流光——短线沿速度方向（长 3–6px、线宽 1.4–2.2px）
+      const m = Math.hypot(p.vx, p.vy) || 1;
+      const len = Math.max(3, Math.min(6, m * 2.2));
+      fxCtx.strokeStyle = p.color;
+      fxCtx.lineWidth = Math.max(1.4, Math.min(2.2, p.size));
+      fxCtx.beginPath();
+      fxCtx.moveTo(p.x, p.y);
+      fxCtx.lineTo(p.x - (p.vx / m) * len, p.y - (p.vy / m) * len);
+      fxCtx.stroke();
+    } else {
+      fxCtx.fillStyle = p.color;
+      if (p.square) fxCtx.fillRect(p.x - s / 2, p.y - s / 2, s, s);
+      else { fxCtx.beginPath(); fxCtx.arc(p.x, p.y, s, 0, Math.PI * 2); fxCtx.fill(); }
+    }
     next.push(p);
   }
   fxCtx.globalAlpha = 1;
   fxParticles = next;
+  // 帧预算（§A4）：60 帧滚动均值 > 16.7ms → 新场景 spawn 减半；> 22ms 且连续 3 帧 → 精简档
+  fxFrameAvg = fxFrameAvg * (59 / 60) + dt / 60;
+  if (dt > 22) fxSlowRun++; else fxSlowRun = 0;
+  if (!fxDegraded && fxSlowRun >= 3) fxDegraded = true;
+  const poolCap = fxDegraded ? FX_POOL_LITE : FX_MAX;
+  if (fxParticles.length > poolCap) fxParticles.splice(0, fxParticles.length - poolCap);
   if (fxParticles.length) fxRaf = requestAnimationFrame(fxTick);
   else { fxCtx.clearRect(0, 0, w, h); fxRaf = 0; } // 画完就停，不留常驻帧
 }
+// 挂后台（§A4）：暂停 rAF；回前台**先清空粒子再恢复**——否则 dt 跳跃会让所有粒子一次性爆到终点
+function fxPause() {
+  fxPaused = true;
+  if (fxRaf) { cancelAnimationFrame(fxRaf); fxRaf = 0; }
+}
+function fxResume() {
+  if (!fxPaused) return;
+  fxPaused = false;
+  fxParticles.length = 0;
+  try { if (fxCtx) fxCtx.clearRect(0, 0, window.innerWidth, window.innerHeight); } catch (_) {}
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) fxPause(); else fxResume(); });
+window.addEventListener('blur', fxPause);
+window.addEventListener('focus', fxResume);
 function fxRun() {
   if (!fxAllowed()) return;
   if (!fxRaf) { fxLast = performance.now(); fxRaf = requestAnimationFrame(fxTick); }
@@ -5791,7 +6715,7 @@ const FX = {
     if (!fxAllowed()) return;
     const c = fxToken('--accent', '#9a6b3f');
     const soft = fxToken('--accent-soft', c);
-    const n = 46;
+    const n = fxSceneCount(46); // v2.9 P4（块 A §A4）：主题迸发 46 → 单场景上限 32（含采样收敛）
     for (let i = 0; i < n; i++) {
       fxSpawn(x, y, {
         angle: (i / n) * Math.PI * 2 + Math.random() * 0.22,
@@ -5868,6 +6792,90 @@ const FX = {
         square: true,
       });
     }
+  },
+  // ⑤ v2.9 P4（块 A §A2）：待办勾选完成——星屑**内收**（「完成」是收束，不是爆炸；回写成功后才调用）
+  checkIn(x, y) {
+    if (!fxAllowed()) return;
+    const n = fxSceneCount(6);
+    for (let i = 0; i < n; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const r = 18 + Math.random() * 8;                       // 起点在勾选框外接圆 18–26px 环上
+      fxSpawn(x + Math.cos(ang) * r, y + Math.sin(ang) * r, {
+        angle: ang + Math.PI,                                  // 向心
+        speed: 0.6 + Math.random() * 0.6,                      // 0.6–1.2
+        life: 380 + Math.random() * 140,                       // 380–520ms
+        size: 1.2 + Math.random() * 0.8,                       // 1.2–2.0
+        color: fxToken('--accent', '#9a6b3f'),
+        grav: 0, drag: 0.97,
+      });
+    }
+    fxRun();
+  },
+  // ⑥ v2.9 P4（块 A §A2）：新建文档成功——碎纸飘落（与「已创建 …」toast 同帧；失败不给）
+  paperFall(x, y) {
+    if (!fxAllowed()) return;
+    const n = fxSceneCount(10);
+    for (let i = 0; i < n; i++) {
+      fxSpawn(x, y, {
+        angle: -Math.PI / 2 + (Math.random() - 0.5) * 2.0,     // 初角 -π/2±1.0：先上抛再落
+        speed: 1.0 + Math.random(),                            // 1.0–2.0
+        life: 500 + Math.random() * 400,                       // 500–900ms
+        size: 1.4 + Math.random() * 1.6,                       // 1.4–3.0
+        color: fxToken('--text-dim', '#888'),
+        grav: 0.028, square: true,
+      });
+    }
+    fxRun();
+  },
+  // ⑦ v2.9 P4（块 A §A2）：同步成功——流光掠行（与既有 .anim-pulse 心跳、成功 toast 同帧）
+  streak(y) {
+    if (!fxAllowed() || fxDegraded) return;                    // 精简档禁 streak（§A4）
+    const n = fxSceneCount(14);
+    const x0 = window.innerWidth * (0.2 + Math.random() * 0.8); // 侧栏同步条左侧 20%–100% 采样
+    for (let i = 0; i < n; i++) {
+      fxSpawn(x0 + (Math.random() - 0.5) * 40, y + (Math.random() - 0.5) * 12, {
+        angle: 0,                                              // 向右
+        speed: 2.2 + Math.random() * 1.2,                      // 2.2–3.4
+        life: 420 + Math.random() * 220,                       // 420–640ms
+        size: 1.4 + Math.random() * 0.8,                       // 线宽 1.4–2.2
+        color: fxToken('--accent', '#9a6b3f'),
+        grav: 0, drag: 0.995, streak: true,
+      });
+    }
+    fxRun();
+  },
+  // ⑧ v2.9 P4（块 A §A2）：AI 生成开始——内向聚拢（吸聚感，比勾选更快更密）
+  aiIn(x, y) {
+    if (!fxAllowed()) return;
+    const n = fxSceneCount(8);
+    for (let i = 0; i < n; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const r = 26 + Math.random() * 18;
+      fxSpawn(x + Math.cos(ang) * r, y + Math.sin(ang) * r, {
+        angle: ang + Math.PI,
+        speed: 0.8 + Math.random() * 0.6,                      // 0.8–1.4
+        life: 320 + Math.random() * 140,                       // 320–460ms
+        size: 1.2 + Math.random(),                             // 1.2–2.2
+        color: fxToken('--accent', '#9a6b3f'),
+        grav: 0, drag: 0.97,
+      });
+    }
+    fxRun();
+  },
+  // ⑨ v2.9 P4（块 A §A2）：AI 生成结束——从结果气泡顶边上浮（结果落定、气泡写出完成时）
+  aiOut(x, y) {
+    if (!fxAllowed()) return;
+    const n = fxSceneCount(6);
+    for (let i = 0; i < n; i++) {
+      fxSpawn(x + (Math.random() - 0.5) * 120, y, {
+        angle: -Math.PI / 2 + (Math.random() - 0.5) * 0.6,
+        speed: 0.4 + Math.random() * 0.8,
+        life: 600 + Math.random() * 300,                       // 600–900ms
+        size: 1.2 + Math.random() * 1.6,
+        color: (i % 2 === 0) ? fxToken('--accent', '#9a6b3f') : fxToken('--text-dim', '#888'),
+        grav: -0.006, drag: 0.99,
+      });
+    }
     fxRun();
   },
 };
@@ -5890,11 +6898,13 @@ const FAB_ACTIONS = [
   // 面板刚开就被关（「闪一下设置不了」）。改为直调统一入口，并把悬浮球项本身当作定位锚。
   { id: 'theme', icon: '◐', title: '主题面板', run: () => openThemePanel(fabMenuEl.querySelector('[data-act="theme"]')) },
   { id: 'search', icon: '⌕', title: '搜索文档', run: () => { const s = el('search'); if (s) { ensureSideToolsOpen(); s.focus(); s.select(); } } },
+  // v2.9 P4-B：FAB 12 项调整——「快捷键一览」下架（状态栏入口仍在），换入顶栏同源的 AI 助手项；
+  // 生成中该项挂 ai-glow 光圈（syncAiEntry），active 跟随面板开合（syncFabItems）。
+  { id: 'ai', icon: '✧', title: 'AI 助手（Ctrl+Shift+A）', run: toggleAiPane },
   { id: 'diary', icon: '✦', title: '打开今天日记', run: () => diaryEnsure(todayISOStr()) },
   { id: 'random', icon: '⚄', title: '随机打开一篇', run: () => { const b = el('btn-random'); if (b) b.click(); } },
   { id: 'new', icon: '＋', title: '新建文档（Ctrl+N）', run: () => { const b = el('btn-new-file'); if (b) b.click(); } },
   { id: 'zen', icon: '⛶', title: '无干扰模式（Ctrl+Shift+F）', run: () => { zenActive() ? exitZen() : enterZen(false); } },
-  { id: 'shortcuts', icon: '⌨', title: '快捷键一览', run: () => { const b = el('status-shortcuts'); if (b) b.click(); } },
   { id: 'top', icon: '↑', title: '回到顶部', run: () => { if (readerEl) readerEl.scrollTo({ top: 0, behavior: 'smooth' }); } },
 ];
 let fabOpen = false;
@@ -5910,6 +6920,7 @@ function syncFabItems() {
     else if (act.id === 'mode') on = mode === 'edit';
     else if (act.id === 'diary') on = view === 'diary';      // R3 新增
     else if (act.id === 'zen') on = zenActive();             // R3 新增
+    else if (act.id === 'ai') on = aiPaneEl.classList.contains('open'); // v2.9 P4-B：跟随 AI 面板开合
     b.classList.toggle('active', on);
   });
 }
@@ -5981,6 +6992,8 @@ function openFab(withMask) {
 function closeFab() {
   fabOpen = false;
   fabLocked = false;
+  // v2.9 P4（块 D §D4）：解除锁定态视觉（球回 1.08/hover 语义），与 fabLocked 同步
+  if (fabEl && fabEl.classList) fabEl.classList.remove('fab-locked');
   cancelFabClose();
   fabMenuEl.classList.remove('open');
   if (fabMaskEl) fabMaskEl.classList.remove('open');
@@ -5989,6 +7002,8 @@ function closeFab() {
 function toggleFab() {
   if (fabLocked) { closeFab(); return; } // 已锁定 → 收起
   fabLocked = true;                      // 未锁定（含滑入展开中）→ 锁定，并补挂遮罩
+  // v2.9 P4（块 D §D4）：锁定态球常显 scale(1.06)，不再叠加 hover 的 1.08（CSS 侧按特异性压过）
+  if (fabEl && fabEl.classList) fabEl.classList.add('fab-locked');
   if (fabOpen) { if (fabMaskEl) fabMaskEl.classList.add('open'); }
   else openFab(true);
 }
@@ -6035,6 +7050,10 @@ function initFab() {
   let dragging = false, moved = false, sx = 0, sy = 0, ox = 0, oy = 0;
   fabBallEl.addEventListener('pointerdown', (e) => {
     dragging = true; moved = false;
+    // v2.9 P4（块 D §D4）：**指针按下即**挂拖动态（不是等位移超阈值）——
+    // 按下瞬间就要给出「抓住了、不再放大」的反馈；scale(1) 也避免位移手势被 scale 叠加成「变形」。
+    // CSS 侧 #fab.fab-dragging #fab-ball 以 (2,1,0) 压过 #fab-ball:hover 的 (1,1,0)。
+    if (fabEl && fabEl.classList) fabEl.classList.add('fab-dragging');
     sx = e.clientX; sy = e.clientY;
     const r = fabEl.getBoundingClientRect();
     ox = r.left; oy = r.top;
@@ -6045,6 +7064,9 @@ function initFab() {
     const dx = e.clientX - sx, dy = e.clientY - sy;
     if (!moved && Math.hypot(dx, dy) < 5) return;
     moved = true;
+    // v2.9 P4（块 D §D4）：拖动期强制 scale(1)（稳定视觉基准，位移手势不被 scale 叠加成「变形」）；
+    // 反馈改用 opacity:1 + 阴影加深。类挂 #fab 容器，与 CSS #fab.fab-dragging #fab-ball 对应。
+    if (fabEl && fabEl.classList) fabEl.classList.add('fab-dragging');
     const vw = document.documentElement.clientWidth, vh = document.documentElement.clientHeight;
     const x = Math.min(Math.max(ox + dx, 4), vw - 44);
     const y = Math.min(Math.max(oy + dy, 4), vh - 44);
@@ -6055,10 +7077,16 @@ function initFab() {
   });
   fabBallEl.addEventListener('pointerup', () => {
     dragging = false;
+    // v2.9 P4（块 D §D4）：拖动期 = suppressMoveClick 生命周期（口径见下）。松手后球仍压在指针下
+    //   （#fab-ball:hover 生效），若此刻就摘类会被 1.08 顶出一次「落位跳变」→ 故与抑制窗口同寿，
+    //   窗口关闭时一并摘；未构成拖动（按下即抬起、无抑制窗口）则当场摘。
     if (moved) {
       // v2.7 R6：拖动即移动，不当作点击；顺带抑制「拖完就滑入展开」
       suppressMoveClick = true;
-      setTimeout(() => { suppressMoveClick = false; }, 0);
+      setTimeout(() => {
+        suppressMoveClick = false;
+        if (fabEl && fabEl.classList) fabEl.classList.remove('fab-dragging');
+      }, 0);
       fabHoverSuppressUntil = Date.now() + 400;
       // v2.5 R9 跳跃确认：落位弹跳一次
       fabBallEl.classList.remove('anim-bounce');
@@ -6066,6 +7094,8 @@ function initFab() {
       fabBallEl.classList.add('anim-bounce');
       fabBallEl.addEventListener('animationend', () => fabBallEl.classList.remove('anim-bounce'), { once: true });
       try { localStorage.setItem('glean.fab.pos', JSON.stringify({ x: fabEl.style.left, y: fabEl.style.top })); } catch {}
+    } else if (fabEl && fabEl.classList) {
+      fabEl.classList.remove('fab-dragging'); // 未构成拖动：无抑制窗口，当场摘
     }
   });
   // 位置恢复
@@ -6180,6 +7210,7 @@ function openMindmap() {
     contentEl.classList.add('hidden');
     emptyEl.style.display = 'none';
     mindmapOpen = true;
+    updateOverview(); // v2.9 P3（§E3 边界 3）：脑图态与总览互斥（脑图占右侧）
   } catch (err) {
     toast('脑图生成失败：' + (err && err.message), true);
     mindmapEl.classList.add('hidden');
@@ -6191,6 +7222,7 @@ function closeMindmap() {
   mindmapOpen = false;
   if (mindmapEl) mindmapEl.classList.add('hidden');
   if (mode === 'read' && currentRel) contentEl.classList.remove('hidden');
+  updateOverview(); // v2.9 P3：退出脑图 → 重新裁决（若总览应接管则收回右侧）
   updateMindmapBtn();
 }
 function toggleMindmap() { mindmapOpen ? closeMindmap() : openMindmap(); }
@@ -6658,8 +7690,24 @@ function applyTodoStagger(silent) {
   if (silent === true) return;
   void todoPaneEl.offsetWidth;
   todoPaneEl.classList.add('list-enter');
+  // v2.9 P4（块 C §C4 推荐口径）：与 applyListStagger 同款——末位入场项 animationend
+  //   即开放通道过渡（`.list-enter .todo-item` 由 styles.css 统一关过渡），600ms 仅兜底。
+  const openChannels = () => {
+    if (!todoPaneEl.classList.contains('list-enter')) return;
+    todoPaneEl.classList.remove('list-enter');
+  };
+  const ender = items[Math.min(11, items.length - 1)];
+  if (ender) {
+    const onEnd = (e) => {
+      if (e && e.target !== ender) return;
+      if (e && e.animationName && e.animationName !== 'list-in') return;
+      ender.removeEventListener('animationend', onEnd);
+      openChannels();
+    };
+    ender.addEventListener('animationend', onEnd);
+  }
   clearTimeout(applyTodoStagger._t);
-  applyTodoStagger._t = setTimeout(() => todoPaneEl.classList.remove('list-enter'), 600);
+  applyTodoStagger._t = setTimeout(openChannels, 600);
 }
 
 // roving tabindex：面板内只留一个 tabindex=0，↑/↓ 在组头与条目间移动
@@ -6716,6 +7764,24 @@ function setTodoItemVisual(el, done) {
   if (box) box.textContent = done ? '✓' : '';
 }
 
+/**
+ * v2.9 P4（块 C §C1 / §C2）：勾选微动效 —— 弹跳**只挂勾选框元素**（.todo-check），不挂卡身。
+ *   §C2 互斥规则：卡身 transform 已被块 C 的双通道变量（--card-ty / --card-sc）占死，
+ *   animation 会整段覆盖 transform —— 挂上去会把悬停位移 / 焦点缩放顶掉。
+ *   勾选框是独立元素、不在卡身 transform 通道上，两者互不干扰。
+ * 手法沿用 fabBallEl 那套「remove → 强制回流 → add → animationend 摘类 {once:true}」，同类可重放。
+ * 减弱动效：全局闸把 animation-duration 压成 0s → 弹跳自动取消（0s 动画仍会派发 animationend，
+ *   摘类不漏），勾选框终态与条目行 0.55 降权照常瞬时生效（§C5「去掉动、保住变」）。
+ */
+function bounceTodoCheck(el) {
+  const check = el && el.querySelector ? el.querySelector('.todo-check') : null;
+  if (!check || !check.classList) return;
+  check.classList.remove('anim-bounce');
+  void check.offsetWidth; // 强制回流，保证连续勾选时同类重挂能重放动画
+  check.classList.add('anim-bounce');
+  check.addEventListener('animationend', () => check.classList.remove('anim-bounce'), { once: true });
+}
+
 // 勾选回写：闸三（dirty 协调）→ 乐观更新 → todo:toggle（主进程闸一/闸二）→ 失败回滚
 async function toggleTodoItem(el) {
   if (!el) return;
@@ -6733,7 +7799,8 @@ async function toggleTodoItem(el) {
     if (!saved) return;          // 保存失败：不回写
   }
 
-  setTodoItemVisual(el, nextDone); // 乐观更新
+  setTodoItemVisual(el, nextDone); // 乐观更新（就地切 .done 类，不重绘面板 → opacity 过渡可原地播）
+  bounceTodoCheck(el);             // v2.9 P4（块 C §C1）：勾选框弹跳（勾选框自身，不挂卡身）
 
   let res;
   try {
@@ -6750,6 +7817,14 @@ async function toggleTodoItem(el) {
       toast('勾选失败：' + ((res && res.error) || 'IO'), true);
     }
     return;
+  }
+
+  // v2.9 P4（块 A §A2）：勾选**完成**（取消勾选不给）且回写成功 → 星屑内收；失败路径上方已 return
+  if (nextDone) {
+    try {
+      const r = el.getBoundingClientRect();
+      FX.checkIn(r.left + r.width / 2, r.top + r.height / 2);
+    } catch (_) {}
   }
 
   // 成功：同步内存（含主进程漂移补偿后的真实行号）
@@ -6978,7 +8053,9 @@ if (tipEl) {
   refreshBackground(); // v2.2 #7：阅读背景（异步载入图片数据后落层）
   autoExpandRootDirs();
   renderTree();
-  if (flatFiles.length) await openFile(resolveInitialFile());
+  // v2.9 P3（§E2 启动恢复）：恢复到类型视图时，右侧同屏恢复该类型总览页 → 补开初始文档传
+  // keepOverview，不触发「总览让位」；随后由 updateOverview() 统一收口。
+  if (flatFiles.length) await openFile(resolveInitialFile(), true);
   else if (!activeLibId) {
     libPathEl.textContent = '还没有文档库：点「＋库」选择一个文件夹开始';
   }
