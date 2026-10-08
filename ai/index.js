@@ -117,6 +117,8 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
     return { path: p, exists: fs.existsSync(p) };
   }
   // §6.2 视图（不含顶层 ok）：get 返回 {ok:true, ...view}；set 返回 {ok:true, config: view}
+  // exposed / allowAppend 均为 fail-open 总闸——仅显式 false 才算关闭
+  // allowAppend 为 M1.2 补口：§6.2 返回结构原文遗漏该字段（§6.1 定义、§6.3 set 亦支持），此处补回
   function mcpView() {
     const cfg = (settings && settings.mcpServer && typeof settings.mcpServer === 'object')
       ? settings.mcpServer : {};
@@ -128,6 +130,7 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
       transport: 'stdio',
       protocolVersion: '2024-11-05',
       exposed: cfg.exposed !== false, // fail-open：仅显式 false 才算关闭
+      allowAppend: cfg.allowAppend !== false, // fail-open：仅显式 false 才算关闭（与 exposed 同口径）
       shim: { ready: shim.exists, path: shim.path, exists: shim.exists }, // 只报事实，不因 dev 态谎报
       launch: { command: process.execPath, args: ['--glean-mcp'], shimCommand: shim.path },
       libraryBinding: lib
