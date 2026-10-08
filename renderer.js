@@ -1662,12 +1662,20 @@ function schedulePreviewRender(delay) {
 //     CSP 无 script-src → 回落 default-src 'self'，同源本地路径放行（与 lib/markmap / lib/echarts 同款）。
 //   · 幂等：每块以 data-mmd="1" 标记，重复增强（预览重渲 / 切文档）不会重复包裹。
 //   · 失败回退：解析/渲染异常 → 停在「码」视图 + 块内灰字提示；**绝不留白块、绝不抛未捕获异常**。
+//   · 视图偏好跨重渲保持：预览防抖重渲会整块重建 DOM，故用户选的「图/码」按**源码文本**记忆
+//     （mermaidViewPref），重渲后回放；两枚按钮走 mermaidUserSetView 写偏好。见下方 mermaidViewPref 注释。
 //   · 主题切换不重渲 mermaid（已渲染 SVG 保持原样）—— 可接受，本轮不做重渲。
 //   · 导出 HTML / PDF 链路不增强（保持源码原样），本轮不做。
 // ============================================================================
 let mermaidLoadPromise = null; // 单例：并发多块共用同一次脚本注入，避免重复 <script>
 let mermaidSeq = 0;            // mermaid.render 唯一 id 序号（防 id 冲突）
 const MERMAID_LIB_SRC = 'lib/mermaid/mermaid.min.js';
+// v2.13 修（真缺陷）：视图偏好 —— 按 mermaid **源码文本**记忆 'code' | 'graph'。
+//   预览态每次防抖重渲都执行 `previewPaneEl.innerHTML = html`，把 .md-mermaid-wrap 整块 DOM 重建，
+//   data-mmd / .is-code 随之丢失；**视图状态不能靠 DOM 存活**，只能按源码文本记忆、重渲后回放。
+//   上限 200 条，超出整表清空（防长会话无界增长）。
+const MERMAID_VIEW_PREF_MAX = 200;
+const mermaidViewPref = new Map();
 
 function mermaidEnsureLib() {
   if (mermaidLoadPromise) return mermaidLoadPromise;
@@ -1706,10 +1714,22 @@ function mermaidCleanupTemp(rid) {
 function mermaidSetView(wrap, view) {
   const isGraph = view !== 'code';
   wrap.classList.toggle('is-code', !isGraph);
+  wrap.dataset.mmdView = isGraph ? 'graph' : 'code'; // 当前视图的唯一可读真源（不必去问 Map）
   const btns = wrap.querySelectorAll('.md-mermaid-btn');
   for (let i = 0; i < btns.length; i++) {
     btns[i].setAttribute('aria-pressed', (btns[i].textContent === (isGraph ? '图' : '码')) ? 'true' : 'false');
   }
+}
+
+// 用户**主动**切视图：写偏好（按源码文本）+ 立即应用。两枚按钮必须走它，不许直接调 mermaidSetView
+//   ——否则预览重渲后用户的选择被吞掉。
+function mermaidUserSetView(wrap, view) {
+  const src = wrap.dataset.mmdSrc || '';
+  if (src) {
+    if (mermaidViewPref.size > MERMAID_VIEW_PREF_MAX) mermaidViewPref.clear();
+    mermaidViewPref.set(src, view);
+  }
+  mermaidSetView(wrap, view);
 }
 
 function mermaidRenderBlock(wrap) {
@@ -1727,7 +1747,8 @@ function mermaidRenderBlock(wrap) {
       if (!svg) throw new Error('空 SVG');
       graph.innerHTML = svg;
       if (err) err.hidden = true;
-      mermaidSetView(wrap, 'graph'); // 默认视图 = 图
+      // ★ 条件式：异步渲染回来时**不得顶掉**用户已选的码视图（旧实现硬编码 'graph'，会吞掉选择）
+      if (wrap.dataset.mmdView !== 'code') mermaidSetView(wrap, 'graph');
     })
     .catch((e) => {
       // 失败回退：停在「码」视图 + 灰字错误行（绝不白块 / 绝不抛未捕获）
@@ -1756,8 +1777,8 @@ function mermaidEnhanceBlock(pre) {
   bGraph.className = 'md-mermaid-btn';
   bGraph.textContent = '图';
   bGraph.setAttribute('aria-pressed', 'true');
-  bCode.addEventListener('click', () => mermaidSetView(wrap, 'code'));
-  bGraph.addEventListener('click', () => mermaidSetView(wrap, 'graph'));
+  bCode.addEventListener('click', () => mermaidUserSetView(wrap, 'code'));
+  bGraph.addEventListener('click', () => mermaidUserSetView(wrap, 'graph'));
   bar.appendChild(bCode);
   bar.appendChild(bGraph);
 
@@ -1767,6 +1788,10 @@ function mermaidEnhanceBlock(pre) {
   err.className = 'md-mermaid-err';
   err.hidden = true;
 
+  // 记下本块源码（视图偏好的键）——预览重渲整块重建后据此回放用户选择
+  const srcEl = pre.querySelector('code') || pre;
+  wrap.dataset.mmdSrc = String(srcEl.textContent || '').trim();
+
   // 原位包裹：原 <pre class="md-mermaid">（含 <code class="language-mermaid">）保留为「码」视图
   pre.parentNode.insertBefore(wrap, pre);
   wrap.appendChild(bar);
@@ -1775,6 +1800,8 @@ function mermaidEnhanceBlock(pre) {
   wrap.appendChild(err);
 
   mermaidSetView(wrap, 'graph'); // 默认视图 = 图
+  // 回放：用户此前对**同一段源码**选过「码」→ 重渲后仍停在码视图（否则继续敲字就会被吞回图）
+  if (mermaidViewPref.get(wrap.dataset.mmdSrc) === 'code') mermaidSetView(wrap, 'code');
   mermaidRenderBlock(wrap);
 }
 

@@ -137,6 +137,55 @@ hasTeeth('E 零硬编码色', (seg) => !/#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/.te
   SEG, SEG + '\n.md-x { color: #ff0000; }');
 
 // ============================================================
+section('F. 任务 A 静态：.res-panel 同时固定 height 与 max-height（防回归）');
+// ============================================================
+const resIdx = SS.indexOf('.res-panel {');
+const resRule = resIdx >= 0 ? SS.slice(resIdx, SS.indexOf('}', resIdx) + 1) : '';
+// ★ 精确匹配「独立 height」而非 max-height（两者都以 'height:' 结尾，须排除前缀 '-'）
+const HAS_PLAIN_HEIGHT = /(?:^|[\s;])height:\s*70vh\b/;
+ok(resIdx >= 0, 'F0 定位到 .res-panel 规则');
+ok(HAS_PLAIN_HEIGHT.test(resRule), 'F1 .res-panel 含独立 height:70vh（三页签等高）', resRule);
+ok(/max-height:\s*70vh/.test(resRule), 'F2 .res-panel 含 max-height:70vh（兜底滚动）');
+ok(/overflow-y:\s*auto/.test(resRule), 'F3 .res-panel 含 overflow-y:auto（内容超出滚动）');
+ok(HAS_PLAIN_HEIGHT.test(resRule) && /max-height:\s*70vh/.test(resRule), 'F4 ★ height 与 max-height 同值并存（漏任一即失败）');
+hasTeeth('F 双属性并存', (rule) => HAS_PLAIN_HEIGHT.test(rule) && /max-height:\s*70vh/.test(rule),
+  resRule, resRule.replace('display: block; height: 70vh;', 'display: block;'));
+
+// ============================================================
+section('G. 视图偏好跨重渲保持（按源码文本记忆）');
+// ============================================================
+ok(/const mermaidViewPref = new Map\(\);/.test(R), 'G1 存在模块级 mermaidViewPref Map');
+ok(/MERMAID_VIEW_PREF_MAX/.test(R) && /mermaidViewPref\.size > MERMAID_VIEW_PREF_MAX\).*clear\(\)/.test(R),
+  'G2 有上限：size 超阈即 clear（防无界增长）');
+// ① enhanceBlock 内读取偏好并回放
+ok(/if \(mermaidViewPref\.get\(wrap\.dataset\.mmdSrc\) === 'code'\) mermaidSetView\(wrap, 'code'\)/.test(R),
+  'G3 ★ mermaidEnhanceBlock 读取偏好并回放（同源码重渲后仍停码视图）');
+ok(/wrap\.dataset\.mmdSrc = String\(srcEl\.textContent \|\| ''\)\.trim\(\)/.test(R),
+  'G4 建块时记下源码文本 wrap.dataset.mmdSrc');
+// ② renderBlock 成功分支条件式，不再无条件切图
+ok(/if \(wrap\.dataset\.mmdView !== 'code'\) mermaidSetView\(wrap, 'graph'\)/.test(R),
+  'G5 ★ mermaidRenderBlock 成功分支为条件式（不顶掉用户已选码视图）');
+ok(!/graph\.innerHTML = svg;[\s\S]{0,160}?\n\s*mermaidSetView\(wrap, 'graph'\); \/\/ 默认视图/.test(R),
+  'G6 成功分支已无「无条件 mermaidSetView(graph)」残留');
+// ③ 两枚按钮走 mermaidUserSetView，且该函数 set 进 Map
+ok(/function mermaidUserSetView\(wrap, view\)/.test(R), 'G7 存在 mermaidUserSetView');
+ok(/bCode\.addEventListener\('click', \(\) => mermaidUserSetView\(wrap, 'code'\)\)/.test(R), 'G8 「码」按钮走 mermaidUserSetView');
+ok(/bGraph\.addEventListener\('click', \(\) => mermaidUserSetView\(wrap, 'graph'\)\)/.test(R), 'G9 「图」按钮走 mermaidUserSetView');
+ok(/mermaidViewPref\.set\(src, view\)/.test(R), 'G10 mermaidUserSetView 会写入偏好 Map');
+// 反例：按钮不得再直连 mermaidSetView
+ok(R.indexOf("bCode.addEventListener('click', () => mermaidSetView(") < 0
+  && R.indexOf("bGraph.addEventListener('click', () => mermaidSetView(") < 0,
+  'G11 ★ 按钮已无「直连 mermaidSetView」残留（否则重渲吞选择）');
+ok(/wrap\.dataset\.mmdView = isGraph \? 'graph' : 'code'/.test(R), 'G12 mermaidSetView 同步写 dataset.mmdView（可读真源）');
+
+hasTeeth('G 回放偏好', (src) => /mermaidViewPref\.get\(wrap\.dataset\.mmdSrc\) === 'code'/.test(src),
+  R, R.replace("mermaidViewPref.get(wrap.dataset.mmdSrc) === 'code'", 'false'));
+hasTeeth('G 成功分支条件式', (src) => /if \(wrap\.dataset\.mmdView !== 'code'\) mermaidSetView\(wrap, 'graph'\)/.test(src),
+  R, R.replace("if (wrap.dataset.mmdView !== 'code') mermaidSetView(wrap, 'graph');", "mermaidSetView(wrap, 'graph');"));
+hasTeeth('G 按钮走 userSetView', (src) => src.indexOf("mermaidUserSetView(wrap, 'code')") >= 0 && src.indexOf("mermaidUserSetView(wrap, 'graph')") >= 0,
+  R, R.replace("mermaidUserSetView(wrap, 'code')", "mermaidSetView(wrap, 'code')"));
+
+// ============================================================
 console.log('\n============================================');
 console.log('  v2.13 mermaid 图/码切换门禁：' + pass + ' 通过 / ' + fail + ' 失败');
 console.log('============================================');

@@ -188,6 +188,70 @@ const MD_PLAIN = '# 普通代码\n\n```js\nconst a = 1;\nconsole.log(a);\n```\n'
   ok(await ev("!!(window.mermaid && typeof window.mermaid.render === 'function')"), 'H2 mermaid 库已挂 globalThis');
   ok(await ev("document.querySelectorAll('script[src*=mermaid]').length") === 1, 'H3 懒加载 <script> 恰 1 个（单例）');
 
+  // ---------- J. 任务 A：弹窗固定尺寸（Agent/Skill/MCP 等高） ----------
+  console.log('\n===== J. 任务 A 弹窗固定尺寸（Agent/Skill/MCP 等高）=====');
+  await ev("openAiLibManager()");
+  await poll("!el('modal-mask').classList.contains('hidden')", true, 8000);
+  await sleep(500);
+  const boxH = "document.getElementById('modal-box').getBoundingClientRect().height";
+  const jHeights = [];
+  for (const k of ['agent', 'skill', 'mcp', 'agent']) {
+    await ev("activateResTab('" + k + "')");
+    await sleep(350);
+    jHeights.push(await ev(boxH));
+  }
+  console.log('  [diag] #modal-box 高度序列(agent/skill/mcp/agent) = ' + JSON.stringify(jHeights));
+  const jMax = Math.max.apply(null, jHeights), jMin = Math.min.apply(null, jHeights);
+  ok(jHeights.length === 4 && jMax - jMin < 0.5, 'J1 ★ 四读 #modal-box 两两差 < 0.5px（不写死数值）', JSON.stringify(jHeights));
+  const jPanel = await ev("(function(){var s=getComputedStyle(el('res-panel'));return JSON.stringify({h:s.height,mh:s.maxHeight,oy:s.overflowY});})()");
+  console.log('  [diag] .res-panel computed = ' + jPanel);
+  const Jp = JSON.parse(jPanel);
+  const num = (v) => parseFloat(v) || 0;
+  ok(num(Jp.h) > 0 && Math.abs(num(Jp.h) - num(Jp.mh)) < 0.5, 'J2 ★ .res-panel computed height === maxHeight', jPanel);
+  ok(Jp.oy === 'auto', 'J3 .res-panel overflow-y = auto');
+  await ev("closeModal(null)");
+  ok(await poll("el('modal-mask').classList.contains('hidden')", true, 4000), 'J4 收尾：弹窗已关闭');
+
+  // ---------- K. 视图偏好跨重渲保持（真链路 cm.setValue → renderPreview） ----------
+  console.log('\n===== K. 视图偏好跨重渲保持（真链路）=====');
+  await ev("window.__kBackup = { prev: document.body.dataset.preview || '', rel: (typeof currentRel !== 'undefined' ? currentRel : ''),"
+    + " val: (typeof cm !== 'undefined' && cm && typeof cm.getValue === 'function') ? cm.getValue() : '' }; 1");
+  // 置预览态；renderPreview 对 .txt 走纯文本分支会短路 → 临时改成 .md
+  await ev("document.body.dataset.preview = 'on'; if (typeof currentRel !== 'undefined' && /\\.txt$/i.test(currentRel || '')) currentRel = 'probe-k.md'; 1");
+  const mdK = '# 图\n\n```mermaid\ngraph TD\nA-->B\n```\n'; // 真换行（JSON.stringify 生成，非字面 \n）
+  await ev("cm.setValue(" + JSON.stringify(mdK) + ")");
+  await ev("renderPreview()");
+  await poll("!!previewPaneEl.querySelector('.md-mermaid-graph svg')", true, 20000);
+  ok(await ev("!!previewPaneEl.querySelector('.md-mermaid-wrap')"), 'K1 setValue→renderPreview 后 wrap 存在');
+  ok(await ev("!previewPaneEl.querySelector('.md-mermaid-wrap').classList.contains('is-code')"), 'K2 首渲默认图视图');
+  await ev("previewPaneEl.querySelectorAll('.md-mermaid-btn')[0].click(); 1");
+  ok(await ev("previewPaneEl.querySelector('.md-mermaid-wrap').classList.contains('is-code')"), 'K3 点「码」→ 码视图');
+  // 再重渲（等价「继续敲字 300ms 防抖后重渲」）→ 修复前此处必被吞回图
+  await ev("renderPreview()");
+  await poll("!!previewPaneEl.querySelector('.md-mermaid-wrap')", true, 20000);
+  await sleep(400);
+  const kdiag = await ev("(function(){var w=previewPaneEl.querySelector('.md-mermaid-wrap');"
+    + "return JSON.stringify({isCode:w?w.classList.contains('is-code'):false,"
+    + "preDisp:w?getComputedStyle(w.querySelector('pre.md-mermaid')).display:null,mmdView:w?w.dataset.mmdView:null});})()");
+  console.log('  [diag] 重渲后视图诊断 = ' + kdiag);
+  const Kd = JSON.parse(kdiag);
+  ok(Kd.isCode, 'K4 ★ 重渲后仍停在「码」视图（修复前必红：会被吞回图）', kdiag);
+  ok(Kd.preDisp !== 'none', 'K5 重渲后码视图仍可见');
+  ok(Kd.mmdView === 'code', 'K6 dataset.mmdView === code（可读真源）');
+  // 反向：切回图 → 再重渲仍图
+  await ev("previewPaneEl.querySelectorAll('.md-mermaid-btn')[1].click(); 1");
+  ok(await ev("!previewPaneEl.querySelector('.md-mermaid-wrap').classList.contains('is-code')"), 'K7 点「图」→ 回图视图');
+  await ev("renderPreview()");
+  await poll("!!previewPaneEl.querySelector('.md-mermaid-graph svg')", true, 20000);
+  await sleep(400);
+  ok(await ev("!previewPaneEl.querySelector('.md-mermaid-wrap').classList.contains('is-code')"), 'K8 ★ 重渲后仍停图视图（偏好双向生效）');
+  ok(await ev("!!previewPaneEl.querySelector('.md-mermaid-graph svg')"), 'K9 重渲后图 svg 在场');
+  await ev("if (window.__kBackup) { document.body.dataset.preview = window.__kBackup.prev;"
+    + " try { currentRel = window.__kBackup.rel; } catch (_) {}"
+    + " if (typeof cm !== 'undefined' && cm && typeof cm.setValue === 'function') cm.setValue(window.__kBackup.val); } 1");
+  ok(await ev("(function(){var b=window.__kBackup;return document.body.dataset.preview === (b?b.prev:'') && (typeof currentRel==='undefined' || currentRel === b.rel);})()"),
+    'K10 原值已复原（dataset.preview / currentRel / 编辑器内容）');
+
   // ---------- I. 清理 ----------
   console.log('\n===== I. 清理 =====');
   await ev("previewPaneEl.innerHTML = " + JSON.stringify(origPreview) + "; 1");
