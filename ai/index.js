@@ -233,7 +233,8 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
       exposed: cfg.exposed !== false, // fail-open：仅显式 false 才算关闭
       allowAppend: cfg.allowAppend !== false, // fail-open：仅显式 false 才算关闭（与 exposed 同口径）
       shim: { ready: shim.exists, path: shim.path, exists: shim.exists }, // 只报事实，不因 dev 态谎报
-      launch: { command: process.execPath, args: ['--glean-mcp'], shimCommand: shim.path },
+      // M1.5 补丁：args 必须带 app 入口（与 shim 同形态）。缺入口时 node/electron 把 --glean-mcp 当选项 → bad option。
+      launch: { command: process.execPath, args: [appPathOf(), '--glean-mcp'], shimCommand: shim.path },
       libraryBinding: lib
         ? { bound: true, libraryId: lib.id, name: lib.name, path: lib.path, warning: null }
         : { bound: false, libraryId: null, name: null, path: null, warning: '未选择文档库，外部客户端将拿不到任何文档' },
@@ -257,8 +258,9 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
   //
   // 硬要求逐条落地：
   //   ① spawn 显式注入 ELECTRON_RUN_AS_NODE='1'（shim 的全部意义；无此 env 会起完整 Electron）
-  //   ② 开发态（execPath 以 electron.exe 结尾）→ [<app 路径>, '--glean-mcp']；打包态 → ['--glean-mcp']
-  //       （打包态直接复刻 shim 的调用形态 `Glean.exe --glean-mcp`，不经 cmd.exe → 单进程、免 shell 转义、kill 干净）
+  //   ② 两态统一下发 [<app 路径>, '--glean-mcp']（M1.5 补丁）：app 路径开发态=仓库根、打包态=resources/app.asar。
+  //       直接复刻 shim 的调用形态（`<exe> <app 入口> --glean-mcp`），不经 cmd.exe → 单进程、免 shell 转义、kill 干净。
+  //       ★ 不得退回只传 ['--glean-mcp']：缺 app 入口时 node/electron 会把 --glean-mcp 当命令行选项 → bad option，握手必败。
   //   ③ stdio 按 \n 分帧：处理「一行多条」「JSON 跨 chunk」——绝不做 split('\n')[0]
   //   ④ 每步独立超时（initialize / tools/list 各自）+ 总超时兜底
   //   ⑤ 成功/失败/超时/异常四条路径都收尾（Windows 用 taskkill /F /T /PID 兜底，连子进程一并收）
@@ -297,7 +299,7 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
 
   function mcpProbe() {
     const devMode = /(^|[\\/])electron\.exe$/i.test(String(process.execPath));
-    const args = devMode ? [appPathOf(), '--glean-mcp'] : ['--glean-mcp'];
+    const args = [appPathOf(), '--glean-mcp']; // M1.5 补丁：两态统一带 app 入口（见上方 ②），否则 bad option
     const shown = args.map((a) => (/\s/.test(a) ? '"' + a + '"' : a)).join(' ');
     const launch = process.execPath + ' ' + shown + '（ELECTRON_RUN_AS_NODE=1）';
     const steps = [];
