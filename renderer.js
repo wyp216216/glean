@@ -131,6 +131,12 @@ const dateFilterEl = el('date-filter');
 const statusFullscreenEl = el('status-fullscreen');
 const statusShortcutsEl = el('status-shortcuts');
 const shortcutPanelEl = el('shortcut-panel');
+// v2.13 M1.3：AI 资源面板（Agent / Skill / MCP 三页签）容器 —— index.html 静态节点。
+// ★★ 必须**模块顶层**缓存（照 :133 范式）：closeModal() 关闭时会执行
+//    el('modal-body').innerHTML = ''，把本节点从文档 detach；此后 getElementById('res-panel')
+//    永远返回 null → 第二次打开「技能库」MCP 页签就永久消失（真 bug，非假想）。
+//    appendChild 会自动把节点从旧父级搬走，故用同一变量重复 append 是幂等且安全的。
+const resPanelEl = el('res-panel');
 
 // ============================================================
 // ===== v2.12 编辑器内核：CodeMirror 5（替代 textarea）=====
@@ -5276,17 +5282,293 @@ function buildAiLibBody(box) {
     }
   }
 }
+// ==================================================================
+// v2.13 M1.3 · AI 资源面板：三页签容器（Agent / Skill / MCP）
+// 契约：docs/v2.13 主进程方案（tool use 与 MCP）.md §6.3；UI 规范要点 §D1 / §D5
+// 纪律：① 渲染层零 fs（一切 IO 走 window.api.* IPC）
+//       ② 不新增 IPC 通道（main.js 有 ipcMain.handle 计数门禁 === 33）
+//       ③ DOM 只用既有 id/class；不加第三方库；不新增硬编码色值
+//       ④ MCP 页签**单一真源**：一切状态由 aiMcpServerGet/Set 返回的 view 派生，
+//          渲染层不维护本地状态副本（写后就地重渲染）
+// ==================================================================
+let resActiveTab = 'skill';   // 当前激活页签（默认 Skill：保持「点技能库看到的原样」）
+let resPanelInited = false;   // 事件只绑一次（节点常驻文档，detach/reattach 不丢监听）
+let mcpLastView = null;       // 最近一次 renderMcpPane 的 view（供 [复制 shim] 取全路径）
+
+// 切页签：三 pane 的 hidden + 三 tab 的 aria-selected / tabindex（roving）同步；
+// 切到 MCP 时拉最新配置再渲染，避免显示陈旧值。
+async function activateResTab(name) {
+  const order = ['agent', 'skill', 'mcp'];
+  if (order.indexOf(name) < 0) return;
+  resActiveTab = name;
+  for (const k of order) {
+    const tab = el('res-tab-' + k);
+    const pane = el('res-pane-' + k);
+    const on = k === name;
+    if (tab) {
+      tab.setAttribute('aria-selected', on ? 'true' : 'false');
+      tab.tabIndex = on ? 0 : -1;
+      tab.classList.toggle('active', on);   // 兼容既有 .active 视觉钩子（UI 侧亦可用 [aria-selected]）
+    }
+    if (pane) pane.classList.toggle('hidden', !on);
+  }
+  if (name === 'mcp') await loadMcpPane();
+}
+
+// 拉取 MCP 配置并渲染（切到 MCP 页签时调用）
+async function loadMcpPane() {
+  try {
+    const r = await window.api.aiMcpServerGet();
+    if (!r || r.ok === false) { toast('读取 MCP 配置失败：' + ((r && r.error) || '未知错误'), true); return; }
+    renderMcpPane(r);
+  } catch (e) {
+    toast('读取 MCP 配置失败：' + ((e && e.message) || e), true);
+  }
+}
+
+// toolAllow 当前勾选集（写回用）。空数组 = 用户主动全关，**合法状态**，原样提交。
+function mcpCheckedTools() {
+  return Array.from(document.querySelectorAll('input[data-mcp-tool]'))
+    .filter((i) => i.checked)
+    .map((i) => i.dataset.mcpTool);
+}
+
+// 写回：成功后一律以返回的 config 重渲染；失败给可见提示，不静默吞。
+async function mcpSet(patch) {
+  try {
+    const r = await window.api.aiMcpServerSet(patch);
+    if (!r || r.ok === false) { toast('保存 MCP 配置失败：' + ((r && r.error) || '未知错误'), true); return; }
+    renderMcpPane(r.config);
+  } catch (e) {
+    toast('保存 MCP 配置失败：' + ((e && e.message) || e), true);
+  }
+}
+
+// MCP 页签渲染：一切由 view 派生（单一真源）
+function renderMcpPane(view) {
+  if (!view) return;
+  mcpLastView = view;
+
+  // ① exposed 总闸
+  const exposedBtn = el('mcp-exposed');
+  if (exposedBtn) {
+    const exposed = !!view.exposed;
+    exposedBtn.setAttribute('aria-checked', exposed ? 'true' : 'false');
+    const onHint = el('mcp-exposed-on');
+    const offHint = el('mcp-exposed-off');
+    if (onHint) onHint.classList.toggle('hidden', !exposed);
+    if (offHint) offHint.classList.toggle('hidden', exposed);
+    exposedBtn.setAttribute('aria-describedby', exposed ? 'mcp-exposed-on' : 'mcp-exposed-off');
+  }
+
+  // ② autoShim
+  const shimBtn = el('mcp-auto-shim');
+  if (shimBtn) shimBtn.setAttribute('aria-checked', view.autoShim ? 'true' : 'false');
+
+  // ③ toolAllow → 每个工具 checkbox（6 行静态、顺序已定，只做勾选同步）
+  const allow = Array.isArray(view.toolAllow) ? view.toolAllow : [];
+  document.querySelectorAll('input[data-mcp-tool]').forEach((inp) => {
+    inp.checked = allow.indexOf(inp.dataset.mcpTool) >= 0;
+  });
+
+  // ④ allowAppend 独立总闸
+  // 由后端 ai:mcp:server:get 直接回传（e120063 已落地该字段，不再是过渡桥接）。
+  // 用 !== false 而非 !!：与后端 fail-open 同口径 —— 字段缺失时行为是「允许」而非「禁止」，不误伤写入口。
+  const allowAppend = view.allowAppend !== false;
+  const apBtn = el('mcp-allow-append');
+  if (apBtn) apBtn.setAttribute('aria-checked', allowAppend ? 'true' : 'false');
+  // .is-gated 只做视觉降权；toolAllow 与 allowAppend 是两个独立维度 → **不 disabled** 该 checkbox
+  const apInput = document.querySelector('input[data-mcp-tool="append_diary"]');
+  const apRow = apInput ? apInput.closest('.mcp-tool-row') : null;
+  if (apRow) apRow.classList.toggle('is-gated', !allowAppend);
+
+  // ⑤ libraryBinding（name / path / bound===false 时 warning）
+  const lb = view.libraryBinding || {};
+  const nameEl = el('mcp-lib-name');
+  const pathEl = el('mcp-lib-path');
+  if (nameEl) nameEl.textContent = lb.name ? String(lb.name) : '—';
+  if (pathEl) pathEl.textContent = lb.path ? String(lb.path) : '—';
+  const warnEl = el('mcp-lib-warning');
+  if (warnEl) {
+    if (lb.bound === false && lb.warning) {
+      warnEl.textContent = String(lb.warning);
+      warnEl.classList.remove('hidden');
+    } else {
+      warnEl.textContent = '';
+      warnEl.classList.add('hidden');
+    }
+  }
+
+  // ⑥ shim 路径：文本填 basename，title 填全路径；未生成时给**可见**状态（文本后缀 + 弱化色）
+  const shim = view.shim || {};
+  const shimPathEl = el('mcp-shim-path');
+  if (shimPathEl) {
+    const full = shim.path ? String(shim.path) : '';
+    const base = full ? full.split(/[\\/]/).pop() : 'glean-mcp.cmd';
+    const notReady = shim.ready === false;
+    shimPathEl.textContent = notReady ? (base + '（未生成）') : base;
+    shimPathEl.title = full || base;
+    shimPathEl.style.color = notReady ? 'var(--text-dim)' : '';   // 颜色走变量（零新增硬编码色值）
+  }
+}
+
+// 统一复制到剪贴板（失败给可见提示）
+async function mcpCopyText(text, label) {
+  if (!text) { toast('没有可复制的内容', true); return; }
+  try {
+    await navigator.clipboard.writeText(text);
+    toast('已复制' + (label || ''));
+  } catch (_) {
+    toast('复制失败，请手动复制：' + text, true);
+  }
+}
+
+// [生成配置]：面板内**就地**展开「两格式二选一」。
+// ★ 不用 openModal：本应用只有一个共享弹层 DOM（#modal-box），openModal 会
+//   modal-body.innerHTML='' + appendChild → 再次调用会清空当前 modal body、把资源面板 detach，
+//   且无法嵌套。故用面板内联选择行（不动 index.html / 不加 CSS），两格式都能取到 copyConfig 分支。
+function toggleMcpGenConfig() {
+  const pane = el('res-pane-mcp');
+  if (!pane) return;
+  const genBtn = el('mcp-gen-config');
+  // 收起选择行 + 把焦点还给入口按钮（焦点落在被移除节点上会掉回 <body>，键盘用户丢失位置）
+  const closeRow = () => {
+    const r = pane.querySelector('#mcp-gen-row');
+    if (r) r.remove();
+    if (genBtn) genBtn.focus();
+  };
+  const existing = pane.querySelector('#mcp-gen-row');
+  if (existing) { closeRow(); return; }   // 再点收起
+  const row = document.createElement('div');
+  row.id = 'mcp-gen-row';
+  row.className = 'ai-lib-toolbar';
+  const tip = document.createElement('span');
+  tip.className = 'ai-lib-status';
+  tip.textContent = '选择配置格式：';
+  row.appendChild(tip);
+  const mk = (label, fmt) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = label;
+    b.addEventListener('click', async () => {
+      try {
+        const r = await window.api.aiMcpServerCopyConfig(fmt);
+        if (!r || r.ok === false) { toast('生成配置失败：' + ((r && r.error) || '未知错误'), true); return; }
+        await mcpCopyText(r.text, '配置片段（' + label + '）');
+      } catch (e) {
+        toast('生成配置失败：' + ((e && e.message) || e), true);
+      }
+      closeRow();   // 复制后自动收起 + 还焦点
+    });
+    row.appendChild(b);
+  };
+  mk('Claude Desktop', 'claudeDesktop');
+  mk('通用 JSON', 'generic');
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.textContent = '取消';
+  cancel.addEventListener('click', closeRow);
+  row.appendChild(cancel);
+  // Esc 收起 + 还焦点（全局 Esc 不关弹窗，无需 stopPropagation）
+  row.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeRow();
+  });
+  const toolbar = pane.querySelector('.ai-lib-toolbar');   // 第一个 = [生成配置][自检] 行
+  if (toolbar && toolbar.parentNode) toolbar.parentNode.insertBefore(row, toolbar.nextSibling);
+  else pane.appendChild(row);
+  // 展开后把焦点送到第一个格式按钮（键盘可达）
+  const firstBtn = row.querySelector('button');
+  if (firstBtn) firstBtn.focus();
+}
+
+// 一次性初始化：页签点击 / 键盘 + MCP 控件事件（节点常驻文档 → 只绑一次即可）
+function initResPanel() {
+  if (resPanelInited) return;
+  if (!resPanelEl) return;
+  resPanelInited = true;
+
+  // 页签点击
+  for (const k of ['agent', 'skill', 'mcp']) {
+    const tab = el('res-tab-' + k);
+    if (tab) tab.addEventListener('click', () => { activateResTab(k); });
+  }
+  // 页签键盘：← →（循环）/ Home / End —— 移动焦点并激活（绑在页签条容器上）
+  const tabsBar = resPanelEl.querySelector('.res-tabs');
+  if (tabsBar) {
+    tabsBar.addEventListener('keydown', (e) => {
+      const order = ['agent', 'skill', 'mcp'];
+      const idx = order.indexOf(resActiveTab);
+      let next = null;
+      if (e.key === 'ArrowRight') next = order[(idx + 1) % order.length];
+      else if (e.key === 'ArrowLeft') next = order[(idx - 1 + order.length) % order.length];
+      else if (e.key === 'Home') next = order[0];
+      else if (e.key === 'End') next = order[order.length - 1];
+      else return;
+      e.preventDefault();
+      activateResTab(next).then(() => { const t = el('res-tab-' + next); if (t) t.focus(); });
+    });
+  }
+
+  // 三个开关：点击 → 取反当前 aria-checked 后写回
+  const bindSwitch = (id, key) => {
+    const b = el(id);
+    if (!b) return;
+    b.addEventListener('click', () => {
+      const cur = b.getAttribute('aria-checked') === 'true';
+      mcpSet({ [key]: !cur });
+    });
+  };
+  bindSwitch('mcp-exposed', 'exposed');
+  bindSwitch('mcp-auto-shim', 'autoShim');
+  bindSwitch('mcp-allow-append', 'allowAppend');
+
+  // 工具勾选：收集当前所有 checked → toolAllow（空数组合法，不兜底回全选）
+  document.querySelectorAll('input[data-mcp-tool]').forEach((inp) => {
+    inp.addEventListener('change', () => { mcpSet({ toolAllow: mcpCheckedTools() }); });
+  });
+
+  // 复制 shim 路径
+  const copyBtn = el('mcp-copy-shim');
+  if (copyBtn) copyBtn.addEventListener('click', () => {
+    const p = (mcpLastView && mcpLastView.shim && mcpLastView.shim.path) || '';
+    mcpCopyText(p, 'shim 路径');
+  });
+
+  // 生成配置（两格式二选一）
+  const genBtn = el('mcp-gen-config');
+  if (genBtn) genBtn.addEventListener('click', toggleMcpGenConfig);
+
+  // ★ #mcp-probe 保持 disabled、不接线（归 M1.4）
+}
+
 async function openAiLibManager() {
   await loadAiAgents();
-  const box = document.createElement('div');
-  buildAiLibBody(box);
+  if (!resPanelEl) {
+    // 三页签容器未就绪（index.html 缺 #res-panel）→ 明确报错，不静默白屏
+    toast('AI 资源面板结构缺失（#res-panel 未就绪）', true);
+    return;
+  }
+  initResPanel();
+  // ① 先挂容器进 modal body（openModal 内部 appendChild）；② 再去 hidden；③ 注入 Skill 内容
   openModal({
-    title: '技能库（glean-ai/）',
+    title: 'AI 资源（Skill / MCP）',
     message: '',
     size: 'l',
-    body: box,
+    body: resPanelEl,
     okText: '完成',
   });
+  resPanelEl.classList.remove('hidden');
+  resPanelEl.removeAttribute('hidden');
+  const skillPane = el('res-pane-skill');
+  if (skillPane) buildAiLibBody(skillPane);   // 行为零变化：内容原样进 Skill 页签
+  // 初始页签跟随 index.html 的 aria-selected（单一真源是 DOM，不硬编码 ——
+  // 日后 UI 侧改默认值只需改 HTML，无需再动 renderer.js）
+  const tabOrder = ['agent', 'skill', 'mcp'];
+  const initialTab = tabOrder.find((k) => {
+    const t = el('res-tab-' + k);
+    return t && t.getAttribute('aria-selected') === 'true';
+  }) || 'skill';
+  activateResTab(initialTab);
 }
 
 // ---------- 块 C：引用 chips 行 + 引用选择弹窗 ----------
