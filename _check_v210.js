@@ -40,6 +40,7 @@ function section(t) { console.log('\n========== ' + t + ' =========='); }
   const HTML = readSrc('index.html');
   const CSS = readSrc('styles.css');
   const MCP = readSrc('mcp-server.js');
+  const GT = readSrc('tools/glean-tools.js'); // v2.13 M1.1：MCP 工具实现已抽至此（walk 扫描闸口 / resolveDoc 寻址锚点随迁）
   const AIIDX = readSrc('ai/index.js');
   const AG = readSrc('ai/agents.js');
   const PKG = JSON.parse(readSrc('package.json'));
@@ -201,9 +202,9 @@ function section(t) { console.log('\n========== ' + t + ' =========='); }
     'HTML/PDF 导出基名兼容 .txt（导出名不带后缀）');
   // —— M1 / S2：钉死 MCP 的「扫描闸口表达式」本身 ——
   //   旧断言只查 .txt 字样（命中的是 resolveDoc 的寻址代码）→ 假阳性，把 M1 洗白成 PASS。
-  const mcpGate = /else if \(e\.isFile\(\) && \/\\\.\(md\|markdown\|txt\)\$\/i\.test\(e\.name\)\) \{/.test(MCP);
+  const mcpGate = /else if \(e\.isFile\(\) && \/\\\.\(md\|markdown\|txt\)\$\/i\.test\(e\.name\)\) \{/.test(GT);
   ok(mcpGate, 'M1/S2：mcp-server walk() 扫描闸口本身纳入 .txt（锚定闸口表达式，非字样）');
-  ok(mcpGate && /d\.rel === k \+ '\.md' \|\| d\.rel === k \+ '\.txt'/.test(MCP),
+  ok(mcpGate && /d\.rel === k \+ '\.md' \|\| d\.rel === k \+ '\.txt'/.test(GT),
     'M1：txt 既进扫描闸口、又进 resolveDoc 寻址（漏闸口则 txt 寻址是死代码）');
   // —— S7：新建已带 `.md/.markdown/.txt` 后缀 → 原样保留（消除「笔记.txt.md」双后缀怪名） ——
   ok((Ms.match(/\\\.\(md\|markdown\|txt\)\$\/i\.test\(v\.name\) \? v\.name : v\.name \+ '\.md'/g) || []).length >= 2,

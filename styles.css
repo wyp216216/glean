@@ -3493,3 +3493,94 @@ body[data-theme='mo'] {
   .ov-skel i { animation: none; opacity: 0.6; }   /* 去掉过程、保住状态可辨 */
   .ov-card { transition: none; }
 }
+
+/* ============================================================
+   v2.13 M1.3 · MCP 页签（静态骨架）
+   块Ⅰ 服务端（Glean 作为 MCP Server）= 本期实现 / 块Ⅱ 外部 MCP 服务器 = 本期占位
+   来源：docs/v2.13 UI 规范要点.md §D5；docs/v2.13 主进程方案（tool use 与 MCP）.md §6.1/§6.2/§6.4
+   ★ 零硬编码色值：全部走既有令牌，兼容全部 18 套主题（不含任何字面量色值）。
+   ★ 复用既有面板语言：.ai-lib-group / .ai-lib-tip / .ai-lib-item / .ai-lib-chk /
+     .ai-lib-badge / .ai-lib-toolbar；本段只补 MCP 专属结构（.mcp-*）。
+   ★ 动效只走既有令牌（--motion-fast / --motion-normal / --ease-out / --ease-inout）。
+   ============================================================ */
+.res-pane { display: block; }
+
+/* ---- 开关行：左侧「标题 + 说明」，右侧 Switch ---- */
+.mcp-row { display: flex; align-items: flex-start; gap: 10px; margin: 8px 0; }
+.mcp-row-main { flex: 1; min-width: 0; }
+.mcp-row-title { font-size: 12px; color: var(--text); font-weight: 600; }
+.mcp-row-hint { font-size: 11px; color: var(--text-dim); line-height: 1.6; margin-top: 2px; }
+
+/* ---- Switch（role="switch"）——承既有胶囊语言：track + knob，激活走 --accent ---- */
+.mcp-switch {
+  flex: none;
+  position: relative;
+  width: 38px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--bg);   /* 用卡片底 --bg（而非弹层底 --panel）→ 与弹层底形成可见胶囊 */
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--ease-out),
+              border-color var(--motion-fast) var(--ease-out);
+}
+.mcp-switch .mcp-switch-knob {
+  position: absolute;
+  top: 1px;
+  left: 1px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--text-dim);   /* ★ 关闭 = 中性色，不表坏（无 red/green 语义） */
+  box-shadow: 0 1px 3px var(--shadow);
+  transition: transform var(--motion-normal) var(--ease-inout),
+              background-color var(--motion-fast) var(--ease-out);
+}
+.mcp-switch[aria-checked='true'] { background: var(--accent); border-color: var(--accent); }
+.mcp-switch[aria-checked='true'] .mcp-switch-knob { background: var(--on-accent); transform: translateX(16px); }
+.mcp-switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.mcp-switch:disabled { opacity: 0.35; cursor: default; }
+
+/* ---- 只读参数键值行 ---- */
+.mcp-kv { display: flex; align-items: center; gap: 8px; padding: 2px 0; font-size: 11px; }
+.mcp-kv-k { flex: none; width: 68px; color: var(--text-dim); }
+.mcp-kv-v {
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+  font-family: var(--font-mono, monospace);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mcp-copy { flex: none; font-size: 11px; padding: 2px 8px; }
+
+/* ---- 工具清单行：勾选 + 名称 + 风险徽标（复用 .ai-lib-chk / .ai-lib-badge） ---- */
+.mcp-tool-row { padding: 3px 0; justify-content: flex-start; }
+.mcp-tool-name { font-family: var(--font-mono, monospace); }
+.mcp-tool-row .ai-lib-badge { margin-left: auto; }
+/* §C3 read 档徽标：--text-dim / 透明（区别于默认 warning 的写档） */
+.ai-lib-badge.read { background: transparent; color: var(--text-dim); }
+/* ★ 门控视觉钩子：allowAppend 关闭时（接线切换）令 append_diary 行降权 —— 本期只落样式，不写联动 JS */
+.mcp-tool-row.is-gated { opacity: 0.5; }
+.mcp-tool-row.is-gated .mcp-tool-name { color: var(--text-dim); }
+
+/* ---- 绑定库「启动时」标记 ---- */
+.mcp-bind-flag {
+  font-size: 10px;
+  color: var(--warning);
+  background: var(--warning-bg);
+  border-radius: 999px;
+  padding: 1px 8px;
+  margin-left: 6px;
+}
+
+/* ---- 块Ⅱ 占位：整块灰置（不渲染连接行）
+   灰置靠「控件 disabled（全局 button:disabled 已降权，WCAG 1.4.3 对禁用控件豁免）+
+   说明文案走 --text-dim」表达；★ 不用 opacity 压说明文案 —— 压 opacity 会把
+   --text-dim 的对比度拖到 AA 以下（红线：可对比度硬性达标）。 ---- */
+.mcp-off-zone { display: block; }
+.mcp-off-zone .ai-lib-toolbar { margin-bottom: 0; }
+/* disabled 按钮不触发自定义 tooltip（renderer.js 跳过 t.disabled）→ 由外层承载 title */
+.tip-hold { display: inline-flex; }
