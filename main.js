@@ -1,3 +1,16 @@
+// ---------- v2.13 M1.5：无头入口分流（★ 必须发生在接触 Electron 之前）----------
+// 根因：Windows 完整 Electron 主进程无 stdin 控制台 → stdio MCP 只能走 ELECTRON_RUN_AS_NODE=1（退化为纯 Node）；
+// 而该模式下 require('electron') 不可用（dev 解析到 node_modules/electron 返回字符串 / 打包态直接 throw
+// 「Cannot find module 'electron'」）→ 任何 Electron API 调用都会崩。故把 --glean-mcp / --glean-cli 先分流给
+// 纯 Node 引导 ai/host-boot.js（全文不 require('electron')），顶层 return，不加载任何 GUI 依赖。
+const hostBoot = require('./ai/host-boot');
+const HEADLESS_MCP = process.argv.includes('--glean-mcp');
+const HEADLESS_CLI = process.argv.includes('--glean-cli');
+if (HEADLESS_MCP || HEADLESS_CLI) {
+  hostBoot.runHeadless(process.argv.slice(2));
+  return; // CJS 模块包装函数内顶层 return 合法：无头早期逃生，绝不触碰下方 Electron 依赖
+}
+
 const { app, BrowserWindow, ipcMain, dialog, shell, safeStorage, nativeTheme } = require('electron');
 const path = require('path');
 const fs = require('fs');
@@ -29,33 +42,11 @@ const DEFAULT_LIBRARY_DIRS = [
 // 便携版：exe 同级的 outputs 文件夹（换机解压即用，无需任何配置）
 const PORTABLE_SUBDIRS = ['outputs'];
 
-// ---------- v2.13 M1.2：MCP 服务端设置（④ §6.1）----------
-// tools/glean-tools.js 的 toolDefs() 是唯一工具真源；此处只留一份「已知工具名」用于配置归一/白名单校验。
-const MCP_KNOWN_TOOLS = ['list_docs', 'search_notes', 'read_note', 'recent_notes', 'list_diary', 'append_diary'];
-
-/**
- * mcpServer 设置节归一（Object.assign 浅合并会整体替换默认对象 → 缺字段须逐项补齐）。
- *   - 缺对象 / 非对象 → 用默认值重建（exposed=true, autoShim=true, allowAppend=true, toolAllow=全 6）
- *   - 布尔字段缺省/非布尔 → 取默认 true（fail-open，兼容存量）
- *   - toolAllow 非数组 → 取默认全 6 项；数组元素过滤成已知工具名并去重
- *     （过滤后为空数组「保留为空」＝用户主动全关，不回填 6 —— 与 §6.1 语义一致）
- */
-function normalizeMcpServer(raw) {
-  const defAllow = MCP_KNOWN_TOOLS.slice();
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    return { exposed: true, autoShim: true, toolAllow: defAllow, allowAppend: true };
-  }
-  const bool = (v, d) => (typeof v === 'boolean' ? v : d);
-  const allow = Array.isArray(raw.toolAllow)
-    ? [...new Set(raw.toolAllow.map((n) => String(n)).filter((n) => MCP_KNOWN_TOOLS.includes(n)))]
-    : defAllow;
-  return {
-    exposed: bool(raw.exposed, true),
-    autoShim: bool(raw.autoShim, true),
-    toolAllow: allow,
-    allowAppend: bool(raw.allowAppend, true),
-  };
-}
+// ---------- v2.13 M1.2 / M1.5：MCP 服务端设置（④ §6.1）----------
+// ★ 单一真源：MCP_KNOWN_TOOLS + normalizeMcpServer 已「搬」到 ai/host-boot.js（无头引导与 GUI 共用同一实现），
+//   本文件反向 require 回来使用 —— 禁止再在此另写一份（两份实现必然漂移）。
+//   tools/glean-tools.js 的 toolDefs() 仍是唯一工具真源；MCP_KNOWN_TOOLS 只用于配置归一/白名单校验。
+const { normalizeMcpServer } = hostBoot;
 
 function portableLibraryDirs() {
   const found = [];
@@ -292,12 +283,9 @@ const TEMPLATES = [
 // 因此提供两条逃生通道：
 //   1) 命令行加 --allow-multi-instance 或设置 EXCERPT_ALLOW_MULTI=1 → 完全跳过锁
 //   2) 正常双击时若拿不到锁，先写日志留下痕迹（便于排查），再退出
-// v2.4 F3/F4：无头模式（MCP stdio 服务 / CLI 指令）——不建窗口、不占单实例锁，可与 GUI 并存
-const HEADLESS_MCP = process.argv.includes('--glean-mcp');
-const HEADLESS_CLI = process.argv.includes('--glean-cli');
-const HEADLESS = HEADLESS_MCP || HEADLESS_CLI;
-const allowMulti = HEADLESS
-  || process.argv.includes('--allow-multi-instance')
+// v2.13 M1.5：无头开关（HEADLESS_MCP / HEADLESS_CLI）已上移到文件顶部 —— 在 require('electron') 之前分流，
+// 无头进程到不了这里；GUI 模式下二者恒假 → 本处只剩「多实例逃生闸」，行为与旧版完全一致。
+const allowMulti = process.argv.includes('--allow-multi-instance')
   || process.env.EXCERPT_ALLOW_MULTI === '1';
 const gotLock = allowMulti ? true : app.requestSingleInstanceLock();
 bootstrap();
@@ -489,28 +477,9 @@ function bootstrap() {
   }
   saveSettings();
 
-  // ---------- v2.4 F3/F4 无头模式：MCP stdio 服务 / CLI 指令 ----------
-  // 必须放在 settings 初始化之后（payload 引用 settings/activeLib）；
-  // 独立分支：不迁移 userData、不注册 GUI IPC、不建窗口。
-  if (HEADLESS) {
-    const payload = {
-      version: app.getVersion(),
-      activeLib,
-      findLib,
-      settings,
-      exePath: process.execPath,
-      diag,
-      done: (code) => app.exit(Number(code) || 0), // CLI 执行完退出（MCP 模式不调用）
-    };
-    try {
-      if (HEADLESS_MCP) require('./mcp-server').runMcp(payload);
-      else require('./mcp-server').runCli(payload, process.argv.slice(2));
-    } catch (err) {
-      process.stderr.write('[glean] headless error: ' + ((err && err.stack) || err) + '\n');
-      app.exit(1);
-    }
-    return;
-  }
+  // ---------- v2.13 M1.5：无头分支已上移至文件顶部（旧 v2.4 F3/F4 分支为死路径，见文件头注释）----------
+  // 无头启动（MCP / CLI）现由 ai/host-boot.js 承接：main.js 顶层分流后即 require('./mcp-server').runMcp / runCli，
+  // 不建窗口、不迁移 userData、不注册 GUI IPC。此处 HEADLESS 分支删除后，GUI 模式零行为变化（HEADLESS 在 GUI 恒假）。
 
   // ---------- v2.2 #13 标题栏 overlay 配色（与 renderer.js THEMES 的 panel/text 一一对应）----------
   // 主进程无法 require 渲染层常量，故此处单点维护一份「theme id → { color, symbol }」映射；
@@ -2105,7 +2074,13 @@ function bootstrap() {
   // ---------- v2.4 F4：CLI / MCP 入口 shim（写进 exe 同目录，MCP 客户端与命令行直接引用） ----------
   // ELECTRON_RUN_AS_NODE 必须在进程启动前设置，只能靠 cmd shim 承担；portable 目录可写，失败静默。
   // v2.13 M1.2：抽出 mcpShimPath / ensureMcpShim 供 ai:mcp:server:ensureShim 复用（启动行为不变）。
-  const MCP_SHIM_CONTENT = '@echo off\r\nset ELECTRON_RUN_AS_NODE=1\r\n"%~dp0Glean.exe" --glean-mcp %*\r\n';
+  // v2.13 M1.5 ★ 根因修复：旧内容 `"%~dp0Glean.exe" --glean-mcp` 在 ELECTRON_RUN_AS_NODE=1 下，
+  //   参数被当成 Node 选项 → `bad option: --glean-mcp`，app 从未加载（shim 自 v2.4 起是坏的）。
+  //   修法：显式传入 app 入口脚本 `resources\app.asar`（Node 视其后的 --glean-mcp 为脚本参数，落进 process.argv）。
+  //   入口脚本走 asar 形态（Electron 在 RUN_AS_NODE 下仍保留 asar 的 fs 支持）；app 路径必须在参数前。
+  const SHIM_APP_ENTRY = '"%~dp0resources\\app.asar"';
+  const MCP_SHIM_CONTENT = '@echo off\r\nset ELECTRON_RUN_AS_NODE=1\r\n' + SHIM_APP_ENTRY + ' --glean-mcp %*\r\n';
+  const CLI_SHIM_CONTENT = '@echo off\r\nset ELECTRON_RUN_AS_NODE=1\r\n' + SHIM_APP_ENTRY + ' --glean-cli %*\r\n';
   function mcpShimPath() {
     return path.join(path.dirname(process.execPath), 'glean-mcp.cmd');
   }
@@ -2140,7 +2115,8 @@ function bootstrap() {
       if (process.execPath.endsWith('electron.exe')) return; // 开发态不生成
       const shims = [
         ['glean-mcp.cmd', MCP_SHIM_CONTENT],
-        ['glean.cmd', '@echo off\r\n"%~dp0Glean.exe" --glean-cli %*\r\n'],
+        // v2.13 M1.5：glean.cmd 同根因（缺入口脚本 + 缺 RUN_AS_NODE）→ 一并修复，否则 CLI 无 stdout。
+        ['glean.cmd', CLI_SHIM_CONTENT],
       ];
       for (const [name, content] of shims) {
         const p = path.join(exeDir, name);

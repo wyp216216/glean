@@ -164,8 +164,14 @@ function httpGetJson(url) {
   ok(libPath === (lb.path ? String(lb.path) : '—'), "绑定库路径渲染", 'dom=' + libPath.slice(0, 60));
   const warnHidden = await ev("el('mcp-lib-warning').classList.contains('hidden')");
   ok(warnHidden === !(lb.bound === false && lb.warning), "绑定库 warning 显隐正确", 'hidden=' + warnHidden);
-  // probe 仍 disabled
-  ok((await ev("el('mcp-probe').disabled")) === true, "#mcp-probe 仍 disabled（未接线）");
+  // probe 接线态（v2.13 M1.4 已接线：去 disabled + 摘陈旧 tooltip + 换真实说明）
+  // v2.13 M1.4 更新：原断言「仍 disabled（未接线）」已过期 → 翻转为「已接线」。
+  ok((await ev("el('mcp-probe').disabled")) === false, "#mcp-probe 已接线（disabled=false，M1.4）");
+  ok((await ev("(el('mcp-probe').closest('.tip-hold') ? el('mcp-probe').closest('.tip-hold').getAttribute('title') : 'NO-HOLD')")) === null,
+    "★ .tip-hold 陈旧 title 已摘除（不再有「本轮未开放」假话）");
+  ok((await ev("!!el('mcp-probe').closest('.tip-hold')")) === true, "#mcp-probe 仍在 .tip-hold 内（未动 index.html）");
+  ok((await ev("el('mcp-probe').title.indexOf('自检') >= 0 && el('mcp-probe').title.indexOf('MCP') >= 0")) === true,
+    "按钮已换接线后的真实 title");
 
   console.log('\n===== D. 写回：关掉 exposed → 重开弹窗仍在 =====');
   const before = await ev("el('mcp-exposed').getAttribute('aria-checked')");

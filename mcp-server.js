@@ -100,7 +100,11 @@ function runMcp(payload) {
     }
   }
   // Electron 主进程常驻：stdin 结束前不退出
-  const app0 = require('electron').app;
+  // v2.13 M1.5：无头引导经 ELECTRON_RUN_AS_NODE=1 启动（纯 Node），此时 require('electron') 不可用
+  // （dev 解析到 node_modules/electron 返回字符串 / 打包态直接 throw「Cannot find module 'electron'」）
+  // → 容错取 app；拿不到则用 process.exit 兜底（见下方 inp.on('end') 与 exposed=false 分支的 try/catch）。
+  let app0 = null;
+  try { app0 = require('electron').app; } catch { app0 = null; }
 }
 
 // ---------- CLI ----------

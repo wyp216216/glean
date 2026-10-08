@@ -10,8 +10,10 @@ const { EventEmitter } = require('events');
 const path = require('path');
 const fs = require('fs');
 
-let pass = 0, fail = 0;
+let pass = 0, fail = 0, skip = 0;
 const ok = (c, l) => { if (c) { pass++; console.log('  \u2713 ' + l); } else { fail++; console.log('  \u2717 ' + l); } };
+// SKIP：仅在「已知未修态」下用（见 §5 条件断言），不计失败、不影响退出码；修好后会自动转成硬断言。
+const sk = (l, why) => { skip++; console.log('  \u2298 ' + l + '  [SKIP] ' + (why || '')); };
 
 // ---- 打桩：probe 在模块顶层 destructure 了 spawn/execFile，必须在 require 前替换 ----
 const origSpawn = cp.spawn, origExecFile = cp.execFile;
@@ -121,17 +123,34 @@ const stepsOf = (r, name) => (r.steps || []).find((s) => s.name === name) || {};
   ok(dt >= 3800 && dt < 8000, '耗时落在单步超时窗口（' + dt + 'ms，未触发总超时）');
   ok(kills.some((a) => a && a.includes(String(lastChild.pid))), '超时路径已发起收尾（taskkill pid=' + lastChild.pid + '）');
 
-  console.log('\n=== 5) 真实 spawn：被测 server（当前实际状态）===');
+  console.log('\n=== 5) 真实 spawn：被测 server（M1.5 修复后：应真握手成功）===');
   mockSpawn = null; // 走真实 child_process.spawn
   const t5 = Date.now();
   r = await probe({});
   console.log('  launch = ' + r.launch);
   console.log('  ok=' + r.ok + ' error=' + JSON.stringify(r.error) + ' ms=' + (Date.now() - t5));
   (r.steps || []).forEach((s) => console.log('    - ' + s.name + ' ok=' + s.ok + ' ' + s.ms + 'ms :: ' + s.detail));
-  ok(r.ok === false, '★ 当前真实状态：ok=false（被测 server 未能握手）');
+  // ★ 条件断言（team-lead 裁定选项 b，不放松判据）：
+  //   现状：probe 自己的「下发参数」仍是旧形态 —— ai/index.js:297
+  //     `const args = devMode ? [appPathOf(), '--glean-mcp'] : ['--glean-mcp'];`
+  //   在纯 node（process.execPath=node.exe，devMode=false）下下发 ['--glean-mcp'] → `node.exe --glean-mcp` → bad option。
+  //   ai/index.js 正被 be-m12-recon（M2.3a）独占，本测试无权改它 → 命中该已知未修态时 SKIP 并打印原因。
+  //   一旦 probe 改为统一 `const args = [appPathOf(), '--glean-mcp'];`（team-lead 将自行应用补丁），
+  //   此分支自动消失 → 下面 4 条 ★ 变成硬断言（不会永远 SKIP）。
+  const initDetail = stepsOf(r, 'initialize').detail || '';
+  const probeArgsUnfixed = /bad option:\s*--glean-mcp/.test(initDetail);
+  if (probeArgsUnfixed) {
+    sk('★ 真实 spawn 握手（4 条）', '待修：probe 下发参数未带 app 入口（ai/index.js:297，命中 bad option: --glean-mcp）→ 补丁应用后自动转绿');
+  } else {
+    ok(r.ok === true, '★ 真实 spawn 握手成功：ok=true（' + JSON.stringify(r.error) + '）');
+    ok(Array.isArray(r.tools) && r.tools.length === 6, '★ 真实 tools=6（实际 ' + (r.tools || []).length + '）');
+    ok(stepsOf(r, 'initialize').ok === true && /2024-11-05/.test(initDetail),
+      '★ initialize 真握手（协议 2024-11-05）');
+    ok(stepsOf(r, 'tools/list').ok === true, '★ tools/list 真握手');
+  }
 
   console.log('\n==================================================================');
-  console.log('断言：' + pass + ' 通过 / ' + fail + ' 失败');
-  console.log(fail === 0 ? '结果：ALL PASS' : '结果：FAIL');
+  console.log('断言：' + pass + ' 通过 / ' + fail + ' 失败 / ' + skip + ' 跳过');
+  console.log(fail === 0 ? '结果：ALL PASS' + (skip ? '（' + skip + ' 项挂起待 ai/index.js 补丁）' : '') : '结果：FAIL');
   process.exit(fail === 0 ? 0 : 1);
 })().catch((e) => { console.error(e); process.exit(1); });
