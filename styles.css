@@ -3506,8 +3506,12 @@ body[data-theme='mo'] {
    ★ 动效只走既有令牌（--motion-fast / --motion-normal / --ease-out / --ease-inout）。
    ============================================================ */
 
-/* ---- 容器与页签条（下划线式：选中 = --text 字 + 2px --accent 下划线；未选 = --text-dim） ---- */
-.res-panel { display: block; }
+/* ---- 容器：滚动收容（§D1 L461）——内容区 overflow-y:auto
+   ★ 只作用本面板：不动共享的 .modal--l（styles.css:3093）与 .modal.wide（styles.css:1164，三处共用）。
+   滚动条颜色沿用全局 ::-webkit-scrollbar-thumb（--scrollbar-thumb），本段不覆盖。 ---- */
+.res-panel { display: block; max-height: 70vh; overflow-y: auto; }
+
+/* ---- 页签条（下划线式：选中 = --text 字 + 2px --accent 下划线；未选 = --text-dim） ---- */
 .res-tabs {
   display: flex;
   gap: 4px;

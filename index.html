@@ -187,10 +187,11 @@
               aria-controls="res-pane-mcp" aria-selected="false" tabindex="-1">MCP</button>
     </div>
 
-    <!-- Agent 页签：本批只落占位（属 v2.11 R-B3 剩余部分，本批 M1.3 未交付） -->
+    <!-- Agent 页签：本批只落占位。★ 文案只声明「真正缺的东西」，不得写成会被相邻 Skill 页签
+         （fe-m13 注入的专家/技能清单）当场证伪的「整体未交付」式表述（同屏自相矛盾）。 -->
     <div id="res-pane-agent" class="res-pane hidden" role="tabpanel"
          aria-labelledby="res-tab-agent" tabindex="0">
-      <div class="ai-lib-tip">Agent 列表与 <code>tools:</code> 工具白名单编辑属 v2.11 R-B3 剩余部分：依赖 <code>ai:agents:delete</code> / <code>ai:agents:import</code> 通道（方案审查报告 G3 标记为「通道缺失」），本批 M1.3 未交付。</div>
+      <div class="ai-lib-tip">本页签的独立 Agent 管理（<code>tools:</code> 工具白名单编辑、删除、导入专家包）属 v2.11 R-B3 剩余部分——依赖 <code>ai:agents:delete</code> / <code>ai:agents:import</code> 通道（方案审查报告 G3 标记「通道缺失」），本批未交付。现有专家管理暂在 Skill 页签内提供。</div>
     </div>
 
     <!-- Skill 页签：本批只落占位（既有「技能库」弹窗能力迁入，属 v2.11 R-B3 剩余部分）；内容由 renderer.js 注入并替换下方占位文案 -->
