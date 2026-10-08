@@ -99,9 +99,11 @@ contextBridge.exposeInMainWorld('api', {
   aiGetConfig: () => ipcRenderer.invoke('ai:config:get'),
   aiSetConfig: (patch) => ipcRenderer.invoke('ai:config:set', patch),
   aiTest: () => ipcRenderer.invoke('ai:test'),
-  aiChat: (reqId, messages) => ipcRenderer.invoke('ai:chat', reqId, messages),
+  aiChat: (reqId, messages, opts) => ipcRenderer.invoke('ai:chat', reqId, messages, opts),
   aiAbort: (reqId) => ipcRenderer.invoke('ai:abort', reqId),
   onAiStream: (cb) => ipcRenderer.on('ai:stream', (_e, d) => cb(d)),
+  // v2.13 M2.2：工具调用事件（主→渲，独立通道；ipcRenderer.on 不是 ipcMain.handle → main.js 计数不变）
+  onAiTool: (cb) => ipcRenderer.on('ai:tool', (_e, d) => cb(d)),
 
   // ---------- v2.10 块 A：glean-ai/ Agent/Skill 库（文件 IO 全在主进程，渲染层零 fs） ----------
   aiAgentsList: () => ipcRenderer.invoke('ai:agents:list'),

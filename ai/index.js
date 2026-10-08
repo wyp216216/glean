@@ -19,8 +19,56 @@ const path = require('path');
 const { spawn, execFile } = require('child_process'); // v2.13 M1.4：自检以子进程拉起被测 MCP server
 // v2.13 M1.2：MCP 工具真源（工具集 6 项；toolDefs() 为纯函数，不依赖 settings/electron）
 const { createGleanTools } = require('../tools/glean-tools');
+// v2.13 M2.2：工具注册表（单一真源，M2.1 交付；命名空间/冲突裁决/execute 超时）
+const { createToolRegistry } = require('../tools/registry');
 
 const CONFIG_FILE = 'ai-config.json';
+
+// ---------- v2.13 M2.2：tool use 常量与纯函数（④ §3.1–3.5 / §7.4） ----------
+const DEFAULT_MAX_TURNS = 8;         // §3.4
+const HARD_MAX_TURNS = 24;           // §3.4 硬上限（防 front-matter 写大数打爆账单）
+const LOOP_WALL_MS = 300000;         // §7.4 loop 墙钟 5min
+const TOOL_RESULT_MAX_CHARS = 32768; // §3.5 单次工具结果上限
+
+// OpenAI 流式 tool_calls 分片：id/name 只在首片；arguments 是**字符串分片，必须拼接**（覆盖 = 必错）
+function mergeToolCallDelta(acc, frag) {
+  const i = (frag && frag.index) | 0;
+  const slot = acc[i] || (acc[i] = { id: '', type: 'function', name: '', argsRaw: '' });
+  if (frag && frag.id) slot.id = frag.id;
+  if (frag && frag.type) slot.type = frag.type;
+  const fn = (frag && frag.function) || {};
+  if (fn.name) slot.name = fn.name;
+  if (typeof fn.arguments === 'string') slot.argsRaw += fn.arguments; // 拼接，不覆盖
+  return slot;
+}
+// 收尾：argsRaw → 对象；解析失败标记 __parseError（当工具错误回填，别让整轮崩）
+function finalizeToolCalls(acc) {
+  return Object.keys(acc)
+    .map((k) => acc[k])
+    .filter((s) => s.id && s.name)
+    .map((s) => {
+      if (!s.argsRaw) return { id: s.id, name: s.name, args: {} };
+      try { return { id: s.id, name: s.name, args: JSON.parse(s.argsRaw) }; }
+      catch { return { id: s.id, name: s.name, __parseError: s.argsRaw }; }
+    });
+}
+// 工具结果文本化（④ §3.5）：execute().content 是 MCP 原生结构，文本化只在回填边界做
+function textOf(content) {
+  if (content == null) return '';
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) {
+    return content.map((seg) => ((seg && seg.type === 'text')
+      ? String((seg.text == null ? '' : seg.text))
+      : '[' + ((seg && seg.type) || 'unknown') + ' 内容已省略]')).join('\n');
+  }
+  return JSON.stringify(content, null, 2);
+}
+// 截断口径写死：先拼完整串，再 slice(0, 32768)，再追加尾注 → 最终长度可略超 32768（尾注不计预算）
+function clampText(s) {
+  const str = String(s == null ? '' : s);
+  if (str.length <= TOOL_RESULT_MAX_CHARS) return str;
+  return str.slice(0, TOOL_RESULT_MAX_CHARS) + '\n…[已截断]';
+}
 
 function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJoin, dialog, settings, saveSettings, ensureMcpShim, mcpShimPath }) {
   let cfg = null;
@@ -324,6 +372,212 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
     });
   }
 
+  // ---------- v2.13 M2.2：工具注册表实例（内建 5 只读；懒加载缓存） ----------
+  // M2.1 明确不注册 append_diary（唯一 write 入口，归 M2.3 审批链路）。
+  let toolRegistry = null;
+  function getToolRegistry() {
+    if (toolRegistry) return toolRegistry;
+    const gt = createGleanTools({ activeLib, settings, diag });
+    toolRegistry = createToolRegistry({ diag, gleanTools: gt });
+    return toolRegistry;
+  }
+
+  // opts 归一（④ §3.1）：null/非对象 → {}；enableTools!==true → 关；tools 缺失/非数组/空数组 → 关
+  function normalizeRunOpts(opts) {
+    const o = (opts && typeof opts === 'object') ? opts : {};
+    let maxTurns = DEFAULT_MAX_TURNS;
+    if (typeof o.maxTurns === 'number' && isFinite(o.maxTurns) && o.maxTurns >= 1) {
+      maxTurns = Math.min(HARD_MAX_TURNS, Math.floor(o.maxTurns));
+    }
+    const on = (o.enableTools === true) && Array.isArray(o.tools) && o.tools.length > 0;
+    return { enableTools: on, tools: on ? o.tools.slice() : [], maxTurns };
+  }
+
+  function buildBody(model, messages, wireTools) {
+    const body = { model, messages, stream: true };
+    if (wireTools && wireTools.length) {
+      body.tools = wireTools;
+      body.tool_choice = 'auto';
+    }
+    return body;
+  }
+
+  // 单轮请求 + SSE 帧循环（**帧循环结构不重写**，仅在 data: 载荷解码处扩展）
+  // 返回 { ok:true, text, toolCalls, finishReason, degraded } 或 { ok:false, code, error }
+  async function streamOnce(reqId, c, key, url, messages, wireTools, ac, allowDegrade) {
+    const doFetch = (withTools) => fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
+      body: JSON.stringify(buildBody(c.model, messages, withTools ? wireTools : [])),
+      signal: ac.signal,
+    });
+
+    let degraded = false;
+    let res = await doFetch(true);
+    // 降级：仅「首个 chunk 到达前」的 HTTP 400 且 detail 提及 tool → 去 tools 重发**一次**
+    if (res.status === 400 && allowDegrade && wireTools.length) {
+      let detail = '';
+      try { detail = (await res.text()).slice(0, 300); } catch {}
+      if (/tool/i.test(detail)) {
+        degraded = true;
+        res = await doFetch(false);
+      } else {
+        return { ok: false, code: 2002, error: 'HTTP ' + res.status + (detail ? '：' + detail : '') };
+      }
+    }
+    if (!res.ok) {
+      let detail = '';
+      try { detail = (await res.text()).slice(0, 300); } catch {}
+      return { ok: false, code: 2002, error: 'HTTP ' + res.status + (detail ? '：' + detail : '') };
+    }
+
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = '', full = '';
+    const toolAcc = {};
+    let finishReason = '';
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let idx;
+      while ((idx = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, idx).trim();
+        buf = buf.slice(idx + 1);
+        if (!line.startsWith('data:')) continue;
+        const data = line.slice(5).trim();
+        if (!data || data === '[DONE]') continue;
+        let ch = null;
+        try {
+          const j = JSON.parse(data);
+          ch = j && j.choices && j.choices[0];
+        } catch { continue; }
+        if (!ch) continue;
+        const d = ch.delta || {};
+        const delta = (d.content || ch.text) || '';                 // 与改前逐字等价：delta.content 优先，回退 ch.text
+        if (delta) { full += delta; send('ai:stream', { reqId, delta: delta }); }
+        if (Array.isArray(d.tool_calls)) {                          // 新增：工具调用分片归并
+          for (const frag of d.tool_calls) mergeToolCallDelta(toolAcc, frag);
+        }
+        if (ch.finish_reason) finishReason = ch.finish_reason;
+      }
+    }
+    return { ok: true, text: full, toolCalls: finalizeToolCalls(toolAcc), finishReason, degraded };
+  }
+
+  // 执行循环（④ §3.3）：主进程主持；四条中止路径（A/B/C/D）统一收尾
+  async function runAgentLoop(reqId, c, key, url, messages, wireTools, reg, ro, ac) {
+    const maxTurns = ro.maxTurns;
+    const working = messages.slice();  // 会话消息，不污染调用方入参
+    const trace = [];
+    const stop = { aborted: false, reason: '' }; // 中止单一真源
+    let lastText = '';
+    let turnsUsed = 0;
+    let degradedSeen = false;
+    let consecFail = 0;
+
+    const wallTimer = setTimeout(() => {           // ★ 发射点 B：loop 墙钟
+      stop.aborted = true; stop.reason = stop.reason || 'wall-clock';
+      try { ac.abort(); } catch {}
+    }, LOOP_WALL_MS);
+    const onAbort = () => {                        // ★ 发射点 A：ai:abort → ac.abort()
+      stop.aborted = true; stop.reason = stop.reason || 'user-abort';
+      try { ac.abort(); } catch {}
+    };
+    if (ac.signal && typeof ac.signal.addEventListener === 'function') {
+      ac.signal.addEventListener('abort', onAbort, { once: true });
+    }
+
+    try {
+      for (let turn = 1; turn <= maxTurns; turn++) {
+        if (stop.aborted || ac.signal.aborted) break;
+        turnsUsed = turn;
+        const sendTools = degradedSeen ? [] : wireTools;
+        const r = await streamOnce(reqId, c, key, url, working, sendTools, ac, sendTools.length > 0);
+        if (r.degraded) {
+          degradedSeen = true;
+          log('端点不支持 tools，已降级为纯文本重试（第 ' + turn + ' 轮）');
+        }
+        if (!r.ok) return { ok: false, code: r.code, error: r.error }; // 请求级失败向上抛
+        lastText = r.text || lastText;
+        if (stop.aborted) break;
+        const calls = r.toolCalls || [];
+        if (!calls.length) {
+          return { ok: true, text: lastText, turns: turnsUsed, trace, degraded: degradedSeen || undefined };
+        }
+
+        // ① assistant（带 tool_calls）先入队——顺序错会让下一轮 400；content 用 '' 不用 null
+        working.push({
+          role: 'assistant',
+          content: r.text || '',
+          tool_calls: calls.map((t) => ({
+            id: t.id, type: 'function',
+            function: { name: t.name, arguments: JSON.stringify((t.__parseError === undefined ? t.args : {}) || {}) },
+          })),
+        });
+
+        // ② 逐个执行 + 回填 tool 消息
+        for (const call of calls) {
+          send('ai:tool', { reqId, phase: 'call', id: call.id, name: call.name, args: call.args, turn });
+          const tool = reg.findByWire(call.name);
+          if (tool && tool.sideEffect !== 'read') {   // await 只在非只读时发（M2.2 只有 5 只读 → 实际 0 条）
+            send('ai:tool', {
+              reqId, phase: 'await', id: call.id, name: call.name, args: call.args, turn,
+              policy: { sideEffect: tool.sideEffect, source: tool.source, requiresApproval: true },
+            });
+          }
+          let res;
+          if (call.__parseError !== undefined) {
+            res = { ok: false, denied: false, error: '工具参数不是合法 JSON', ms: 0 };
+          } else {
+            res = await reg.execute({ id: call.id, name: call.name, args: call.args }, { reqId, ac, sendRenderer: send });
+          }
+          trace.push({ turn, id: call.id, name: call.name, args: call.args, ok: !!res.ok, denied: !!res.denied, error: res.error || null, ms: res.ms });
+
+          if (res.denied) {
+            send('ai:tool', { reqId, phase: 'denied', id: call.id, reason: res.error || '未获授权', turn });
+          } else {
+            // summary：失败时必须给 null（不是 undefined），M2.1 只在 ok:true 路径产出 summary
+            send('ai:tool', {
+              reqId, phase: 'result', id: call.id, ok: !!res.ok,
+              summary: res.ok ? (res.summary === undefined ? null : res.summary) : null,
+              error: res.ok ? null : (res.error || '未知错误'), turn,
+            });
+          }
+
+          // 失败路径没有 content → 取 error；成功路径 → 文本化 + 截断
+          const content = res.ok ? clampText(textOf(res.content)) : ('[工具执行失败] ' + (res.error || '未知错误'));
+          working.push({ role: 'tool', tool_call_id: call.id, content: content });
+
+          if (res.ok) consecFail = 0; else consecFail++;
+        }
+        if (consecFail >= 3) {                       // ★ 发射点 D：连续工具失败止损
+          stop.aborted = true; stop.reason = 'tool-failures'; break;
+        }
+      }
+    } catch (err) {
+      // A/B 中止会让在途 fetch 抛 AbortError——必须在此吞掉，否则异常越过收尾块 → aborted 永不发
+      if (stop.aborted || (err && err.name === 'AbortError')) {
+        stop.aborted = true; stop.reason = stop.reason || 'user-abort';
+      } else {
+        throw err;
+      }
+    } finally {
+      clearTimeout(wallTimer);
+      if (ac.signal && typeof ac.signal.removeEventListener === 'function') {
+        ac.signal.removeEventListener('abort', onAbort);
+      }
+    }
+
+    // ★ 发射点 C：跑满且未因其他原因中止 → max-turns（必须显式置位，不能靠自然退出）
+    if (!stop.aborted && turnsUsed >= maxTurns) { stop.aborted = true; stop.reason = 'max-turns'; }
+    if (stop.aborted) {
+      send('ai:tool', { reqId, phase: 'aborted', reason: stop.reason, turn: turnsUsed }); // 唯一 aborted 发射口
+      return { ok: true, text: lastText, turns: turnsUsed, trace, aborted: stop.reason, degraded: degradedSeen || undefined };
+    }
+    return { ok: true, text: lastText, turns: turnsUsed, trace, degraded: degradedSeen || undefined };
+  }
+
   function register(ipcMain) {
     ipcMain.handle('ai:config:get', () => publicCfg());
 
@@ -377,7 +631,8 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
     });
 
     // SSE 流式对话：主进程逐块推 ai:stream，invoke 的 Promise 在整段结束后 resolve
-    ipcMain.handle('ai:chat', async (_e, reqId, messages) => {
+    // v2.13 M2.2：第 4 参 opts（可选）。缺省/非法 → 工具全程关闭 → 与 v2.13 前逐字节等价。
+    ipcMain.handle('ai:chat', async (_e, reqId, messages, opts) => {
       const c = load();
       const url = endpointOf(c.baseUrl);
       if (!url) return { ok: false, code: 1001, error: '请先在 AI 设置里填写接口地址（baseURL）' };
@@ -386,44 +641,26 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
       try { key = getKey(); } catch (err) { return { ok: false, code: err.code || 1006, error: err.message }; }
       if (!key) return { ok: false, code: 1001, error: '请先在 AI 设置里填写 ApiKey' };
 
+      const ro = normalizeRunOpts(opts);
       const ac = new AbortController();
       pending.set(reqId, ac);
       try {
-        const res = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
-          body: JSON.stringify({ model: c.model, messages, stream: true }),
-          signal: ac.signal,
-        });
-        if (!res.ok) {
-          let detail = '';
-          try { detail = (await res.text()).slice(0, 300); } catch {}
-          return { ok: false, code: 2002, error: 'HTTP ' + res.status + (detail ? '：' + detail : '') };
-        }
-        const reader = res.body.getReader();
-        const dec = new TextDecoder();
-        let buf = '', full = '';
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buf += dec.decode(value, { stream: true });
-          let idx;
-          while ((idx = buf.indexOf('\n')) >= 0) {
-            const line = buf.slice(0, idx).trim();
-            buf = buf.slice(idx + 1);
-            if (!line.startsWith('data:')) continue;
-            const data = line.slice(5).trim();
-            if (!data || data === '[DONE]') continue;
-            let delta = '';
-            try {
-              const j = JSON.parse(data);
-              const ch = j && j.choices && j.choices[0];
-              delta = (ch && ((ch.delta && ch.delta.content) || ch.text)) || '';
-            } catch { continue; }
-            if (delta) { full += delta; send('ai:stream', { reqId, delta }); }
+        let wireTools = [];
+        if (ro.enableTools) {
+          const reg = getToolRegistry();
+          const report = reg.resolveAllowSpecReport(ro.tools);   // spec 数组 → 工具；非法项丢弃
+          if (report.errors && report.errors.length) log('工具 spec 含非法项：' + JSON.stringify(report.errors));
+          if (report.truncated && report.truncated.length) log('工具数超限，已截断：' + report.truncated.join(','));
+          wireTools = reg.toWireTools(ro.tools);
+          if (wireTools.length) {
+            return await runAgentLoop(reqId, c, key, url, messages, wireTools, reg, ro, ac);
           }
+          // spec 全非法/解析后为空 → 优雅回落单轮纯文本
         }
-        return { ok: true, text: full };
+        // 零行为变更路径：不带工具（老调用 opts 缺省）→ 单轮，请求体/返回体与 v2.13 前逐字节一致
+        const r = await streamOnce(reqId, c, key, url, messages, [], ac, false);
+        if (!r.ok) return { ok: false, code: r.code, error: r.error };
+        return { ok: true, text: r.text };
       } catch (err) {
         if (err && err.name === 'AbortError') return { ok: false, code: 1007, error: '已中止生成' };
         return { ok: false, code: 2001, error: '请求失败：' + ((err && err.message) || String(err)) };
