@@ -3511,8 +3511,16 @@ body[data-theme='mo'] {
    滚动条颜色沿用全局 ::-webkit-scrollbar-thumb（--scrollbar-thumb），本段不覆盖。 ---- */
 .res-panel { display: block; max-height: 70vh; overflow-y: auto; }
 
-/* ---- 页签条（下划线式：选中 = --text 字 + 2px --accent 下划线；未选 = --text-dim） ---- */
+/* ---- 页签条（下划线式：选中 = --text 字 + 2px --accent 下划线；未选 = --text-dim）
+   ★ sticky 常驻（§D1 L461 原意：页签条在滚动区"外"，内容从它底下穿过）——
+     否则内容滚下去后用户切不回别的页签。
+   ★ 底色 = 真正衬底：本面板挂在 #modal-box.modal--l 内，.modal 的 background = var(--panel)
+     （.modal-body 透明），故用 --panel；用错衬底会在滚动时露出可见色差缝。 ---- */
 .res-tabs {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--panel);
   display: flex;
   gap: 4px;
   border-bottom: 1px solid var(--line);
