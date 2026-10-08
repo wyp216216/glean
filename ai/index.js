@@ -16,10 +16,12 @@
 
 const fs = require('fs');
 const path = require('path');
+// v2.13 M1.2：MCP 工具真源（工具集 6 项；toolDefs() 为纯函数，不依赖 settings/electron）
+const { createGleanTools } = require('../tools/glean-tools');
 
 const CONFIG_FILE = 'ai-config.json';
 
-function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJoin, dialog }) {
+function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJoin, dialog, settings, saveSettings, ensureMcpShim, mcpShimPath }) {
   let cfg = null;
   const pending = new Map(); // reqId → AbortController
 
@@ -96,6 +98,53 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
       try { w.webContents.send(channel, data); } catch { /* 窗口正在销毁 */ }
     }
   }
+
+  // ---------- v2.13 M1.2：MCP 服务端（Glean 作为 MCP Server，④ §6.2/§6.3） ----------
+  // 工具真源在 tools/glean-tools.js。唯一写入口 append_diary → sideEffect 'write'，其余 'read'。
+  const MCP_TOOL_SIDE_EFFECT = { append_diary: 'write' };
+  function mcpCatalog() {
+    const gt = createGleanTools({ activeLib, settings: null, diag });
+    return gt.toolDefs().map((t) => ({
+      name: t.name,
+      description: t.description,
+      sideEffect: MCP_TOOL_SIDE_EFFECT[t.name] || 'read',
+    }));
+  }
+  function mcpShimInfo() {
+    const p = (typeof mcpShimPath === 'function')
+      ? mcpShimPath()
+      : path.join(path.dirname(process.execPath), 'glean-mcp.cmd');
+    return { path: p, exists: fs.existsSync(p) };
+  }
+  // §6.2 视图（不含顶层 ok）：get 返回 {ok:true, ...view}；set 返回 {ok:true, config: view}
+  function mcpView() {
+    const cfg = (settings && settings.mcpServer && typeof settings.mcpServer === 'object')
+      ? settings.mcpServer : {};
+    const lib = (typeof activeLib === 'function') ? activeLib() : null;
+    const catalog = mcpCatalog();
+    const shim = mcpShimInfo();
+    return {
+      serverId: 'glean',
+      transport: 'stdio',
+      protocolVersion: '2024-11-05',
+      exposed: cfg.exposed !== false, // fail-open：仅显式 false 才算关闭
+      shim: { ready: shim.exists, path: shim.path, exists: shim.exists }, // 只报事实，不因 dev 态谎报
+      launch: { command: process.execPath, args: ['--glean-mcp'], shimCommand: shim.path },
+      libraryBinding: lib
+        ? { bound: true, libraryId: lib.id, name: lib.name, path: lib.path, warning: null }
+        : { bound: false, libraryId: null, name: null, path: null, warning: '未选择文档库，外部客户端将拿不到任何文档' },
+      capabilities: { tools: {} },
+      // 裁定 A：tools[] 返回全部 6 项基础定义（UI 6 行 checkbox 需渲染未勾选项）；
+      // 过滤只作用于 server 的 tools/list（外部客户端看到的），不作用于 get。
+      tools: catalog,
+      toolAllow: Array.isArray(cfg.toolAllow) ? cfg.toolAllow.slice() : catalog.map((t) => t.name),
+      clientSnippets: {
+        claudeDesktop: { mcpServers: { glean: { command: shim.path } } },
+        generic: { command: shim.path },
+      },
+    };
+  }
+  function mcpKnownNames() { return mcpCatalog().map((t) => t.name); }
 
   function register(ipcMain) {
     ipcMain.handle('ai:config:get', () => publicCfg());
@@ -269,7 +318,49 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
       return { ok: true, docs };
     });
 
-    log('已挂载（7 通道：config:get / config:set / test / chat / abort / refs:pick / refs:read）');
+    // ---------- v2.13 M1.2：MCP 服务端配置（④ §6.3，4 通道；挂 ai 模块以保住 main.js 的 ===33 计数门禁）----------
+    ipcMain.handle('ai:mcp:server:get', () => Object.assign({ ok: true }, mcpView()));
+
+    ipcMain.handle('ai:mcp:server:set', (_e, patch) => {
+      const p = (patch && typeof patch === 'object') ? patch : {};
+      if (!settings) return { ok: false, code: 1001, error: 'settings 未注入' };
+      const cur = (settings.mcpServer && typeof settings.mcpServer === 'object' && !Array.isArray(settings.mcpServer))
+        ? settings.mcpServer : {};
+      const next = Object.assign({}, cur);
+      // 白名单 4 字段：只认这 4 个，非法值忽略（而非抛错）
+      if (typeof p.exposed === 'boolean') next.exposed = p.exposed;
+      if (typeof p.autoShim === 'boolean') next.autoShim = p.autoShim;
+      if (typeof p.allowAppend === 'boolean') next.allowAppend = p.allowAppend;
+      if (Array.isArray(p.toolAllow)) {
+        const known = mcpKnownNames();
+        next.toolAllow = [...new Set(p.toolAllow.map((n) => String(n)).filter((n) => known.includes(n)))];
+      }
+      // 与 main.js normalizeMcpServer 同口径：布尔缺省取 true，toolAllow 非数组回填全量已知工具
+      // （Array.isArray([]) 为真 → 用户主动全关的空数组原样保留，不回填）
+      settings.mcpServer = {
+        exposed: typeof next.exposed === 'boolean' ? next.exposed : true,
+        autoShim: typeof next.autoShim === 'boolean' ? next.autoShim : true,
+        toolAllow: Array.isArray(next.toolAllow) ? next.toolAllow : mcpKnownNames(),
+        allowAppend: typeof next.allowAppend === 'boolean' ? next.allowAppend : true,
+      };
+      if (typeof saveSettings === 'function') saveSettings();
+      log('MCP 服务端设置已更新（exposed=' + settings.mcpServer.exposed + ', allowAppend=' + settings.mcpServer.allowAppend + '）');
+      return { ok: true, config: mcpView() };
+    });
+
+    ipcMain.handle('ai:mcp:server:ensureShim', (_e, args) => {
+      if (typeof ensureMcpShim !== 'function') return { ok: false, code: 'no-impl', error: 'ensureShim 未注入' };
+      return ensureMcpShim(!!(args && args.force));
+    });
+
+    // 裁定 B：只返回文本，不写剪贴板（写剪贴板归渲染层 navigator.clipboard；本通道保持无副作用、可测）
+    ipcMain.handle('ai:mcp:server:copyConfig', (_e, fmt) => {
+      const view = mcpView();
+      const key = fmt === 'generic' ? 'generic' : 'claudeDesktop';
+      return { ok: true, text: JSON.stringify(view.clientSnippets[key], null, 2) };
+    });
+
+    log('已挂载（11 通道：config:get / config:set / test / chat / abort / refs:pick / refs:read / mcp:server:get / set / ensureShim / copyConfig）');
   }
 
   return { register, publicCfg };

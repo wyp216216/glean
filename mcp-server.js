@@ -19,7 +19,30 @@ function runMcp(payload) {
   const write = (obj) => { out.write(JSON.stringify(obj) + '\n'); };
   const lib = payload.activeLib();
   payload.diag && payload.diag('MCP 启动 lib=' + (lib ? lib.path : '(无)'));
+
+  // v2.13 M1.2 §6.1.1：exposed 总闸「真拒服务」（不能只是展示位）。
+  // fail-open：仅当设置【显式】为 false 才拒；缺 mcpServer 节 / 读不到 → 视为 true（兼容存量，不升级即断）。
+  const exposed = !(payload.settings && payload.settings.mcpServer
+    && payload.settings.mcpServer.exposed === false);
+  if (!exposed) {
+    try { process.stderr.write('[glean-mcp] 服务端已在 Glean 设置中关闭（mcpServer.exposed=false），拒绝服务。\n'); } catch {}
+    payload.diag && payload.diag('[mcp] 拒绝启动：exposed=false');
+    if (payload.done) return payload.done(3); // 非零退出码 3：外部客户端据此报「连接失败」而非静默挂起
+    try { require('electron').app.exit(3); } catch { return process.exit(3); }
+  }
   const gt = createGleanTools({ activeLib: payload.activeLib, settings: payload.settings, diag: payload.diag });
+
+  // v2.13 M1.2 §6.1：按 settings.mcpServer 过滤工具（缺省全放行 —— 兼容存量 / tools/list 恒 6 工具）
+  function allowedTools() {
+    const m = (payload.settings && payload.settings.mcpServer) || {};
+    const all = gt.toolDefs();
+    const allow = Array.isArray(m.toolAllow) ? m.toolAllow : null;
+    return all.filter((t) => {
+      if (allow && !allow.includes(t.name)) return false;
+      if (t.name === 'append_diary' && m.allowAppend === false) return false;
+      return true;
+    });
+  }
 
   inp.setEncoding('utf8');
   inp.on('data', (chunk) => {
@@ -53,10 +76,20 @@ function runMcp(payload) {
         write({ jsonrpc: '2.0', id, result: {} });
         return;
       case 'tools/list':
-        write({ jsonrpc: '2.0', id, result: { tools: gt.toolDefs() } });
+        write({ jsonrpc: '2.0', id, result: { tools: allowedTools() } });
         return;
       case 'tools/call': {
         const p = msg.params || {};
+        // v2.13 M1.2 裁定 D：tools/call 也必须拒绝未获准工具（藏起来 ≠ 拦住；否则总闸是假的）。
+        // 先分「未知工具」与「已知但未获准」，两类都给 -32602（沿用既有错误码，不引入新码）。
+        if (!gt.toolDefs().some((t) => t.name === p.name)) {
+          write({ jsonrpc: '2.0', id, error: { code: -32602, message: '未知工具：' + p.name } });
+          return;
+        }
+        if (!allowedTools().some((t) => t.name === p.name)) {
+          write({ jsonrpc: '2.0', id, error: { code: -32602, message: '工具未获准：' + p.name } });
+          return;
+        }
         const r = gt.callTool(p.name, p.arguments);
         if (r) write({ jsonrpc: '2.0', id, result: r });
         else write({ jsonrpc: '2.0', id, error: { code: -32602, message: '未知工具：' + p.name } });

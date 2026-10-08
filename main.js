@@ -29,6 +29,34 @@ const DEFAULT_LIBRARY_DIRS = [
 // 便携版：exe 同级的 outputs 文件夹（换机解压即用，无需任何配置）
 const PORTABLE_SUBDIRS = ['outputs'];
 
+// ---------- v2.13 M1.2：MCP 服务端设置（④ §6.1）----------
+// tools/glean-tools.js 的 toolDefs() 是唯一工具真源；此处只留一份「已知工具名」用于配置归一/白名单校验。
+const MCP_KNOWN_TOOLS = ['list_docs', 'search_notes', 'read_note', 'recent_notes', 'list_diary', 'append_diary'];
+
+/**
+ * mcpServer 设置节归一（Object.assign 浅合并会整体替换默认对象 → 缺字段须逐项补齐）。
+ *   - 缺对象 / 非对象 → 用默认值重建（exposed=true, autoShim=true, allowAppend=true, toolAllow=全 6）
+ *   - 布尔字段缺省/非布尔 → 取默认 true（fail-open，兼容存量）
+ *   - toolAllow 非数组 → 取默认全 6 项；数组元素过滤成已知工具名并去重
+ *     （过滤后为空数组「保留为空」＝用户主动全关，不回填 6 —— 与 §6.1 语义一致）
+ */
+function normalizeMcpServer(raw) {
+  const defAllow = MCP_KNOWN_TOOLS.slice();
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { exposed: true, autoShim: true, toolAllow: defAllow, allowAppend: true };
+  }
+  const bool = (v, d) => (typeof v === 'boolean' ? v : d);
+  const allow = Array.isArray(raw.toolAllow)
+    ? [...new Set(raw.toolAllow.map((n) => String(n)).filter((n) => MCP_KNOWN_TOOLS.includes(n)))]
+    : defAllow;
+  return {
+    exposed: bool(raw.exposed, true),
+    autoShim: bool(raw.autoShim, true),
+    toolAllow: allow,
+    allowAppend: bool(raw.allowAppend, true),
+  };
+}
+
 function portableLibraryDirs() {
   const found = [];
   try {
@@ -410,6 +438,13 @@ function bootstrap() {
       aiPaneRect: null, // AI 悬浮窗几何 {x,y,w,h}；null = 首次用渲染层默认 800×600 靠右落位
       // ---- v2.11.0 新增（R-B8 贴边停靠）：null = 浮层；{side:'left'|'right', w} = 停靠态（与浮层尺寸分开记忆） ----
       aiPaneDock: null,
+      // ---- v2.13 M1.2 新增（④ §6.1，Glean 作为 MCP 服务端）：Object.assign 浅合并会整体接管该对象 → 合并后单独归一（见下方 normalizeMcpServer） ----
+      mcpServer: {
+        exposed: true,     // ★ 真·总闸：false → --glean-mcp 无头分支拒绝服务（§6.1.1）
+        autoShim: true,    // 启动时是否确保 glean-mcp.cmd shim 存在（false 则不再生成/刷新）
+        toolAllow: ['list_docs', 'search_notes', 'read_note', 'recent_notes', 'list_diary', 'append_diary'],
+        allowAppend: true, // append_diary 这一唯一写入口总闸（false = tools/list 不返回它、tools/call 也拒）
+      },
     };
     let s = defaults;
     try {
@@ -437,6 +472,8 @@ function bootstrap() {
     if (!s.activeLibraryId || !s.libraries.some((l) => l.id === s.activeLibraryId)) {
       s.activeLibraryId = s.libraries.length ? s.libraries[0].id : null;
     }
+    // v2.13 M1.2：mcpServer 归一（浅合并会整体接管该对象，缺字段须逐项补齐，见 normalizeMcpServer）
+    s.mcpServer = normalizeMcpServer(s.mcpServer);
     return s;
   }
 
@@ -2067,12 +2104,42 @@ function bootstrap() {
 
   // ---------- v2.4 F4：CLI / MCP 入口 shim（写进 exe 同目录，MCP 客户端与命令行直接引用） ----------
   // ELECTRON_RUN_AS_NODE 必须在进程启动前设置，只能靠 cmd shim 承担；portable 目录可写，失败静默。
+  // v2.13 M1.2：抽出 mcpShimPath / ensureMcpShim 供 ai:mcp:server:ensureShim 复用（启动行为不变）。
+  const MCP_SHIM_CONTENT = '@echo off\r\nset ELECTRON_RUN_AS_NODE=1\r\n"%~dp0Glean.exe" --glean-mcp %*\r\n';
+  function mcpShimPath() {
+    return path.join(path.dirname(process.execPath), 'glean-mcp.cmd');
+  }
+  /**
+   * 生成 / 刷新 glean-mcp.cmd shim（ai:mcp:server:ensureShim 的落地）。
+   * 返回语义（§6.3 + M1.2 裁定 C）：
+   *   - 开发态（execPath 以 electron.exe 结尾）→ 不写任何文件（%~dp0Glean.exe 不存在，写出来是坏 shim）
+   *   - 已存在且 !force → {ok:true, exists:true, created:false}（不覆盖）
+   *   - 不存在或 force → 写入 → {ok:true, exists:true, created:true}
+   *   - 写失败 → {ok:false, code:'io', ...}
+   */
+  function ensureMcpShim(force) {
+    const p = mcpShimPath();
+    const exists = fs.existsSync(p);
+    if (String(process.execPath).endsWith('electron.exe')) {
+      return {
+        ok: false, code: 'dev-mode', path: p, exists, created: false,
+        error: '开发态无打包 exe，无法生成可用的 shim；打包版启动时会自动生成',
+      };
+    }
+    if (exists && !force) return { ok: true, path: p, exists: true, created: false };
+    try {
+      fs.writeFileSync(p, MCP_SHIM_CONTENT, 'utf-8');
+      return { ok: true, path: p, exists: true, created: true };
+    } catch (err) {
+      return { ok: false, code: 'io', path: p, exists, created: false, error: '写入失败：' + (err && err.message) };
+    }
+  }
   function createCliShims() {
     try {
       const exeDir = path.dirname(process.execPath);
       if (process.execPath.endsWith('electron.exe')) return; // 开发态不生成
       const shims = [
-        ['glean-mcp.cmd', '@echo off\r\nset ELECTRON_RUN_AS_NODE=1\r\n"%~dp0Glean.exe" --glean-mcp %*\r\n'],
+        ['glean-mcp.cmd', MCP_SHIM_CONTENT],
         ['glean.cmd', '@echo off\r\n"%~dp0Glean.exe" --glean-cli %*\r\n'],
       ];
       for (const [name, content] of shims) {
@@ -2144,8 +2211,12 @@ function bootstrap() {
         activeLib,
         safeJoin,
         dialog,
+        settings,        // v2.13 M1.2：MCP 服务端设置读写（ai:mcp:server:*）
+        saveSettings,    // v2.13 M1.2：settings 落盘（同一函数，避免第二套持久化）
+        ensureMcpShim,   // v2.13 M1.2：glean-mcp.cmd shim 生成（ai:mcp:server:ensureShim）
+        mcpShimPath,     // v2.13 M1.2：shim 路径（纯函数，供 ai:mcp:server:get 只读上报）
       }).register(ipcMain);
-      diag('ai 模块已挂载（7 通道）');
+      diag('ai 模块已挂载（11 通道）');
 
       // ---------- v2.10 块 A：库内 glean-ai/ Agent/Skill 库（ai/agents.js，只读白名单 + safeJoin） ----------
       require('./ai/agents').createAgents({

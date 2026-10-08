@@ -112,4 +112,10 @@ contextBridge.exposeInMainWorld('api', {
   // ---------- v2.10 块 C：附件 / 文件引用（读盘只在主进程） ----------
   aiRefsPick: () => ipcRenderer.invoke('ai:refs:pick'),
   aiRefsRead: (payload) => ipcRenderer.invoke('ai:refs:read', payload),
+
+  // ---------- v2.13 M1.2：MCP 服务端配置（Glean 作为 MCP Server，契约冻结于 ④ §6.3）----------
+  aiMcpServerGet: () => ipcRenderer.invoke('ai:mcp:server:get'),
+  aiMcpServerSet: (patch) => ipcRenderer.invoke('ai:mcp:server:set', patch),
+  aiMcpServerEnsureShim: (args) => ipcRenderer.invoke('ai:mcp:server:ensureShim', args),
+  aiMcpServerCopyConfig: (fmt) => ipcRenderer.invoke('ai:mcp:server:copyConfig', fmt),
 });
