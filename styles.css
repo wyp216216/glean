@@ -3508,8 +3508,11 @@ body[data-theme='mo'] {
 
 /* ---- 容器：滚动收容（§D1 L461）——内容区 overflow-y:auto
    ★ 只作用本面板：不动共享的 .modal--l（styles.css:3093）与 .modal.wide（styles.css:1164，三处共用）。
-   滚动条颜色沿用全局 ::-webkit-scrollbar-thumb（--scrollbar-thumb），本段不覆盖。 ---- */
-.res-panel { display: block; max-height: 70vh; overflow-y: auto; }
+   滚动条颜色沿用全局 ::-webkit-scrollbar-thumb（--scrollbar-thumb），本段不覆盖。
+   v2.13：加 `height:70vh`（与 max-height 同值）→ 三页签（Agent/Skill/MCP）共享同一高度，
+     切换时 #modal-box 总高恒定，消除「Agent 1 行占位 / MCP 108 行」造成的弹窗高度跳变。
+     仅在内容超过 70vh 时由 overflow-y:auto 兜底滚动。 ---- */
+.res-panel { display: block; height: 70vh; max-height: 70vh; overflow-y: auto; }
 
 /* ---- 页签条（下划线式：选中 = --text 字 + 2px --accent 下划线；未选 = --text-dim）
    ★ sticky 常驻（§D1 L461 原意：页签条在滚动区"外"，内容从它底下穿过）——
@@ -3845,3 +3848,100 @@ body[data-reduced-motion] .ai-tool[data-state='call'] .ai-tool-state-ico { anima
 @media (prefers-reduced-motion: reduce) {
   .ai-tool[data-state='call'] .ai-tool-state-ico { animation: none; }
 }
+
+/* ============================================================
+   v2.13 · mermaid 图/码切换（预览态 + 阅读态）
+   ★ 零硬编码色值：全走既有令牌（--panel/--bg/--line/--text/--text-dim/--accent/
+     --font-mono/--motion-fast/--ease-out），兼容全部 18 套主题。
+   ★ 结构（renderer.enhanceMermaid 生成）：
+       .md-mermaid-wrap
+         ├─ .md-mermaid-bar > button.md-mermaid-btn ×2（「码」「图」，aria-pressed 标当前）
+         ├─ .md-mermaid-graph（图视图，装 mermaid SVG）
+         ├─ pre.md-mermaid（码视图，保留源码；默认隐藏）
+         └─ .md-mermaid-err（失败回退灰字提示；默认 hidden）
+   ★ 视图开关：默认（无 .is-code）= 图；加 .is-code = 码。
+   ============================================================ */
+
+/* 容器：与代码块同阶的卡片外框 */
+.md-mermaid-wrap {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  overflow: hidden;
+  margin: 12px 0;
+}
+
+/* 工具条：右对齐两枚按钮 */
+.md-mermaid-bar {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+  padding: 6px 8px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+}
+.md-mermaid-btn {
+  font: inherit;
+  font-size: 11px;
+  line-height: 1;
+  padding: 4px 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  transition: color var(--motion-fast) var(--ease-out), background var(--motion-fast) var(--ease-out);
+}
+.md-mermaid-btn:hover { color: var(--text); background: var(--panel); }
+.md-mermaid-btn[aria-pressed='true'] {
+  color: var(--accent);
+  border-color: var(--line);
+  background: var(--panel);
+}
+
+/* 图视图：容纳 SVG，超宽横向滚动；svg 不超高宽（max-width:100%） */
+.md-mermaid-graph {
+  padding: 12px;
+  overflow: auto;
+  text-align: center;
+  background: var(--panel);
+}
+.md-mermaid-graph svg { max-width: 100%; height: auto; }
+
+/* 码视图：原 <pre class="md-mermaid">（等宽 + 横向滚动，不换行破版）
+   ★ 需盖过 #content pre（styles.css:899，(1,0,1)）→ 加 #content 前缀提到 (1,2,1) */
+.md-mermaid-wrap pre.md-mermaid,
+#content .md-mermaid-wrap pre.md-mermaid {
+  margin: 0;
+  padding: 12px 14px;
+  border: 0;
+  border-radius: 0;
+  background: var(--panel);
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre;
+  color: var(--text);
+}
+.md-mermaid-wrap pre.md-mermaid code,
+#content .md-mermaid-wrap pre.md-mermaid code {
+  background: transparent;
+  padding: 0;
+  border-radius: 0;
+  font-family: inherit;
+}
+
+/* 视图开关：默认 = 图；.is-code = 码 */
+.md-mermaid-wrap.is-code .md-mermaid-graph { display: none; }
+.md-mermaid-wrap:not(.is-code) pre.md-mermaid { display: none; }
+
+/* 错误行：失败回退时在码视图下方显示（默认由 hidden 属性藏起） */
+.md-mermaid-err {
+  padding: 6px 14px 10px;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--text-dim);
+  border-top: 1px solid var(--line);
+}
+.md-mermaid-err[hidden] { display: none; }

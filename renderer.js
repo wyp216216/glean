@@ -1656,6 +1656,138 @@ function schedulePreviewRender(delay) {
   clearTimeout(previewTimer);
   previewTimer = setTimeout(renderPreview, delay === undefined ? 300 : delay); // 输入停止 300ms（§14.3 防抖）
 }
+// ============================================================================
+// v2.13 · mermaid 图/码切换（预览态 + 阅读态共用）
+//   · 懒加载：首个 mermaid 块才注入本地 lib/mermaid/mermaid.min.js（不进 index.html → 不拖慢启动）。
+//     CSP 无 script-src → 回落 default-src 'self'，同源本地路径放行（与 lib/markmap / lib/echarts 同款）。
+//   · 幂等：每块以 data-mmd="1" 标记，重复增强（预览重渲 / 切文档）不会重复包裹。
+//   · 失败回退：解析/渲染异常 → 停在「码」视图 + 块内灰字提示；**绝不留白块、绝不抛未捕获异常**。
+//   · 主题切换不重渲 mermaid（已渲染 SVG 保持原样）—— 可接受，本轮不做重渲。
+//   · 导出 HTML / PDF 链路不增强（保持源码原样），本轮不做。
+// ============================================================================
+let mermaidLoadPromise = null; // 单例：并发多块共用同一次脚本注入，避免重复 <script>
+let mermaidSeq = 0;            // mermaid.render 唯一 id 序号（防 id 冲突）
+const MERMAID_LIB_SRC = 'lib/mermaid/mermaid.min.js';
+
+function mermaidEnsureLib() {
+  if (mermaidLoadPromise) return mermaidLoadPromise;
+  mermaidLoadPromise = new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = MERMAID_LIB_SRC;
+    s.async = true;
+    s.onload = () => {
+      try {
+        const M = window.mermaid || globalThis.mermaid;
+        if (!M || typeof M.render !== 'function') throw new Error('mermaid 未挂载');
+        if (typeof M.initialize === 'function') {
+          // 渲染时机由我们控制：**必须** startOnLoad:false，否则 mermaid 会自行扫描 DOM 抢先渲染。
+          //   securityLevel:'strict' —— 收敛 click/链接能力；theme:'neutral' —— 中性底色。
+          //   suppressErrorRendering:true —— 关掉 mermaid「把错误图画进 body」的默认行为，
+          //   否则解析失败会在文档末尾留一块杂散错误 SVG（我们的回退才是唯一错误 UI）。
+          M.initialize({ startOnLoad: false, securityLevel: 'strict', theme: 'neutral', suppressErrorRendering: true });
+        }
+        resolve(M);
+      } catch (e) { reject(e); }
+    };
+    s.onerror = () => reject(new Error('mermaid 脚本加载失败'));
+    document.head.appendChild(s);
+  });
+  return mermaidLoadPromise;
+}
+
+// mermaid 会在渲染期间往 body 塞临时节点（#<id> / #d<id>）；成功后自行移除、失败时常残留 → 兜底清理。
+function mermaidCleanupTemp(rid) {
+  [rid, 'd' + rid].forEach((x) => {
+    const n = document.getElementById(x);
+    if (n && !n.closest('.md-mermaid-wrap')) { try { n.remove(); } catch (_) {} }
+  });
+}
+
+function mermaidSetView(wrap, view) {
+  const isGraph = view !== 'code';
+  wrap.classList.toggle('is-code', !isGraph);
+  const btns = wrap.querySelectorAll('.md-mermaid-btn');
+  for (let i = 0; i < btns.length; i++) {
+    btns[i].setAttribute('aria-pressed', (btns[i].textContent === (isGraph ? '图' : '码')) ? 'true' : 'false');
+  }
+}
+
+function mermaidRenderBlock(wrap) {
+  const pre = wrap.querySelector('pre.md-mermaid');
+  const code = pre ? pre.querySelector('code') : null;
+  const src = (code || pre) ? (code || pre).textContent : '';
+  const graph = wrap.querySelector('.md-mermaid-graph');
+  const err = wrap.querySelector('.md-mermaid-err');
+  if (!graph || graph.dataset.done === '1') return; // 幂等：已渲染不重渲
+  graph.dataset.done = '1';
+  const rid = 'mmd' + (++mermaidSeq);
+  mermaidEnsureLib()
+    .then((M) => Promise.resolve(M.render(rid, src)).then((out) => (out && out.svg) || ''))
+    .then((svg) => {
+      if (!svg) throw new Error('空 SVG');
+      graph.innerHTML = svg;
+      if (err) err.hidden = true;
+      mermaidSetView(wrap, 'graph'); // 默认视图 = 图
+    })
+    .catch((e) => {
+      // 失败回退：停在「码」视图 + 灰字错误行（绝不白块 / 绝不抛未捕获）
+      graph.dataset.done = '0';
+      mermaidSetView(wrap, 'code');
+      if (err) { err.hidden = false; err.textContent = '图表渲染失败：' + ((e && e.message) || '未知错误'); }
+    })
+    .then(() => mermaidCleanupTemp(rid));
+}
+
+function mermaidEnhanceBlock(pre) {
+  const wrap = document.createElement('div');
+  wrap.className = 'md-mermaid-wrap';
+  wrap.dataset.mmd = '1';
+  pre.dataset.mmd = '1'; // 幂等标记挂在被选中节点上
+
+  const bar = document.createElement('div');
+  bar.className = 'md-mermaid-bar';
+  const bCode = document.createElement('button');
+  bCode.type = 'button';
+  bCode.className = 'md-mermaid-btn';
+  bCode.textContent = '码';
+  bCode.setAttribute('aria-pressed', 'false');
+  const bGraph = document.createElement('button');
+  bGraph.type = 'button';
+  bGraph.className = 'md-mermaid-btn';
+  bGraph.textContent = '图';
+  bGraph.setAttribute('aria-pressed', 'true');
+  bCode.addEventListener('click', () => mermaidSetView(wrap, 'code'));
+  bGraph.addEventListener('click', () => mermaidSetView(wrap, 'graph'));
+  bar.appendChild(bCode);
+  bar.appendChild(bGraph);
+
+  const graph = document.createElement('div');
+  graph.className = 'md-mermaid-graph';
+  const err = document.createElement('div');
+  err.className = 'md-mermaid-err';
+  err.hidden = true;
+
+  // 原位包裹：原 <pre class="md-mermaid">（含 <code class="language-mermaid">）保留为「码」视图
+  pre.parentNode.insertBefore(wrap, pre);
+  wrap.appendChild(bar);
+  wrap.appendChild(graph);
+  wrap.appendChild(pre);
+  wrap.appendChild(err);
+
+  mermaidSetView(wrap, 'graph'); // 默认视图 = 图
+  mermaidRenderBlock(wrap);
+}
+
+function enhanceMermaid(root) {
+  if (!root || !root.querySelectorAll) return;
+  const blocks = root.querySelectorAll('pre.md-mermaid');
+  for (let i = 0; i < blocks.length; i++) {
+    const pre = blocks[i];
+    if (pre.dataset && pre.dataset.mmd === '1') continue; // 幂等
+    try { mermaidEnhanceBlock(pre); } catch (_) { /* 增强失败不影响正文其他内容 */ }
+  }
+}
+
 async function renderPreview() {
   if (document.body.dataset.preview !== 'on') return;
   const seq = ++previewSeq;
@@ -1677,6 +1809,8 @@ async function renderPreview() {
   if (seq !== previewSeq) return; // 渲染在途时新输入合并（取最新内容，不排队）
   const prevScroll = previewPaneEl.scrollTop; // v2.4 r3：重渲染后尽量保位
   previewPaneEl.innerHTML = html;
+  // v2.13：mermaid 图/码增强（须在 buildPreviewMap 之前——增强同步完成块结构包裹，映射才拿到稳定块）
+  enhanceMermaid(previewPaneEl);
   buildPreviewMap();
   previewSyncLock = 0;
   syncPreviewFromEditor(true); // 渲染后按编辑器位置重新对齐
@@ -3667,6 +3801,8 @@ async function renderCurrent() {
   } else {
     const res = await window.api.readFile(currentRel);
     contentEl.innerHTML = res.ok ? res.html : '<p>读取失败：' + res.error + '</p>';
+    // v2.13：阅读态 mermaid 图/码增强（与预览态同一套 enhanceMermaid；失败回退到码视图）
+    if (res.ok) enhanceMermaid(contentEl);
     // v2.3 B3：标题/正文级联淡入（§15.2.3）——>1MB 或 800ms 内连续切换时不挂 .doc-enter（取消条件渲染层判断）
     const docTitle = contentEl.querySelector('h1');
     if (docTitle) docTitle.classList.add('doc-title');

@@ -905,6 +905,10 @@ function bootstrap() {
             const t = typeof token === 'string' ? { text: token, lang: arguments[1] } : (token || {});
             const text = String(t.text || '');
             const lang = String(t.lang || '').trim().split(/\s+/)[0].toLowerCase();
+            // v2.13：mermaid 块单独成路 —— 必须**早于** hlBlockCount 上限闸（下一行）与 hljs 高亮
+            //   （含下方 highlightAuto 自动语言判定）；否则 >80 字符的 mermaid 源码会被 highlightAuto
+            //   猜成别的语言、lang 丢失。任意长度都输出 md-mermaid，交渲染层 enhanceMermaid 做「图/码」切换。
+            if (lang === 'mermaid') return '<pre class="md-mermaid"><code class="language-mermaid">' + escHl(text) + '</code></pre>';
             hlBlockCount++;
             if (hlBlockCount > 80) return '<pre><code>' + escHl(text) + '</code></pre>';
             try {
