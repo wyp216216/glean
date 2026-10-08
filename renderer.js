@@ -5481,6 +5481,77 @@ function toggleMcpGenConfig() {
   if (firstBtn) firstBtn.focus();
 }
 
+// ---------- v2.13 M1.4：[自检] —— 拉起被测 MCP server（子进程）并握手，逐步展示结果 ----------
+// 纪律：渲染层零 fs / 零第三方库 / 只用既有 class 与 CSS 变量（不新增硬编码色值）。
+// 步骤名 → 中文标签（未知名回落原名）
+const MCP_PROBE_STEP_LABEL = { spawn: '启动子进程', initialize: '握手 initialize', 'tools/list': '枚举工具 tools/list', total: '总超时' };
+function mcpProbeLabel(name) { return MCP_PROBE_STEP_LABEL[name] || String(name); }
+
+// 就地挂载结果容器：先移除旧的（防累积残留），插到「⑦ 操作」行（第一个 .ai-lib-toolbar）之后
+function mountMcpProbeOut() {
+  const pane = el('res-pane-mcp');
+  if (!pane) return null;
+  const old = pane.querySelector('#mcp-probe-out');
+  if (old) old.remove();
+  const box = document.createElement('div');
+  box.id = 'mcp-probe-out';
+  box.className = 'ai-lib-tip';   // 复用既有 class，零新增样式
+  const bar = pane.querySelector('.ai-lib-toolbar');
+  if (bar && bar.parentNode) bar.parentNode.insertBefore(box, bar.nextSibling);
+  else pane.appendChild(box);
+  return box;
+}
+
+// 渲染结果：一行汇总 + 每步一行（步骤名 / ok→fail / 耗时 ms / detail）；颜色走既有令牌
+function renderMcpProbeOut(box, r) {
+  if (!box) return;
+  box.innerHTML = '';
+  if (!r) { box.textContent = '自检失败：无返回'; box.style.color = 'var(--danger)'; return; }
+  const head = document.createElement('div');
+  head.className = 'ai-lib-status';
+  head.style.fontWeight = '600';
+  head.style.color = r.ok ? 'var(--accent)' : 'var(--danger)';
+  head.textContent = r.ok
+    ? '✓ 自检通过：' + ((r.tools && r.tools.length) ? ('发现 ' + r.tools.length + ' 个工具') : '握手成功')
+    : '✗ 自检失败：' + (r.error || '未知错误');
+  box.appendChild(head);
+  (r.steps || []).forEach((s) => {
+    const row = document.createElement('div');
+    row.className = 'ai-lib-status';
+    row.style.color = s.ok ? 'var(--accent)' : 'var(--danger)';
+    row.textContent = (s.ok ? '✓ ' : '✗ ') + mcpProbeLabel(s.name)
+      + (s.ms != null ? '　' + s.ms + 'ms' : '')
+      + (s.detail ? '　' + s.detail : '');
+    box.appendChild(row);
+  });
+  if (r.protocolVersion) {
+    const pv = document.createElement('div');
+    pv.className = 'ai-lib-status';
+    pv.style.color = 'var(--text-dim)';
+    pv.textContent = '协议版本：' + r.protocolVersion;
+    box.appendChild(pv);
+  }
+}
+
+// 点击 [自检]：进行中禁用按钮 + 文案变化（防重复点击）；失败必可见，不静默
+async function runMcpProbe() {
+  const btn = el('mcp-probe');
+  if (!btn || btn.disabled) return;
+  let box = mountMcpProbeOut();
+  if (!box) return;
+  box.textContent = '自检中…（正在以子进程拉起被测 MCP 服务）';
+  box.style.color = 'var(--text-dim)';
+  btn.disabled = true;
+  const prevText = btn.textContent;
+  btn.textContent = '自检中…';
+  let r = null;
+  try { r = await window.api.aiMcpServerProbe(); }
+  catch (e) { r = { ok: false, error: (e && e.message) || String(e), steps: [] }; }
+  finally { btn.disabled = false; btn.textContent = prevText; }
+  box = el('mcp-probe-out') || mountMcpProbeOut();
+  renderMcpProbeOut(box, r);
+}
+
 // 一次性初始化：页签点击 / 键盘 + MCP 控件事件（节点常驻文档 → 只绑一次即可）
 function initResPanel() {
   if (resPanelInited) return;
@@ -5538,7 +5609,17 @@ function initResPanel() {
   const genBtn = el('mcp-gen-config');
   if (genBtn) genBtn.addEventListener('click', toggleMcpGenConfig);
 
-  // ★ #mcp-probe 保持 disabled、不接线（归 M1.4）
+  // v2.13 M1.4：接线 [自检] —— 去掉 disabled、绑 click
+  const probeBtn = el('mcp-probe');
+  if (probeBtn) {
+    probeBtn.disabled = false;
+    // 硬约束 6：index.html 里 #mcp-probe 被 .tip-hold 包裹，外层 title 写「依赖待建通道…本轮未开放」。
+    // index.html 不改 → 接线后即假话：用 JS 摘掉外层陈旧 title/data-tip，并给按钮换上接线后的真实说明。
+    const hold = probeBtn.closest ? probeBtn.closest('.tip-hold') : null;
+    if (hold && hold !== probeBtn) { hold.removeAttribute('title'); hold.removeAttribute('data-tip'); }
+    probeBtn.title = '自检：以子进程拉起 Glean 的 MCP 服务并握手（initialize + tools/list）';
+    probeBtn.addEventListener('click', runMcpProbe);
+  }
 }
 
 async function openAiLibManager() {

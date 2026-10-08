@@ -16,6 +16,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { spawn, execFile } = require('child_process'); // v2.13 M1.4：自检以子进程拉起被测 MCP server
 // v2.13 M1.2：MCP 工具真源（工具集 6 项；toolDefs() 为纯函数，不依赖 settings/electron）
 const { createGleanTools } = require('../tools/glean-tools');
 
@@ -148,6 +149,180 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
     };
   }
   function mcpKnownNames() { return mcpCatalog().map((t) => t.name); }
+
+  // ---------- v2.13 M1.4：自检（ai:mcp:server:probe，④ §6.3 / §9 契约表） ----------
+  // 以**子进程**跑被测 server，走真实 stdio 的 newline-delimited JSON-RPC：
+  //   spawn → initialize → tools/list（可选 tools/call 不纳入总判定，避免无绑定库时误红）。
+  // 返回 { ok, steps:[{name,ok,ms,detail}], protocolVersion, tools:[...], launch, devMode, error }。
+  //
+  // 硬要求逐条落地：
+  //   ① spawn 显式注入 ELECTRON_RUN_AS_NODE='1'（shim 的全部意义；无此 env 会起完整 Electron）
+  //   ② 开发态（execPath 以 electron.exe 结尾）→ [<app 路径>, '--glean-mcp']；打包态 → ['--glean-mcp']
+  //       （打包态直接复刻 shim 的调用形态 `Glean.exe --glean-mcp`，不经 cmd.exe → 单进程、免 shell 转义、kill 干净）
+  //   ③ stdio 按 \n 分帧：处理「一行多条」「JSON 跨 chunk」——绝不做 split('\n')[0]
+  //   ④ 每步独立超时（initialize / tools/list 各自）+ 总超时兜底
+  //   ⑤ 成功/失败/超时/异常四条路径都收尾（Windows 用 taskkill /F /T /PID 兜底，连子进程一并收）
+  const PROBE_STEP_TIMEOUT = 4000;
+  const PROBE_TOTAL_TIMEOUT = 15000;
+
+  // 开发态 spawn 需要 app 路径：GUI 态走 electron.app.getAppPath()；无 electron API 时退回 main 脚本所在目录
+  function appPathOf() {
+    try {
+      const e = require('electron');
+      if (e && e.app && typeof e.app.getAppPath === 'function') {
+        const p = e.app.getAppPath();
+        if (p) return p;
+      }
+    } catch { /* ELECTRON_RUN_AS_NODE 下 require('electron') 返回字符串，无 app */ }
+    try {
+      if (require.main && require.main.filename) return path.dirname(require.main.filename);
+    } catch { /* 忽略 */ }
+    return process.cwd();
+  }
+
+  function probeFailDetail(name, resp, ctx) {
+    if (resp && resp.__exited) {
+      const codeTxt = (resp.code === null || resp.code === undefined) ? '异常退出（无退出码）' : ('退出码 ' + resp.code);
+      const lines = String(ctx.stderr || '').split('\n').map((s) => s.trim()).filter(Boolean);
+      // 抓「原因行」而非栈尾：优先含 error/Cannot/bad option/拒绝 的行，兜底取首行
+      const key = lines.filter((l) => /error|Error|TypeError|Cannot|bad option|拒绝/i.test(l));
+      const pick = (key.length ? key : lines).slice(0, 2).join(' / ').slice(0, 300);
+      return '被测进程提前退出（' + codeTxt + '）' + (pick ? '；stderr: ' + pick : '；无 stderr');
+    }
+    if (resp && resp.__timeout) return '未在 ' + PROBE_STEP_TIMEOUT + 'ms 内收到 ' + name + ' 响应（子进程无输出或未进入 stdio 循环）';
+    if (resp && resp.__writeError) return '写入子进程 stdin 失败：' + resp.__writeError;
+    if (resp && resp.error) return '服务端返回错误：' + (resp.error.message || JSON.stringify(resp.error));
+    return '未收到 ' + name + ' 有效响应';
+  }
+
+  function mcpProbe() {
+    const devMode = /(^|[\\/])electron\.exe$/i.test(String(process.execPath));
+    const args = devMode ? [appPathOf(), '--glean-mcp'] : ['--glean-mcp'];
+    const shown = args.map((a) => (/\s/.test(a) ? '"' + a + '"' : a)).join(' ');
+    const launch = process.execPath + ' ' + shown + '（ELECTRON_RUN_AS_NODE=1）';
+    const steps = [];
+    let protocolVersion = null;
+
+    return new Promise((resolve) => {
+      let child = null, finished = false, buf = '', stderrBuf = '', exited = false, exitCode = null;
+      const pending = new Map(); // id → { timer, resolve }
+
+      function killChild() {
+        const c = child; child = null;
+        if (!c) return;
+        try { if (c.stdin) c.stdin.end(); } catch { /* 已关 */ }
+        try {
+          if (process.platform === 'win32' && c.pid) {
+            // Windows：child.kill() 对 Electron 子树不彻底 → taskkill /F /T 连子进程一并收
+            execFile('taskkill', ['/F', '/T', '/PID', String(c.pid)], () => { /* 已退出则忽略 */ });
+          } else {
+            c.kill('SIGKILL');
+          }
+        } catch { try { c.kill(); } catch { /* 忽略 */ } }
+      }
+
+      function settle(ok, error) {
+        if (finished) return;
+        finished = true;
+        clearTimeout(totalTimer);
+        for (const w of pending.values()) { try { clearTimeout(w.timer); } catch { /* 忽略 */ } }
+        pending.clear();
+        killChild();
+        resolve({
+          ok: !!ok,
+          steps,
+          protocolVersion,
+          tools: (steps.find((s) => s.name === 'tools/list') || {}).toolNames || [],
+          launch,
+          devMode,
+          error: ok ? null : (error || '握手未完成'),
+        });
+      }
+
+      function onLine(line) {
+        let msg; try { msg = JSON.parse(line); } catch { return; } // 非 JSON 帧直接跳过（不断流）
+        const id = (msg && msg.id !== undefined) ? msg.id : null;
+        const w = (id !== null) ? pending.get(id) : null;
+        if (w) { clearTimeout(w.timer); pending.delete(id); w.resolve(msg); }
+      }
+      function onData(chunk) {
+        buf += chunk;
+        let i;
+        while ((i = buf.indexOf('\n')) >= 0) {           // 逐个换行符切帧：一行多条、跨 chunk 半条都能对
+          const line = buf.slice(0, i).replace(/\r$/, '').trim();
+          buf = buf.slice(i + 1);
+          if (line) onLine(line);
+        }
+      }
+      function rpc(id, method, params, ms) {
+        return new Promise((res) => {
+          if (exited) { res({ __exited: true, code: exitCode }); return; } // 子进程已退出：不写（避免 EPIPE）
+          const timer = setTimeout(() => { pending.delete(id); res({ __timeout: true }); }, ms);
+          pending.set(id, { timer, resolve: res });
+          try { child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params: params || {} }) + '\n'); }
+          catch (e) { clearTimeout(timer); pending.delete(id); res({ __writeError: (e && e.message) || String(e) }); }
+        });
+      }
+
+      const totalTimer = setTimeout(() => {
+        steps.push({ name: 'total', ok: false, ms: PROBE_TOTAL_TIMEOUT, detail: '探测总超时（' + PROBE_TOTAL_TIMEOUT + 'ms），未完成握手' });
+        settle(false, '探测总超时');
+      }, PROBE_TOTAL_TIMEOUT);
+
+      // ① 启动子进程
+      let t0 = Date.now();
+      try {
+        child = spawn(process.execPath, args, {
+          env: Object.assign({}, process.env, { ELECTRON_RUN_AS_NODE: '1' }), // ① 必须在启动前注入
+          windowsHide: true,
+        });
+      } catch (e) {
+        steps.push({ name: 'spawn', ok: false, ms: Date.now() - t0, detail: 'spawn 抛错：' + ((e && e.message) || e) });
+        settle(false, '无法启动被测进程');
+        return;
+      }
+      child.stdout.setEncoding('utf8');
+      child.stderr.setEncoding('utf8');
+      child.stdout.on('data', onData);
+      child.stderr.on('data', (d) => { stderrBuf += d; if (stderrBuf.length > 4000) stderrBuf = stderrBuf.slice(-4000); });
+      try { child.stdin.on('error', () => { /* 吞掉 EPIPE，避免 unhandled 'error' 崩主进程 */ }); } catch { /* 忽略 */ }
+      const flushPending = (extra) => {
+        for (const w of pending.values()) { try { clearTimeout(w.timer); } catch { /* 忽略 */ } w.resolve(extra); }
+        pending.clear();
+      };
+      child.once('error', (e) => { exited = true; exitCode = null; stderrBuf += '\n[spawn error] ' + ((e && e.message) || e); flushPending({ __exited: true, code: null }); });
+      child.once('exit', (code) => { exited = true; exitCode = code; flushPending({ __exited: true, code }); });
+      steps.push({ name: 'spawn', ok: true, ms: Date.now() - t0, detail: 'pid=' + child.pid + '；' + launch });
+
+      // ② initialize → ③ tools/list
+      (async () => {
+        t0 = Date.now();
+        const r1 = await rpc(1, 'initialize', {
+          protocolVersion: '2024-11-05', capabilities: {},
+          clientInfo: { name: 'glean-selfcheck', version: '1.0' },
+        }, PROBE_STEP_TIMEOUT);
+        if (r1 && r1.result && r1.result.serverInfo) {
+          protocolVersion = r1.result.protocolVersion || null;
+          const si = r1.result.serverInfo;
+          steps.push({ name: 'initialize', ok: true, ms: Date.now() - t0, detail: 'protocolVersion=' + (protocolVersion || '?') + '；server=' + (si.name || '?') + '@' + (si.version || '?') });
+        } else {
+          steps.push({ name: 'initialize', ok: false, ms: Date.now() - t0, detail: probeFailDetail('initialize', r1, { stderr: stderrBuf }) });
+          return settle(false, 'initialize 握手失败');
+        }
+
+        t0 = Date.now();
+        const r2 = await rpc(2, 'tools/list', {}, PROBE_STEP_TIMEOUT);
+        const list = (r2 && r2.result && Array.isArray(r2.result.tools)) ? r2.result.tools : null;
+        if (list) {
+          const names = list.map((t) => t && t.name).filter(Boolean);
+          steps.push({ name: 'tools/list', ok: true, ms: Date.now() - t0, toolNames: names, detail: '返回 ' + list.length + ' 个工具：' + (names.join(', ') || '（空）') });
+          return settle(true, null);
+        }
+        steps.push({ name: 'tools/list', ok: false, ms: Date.now() - t0, detail: probeFailDetail('tools/list', r2, { stderr: stderrBuf }) });
+        return settle(false, 'tools/list 失败');
+      })();
+    });
+  }
 
   function register(ipcMain) {
     ipcMain.handle('ai:config:get', () => publicCfg());
@@ -363,7 +538,10 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
       return { ok: true, text: JSON.stringify(view.clientSnippets[key], null, 2) };
     });
 
-    log('已挂载（11 通道：config:get / config:set / test / chat / abort / refs:pick / refs:read / mcp:server:get / set / ensureShim / copyConfig）');
+    // v2.13 M1.4：自检 —— 以子进程拉起被测 server 并真实 stdio 握手（④ §6.3 通道表）
+    ipcMain.handle('ai:mcp:server:probe', () => mcpProbe());
+
+    log('已挂载（12 通道：config:get / config:set / test / chat / abort / refs:pick / refs:read / mcp:server:get / set / ensureShim / copyConfig / probe）');
   }
 
   return { register, publicCfg };

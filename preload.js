@@ -118,4 +118,6 @@ contextBridge.exposeInMainWorld('api', {
   aiMcpServerSet: (patch) => ipcRenderer.invoke('ai:mcp:server:set', patch),
   aiMcpServerEnsureShim: (args) => ipcRenderer.invoke('ai:mcp:server:ensureShim', args),
   aiMcpServerCopyConfig: (fmt) => ipcRenderer.invoke('ai:mcp:server:copyConfig', fmt),
+  // v2.13 M1.4：自检 —— 以子进程拉起被测 MCP server 并握手（返回 steps 数组）
+  aiMcpServerProbe: () => ipcRenderer.invoke('ai:mcp:server:probe'),
 });
