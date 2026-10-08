@@ -136,18 +136,25 @@ function call(ch, ...args) {
   ok(fs1 === true && fs2 === false, 'v2.2 #11 app:toggle-fullscreen 应翻转全屏态（false→true→false）', JSON.stringify([fs1, fs2]));
   console.log('[2.6/2.7] titleBarOverlay 初值 + 新 IPC 通道 ✓');
 
-  // [3] templates:list
+  // [3] templates:list（v2.12：内嵌兜底 = 内容摘抄类 7 套 + AI 文档类 8 套 = 15 套）
   const tpls = await call('templates:list');
   const ids = tpls.map((t) => t.id);
   console.log('[3] 模板 %d 套：%s', tpls.length, ids.join(', '));
-  ok(tpls.length === 7, `模板应 7 套，实际 ${tpls.length}`); // v2.8 #4：新增待办模板（规范一 §4 保留），6→7
+  ok(tpls.length === 15, `内嵌兜底模板应 15 套（7 内容 + 8 AI 文档），实际 ${tpls.length}`); // v2.12：v2.8 #4 的 6→7 之后，本批 7→15
   for (const need of ['blank', 'excerpt', 'reading', 'diary', 'meeting', 'tech', 'todo']) {
     ok(ids.includes(need), `缺少模板 ${need}`);
+  }
+  // v2.12 新增 8 套 AI 文档模板（docs/v2.12 需求 2）
+  for (const need of ['ai-skill', 'ai-agent', 'ai-prompt', 'ai-system-prompt', 'ai-prd', 'ai-research', 'ai-readme', 'ai-changelog']) {
+    ok(ids.includes(need), `缺少 AI 文档模板 ${need}`);
   }
   ok(
     tpls.every((t) => t.id && t.name && t.icon),
     '每个模板应有 id/name/icon'
   );
+  // v2.12：每项须带 source 来源标记；老库（无 .glean-templates/ 与 userData/templates/）应全部回落为内置
+  ok(tpls.every((t) => t.source === 'builtin'),
+    '老库无模板目录时来源应全为 builtin：' + tpls.map((t) => t.id + '=' + t.source).join(','));
 
   // [4] 造一个临时库
   const libDir = fs.mkdtempSync(path.join(os.tmpdir(), 'excerpt-lib-'));
@@ -175,7 +182,7 @@ function call(ch, ...args) {
       ok(content.includes('测试-' + t.id), `模板 ${t.id} 未注入标题`);
     }
   }
-  console.log('[5] 7 套模板各建一份文档 ✓');
+  console.log('[5] %d 套模板各建一份文档 ✓', tpls.length);
 
   // [6] 建子目录 + 在子目录里建文件
   const mk = await call('file:create', '', '子目录', 'dir');
@@ -368,7 +375,9 @@ function call(ch, ...args) {
   ok(idxH.includes('id="btn-lib-path"') && cssH.includes('.lib-caret'), 'R2：库路径折叠（箭头 + 收起样式）');
   ok(srcR.includes('toggleLibPath(true); // R2'), 'R2：切库自动展开路径');
   ok(srcM.includes("require('highlight.js/lib/common')"), 'R10：主进程集成 highlight.js');
-  ok(cssH.includes('--hl-keyword') && cssH.includes("--hl-keyword: #c678dd"), 'R10：--hl-* Token 亮/深两套');
+  // 断言本意是「亮/深两套 --hl-keyword 都存在」，不该钉死某个色值（合规调值即会打红）
+  const kwVals = (cssH.match(/--hl-keyword\s*:\s*([^;]+);/g) || []).map((s) => s.replace(/.*:\s*|\s*;\s*$/g, '').trim());
+  ok(cssH.includes('--hl-keyword') && kwVals.length >= 2 && new Set(kwVals).size >= 2, 'R10：--hl-* Token 亮/深两套（≥2 组且取值不同）');
   ok(cssH.includes('anim-shake-x') && cssH.includes('anim-pulse-kf') && cssH.includes('anim-bounce-kf'), 'R9：动效 keyframes（shake/pulse/bounce）');
   ok(cssH.includes('list-enter .item') && srcR.includes('applyListStagger'), 'R9：列表交错入场（封顶逻辑在 JS）');
   ok(srcR.includes('MINDMAP_STYLES') && srcR.includes("mindmapStyle: 'mono'"), 'R6：脑图四风格 + 默认 mono');

@@ -19,9 +19,12 @@ const path = require('path');
 
 const CONFIG_FILE = 'ai-config.json';
 
-function createAi({ userDataDir, safeStorage, getWindow, diag }) {
+function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJoin, dialog }) {
   let cfg = null;
   const pending = new Map(); // reqId → AbortController
+
+  // v2.10 块 C：引用注入上限（单文件 8K 字，主进程截断并带标记；总量 24K 由渲染层拼装时控制）
+  const REF_FILE_MAX_CHARS = 8192;
 
   const log = (m) => { try { if (diag) diag('[ai] ' + m); } catch {} };
 
@@ -209,7 +212,64 @@ function createAi({ userDataDir, safeStorage, getWindow, diag }) {
       return { ok: true };
     });
 
-    log('已挂载（5 通道：config:get / config:set / test / chat / abort）');
+    // ---------- v2.10 块 C：附件 / 文件引用（读盘只在主进程，渲染层零 fs） ----------
+    function cutChars(s, max) {
+      const arr = Array.from(String(s == null ? '' : s));
+      if (arr.length <= max) return { text: arr.join(''), chars: arr.length, truncated: false };
+      return { text: arr.slice(0, max).join(''), chars: arr.length, truncated: true };
+    }
+
+    // 本地选文件：系统 dialog，过滤器锁死 md（验收 16：选不到别的格式）
+    ipcMain.handle('ai:refs:pick', async () => {
+      const w = getWindow && getWindow();
+      const res = await dialog.showOpenDialog(w, {
+        title: '选择要引用的 Markdown 文件',
+        filters: [{ name: 'Markdown', extensions: ['md', 'markdown'] }],
+        properties: ['openFile', 'multiSelections'],
+      });
+      if (res.canceled || !res.filePaths.length) return { ok: false, canceled: true };
+      return { ok: true, paths: res.filePaths };
+    });
+
+    // 引用读盘：rels[]（库内，safeJoin 收敛）+ paths[]（本地 dialog 选中的 md），
+    // 每文件超 8K 字截断并带 truncated 标记（渲染层据此提示，不静默截断）
+    ipcMain.handle('ai:refs:read', (_e, payload) => {
+      if (typeof activeLib !== 'function' || typeof safeJoin !== 'function') {
+        return { ok: false, error: '引用组件未挂载' };
+      }
+      const p = payload || {};
+      const rels = Array.isArray(p.rels) ? p.rels.map(String) : [];
+      const paths = Array.isArray(p.paths) ? p.paths.map(String) : [];
+      const docs = [];
+      if (rels.length) {
+        const lib = activeLib();
+        if (!lib) return { ok: false, error: '未选择文档库' };
+        for (const rel of rels) {
+          try {
+            if (!/\.(md|markdown)$/i.test(rel)) throw new Error('仅支持引用 md 文档');
+            const abs = safeJoin(lib.path, rel);
+            if (!fs.statSync(abs).isFile()) throw new Error('不是文件');
+            const c = cutChars(fs.readFileSync(abs, 'utf-8'), REF_FILE_MAX_CHARS);
+            docs.push(Object.assign({ kind: 'library', rel }, c));
+          } catch (err) {
+            docs.push({ kind: 'library', rel, error: err.message });
+          }
+        }
+      }
+      for (const pt of paths) {
+        try {
+          if (!/\.(md|markdown)$/i.test(pt)) throw new Error('仅支持 md 文件');
+          if (!fs.statSync(pt).isFile()) throw new Error('不是文件');
+          const c = cutChars(fs.readFileSync(pt, 'utf-8'), REF_FILE_MAX_CHARS);
+          docs.push(Object.assign({ kind: 'local', path: pt }, c));
+        } catch (err) {
+          docs.push({ kind: 'local', path: pt, error: err.message });
+        }
+      }
+      return { ok: true, docs };
+    });
+
+    log('已挂载（7 通道：config:get / config:set / test / chat / abort / refs:pick / refs:read）');
   }
 
   return { register, publicCfg };

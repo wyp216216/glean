@@ -9,6 +9,11 @@ const fs = require('fs');
 const dbLayer = require('./db/db');
 const statsAgg = require('./db/stats');
 
+// ---------- v2.12：三层文件式模板引擎（项目级 / 用户级 / 内嵌兜底）----------
+// 与 db/ai/sync 同口径：渲染层零 fs，一切模板读盘只在主进程完成；无新增 npm 依赖（手写 front-matter 解析）。
+// 本模块只做「解析 + 三层合并 + 渲染」，磁盘写入 / ensureDir / 后缀保留等 IO 语义仍留在下方 handler。
+const templatesEngine = require('./templates');
+
 // 兼容无 GPU / 远程桌面 / 受限环境，避免 GPU 或渲染进程被杀导致白屏
 app.disableHardwareAcceleration();
 app.commandLine.appendSwitch('disable-gpu');
@@ -44,8 +49,11 @@ const SKIP_DIRS = new Set(['node_modules', '.git', '.workbuddy', '$RECYCLE.BIN']
 // 个别篇目若分类不准，可在此按文件名指定类型覆盖自动判断
 const TYPE_OVERRIDES = {};
 
-// ---------- 新建文档模板 ----------
+// ---------- 新建文档模板（内嵌兜底层的「内容摘抄类」7 套）----------
 // body 里可用占位符：{{title}} 文档标题、{{date}} 日期、{{time}} 时间
+// v2.12：本常量现为「三层模板来源」的**内嵌兜底层**之一；AI 文档类模板（Skill/Agent/Prompt/
+//        五段式/System Prompt/PRD/调研/README/CHANGELOG 共 8 套）在同层 templates/builtin.js。
+//        三层合并与 front-matter 解析见 templates/index.js；库内/用户级模板可同名覆盖这里。
 const TEMPLATES = [
   {
     id: 'blank',
@@ -398,6 +406,10 @@ function bootstrap() {
       todoCollapsedRels: [], // 待办视图折叠态组（按来源文档 rel 记忆，[] = 全展开）
       // ---- v2.9.0 新增（P4 块 A 粒子预算）：Object.assign 兜底即兼容旧配置，无需迁移 ----
       fxLevel: 'standard', // 粒子强度（off/standard/rich）；reducedMotion 优先级更高（渲染层 fxAllowed 裁决）
+      // ---- v2.11.0 新增（R-B4a AI 悬浮窗几何）：Object.assign 兜底即兼容旧配置，无需迁移 ----
+      aiPaneRect: null, // AI 悬浮窗几何 {x,y,w,h}；null = 首次用渲染层默认 800×600 靠右落位
+      // ---- v2.11.0 新增（R-B8 贴边停靠）：null = 浮层；{side:'left'|'right', w} = 停靠态（与浮层尺寸分开记忆） ----
+      aiPaneDock: null,
     };
     let s = defaults;
     try {
@@ -580,19 +592,35 @@ function bootstrap() {
     }
   });
 
-  // ---------- 模板 ----------
+  // ---------- 模板（v2.12：三层文件式 + AI 文档模板；解析/合并/渲染见 templates/index.js）----------
+  // 三层来源（同名按 id 覆盖，高优先级在前）：
+  //   ① 项目级 <库>/.glean-templates 目录下的 md ② 用户级 <userData>/templates 目录下的 md ③ 内嵌兜底（常量）
+  const templates = templatesEngine.createTemplates({
+    legacyTemplates: TEMPLATES,
+    activeLib,
+    userDataDir: () => app.getPath('userData'),
+    diag,
+  });
+
   ipcMain.handle('templates:list', () =>
-    // v2.7 R3：带上 type（diary / note / meeting / ''），渲染层据此做类型归档与模板预选
-    TEMPLATES.map((t) => ({ id: t.id, name: t.name, desc: t.desc, icon: t.icon, type: t.type || '' }))
+    // v2.7 R3：带上 type（diary / note / meeting / ''），渲染层据此做类型归档与模板预选。
+    // v2.12：追加 source（builtin/库内/用户级）/ category / variables / degraded（旧字段不变，向后兼容）
+    templates.list()
   );
 
-  // 由模板生成新文档：模板 body 里的占位符在此替换
-  ipcMain.handle('file:createFromTemplate', (_e, parentRel, name, templateId, ensureDir) => {
+  // 由模板生成新文档：模板 body 占位符在此替换。
+  // 自动变量 {{title}} {{date}} {{time}}；模板自定义变量（front-matter variables 声明）由第 5 参 vars 传入。
+  ipcMain.handle('file:createFromTemplate', (_e, parentRel, name, templateId, ensureDir, vars) => {
     const lib = activeLib();
     if (!lib) return { ok: false, error: '未选择文档库' };
     const v = validateName(name);
     if (!v.ok) return v;
-    const tpl = TEMPLATES.find((t) => t.id === templateId) || TEMPLATES[0];
+    const tpl = templates.resolveOne(templateId) || templates.builtinFallback();
+    // 仅在渲染层显式传 vars 对象时校验必填变量（旧 4 参调用不带 vars → 不校验，保持向后兼容）
+    if (vars && typeof vars === 'object') {
+      const missing = templates.missingRequired(tpl, vars);
+      if (missing.length) return { ok: false, error: '缺少必填项：' + missing.join('、') };
+    }
     try {
       const dirAbs = safeJoin(lib.path, parentRel);
       // v2.7 R3：类型归档路径可能还没建目录。默认仍拒绝不存在的目录（保持既有失败路径语义），
@@ -601,18 +629,16 @@ function bootstrap() {
         if (!ensureDir) return { ok: false, error: '目标文件夹不存在' };
         fs.mkdirSync(dirAbs, { recursive: true });
       }
-      const fileName = /\.(md|markdown)$/i.test(v.name) ? v.name : v.name + '.md';
+      // v2.10 S7：名字已带 md / markdown / txt 后缀 → 原样保留（只影响用户显式输入，不主动产 txt）
+      const fileName = /\.(md|markdown|txt)$/i.test(v.name) ? v.name : v.name + '.md';
       const abs = path.join(dirAbs, fileName);
       if (fs.existsSync(abs)) return { ok: false, error: '同名文件已存在' };
       const d = new Date();
       const p2 = (n) => String(n).padStart(2, '0');
       const date = d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate());
       const time = p2(d.getHours()) + ':' + p2(d.getMinutes());
-      const titleText = v.name.replace(/\.(md|markdown)$/i, '');
-      const content = tpl.body
-        .replace(/\{\{title\}\}/g, titleText)
-        .replace(/\{\{date\}\}/g, date)
-        .replace(/\{\{time\}\}/g, time);
+      const titleText = v.name.replace(/\.(md|markdown|txt)$/i, '');
+      const content = templates.render(tpl, { title: titleText, date, time }, vars);
       fs.writeFileSync(abs, content, 'utf-8');
       settings.lastTemplate = tpl.id;
       saveSettings();
@@ -757,7 +783,7 @@ function bootstrap() {
           rel: childRel,
           children: depth < MAX_SCAN_DEPTH ? scanTree(root, childRel, depth + 1) : [],
         });
-      } else if (/\.(md|markdown)$/i.test(e.name)) {
+      } else if (/\.(md|markdown|txt)$/i.test(e.name)) {
         let stat = { size: 0, mtimeMs: 0 };
         try {
           stat = fs.statSync(path.join(abs, e.name));
@@ -770,7 +796,8 @@ function bootstrap() {
           size: stat.size,
           mtime: stat.mtimeMs,
           date: meta ? meta.date : '',
-          title: meta ? meta.title : e.name.replace(/\.(md|markdown)$/i, ''),
+          // v2.10 D1：txt 不吃摘抄命名约定，标题 = 去后缀基名
+          title: meta ? meta.title : e.name.replace(/\.(md|markdown|txt)$/i, ''),
         });
       }
     }
@@ -896,6 +923,14 @@ function bootstrap() {
     }
   }
 
+  // v2.10 D2：.txt 纯文本渲染 —— HTML 全转义，不解析 Markdown（「# 标题」就显示「# 标题」）
+  function escapeHtmlAll(s) {
+    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+  function txtToHtml(raw) {
+    return '<pre class="txt-view">' + escapeHtmlAll(raw) + '</pre>';
+  }
+
   ipcMain.handle('file:read', (_e, rel) => {
     const lib = activeLib();
     if (!lib) return { ok: false, error: '未选择文档库' };
@@ -909,7 +944,16 @@ function bootstrap() {
     const raw = fs.readFileSync(abs, 'utf-8');
     // v2.9 P1：打开次数入 stats_daily（fire-and-forget，DB 不可用时只是一次布尔判断）
     recordDaily(lib, { opened: 1 });
-    return { ok: true, raw, html: renderMarkdown(raw), mtime: fs.statSync(abs).mtimeMs, rel };
+    // v2.10 D2：.txt 走纯文本分支（Markdown 语法不解析）；md 链路不变
+    const isTxt = /\.txt$/i.test(rel);
+    return {
+      ok: true,
+      raw,
+      html: isTxt ? txtToHtml(raw) : renderMarkdown(raw),
+      docKind: isTxt ? 'txt' : 'md',
+      mtime: fs.statSync(abs).mtimeMs,
+      rel,
+    };
   });
 
   // v2.2 #8 编辑预览：入参 {content} → { ok, html }；渲染配置与 file:read 同源（marked breaks:false, gfm:true）
@@ -966,14 +1010,16 @@ function bootstrap() {
         fs.mkdirSync(abs);
         return { ok: true, rel: toRel(lib.path, abs), kind: 'dir' };
       }
-      const fileName = /\.(md|markdown)$/i.test(v.name) ? v.name : v.name + '.md';
+      // v2.10 S7：名字已带 md / markdown / txt 后缀 → 原样保留（免得手打「笔记.txt」产出「笔记.txt.md」双后缀）；
+      // 无后缀仍默认补 .md（不主动产 txt，§四-D3）
+      const fileName = /\.(md|markdown|txt)$/i.test(v.name) ? v.name : v.name + '.md';
       const abs = path.join(dirAbs, fileName);
       if (fs.existsSync(abs)) return { ok: false, error: '同名文件已存在' };
       const d = new Date();
       const p2 = (n) => String(n).padStart(2, '0');
       const stamp =
         d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate());
-      const titleText = v.name.replace(/\.(md|markdown)$/i, '');
+      const titleText = v.name.replace(/\.(md|markdown|txt)$/i, '');
       fs.writeFileSync(abs, '# ' + titleText + '\n\n**创建日期：** ' + stamp + '\n\n---\n\n', 'utf-8');
       return { ok: true, rel: toRel(lib.path, abs), kind: 'file' };
     } catch (err) {
@@ -1016,7 +1062,8 @@ function bootstrap() {
       if (!fs.existsSync(abs)) return { ok: false, error: '条目不存在' };
       const isDir = fs.statSync(abs).isDirectory();
       let target = v.name;
-      if (!isDir && !/\.(md|markdown)$/i.test(target)) target += '.md';
+      // v2.10 D3：txt 重命名保持 txt（不自动加 .md）；其余非 md 文件仍补 .md（既有口径不变）
+      if (!isDir && !/\.(md|markdown|txt)$/i.test(target)) target += '.md';
       const destAbs = path.join(path.dirname(abs), target);
       if (fs.existsSync(destAbs) && path.resolve(destAbs) !== path.resolve(abs)) {
         return { ok: false, error: '同名条目已存在' };
@@ -1035,6 +1082,10 @@ function bootstrap() {
     try {
       const abs = safeJoin(lib.path, rel);
       if (!fs.existsSync(abs)) return { ok: false, error: '条目不存在' };
+      // v2.10 §四-11 / §七：仅允许删除文件（不做目录删除）——非文件直接拒绝，不进回收站
+      if (!fs.statSync(abs).isFile()) {
+        return { ok: false, error: '仅支持删除文件（目录请在文件管理器中处理）' };
+      }
       await shell.trashItem(abs);
       return { ok: true };
     } catch (err) {
@@ -1090,17 +1141,19 @@ function bootstrap() {
     'hr{border:none;border-top:1px solid #ddd8cc;margin:32px 0;}',
     'code{background:#efece4;padding:2px 6px;border-radius:4px;font-size:14px;}',
     'table{border-collapse:collapse;}th,td{border:1px solid #ddd8cc;padding:6px 10px;}',
-    // v2.5 R10：导出物代码高亮（亮色定值，与阅读端亮色组一致）
+    // v2.5 R10 / v2.12：导出物代码高亮 —— 必须与 styles.css `:root` 的 --hl-* 亮色组**逐值一致**
+    //   （导出仅亮色一种，故只对亮色组）。改任一边都要同步另一边，否则应用内与导出产物会出现同源异色；
+    //   该一致性由门禁脚本对钉（见 _wcag_cm_v212.js 的导出对钉组，本次修复一并补）。
     'pre{background:#f0eee8;border:1px solid #ddd8cc;border-radius:8px;padding:12px 14px;overflow-x:auto;}',
     'pre code{background:transparent;padding:0;font-size:13px;}',
     '.hljs-keyword,.hljs-literal{color:#a626a4;}',
-    '.hljs-string{color:#50a14f;}',
-    '.hljs-comment,.hljs-quote{color:#6c7178;}',
-    '.hljs-number{color:#b76b01;}',
-    '.hljs-title,.hljs-title.function_{color:#4078f2;}',
-    '.hljs-tag,.hljs-name,.hljs-section{color:#e45649;}',
-    '.hljs-attr,.hljs-attribute,.hljs-variable{color:#986801;}',
-    '.hljs-type,.hljs-built_in,.hljs-title.class_{color:#c18401;}',
+    '.hljs-string{color:#2F6B33;}',
+    '.hljs-comment,.hljs-quote{color:#55595F;}',
+    '.hljs-number{color:#8A5200;}',
+    '.hljs-title,.hljs-title.function_{color:#2A5DB0;}',
+    '.hljs-tag,.hljs-name,.hljs-section{color:#A83226;}',
+    '.hljs-attr,.hljs-attribute,.hljs-variable{color:#7A5600;}',
+    '.hljs-type,.hljs-built_in,.hljs-title.class_{color:#6E4E00;}',
   ].join('');
 
   ipcMain.handle('export:html', async (_e, rel, fontFamily) => {
@@ -1109,7 +1162,8 @@ function bootstrap() {
     try {
       const abs = safeJoin(lib.path, rel);
       const raw = fs.readFileSync(abs, 'utf-8');
-      const base = path.basename(abs).replace(/\.(md|markdown)$/i, '');
+      // v2.10 D3：导出基名兼容 txt，避免导出名带后缀
+      const base = path.basename(abs).replace(/\.(md|markdown|txt)$/i, '');
       const res = await dialog.showSaveDialog(win, {
         title: '导出为 HTML',
         defaultPath: base + '.html',
@@ -1162,7 +1216,8 @@ function bootstrap() {
     try {
       const abs = safeJoin(lib.path, rel);
       const raw = fs.readFileSync(abs, 'utf-8');
-      const base = path.basename(abs).replace(/\.(md|markdown)$/i, '');
+      // v2.10 D3：导出基名兼容 txt（与 HTML 导出同口径）
+      const base = path.basename(abs).replace(/\.(md|markdown|txt)$/i, '');
       const res = await dialog.showSaveDialog(win, {
         title: '导出为 PDF',
         defaultPath: base + '.pdf',
@@ -2086,8 +2141,20 @@ function bootstrap() {
         safeStorage,
         getWindow: () => win,
         diag,
+        activeLib,
+        safeJoin,
+        dialog,
       }).register(ipcMain);
-      diag('ai 模块已挂载（5 通道）');
+      diag('ai 模块已挂载（7 通道）');
+
+      // ---------- v2.10 块 A：库内 glean-ai/ Agent/Skill 库（ai/agents.js，只读白名单 + safeJoin） ----------
+      require('./ai/agents').createAgents({
+        activeLib,
+        safeJoin,
+        shell,
+        diag,
+      }).register(ipcMain);
+      diag('ai-agents 模块已挂载（4 通道）');
     } catch (err) {
       diag('ai 模块挂载失败（AI 功能不可用）: ' + (err && err.message));
     }

@@ -5,6 +5,9 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:" />
   <title>Glean · 拾穗</title>
   <link rel="stylesheet" href="fonts/fonts.css" />
+  <!-- v2.12：CodeMirror 5 单文件随包（编辑器内核，替代 textarea）。禁 CDN —— 与 lib/markmap、lib/echarts 同款做法。
+       ★ 必须在 styles.css 之前引入：本应用对 .CodeMirror / 查找条的**主题变量覆盖**写在 styles.css 里（靠后者胜）。 -->
+  <link rel="stylesheet" href="lib/codemirror/lib/codemirror.css" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -116,7 +119,11 @@
            内部结构由 renderOverview() 填充（摘要条 + 图表卡网格）。 -->
       <div id="overview" class="overview hidden"></div>
       <article id="content" class="hidden"></article>
-      <textarea id="editor" class="hidden" spellcheck="false" placeholder="在此撰写 Markdown…"></textarea>
+      <!-- v2.12：编辑器内核由 textarea 换为 CodeMirror 5（单文件随包 lib/codemirror/）。
+           本节点降级为 CM 的挂载容器，**保留原 id="editor" 与 class="hidden"**（结构变更最小化：
+           renderer.js 里 const editorEl = el('editor') 及全链路引用一字不动，CM 实例挂进本容器）。
+           隐藏/显隐、绝对铺满 #reader、预览分栏等既有 CSS 规则继续生效（见 styles.css #editor 段）。 -->
+      <div id="editor" class="hidden"></div>
       <!-- 脑图预览（v2.4 F2）：与 #content 互斥；markmap 本地库渲染 -->
       <div id="mindmap" class="hidden">
         <svg id="mindmap-svg"></svg>
@@ -143,7 +150,8 @@
       <span id="status-dirty" class="dirty hidden">● 未保存</span>
       <button id="status-cols" class="icon-btn" title="切换双栏">Ⅰ</button>
       <button id="status-mmdual" class="icon-btn" title="脑图对照（编辑模式，与预览互斥）">❐</button>
-      <button id="status-zen" class="icon-btn" title="无干扰模式（Ctrl+Shift+F）">⛶</button>
+      <!-- v2.12 键位改向：无干扰（禅）模式从 Ctrl+Shift+F 挪到 Ctrl+Shift+Z -->
+      <button id="status-zen" class="icon-btn" title="无干扰模式（Ctrl+Shift+Z）">⛶</button>
       <button id="status-fullscreen" class="icon-btn" title="沉浸全屏（F11）">⤢</button>
       <button id="status-shortcuts" class="icon-btn" title="快捷键一览">⌨</button>
       <button id="status-clock" class="status-clock" title="摘抄日历 · 点击查看"></button>
@@ -153,6 +161,9 @@
   <div id="toc-panel" class="hidden"></div>
   <div id="theme-panel" class="theme-panel hidden"></div>
   <div id="insert-panel" class="hidden"></div>
+  <!-- v2.12：文档内查找条（Ctrl+F 打开；编辑态）。能力：命中高亮 / n/m 计数 / 大小写·全词·正则 / 替换·全部替换。
+       控件由 renderer.js 的 buildFindBar() 填充；定位沿用本项目浮层惯例（position:fixed + getBoundingClientRect）。 -->
+  <div id="cm-find" class="cm-find hidden" role="search" aria-label="文档内查找"></div>
   <div id="cal-panel" class="cal-panel hidden"></div>
   <div id="shortcut-panel" class="shortcut-panel hidden"></div>
   <!-- v2.7 R2：编辑器 AI 侧边对话框（OpenAI 兼容自定义接入；请求走主进程代理，key 不进渲染层） -->
@@ -165,6 +176,16 @@
       <button id="ai-cfg" class="icon-btn" title="AI 设置（接口地址 / 模型名 / ApiKey）">⚙</button>
       <button id="ai-close" class="icon-btn" title="关闭 AI 面板">×</button>
     </div>
+    <!-- v2.10 块 A/B/C：专家选择器 + 技能库 + 引用文件 + AI 新建/删除文档（全部只长在 AI 面板内） -->
+    <div id="ai-agent-row" class="ai-agent-row">
+      <label class="ai-agent-label" for="ai-agent-sel">专家</label>
+      <select id="ai-agent-sel" title="选择专家：人设提示词来自 glean-ai/agents&#47;*.md"></select>
+      <button id="ai-lib-btn" type="button" title="管理技能库（专家 / 技能 / 参考资料；双击条目可编辑）">技能库</button>
+      <button id="ai-refs-btn" type="button" title="引用库内或本地 md 文档进本次对话">引用文件</button>
+      <button id="ai-new-doc" type="button" title="AI 生成一篇新文档（确认后才落盘）">新建文档</button>
+      <button id="ai-del-doc" type="button" title="把当前文档移入系统回收站（可恢复）">删除文档</button>
+    </div>
+    <div id="ai-refs-row" class="ai-refs-row hidden"></div>
     <div id="ai-quick" class="ai-quick">
       <button data-act="continue" title="接着写下去">续写</button>
       <button data-act="rewrite" title="保留原意、语言更顺">改写</button>
@@ -180,6 +201,12 @@
         <button id="ai-stop" class="hidden" title="中止生成">停止</button>
       </div>
     </div>
+    <!-- v2.11 R-B4a：右下角缩放手把（拖它改悬浮窗尺寸；与 .ai-head 拖动配套，几何由 JS 写内联样式）
+         v2.11 R-B8 真机修（2026-09-22）：补 id —— renderer.js 用 el()=getElementById 绑定，
+         此前只有 class 没有 id → 绑定拿到 null，浮层缩放在真机上从未生效。 -->
+    <div class="ai-resize-handle" id="ai-resize-handle" title="拖动调整大小" aria-hidden="true"></div>
+    <!-- v2.11 R-B8：内缘分隔条（仅停靠态显示；拖它调停靠宽度 320–800，宽度持久化） -->
+    <div class="ai-dock-divider" title="拖动调整停靠宽度" aria-hidden="true"></div>
   </aside>
   <div id="ctx-menu" class="ctx-menu hidden"></div>
   <!-- v2.5 R1：顶栏次级控件收纳菜单 -->
@@ -212,7 +239,7 @@
     <button id="zen-prev" title="上一篇">‹ 上一篇</button>
     <button id="zen-next" title="下一篇">下一篇 ›</button>
     <button id="zen-save" class="primary" title="保存（Ctrl+S）">保存</button>
-    <button id="zen-exit" title="退出无干扰模式（Esc / 再按 Ctrl+Shift+F）">退出</button>
+    <button id="zen-exit" title="退出无干扰模式（Esc / 再按 Ctrl+Shift+Z）">退出</button>
   </div>
 
   <div id="modal-mask" class="modal-mask hidden">
@@ -233,13 +260,31 @@
   <script src="lib/markmap/markmap-view.js"></script>
   <script src="lib/markmap/markmap-lib.js"></script>
   <!-- v2.9 P3（UI 规范块 E §E8）：ECharts 本地随包，禁 CDN（CSP default-src 'self' 也不允许外部脚本）。
-       引入方式与上面 lib/markmap/* 完全一致：普通 <script> + 全局 echarts，不引入打包器。
+       引入方式与上面 lib/markmap 下各文件完全一致：普通 <script> + 全局 echarts，不引入打包器。
        ★ 规范 §E8 原定「按需构建 echarts.custom.min.js ≈380–460KB」，但本工程**无打包器**
          （package.json 无 esbuild/rollup/vite，scripts 里也没有构建步骤），按需构建产物无法生成；
          故取 npm 包完整 dist/echarts.min.js（≈1.07MB min / gzip ≈330KB）随包，功能全集。
          体积代价已上报主理人（经验回写：无 bundler 时 §E8 的 380–460KB 不可达）。
        ★ 必须在 renderer.js 之前加载（renderOverview 依赖全局 echarts 已就绪）。 -->
   <script src="lib/echarts/echarts.min.js"></script>
+  <!-- ===== v2.12 编辑器内核：CodeMirror 5（单文件 UMD 随包，禁 CDN）=====
+       与上面 lib/markmap 与 lib/echarts 下各文件完全同款引入方式：普通 <script> + 全局 CodeMirror，不引入打包器。
+       ★ 全部必须在 renderer.js 之前（renderer.js 的 initCodeMirror() 依赖全局 CodeMirror 已就绪）。
+       ★ 三个 mode 文件是 markdown 高亮的运行时依赖：xml（markdown 内建 text/html = htmlMode）
+         + javascript（```javascript 围栏块）+ markdown 本体；缺 xml 则 markdown 模式降级为纯文本。
+       ★ addon 只取**运行时真正被 option 打开的 3 个**（各自有对应的构造参数，不是「备着」）：
+         closebrackets（autoCloseBrackets:true）/ matchbrackets（matchBrackets:true）
+         / placeholder（placeholder:'在此撰写 Markdown…'）。
+       ★ 已剔除未接线文件（避免白占体积 + 让 build.files 白名单与审查起噪）：addon 下的 search 与 dialog
+         两组（查找条自带 DOM，只借 CM 的 markText / posFromIndex 等装饰定位 API，未调 getSearchCursor
+         与 openDialog；dialog 仅 CM 自带搜索面板依赖，本应用不使用）。 -->
+  <script src="lib/codemirror/lib/codemirror.js"></script>
+  <script src="lib/codemirror/addon/edit/closebrackets.js"></script>
+  <script src="lib/codemirror/addon/edit/matchbrackets.js"></script>
+  <script src="lib/codemirror/addon/display/placeholder.js"></script>
+  <script src="lib/codemirror/mode/xml/xml.js"></script>
+  <script src="lib/codemirror/mode/javascript/javascript.js"></script>
+  <script src="lib/codemirror/mode/markdown/markdown.js"></script>
   <script src="renderer.js"></script>
 </body>
 </html>

@@ -17,6 +17,9 @@ outputs/
 /_run_*
 /_reg_*
 
+# 探针脚本的 stdout 重定向残留（如 `node _check_v2xx.js > r.tmp`）
+/*.tmp
+
 # ---------- 环境与系统 ----------
 .workbuddy/
 .DS_Store

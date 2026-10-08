@@ -25,7 +25,7 @@ function walk(root, rel, depth, out) {
     if (e.isDirectory()) {
       if (SKIP_DIRS.has(e.name)) continue;
       walk(root, childRel, depth + 1, out);
-    } else if (e.isFile() && /\.(md|markdown)$/i.test(e.name)) {
+    } else if (e.isFile() && /\.(md|markdown|txt)$/i.test(e.name)) {
       let mtime = 0;
       try { mtime = fs.statSync(path.join(root, childRel)).mtimeMs; } catch {}
       out.push({ rel: childRel, mtime });
@@ -56,15 +56,15 @@ function readDoc(payload, rel) {
   try { return fs.readFileSync(abs, 'utf-8'); } catch { return null; }
 }
 
-// rel / 标题 / 文件名（不含扩展名）三种寻址
+// rel / 标题 / 文件名（不含扩展名）三种寻址（v2.10 D3：同步认 txt）
 function resolveDoc(payload, key) {
-  const k = String(key || '').trim().replace(/\\/g, '/').replace(/\.(md|markdown)$/i, '');
+  const k = String(key || '').trim().replace(/\\/g, '/').replace(/\.(md|markdown|txt)$/i, '');
   if (!k) return null;
   const docs = listDocs(payload);
-  let hit = docs.find((d) => d.rel === k || d.rel === k + '.md');
+  let hit = docs.find((d) => d.rel === k || d.rel === k + '.md' || d.rel === k + '.txt');
   if (hit) return hit;
   const base = k.split('/').pop();
-  hit = docs.find((d) => d.rel.split('/').pop().replace(/\.(md|markdown)$/i, '') === base);
+  hit = docs.find((d) => d.rel.split('/').pop().replace(/\.(md|markdown|txt)$/i, '') === base);
   return hit || null;
 }
 
@@ -129,7 +129,7 @@ function todayISO() {
 // ---------- MCP 工具集（只读 + append_diary，边界见 docs/v2/12 §5.3） ----------
 function toolDefs() {
   return [
-    { name: 'list_docs', description: '列出 Glean 当前文档库的全部 md 文档（相对路径 + 修改时间）',
+    { name: 'list_docs', description: '列出 Glean 当前文档库的全部文档（md / txt，相对路径 + 修改时间）',
       inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
     { name: 'search_notes', description: '按关键词搜索 Glean 摘抄库（默认搜文件名，fulltext=true 时同时搜正文），返回命中片段',
       inputSchema: { type: 'object', properties: { query: { type: 'string' }, fulltext: { type: 'boolean' } }, required: ['query'] } },
@@ -153,7 +153,7 @@ function callTool(payload, name, args) {
       const docs = listDocs(payload);
       return textResult(docs.length
         ? '共 ' + docs.length + ' 篇：\n' + docs.map((d) => d.rel).join('\n')
-        : '（当前库没有 md 文档或未选择文档库）');
+        : '（当前库没有文档或未选择文档库）');
     }
     case 'search_notes': {
       const hits = searchDocs(payload, args.query, !!args.fulltext);

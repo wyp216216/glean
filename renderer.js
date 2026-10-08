@@ -132,6 +132,405 @@ const statusFullscreenEl = el('status-fullscreen');
 const statusShortcutsEl = el('status-shortcuts');
 const shortcutPanelEl = el('shortcut-panel');
 
+// ============================================================
+// ===== v2.12 编辑器内核：CodeMirror 5（替代 textarea）=====
+// 设计要点：editorEl 仍是 #editor 容器 DOM 节点，**对外接口与 textarea 同形**——
+//   .value（读写）/ .selectionStart / .selectionEnd / .focus() / .scrollTop /
+//   .scrollHeight / .clientHeight / .classList / addEventListener('input'|'scroll'|…)。
+// 内部由 CodeMirror 承载；上面这些 textarea 专属属性用 Object.defineProperty 代理到 CM API。
+// 这样 renderer.js 全链路（脏标记 / 字数 / 预览同频 / 打字机 / AI 写入 / 图床上传 / 待办回源）
+// 与既有门禁断言（editorEl.value / editorEl.clientHeight / dispatchEvent(new Event('input'))）
+// 的**口径零变化**；真正改写的是「选区读写」与「插入 / 包裹」这些光标敏感操作（见各函数内的 CM 分支）。
+let cm = null;      // CodeMirror 实例；库缺失时为 null（各调用点有回落）
+let cmSilent = 0;   // >0 时抑制 change→input 桥：程序化写入不误标脏（等价旧 textarea「赋值不发 input」）
+function initCodeMirror() {
+  if (!editorEl) return;
+  if (typeof window.CodeMirror !== 'function') {
+    // 库缺失（lib/codemirror 未随包 / CSP 拦截）→ 明确报错，不静默白屏
+    console.error('[v2.12] CodeMirror 未加载：请检查 lib/codemirror/ 与 CSP');
+    try { reportDiag('cm-missing', 'window.CodeMirror is not a function'); } catch (_) {}
+    return;
+  }
+  editorEl.innerHTML = '';
+  cm = window.CodeMirror(editorEl, {
+    value: '',
+    mode: { name: 'markdown', htmlMode: true, fencedCodeBlockHighlighting: true },
+    // 颜色一律由 styles.css 按主题变量覆盖（CM 自带 .cm-s-default 色被本应用变量覆盖，18 套零额外适配）
+    lineNumbers: false,
+    lineWrapping: true,
+    tabSize: 2,
+    indentUnit: 2,
+    indentWithTabs: false,
+    smartIndent: false,
+    autoCloseBrackets: true,
+    matchBrackets: true,
+    spellcheck: false,
+    viewportMargin: 20,
+    placeholder: '在此撰写 Markdown…',
+    // ★ 键位让渡（本集成最要紧的一处）：把与全局快捷键冲突的 CM 默认绑定解绑。
+    //   值 false = 该键明确「不归 CM 处理」，且 CM 只 e_preventDefault、不 stopPropagation，
+    //   事件会继续冒泡到 document 级统一分发（renderer.js 的 keydown 监听）。
+    //   若不禁用，会「CM 动作 + 全局动作」双触发（例：Ctrl+F 既弹 CM 查找框又开本应用查找条）。
+    //   · Ctrl-F / Ctrl-G / Shift-Ctrl-G / Shift-Ctrl-R : 搜索类键位统一归本应用查找条（#cm-find）
+    //   · Shift-Ctrl-F : 归「全库搜索」（侧栏）
+    //   · Shift-Ctrl-Z : 归无干扰（禅）模式；编辑器重做保留 Ctrl-Y
+    //   · Tab : 由本块显式实现，与旧 textarea 行为等价（插两个空格、替换选区、光标随后、不跳焦点）
+    //   · Shift-Tab : 解绑，回到浏览器默认「焦点前移」——旧 textarea 未接管 Shift-Tab（键盘可从编辑器
+    //     退回工具区），若放任 CM 的 basic 键图把它绑成 indentAuto，会丢掉这条 a11y 逃逸路径。
+    extraKeys: {
+      'Ctrl-F': false,
+      'Shift-Ctrl-F': false,
+      'Ctrl-G': false,
+      'Shift-Ctrl-G': false,
+      'Shift-Ctrl-R': false,
+      'Shift-Ctrl-Z': false,
+      'Shift-Tab': false,
+      Tab: function (c) { c.replaceSelection('  '); },
+    },
+  });
+  // change → input 桥：让既有 input 监听（markDirty / 字数 / 编辑预览 / 脑图对照）继续走同一条路径。
+  cm.on('change', () => {
+    if (cmSilent) return;
+    try { editorEl.dispatchEvent(new Event('input', { bubbles: true })); } catch (_) {}
+    if (findOpen) scheduleFindRun(); // 文档变了，查找命中要跟着重算
+  });
+  // scroll → 容器 scroll 事件桥：既有「编辑器滚动 → 预览同频 / 编辑态滚动记忆」靠它
+  cm.on('scroll', () => { try { editorEl.dispatchEvent(new Event('scroll')); } catch (_) {} });
+  // —— textarea 同形接口（代理到 CM API）——
+  Object.defineProperty(editorEl, 'value', {
+    configurable: true,
+    get() { return cm ? cm.getValue() : ''; },
+    set(v) {
+      if (!cm) return;
+      const text = v == null ? '' : String(v);
+      cmSilent++;
+      try {
+        const si = cm.getScrollInfo();
+        const prevTop = si.top;
+        const prevCur = cm.getCursor();
+        cm.setValue(text);
+        // 全文替换后把光标 / 滚动夹回原位（避免图床路径替换、AI 落盘等场景跳回文首）
+        const line = Math.min(prevCur.line, cm.lastLine());
+        cm.setCursor({ line: line, ch: Math.min(prevCur.ch, cm.getLine(line).length) });
+        const maxTop = Math.max(0, cm.getScrollInfo().height - si.clientHeight);
+        cm.scrollTo(null, Math.min(prevTop, maxTop));
+      } finally { cmSilent--; }
+    },
+  });
+  Object.defineProperty(editorEl, 'selectionStart', {
+    configurable: true,
+    get() { return cm ? cm.indexFromPos(cm.getCursor('from')) : 0; },
+    set(v) {
+      if (!cm) return;
+      const s = Math.max(0, v | 0);
+      const curTo = cm.indexFromPos(cm.getCursor('to'));
+      cm.setSelection(cm.posFromIndex(s), cm.posFromIndex(Math.max(s, curTo)));
+    },
+  });
+  Object.defineProperty(editorEl, 'selectionEnd', {
+    configurable: true,
+    get() { return cm ? cm.indexFromPos(cm.getCursor('to')) : 0; },
+    set(v) {
+      if (!cm) return;
+      const e = Math.max(0, v | 0);
+      const curFrom = cm.indexFromPos(cm.getCursor('from'));
+      cm.setSelection(cm.posFromIndex(Math.min(e, curFrom)), cm.posFromIndex(e));
+    },
+  });
+  Object.defineProperty(editorEl, 'scrollTop', {
+    configurable: true,
+    get() { return cm ? cm.getScrollInfo().top : 0; },
+    set(v) { if (cm) cm.scrollTo(null, v); },
+  });
+  Object.defineProperty(editorEl, 'scrollHeight', {
+    configurable: true,
+    get() { return cm ? cm.getScrollInfo().height : 0; },
+  });
+  Object.defineProperty(editorEl, 'clientHeight', {
+    configurable: true,
+    get() { return cm ? cm.getScrollInfo().clientHeight : 0; },
+  });
+  Object.defineProperty(editorEl, 'focus', {
+    configurable: true,
+    value: function () { if (cm) cm.focus(); },
+  });
+  // 布局变化（侧栏 / 顶栏收纳、预览 / 脑图分栏、窗口 resize、模式切换）→ 重新测量。
+  // 用 ResizeObserver 一网打尽（CM5 不自带容器 resize 监听），比逐处补调 refresh 更不易漏。
+  if (typeof ResizeObserver === 'function') {
+    let roTimer = null;
+    new ResizeObserver(() => {
+      clearTimeout(roTimer);
+      roTimer = setTimeout(() => { if (cm) { try { cm.refresh(); } catch (_) {} } }, 60);
+    }).observe(editorEl);
+  }
+}
+// 容器由隐藏转可见后必须重测一次（display:none 期间 CM 量不到尺寸）
+function cmRefresh() {
+  if (!cm) return;
+  requestAnimationFrame(() => { if (cm) { try { cm.refresh(); } catch (_) {} } });
+}
+// 全文中「首次出现」的字面量替换（首匹配语义，等价 String.replace(needle, repl) 单次替换）。
+// 用于图床粘贴上传的占位符回填；走 CM 区间替换而非整篇 setValue，保留撤销粒度与光标。
+function cmReplaceFirst(needle, repl) {
+  if (!cm) return false;
+  const text = cm.getValue();
+  const i = text.indexOf(needle);
+  if (i < 0) return false;
+  cmSilent++;
+  try { cm.replaceRange(repl, cm.posFromIndex(i), cm.posFromIndex(i + needle.length)); }
+  finally { cmSilent--; }
+  return true;
+}
+
+// ============================================================
+// ===== v2.12 文档内查找条（Ctrl+F，编辑态）=====
+// 能力对齐行业惯例：命中高亮 / 「n/m」计数 / 区分大小写·全词·正则 / 替换·全部替换。
+// 为什么不用 CM 自带 addon？——addon/search/search.js 的 doSearch 只给「输入一行、Enter 跳转」
+//   的极简对话框：**没有计数、没有开关、没有替换界面**（其面板由 addon/dialog 的 openDialog 生成，
+//   是挂在编辑器上的单行 prompt）。本应用要的是 Ctrl+F 一站式的查找替换条，故自带 DOM。
+// 本模块只借用 CM 的装饰/定位 API（markText / posFromIndex / indexFromPos / getRange /
+//   replaceRange / scrollIntoView），**匹配本身用原生 RegExp 在整篇文本上跑**，三开关语义完全自控。
+// 随包关系：addon 目录下的 search 与 dialog 两组**已从随包中剔除**（本模块未调 getSearchCursor / openDialog，
+//   留着只是白占体积 + 给 build.files 白名单与审查起噪）。CM 默认键图 keyMap.pcDefault 里
+//   Ctrl-F=find / Ctrl-G / Shift-Ctrl-G / Shift-Ctrl-F / Shift-Ctrl-R 已在 initCodeMirror 的 extraKeys
+//   里被显式设 false 解绑 —— 即便未来重新随包 search addon，键位仍统一归本条，不会双触发。
+const findBarEl = el('cm-find');
+let findOpen = false;
+let findMatches = [];      // 命中区间：{ from: Pos, to: Pos, index: 文本下标 }
+let findIndex = -1;        // 当前定位命中的下标；无命中为 -1
+let findMarks = [];        // 全部命中的 markText 句柄
+let findCurMark = null;    // 当前命中的 markText 句柄（单独高亮）
+let findDebounce = null;   // 输入防抖句柄
+let findOpts = { caseSensitive: false, wholeWord: false, regex: false };
+let findInputEl = null;    // 查找词输入框
+let findCountEl = null;    // n/m 计数
+let findRepInputEl = null; // 替换词输入框
+const FIND_MAX = 3000;     // 命中上限保险阀：超长文档（几万命中）不致卡死 UI
+
+function buildFindBar() {
+  if (!findBarEl || findBarEl.__built) return;
+  findBarEl.__built = true;
+  findBarEl.innerHTML = '';
+  const row1 = document.createElement('div');
+  row1.className = 'cf-row';
+  findInputEl = document.createElement('input');
+  findInputEl.type = 'text';
+  findInputEl.className = 'cf-input';
+  findInputEl.placeholder = '在本文档中查找…';
+  findInputEl.setAttribute('aria-label', '查找内容');
+  findCountEl = document.createElement('span');
+  findCountEl.className = 'cf-count';
+  findCountEl.textContent = '0/0';
+  const mkTog = (label, title) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'cf-toggle';
+    b.textContent = label;
+    b.title = title;
+    return b;
+  };
+  const tCase = mkTog('Aa', '区分大小写');
+  const tWord = mkTog('W', '全词匹配');
+  const tRe = mkTog('.*', '正则表达式');
+  const prev = document.createElement('button');
+  prev.type = 'button'; prev.textContent = '▲'; prev.title = '上一个命中（Shift+Enter）';
+  const next = document.createElement('button');
+  next.type = 'button'; next.textContent = '▼'; next.title = '下一个命中（Enter）';
+  const close = document.createElement('button');
+  close.type = 'button'; close.textContent = '✕'; close.title = '关闭（Esc）';
+  row1.append(findInputEl, findCountEl, tCase, tWord, tRe, prev, next, close);
+
+  const row2 = document.createElement('div');
+  row2.className = 'cf-row';
+  findRepInputEl = document.createElement('input');
+  findRepInputEl.type = 'text';
+  findRepInputEl.className = 'cf-input';
+  findRepInputEl.placeholder = '替换为…（正则模式支持 $1 反向引用）';
+  findRepInputEl.setAttribute('aria-label', '替换内容');
+  const repBtn = document.createElement('button');
+  repBtn.type = 'button'; repBtn.textContent = '替换';
+  const repAllBtn = document.createElement('button');
+  repAllBtn.type = 'button'; repAllBtn.textContent = '全部替换';
+  row2.append(findRepInputEl, repBtn, repAllBtn);
+
+  findBarEl.append(row1, row2);
+
+  findInputEl.addEventListener('input', () => { findIndex = -1; scheduleFindRun(50); });
+  findInputEl.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); findStep(e.shiftKey ? -1 : 1); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeFindBar(); }
+  });
+  findRepInputEl.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); findReplaceCurrent(); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeFindBar(); }
+  });
+  tCase.addEventListener('click', () => { findOpts.caseSensitive = !findOpts.caseSensitive; tCase.classList.toggle('active', findOpts.caseSensitive); runFind(true); });
+  tWord.addEventListener('click', () => { findOpts.wholeWord = !findOpts.wholeWord; tWord.classList.toggle('active', findOpts.wholeWord); runFind(true); });
+  tRe.addEventListener('click', () => { findOpts.regex = !findOpts.regex; tRe.classList.toggle('active', findOpts.regex); runFind(true); });
+  prev.addEventListener('click', () => findStep(-1));
+  next.addEventListener('click', () => findStep(1));
+  close.addEventListener('click', () => closeFindBar());
+  repBtn.addEventListener('click', () => findReplaceCurrent());
+  repAllBtn.addEventListener('click', () => findReplaceAll());
+  // 条内指针事件不外冒：避免被别处「点浮层外即关」的 document 监听误判（按键仍走 document 统一分发）
+  findBarEl.addEventListener('mousedown', (e) => e.stopPropagation());
+  findBarEl.addEventListener('click', (e) => e.stopPropagation());
+}
+
+// 由「查找词 + 三开关」构造全局正则；正则非法返回 null（调用点提示，不抛）
+function buildFindRegex(q) {
+  let src = q;
+  if (!findOpts.regex) src = src.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); // 字面量：转义全部元字符
+  if (findOpts.wholeWord) src = '\\b(?:' + src + ')\\b';
+  let flags = 'g';
+  if (!findOpts.caseSensitive) flags += 'i';
+  try { return new RegExp(src, flags); } catch (_) { return null; }
+}
+// 正则替换词展开：把 $1..$9 换成命中的捕获组（字面量模式则原样返回，不做 $ 展开）
+function expandFindRepl(repl, re, text) {
+  re.lastIndex = 0;
+  const mm = re.exec(text);
+  if (!mm) return repl;
+  return repl.replace(/\$(\d)/g, (_, k) => (mm[+k] == null ? '' : mm[+k]));
+}
+function clearFindMarks() {
+  for (const m of findMarks) { try { m.clear(); } catch (_) {} }
+  findMarks = [];
+  if (findCurMark) { try { findCurMark.clear(); } catch (_) {} findCurMark = null; }
+}
+function updateFindCount() {
+  if (!findCountEl) return;
+  const total = findMatches.length;
+  findCountEl.textContent = total ? ((findIndex + 1) + '/' + total) : '0/0';
+}
+function applyCurrentMark() {
+  if (findCurMark) { try { findCurMark.clear(); } catch (_) {} findCurMark = null; }
+  if (!cm || findIndex < 0 || findIndex >= findMatches.length) return;
+  const m = findMatches[findIndex];
+  findCurMark = cm.markText(m.from, m.to, { className: 'cm-find-hit-current' });
+}
+function revealCurrent() {
+  if (!cm || findIndex < 0 || findIndex >= findMatches.length) return;
+  const m = findMatches[findIndex];
+  try { cm.scrollIntoView({ from: m.from, to: m.to }, 60); } catch (_) {}
+}
+// 核心：重算全部命中并定位当前命中
+//   keepCurrent=true（切开关时）→ 尽量保留原当前命中位置；false（新输入/换文档）→ 取「光标之后首个」
+function runFind(keepCurrent) {
+  if (!cm || !findBarEl || !findInputEl) return;
+  const q = findInputEl.value;
+  const prevFrom = (keepCurrent && findIndex >= 0 && findIndex < findMatches.length)
+    ? findMatches[findIndex].index : null;
+  clearFindMarks();
+  findMatches = [];
+  findIndex = -1;
+  if (!q) { updateFindCount(); return; }
+  const re = buildFindRegex(q);
+  if (!re) { findCountEl.textContent = '正则错误'; return; }
+  const text = cm.getValue();
+  let mt;
+  while ((mt = re.exec(text))) {
+    findMatches.push({ from: cm.posFromIndex(mt.index), to: cm.posFromIndex(mt.index + mt[0].length), index: mt.index });
+    if (mt[0].length === 0) re.lastIndex++; // 空匹配防死循环
+    if (findMatches.length >= FIND_MAX) break;
+  }
+  findMarks = findMatches.map((m) => cm.markText(m.from, m.to, { className: 'cm-find-hit' }));
+  if (!findMatches.length) { updateFindCount(); return; }
+  let idx;
+  if (prevFrom != null) {
+    idx = findMatches.findIndex((m) => m.index >= prevFrom);
+  } else {
+    const curIdx = cm.indexFromPos(cm.getCursor('from'));
+    idx = findMatches.findIndex((m) => m.index >= curIdx);
+  }
+  findIndex = idx < 0 ? 0 : idx;
+  applyCurrentMark();
+  updateFindCount();
+  revealCurrent();
+}
+function scheduleFindRun(delay) {
+  clearTimeout(findDebounce);
+  findDebounce = setTimeout(() => runFind(false), delay == null ? 60 : delay);
+}
+// 上/下一次命中（首尾循环）
+function findStep(dir) {
+  if (!findMatches.length) { runFind(false); if (!findMatches.length) return; }
+  findIndex = (findIndex + dir + findMatches.length) % findMatches.length;
+  applyCurrentMark();
+  updateFindCount();
+  revealCurrent();
+}
+function openFindBar() {
+  if (!cm || !currentRel) return;
+  buildFindBar();
+  // 预填：编辑器里有选中文本时直接作为查找词（行业惯例）
+  const sel = (cm.getSelection() || '').trim();
+  if (sel && sel.length <= 200) findInputEl.value = sel;
+  // 定位：贴编辑区右上角（沿用本项目浮层 position:fixed + getBoundingClientRect 锚定的惯例）
+  findBarEl.classList.remove('hidden');
+  playOpen(findBarEl); // §15.2.4 浮层开启动效收口（重挂即重放；关闭动画中再开会被 cancelClose 作废）
+  const r = editorEl.getBoundingClientRect();
+  const w = findBarEl.offsetWidth || 360;
+  findBarEl.style.left = Math.max(10, Math.min(r.right - w - 18, window.innerWidth - w - 10)) + 'px';
+  findBarEl.style.top = Math.max(10, r.top + 12) + 'px';
+  findOpen = true;
+  findInputEl.focus();
+  findInputEl.select();
+  runFind(false);
+}
+// refocus !== false 时把焦点收回编辑器（Esc / 点 ✕ 关闭的惯例）；
+// 离开编辑态（setMode('read')）由调用点传 false —— 那时编辑器已不可见，抢焦点会打断阅读。
+function closeFindBar(refocus) {
+  if (!findBarEl) return;
+  const wasOpen = findOpen;
+  findOpen = false;
+  clearTimeout(findDebounce);
+  clearFindMarks();
+  findMatches = [];
+  findIndex = -1;
+  if (findCountEl) findCountEl.textContent = '0/0'; // 重置计数，重开时不留上次的 n/m
+  closeFloat(findBarEl); // §15.2.4 浮层关闭动效收口（reduced-motion / 无 AnimationEvent 环境直接隐藏）
+  if (wasOpen && refocus !== false) { try { if (cm) cm.focus(); } catch (_) {} }
+}
+function findReplaceCurrent() {
+  if (!cm || !findBarEl || !findInputEl) return;
+  if (!findMatches.length) runFind(false);
+  if (!findMatches.length) return;
+  const q = findInputEl.value;
+  const repl = findRepInputEl.value;
+  if (findIndex < 0) findIndex = 0;
+  const m = findMatches[findIndex];
+  const out = findOpts.regex ? expandFindRepl(repl, buildFindRegex(q), cm.getRange(m.from, m.to)) : repl;
+  cmSilent++;
+  try { cm.replaceRange(out, m.from, m.to); } finally { cmSilent--; }
+  try { editorEl.dispatchEvent(new Event('input', { bubbles: true })); } catch (_) { markDirty(); }
+  runFind(false); // 文档已变，重算命中（保留条开着）
+}
+function findReplaceAll() {
+  if (!cm || !findBarEl || !findInputEl) return;
+  if (!findMatches.length) runFind(false);
+  if (!findMatches.length) { toast('没有可替换的命中'); return; }
+  const q = findInputEl.value;
+  const repl = findRepInputEl.value;
+  const re = findOpts.regex ? buildFindRegex(q) : null;
+  const total = findMatches.length;
+  cmSilent++;
+  try {
+    // 从后往前替换：前面的替换不改变后面命中的区间下标
+    for (let i = findMatches.length - 1; i >= 0; i--) {
+      const m = findMatches[i];
+      const out = re ? expandFindRepl(repl, re, cm.getRange(m.from, m.to)) : repl;
+      cm.replaceRange(out, m.from, m.to);
+    }
+  } finally { cmSilent--; }
+  try { editorEl.dispatchEvent(new Event('input', { bubbles: true })); } catch (_) { markDirty(); }
+  runFind(false);
+  toast('已全部替换 ' + total + ' 处');
+}
+
+initCodeMirror();
+
+
 // ===== 全局错误捕获（诊断可见性）=====
 // 背景：此前多个功能「点了没反应」都是因为渲染层异常被静默吞掉，用户端零线索。
 // 这里兜住未捕获异常与 Promise 拒绝，写到用户数据目录的 diag.log，并给出可见提示（不打断操作）。
@@ -170,7 +569,9 @@ let settings = { theme: 'auto', fontSize: 16, lineHeight: 2, mode: 'read', sideb
   diaryTemplate: null,                                          // v2.4 F1 日记模板（null=内置兜底）
   readingBg: { path: null, enabled: false, opacity: 12, blur: 0 }, // 阅读背景（§14.2）
   previewOn: false,                                             // 编辑同步预览开关（§14.3）
-  fullscreenHintShown: false };                                 // v2.2 #11：首次进全屏提示只弹一次
+  fullscreenHintShown: false,                                   // v2.2 #11：首次进全屏提示只弹一次
+  aiPaneRect: null,                                              // v2.11 R-B4a：AI 悬浮窗几何 {x,y,w,h}（null = 首次用 800×600 默认）
+  aiPaneDock: null };                                            // v2.11 R-B8：AI 停靠态 {side:'left'|'right', w}（null = 浮层；与浮层尺寸分开记忆）
 let libraries = [];
 let activeLibId = null;
 let tree = [];
@@ -295,17 +696,20 @@ const SHORTCUTS = [
     { keys: ['Ctrl', 'E'], label: '切换编辑 / 阅读' },
     { keys: ['Ctrl', 'N'], label: '新建文档' },
     { keys: ['Ctrl', 'Shift', 'N'], label: '新建文件夹' },
-    { keys: ['Ctrl', 'F'], label: '搜索文档' },
   ] },
   { group: '视图', items: [
     { keys: ['Ctrl', '\\'], label: '侧边栏 开/收' },
     { keys: ['Ctrl', 'Shift', '\\'], label: '顶部工具栏 开/收' },
-    { keys: ['Ctrl', 'Shift', 'F'], label: '无干扰模式' },
+    // v2.12 键位改向（用户拍板）：Ctrl+Shift+F 由「无干扰模式」改为「全库搜索」；无干扰挪到 Ctrl+Shift+Z
+    { keys: ['Ctrl', 'Shift', 'F'], label: '全库搜索' },
+    { keys: ['Ctrl', 'Shift', 'Z'], label: '无干扰模式' },
     { keys: ['Ctrl', 'Shift', 'P'], label: '同步预览（编辑模式）' },
     { keys: ['F11'], label: '沉浸全屏' },
     { keys: ['Esc'], label: '关闭面板 / 退出全屏' },
   ] },
   { group: '编辑', items: [
+    // v2.12：Ctrl+F 由「搜索文档」改为「文档内查找」（编辑态，CM 查找条）
+    { keys: ['Ctrl', 'F'], label: '文档内查找（编辑模式）' },
     { keys: ['Ctrl', 'B'], label: '加粗所选（编辑模式）' },
     { keys: ['Ctrl', '/'], label: 'Markdown 语法参考（编辑模式）' },
     { keys: ['Tab'], label: '缩进两格（编辑模式）' },
@@ -1250,6 +1654,15 @@ async function renderPreview() {
   if (document.body.dataset.preview !== 'on') return;
   const seq = ++previewSeq;
   const content = editorEl.value || '';
+  // v2.10 D2：.txt 编辑双栏预览走纯文本分支（Markdown 语法不解析，与阅读态同口径）
+  if (/\.txt$/i.test(currentRel || '')) {
+    previewPaneEl.innerHTML = '';
+    const pre = document.createElement('pre');
+    pre.className = 'txt-view';
+    pre.textContent = content;
+    previewPaneEl.appendChild(pre);
+    return;
+  }
   let html = '';
   try {
     const r = await window.api.previewFile(content);
@@ -1942,6 +2355,8 @@ libSelect.addEventListener('change', async () => {
   toggleLibPath(true); // R2：切库后自动展开路径提示，3s 自动收
   currentRel = null;
   expanded.clear();
+  clearAiRefs(); // v2.10 C：引用 rel 属于旧库，切库即清（不产生跨库悬空引用）
+  loadAiAgents(); // v2.10 A：技能库列表跟着当前库走（验收 7）
   await refresh();
   autoExpandRootDirs();
   renderTree();
@@ -1999,6 +2414,8 @@ function setView(v) {
   else if (v === 'todo') renderTodo(); // v2.8 #4：进视图时全量扫（主进程 mtime 缓存，重扫廉价）
   else renderList();
   updateOverview(); // v2.9 P3：统一裁决右侧归属（总览页 ↔ 文档区）
+  // v2.11 R-B5：切视图同步刷新 AI 作用域（原先只在开面板 / 编辑操作时刷，切视图后标签陈旧）
+  if (aiPaneEl && aiPaneEl.classList.contains('open')) renderAiScope();
 }
 /**
  * v2.9 P2：进入内容类型视图（type-dock 行点击的唯一入口）。
@@ -2563,14 +2980,17 @@ function updateOverview() {
 }
 
 // §E8 生命周期：窗口 resize → 已挂载图表统一 resize()（沿用既有节流风格 ≥120ms）
+// v2.11 R-B8：抽成可复用函数——停靠/拖出/分隔条调宽改变的是 #reader-wrap 容器宽度而非窗口大小，
+// window resize 监听挂不住，必须由停靠链路显式调用本函数补触发 ECharts 重排。
 let ovResizeTimer = null;
-window.addEventListener('resize', () => {
+function ovResizeCharts() {
   if (!ovVisible()) return;
   clearTimeout(ovResizeTimer);
   ovResizeTimer = setTimeout(() => {
     for (const k in ovInstances) { try { ovInstances[k].resize(); } catch (_) {} }
   }, 150);
-});
+}
+window.addEventListener('resize', ovResizeCharts);
 
 // ===== 数据刷新 =====
 async function refresh(silent) {
@@ -3201,6 +3621,8 @@ async function openFile(rel, keepOverview) {
   renderTree();
   if (inListPaneView()) renderList(); // v2.9 P2：note / meeting 复用 #list，打开文档后 active 高亮要跟上
   updateOverview(); // 统一收口：总览 / 文档区 / #empty-state 归属（keepOverview 时补回接管）
+  // v2.11 R-B5：切文档同步刷新 AI 作用域（原先只能等开面板 / 编辑操作时才刷，切文档后标签陈旧）
+  if (aiPaneEl && aiPaneEl.classList.contains('open')) renderAiScope();
 }
 
 let lastDocEnterAt = 0; // v2.3 B3：上次进入文档的时刻（800ms 内连续切换取消动画，跨调用保持）
@@ -3214,6 +3636,7 @@ async function renderCurrent() {
   if (mode === 'edit') {
     editorEl.value = currentRaw;
     editorEl.classList.remove('hidden');
+    cmRefresh();              // v2.12：CM 容器转可见后重测（与下面 rAF 滚动恢复同帧队列）
     contentEl.classList.add('hidden');
     emptyEl.style.display = 'none';
     // v2.8 #3：编辑态滚动位置记忆（与阅读态 F13 同一套 settings.scroll，键名加 edit: 前缀防撞）
@@ -3234,6 +3657,7 @@ async function renderCurrent() {
     // 修法：文档内容就绪后按当前预览态补一次渲染调度（previewSeq 保证新渲染覆盖旧帧），
     // 顺带修复「编辑态下切换文档预览不同步」的同源问题。
     if (document.body.dataset.preview === 'on') schedulePreviewRender(0);
+    if (findOpen) runFind(); // v2.12：切文档后重算查找命中（查找条开着时不残留上一文档的命中）
   } else {
     const res = await window.api.readFile(currentRel);
     contentEl.innerHTML = res.ok ? res.html : '<p>读取失败：' + res.error + '</p>';
@@ -3266,6 +3690,7 @@ async function renderCurrent() {
   }
   updateNav();
   updateStatus();
+  syncAiDocActions(); // v2.10 B：AI 面板「删除文档」禁用态跟随当前文档
   applySyntaxBar();
 }
 
@@ -3353,6 +3778,8 @@ async function setMode(m) {
   syncModeSeg(m);
   btnSave.classList.toggle('hidden', m !== 'edit');
   editorEl.classList.toggle('hidden', m !== 'edit');
+  if (m === 'edit') cmRefresh(); // v2.12：CM 容器转可见后重测（display:none 期间量不到尺寸）
+  else closeFindBar(false);      // v2.12：离开编辑态即收起「文档内查找条」（不抢焦点，编辑器已不可见）
   applySyntaxBar();
   if (m !== 'edit') {
     hideInsertPanel();
@@ -3371,6 +3798,8 @@ async function setMode(m) {
   }
   if (currentRel) await renderCurrent();
   updateOverview(); // v2.9 P3：模式切换后统一裁决右侧归属（编辑态 → 总览让位已在上文置位）
+  // v2.11 R-B5：切编辑 / 阅读模式同步刷新 AI 作用域（选中文本 ↔ 整篇的判定随 mode 变）
+  if (aiPaneEl && aiPaneEl.classList.contains('open')) renderAiScope();
 }
 btnModeRead.addEventListener('click', (e) => { e.stopPropagation(); requestMode('read'); });
 btnModeEdit.addEventListener('click', (e) => { e.stopPropagation(); requestMode('edit'); });
@@ -3489,36 +3918,50 @@ const LINE_RULES = [
   { re: /^\s*\[[ xX]\]\s*$/, tip: '这一行可以补成 <code>- [ ] 事项</code>，阅读页会渲染成复选框' },
 ];
 
+// v2.12：插入 / 包裹类操作统一改走 CM 的「区间替换」（不再整篇 setValue）——保住撤销粒度 / 光标 / 滚动。
+// 计算部分与旧 textarea 实现逐字等价（行为不变）；cmSilent 抑制 change→input 桥，
+// 脏标记由下方显式 markDirty() 单一来源负责（与旧实现「赋值 textarea.value 不发 input」等价）。
+// 注：与旧实现一致，插入面板的插入**不触发编辑同步预览刷新**——既有行为，本轮不改（已记入实施记录）。
 function insertText(text, opts) {
+  if (!cm) return;
   opts = opts || {};
   const value = editorEl.value;
   const start = editorEl.selectionStart;
   const end = editorEl.selectionEnd;
-  let out, selStart, selEnd;
+  let repFrom, repTo, repText, selStart, selEnd;
 
   if (opts.wrapSel) {
     // 用标记包住选中内容
     const selected = value.slice(start, end);
-    out = value.slice(0, start) + text + selected + (opts.tail || text) + value.slice(end);
+    repFrom = start;
+    repTo = end;
+    repText = text + selected + (opts.tail || text);
     selStart = start + text.length;
     selEnd = start + text.length + selected.length;
   } else if (opts.wrapLine) {
     // 行首插入，光标留在标记之后
     const lineStart = value.lastIndexOf('\n', start - 1) + 1;
-    out = value.slice(0, lineStart) + text + value.slice(lineStart);
+    repFrom = repTo = lineStart;
+    repText = text;
     selStart = selEnd = start + text.length;
   } else if (opts.tail) {
-    out = value.slice(0, start) + text + (opts.tail || '') + value.slice(end);
+    repFrom = start;
+    repTo = end;
+    repText = text + (opts.tail || '');
     selStart = selEnd = start + text.length;
   } else {
-    out = value.slice(0, start) + text + value.slice(end);
+    repFrom = start;
+    repTo = end;
+    repText = text;
     selStart = selEnd = start + text.length;
   }
 
-  editorEl.value = out;
-  editorEl.focus();
-  editorEl.selectionStart = selStart;
-  editorEl.selectionEnd = selEnd;
+  cmSilent++;
+  try {
+    cm.replaceRange(repText, cm.posFromIndex(repFrom), cm.posFromIndex(repTo));
+    cm.setSelection(cm.posFromIndex(selStart), cm.posFromIndex(selEnd));
+  } finally { cmSilent--; }
+  cm.focus();
   markDirty();
   updateSyntaxHint();
 }
@@ -3782,6 +4225,7 @@ function openAiPane() {
 function closeAiPane() {
   aiPaneEl.classList.remove('open');
   syncFabItems(); // v2.9 P4-B：FAB AI 项 active 跟随面板开合
+  clearAiRefs(); // v2.10 C：关闭面板清空引用列表（不跨会话泄漏，验收 15）
   if (aiBusyReqId) {
     const id = aiBusyReqId;
     aiAbortedReqId = id;
@@ -3792,6 +4236,410 @@ function toggleAiPane() {
   if (aiPaneEl.classList.contains('open')) closeAiPane();
   else openAiPane();
 }
+
+// ==================================================================
+// v2.11 R-B4a：AI 悬浮窗几何（可拖动 / 可缩放 / 尺寸持久化）
+// 规格（docs/v2.11 需求台账与澄清.md §五）：
+//   · 默认 800×600；尺寸范围 360–1400（宽）/ 420–1200（高）；四周留 24px 边距，不超视口
+//   · 拖 .ai-head 移位置（cursor grab / 拖动中 grabbing）；右下角 .ai-resize-handle 改尺寸
+//   · 窗口 resize 或拖出屏 → clamp 夹回可视区（不允许拖出屏幕找不回来）
+//   · 松手才 persist({ aiPaneRect })（400ms 防抖走既有 persist）；重启保留；首次用默认
+//   · 拖动 / 缩放进行中挂 .ai-dragging / .ai-resizing → CSS 里 transition:none（跟手不迟滞）
+// ★ 常量与 styles.css 的 .ai-pane 默认 width/height 是同一对数字，改一处必须同步另一处。
+// ==================================================================
+const AI_PANE_DEFAULT_W = 800;
+const AI_PANE_DEFAULT_H = 600;
+const AI_PANE_MIN_W = 360;
+const AI_PANE_MIN_H = 420;
+const AI_PANE_MAX_W = 1400;
+const AI_PANE_MAX_H = 1200;
+const AI_PANE_MARGIN = 24;
+
+// ---- v2.11 R-B8：贴边停靠（左/右）——阈值与宽度约束（规格 docs/v2.11 需求台账与澄清.md §七）----
+const AI_DOCK_EDGE = 48;        // 松手时面板边缘距视口左/右边缘 ≤48px → 停靠该侧（24+24：边距+把手余量）。
+                                // v2.11 R-B8 真机修（2026-09-22）：判定从指针位置改为面板边缘——抓点在头部左侧，
+                                // 拖右缘时指针 x 永远小于面板右缘，指针判定右停靠永不可达（真机实锤）；面板边缘
+                                // 判定左右对称可达，且「面板贴边」才是停靠的物理本义。
+const AI_DOCK_UNDOCK_DX = 60;   // 停靠态拖头部水平离开 >60px → 恢复浮层
+const AI_DOCK_W_DEFAULT = 460;  // 停靠宽度默认（与浮层尺寸分开记忆）
+const AI_DOCK_W_MIN = 320;      // 停靠宽度下限（分隔条拖更小被挡）
+const AI_DOCK_W_MAX = 800;      // 停靠宽度上限
+// 停靠态单一真源：side 'left'|'right'|null；w 停靠宽度。aiPaneRect 始终是浮层记忆，两者互不覆盖。
+let aiDock = { side: null, w: AI_DOCK_W_DEFAULT };
+
+// 当前几何（单一真源）：内联样式由它派生；启动前为 null，由 applyAiPaneRect() 落位。
+let aiPaneRect = null;
+// 进行中的手势会话：{ kind:'move'|'resize', sx, sy, rect }（null = 空闲）
+let aiGesture = null;
+
+/**
+ * v2.11 R-B4a 改（team-lead 裁决 1）：顶部下界 = max(AI_PANE_MARGIN, 标题栏高度)。
+ * 面板整体永不进入 titleBarOverlay 标题栏区——硬保 v2.8 #2 护栏（头部就是拖拽把手，
+ * 还带 ⚙/×，落进系统窗控钮区就等于把老 bug 请回来）。
+ * 单一真源在 CSS（.ai-pane 的 --ai-pane-titlebar）；本函数只负责「读 + 回落」：
+ *   ① 主源  getComputedStyle(--ai-pane-titlebar)（env() 于计算值期替换为具体 px）
+ *   ② 兜底源 首次落位前 .ai-pane 的 top 仍是 CSS env(...) 的已算值（万一某内核不在自定义属性上替换 env()）
+ *   两者都取不到（无头桩 / 解析失败 / ≤0）→ 回落 AI_PANE_MARGIN=24，故桩环境不因此翻红。
+ * 注意：只读这一个标量；几何真源仍是模块内 aiPaneRect，不切回 DOM 测量。
+ */
+function aiPaneTopMin() {
+  let h = 0;
+  try {
+    if (aiPaneEl && typeof getComputedStyle === 'function') {
+      const cs = getComputedStyle(aiPaneEl);
+      let n = parseFloat(cs.getPropertyValue('--ai-pane-titlebar'));
+      if (!(isFinite(n) && n > 0) && !aiPaneEl.style.top) n = parseFloat(cs.top);
+      if (isFinite(n) && n > 0) h = n;
+    }
+  } catch (_) { h = 0; }
+  return Math.max(AI_PANE_MARGIN, h);
+}
+
+/**
+ * 把矩形夹回合法域（纯函数，便于断言）：
+ *   ① 尺寸先夹到 [MIN, MAX]；② 再让位视口（极端窄窗时视口优先，不低于 1px 防负宽）；
+ *   ③ 位置夹到 [topMin, vw-w-MARGIN] × [topMin, vh-h-MARGIN]（视口装不下时贴左上 topMin）。
+ *   topMin 由调用方注入（= max(24, 标题栏高度)），本函数保持零 DOM / CSS 依赖。
+ */
+function clampAiPaneRect(rect, vw, vh, topMin) {
+  const M = AI_PANE_MARGIN;
+  const T = (typeof topMin === 'number' && topMin > 0) ? topMin : M;
+  const vwS = vw > 0 ? vw : AI_PANE_DEFAULT_W + M * 2;
+  const vhS = vh > 0 ? vh : AI_PANE_DEFAULT_H + M * 2;
+  let w = Math.min(AI_PANE_MAX_W, Math.max(AI_PANE_MIN_W, rect.w || AI_PANE_DEFAULT_W));
+  let h = Math.min(AI_PANE_MAX_H, Math.max(AI_PANE_MIN_H, rect.h || AI_PANE_DEFAULT_H));
+  w = Math.min(w, Math.max(1, vwS - M * 2));
+  h = Math.min(h, Math.max(1, vhS - M * 2));
+  const x = Math.min(Math.max(M, vwS - w - M), Math.max(M, rect.x || 0));
+  const y = Math.min(Math.max(T, vhS - h - M), Math.max(T, rect.y || 0));
+  return { x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h) };
+}
+
+/**
+ * v2.11 R-B4a 改（team-lead 裁决 2）：缩放专用 clamp —— **只夹尺寸、一律不动位置**。
+ *   maxW = min(AI_PANE_MAX_W, vw - x - M)；maxH = min(AI_PANE_MAX_H, vh - y - M)；下限仍 MIN_W / MIN_H。
+ * 旧实现把缩放也过 clampAiPaneRect（连位置一起夹），触到视口边时面板会「整体左上收」——自己跳位置，
+ * 手感像 bug。位置夹取只在拖动路径做（见 onAiGestureMove 的 move 分支）。
+ * 由位置夹取保证的 x+w ≤ vw-M 不变量，使 roomW ≥ w 恒成立 → 往外拉只会变大到顶，绝不会反被缩小。
+ */
+function clampAiPaneSize(rect, vw, vh) {
+  const M = AI_PANE_MARGIN;
+  const vwS = vw > 0 ? vw : AI_PANE_DEFAULT_W + M * 2;
+  const vhS = vh > 0 ? vh : AI_PANE_DEFAULT_H + M * 2;
+  const x = Math.round(rect.x || 0);
+  const y = Math.round(rect.y || 0);
+  const roomW = Math.max(1, vwS - x - M);
+  const roomH = Math.max(1, vhS - y - M);
+  const maxW = Math.min(AI_PANE_MAX_W, roomW);
+  const maxH = Math.min(AI_PANE_MAX_H, roomH);
+  const w = Math.min(maxW, Math.max(AI_PANE_MIN_W, rect.w || AI_PANE_DEFAULT_W));
+  const h = Math.min(maxH, Math.max(AI_PANE_MIN_H, rect.h || AI_PANE_DEFAULT_H));
+  return { x, y, w: Math.round(w), h: Math.round(h) };
+}
+
+/** 默认落位：右侧留 MARGIN、顶部留 topMin，尺寸 800×600（再过一遍 clamp 兜底）。 */
+function aiPaneDefaultRect(vw, vh, topMin) {
+  const T = (typeof topMin === 'number' && topMin > 0) ? topMin : AI_PANE_MARGIN;
+  return clampAiPaneRect(
+    { x: (vw || 0) - AI_PANE_DEFAULT_W - AI_PANE_MARGIN, y: T, w: AI_PANE_DEFAULT_W, h: AI_PANE_DEFAULT_H },
+    vw, vh, T);
+}
+
+/** 取当前几何：优先内存真源 → 退回实测矩形 → 最后默认值。 */
+function readAiPaneRect() {
+  if (aiPaneRect) return aiPaneRect;
+  const vw = window.innerWidth || 0, vh = window.innerHeight || 0;
+  const r = (aiPaneEl && aiPaneEl.getBoundingClientRect) ? aiPaneEl.getBoundingClientRect() : null;
+  if (r && (r.width || r.height)) return clampAiPaneRect({ x: r.left, y: r.top, w: r.width, h: r.height }, vw, vh, aiPaneTopMin());
+  return aiPaneDefaultRect(vw, vh, aiPaneTopMin());
+}
+
+/** 把几何写进内联样式，并清掉 CSS 兜底的 right/bottom（避免与 left/top 冲突）。
+ *  v2.11 R-B8 拆分：本函数只管「写内联」，不碰内存真源——吸附预览 / 停靠落位用它，
+ *  避免拖动/停靠过程把浮层记忆 aiPaneRect 污染掉（拖出时还要按记忆值恢复尺寸）。 */
+function paintAiPaneInline(rect) {
+  if (!aiPaneEl) return;
+  const st = aiPaneEl.style;
+  st.left = rect.x + 'px';
+  st.top = rect.y + 'px';
+  st.width = rect.w + 'px';
+  st.height = rect.h + 'px';
+  st.right = 'auto';
+  st.bottom = 'auto';
+}
+
+/** 把几何写进内联样式并同步内存真源（浮层态专用；R-B8 起浮层几何写入的唯一入口）。 */
+function paintAiPaneRect(rect) {
+  aiPaneRect = rect;
+  paintAiPaneInline(rect);
+}
+
+/** 启动恢复：settings.aiPaneRect 有值即用（并 clamp），无值用默认 800×600 靠右落位。 */
+function applyAiPaneRect() {
+  const vw = window.innerWidth || 0, vh = window.innerHeight || 0;
+  const topMin = aiPaneTopMin();
+  const saved = settings && settings.aiPaneRect;
+  const rect = (saved && typeof saved.w === 'number' && typeof saved.h === 'number')
+    ? clampAiPaneRect({ x: saved.x, y: saved.y, w: saved.w, h: saved.h }, vw, vh, topMin)
+    : aiPaneDefaultRect(vw, vh, topMin);
+  paintAiPaneRect(rect);
+}
+
+// ==================================================================
+// v2.11 R-B8：贴边停靠 ⇄ 拖出浮层（规格 docs/v2.11 需求台账与澄清.md §七）
+//   · 浮层拖近左/右边缘（指针 ≤ AI_DOCK_EDGE）松手 → 停靠为该侧侧边栏；松手前正文布局不变
+//   · 停靠态拖头部水平离开 > AI_DOCK_UNDOCK_DX → 恢复浮层，尺寸恢复浮层记忆 aiPaneRect
+//   · 停靠宽度默认 AI_DOCK_W_DEFAULT，内缘分隔条可调 [AI_DOCK_W_MIN, AI_DOCK_W_MAX]，与浮层尺寸分开记忆
+//   · 持久化 settings.aiPaneDock = { side, w }；aiPaneRect 照旧（浮层记忆）
+//   · 几何分工：left/width 由 JS 写内联（本段函数）；top/height 交 CSS 类
+//     （.ai-pane.ai-docked 的 top=--ai-pane-titlebar、height=calc(100%-…)），与浮层 paint 互不踩
+//   · 停靠/拖出/调宽改正文宽度 → 显式调 ovResizeCharts() 补触发 ECharts 重排（window resize 挂不住）
+// ==================================================================
+
+/** 停靠宽度夹取 [MIN, MAX]（纯函数）。 */
+function clampDockW(w) {
+  return Math.min(AI_DOCK_W_MAX, Math.max(AI_DOCK_W_MIN, Math.round(w || AI_DOCK_W_DEFAULT)));
+}
+
+/**
+ * 左停靠的水平 inset = 侧栏宽。单一真源在 CSS（--sidebar-w）；桩环境读不到 → 回落 0（贴屏左）。
+ * v2.11 R-B8 真机修（2026-09-22）：侧栏整收（body.sidebar-collapsed，margin-left:-320 移出屏）时
+ * inset 必须回落 0，否则停靠面板从 x=320 起摆、左边留一条 320px 空白。
+ * 与 styles.css 折叠规则联动：collapsed 只在整收时挂（列表条 listbar 形态不挂——侧栏仍在屏不受影响；
+ * sidebar-peek 是临时悬浮展开、几何随 peek 回弹，这里不 Care）。
+ */
+function aiDockLeftInset() {
+  let n = 0;
+  try {
+    if (typeof getComputedStyle === 'function' && document && document.body) {
+      if (document.body.classList && document.body.classList.contains('sidebar-collapsed')) return 0;
+      const v = parseFloat(getComputedStyle(document.body).getPropertyValue('--sidebar-w'));
+      if (isFinite(v) && v > 0) n = v;
+    }
+  } catch (_) { n = 0; }
+  return n;
+}
+
+/**
+ * 停靠几何（纯函数）：贴左/右边缘、宽度夹取；y/h 也一并给出（吸附预览 paint 全套内联用），
+ * 但「真停靠落位」只取 x/w（top/height 由 CSS 类接管，见 paintAiDockRect）。
+ * 极窄窗保护：宽度再压到 vw - AI_DOCK_W_MIN（正文至少留 AI_DOCK_W_MIN）。
+ */
+function aiDockGeom(side, w, vw, vh) {
+  const effW = Math.min(clampDockW(w), Math.max(AI_DOCK_W_MIN, (vw > 0 ? vw : AI_DOCK_W_MIN * 2) - AI_DOCK_W_MIN));
+  const y = aiPaneTopMin();
+  const x = side === 'left'
+    ? Math.min(aiDockLeftInset(), Math.max(0, (vw || 0) - effW))
+    : Math.max(0, (vw || 0) - effW);
+  return { x, y, w: effW, h: Math.max(1, (vh || 0) - y) };
+}
+
+/** 停靠落位：只写 left/width 内联；top/height/right/bottom 清空交 CSS 类（.ai-pane.ai-docked）。 */
+function paintAiDockRect() {
+  if (!aiDock.side || !aiPaneEl) return;
+  const g = aiDockGeom(aiDock.side, aiDock.w, window.innerWidth || 0, window.innerHeight || 0);
+  const st = aiPaneEl.style;
+  st.left = g.x + 'px';
+  st.width = g.w + 'px';
+  st.top = '';
+  st.height = '';
+  st.right = 'auto';
+  st.bottom = 'auto';
+}
+
+/** 进入停靠：body 挂侧别类（正文 padding 挤压）+ 面板挂 .ai-docked + CSS 变量喂宽度。
+ *  不碰 aiPaneRect（浮层记忆原样保留，供拖出恢复）；正文宽度变了 → 补触发 ECharts 重排。 */
+function dockAiPane(side) {
+  aiDock.side = side;
+  document.body.classList.toggle('ai-dock-left', side === 'left');
+  document.body.classList.toggle('ai-dock-right', side === 'right');
+  document.body.style.setProperty('--ai-dock-w', aiDock.w + 'px');
+  if (aiPaneEl) aiPaneEl.classList.add('ai-docked');
+  paintAiDockRect();
+  ovResizeCharts(); // R-B8：容器宽度变了，window resize 监听挂不住 → 显式补触发
+}
+
+/** 退出停靠回浮层：摘 body/面板停靠类，恢复浮层记忆几何；同样补触发 ECharts 重排。 */
+function undockAiPane() {
+  aiDock.side = null;
+  document.body.classList.remove('ai-dock-left');
+  document.body.classList.remove('ai-dock-right');
+  if (aiPaneEl) aiPaneEl.classList.remove('ai-docked');
+  const vw = window.innerWidth || 0, vh = window.innerHeight || 0;
+  paintAiPaneRect(clampAiPaneRect(aiPaneRect || aiPaneDefaultRect(vw, vh, aiPaneTopMin()), vw, vh, aiPaneTopMin()));
+  ovResizeCharts(); // R-B8：正文宽度还原，同上补触发
+}
+
+/** 启动恢复：settings.aiPaneDock 有合法 side → 直接进停靠（宽度夹取）；否则确保为浮层。
+ *  在 applyAiPaneRect() 之后调用（先落浮层几何，停靠若成立再覆盖 left/width）。 */
+function applyAiPaneDock() {
+  const d = settings && settings.aiPaneDock;
+  if (d && (d.side === 'left' || d.side === 'right')) {
+    aiDock.w = clampDockW(d.w);
+    dockAiPane(d.side);
+  } else {
+    aiDock.side = null;
+    document.body.classList.remove('ai-dock-left');
+    document.body.classList.remove('ai-dock-right');
+    if (aiPaneEl) aiPaneEl.classList.remove('ai-docked');
+  }
+}
+
+function onAiGestureStart(kind, e) {
+  if (!aiPaneEl || !e) return;
+  const vw = window.innerWidth || 0, vh = window.innerHeight || 0;
+  const g = { kind: kind, sx: e.clientX, sy: e.clientY, rect: clampAiPaneRect(readAiPaneRect(), vw, vh, aiPaneTopMin()) };
+  // v2.11 R-B8：停靠态起拖 → 基准矩形是当前停靠几何（不是浮层记忆），并快照浮层记忆供拖出恢复
+  if (kind === 'move' && aiDock.side) {
+    g.fromDock = true;
+    g.rect = aiDockGeom(aiDock.side, aiDock.w, vw, vh);
+  }
+  g.float0 = clampAiPaneRect(aiPaneRect || g.rect, vw, vh, aiPaneTopMin());
+  aiGesture = g;
+  aiPaneEl.classList.toggle('ai-dragging', kind === 'move');
+  aiPaneEl.classList.toggle('ai-resizing', kind === 'resize');
+  if (kind === 'dock-w') {
+    g.aiW0 = aiDock.w; // 分隔条调宽的起点宽度
+    aiPaneEl.classList.add('ai-resizing'); // 复用拖拽期禁过渡态（.ai-resizing { transition:none }）
+  }
+  try { if (e.target && e.target.setPointerCapture && e.pointerId != null) e.target.setPointerCapture(e.pointerId); } catch (_) {}
+  if (e.preventDefault) e.preventDefault();
+}
+
+function onAiGestureMove(e) {
+  if (!aiGesture || !e) return;
+  const vw = window.innerWidth || 0, vh = window.innerHeight || 0;
+  const dx = (e.clientX || 0) - aiGesture.sx;
+  const dy = (e.clientY || 0) - aiGesture.sy;
+  const s = aiGesture.rect;
+  // v2.11 R-B8：停靠宽度调整（拖内缘分隔条，只改宽度不改位置）
+  if (aiGesture.kind === 'dock-w') {
+    if (!aiDock.side) return;
+    // 左停靠分隔条在右缘：向右拖 dx>0 → 右缘右移 → 变宽（raw = w0 + dx）；
+    // 右停靠分隔条在左缘：向右拖 dx>0 → 左缘右移 → 变窄（raw = w0 - dx）
+    const raw = aiGesture.aiW0 + (aiDock.side === 'left' ? dx : -dx);
+    aiDock.w = clampDockW(Math.min(raw, vw - AI_DOCK_W_MIN)); // 极窄窗：正文至少留 320
+    document.body.style.setProperty('--ai-dock-w', aiDock.w + 'px');
+    paintAiDockRect();
+    if (e.preventDefault) e.preventDefault();
+    return;
+  }
+  // v2.11 R-B8：停靠态拖头部 —— 未超阈值跟手拖（不写浮层记忆）；超 AI_DOCK_UNDOCK_DX 摘停靠恢复浮层
+  if (aiGesture.kind === 'move' && aiGesture.fromDock && !aiGesture.undocked) {
+    if (Math.abs(dx) > AI_DOCK_UNDOCK_DX) {
+      aiGesture.undocked = true; // 同一次手势内不再吸附（先松手再拖一次才停靠，防手滑来回跳）
+      aiGesture.sx = e.clientX;
+      aiGesture.sy = e.clientY;
+      aiGesture.rect = aiGesture.float0; // 恢复浮层记忆尺寸
+      aiGesture.lastFree = aiGesture.float0;
+      undockAiPane();
+      if (e.preventDefault) e.preventDefault();
+      return;
+    }
+    paintAiPaneInline(clampAiPaneRect({ x: s.x + dx, y: s.y + dy, w: s.w, h: s.h }, vw, vh, aiPaneTopMin()));
+    if (e.preventDefault) e.preventDefault();
+    return;
+  }
+  // v2.11 R-B4a 改：拖动 → 夹位置（clampAiPaneRect）；缩放 → **只夹尺寸**（clampAiPaneSize，位置一律不动）
+  const next = aiGesture.kind === 'move'
+    ? clampAiPaneRect({ x: s.x + dx, y: s.y + dy, w: s.w, h: s.h }, vw, vh, aiPaneTopMin())
+    : clampAiPaneSize({ x: s.x, y: s.y, w: s.w + dx, h: s.h + dy }, vw, vh);
+  if (aiGesture.kind !== 'move') {
+    paintAiPaneRect(next);
+    if (e.preventDefault) e.preventDefault();
+    return;
+  }
+  // v2.11 R-B8 吸附预览（仅纯浮层拖动；同手势内已拖出者不吸附）：指针近左/右边缘 → 面板即时
+  // 摆出停靠形状（内联全套）+ 挂 .ai-dock-preview 半透明轮廓；此时 body 停靠类不挂 → 正文布局不变
+  // v2.11 R-B8 真机修：吸附判定用面板边缘（move 分支已算出的 clamp 结果 next），不用指针 x——
+  // 抓点在头部左侧，拖右缘时指针 x 永远够不到 vw-48，右停靠于是失效（2026-09-22 实锤）。
+  // 面板被 clamp 贴边时 x 最小 24 / 右缘最大 vw-24，两端都在 48px 阈内 → 左右对称可达。
+  const near = (!aiGesture.undocked && next.x <= AI_DOCK_EDGE) ? 'left'
+    : (!aiGesture.undocked && next.x + next.w >= vw - AI_DOCK_EDGE) ? 'right' : null;
+  aiGesture.lastFree = next; // 最近自由位（吸附松手时作为浮层记忆保留）
+  if (near) {
+    document.body.style.setProperty('--ai-dock-w', aiDock.w + 'px');
+    paintAiPaneInline(aiDockGeom(near, aiDock.w, vw, vh));
+    if (aiPaneEl) aiPaneEl.classList.add('ai-dock-preview');
+    aiGesture.near = near;
+  } else {
+    if (aiPaneEl) aiPaneEl.classList.remove('ai-dock-preview');
+    aiGesture.near = null;
+    paintAiPaneRect(next);
+  }
+  if (e.preventDefault) e.preventDefault();
+}
+
+// 松手才落盘（几何走内联值，不逐帧写 settings）；同时摘掉拖拽 / 缩放 / 吸附预览态类。
+// v2.11 R-B8：松手结算——吸附 → 停靠；停靠未拖出 → 弹回停靠位；其余浮层落定；dock-w 落停靠宽度。
+function onAiGestureEnd() {
+  if (!aiGesture) return;
+  const g = aiGesture;
+  aiGesture = null;
+  if (aiPaneEl) {
+    aiPaneEl.classList.remove('ai-dragging');
+    aiPaneEl.classList.remove('ai-resizing');
+    aiPaneEl.classList.remove('ai-dock-preview');
+  }
+  let dockChanged = false; // 本次松手是否改变了正文可用宽度（变了就要补触发 ECharts 重排）
+  if (g.kind === 'move') {
+    if (g.near) {
+      // R-B8：吸附松手 → 停靠该侧；浮层记忆 = 最后自由位（拖出时按它恢复尺寸），两键一次落盘
+      aiPaneRect = g.lastFree || aiPaneRect;
+      dockAiPane(g.near);
+      persist({
+        aiPaneRect: { x: aiPaneRect.x, y: aiPaneRect.y, w: aiPaneRect.w, h: aiPaneRect.h },
+        aiPaneDock: { side: g.near, w: aiDock.w },
+      });
+      dockChanged = true;
+    } else if (g.fromDock && !g.undocked) {
+      paintAiDockRect(); // R-B8：停靠态拖动未超阈值 → 弹回停靠位（浮层记忆未被污染，无需落盘）
+    } else if (aiPaneRect) {
+      persist({ aiPaneRect: { x: aiPaneRect.x, y: aiPaneRect.y, w: aiPaneRect.w, h: aiPaneRect.h } });
+      if (g.undocked) dockChanged = true; // 拖出停靠也改正文宽度
+    }
+  } else if (g.kind === 'dock-w') {
+    persist({ aiPaneDock: { side: aiDock.side, w: aiDock.w } }); // R-B8：停靠宽度落盘（与浮层尺寸分开记忆）
+    dockChanged = true;
+  } else if (aiPaneRect) {
+    persist({ aiPaneRect: { x: aiPaneRect.x, y: aiPaneRect.y, w: aiPaneRect.w, h: aiPaneRect.h } });
+  }
+  if (dockChanged) ovResizeCharts();
+}
+
+// 窗口尺寸变化 → 把面板夹回可视区（拖到屏边后再缩小窗口，也不允许找不回来）
+// v2.11 R-B8：停靠态不走浮层 clamp——位置/高度由 CSS 类随视口自适应，这里只按新视口重算 left/width
+function onWindowResizeClampAiPane() {
+  if (!aiPaneEl) return;
+  if (aiDock.side) { paintAiDockRect(); return; }
+  if (!aiPaneRect) return;
+  const vw = window.innerWidth || 0, vh = window.innerHeight || 0;
+  const c = clampAiPaneRect(aiPaneRect, vw, vh, aiPaneTopMin());
+  if (c.x !== aiPaneRect.x || c.y !== aiPaneRect.y || c.w !== aiPaneRect.w || c.h !== aiPaneRect.h) {
+    paintAiPaneRect(c);
+  }
+}
+
+// 绑定一次即常驻：头部拖动（点头部空白处才拖，⚙ / × 按钮豁免）+ 右下角手把缩放。
+// pointermove/up/cancel 挂 window（指针移出面板也不丢），靠 aiGesture 状态短路空闲期。
+(function initAiPaneGeometry() {
+  const headEl = aiPaneEl ? aiPaneEl.querySelector('.ai-head') : null;
+  if (headEl) {
+    headEl.addEventListener('pointerdown', (e) => {
+      if (e.target && e.target.closest && e.target.closest('button')) return;
+      onAiGestureStart('move', e);
+    });
+  }
+  const handleEl = el('ai-resize-handle');
+  if (handleEl) handleEl.addEventListener('pointerdown', (e) => onAiGestureStart('resize', e));
+  // v2.11 R-B8：内缘分隔条 → dock-w 手势（调停靠宽度，仅停靠态显示可点）
+  const dividerEl = aiPaneEl.querySelector('.ai-dock-divider');
+  if (dividerEl) dividerEl.addEventListener('pointerdown', (e) => onAiGestureStart('dock-w', e));
+  window.addEventListener('pointermove', onAiGestureMove);
+  window.addEventListener('pointerup', onAiGestureEnd);
+  window.addEventListener('pointercancel', onAiGestureEnd);
+  window.addEventListener('resize', onWindowResizeClampAiPane);
+})();
 
 // 行级 LCS diff（够用即止）：单侧 > 400 行退化为「整段替换」视图，避免 O(n·m) 卡顿
 function lineDiff(a, b) {
@@ -3819,23 +4667,28 @@ function lineDiff(a, b) {
   while (j < m) out.push({ t: 'add', s: B[j++] });
   return out;
 }
-// 落盘：编辑器 textarea 直接改写后补发一次 input 事件，
+// 落盘：编辑器内容改写后补发一次 input 事件，
 // 让既有监听（脏标记 / 字数 / 编辑预览同步）全部走同一条路径，不另开分支
+// v2.12：内核换成 CodeMirror —— 三个分支各走对应的 cm 区间替换（保留撤销粒度），
+// 末尾「补发 input」一字不动（门禁锚点，也是脏标记 / 预览的统一入口）。
 function aiWriteEditor(text, how, wasSelected) {
+  if (!cm) return;
   const val = editorEl.value;
-  if (how === 'replace' && !wasSelected) {
-    editorEl.value = text;
-    editorEl.selectionStart = editorEl.selectionEnd = text.length;
-  } else if (how === 'replace') {
-    const s0 = editorEl.selectionStart, e0 = editorEl.selectionEnd;
-    editorEl.value = val.slice(0, s0) + text + val.slice(e0);
-    editorEl.selectionStart = s0;
-    editorEl.selectionEnd = s0 + text.length;
-  } else {
-    const pos = typeof editorEl.selectionEnd === 'number' ? editorEl.selectionEnd : val.length;
-    editorEl.value = val.slice(0, pos) + text + val.slice(pos);
-    editorEl.selectionStart = editorEl.selectionEnd = pos + text.length;
-  }
+  cmSilent++; // 抑制 CM 自身的 change→input 桥，统一由下方显式 dispatch 触发（避免同一次写入触发两次）
+  try {
+    if (how === 'replace' && !wasSelected) {
+      cm.setValue(text);
+      cm.setSelection(cm.posFromIndex(text.length), cm.posFromIndex(text.length));
+    } else if (how === 'replace') {
+      const s0 = editorEl.selectionStart, e0 = editorEl.selectionEnd;
+      cm.replaceRange(text, cm.posFromIndex(s0), cm.posFromIndex(e0));
+      cm.setSelection(cm.posFromIndex(s0), cm.posFromIndex(s0 + text.length));
+    } else {
+      const pos = typeof editorEl.selectionEnd === 'number' ? editorEl.selectionEnd : val.length;
+      cm.replaceRange(text, cm.posFromIndex(pos), cm.posFromIndex(pos));
+      cm.setSelection(cm.posFromIndex(pos + text.length), cm.posFromIndex(pos + text.length));
+    }
+  } finally { cmSilent--; }
   editorEl.focus();
   try { editorEl.dispatchEvent(new Event('input', { bubbles: true })); } catch (_) { markDirty(); }
   renderAiScope();
@@ -3924,12 +4777,21 @@ async function runAi(kind, cmd) {
   };
   const instr = (kind && AI_ACTIONS[kind]) || (cmd || '请处理下面的内容：');
   // v2.9 P4-B：通用问答（空上下文）不带文档正文，系统提示语换为问答口径；其余沿用文档助手口径
-  const sys = (s.readonly && !s.text)
+  // v2.10 块 A/C：选中专家 → system 换专家人设（四种作用域下选择器都可用）；
+  //   引用文档拼进本次请求（单文件 8K 字主进程截断、总量 24K 字渲染层截断）；ai:chat 契约不变（纯文本）。
+  let sys = (s.readonly && !s.text)
     ? '你是通用问答助手，直接回答用户的问题，不要客套、不要包裹代码围栏。'
     : AI_SYSTEM;
+  let userText = s.text ? (instr + '\n\n---\n\n' + s.text) : instr;
+  const v210notes = [];
+  const agentSys = await buildAiAgentContent(v210notes);
+  if (agentSys) sys = agentSys;
+  const refText = await buildAiRefsContent(v210notes);
+  if (refText) userText = refText + '\n\n---\n\n' + userText;
+  if (v210notes.length) aiAppendBubble('note', '提示：\n' + v210notes.join('\n'));
   const messages = [
     { role: 'system', content: sys },
-    { role: 'user', content: s.text ? (instr + '\n\n---\n\n' + s.text) : instr },
+    { role: 'user', content: userText },
   ];
   try {
     const res = await window.api.aiChat(aiBusyReqId, messages);
@@ -4093,6 +4955,579 @@ if (aiInputEl) aiInputEl.addEventListener('keydown', (e) => {
 editorEl.addEventListener('keyup', () => { if (aiPaneEl.classList.contains('open')) renderAiScope(); });
 editorEl.addEventListener('mouseup', () => { if (aiPaneEl.classList.contains('open')) renderAiScope(); });
 
+// ==================================================================
+// v2.10 四块（A Agent/Skill 库 · B AI 建/删文档 · C 引用注入 · D txt 纯文本）
+// 口径（docs/v2.10 需求梳理与验收标准.md）：
+//   ① UI 只长在 AI 面板内部 + 技能库弹窗 + 确认卡；不动侧栏 / 顶栏 / 悬浮球
+//   ② 渲染层零 fs：一切读盘走 IPC（aiAgentsGet / aiRefsRead）
+//   ③ ai:chat 契约不变：专家 / 技能 / 引用全部拼成纯文本进 messages
+//   ④ 上限各自独立：references 一次 12K 字 / 引用单文件 8K 字（主进程截断）/ 引用总量 24K 字
+//   ⑤ 引用列表只存内存：关面板即清空；专家选择持久化 settings.aiAgent
+// ==================================================================
+const AI_REF_TOTAL_MAX = 24576;      // C3：引用注入总量上限（字）
+const AI_AGENT_REF_BUDGET = 12288;   // A4：单次请求 references 注入预算（字）
+let aiAgents = [];                   // ai:agents:list → agents[]
+let aiSkills = [];                   // ai:agents:list → skills[]
+let aiLibExists = false;
+let aiAgentSel = (typeof settings.aiAgent === 'string' && settings.aiAgent) || ''; // 持久化选择
+let aiMountedSkills = new Set();     // 已挂载 SKILL.md 的 skill rel（会话内）
+let aiMountedRefs = new Set();       // 已勾选注入的 reference rel（会话内）
+let aiRefs = [];                     // C：引用 chips [{kind:'library',rel,title}|{kind:'local',path,name}]
+const charLen = (s) => Array.from(String(s == null ? '' : s)).length;
+
+function clearAiRefs() {
+  aiRefs = [];
+  renderAiRefsRow();
+}
+// B：AI 面板「删除文档」禁用态——无当前文档时禁用（验收 8：不出现「点了没反应」）
+function syncAiDocActions() {
+  const b = document.getElementById('ai-del-doc');
+  if (b) b.disabled = !currentRel;
+}
+
+// ---------- 块 A：专家选择器 ----------
+async function loadAiAgents() {
+  if (!(window.api && typeof window.api.aiAgentsList === 'function')) return;
+  try {
+    const r = await window.api.aiAgentsList();
+    if (r && r.ok) {
+      aiLibExists = !!r.exists;
+      aiAgents = r.agents || [];
+      aiSkills = r.skills || [];
+    }
+  } catch (_) { /* 老版本主进程无此通道 → 静默保持空列表 */ }
+  renderAiAgentSel();
+}
+function renderAiAgentSel() {
+  const sel = document.getElementById('ai-agent-sel');
+  if (!sel) return;
+  sel.innerHTML = '';
+  const opt0 = document.createElement('option');
+  opt0.value = '';
+  opt0.textContent = '通用助手';
+  sel.appendChild(opt0);
+  for (const a of aiAgents) {
+    const o = document.createElement('option');
+    o.value = a.rel;
+    let label = a.title || a.name;
+    if (a.hostTools && a.hostTools.length) label += '（含不支持的工具指令）';
+    if (a.broken || a.frontmatterOk === false) label += '（frontmatter 无法解析）';
+    o.textContent = label;
+    sel.appendChild(o);
+  }
+  const hit = aiAgents.some((a) => a.rel === aiAgentSel);
+  sel.value = hit ? aiAgentSel : '';
+  if (!hit && aiAgentSel) { aiAgentSel = ''; persist({ aiAgent: '' }); } // 切库后旧专家 rel 失效 → 回通用助手
+}
+// A4：组装专家 system —— 人设正文全量 + 挂载 SKILL.md 全量 + 勾选 references（预算内注入，超限截断并提示）
+async function buildAiAgentContent(notes) {
+  if (!aiAgentSel) return null;
+  const ag = aiAgents.find((a) => a.rel === aiAgentSel);
+  if (!ag) return null;
+  let sys = '你现在扮演以下专家，严格按这位专家的人设、语气与工作方式回答用户：\n\n';
+  const r = await window.api.aiAgentsGet(ag.rel);
+  if (!r || !r.ok) {
+    notes.push('专家「' + (ag.title || ag.name) + '」正文读取失败：' + ((r && r.error) || '未知错误') + '，本次使用通用助手');
+    return null;
+  }
+  sys += r.body;
+  if (ag.hostTools && ag.hostTools.length) {
+    notes.push('专家含 Glean 不支持的工具指令（' + ag.hostTools.join('、') + '），这些指令不会被执行（原文件未改动）');
+  }
+  let budget = AI_AGENT_REF_BUDGET;
+  for (const sk of aiSkills) {
+    if (!ag.skills || ag.skills.indexOf(sk.name) < 0) continue;
+    if (!aiMountedSkills.has(sk.rel)) continue;
+    const sr = await window.api.aiAgentsGet(sk.rel);
+    if (sr && sr.ok) sys += '\n\n=== 技能：' + (sk.title || sk.name) + ' ===\n' + sr.body;
+    for (const ref of sk.references || []) {
+      if (!aiMountedRefs.has(ref.rel)) continue; // 默认不勾，勾选后才进本次请求
+      const rr = await window.api.aiAgentsGet(ref.rel);
+      if (!rr || !rr.ok) { notes.push('参考资料「' + ref.name + '」读取失败，已跳过'); continue; }
+      const len = charLen(rr.body);
+      if (budget <= 0) { notes.push('参考资料注入已达一次上限（' + AI_AGENT_REF_BUDGET + ' 字），「' + ref.name + '」未注入'); continue; }
+      if (len > budget) {
+        sys += '\n\n=== 参考：' + ref.name + '（已截断） ===\n' + Array.from(rr.body).slice(0, budget).join('');
+        notes.push('参考资料「' + ref.name + '」超出本次注入预算，已截断到 ' + budget + ' 字');
+        budget = 0;
+      } else {
+        sys += '\n\n=== 参考：' + ref.name + ' ===\n' + rr.body;
+        budget -= len;
+      }
+    }
+  }
+  return sys;
+}
+
+// ---------- 块 C：引用读盘与注入 ----------
+async function buildAiRefsContent(notes) {
+  if (!aiRefs.length) return null;
+  const rels = aiRefs.filter((x) => x.kind === 'library').map((x) => x.rel);
+  const paths = aiRefs.filter((x) => x.kind === 'local').map((x) => x.path);
+  const r = await window.api.aiRefsRead({ rels, paths });
+  if (!r || !r.ok) {
+    notes.push('引用文档读取失败：' + ((r && r.error) || '未知错误') + '，本次未注入引用');
+    return null;
+  }
+  const parts = [];
+  let total = 0;
+  let omitted = 0;
+  for (const d of r.docs) {
+    const label = d.rel || d.path || '（未知）';
+    if (d.error) { notes.push('引用「' + label + '」读取失败：' + d.error); continue; }
+    if (total >= AI_REF_TOTAL_MAX) { omitted += 1; continue; }
+    let text = d.text || '';
+    if (d.truncated) notes.push('引用「' + label + '」超单文件 8K 字上限，已截断');
+    const remain = AI_REF_TOTAL_MAX - total;
+    if (charLen(text) > remain) {
+      text = Array.from(text).slice(0, remain).join('');
+      notes.push('引用「' + label + '」超出总量 24K 字上限，已截断');
+    }
+    parts.push('【引用文档：' + label + '】\n' + text);
+    total += charLen(text);
+  }
+  if (omitted) notes.push('引用总量超 24K 字，已省略 ' + omitted + ' 篇');
+  if (!parts.length) return null;
+  return '以下是用户引用的文档内容，回答时请参考：\n\n' + parts.join('\n\n');
+}
+
+// ---------- 块 A：技能库管理弹窗（列表 + 挂载勾选 + 双击编辑 + 刷新/打开目录/创建骨架） ----------
+function aiLibItemHead(title, badges) {
+  const head = document.createElement('div');
+  head.className = 'li-head';
+  const t = document.createElement('span');
+  t.className = 'li-title';
+  t.textContent = title;
+  head.appendChild(t);
+  for (const b of badges || []) {
+    const s = document.createElement('span');
+    s.className = 'ai-lib-badge' + (b.broken ? ' broken' : '');
+    s.textContent = b.text;
+    s.title = b.title || b.text;
+    head.appendChild(s);
+  }
+  return head;
+}
+function buildAiLibBody(box) {
+  box.innerHTML = '';
+  const tip = document.createElement('div');
+  tip.className = 'ai-lib-tip';
+  tip.textContent = '双击专家 / 技能条目会用编辑器打开（可改可存，无需重启）；勾选技能与参考资料后，下次对话即注入。参考资料默认不注入。';
+  box.appendChild(tip);
+
+  const bar = document.createElement('div');
+  bar.className = 'ai-lib-toolbar';
+  const status = document.createElement('span');
+  status.className = 'ai-lib-status';
+  const mkBtn = (label, title, fn) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = label;
+    b.title = title;
+    b.addEventListener('click', fn);
+    bar.appendChild(b);
+    return b;
+  };
+  if (!aiLibExists) {
+    status.textContent = '当前库还没有 glean-ai/ 技能库目录。';
+    mkBtn('创建技能库', '在库根目录生成 glean-ai/（agents/ + skills/ + README）', async () => {
+      const r = await window.api.aiAgentsScaffold();
+      if (!r || !r.ok) { toast('创建失败：' + ((r && r.error) || '未知错误'), true); return; }
+      toast('技能库骨架已生成（glean-ai/）');
+      await loadAiAgents();
+      buildAiLibBody(box);
+    });
+  } else {
+    status.textContent = '技能库：glean-ai/（' + aiAgents.length + ' 位专家 · ' + aiSkills.length + ' 项技能）';
+    mkBtn('刷新', '重新扫描 glean-ai/（元信息即时更新）', async () => {
+      await loadAiAgents();
+      buildAiLibBody(box);
+      toast('技能库已刷新');
+    });
+    mkBtn('打开目录', '在资源管理器打开 glean-ai/', async () => {
+      const r = await window.api.aiAgentsReveal();
+      if (!r || !r.ok) toast((r && r.error) || '打开失败', true);
+    });
+  }
+  bar.appendChild(status);
+  box.appendChild(bar);
+
+  if (aiLibExists) {
+    // 专家组
+    // ★ 路径里的「斜杠紧接星号」写成 \u002f* —— 源码不出现该两字序列，
+    //   否则会被本仓库的 stripJs 注释剥离正则（把斜杠紧接星号当作块注释起点）误吞后续大段代码。
+    //   textContent 渲染结果与直写斜杠完全一致，用户可见文本零变化。
+    const g1 = document.createElement('div');
+    g1.className = 'ai-lib-group';
+    g1.textContent = '专家（agents\u002f*.md）';
+    box.appendChild(g1);
+    if (!aiAgents.length) {
+      const e = document.createElement('div');
+      e.className = 'ai-lib-empty';
+      e.textContent = '还没有专家。把 WorkBuddy 专家包的 agents\u002f*.md 放进 glean-ai/agents/ 即可。';
+      box.appendChild(e);
+    }
+    for (const a of aiAgents) {
+      const item = document.createElement('div');
+      item.className = 'ai-lib-item';
+      item.dataset.rel = a.rel;
+      const badges = [];
+      if (a.broken || a.frontmatterOk === false) {
+        badges.push({ text: 'frontmatter 无法解析 · 整篇当正文', broken: true });
+      }
+      if (a.hostTools && a.hostTools.length) {
+        badges.push({ text: '含 Glean 不支持的工具指令：' + a.hostTools.join('、'), title: '原文件不会改动；相关指令在 Glean 中不会执行' });
+      }
+      if (a.maxTurns) badges.push({ text: 'maxTurns: ' + a.maxTurns, title: '本轮仅展示，不强制执行' });
+      item.appendChild(aiLibItemHead(a.title + (a.skills && a.skills.length ? ' · 技能 ' + a.skills.join('/') : ''), badges));
+      if (a.description) {
+        const d = document.createElement('div');
+        d.className = 'li-desc';
+        d.textContent = a.description;
+        item.appendChild(d);
+      }
+      const use = document.createElement('label');
+      use.className = 'ai-lib-chk';
+      const useChk = document.createElement('input');
+      useChk.type = 'radio';
+      useChk.name = 'ai-lib-use';
+      useChk.checked = aiAgentSel === a.rel;
+      useChk.addEventListener('change', () => {
+        aiAgentSel = useChk.checked ? a.rel : '';
+        persist({ aiAgent: aiAgentSel });
+        renderAiAgentSel();
+        toast(aiAgentSel ? '已选用专家「' + a.title + '」' : '已切回通用助手');
+      });
+      use.appendChild(useChk);
+      use.appendChild(document.createTextNode('设为当前专家'));
+      item.appendChild(use);
+      item.title = '双击用编辑器打开 ' + a.rel;
+      item.addEventListener('dblclick', () => {
+        closeModal(null);
+        openFile('glean-ai/' + a.rel); // glean-ai/ 在库内，编辑器链路可改可存
+      });
+      box.appendChild(item);
+    }
+    // 技能组
+    const g2 = document.createElement('div');
+    g2.className = 'ai-lib-group';
+    g2.textContent = '技能（skills/）';
+    box.appendChild(g2);
+    if (!aiSkills.length) {
+      const e = document.createElement('div');
+      e.className = 'ai-lib-empty';
+      e.textContent = '还没有技能。每个技能 = glean-ai/skills/<名>/SKILL.md（可选 references/ 参考资料）。';
+      box.appendChild(e);
+    }
+    for (const sk of aiSkills) {
+      const item = document.createElement('div');
+      item.className = 'ai-lib-item';
+      item.dataset.rel = sk.rel;
+      const badges = [];
+      if (sk.broken) badges.push({ text: '缺少 SKILL.md', broken: true });
+      item.appendChild(aiLibItemHead(sk.title || sk.name, badges));
+      if (sk.description) {
+        const d = document.createElement('div');
+        d.className = 'li-desc';
+        d.textContent = sk.description;
+        item.appendChild(d);
+      }
+      const refs = sk.references || [];
+      if (!sk.broken || refs.length) {
+        const wrapChk = document.createElement('div');
+        wrapChk.className = 'li-refs';
+        if (!sk.broken) {
+          const lb = document.createElement('label');
+          lb.className = 'ai-lib-chk';
+          const chk = document.createElement('input');
+          chk.type = 'checkbox';
+          chk.checked = aiMountedSkills.has(sk.rel);
+          chk.addEventListener('change', () => {
+            if (chk.checked) aiMountedSkills.add(sk.rel); else aiMountedSkills.delete(sk.rel);
+          });
+          lb.appendChild(chk);
+          lb.appendChild(document.createTextNode('注入 SKILL.md（全量，仅当前专家声明该技能时生效）'));
+          wrapChk.appendChild(lb);
+        }
+        for (const rf of refs) {
+          const lb2 = document.createElement('label');
+          lb2.className = 'ai-lib-chk';
+          const c2 = document.createElement('input');
+          c2.type = 'checkbox';
+          c2.checked = aiMountedRefs.has(rf.rel);
+          c2.addEventListener('change', () => {
+            if (c2.checked) aiMountedRefs.add(rf.rel); else aiMountedRefs.delete(rf.rel);
+          });
+          lb2.appendChild(c2);
+          const nm = document.createElement('span');
+          nm.className = 'ref-name';
+          nm.textContent = '参考：' + rf.name;
+          lb2.appendChild(nm);
+          wrapChk.appendChild(lb2);
+        }
+        if (wrapChk.childElementCount) item.appendChild(wrapChk);
+      }
+      item.title = '双击用编辑器打开 ' + sk.rel;
+      item.addEventListener('dblclick', () => {
+        closeModal(null);
+        openFile('glean-ai/' + sk.rel);
+      });
+      box.appendChild(item);
+    }
+  }
+}
+async function openAiLibManager() {
+  await loadAiAgents();
+  const box = document.createElement('div');
+  buildAiLibBody(box);
+  openModal({
+    title: '技能库（glean-ai/）',
+    message: '',
+    size: 'l',
+    body: box,
+    okText: '完成',
+  });
+}
+
+// ---------- 块 C：引用 chips 行 + 引用选择弹窗 ----------
+function renderAiRefsRow() {
+  const row = document.getElementById('ai-refs-row');
+  if (!row) return;
+  row.innerHTML = '';
+  if (!aiRefs.length) {
+    row.classList.add('hidden');
+    return;
+  }
+  row.classList.remove('hidden');
+  aiRefs.forEach((r, i) => {
+    const chip = document.createElement('span');
+    chip.className = 'ai-ref-chip';
+    const nm = document.createElement('span');
+    nm.className = 'chip-name';
+    nm.textContent = (r.kind === 'library' ? '📄 ' : '💻 ') + (r.title || r.name || r.rel || r.path);
+    chip.appendChild(nm);
+    chip.title = r.kind === 'library' ? '库内引用：' + r.rel : '本地引用：' + r.path;
+    const x = document.createElement('button');
+    x.type = 'button';
+    x.className = 'chip-x';
+    x.textContent = '×';
+    x.title = '移除该引用';
+    x.addEventListener('click', () => { aiRefs.splice(i, 1); renderAiRefsRow(); });
+    chip.appendChild(x);
+    row.appendChild(chip);
+  });
+  const clr = document.createElement('button');
+  clr.type = 'button';
+  clr.className = 'ai-refs-clear';
+  clr.textContent = '清空';
+  clr.title = '移除全部引用';
+  clr.addEventListener('click', clearAiRefs);
+  row.appendChild(clr);
+}
+function openAiRefPicker() {
+  const mds = flatFiles.filter((f) => /\.(md|markdown)$/i.test(f.rel));
+  let picked = new Set(aiRefs.filter((x) => x.kind === 'library').map((x) => x.rel));
+  const box = document.createElement('div');
+  const kw = document.createElement('input');
+  kw.type = 'text';
+  kw.placeholder = '搜索库内文档（标题 / 路径）…';
+  kw.style.cssText = 'width:100%;box-sizing:border-box;margin-bottom:8px;';
+  box.appendChild(kw);
+  const list = document.createElement('div');
+  list.style.cssText = 'max-height:260px;overflow-y:auto;border:1px solid var(--line);border-radius:8px;padding:4px 6px;';
+  box.appendChild(list);
+  const localBtn = document.createElement('button');
+  localBtn.type = 'button';
+  localBtn.textContent = '选择本地 md 文件…';
+  localBtn.title = '从系统对话框选择本地 Markdown 文件（可多选）';
+  localBtn.style.cssText = 'margin-top:8px;font-size:12px;padding:4px 10px;';
+  box.appendChild(localBtn);
+  function renderList() {
+    const q = kw.value.trim().toLowerCase();
+    list.innerHTML = '';
+    const hits = mds.filter((f) => !q || f.rel.toLowerCase().includes(q) || (f.title || '').toLowerCase().includes(q));
+    if (!hits.length) {
+      const e = document.createElement('div');
+      e.style.cssText = 'font-size:11.5px;color:var(--text-dim);padding:8px 4px;';
+      e.textContent = q ? '没有匹配的库内文档' : '当前库还没有 md 文档';
+      list.appendChild(e);
+      return;
+    }
+    for (const f of hits.slice(0, 200)) {
+      const lb = document.createElement('label');
+      lb.className = 'ai-lib-chk';
+      lb.style.cssText = 'padding:3px 2px;';
+      const chk = document.createElement('input');
+      chk.type = 'checkbox';
+      chk.checked = picked.has(f.rel);
+      chk.addEventListener('change', () => { if (chk.checked) picked.add(f.rel); else picked.delete(f.rel); });
+      lb.appendChild(chk);
+      const nm = document.createElement('span');
+      nm.textContent = f.title + '（' + f.rel + '）';
+      lb.appendChild(nm);
+      list.appendChild(lb);
+    }
+    if (hits.length > 200) {
+      const e = document.createElement('div');
+      e.style.cssText = 'font-size:10.5px;color:var(--text-dim);padding:4px 2px;';
+      e.textContent = '仅显示前 200 条，请用搜索缩小范围';
+      list.appendChild(e);
+    }
+  }
+  kw.addEventListener('input', renderList);
+  renderList();
+  localBtn.addEventListener('click', async () => {
+    const r = await window.api.aiRefsPick();
+    if (r && r.ok && Array.isArray(r.paths)) {
+      for (const p of r.paths) {
+        const name = p.split(/[\\/]/).pop();
+        if (!aiRefs.some((x) => x.kind === 'local' && x.path === p)) {
+          aiRefs.push({ kind: 'local', path: p, name });
+        }
+      }
+      renderAiRefsRow();
+      toast('已加入 ' + r.paths.length + ' 个本地引用');
+    }
+  });
+  openModal({
+    title: '引用文件',
+    message: '勾选库内 md 文档（可搜索、多选），或选择本地 md。引用内容只进本次对话，不写入设置。',
+    size: 'm',
+    body: box,
+    okText: '确定',
+    onOk: () => {
+      for (const rel of picked) {
+        if (!aiRefs.some((x) => x.kind === 'library' && x.rel === rel)) {
+          const f = flatFiles.find((y) => y.rel === rel);
+          aiRefs.push({ kind: 'library', rel, title: f ? f.title : rel });
+        }
+      }
+      aiRefs = aiRefs.filter((x) => x.kind === 'local' || picked.has(x.rel));
+      renderAiRefsRow();
+      return true;
+    },
+  });
+}
+
+// ---------- 块 B：AI 新建文档（确认卡门控）与删除当前文档 ----------
+function sanitizeDocName(topic) {
+  let n = String(topic || '').split('\n')[0].trim().replace(/^#+\s*/, '');
+  n = n.replace(/[\\/:*?"<>|]/g, '').replace(/\s+/g, ' ').slice(0, 40).trim();
+  return n || 'AI 文档';
+}
+function uniqueRel(rel) {
+  const exists = new Set(flatFiles.map((f) => f.rel));
+  if (!exists.has(rel)) return rel;
+  const m = /^(.*?)(\.(md|markdown|txt))$/i.exec(rel);
+  const base = m ? m[1] : rel;
+  const ext = m ? m[2] : '';
+  for (let i = 2; i < 100; i++) {
+    const c = base + '-' + i + ext;
+    if (!exists.has(c)) return c;
+  }
+  return base + '-' + Date.now() + ext;
+}
+function aiAppendNewDocCard(topic, text, card) {
+  const box = document.createElement('div');
+  box.className = 'ai-diff';
+  const head = document.createElement('div');
+  head.className = 'ai-diff-head';
+  head.textContent = '新建文档预览 ·「' + sanitizeDocName(topic) + '」· 确认前不会写入磁盘';
+  const body = document.createElement('div');
+  body.className = 'ai-doc-body';
+  body.textContent = text;
+  const acts = document.createElement('div');
+  acts.className = 'ai-diff-actions';
+  const mk = (label, title, fn) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = label;
+    b.title = title;
+    b.addEventListener('click', fn);
+    acts.appendChild(b);
+  };
+  mk('新建并写入', '在库根目录创建新文档、自动打开并选中', async () => {
+    const rel = uniqueRel(sanitizeDocName(topic) + '.md');
+    const r = await window.api.writeFile(rel, text);
+    if (!r || !r.ok) { toast('新建失败：' + ((r && r.error) || '未知错误'), true); return; }
+    box.remove();
+    await refresh();
+    await openFile(rel);
+    toast('已新建 ' + rel + '（库根目录）');
+  });
+  mk('丢弃', '不创建任何文件', () => { box.remove(); });
+  box.appendChild(head);
+  box.appendChild(body);
+  box.appendChild(acts);
+  aiLogEl.appendChild(box);
+  aiLogEl.scrollTop = aiLogEl.scrollHeight;
+}
+async function runAiNewDoc() {
+  if (aiBusyReqId) { toast('AI 正在生成，请等它结束或点「停止」', true); return; }
+  if (!aiReady()) { toast('请先配置 AI（接口地址 / 模型 / ApiKey）', true); openAiConfig(); return; }
+  const topic = aiInputEl.value.trim();
+  if (!topic) { toast('先在输入框写下新文档的主题或要求', true); aiInputEl.focus(); return; }
+  aiInputEl.value = '';
+  aiAppendBubble('user', '新建文档 · ' + topic);
+  const bubble = aiAppendBubble('assistant pending', '生成中…');
+  aiBusyReqId = 'ai' + (++aiSeq);
+  setAiBusy(true);
+  let acc = '';
+  aiStreamHandler = (d) => {
+    if (!d || d.reqId !== aiBusyReqId) return;
+    acc += d.delta || '';
+    bubble.textContent = acc;
+    aiLogEl.scrollTop = aiLogEl.scrollHeight;
+  };
+  const messages = [
+    { role: 'system', content: '你是 Markdown 写作助手。为用户的主题写一篇结构完整的 Markdown 文档正文（可含标题、小节与列表），直接输出正文，不要解释、不要客套、不要包裹代码围栏。' },
+    { role: 'user', content: '请围绕以下主题 / 要求写一篇 Markdown 文档：\n\n' + topic },
+  ];
+  try {
+    const res = await window.api.aiChat(aiBusyReqId, messages);
+    aiStreamHandler = null;
+    if (!res || !res.ok) {
+      if (aiBusyReqId === aiAbortedReqId || (res && res.code === 1007)) {
+        bubble.className = 'ai-msg assistant';
+        bubble.textContent = '（已停止生成）';
+        return;
+      }
+      bubble.className = 'ai-msg error';
+      bubble.textContent = (res && res.error) || '请求失败';
+      return;
+    }
+    const text = res.text || acc;
+    bubble.className = 'ai-msg assistant';
+    bubble.textContent = text ? ('（正文已生成 ' + charLen(text) + ' 字，见下方预览卡）') : '（AI 返回了空内容）';
+    if (text) aiAppendNewDocCard(topic, text);
+  } catch (err) {
+    bubble.className = 'ai-msg error';
+    bubble.textContent = '请求异常：' + ((err && err.message) || String(err));
+  } finally {
+    aiStreamHandler = null;
+    aiBusyReqId = '';
+    setAiBusy(false);
+  }
+}
+async function runAiDeleteDoc() {
+  if (!currentRel) { toast('当前没有打开的文档', true); return; }
+  // v2.10 S4 / UI 规范 §4.2：删除确认改走 .ai-diff 删除卡（显文件名 + 回收站说明 + 焦点落「取消」）；
+  // 未保存改动的兜底在卡的「移入回收站」里调 guardDirty（验收 11：不静默丢改动）
+  await aiAppendDeleteCard(currentRel);
+}
+
+// ---------- v2.10 事件绑定与初始化 ----------
+el('ai-lib-btn').addEventListener('click', (e) => { e.stopPropagation(); openAiLibManager(); });
+el('ai-refs-btn').addEventListener('click', (e) => { e.stopPropagation(); openAiRefPicker(); });
+el('ai-new-doc').addEventListener('click', (e) => { e.stopPropagation(); runAiNewDoc(); });
+el('ai-del-doc').addEventListener('click', (e) => { e.stopPropagation(); runAiDeleteDoc(); });
+el('ai-agent-sel').addEventListener('change', (e) => {
+  aiAgentSel = e.target.value || '';
+  persist({ aiAgent: aiAgentSel });
+  toast(aiAgentSel ? '已切换专家（下次对话生效）' : '已切回通用助手');
+});
+loadAiAgents(); // 启动即扫（无 glean-ai/ 时不报错不弹窗）
+
 function applySyntaxBar() {
   syntaxBarEl.classList.toggle('hidden', mode !== 'edit' || !settings.syntaxHelp);
   if (mode === 'edit' && settings.syntaxHelp) updateSyntaxHint();
@@ -4227,7 +5662,7 @@ function updatePageIndicator() {
   statusPageEl.classList.remove('hidden');
 }
 
-// ===== 打字机定位（02 §3.2.4，textarea 上实现，不换内核）=====
+// ===== 打字机定位（02 §3.2.4；v2.12 起跑在 CodeMirror 上 —— 位置/滚动全部经 editorEl 代理接口）=====
 let twPausedUntil = 0;
 let twAnim = null;
 editorEl.addEventListener('wheel', () => {
@@ -4339,8 +5774,8 @@ function syncStatusButtons() {
       : settings.columns === 2 ? '切换为单栏' : '切换为双栏';
   statusZenBtn.classList.toggle('active', zenActive());
   statusZenBtn.title = zenActive()
-    ? '退出无干扰模式（Esc / Ctrl+Shift+F）'
-    : '无干扰模式（Ctrl+Shift+F）';
+    ? '退出无干扰模式（Esc / Ctrl+Shift+Z）'
+    : '无干扰模式（Ctrl+Shift+Z）';
 }
 
 // ===== 窄窗自动降级（02 §3.2.1）：低于断点回单栏 + toast，拉宽后不自动恢复 =====
@@ -4437,8 +5872,15 @@ async function renameEntry(rel, currentName) {
 }
 
 async function deleteEntry(rel) {
-  const ok = await askConfirm('删除到回收站', '将「' + rel + '」移入系统回收站？可随时从回收站还原。', '移入回收站');
+  // 右键菜单入口：通用二次确认（AI 面板入口走 §4.2 的 .ai-diff 删除卡，见 aiAppendDeleteCard）
+  // 提示只显纯文件名（验收 10：显示文件名），不把库内相对路径摊给用户
+  const ok = await askConfirm('删除到回收站', '将「' + rel.split('/').pop() + '」移入系统回收站？可随时从回收站还原。', '移入回收站');
   if (!ok) return;
+  await performDelete(rel);
+}
+
+// v2.10 S4：删除「执行体」独立出来——右键菜单与 AI 删除卡共用同一执行体，避免两套删除实现走岔
+async function performDelete(rel) {
   // v2.6 R13 ④：先播移出动画（fast 120ms，出场 ease-in），动画完再走 IPC；
   // 找不到对应行（过滤态/日记视图）或动画被减弱动效闸关掉时兜底 200ms 放行。
   const esc = (window.CSS && CSS.escape) ? CSS.escape(rel) : rel.replace(/"/g, '\\"');
@@ -4477,9 +5919,65 @@ async function deleteEntry(rel) {
     statusCountEl.textContent = '';
     btnToc.classList.add('hidden');
     updateMindmapBtn(); // v2.4 F2：无文档时脑图钮一并隐藏
+    syncAiDocActions(); // v2.10 B：删除后「删除文档」钮立即转禁用态
   }
   await refresh();
-  toast('已移入回收站：' + rel);
+  toast('已移入回收站：' + rel.split('/').pop());
+}
+
+// v2.10 S4 / UI 规范 §4.2：AI 面板的删除确认卡——复用 .ai-diff 三段骨架（头行/body/按钮行），
+// 头行 --danger（头行即警示位）、文件名加粗、说明行「移入回收站可恢复」、
+// 危险钮复用 .btn-danger-text（不填充实底红）、卡出现时焦点落「取消」（危险操作默认键＝安全键）。
+async function aiAppendDeleteCard(rel) {
+  const name = rel.split('/').pop();
+  const card = document.createElement('div');
+  card.className = 'ai-diff ai-del-card';
+  const head = document.createElement('div');
+  head.className = 'ai-diff-head ai-del-head';
+  head.textContent = '删除当前文档';
+  const body = document.createElement('div');
+  body.className = 'ai-diff-body ai-del-body';
+  const nm = document.createElement('div');
+  nm.className = 'ai-del-name';
+  nm.textContent = name; // 验收 10：必须显文件名（不显库内相对路径）
+  const tip = document.createElement('div');
+  tip.className = 'ai-del-tip';
+  tip.textContent = '文件将移入系统回收站，可恢复。';
+  body.appendChild(nm);
+  body.appendChild(tip);
+  if (dirty) {
+    // 验收 11：有未保存改动不静默丢——卡内先告知，点「移入回收站」时再走 guardDirty 兜底
+    const warn = document.createElement('div');
+    warn.className = 'ai-del-warn';
+    warn.textContent = '有未保存改动，删除前请先保存或放弃。';
+    body.appendChild(warn);
+  }
+  const acts = document.createElement('div');
+  acts.className = 'ai-diff-actions';
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.textContent = '取消';
+  cancel.title = '不删除，收起此卡';
+  cancel.addEventListener('click', () => card.remove());
+  const del = document.createElement('button');
+  del.type = 'button';
+  del.className = 'btn-danger-text';
+  del.textContent = '移入回收站';
+  del.title = '将此文件移入系统回收站（可恢复）';
+  del.addEventListener('click', async () => {
+    // 卡内已给出提示，但卡出现后用户可能又改了字 → 落盘前再兜一次，绝不静默丢改动
+    if (dirty && !(await guardDirty())) return;
+    card.remove();
+    await performDelete(rel);
+  });
+  acts.appendChild(cancel);
+  acts.appendChild(del);
+  card.appendChild(head);
+  card.appendChild(body);
+  card.appendChild(acts);
+  aiLogEl.appendChild(card);
+  aiLogEl.scrollTop = aiLogEl.scrollHeight;
+  cancel.focus(); // §4.2：焦点落安全键（Esc 语义＝取消）
 }
 
 async function moveEntry(srcRel, destDirRel) {
@@ -4571,10 +6069,10 @@ function showCtxMenu(x, y, node) {
     }
     addCtxItem('上传此图到图床', () => uploadAndReplace(node.path));
   } else if (node.kind === 'dir') {
+    // v2.10 M2②（§四-11 / §七）：目录不给删除入口——本轮只允许删文件，不做目录删除
     addCtxItem('新建文档', () => newFile(node.rel));
     addCtxItem('新建文件夹', () => newFolder(node.rel));
     addCtxItem('重命名', () => renameEntry(node.rel, node.name));
-    addCtxItem('删除（移入回收站）', () => deleteEntry(node.rel), true);
   } else if (node.rel) {
     addCtxItem('打开', () => openFile(node.rel));
     addCtxItem('重命名', () => renameEntry(node.rel, node.name));
@@ -4665,6 +6163,7 @@ document.addEventListener('keydown', async (e) => {
   const mod = e.ctrlKey || e.metaKey;
   if (e.key === 'Escape') {
     // 优先级：面板/弹层 > 无干扰 > 沉浸全屏（v2.2 #11/#12 协调）——有弹层先关弹层，绝不被全屏退出抢先。
+    if (findOpen) { closeFindBar(); return; } // v2.12：文档内查找条最优先关（Esc 从条上收回焦点到编辑器）
     if (moreOpen) { closeMoreMenu(); return; } // v2.5 R1
     if (!shortcutPanelEl.classList.contains('hidden')) {
       closeShortcuts(); // v2.2 #12 快捷键面板 Esc = 关闭
@@ -4726,7 +6225,17 @@ document.addEventListener('keydown', async (e) => {
     return;
   }
   if (mod && e.shiftKey && e.key.toLowerCase() === 'f') {
-    // 无干扰开关，两模式通用（02 §3.4）；必须先于 Ctrl+F 判断
+    // v2.12 键位改向（用户拍板）：Ctrl+Shift+F = **全库搜索**（侧栏：搜文档名 / 勾「搜正文」搜全文）。
+    // 原「无干扰（禅）模式」挪到 Ctrl+Shift+Z（见下一分支）。必须先于无 shift 的 Ctrl+F 判断。
+    e.preventDefault();
+    ensureSideToolsOpen(); // 工具区收起态先展开，否则搜索框摸不到（沿用 v2.6 R11 口径）
+    searchEl.focus();
+    searchEl.select();
+    return;
+  }
+  if (mod && e.shiftKey && e.key.toLowerCase() === 'z') {
+    // v2.12 键位改向：无干扰（禅）模式（原 Ctrl+Shift+F）。两模式通用（02 §3.4）。
+    // 编辑态下 CM 的 Shift-Ctrl-Z(redo) 已在 initCodeMirror 的 extraKeys 解绑（重做仍可用 Ctrl-Y）。
     e.preventDefault();
     toggleZen();
     return;
@@ -4756,10 +6265,18 @@ document.addEventListener('keydown', async (e) => {
     return;
   }
   if (mod && e.key.toLowerCase() === 'f') {
+    // v2.12 键位改向（用户拍板）：Ctrl+F = **文档内查找**（CM 查找条 #cm-find）。全库搜索已挪到 Ctrl+Shift+F。
+    // 阅读态按 §C1 **自动切编辑态**：用户按 Ctrl+F 就是要找东西，让他再按一次 Ctrl+E 是多余的；
+    // 阅读态 → 编辑态不写盘（只是把 currentRaw 填进编辑器），无数据丢失风险。
+    // 切完立刻开查找条 + toast 说明；焦点落在查找输入框（键盘可达性，不停留在编辑器里）。
     e.preventDefault();
-    ensureSideToolsOpen(); // v2.6 R11：工具区收起态先展开，否则搜索框摸不到
-    searchEl.focus();
-    searchEl.select();
+    if (!currentRel) { toast('先选一篇文档再查找'); return; }
+    if (mode !== 'edit') {
+      await requestMode('edit');
+      if (mode !== 'edit') return; // 切模式被取消 / 正在切换中（modeInFlight）→ 不硬开
+      toast('已切到编辑模式并打开文档内查找');
+    }
+    openFindBar(); // openFindBar 内部 findInputEl.focus()+select() → 焦点落在查找框
     return;
   }
   if (mod && e.shiftKey && e.key.toLowerCase() === 'n') {
@@ -4782,13 +6299,12 @@ document.addEventListener('keydown', async (e) => {
     showSyntaxHelp();
     return;
   }
-  if (e.key === 'Tab' && mode === 'edit' && document.activeElement === editorEl) {
-    e.preventDefault();
-    insertText('  ');
-    return;
-  }
+  // v2.12：编辑态 Tab 缩进改由 CodeMirror 承担（initCodeMirror 的 extraKeys.Tab → replaceSelection('  ')），
+  // 与旧 textarea 行为等价（插入两个空格、替换选区、光标随后、不跳焦点），且走 CM 撤销栈。
+  // 旧分支判据 `document.activeElement === editorEl` 在 CM 下恒假（焦点落在 CM 内部 textarea），
+  // 故此处不再重复处理，避免与 extraKeys 双写。
   if (inInput || mod) return;
-  // 翻页模式键位表（02 §3.4）：仅在阅读态生效，编辑态（textarea 聚焦）↑↓ 始终光标移动
+  // 翻页模式键位表（02 §3.4）：仅在阅读态生效，编辑态（编辑器聚焦）↑↓ 始终光标移动
   if (mode === 'read' && settings.readerMode === 'paged') {
     if (e.key === 'ArrowDown' || e.key === 'PageDown') {
       e.preventDefault();
@@ -4825,13 +6341,16 @@ document.addEventListener('keydown', async (e) => {
 });
 
 function wrapSelection(token) {
+  // v2.12：改走 CM 区间替换（撤销粒度 / 光标正确）；dirty 三件套保持原样（原实现未补发 input 事件）
+  if (!cm) return;
   const start = editorEl.selectionStart;
   const end = editorEl.selectionEnd;
-  const value = editorEl.value;
-  const selected = value.slice(start, end);
-  editorEl.value = value.slice(0, start) + token + selected + token + value.slice(end);
-  editorEl.selectionStart = start + token.length;
-  editorEl.selectionEnd = end + token.length;
+  const selected = editorEl.value.slice(start, end);
+  cmSilent++;
+  try {
+    cm.replaceRange(token + selected + token, cm.posFromIndex(start), cm.posFromIndex(end));
+    cm.setSelection(cm.posFromIndex(start + token.length), cm.posFromIndex(end + token.length));
+  } finally { cmSilent--; }
   dirty = true;
   statusDirtyEl.classList.remove('hidden');
   updateStatus();
@@ -6317,10 +7836,14 @@ editorEl.addEventListener('paste', async (e) => {
   }
   e.preventDefault();
   const placeholder = '![上传中…]()';
-  const pos = editorEl.selectionStart;
-  const v = editorEl.value;
-  editorEl.value = v.slice(0, pos) + placeholder + v.slice(editorEl.selectionEnd || pos);
-  editorEl.selectionStart = editorEl.selectionEnd = pos + placeholder.length;
+  // v2.12：占位符原位插入 / 回填都走 CM（保留撤销粒度；cmSilent 抑制 input 桥，脏标记显式调用）
+  const pFrom = editorEl.selectionStart;
+  const pTo = editorEl.selectionEnd;
+  cmSilent++;
+  try {
+    cm.replaceRange(placeholder, cm.posFromIndex(pFrom), cm.posFromIndex(pTo));
+    cm.setSelection(cm.posFromIndex(pFrom + placeholder.length), cm.posFromIndex(pFrom + placeholder.length));
+  } finally { cmSilent--; }
   markDirty();
   try {
     const dataUrl = await new Promise((resolve, reject) => {
@@ -6331,16 +7854,16 @@ editorEl.addEventListener('paste', async (e) => {
     });
     const r = await window.api.uploadImageFromDataUrl({ dataUrl, libraryId: activeLibId });
     if (!r.ok || !r.data || !r.data.url) {
-      editorEl.value = editorEl.value.replace(placeholder, '');
+      cmReplaceFirst(placeholder, '');
       markDirty();
       toast(syncErrText(r) + '；图片数据仍在剪贴板，可配置后重试', true);
       return;
     }
-    editorEl.value = editorEl.value.replace(placeholder, r.data.markdown || ('![](' + r.data.url + ')'));
+    cmReplaceFirst(placeholder, r.data.markdown || ('![](' + r.data.url + ')'));
     markDirty();
     toast('已上传并插入外链');
   } catch (err) {
-    editorEl.value = editorEl.value.replace(placeholder, '');
+    cmReplaceFirst(placeholder, '');
     markDirty();
     toast('图片上传失败，数据仍在剪贴板，可重试', true);
   }
@@ -6469,6 +7992,9 @@ function applyCollapse() {
   document.body.classList.toggle('topbar-collapsed', !!settings.topbarCollapsed);
   document.body.classList.remove('sidebar-peek', 'topbar-peek');
   if (btnSbRestore) btnSbRestore.classList.toggle('hidden', !listbar);
+  // v2.11 R-B8 真机修（2026-09-22）：侧栏折叠联动——整收时左停靠 inset 归 0，面板重摆贴屏左；
+  // 正文可用宽度变了（整收/展开改变 flex 兄弟占位，见 styles.css 正文让位规则）→ 补触发 ECharts 重排（window resize 挂不住容器变化）。
+  if (aiDock && aiDock.side === 'left') { paintAiDockRect(); ovResizeCharts(); }
 }
 // 侧栏主面板为 #list（文档卡片列表）的视图集合——收侧栏时走「列表条」形态；todo 用独立面板，整收
 const SIDEBAR_LISTBAR_VIEWS = ['list', 'note', 'meeting', 'diary'];
@@ -6904,7 +8430,7 @@ const FAB_ACTIONS = [
   { id: 'diary', icon: '✦', title: '打开今天日记', run: () => diaryEnsure(todayISOStr()) },
   { id: 'random', icon: '⚄', title: '随机打开一篇', run: () => { const b = el('btn-random'); if (b) b.click(); } },
   { id: 'new', icon: '＋', title: '新建文档（Ctrl+N）', run: () => { const b = el('btn-new-file'); if (b) b.click(); } },
-  { id: 'zen', icon: '⛶', title: '无干扰模式（Ctrl+Shift+F）', run: () => { zenActive() ? exitZen() : enterZen(false); } },
+  { id: 'zen', icon: '⛶', title: '无干扰模式（Ctrl+Shift+Z）', run: () => { zenActive() ? exitZen() : enterZen(false); } },
   { id: 'top', icon: '↑', title: '回到顶部', run: () => { if (readerEl) readerEl.scrollTo({ top: 0, behavior: 'smooth' }); } },
 ];
 let fabOpen = false;
@@ -8034,6 +9560,11 @@ if (tipEl) {
   applySideFold(); // v2.6 R11：侧栏工具区折叠态恢复
   applyTopbarCompact(); // v2.5 R1：顶栏次级控件收纳恢复
   initFab();
+  // v2.11 R-B4a：AI 悬浮窗几何恢复（settings.aiPaneRect；无则默认 800×600 靠右落位）
+  applyAiPaneRect();
+  // v2.11 R-B8：AI 停靠态恢复（settings.aiPaneDock = {side,w}；null = 保持浮层）——在浮层落位之后，
+  // 停靠若成立则覆盖 left/width 内联（top/height 由 CSS 类接管）
+  applyAiPaneDock();
 
   try {
     templates = (await window.api.listTemplates()) || [];

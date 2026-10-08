@@ -17,10 +17,11 @@ contextBridge.exposeInMainWorld('api', {
   listExcerpts: () => ipcRenderer.invoke('excerpts:list'),
   searchFulltext: (kw) => ipcRenderer.invoke('excerpts:search', kw),
 
-  // 模板
+  // 模板（v2.12：三层来源由主进程合并并在返回项带 source；createFromTemplate 新增第 5 参 vars
+  // —— 模板自定义变量对象；旧 4 参调用不带 vars 时行为与之前完全一致）
   listTemplates: () => ipcRenderer.invoke('templates:list'),
-  createFromTemplate: (parentRel, name, templateId, ensureDir) =>
-    ipcRenderer.invoke('file:createFromTemplate', parentRel, name, templateId, ensureDir),
+  createFromTemplate: (parentRel, name, templateId, ensureDir, vars) =>
+    ipcRenderer.invoke('file:createFromTemplate', parentRel, name, templateId, ensureDir, vars),
 
   // 文件操作
   readFile: (rel) => ipcRenderer.invoke('file:read', rel),
@@ -101,4 +102,14 @@ contextBridge.exposeInMainWorld('api', {
   aiChat: (reqId, messages) => ipcRenderer.invoke('ai:chat', reqId, messages),
   aiAbort: (reqId) => ipcRenderer.invoke('ai:abort', reqId),
   onAiStream: (cb) => ipcRenderer.on('ai:stream', (_e, d) => cb(d)),
+
+  // ---------- v2.10 块 A：glean-ai/ Agent/Skill 库（文件 IO 全在主进程，渲染层零 fs） ----------
+  aiAgentsList: () => ipcRenderer.invoke('ai:agents:list'),
+  aiAgentsGet: (rel) => ipcRenderer.invoke('ai:agents:get', rel),
+  aiAgentsReveal: () => ipcRenderer.invoke('ai:agents:reveal'),
+  aiAgentsScaffold: () => ipcRenderer.invoke('ai:agents:scaffold'),
+
+  // ---------- v2.10 块 C：附件 / 文件引用（读盘只在主进程） ----------
+  aiRefsPick: () => ipcRenderer.invoke('ai:refs:pick'),
+  aiRefsRead: (payload) => ipcRenderer.invoke('ai:refs:read', payload),
 });

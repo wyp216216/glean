@@ -69,13 +69,17 @@ ok(/document\.body\.dataset\.preview !== 'on'\) return;[\s\S]{0,200}const seq = 
   '#3 renderPreview 保留 previewSeq 最新帧守卫（补渲覆盖启动空帧的前提）');
 
 console.log('  --- A4. #5 折叠作用域 ---');
+// v2.9 终版口径（2026-09-22 两轮拍板）：折叠作用域 = 路径行/工具区/类型工具列；
+// 文档窗格 .pane（#tree/#list/#todo-pane）常驻不收——与 _check_v28 否定断言同源，勿再改回
 for (const sel of ['body.side-tools-folded #side-tools', 'body.side-tools-folded #lib-path',
-  'body.side-tools-folded #type-dock', 'body.side-tools-folded .pane']) {
+  'body.side-tools-folded #type-dock']) {
   ok(S.includes(sel + ' {') || S.includes(sel + '{'), '#5 折叠选择器覆盖：' + sel);
 }
-ok(/#side-tools \{[\s\S]{0,300}?transition:[\s\S]{0,200}?var\(--motion-normal\)/.test(S)
-  && /\.pane \{[\s\S]{0,600}?transition:[\s\S]{0,300}?var\(--motion-normal\)/.test(S),
-  '#5 折叠过渡走 Token（--motion-normal/--ease-inout），无字面量时长/缓动');
+ok(!/body\.side-tools-folded \.pane/.test(S),
+  '#5 文档窗格常驻不收（.pane 不得进折叠作用域——撤销 v2.8 扩展）');
+ok(/(^|\n)#side-tools \{[\s\S]{0,300}?transition:[\s\S]{0,200}?var\(--motion-normal\)/.test(S)
+  && /(^|\n)#type-dock \{[\s\S]{0,200}?transition:[\s\S]{0,300}?var\(--motion-normal\)/.test(S),
+  '#5 折叠过渡走 Token（只覆盖 #side-tools/#type-dock，--motion-normal，无字面量时长/缓动）');
 ok(/function toggleSideFold\(\) \{[\s\S]{0,200}?persist\(\{ sidebarPanelFold/.test(R),
   '#5 折叠状态持久化（settings.sidebarPanelFold）');
 ok(/收起侧栏内容/.test(R) && /展开侧栏内容/.test(R), '#5 折叠钮文案同步新作用域');
@@ -194,8 +198,8 @@ ok(/\.list-enter \.todo-item \{ animation: list-in var\(--motion-normal\) var\(-
 ok(/\.todo-bar \{[^}]*position:\s*sticky;/.test(S) && /\.todo-count \{[^}]*font-variant-numeric:\s*tabular-nums;/.test(S),
   '#4 sticky 筛选行 + 计数（tabular-nums）');
 ok(!/body\[data-theme='[a-z]+'\]\s+\.todo-/.test(S), '#4 18 套主题零硬编码（无按主题点名的 todo 例外）');
-ok(/<div id="todo-pane" class="pane hidden">/.test(H) && /body\.side-tools-folded \.pane \{/.test(S),
-  '#4 第四档视图纳入折叠自查（#todo-pane 挂 .pane → 切待办后折叠与树/列表同一套规则，无折叠例外）');
+ok(/<div id="todo-pane" class="pane hidden">/.test(H) && !/body\.side-tools-folded \.pane/.test(S),
+  '#4 待办视图随文档窗格常驻（.pane 不折叠——v2.9 终版口径，与 _check_v28 同源）');
 
 // ================= B. #1 产物链核验 =================
 console.log('\n===== B. #1 产物链核验（zip → app.asar → build/icon.ico） =====');
@@ -518,8 +522,8 @@ const F = (name) => sandbox[name];
   ok(sandbox.document.body.classList.contains('side-tools-folded') === false, '#5 初始未折叠');
   elById('btn-lib-path').click();
   ok(sandbox.document.body.classList.contains('side-tools-folded') === true, '#5 折叠钮一次收起（body 挂 side-tools-folded）');
-  ok(elById('btn-lib-path').title.includes('类型') && elById('btn-lib-path').title.includes('文档列表'),
-    '#5 钮文案声明新作用域（含类型工具列/文档列表）');
+  ok(elById('btn-lib-path').title.includes('类型') && !elById('btn-lib-path').title.includes('文档列表'),
+    '#5 钮文案声明终版作用域（含类型工具列、不含文档列表——v2.9 终版）');
   await sleep(500); // persist 400ms 防抖
   ok(apiCalls.some((c) => c.name === 'setSettings' && c.args[0] && c.args[0].sidebarPanelFold === true),
     '#5 折叠态持久化（setSettings sidebarPanelFold=true）');

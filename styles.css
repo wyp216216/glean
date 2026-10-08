@@ -33,16 +33,19 @@ body[data-theme='paper'] {
      语义：仅限流黄条与只读提示两类场景，禁止大面积装饰。 */
   --warning: #6E4700;
   --warning-bg: rgba(199, 138, 0, 0.12);
-  /* v2.5 R10 代码高亮 Token（亮色组默认；深色主题组统一覆盖见下方专属块）
-     comment 灰按弱化语义取 #6C7178（对 --panel #efece4 ≈ 4.6:1） */
+  /* v2.5 R10 / v2.12 代码高亮 Token（亮色组默认；深色主题组统一覆盖见下方专属块）
+     v2.12 起着色锚 **编辑器正文底 --bg**（不再锚 --panel）：旧值按 --panel 调校，
+     编辑器底更亮 → 对比度不足，故整组压深。逐格由 _wcag_cm_v212.js 门禁
+     （18 套 × 8 token 对各自 --bg ≥ 4.5:1，WCAG 2.1 AA 1.4.3 正文文本）。
+     comment 灰按弱化语义取 #55595F（对最不利浅底 songci #D6E4E1 ≈ 4.9:1）。 */
   --hl-keyword: #a626a4;
-  --hl-string: #50a14f;
-  --hl-comment: #6C7178;
-  --hl-number: #b76b01;
-  --hl-function: #4078f2;
-  --hl-tag: #e45649;
-  --hl-attr: #986801;
-  --hl-type: #c18401;
+  --hl-string: #2F6B33;
+  --hl-comment: #55595F;
+  --hl-number: #8A5200;
+  --hl-function: #2A5DB0;
+  --hl-tag: #A83226;
+  --hl-attr: #7A5600;
+  --hl-type: #6E4E00;
 }
 
 /* 字号行距是用户级设置，走 inline style 挂在 html 上，
@@ -542,9 +545,12 @@ body.topbar-secondary-folded #btn-topbar-fold .fold-ico { transform: scaleX(-1);
 #more-menu .more-sep { height: 1px; background: var(--line); margin: 4px 6px; }
 
 /* ---------- 侧栏 ---------- */
+/* v2.11 R-B8：宽度提升为布局变量 --sidebar-w——AI 面板停靠左侧时以它为水平 inset
+   （aiDockLeftInset() 读同一真源，JS/CSS 不双写）。折叠只收内部工具区，侧栏本身宽度恒定。 */
+:root { --sidebar-w: 320px; }
 #sidebar {
-  width: 320px;
-  min-width: 320px;
+  width: var(--sidebar-w);
+  min-width: var(--sidebar-w);
   display: flex;
   flex-direction: column;
   background: var(--panel);
@@ -921,6 +927,146 @@ body.side-tools-folded #type-dock {
   font-size: 15px;
   line-height: 1.85;
   tab-size: 2;
+}
+
+/* ============================================================
+   v2.12 编辑器内核：CodeMirror 5 承接编辑区（替代 textarea）
+   · 零硬编码色值：一切颜色走既有主题变量（18 套自动跟随，不需逐套加块）
+   · 字号 / 行高 / 内边距 / 字体族与原 #editor 逐项对齐（换内核视觉不退化）
+   · CM 自带 codemirror.css 只提供结构（本文件在其之后加载 → 这里的覆盖生效）
+   ============================================================ */
+#editor {
+  /* 内边距改由 .CodeMirror-lines 承担（避免容器 + CM 双层 padding）；
+     容器转为纵向 flex 宿主，让 .CodeMirror 撑满（绝对态与预览/脑图分栏态都成立） */
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+#editor .CodeMirror {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: auto;
+  font-family: var(--font-mono);
+  font-size: 15px;
+  line-height: 1.85;
+  color: var(--text);
+  background: var(--bg);
+}
+/* 原 #editor 的 padding 40px 48px 96px：拆为 lines 的上下左右（左右 44 + 行内 4 = 48） */
+#editor .CodeMirror-lines { padding: 40px 44px 96px; }
+#editor .CodeMirror pre.CodeMirror-line,
+#editor .CodeMirror pre.CodeMirror-line-like { padding: 0 4px; }
+/* 光标 / 选区：全部走主题变量 */
+#editor .CodeMirror-cursor { border-left: 1px solid var(--text); }
+#editor .CodeMirror-selected,
+#editor .CodeMirror-focused .CodeMirror-selected { background: var(--accent-soft); }
+#editor .CodeMirror-line::selection,
+#editor .CodeMirror-line > span::selection,
+#editor .CodeMirror-line > span > span::selection { background: var(--accent-soft); }
+#editor .CodeMirror-activeline-background { background: var(--accent-soft); }
+#editor .cm-searching { background: color-mix(in srgb, var(--warning) 45%, transparent); }
+/* 括号配对（addon/edit/matchbrackets；closebrackets 自动补全括号） */
+#editor .CodeMirror-matchingbracket { color: var(--accent); font-weight: 700; }
+#editor .CodeMirror-nonmatchingbracket { color: var(--danger); }
+
+/* ---------- 语法着色：结构 Token 保留语义色，仅代码块内 Token 切到 --hl-* ----------
+   分两层口径：
+   · 结构 Token（Markdown 骨架 header/strong/em/link/url/quote/hr 及 formatting 标记）
+     保留语义色 —— 标题/强调/链接承 --text、--accent、--text-dim，与正文语义一致；
+   · 代码块内 Token（string/keyword/number/function/tag/attribute/type/comment 等）
+     切到 --hl-* 变量表，逐格过 _wcag_cm_v212.js（18 套 × 8 对各自 --bg ≥ 4.5:1）。
+   改前代码块内 Token 一律塌缩到 --accent，语法信息全丢；本次按语义重新分色，零裸色值。 */
+#editor .cm-header { color: var(--text); font-weight: 700; }
+#editor .cm-strong { color: var(--text); font-weight: 700; }
+#editor .cm-em { color: var(--text); font-style: italic; }
+#editor .cm-link { color: var(--accent); text-decoration: underline; }
+#editor .cm-url { color: var(--text-dim); }
+#editor .cm-quote { color: var(--text-dim); font-style: italic; }
+#editor .cm-hr { color: var(--text-dim); }
+#editor .cm-string, #editor .cm-string-2 { color: var(--hl-string); }
+#editor .cm-keyword, #editor .cm-atom, #editor .cm-builtin { color: var(--hl-keyword); }
+#editor .cm-number, #editor .cm-unit { color: var(--hl-number); }
+#editor .cm-def, #editor .cm-variable, #editor .cm-property, #editor .cm-variable-2 { color: var(--hl-function); }
+#editor .cm-variable-3, #editor .cm-type, #editor .cm-qualifier { color: var(--hl-type); }
+#editor .cm-meta { color: var(--text-dim); }
+#editor .cm-tag, #editor .cm-bracket { color: var(--hl-tag); }
+#editor .cm-attribute { color: var(--hl-attr); }
+#editor .cm-comment { color: var(--hl-comment); font-style: italic; }
+#editor .cm-operator, #editor .cm-punctuation { color: var(--text-dim); }
+#editor .cm-error { color: var(--danger); text-decoration: underline wavy; }
+/* CM 自带 .cm-invalidchar{color:#f00} 是**激活**的：specialChars 默认值为 RegExp
+   （含 ZWSP/BOM/软连字符/LRM/RLM 等，见 codemirror.js:7787），粘贴网页/Word 文本即产出
+   <span class="cm-invalidchar">•</span>。必须覆盖（id 权重胜出），走 --danger 不引裸色值。 */
+#editor .cm-invalidchar { color: var(--danger); }
+#editor .cm-formatting, #editor .cm-formatting-header, #editor .cm-formatting-list,
+#editor .cm-formatting-quote, #editor .cm-formatting-link, #editor .cm-formatting-code,
+#editor .cm-formatting-strong, #editor .cm-formatting-em { color: var(--text-dim); }
+/* §B3 第二层兜底：Markdown mode 会派生带数字/后缀的 formatting 类
+   （cm-formatting-header-1、cm-formatting-list-ul 等），逐类列不全；
+   用属性选择器 `[class*=...]` 一网兜住所有 cm-formatting 前缀类，仍走 --text-dim。 */
+#editor [class*="cm-formatting"] { color: var(--text-dim); }
+/* 编辑器占位提示（addon/display/placeholder）：承接旧 textarea 的 placeholder 观感 */
+#editor .CodeMirror-placeholder { color: var(--text-dim); }
+/* 查找命中：全部命中走 warning 淡底，当前命中的「单独高亮」由 .cm-find-hit-current 承担 */
+#editor .cm-find-hit { background: color-mix(in srgb, var(--warning) 38%, transparent); }
+#editor .cm-find-hit-current { background: color-mix(in srgb, var(--accent) 42%, transparent); }
+
+/* ---------- 文档内查找条（Ctrl+F，编辑态）----------
+   能力：命中高亮 / n/m 计数 / 区分大小写·全词·正则 / 替换·全部替换。
+   定位沿用本项目浮层惯例（position:fixed + getBoundingClientRect 写在 renderer.js）。 */
+.cm-find {
+  position: fixed;
+  z-index: 34; /* 高于 .ai-pane/.theme-panel(32) 与 #ctx-menu(30)，低于 toast(40) / modal(50) */
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 340px;
+  max-width: 540px;
+  padding: 8px 10px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 12px 30px var(--shadow);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  color: var(--text);
+}
+.cm-find .cf-row { display: flex; align-items: center; gap: 6px; }
+.cm-find .cf-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 4px 8px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  outline: none;
+}
+.cm-find .cf-input:focus { border-color: var(--accent); }
+.cm-find .cf-count {
+  flex: none;
+  min-width: 56px;
+  text-align: right;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+.cm-find button {
+  flex: none;
+  padding: 3px 8px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+}
+.cm-find button:hover { border-color: var(--accent); color: var(--accent); }
+.cm-find button.cf-toggle.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 /* ---------- 状态栏 ---------- */
@@ -1382,8 +1528,12 @@ body[data-zen] #toast { bottom: 32px; } /* v2.3 B5：zen 态堆叠容器整体�
   border-width: 3px;
   border-radius: 999px;
 }
-/* 编辑区：textarea 自身滚动条稍微收一点，配合行高节奏 */
-#editor::-webkit-scrollbar {
+/* v2.12 编辑区滚动条：内核换成 CodeMirror 后，滚动发生在 .CodeMirror-scroll（原生滚动条）
+   与 .CodeMirror-vscrollbar（CM 的 NativeScrollbars 可见条）上，不再是 #editor 自身。
+   两条同设 14px —— CM 用 scroller.offsetWidth-clientWidth 量 nativeBarWidth，与可见条宽必须一致，
+   否则预留区与可见条会差几像素。保持换内核前「编辑区滚动条略宽于全局 12px」的观感。 */
+#editor .CodeMirror-scroll::-webkit-scrollbar,
+#editor .CodeMirror-vscrollbar::-webkit-scrollbar {
   width: 14px;
 }
 
@@ -1821,24 +1971,104 @@ body[data-preview='on'] #editor {
   /* v2.8 #2：头部原 top:0 落在 titleBarOverlay 系统窗控钮（高 40、盖于 Web 之上）之下，
      不可见也点不到。修法：top 让位到标题栏区下方；env() 不可用时回落 0px（同 #topbar 套路）。 */
   top: env(titlebar-area-height, 0px);
-  right: 0;
-  bottom: 0;
-  width: 360px;
-  max-width: 92vw;
+  visibility: hidden;
+  /* v2.11 R-B4a 改（team-lead 裁决 1）：顶部下界单一真源 = max(24px, 标题栏高)——面板整体永不进入
+     titleBarOverlay 标题栏区（硬保 v2.8 #2 护栏：头部即拖拽把手，还带 ⚙/×）。不做「只在右上角才抬高」
+     的条件规则。--ai-pane-titlebar 为机器可读输入（env() 于计算值期替换为具体 px，JS getComputedStyle 取数）；
+     --ai-pane-top-min 为自描述表达式。JS 读不到 / 解析为 0 → 回落 AI_PANE_MARGIN(24)，桩环境自然走回落。 */
+  --ai-pane-titlebar: env(titlebar-area-height, 0px);
+  --ai-pane-top-min: max(24px, var(--ai-pane-titlebar));
+  /* v2.11 R-B4a：由 v2.8 的「贴右固定 360px」改为 left/top 驱动的悬浮窗——拖动/缩放由 JS 写内联几何，
+     下面这套是「尚无内联几何」时的默认落位与尺寸：800×600（用户给定值），右侧留 24px 边距。
+     ★ 800/600 与 renderer.js 的 AI_PANE_DEFAULT_W/H 是同一对常量，改一处必须同步另一处。 */
+  left: auto;
+  right: 24px;
+  bottom: auto;
+  width: 800px;
+  height: 600px;
+  max-width: none;
   display: flex;
   flex-direction: column;
   background: var(--panel);
-  border-left: 1px solid var(--line);
-  box-shadow: -8px 0 24px var(--shadow);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 12px 30px var(--shadow);
   z-index: 32;
   transform: translateX(100%);
   opacity: 0;
-  visibility: hidden;
   transition: transform var(--motion-normal) var(--ease-out),
               opacity var(--motion-normal) var(--ease-out),
               visibility var(--motion-normal);
 }
 .ai-pane.open { transform: translateX(0); opacity: 1; visibility: visible; }
+/* v2.11 R-B4a：拖动 / 缩放进行中一律禁过渡——否则读数滞后、跟手迟滞（几何走内联值，松手才落盘） */
+.ai-pane.ai-dragging,
+.ai-pane.ai-resizing { transition: none; }
+/* v2.11 R-B4a：右下角缩放手把（抓住改 width/height）。绝对贴右下角、不参与面板内部布局；
+   视觉零硬编码：两道斜线只取 --line（随主题），不新增字号、无 transition（跟手不迟滞）。 */
+.ai-resize-handle {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  width: 16px;
+  height: 16px;
+  cursor: nwse-resize;
+  touch-action: none;
+  background-image: linear-gradient(135deg,
+    transparent 0 50%, var(--line) 50% 60%,
+    transparent 60% 70%, var(--line) 70% 80%,
+    transparent 80% 90%, var(--line) 90%);
+}
+/* ---------- v2.11 R-B8：贴边停靠 ⇄ 拖出浮层 ----------
+   停靠 = 面板贴左/右边缘、正文让位（#reader-wrap padding 挤压，非覆盖）；几何分工：
+   · left/width 由 JS 写内联（aiDockGeom 真源）；top/height 交给下面这条类规则
+     （top=标题栏下沿、height=吃满剩余视口，复用 .ai-pane 上已有的 --ai-pane-titlebar 真源）；
+   · 正文让位量 = var(--ai-dock-w)（JS 写在 body 上）；侧栏让位由 flex 布局天然承担，左停靠不得再叠加 --sidebar-w
+     （#reader-wrap 与 #sidebar 是 body 的 flex 兄弟，内容起点已在侧栏右侧；叠加 = 侧栏宽算两次）。
+   ★ 本块整体追加在 .ai-pane 头部 500 字符定锚窗口之外（不碰 top/visibility 相邻区）。 */
+.ai-pane.ai-docked {
+  top: var(--ai-pane-titlebar);
+  height: calc(100% - var(--ai-pane-titlebar));
+  border-radius: 0;
+  box-shadow: none;
+  /* 停靠切换的几何瞬变（left/width 内联直接写，不参与过渡）；开合只留淡入淡出 */
+  transition: opacity var(--motion-normal) var(--ease-out),
+              visibility var(--motion-normal);
+}
+/* 停靠态宽度由内缘分隔条管：右下角缩放手把退役 */
+.ai-pane.ai-docked .ai-resize-handle { display: none; }
+/* 内缘分隔条：拖它调停靠宽度（320–800），仅停靠态可见；常显 --line 提示线、hover 切 --accent-soft。
+   v2.11 R-B8 真机修（2026-09-22）：6px 太窄抓不到 → 8px 并外扩 -4px 骑缝（面板无 overflow:hidden，
+   面板外 4px 也可点，命中区翻倍）；常显提示线让「可拖」可发现。 */
+.ai-dock-divider {
+  display: none;
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 8px;
+  cursor: ew-resize;
+  touch-action: none;
+  background: transparent;
+}
+.ai-pane.ai-docked .ai-dock-divider { display: block; background: var(--line); }
+.ai-pane.ai-dock-left .ai-dock-divider { right: -4px; }
+.ai-pane.ai-dock-right .ai-dock-divider { left: -4px; }
+.ai-dock-divider:hover { background: var(--accent-soft); }
+/* 吸附预览：拖近边缘松手前给「会停成什么样」的半透明轮廓（零硬编码，只用主题变量）；
+   预览期间正文布局一律不变（body 停靠类只在松手时挂），面板轮廓全靠内联几何 + 本态样式 */
+.ai-pane.ai-dock-preview {
+  opacity: 0.6;
+  outline: 2px solid var(--accent-soft);
+  box-shadow: 0 0 0 6px var(--accent-soft);
+  transition: none;
+}
+/* 正文让位：停靠侧挤压正文（padding 而非覆盖）——#reader-wrap 与 #sidebar 是 body 的 flex 兄弟，
+   内容起点已在侧栏右侧，故左停靠只让位面板宽 var(--ai-dock-w)；再叠加 --sidebar-w = 侧栏宽算两次
+   （2026-09-28 用户真机截图实锤：320px 死白 + 正文被裁出右缘），右停靠同理。
+   折叠态账目自洽：aiDockLeftInset 折叠回落 0 → 面板 x=0，基础规则 padding=var(--ai-dock-w) ✓，
+   故原本的折叠专用让位规则已删（与基础规则同值，留着即一账两写）。 */
+body.ai-dock-left #reader-wrap { padding-left: var(--ai-dock-w, 460px); }
+body.ai-dock-right #reader-wrap { padding-right: var(--ai-dock-w, 460px); }
 .ai-head {
   display: flex;
   align-items: center;
@@ -1846,7 +2076,12 @@ body[data-preview='on'] #editor {
   padding: 10px 12px;
   border-bottom: 1px solid var(--line);
   flex: none;
+  /* v2.11 R-B4a：整条头部为拖拽把手（子元素里的按钮由 JS 豁免，点 ⚙ / × 不触发拖动） */
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
 }
+.ai-pane.ai-dragging .ai-head { cursor: grabbing; }
 .ai-title { font-size: 13px; font-weight: 500; }
 /* v2.9 P4-B：AI 入口三态（未配置角标 / 生成中标签与光圈）。呼吸动画本体的 keyframes
    与时长取值在 v2.3 动效区内（搜 ai-breath），此处只放静态形状与颜色。 */
@@ -1933,6 +2168,167 @@ body[data-preview='on'] #editor {
 .ai-diff-body .dl.same { color: var(--text-dim); }
 .ai-diff-actions { display: flex; gap: 6px; padding: 8px 10px; border-top: 1px solid var(--line); }
 .ai-diff-actions button { flex: 1; font-size: 11px; }
+
+/* ---------- v2.10 AI 面板扩展（块 A 专家/技能库 · B 建删文档 · C 引用 chips） ----------
+   纪律：本段全部走 CSS 变量（--line/--panel/--text/--text-dim/--accent/--danger/--bg），
+   零硬编码色值、零动效（v2.10 §一拍板：新增控件不加动效，绕开动效区 Token 约束）。 */
+.ai-agent-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+  flex: none;
+  flex-wrap: wrap;
+}
+.ai-agent-row .ai-agent-label { font-size: 11px; color: var(--text-dim); flex: none; }
+.ai-agent-row select {
+  flex: 1 1 120px;
+  min-width: 0;
+  max-width: 46%;
+  font-size: 12px;
+  padding: 3px 4px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+}
+.ai-agent-row button {
+  flex: none;
+  font-size: 11px;
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  cursor: pointer;
+}
+/* v2.10 S6：禁用态不再本地覆盖——沿用全局 button:disabled（opacity 0.35 + cursor: default，见 styles.css:484） */
+/* 块 C：引用 chips 行（选中引用文档后的展示与移除） */
+.ai-refs-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 6px 12px 0;
+  flex: none;
+}
+.ai-ref-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px; /* v2.10 S5：归 AI 面板字号阶梯（§0.5） */
+  line-height: 1;
+  padding: 3px 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--text);
+  max-width: 100%;
+}
+.ai-ref-chip .chip-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 180px;
+}
+.ai-ref-chip .chip-x {
+  border: none;
+  background: none;
+  cursor: pointer;
+  font-size: 11px;
+  line-height: 1;
+  padding: 0 1px;
+  color: var(--text-dim);
+}
+.ai-ref-chip .chip-x:hover { color: var(--danger); }
+.ai-refs-clear {
+  border: none;
+  background: none;
+  cursor: pointer;
+  font-size: 11px; /* v2.10 S5：归 AI 面板字号阶梯（§0.5） */
+  color: var(--text-dim);
+  padding: 0 2px;
+}
+.ai-refs-clear:hover { color: var(--text); }
+/* 引用读取 / 截断提示气泡（与 user / assistant / error 同级） */
+.ai-msg.note { background: var(--bg); border: 1px dashed var(--line); color: var(--text-dim); font-size: 11px; }
+/* 块 A：技能库管理弹窗 */
+.ai-lib-tip { font-size: 11px; color: var(--text-dim); line-height: 1.7; margin-bottom: 8px; }
+.ai-lib-toolbar { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
+.ai-lib-toolbar button {
+  font-size: 11px; /* v2.10 S5：按钮档 11px（§0.5） */
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  cursor: pointer;
+}
+.ai-lib-status { font-size: 11px; color: var(--text-dim); }
+.ai-lib-group { font-size: 11px; font-weight: 600; color: var(--text-dim); letter-spacing: 1px; margin: 10px 0 4px; }
+.ai-lib-item {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 10px;
+  margin-bottom: 6px;
+  background: var(--bg);
+}
+.ai-lib-item .li-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.ai-lib-item .li-title { font-size: 12px; color: var(--text); font-weight: 600; cursor: pointer; } /* v2.10 S5：显示名 12px */
+.ai-lib-item .li-desc { font-size: 11px; color: var(--text-dim); margin-top: 3px; line-height: 1.6; }
+/* v2.10 S6：按 §1 定案——底 --warning-bg、字 --warning、无边框、胶囊圆角 999px（与 .chip 同形） */
+.ai-lib-badge {
+  flex: none;
+  font-size: 10px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: none;
+  background: var(--warning-bg);
+  color: var(--warning);
+}
+/* 解析失败（坏文件）走危险语义同配对：--danger 字 + --danger-bg 底（§0.4） */
+.ai-lib-badge.broken { background: var(--danger-bg); color: var(--danger); }
+.ai-lib-item .li-refs { margin-top: 6px; padding-left: 2px; }
+.ai-lib-item label.ai-lib-chk {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--text);
+  padding: 2px 0;
+  cursor: pointer;
+}
+.ai-lib-item label.ai-lib-chk .ref-name { color: var(--text-dim); }
+.ai-lib-empty { font-size: 12px; color: var(--text-dim); padding: 8px 0; line-height: 1.8; } /* v2.10 S5：引导文案 12px */
+/* 块 B：AI 新建文档确认卡（与 .ai-diff 同构） */
+.ai-doc-body {
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 8px 10px;
+  font-size: 11px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--text);
+}
+/* 块 B：AI 删除确认卡（v2.10 S4，§4.2）——骨架复用 .ai-diff，只加修饰；零硬编码色值、零动效 */
+.ai-diff-head.ai-del-head { color: var(--danger); } /* 头行即警示位（与新建卡的 --text-dim 形成强度差） */
+.ai-diff-body.ai-del-body { padding: 8px 10px; }
+.ai-del-name { font-size: 12px; font-weight: 600; color: var(--text); }
+.ai-del-tip { font-size: 11px; color: var(--text-dim); margin-top: 3px; }
+.ai-del-warn { font-size: 11px; color: var(--danger); margin-top: 3px; }
+/* ---------- v2.10 块 D：.txt 纯文本阅读（HTML 转义、Markdown 不解析；随 18 套主题变量） ---------- */
+#content .txt-view {
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  font-family: var(--font-ui);
+  font-size: 14px;
+  line-height: 1.9;
+  color: var(--text);
+  margin: 0;
+}
+.preview-pane .txt-view { white-space: pre-wrap; word-break: break-word; font-size: 13px; line-height: 1.8; margin: 0; color: var(--text); }
 
 /* ---------- 快捷键一览面板（v2.2 #12）：复用 cal-panel 骨架，零新色值（全走 CSS 变量） ---------- */
 .shortcut-panel {
@@ -2890,12 +3286,12 @@ body[data-theme='gongqiang'],
 body[data-theme='dunhuang'],
 body[data-theme='xinghan'],
 body[data-theme='mo'] {
-  --hl-keyword: #c678dd;
+  --hl-keyword: #D29BE6;
   --hl-string: #98c379;
   --hl-comment: #9aa5b1;
   --hl-number: #d19a66;
   --hl-function: #61afef;
-  --hl-tag: #e06c75;
+  --hl-tag: #F0878F;
   --hl-attr: #d19a66;
   --hl-type: #e5c07b;
 }
