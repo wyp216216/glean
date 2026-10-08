@@ -167,22 +167,46 @@
   <div id="cal-panel" class="cal-panel hidden"></div>
   <div id="shortcut-panel" class="shortcut-panel hidden"></div>
   <!-- ============================================================
-       v2.13 M1.3 · AI 资源管理面板 → MCP 页签（静态骨架）
-       来源：docs/v2.13 UI 规范要点.md §D5（块Ⅰ 本期实现 / 块Ⅱ 本期占位）
-             docs/v2.13 主进程方案（tool use 与 MCP）.md §6.1 / §6.2 / §6.3 / §6.4
-       范围：
-         · 块Ⅰ「服务端（Glean 作为 MCP Server）」= 本期实现（step①）
-         · 块Ⅱ「外部 MCP 服务器」              = 本期占位（step②：整块灰置、不渲染空行）
-       ★ 接线归后续里程碑（IPC ai:mcp:server:get / set / ensureShim / probe / copyConfig，
-         见 ④ §6.3）；本块只落「结构与样式」，无任何交互脚本 —— 故本容器暂 hidden，
-         待接线时挂进三页签面板（.res-tabs 页签条归容器里程碑，本块不含）。
+       v2.13 M1.3 · AI 资源管理面板容器（三页签：Agent / Skill / MCP，承 v2.11 R-B3）
+       来源：docs/v2.13 UI 规范要点.md §D1 / §D5；
+             docs/v2.13 主进程方案（tool use 与 MCP）.md §6.4
+       静态骨架，默认 hidden；运行期由 renderer.js 整体挂进「技能库」弹窗的 body 并去 hidden。
+       · Agent 页签：占位（属 v2.11 R-B3 剩余部分，本批 M1.3 未交付）
+       · Skill 页签：占位（既有「技能库」能力迁入，属 v2.11 R-B3 剩余部分；内容由 renderer.js 注入）
+       · MCP  页签：本批交付（块Ⅰ 服务端 = 实现 · step① / 块Ⅱ 外部服务器 = 占位 · step②）
        ★ 零硬编码色值：全部走既有令牌；兼容全部 18 套主题。
-       ★ 复用既有面板语言与类名：.ai-lib-group / .ai-lib-tip / .ai-lib-item /
-         .ai-lib-chk / .ai-lib-badge / .ai-lib-toolbar；仅新增 MCP 专属 .mcp-* 修饰类。
-       ★ 状态：本骨架按「收敛样例」（exposed 关 / allowAppend 关）渲染，用于展示两处必需样式
-         ——「停用态中性色（不表坏）」与「门控态 .is-gated」；运行期真实值由 ai:mcp:server:get 注入。
+       ★ 默认选中 Skill（现有「技能库」用户行为零变化）；roving tabindex 见各 tab 的 tabindex 属性。
        ============================================================ -->
-  <div id="res-pane-mcp" class="res-pane hidden" role="tabpanel" aria-label="MCP 页签">
+  <div id="res-panel" class="res-panel hidden">
+    <div class="res-tabs" role="tablist" aria-label="AI 资源">
+      <button type="button" class="res-tab" role="tab" id="res-tab-agent"
+              aria-controls="res-pane-agent" aria-selected="false" tabindex="-1">Agent</button>
+      <button type="button" class="res-tab" role="tab" id="res-tab-skill"
+              aria-controls="res-pane-skill" aria-selected="true">Skill</button>
+      <button type="button" class="res-tab" role="tab" id="res-tab-mcp"
+              aria-controls="res-pane-mcp" aria-selected="false" tabindex="-1">MCP</button>
+    </div>
+
+    <!-- Agent 页签：本批只落占位（属 v2.11 R-B3 剩余部分，本批 M1.3 未交付） -->
+    <div id="res-pane-agent" class="res-pane hidden" role="tabpanel"
+         aria-labelledby="res-tab-agent" tabindex="0">
+      <div class="ai-lib-tip">Agent 列表与 <code>tools:</code> 工具白名单编辑属 v2.11 R-B3 剩余部分：依赖 <code>ai:agents:delete</code> / <code>ai:agents:import</code> 通道（方案审查报告 G3 标记为「通道缺失」），本批 M1.3 未交付。</div>
+    </div>
+
+    <!-- Skill 页签：本批只落占位（既有「技能库」弹窗能力迁入，属 v2.11 R-B3 剩余部分）；内容由 renderer.js 注入并替换下方占位文案 -->
+    <div id="res-pane-skill" class="res-pane" role="tabpanel"
+         aria-labelledby="res-tab-skill" tabindex="0">
+      <div class="ai-lib-tip">技能库（专家 / 技能）内容的迁入改造属 v2.11 R-B3 剩余部分，本批 M1.3 未交付。</div>
+    </div>
+
+    <!-- MCP 页签：本批交付（块Ⅰ 服务端 = 实现 · step① / 块Ⅱ 外部服务器 = 占位 · step②）
+         ★ 接线归后续里程碑（IPC ai:mcp:server:get / set / ensureShim / copyConfig，见 ④ §6.3）。
+         ★ 复用既有面板语言与类名：.ai-lib-group / .ai-lib-tip / .ai-lib-item /
+           .ai-lib-chk / .ai-lib-badge / .ai-lib-toolbar；仅新增 MCP 专属 .mcp-* 修饰类。
+         ★ 状态：本骨架按「收敛样例」（exposed 关 / allowAppend 关）渲染，用于展示两处必需样式
+           ——「停用态中性色（不表坏）」与「门控态 .is-gated」；运行期真实值由 ai:mcp:server:get 注入。 -->
+    <div id="res-pane-mcp" class="res-pane hidden" role="tabpanel"
+         aria-labelledby="res-tab-mcp" tabindex="0">
 
     <!-- ===== 块Ⅰ · 服务端参数与开关（本期实现 · step①） ===== -->
     <div id="mcp-sec-server" class="ai-lib-group">服务端（Glean 作为 MCP Server）</div>
@@ -260,12 +284,19 @@
       <div class="mcp-kv"><span class="mcp-kv-k">名称</span><span class="mcp-kv-v" id="mcp-lib-name">—</span></div>
       <div class="mcp-kv"><span class="mcp-kv-k">路径</span><span class="mcp-kv-v" id="mcp-lib-path">—</span></div>
       <div class="ai-lib-tip">这是 server「启动时」绑定的库，可能与当前界面选中的库不同。</div>
+      <!-- ⑥b 无活动库等告警（④ §6.2 libraryBinding.warning；bound===false 时显示）——留空钩子，接线填充后去 hidden -->
+      <div class="mcp-lib-warning hidden" id="mcp-lib-warning"></div>
     </div>
 
-    <!-- ⑦ 操作：生成配置 / 自检 -->
+    <!-- ⑦ 操作：生成配置 / 自检
+         · [生成配置] 走 M1.2 已交付的 copyConfig → 可用。
+         · [自检] 依赖 ai:mcp:server:probe，该通道归属 M1.4（可选，§8.1），本轮未交付
+           → 按 §D2 惯例「依赖待建通道 → 置灰 + tooltip『本轮未开放』」处理，
+             不留「看似可点、点了没反应」的空按钮（UX 缺陷）。
+           保留 id 供 M1.4 接线时去 disabled 即可。 -->
     <div class="ai-lib-toolbar">
       <button type="button" id="mcp-gen-config" title="生成外部客户端配置片段（Claude Desktop / 通用）">生成配置</button>
-      <button type="button" id="mcp-probe" title="以子进程跑 --glean-mcp，走 initialize → tools/list 自检">自检</button>
+      <span class="tip-hold" title="依赖待建通道（ai:mcp:server:probe，M1.4），本轮未开放"><button type="button" id="mcp-probe" disabled>自检</button></span>
     </div>
 
     <!-- ===== 块Ⅱ · 外部 MCP 服务器（本期占位 · step②） =====
@@ -282,6 +313,7 @@
       </div>
     </div>
   </div>
+  </div><!-- /#res-panel -->
   <!-- v2.7 R2：编辑器 AI 侧边对话框（OpenAI 兼容自定义接入；请求走主进程代理，key 不进渲染层） -->
   <aside id="ai-pane" class="ai-pane" aria-label="AI 助手">
     <div class="ai-head">

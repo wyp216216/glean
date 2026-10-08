@@ -3495,14 +3495,42 @@ body[data-theme='mo'] {
 }
 
 /* ============================================================
-   v2.13 M1.3 · MCP 页签（静态骨架）
-   块Ⅰ 服务端（Glean 作为 MCP Server）= 本期实现 / 块Ⅱ 外部 MCP 服务器 = 本期占位
-   来源：docs/v2.13 UI 规范要点.md §D5；docs/v2.13 主进程方案（tool use 与 MCP）.md §6.1/§6.2/§6.4
+   v2.13 M1.3 · AI 资源面板容器（三页签 Agent / Skill / MCP）+ MCP 页签（静态骨架）
+   · 容器承 v2.11 R-B3（docs/v2.13 UI 规范要点.md §D1；主进程方案 §6.4）
+   · MCP 页签（块Ⅰ 服务端 = 本期实现 / 块Ⅱ 外部 MCP 服务器 = 本期占位）
+     来源：§D5；主进程方案 §6.1 / §6.2 / §6.4
    ★ 零硬编码色值：全部走既有令牌，兼容全部 18 套主题（不含任何字面量色值）。
    ★ 复用既有面板语言：.ai-lib-group / .ai-lib-tip / .ai-lib-item / .ai-lib-chk /
-     .ai-lib-badge / .ai-lib-toolbar；本段只补 MCP 专属结构（.mcp-*）。
+     .ai-lib-badge / .ai-lib-toolbar；本段只补容器与 MCP 专属结构。
+   ★ 显隐复用既有 .hidden（display:none !important，styles.css:506），不另造一套。
    ★ 动效只走既有令牌（--motion-fast / --motion-normal / --ease-out / --ease-inout）。
    ============================================================ */
+
+/* ---- 容器与页签条（下划线式：选中 = --text 字 + 2px --accent 下划线；未选 = --text-dim） ---- */
+.res-panel { display: block; }
+.res-tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 10px;
+}
+.res-tab {
+  border: none;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;   /* 压住 .res-tabs 下边框：选中下划线与页签条底线共线 */
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 13px;
+  padding: 6px 12px;
+  cursor: pointer;
+  transition: color var(--motion-fast) var(--ease-out),
+              border-color var(--motion-fast) var(--ease-out);
+}
+.res-tab:hover { color: var(--text); }
+.res-tab[aria-selected='true'] { color: var(--text); border-bottom-color: var(--accent); }
+.res-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ---- pane：显隐走 .hidden；未隐藏时为块级 ---- */
 .res-pane { display: block; }
 
 /* ---- 开关行：左侧「标题 + 说明」，右侧 Switch ---- */
@@ -3565,6 +3593,18 @@ body[data-theme='mo'] {
 /* ★ 门控视觉钩子：allowAppend 关闭时（接线切换）令 append_diary 行降权 —— 本期只落样式，不写联动 JS */
 .mcp-tool-row.is-gated { opacity: 0.5; }
 .mcp-tool-row.is-gated .mcp-tool-name { color: var(--text-dim); }
+
+/* ---- 绑定库告警行（libraryBinding.warning，bound===false 时由接线填充/去 hidden）
+   ★ 对比度锚：--warning 作文字必须压 --warning-bg（既有实例 .ai-lib-badge 同款配对），
+     不得直接落在 --panel/--bg 上（那不在 --warning 的对比度锚定范围内）。 ---- */
+.mcp-lib-warning {
+  font-size: 11px;
+  color: var(--warning);
+  background: var(--warning-bg);
+  border-radius: 6px;
+  padding: 3px 8px;
+  margin-top: 4px;
+}
 
 /* ---- 绑定库「启动时」标记 ---- */
 .mcp-bind-flag {
