@@ -104,6 +104,9 @@ contextBridge.exposeInMainWorld('api', {
   onAiStream: (cb) => ipcRenderer.on('ai:stream', (_e, d) => cb(d)),
   // v2.13 M2.2：工具调用事件（主→渲，独立通道；ipcRenderer.on 不是 ipcMain.handle → main.js 计数不变）
   onAiTool: (cb) => ipcRenderer.on('ai:tool', (_e, d) => cb(d)),
+  // v2.13 M2.3a：审批卡回填决议 / 按需取原文（④ §9 / §9.1 桥接表；ipcRenderer.invoke 不是 handle → 计数不变）
+  aiToolApprove: (payload) => ipcRenderer.invoke('ai:tool:approve', payload),
+  aiToolDetail: (id) => ipcRenderer.invoke('ai:tool:detail', id),
 
   // ---------- v2.10 块 A：glean-ai/ Agent/Skill 库（文件 IO 全在主进程，渲染层零 fs） ----------
   aiAgentsList: () => ipcRenderer.invoke('ai:agents:list'),

@@ -70,7 +70,59 @@ function clampText(s) {
   return str.slice(0, TOOL_RESULT_MAX_CHARS) + '\n…[已截断]';
 }
 
-function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJoin, dialog, settings, saveSettings, ensureMcpShim, mcpShimPath }) {
+// ---------- v2.13 M2.3a：审批 / 脱敏常量（④ §7.2 / §7.7） ----------
+const APPROVAL_TIMEOUT_MS = 120000;  // §7.2 / §7.4（裁定 K6：UI 倒计时同 120s）
+const DECISIONS = ['once', 'session', 'always', 'deny']; // §7.2 四值写死（不允许第五值）
+const DENY_CONTENT = '用户拒绝了该工具调用';                 // §7.2 逐字：拒绝也是正常回路
+// §7.7：唯一敏感清单常量组（§7.8.3 审计复用同一处，不得再定义第二份）
+const SENSITIVE_KEY_RE = /(token|secret|password|passwd|authorization|cookie|credential|apikey)|(^|[-_])key($|[-_])/i;
+const REDACTED_VALUE = '***';
+const REDACTED_FLAG = 'argsRedacted';
+// §7.7 值形态兜底：键名不敏感但值含令牌前缀 → 同样脱敏
+const SENSITIVE_VALUE_RE = /(Bearer\s|sk-|ghp_|xoxb-|xoxp-|AKIA|-----BEGIN)/;
+const TOOL_DETAIL_MAX = 64;           // ai:tool:detail 在途原文条数上限
+// §7.4 单次工具执行默认超时。与 tools/registry.js 的 DEFAULT_TIMEOUT_MS 同值 30000；
+// 本地声明而非从 registry 取：M2.1 文件已冻结发布（68 条门禁），不为本地复用新增导出
+const TOOL_TIMEOUT_MS = 30000;
+
+/**
+ * §7.2 安全硬规则：danger 级禁 always / 禁 session → 强制回退 once（双保险，防前端被绕过）。
+ * 供审批闸门与门禁共同使用（单一实现，杜绝两处漂移）。
+ */
+function effectiveDecision(sideEffect, decision) {
+  if (sideEffect === 'danger' && (decision === 'always' || decision === 'session')) return 'once';
+  return decision;
+}
+
+/**
+ * §7.7 脱敏：只作用于「发给渲染层的 ai:tool 载荷」。
+ * gate 判定与 registry.execute 必须拿原文（否则工具没法干活）。
+ * 返回 { value, redacted }：value 为脱敏副本（不改原对象），redacted 表示是否发生过脱敏。
+ */
+function redactArgs(args) {
+  let redacted = false;
+  const walk = (v) => {
+    if (Array.isArray(v)) return v.map(walk);
+    if (v && typeof v === 'object') {
+      const o = {};
+      for (const k of Object.keys(v)) {
+        const val = v[k];
+        if (SENSITIVE_KEY_RE.test(k) || (typeof val === 'string' && SENSITIVE_VALUE_RE.test(val))) {
+          o[k] = REDACTED_VALUE;
+          redacted = true;
+          continue;
+        }
+        o[k] = walk(val);
+      }
+      return o;
+    }
+    return v;
+  };
+  const value = (args && typeof args === 'object') ? walk(args) : args;
+  return { value: value, redacted: redacted };
+}
+
+function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJoin, dialog, settings, saveSettings, ensureMcpShim, mcpShimPath, approvalTimeoutMs, extraTools }) {
   let cfg = null;
   const pending = new Map(); // reqId → AbortController
 
@@ -372,13 +424,39 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
     });
   }
 
-  // ---------- v2.13 M2.2：工具注册表实例（内建 5 只读；懒加载缓存） ----------
-  // M2.1 明确不注册 append_diary（唯一 write 入口，归 M2.3 审批链路）。
+  // ---------- v2.13 M2.2：工具注册表实例（内建 5 只读 + append_diary；懒加载缓存） ----------
+  // M2.3a：append_diary 在**本模块**注册（不改 tools/registry.js，避免动 M2.1 已提交的 68 条门禁）。
   let toolRegistry = null;
   function getToolRegistry() {
     if (toolRegistry) return toolRegistry;
     const gt = createGleanTools({ activeLib, settings, diag });
     toolRegistry = createToolRegistry({ diag, gleanTools: gt });
+    // 唯一写入口 append_diary（sideEffect 'write'，走审批链路；allowAppend=false 时由闸门/下发双重拦截）
+    const ap = gt.toolDefs().find((d) => d.name === 'append_diary');
+    if (ap) {
+      toolRegistry.register({
+        id: 'glean.append_diary',
+        title: '追加日记',
+        description: ap.description,
+        inputSchema: ap.inputSchema,
+        source: 'builtin',
+        serverId: null,
+        sideEffect: 'write',
+        timeoutMs: TOOL_TIMEOUT_MS,
+        handler: async (args) => {
+          const out = gt.callTool('append_diary', args || {});
+          if (out == null) return { content: [{ type: 'text', text: '工具未实现：append_diary' }] };
+          return { content: out.content };
+        },
+      });
+    }
+    // ★ 测试接缝（test seam）—— 生产调用方**永不传入** extraTools（裁定 2）：
+    //   仅门禁用于注册 danger 级工具，端到端验证 §7.2「danger 禁 always / 禁 session」硬规则。
+    //   缺省 undefined → 本段不执行，注册表内容与「无此接缝」逐项一致（_check_v213_approve.js 组 I 断言钉住）。
+    //   保持「内部工厂可选参」而非「导出 effectiveDecision」：后者要扩大生产模块导出面，更脏。
+    if (Array.isArray(extraTools)) {
+      for (const d of extraTools) toolRegistry.register(d);
+    }
     return toolRegistry;
   }
 
@@ -518,21 +596,31 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
 
         // ② 逐个执行 + 回填 tool 消息
         for (const call of calls) {
-          send('ai:tool', { reqId, phase: 'call', id: call.id, name: call.name, args: call.args, turn });
-          const tool = reg.findByWire(call.name);
-          if (tool && tool.sideEffect !== 'read') {   // await 只在非只读时发（M2.2 只有 5 只读 → 实际 0 条）
-            send('ai:tool', {
-              reqId, phase: 'await', id: call.id, name: call.name, args: call.args, turn,
-              policy: { sideEffect: tool.sideEffect, source: tool.source, requiresApproval: true },
-            });
-          }
+          // §7.7：ai:tool 载荷在**发出前**脱敏（call 与 await 皆是）；gate 判定 / execute 仍拿原文
+          const cr = redactArgs(call.args);
+          const callEv = { reqId, phase: 'call', id: call.id, name: call.name, args: cr.value, turn };
+          if (cr.redacted) callEv[REDACTED_FLAG] = true;
+          send('ai:tool', callEv);
+
+          // 在途原文留档（限 64 条，调用结束即清）——仅供 ai:tool:detail 按需取原文（§7.7 审批卡例外）
+          if (call.__parseError === undefined) rememberDetail(call.id, call.args);
+
           let res;
           if (call.__parseError !== undefined) {
             res = { ok: false, denied: false, error: '工具参数不是合法 JSON', ms: 0 };
           } else {
-            res = await reg.execute({ id: call.id, name: call.name, args: call.args }, { reqId, ac, sendRenderer: send });
+            // §7.2：审批闸门经 ctx.gate 注入 registry.execute；phase:'await' 由闸门在**真正需要等审批**时发
+            // （不在 loop 里重复发——否则 read 免审批与「已授权免问」两路会多发一条 await）
+            res = await reg.execute(
+              { id: call.id, name: call.name, args: call.args },
+              { reqId, ac, turn, callId: call.id, gate: approvalGate, sendRenderer: send }
+            );
           }
-          trace.push({ turn, id: call.id, name: call.name, args: call.args, ok: !!res.ok, denied: !!res.denied, error: res.error || null, ms: res.ms });
+          forgetDetail(call.id);
+          // ★ 裁定 1：trace 在 ai:chat **返回体**里 = 渲染层拿到的数据 → §7.7「脱敏发生在主进程，
+          //   渲染层只拿脱敏后的值」直接适用。调试要看原文有专门通道 ai:tool:detail（这正是它存在的意义）
+          //   —— **禁止**把这里改回未脱敏的 res/call 原文（曾被视为 bug「修回去」，勿重蹈）。
+          trace.push({ turn, id: call.id, name: call.name, args: cr.value, ok: !!res.ok, denied: !!res.denied, error: res.error || null, ms: res.ms });
 
           if (res.denied) {
             send('ai:tool', { reqId, phase: 'denied', id: call.id, reason: res.error || '未获授权', turn });
@@ -545,8 +633,13 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
             });
           }
 
-          // 失败路径没有 content → 取 error；成功路径 → 文本化 + 截断
-          const content = res.ok ? clampText(textOf(res.content)) : ('[工具执行失败] ' + (res.error || '未知错误'));
+          // 回填三分支（§7.2 拒绝是正常回路 / §3.5 失败取 error / 成功文本化+截断）
+          // ★ 裁定 3：denied 分支取闸门给的**精确 reason**（显式拒绝→DENY_CONTENT；超时→「审批超时，已拒绝」；
+          //   allowAppend 关闭→对应说明）。不得一律盖成 DENY_CONTENT——那会丢掉「超时 vs 用户拒绝」的区别。
+          //   denied 分支整体**不加** [工具执行失败] 前缀（拒绝是正常回路，非执行失败）。
+          const content = res.ok
+            ? clampText(textOf(res.content))
+            : (res.denied ? (res.error || DENY_CONTENT) : ('[工具执行失败] ' + (res.error || '未知错误')));
           working.push({ role: 'tool', tool_call_id: call.id, content: content });
 
           if (res.ok) consecFail = 0; else consecFail++;
@@ -576,6 +669,95 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
       return { ok: true, text: lastText, turns: turnsUsed, trace, aborted: stop.reason, degraded: degradedSeen || undefined };
     }
     return { ok: true, text: lastText, turns: turnsUsed, trace, degraded: degradedSeen || undefined };
+  }
+
+  // ---------- v2.13 M2.3a：审批链路（④ §7.2 / §7.3 / §7.7） ----------
+  const APPROVAL_MS = (typeof approvalTimeoutMs === 'number' && approvalTimeoutMs > 0) ? approvalTimeoutMs : APPROVAL_TIMEOUT_MS;
+  const approvals = new Map();     // callId -> { resolve, timer, onAbort }
+  const sessionGrants = new Set(); // 「本次会话允许」：内存 Set，进程结束失效
+  const toolDetails = new Map();   // callId -> { args }：在途调用的原文（限条数，调用结束即清；仅供 ai:tool:detail 按需取）
+
+  // allowAppend 总闸（§6.1 + M2.3a 延续裁定 D：同时管应用内 AI 写日记能力）。缺省 fail-open。
+  function appendAllowed() {
+    return !(settings && settings.mcpServer && settings.mcpServer.allowAppend === false);
+  }
+  function grantSid(tool) { return tool.serverId || 'glean'; }
+  function grantShort(tool) {
+    return (tool.id.indexOf('glean.') === 0) ? tool.id.slice('glean.'.length) : String(tool.id).split('.').pop();
+  }
+  function getGrant(tool) {
+    const g = settings && settings.mcpGrants;
+    if (!g || typeof g !== 'object') return '';
+    const s = g[grantSid(tool)];
+    if (!s || typeof s !== 'object') return '';
+    const v = s[grantShort(tool)];
+    return typeof v === 'string' ? v : '';
+  }
+  function setAlwaysGrant(tool) {
+    if (!settings.mcpGrants || typeof settings.mcpGrants !== 'object') settings.mcpGrants = {};
+    const sid = grantSid(tool);
+    if (!settings.mcpGrants[sid] || typeof settings.mcpGrants[sid] !== 'object') settings.mcpGrants[sid] = {};
+    settings.mcpGrants[sid][grantShort(tool)] = 'always';
+    if (typeof saveSettings === 'function') saveSettings();  // §7.2：always 落盘
+  }
+
+  function rememberDetail(id, args) {
+    toolDetails.set(id, { args: (args && typeof args === 'object') ? args : {} });
+    while (toolDetails.size > TOOL_DETAIL_MAX) toolDetails.delete(toolDetails.keys().next().value);
+  }
+  function forgetDetail(id) { toolDetails.delete(id); }
+
+  // 等一个审批决策；超时（APPROVAL_MS）/ loop 中止 → fail-closed deny，且不留悬挂
+  function awaitApproval(id, ac) {
+    return new Promise((resolve) => {
+      let settled = false;
+      const entry = { resolve: null, timer: null, onAbort: null };
+      const finish = (decision, reason) => {
+        if (settled) return;
+        settled = true;
+        if (entry.timer) clearTimeout(entry.timer);
+        if (entry.onAbort && ac && ac.signal && typeof ac.signal.removeEventListener === 'function') {
+          try { ac.signal.removeEventListener('abort', entry.onAbort); } catch {}
+        }
+        approvals.delete(id);                       // 决策后条目必须删干净（防泄漏）
+        resolve({ decision: decision, reason: reason });
+      };
+      entry.resolve = (decision) => finish(decision, undefined);
+      entry.timer = setTimeout(() => finish('deny', '审批超时，已拒绝'), APPROVAL_MS);
+      entry.onAbort = () => finish('deny', DENY_CONTENT); // loop 中止 → 在途审批立即 deny
+      if (ac && ac.signal && typeof ac.signal.addEventListener === 'function') {
+        try { ac.signal.addEventListener('abort', entry.onAbort, { once: true }); } catch {}
+        if (ac.signal.aborted) { finish('deny', DENY_CONTENT); return; }
+      }
+      approvals.set(id, entry);
+    });
+  }
+
+  // 审批闸门（§7.2）：作为 ctx.gate 传给 registry.execute
+  async function approvalGate(tool, args, ctx) {
+    // allowAppend 双重保险之二：即便模型硬调 append_diary，闸门也拒
+    if (tool.id === 'glean.append_diary' && !appendAllowed()) {
+      return { allow: false, reason: 'append_diary 已在设置中关闭（allowAppend=false）' };
+    }
+    if (tool.sideEffect === 'read') return { allow: true, decision: 'auto' };
+    if (sessionGrants.has(tool.id)) return { allow: true, decision: 'session' };
+    if (getGrant(tool) === 'always') return { allow: true, decision: 'always' };
+
+    // 发 await：args 脱敏（原文仅走 ai:tool:detail 按需取；gate/execute 仍拿原文）
+    const red = redactArgs(args);
+    const payload = {
+      reqId: ctx.reqId, phase: 'await', id: ctx.callId, name: tool.wire, args: red.value, turn: ctx.turn,
+      policy: { sideEffect: tool.sideEffect, source: tool.source, requiresApproval: true },
+    };
+    if (red.redacted) payload[REDACTED_FLAG] = true;
+    send('ai:tool', payload);
+
+    const r = await awaitApproval(ctx.callId, ctx.ac);
+    const d = effectiveDecision(tool.sideEffect, r.decision);   // danger 禁 always/session → 强制 once
+    if (d === 'deny') return { allow: false, reason: r.reason || DENY_CONTENT };
+    if (d === 'session') sessionGrants.add(tool.id);
+    else if (d === 'always') setAlwaysGrant(tool);
+    return { allow: true, decision: d };
   }
 
   function register(ipcMain) {
@@ -652,6 +834,12 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
           if (report.errors && report.errors.length) log('工具 spec 含非法项：' + JSON.stringify(report.errors));
           if (report.truncated && report.truncated.length) log('工具数超限，已截断：' + report.truncated.join(','));
           wireTools = reg.toWireTools(ro.tools);
+          // §6.1 + M2.3a 双保险之一（下发侧）：allowAppend=false → append_diary **不下发**（模型看不到它）
+          // 之二在闸门 approvalGate：即便模型硬调该 wire，也拒（见下）
+          if (!appendAllowed()) {
+            const apTool = reg.get('glean.append_diary');
+            if (apTool) wireTools = wireTools.filter((w) => w.function.name !== apTool.wire);
+          }
           if (wireTools.length) {
             return await runAgentLoop(reqId, c, key, url, messages, wireTools, reg, ro, ac);
           }
@@ -778,7 +966,33 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
     // v2.13 M1.4：自检 —— 以子进程拉起被测 server 并真实 stdio 握手（④ §6.3 通道表）
     ipcMain.handle('ai:mcp:server:probe', () => mcpProbe());
 
-    log('已挂载（12 通道：config:get / config:set / test / chat / abort / refs:pick / refs:read / mcp:server:get / set / ensureShim / copyConfig / probe）');
+    // ---------- v2.13 M2.3a：审批应答 / 原文按需取（④ §7.2 / §7.7 / §9 契约表） ----------
+    // ai:tool:approve —— 渲染层审批卡回填决议。入参 {id, decision}；decision 四值闭集，非法值拒绝。
+    ipcMain.handle('ai:tool:approve', (_e, payload) => {
+      const p = (payload && typeof payload === 'object') ? payload : {};
+      const id = (typeof p.id === 'string') ? p.id : '';
+      const decision = p.decision;
+      if (!id) return { ok: false, error: '缺少 id' };
+      if (DECISIONS.indexOf(decision) < 0) return { ok: false, error: '非法 decision：' + String(decision) };
+      const entry = approvals.get(id);
+      // 幂等：条目不存在（已超时 / 已决议 / 非本次会话）→ 不报异常，只是不生效
+      if (!entry) return { ok: false, error: '无在途审批（可能已超时或已决议）：' + id };
+      entry.resolve(decision);
+      return { ok: true };
+    });
+
+    // ai:tool:detail —— 审批卡「查看原文」按需取（§7.7 审批卡例外；默认卡片仍是脱敏值）。
+    // 入参兼容两种写法：字符串 id（§9.1 桥接口径）或 {id}（§9 契约表口径）。
+    ipcMain.handle('ai:tool:detail', (_e, arg) => {
+      const id = (typeof arg === 'string') ? arg
+        : ((arg && typeof arg === 'object' && typeof arg.id === 'string') ? arg.id : '');
+      if (!id) return { ok: false, error: '缺少 id' };
+      const rec = toolDetails.get(id);
+      if (!rec) return { ok: false, error: '无该调用的在途原文（可能已结束）' }; // 调用结束即清，取不到属正常
+      return { ok: true, argsRaw: rec.args };
+    });
+
+    log('已挂载（14 通道：config:get / config:set / test / chat / abort / refs:pick / refs:read / mcp:server:get / set / ensureShim / copyConfig / probe / tool:approve / tool:detail）');
   }
 
   return { register, publicCfg };

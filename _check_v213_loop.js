@@ -27,6 +27,7 @@ fs.writeFileSync(path.join(userDir, 'ai-config.json'), JSON.stringify({
 const events = [];  // { ch, d } 主进程 send 出去的事件
 const reqs = [];    // 捕获的请求体（已 JSON.parse）
 let responder = null; // (body, n) => fakeResponse
+const settings = {};  // 提为模块级：7b 需临时置 mcpServer.allowAppend 以触达闸门直拒
 
 global.fetch = async (url, o) => {
   const body = JSON.parse(o.body);
@@ -49,7 +50,7 @@ const ai = createAi({
   activeLib: () => ({ id: 't', name: 'lib', path: libDir }),
   safeJoin: (a, b) => path.join(a, b),
   dialog: {},
-  settings: {},
+  settings: settings,
   saveSettings: () => {},
   ensureMcpShim: () => ({ ok: false, code: 'dev-mode' }),
   mcpShimPath: () => path.join(tmp, 'glean-mcp.cmd'),
@@ -247,6 +248,33 @@ const toolEv = (phase) => events.filter((e) => e.ch === 'ai:tool' && e.d.phase =
     ok(resEv && resEv.d.ok === false && Object.prototype.hasOwnProperty.call(resEv.d, 'summary') && resEv.d.summary === null,
       '失败时 result.summary === null（不是 undefined）');
     ok(resEv && typeof resEv.d.error === 'string' && resEv.d.error.length > 0, '失败时 result.error 非空');
+  }
+
+  // ---------- 7b 拒绝回填（denied）——与 7「非 denied 失败」分开断言（④ §7.2 逐字） ----------
+  console.log('--- 7b 拒绝取 DENY_CONTENT ---');
+  {
+    reset();
+    settings.mcpServer = { allowAppend: false };  // 闸门立即拒 append_diary（无需等审批，秒回）
+    const queue = [
+      sseResponse([toolCallChunk({ index: 0, id: 'd1', type: 'function', function: { name: 'glean__append_diary', arguments: '{"content":"x"}' } }), '[DONE]']),
+      sseResponse([textChunk('已改道'), '[DONE]']),
+    ];
+    responder = () => queue.shift();
+    // 下发侧过滤掉 append（allowAppend=false），但模型「幻觉」硬调该 wire → 闸门侧也必须拒（双保险）
+    await chat(null, 'r7b', [{ role: 'user', content: 'x' }], { enableTools: true, tools: ['glean.list_docs'] });
+    const b2 = reqs[1];
+    const asst = b2.messages.find((m) => m.role === 'assistant');
+    const toolMsg = b2.messages[b2.messages.indexOf(asst) + 1];
+    ok(toolMsg && toolMsg.content === 'append_diary 已在设置中关闭（allowAppend=false）',
+      'denied → 回填取闸门**精确 reason**（allowAppend 关闭原文；裁定 3：不再一律盖成通用拒绝文案）');
+    ok(toolMsg && toolMsg.content.indexOf('[工具执行失败]') !== 0,
+      'denied → 回填**不带** [工具执行失败] 前缀（拒绝是正常回路，非执行失败）');
+    const de = toolEv('denied');
+    ok(de.length === 1 && de[0].d.id === 'd1' && typeof de[0].d.reason === 'string' && de[0].d.reason.length > 0,
+      'denied → 发恰好一次 phase:denied（带 reason）');
+    ok(toolEv('result').length === 0, 'denied → 不发 result');
+    ok(toolEv('await').length === 0, 'allowAppend=false 闸门直拒 → 不发 await（无需等审批）');
+    settings.mcpServer = undefined;  // 还原：不影响后续断言
   }
 
   // ---------- 8 arguments 非法 JSON → 当工具错误回填 ----------
