@@ -69,7 +69,10 @@ hasTeeth('A 顺序契约', (src) => {
 section('B. index.html：零 CDN + CSP 未改');
 // ============================================================
 const cspLine = 'default-src \'self\'; style-src \'self\' \'unsafe-inline\'; img-src \'self\' data:';
-ok(IDX.indexOf(cspLine) >= 0, 'B1 CSP 与基线逐字一致（未改）');
+// v2.14：CSP 的 img-src 追加了图床白名单（真机实证外链图原被拦死，详见 _check_v214_csp.js）。
+//   本行收紧为「只允许这一处已知追加」——再出现别的放宽，本断言即翻红。
+const cspV214 = cspLine + ' https://*.githubusercontent.com https://gitee.com';
+ok(IDX.indexOf(cspV214) >= 0, 'B1 CSP = v2.13 基线 + v2.14 图床白名单（无其他放宽；集合断言见 _check_v214_csp.js）');
 ok(IDX.indexOf('unsafe-eval') < 0, 'B2 CSP 无 unsafe-eval（红线：不许自行放宽）');
 ok(IDX.indexOf('wasm-unsafe-eval') < 0, 'B3 CSP 无 wasm-unsafe-eval');
 const srcAttrs = IDX.match(/(?:src|href)\s*=\s*"([^"]*)"/g) || [];

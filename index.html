@@ -2,7 +2,13 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:" />
+  <!-- v2.14：img-src 最小放行 —— 只加本应用图床两个域名（GitHub raw / Gitee raw），**不放 https: 全域**。
+       真机实证（2026-10-08，CDP + securitypolicyviolation 采集器）：改动前 https 外链图被 img-src 拦死，
+       即「粘贴图 → 上传图床 → md 落外链」这条**既有链路**产出的图在预览里全是裂的（1×1 dataURL 基线通过，排除 harness 问题）。
+       图床外链形态见 sync/rest-github.js:24（https://raw.githubusercontent.com/…）与 sync/rest-gitee.js:30（https://gitee.com/…/raw/…）。
+       自定义图床（imageRepo.customDomain / cdnPrefix）不在白名单内 → 需另行追加，见 docs/v2.14 提案 §五.2。
+       断言钉死在 _check_v214_csp.js（白名单集合逐项相等，放宽即翻红）。 -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://*.githubusercontent.com https://gitee.com" />
   <title>Glean · 拾穗</title>
   <link rel="stylesheet" href="fonts/fonts.css" />
   <!-- v2.12：CodeMirror 5 单文件随包（编辑器内核，替代 textarea）。禁 CDN —— 与 lib/markmap、lib/echarts 同款做法。
