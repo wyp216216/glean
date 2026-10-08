@@ -4136,6 +4136,10 @@ let aiBusyReqId = '';    // 当前进行中的请求 id（'' = 空闲）
 let aiAbortedReqId = '';
 let aiSeq = 0;
 let aiStreamHandler = null;
+// v2.13 M2.3b：AI 工具事件（ai:tool）的模块级单变量 handler —— 与 aiStreamHandler 同款范式。
+// ★ 事件由 ipcRenderer.on('ai:tool') 常驻转发（见下方注册块），本变量只在**请求存活期**由 runAi 赋值、
+//   收尾置 null：避免旧请求的手柄继续响应同通道事件（reqId 亦二次过滤，双保险）。
+let aiToolHandler = null;
 
 function aiReady() { return !!(aiCfg.hasKey && aiCfg.baseUrl && aiCfg.model); }
 
@@ -4755,6 +4759,802 @@ function aiAppendDiff(before, after, scope) {
   aiLogEl.appendChild(card);
   aiLogEl.scrollTop = aiLogEl.scrollHeight;
 }
+// ==================================================================
+// v2.13 M2.3b：AI 工具调用卡片（UI 规范块 B）+ 工具执行审批弹层（块 C）
+//   权威：docs/v2.13 UI 规范要点.md §B0–B6 / §C0–C8；配套裁定 docs/v2.13 需求梳理与方案.md §8.2 #9/#10、§8.3 K2/K3/K4/K6
+//   硬约束：
+//     · 五态一律由后端 (phase, ok) 派生（§B2 写死唯一真源），前端不另立枚举
+//     · 参数永不截断；截断只作用于「结果」（§B4 / 铁律 7）
+//     · 审批弹层 = **独立层**（#approve-mask + .modal.approve）——**绝不复用 openModal/closeModal**
+//       （本应用只有一个共享 #modal-box；复用会 modal-body.innerHTML='' 把在开的面板 detach）
+//     · 零硬编码色值（全走既有令牌）；零新增 ipcMain.handle / ipcRenderer
+//   ------------------------------------------------------------------
+//   ★ 纯逻辑区（无任何 DOM / 模块全局依赖）—— 门禁 _check_v213_toolui.js 按标记文本抽取后
+//     以 new Function 单测，故此处**不得引用外部变量**，也不得增删标记行。
+/* v2.13_M2.3b_PURE_BEGIN */
+// —— 五态派生（§B2：唯一真源，写死）——
+function aiToolState(phase, ok) {
+  if (phase === 'call') return 'call';
+  if (phase === 'await') return 'await';
+  if (phase === 'result') return (ok === true) ? 'ok' : 'fail';
+  if (phase === 'denied') return 'denied';   // 归「失败」显示族，但文案 / 图标区分（§B2 子行）
+  if (phase === 'aborted') return 'aborted';
+  return 'fail';
+}
+// 显示态三通道之「文 + 形」（色由 CSS [data-state] 承担，第二 / 三通道为左条与图标）
+const AI_TOOL_STATE_META = {
+  call:    { label: '调用中…',    icon: '⟳' },
+  await:   { label: '等待审批',   icon: '⏸' },
+  ok:      { label: '已完成',     icon: '✓' },
+  fail:    { label: '失败',       icon: '✕' },
+  denied:  { label: '已被你拒绝', icon: '🚫' },
+  aborted: { label: '已中断',     icon: '⊘' },
+};
+// 失败 / 等待审批 / 被拒绝 → 强制展开（§B3「默认展开（失败 / 等待审批态强制展开）」）
+function aiToolForcedExpand(state) {
+  return state === 'fail' || state === 'denied' || state === 'await';
+}
+// —— wire 解析（命名规则同 tools/registry.js §4.2：mcp__<server>__<tool> / <ns>__<tool>）——
+function aiToolWireParts(wire) {
+  const w = String(wire == null ? '' : wire);
+  if (w.indexOf('mcp__') === 0) {
+    const p = w.split('__');
+    const server = p[1] || '';
+    const tool = p.slice(2).join('__') || w;
+    return { name: tool, source: 'mcp', server: server, sourceText: 'MCP · ' + (server || '未知 server') };
+  }
+  const i = w.indexOf('__');
+  const t = (i >= 0) ? w.slice(i + 2) : w;
+  return { name: t, source: 'builtin', server: '', sourceText: t ? ('本地 · ' + t) : '' };
+}
+// —— 结果截断（§B4；裁定 §8.2 #9：默认 6 行）——
+const AI_TOOL_RESULT_LINES = 6;
+const AI_TOOL_RESULT_MAXCHARS = 600;
+const AI_TOOL_HUGE_LINES = 1000;
+const AI_TOOL_HUGE_CHARS = 65536;
+const AI_TOOL_HUGE_SHOW = 200;
+function aiToolLineCount(text) { return String(text == null ? '' : text).split('\n').length; }
+function aiToolNeedsTruncate(text) {
+  const s = String(text == null ? '' : text);
+  return aiToolLineCount(s) > AI_TOOL_RESULT_LINES || s.length > AI_TOOL_RESULT_MAXCHARS;
+}
+function aiToolIsHuge(text) {
+  const s = String(text == null ? '' : text);
+  return aiToolLineCount(s) > AI_TOOL_HUGE_LINES || s.length > AI_TOOL_HUGE_CHARS;
+}
+function aiToolTruncatedText(text) {
+  const s = String(text == null ? '' : text);
+  const n = aiToolIsHuge(s) ? AI_TOOL_HUGE_SHOW : AI_TOOL_RESULT_LINES;
+  return s.split('\n').slice(0, n).join('\n');
+}
+// —— 值格式化（mono 展示；对象 / 数组缩进）——
+function aiToolFmtValue(v) {
+  if (v === null) return 'null';
+  if (v === undefined) return 'undefined';
+  if (typeof v === 'string') return v;
+  if (typeof v === 'number' || typeof v === 'boolean') return String(v);
+  try { return JSON.stringify(v, null, 2); } catch (_) { return String(v); }
+}
+// —— 敏感键 / 高危键（与后端 §7.7 SENSITIVE_KEY_RE 同族；高危键见 §C5）——
+const AI_TOOL_SENSITIVE_KEY_RE = /(token|secret|password|passwd|authorization|cookie|credential|apikey)|(^|[-_])key($|[-_])/i;
+function aiToolIsSensitiveKey(k) { return AI_TOOL_SENSITIVE_KEY_RE.test(String(k)); }
+const AI_TOOL_HOT_KEY_RE = /(^|[-_])(path|paths|file|files|cmd|command|url|endpoint|target|dest|dir)($|[-_])/i;
+function aiToolIsHotKey(k) { return AI_TOOL_HOT_KEY_RE.test(String(k)); }
+function aiToolMaskValue(v) {
+  const s = String(v == null ? '' : v);
+  return (s.length <= 4) ? '••••' : ('••••' + s.slice(-4));
+}
+// —— 影响摘要（§C3：N 必须真实；取不到 → null → 展示「未知数量」，不编 0 / 1）——
+function aiToolImpactFiles(args) {
+  if (!args || typeof args !== 'object') return null;
+  if (Array.isArray(args.paths)) return args.paths.length;
+  if (Array.isArray(args.files)) return args.files.length;
+  if (typeof args.path === 'string' && args.path) return 1;
+  if (typeof args.file === 'string' && args.file) return 1;
+  return null;
+}
+function aiToolImpactText(args) {
+  const n = aiToolImpactFiles(args);
+  return (n === null) ? '未知数量' : String(n);
+}
+function aiToolDomainOf(args) {
+  if (!args || typeof args !== 'object') return '';
+  const raw = args.url || args.endpoint || args.host || '';
+  if (typeof raw !== 'string' || !raw) return '';
+  try { return new URL(raw).host || raw; } catch (_) { return raw; }
+}
+// —— 风险级 → UI 展示（§C3：后端 4 级 read/write/network/danger；未知 / 缺级兜底 danger 最严）——
+const AI_TOOL_RISK_LEVELS = ['read', 'write', 'network', 'danger'];
+function aiToolRiskLevel(sideEffect) {
+  return (AI_TOOL_RISK_LEVELS.indexOf(sideEffect) >= 0) ? sideEffect : 'danger';
+}
+function aiToolRiskMeta(sideEffect, args) {
+  const lv = aiToolRiskLevel(sideEffect);
+  const nTxt = aiToolImpactText(args);
+  if (lv === 'read') {
+    return { level: 'read', tone: 'read', icon: '👁', badge: '只读操作 · 不会修改任何文件', impact: '' };
+  }
+  if (lv === 'write') {
+    return { level: 'write', tone: 'warn', icon: '⚠', badge: '写入操作 · 将修改 ' + nTxt + ' 个文件', impact: '将修改 ' + nTxt + ' 个文件' };
+  }
+  if (lv === 'network') {
+    const dom = aiToolDomainOf(args);
+    return {
+      level: 'network', tone: 'warn', icon: '⚠🌐',
+      badge: '写入操作 · 将修改 ' + nTxt + ' 个文件 · 会联网' + (dom ? ('（外发至 ' + dom + '）') : ''),
+      impact: '将修改 ' + nTxt + ' 个文件 · 外发至 ' + (dom || '未知域名'),
+    };
+  }
+  return {
+    level: 'danger', tone: 'danger', icon: '⛔',
+    badge: '危险操作 · 可能删除文件或执行系统命令',
+    impact: '高危：命令 / 目标路径 / 外发域名见下方参数',
+  };
+}
+// —— 审批超时（§C4 / K6：120s，与后端 APPROVAL_TIMEOUT_MS 同值）——
+const AI_APPROVAL_TIMEOUT_MS = 120000;
+function aiToolCountdownText(sec) { return '将在 ' + sec + 's 后自动拒绝 ⏱'; }
+// —— 审批 decision 四值闭集（§C2 / K4；danger 级只给 deny / once）——
+const AI_TOOL_DECISIONS = ['once', 'session', 'always', 'deny'];
+function aiToolDecisionsFor(level) {
+  return (aiToolRiskLevel(level) === 'danger') ? ['deny', 'once'] : ['deny', 'session', 'always', 'once'];
+}
+/* v2.13_M2.3b_PURE_END */
+//   ------------------------------------------------------------------
+//   运行时状态（模块级单变量；不跨请求泄漏）
+let aiToolGroups = null;     // turn -> { wrap, head, label, toggle, body, count }
+let aiToolCards = null;      // id   -> card 对象（唯一真源）
+let aiToolAnchor = null;     // 本次助手气泡（工具组插入锚点；§B1「插在对应 AI 回复的位置」）
+let approveMaskEl = null;    // 审批层（懒建并**模块级缓存**——同 resPanelEl 教训：detach 后 getElementById 会 null）
+let approveState = null;     // 当前审批态；null = 无在途审批
+let approveInertedEls = null; // 背景 inert 记录（§C6）
+
+function aiToolResetRound() {
+  aiToolGroups = new Map();
+  aiToolCards = new Map();
+}
+function aiToolEndRound() {
+  aiToolHandler = null;
+  aiToolAnchor = null;
+  if (approveState) approveClose();
+}
+function aiToolScroll() { if (aiLogEl) aiLogEl.scrollTop = aiLogEl.scrollHeight; }
+
+// ---------- 组容器（§B5：一次回合一组，纵向按调用顺序堆叠） ----------
+function aiToolGroupFor(turn) {
+  const key = String(turn == null ? 1 : turn);
+  if (aiToolGroups.has(key)) return aiToolGroups.get(key);
+  const wrap = document.createElement('div');
+  wrap.className = 'ai-tool-group';
+  wrap.dataset.turn = key;
+  const head = document.createElement('div');
+  head.className = 'ai-tool-group-head';
+  const label = document.createElement('span');
+  label.className = 'ai-tool-group-label';
+  const toggle = document.createElement('button');
+  toggle.type = 'button';
+  toggle.className = 'ai-tool-group-toggle';
+  toggle.textContent = '全部展开';
+  toggle.addEventListener('click', () => aiToolGroupToggleAll(wrap));
+  head.appendChild(label);
+  head.appendChild(toggle);
+  const body = document.createElement('div');
+  body.className = 'ai-tool-group-body';
+  wrap.appendChild(head);
+  wrap.appendChild(body);
+  const g = { wrap: wrap, head: head, label: label, toggle: toggle, body: body, count: 0 };
+  aiToolGroups.set(key, g);
+  const empty = aiLogEl.querySelector('.ai-empty');
+  if (empty) empty.remove();
+  // 锚定在本次助手气泡**之前**（工具调用发生在一次助手回复内）；无锚点则追加
+  if (aiToolAnchor && aiToolAnchor.parentNode === aiLogEl) aiLogEl.insertBefore(wrap, aiToolAnchor);
+  else aiLogEl.appendChild(wrap);
+  return g;
+}
+function aiToolGroupRefresh(g) {
+  g.count = g.body.childElementCount;
+  g.label.textContent = '本轮调用了 ' + g.count + ' 个工具';
+  g.toggle.classList.toggle('hidden', g.count < 2);
+}
+function aiToolGroupToggleAll(wrap) {
+  const cards = Array.prototype.slice.call(wrap.querySelectorAll('.ai-tool'));
+  const anyCollapsed = cards.some((c) => c.classList.contains('is-collapsed'));
+  cards.forEach((c) => {
+    const collapsed = !anyCollapsed;
+    c.classList.toggle('is-collapsed', collapsed);
+    const body = c.querySelector('.ai-tool-body');
+    if (body) body.classList.toggle('hidden', collapsed);
+    const h = c.querySelector('.ai-tool-head');
+    if (h) h.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+  });
+  const btn = wrap.querySelector('.ai-tool-group-toggle');
+  if (btn) btn.textContent = anyCollapsed ? '全部收起' : '全部展开';
+}
+// ---------- 卡片 ----------
+function aiToolCreateCard(d) {
+  const parts = aiToolWireParts(d.name);
+  const group = aiToolGroupFor(d.turn);
+  const card = {
+    id: d.id,
+    name: d.name,
+    parts: parts,
+    args: (d.args && typeof d.args === 'object') ? d.args : {},
+    state: 'call',
+    ok: null,
+    summary: null,
+    error: null,
+    reason: null,
+    expanded: false,   // 结果区「展开全文」
+    collapsed: false,  // 整卡折叠
+  };
+  card.refs = aiToolCardEl(card);
+  group.body.appendChild(card.refs.wrap);
+  aiToolCards.set(card.id, card);
+  aiToolGroupRefresh(group);
+  aiToolPaint(card);
+  aiToolScroll();
+  return card;
+}
+function aiToolCardEl(card) {
+  const wrap = document.createElement('div');
+  wrap.className = 'ai-tool';
+  wrap.dataset.state = 'call';
+  wrap.setAttribute('role', 'group');
+  const head = document.createElement('div');
+  head.className = 'ai-tool-head';
+  head.tabIndex = 0;
+  head.setAttribute('role', 'button');
+  head.setAttribute('aria-expanded', 'true');
+  const ico = document.createElement('span');
+  ico.className = 'ai-tool-ico';
+  ico.setAttribute('aria-hidden', 'true');
+  const nm = document.createElement('span');
+  nm.className = 'ai-tool-name';
+  const st = document.createElement('span');
+  st.className = 'ai-tool-state';
+  const stIco = document.createElement('span');
+  stIco.className = 'ai-tool-state-ico';
+  stIco.setAttribute('aria-hidden', 'true');
+  const stTxt = document.createElement('span');
+  stTxt.className = 'ai-tool-state-txt';
+  st.appendChild(stIco);
+  st.appendChild(stTxt);
+  head.appendChild(ico);
+  head.appendChild(nm);
+  head.appendChild(st);
+  const body = document.createElement('div');
+  body.className = 'ai-tool-body';
+  body.id = 'ai-tool-body-' + String(card.id).replace(/[^a-zA-Z0-9_-]/g, '_');
+  head.setAttribute('aria-controls', body.id);
+  const src = document.createElement('div');
+  src.className = 'ai-tool-src hidden';
+  const pTitle = document.createElement('div');
+  pTitle.className = 'ai-tool-sec-title';
+  pTitle.textContent = '参数';
+  const pBox = document.createElement('div');
+  pBox.className = 'ai-tool-args';
+  const rTitle = document.createElement('div');
+  rTitle.className = 'ai-tool-sec-title';
+  rTitle.textContent = '结果';
+  const rBox = document.createElement('div');
+  rBox.className = 'ai-tool-result';
+  body.appendChild(src);
+  body.appendChild(pTitle);
+  body.appendChild(pBox);
+  body.appendChild(rTitle);
+  body.appendChild(rBox);
+  wrap.appendChild(head);
+  wrap.appendChild(body);
+  head.addEventListener('click', () => aiToolToggleCollapse(card));
+  head.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') { e.preventDefault(); aiToolToggleCollapse(card); }
+  });
+  return { wrap: wrap, head: head, ico: ico, nm: nm, stIco: stIco, stTxt: stTxt, body: body, src: src, pTitle: pTitle, pBox: pBox, rTitle: rTitle, rBox: rBox };
+}
+function aiToolToggleCollapse(card) {
+  if (aiToolForcedExpand(card.state)) return;   // 失败 / 等待审批 / 被拒绝 强制展开（§B3）
+  card.collapsed = !card.collapsed;
+  aiToolPaint(card);
+}
+function aiToolPaint(card) {
+  const r = card.refs;
+  const meta = AI_TOOL_STATE_META[card.state] || AI_TOOL_STATE_META.fail;
+  r.wrap.dataset.state = card.state;
+  r.ico.textContent = '⚙';
+  r.nm.textContent = card.parts.name || card.name || '未知工具';
+  r.nm.title = card.name || '';
+  r.stIco.textContent = meta.icon;
+  r.stTxt.textContent = meta.label;
+  if (card.parts.sourceText) {
+    r.src.textContent = card.parts.sourceText;
+    r.src.classList.remove('hidden');
+  } else {
+    r.src.textContent = '';
+    r.src.classList.add('hidden');
+  }
+  // 参数区：**永不截断**（§B4 / 铁律 7）
+  r.pBox.innerHTML = '';
+  const keys = card.args ? Object.keys(card.args) : [];
+  if (!keys.length) {
+    const ph = document.createElement('div');
+    ph.className = 'ai-tool-kv is-empty';
+    ph.textContent = '（无参数）';
+    r.pBox.appendChild(ph);
+  } else {
+    for (const k of keys) {
+      const kv = document.createElement('div');
+      kv.className = 'ai-tool-kv';
+      const ks = document.createElement('span');
+      ks.className = 'k';
+      ks.textContent = k + ': ';
+      const vs = document.createElement('span');
+      vs.className = 'v';
+      vs.textContent = aiToolFmtValue(card.args[k]);
+      kv.appendChild(ks);
+      kv.appendChild(vs);
+      r.pBox.appendChild(kv);
+    }
+  }
+  const forced = aiToolForcedExpand(card.state);
+  if (forced) card.collapsed = false;
+  r.wrap.classList.toggle('is-collapsed', !!card.collapsed);
+  r.body.classList.toggle('hidden', !!card.collapsed);
+  r.head.setAttribute('aria-expanded', card.collapsed ? 'false' : 'true');
+  r.head.setAttribute('aria-disabled', forced ? 'true' : 'false');
+  aiToolPaintResult(card);
+}
+function aiToolPaintResult(card) {
+  const r = card.refs;
+  // 非终态（call / await）不渲染结果区
+  if (card.state === 'call' || card.state === 'await') {
+    r.rTitle.classList.add('hidden');
+    r.rBox.classList.add('hidden');
+    r.rBox.classList.remove('is-clipped', 'is-expanded', 'is-empty');
+    r.rBox.innerHTML = '';
+    return;
+  }
+  let text = '';
+  let empty = false;
+  if (card.state === 'ok') {
+    text = (card.summary == null) ? '' : String(card.summary);
+    if (!text) { text = '（该工具未返回文本结果）'; empty = true; }
+  } else if (card.state === 'fail') {
+    text = card.error ? String(card.error) : '未知错误';
+  } else if (card.state === 'denied') {
+    text = '已拒绝执行' + (card.reason ? ('：' + card.reason) : '');
+  } else if (card.state === 'aborted') {
+    text = card.reason ? String(card.reason) : '已中断';
+  }
+  const clipped = aiToolNeedsTruncate(text);
+  const huge = aiToolIsHuge(text);
+  r.rTitle.classList.remove('hidden');
+  r.rBox.classList.remove('hidden');
+  r.rBox.classList.toggle('is-empty', empty);
+  r.rBox.classList.toggle('is-clipped', clipped && !card.expanded);
+  r.rBox.classList.toggle('is-expanded', !!(clipped && card.expanded));
+  r.rBox.innerHTML = '';
+  const body = document.createElement('div');
+  body.className = 'ai-tool-result-text';
+  body.textContent = (clipped && !card.expanded) ? aiToolTruncatedText(text) : text;
+  r.rBox.appendChild(body);
+  if (clipped) {
+    const more = document.createElement('button');
+    more.type = 'button';
+    more.className = 'ai-tool-more';
+    more.textContent = card.expanded ? '收起 ▴' : '展开 ▾';
+    more.addEventListener('click', () => { card.expanded = !card.expanded; aiToolPaintResult(card); aiToolScroll(); });
+    r.rBox.appendChild(more);
+  }
+  if (huge) {
+    const nw = document.createElement('button');
+    nw.type = 'button';
+    nw.className = 'ai-tool-more';
+    nw.textContent = '在新窗口查看完整结果';
+    nw.addEventListener('click', () => aiToolShowFullText(card.parts.name || card.name, text));
+    r.rBox.appendChild(nw);
+  }
+}
+function aiToolShowFullText(name, text) {
+  const pre = document.createElement('pre');
+  pre.className = 'ai-tool-full';
+  pre.textContent = text;
+  openModal({ title: '工具结果全文 · ' + name, wide: true, body: pre, hideOk: true, cancelText: '关闭' });
+}
+function aiToolUpdateCard(card, d) {
+  if (d.phase === 'await') {
+    card.state = aiToolState('await');
+    if (d.args && typeof d.args === 'object') card.args = d.args;
+  } else if (d.phase === 'result') {
+    card.state = aiToolState('result', d.ok);
+    card.ok = (d.ok === true);
+    card.summary = (d.summary === undefined) ? null : d.summary;
+    card.error = d.error;
+  } else if (d.phase === 'denied') {
+    card.state = aiToolState('denied');
+    card.reason = d.reason;
+  }
+  aiToolPaint(card);
+  aiToolScroll();
+}
+function aiToolAbortRound(reason) {
+  if (approveState) approveClose();
+  if (aiToolCards) {
+    aiToolCards.forEach((card) => {
+      if (card.state === 'call' || card.state === 'await') {
+        card.state = aiToolState('aborted');
+        card.reason = reason || '';
+        aiToolPaint(card);
+      }
+    });
+  }
+  aiToolScroll();
+}
+// 事件总入口（由 runAi 赋值的 aiToolHandler 路由；见下方 ipcRenderer.on('ai:tool') 注册块）
+function handleAiToolEvent(d) {
+  if (!aiToolGroups || !aiToolCards) return;   // 本轮索引未就绪（未在请求存活期）→ 忽略
+  const phase = d && d.phase;
+  if (phase === 'aborted') { aiToolAbortRound(d.reason); return; }   // 轮级事件（无 id）→ 收束本轮所有未终态卡
+  const id = d && d.id;
+  if (!id) return;
+  if (phase === 'call') { aiToolCreateCard(d); return; }
+  const card = aiToolCards ? aiToolCards.get(id) : null;
+  if (!card) return;   // 未见 call（异常序 / 跨请求事件）→ 不造半张卡
+  if (phase === 'await') {
+    if (approveState) approveClose();
+    aiToolUpdateCard(card, d);
+    approveOpen(card, d);
+    return;
+  }
+  if (phase === 'denied') {
+    if (approveState && approveState.id === id) approveClose();
+    // §C4：超时同样落到 denied —— 以「拒绝原因含『超时』」识别并给一次 toast（单一出口，防双 toast）
+    if (d && typeof d.reason === 'string' && d.reason.indexOf('超时') >= 0) toast('审批超时，已按拒绝处理', true);
+    aiToolUpdateCard(card, d);
+    return;
+  }
+  if (phase === 'result') { aiToolUpdateCard(card, d); return; }
+}
+
+// ---------- 审批弹层（块 C）----------
+// 独立层：复用 .modal-mask 外壳类 + 新 id #approve-mask；**不动** openModal/closeModal。
+function approveLayer() {
+  if (approveMaskEl && approveMaskEl.isConnected) return approveMaskEl;
+  let m = document.getElementById('approve-mask');
+  if (!m) {
+    m = document.createElement('div');
+    m.id = 'approve-mask';
+    m.className = 'modal-mask hidden';
+    m.setAttribute('aria-hidden', 'true');
+    const box = document.createElement('div');
+    box.id = 'approve-box';
+    box.className = 'modal approve';
+    box.setAttribute('role', 'alertdialog');
+    box.setAttribute('aria-modal', 'true');
+    box.setAttribute('aria-labelledby', 'approve-title');
+    // §C1：describedby 精确指向「风险徽标 + 工具名/来源/影响」两段（不含参数区，免朗读过长）
+    box.setAttribute('aria-describedby', 'approve-risk approve-desc');
+    m.appendChild(box);
+    // §C1：点遮罩**不关闭**（审批必须显式选择）—— 此处**刻意不绑** click。
+    m.addEventListener('keydown', approveKeydown);
+    document.body.appendChild(m);
+  }
+  approveMaskEl = m;
+  return m;
+}
+function approveKeydown(e) {
+  if (!approveState) return;
+  // §C6：Esc = 拒绝（安全默认），**不是**关闭即放行；语义在本层独占
+  if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); approveAct('deny'); return; }
+  // §C6：Tab 循环、不逃逸到背景（**恒定接管**：自行算下一位，不依赖原生 Tab——
+  //   背景已 inert，原生 Tab 到边界会跳到浏览器 chrome，故边界与中段一并自算，行为确定）
+  if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    e.preventDefault();
+    e.stopPropagation();
+    const box = approveState.box;
+    const f = Array.prototype.slice.call(box.querySelectorAll('button:not([disabled])')).filter((x) => x.tabIndex !== -1);
+    if (!f.length) return;
+    const cur = document.activeElement;
+    let i = f.indexOf(cur);
+    if (i < 0) i = e.shiftKey ? 0 : -1;   // 焦点不在层内：正向从首、反向从尾
+    const next = e.shiftKey ? ((i <= 0) ? f.length - 1 : i - 1) : ((i + 1) % f.length);
+    f[next].focus();
+    return;
+  }
+  // §C6：本层独占键盘（弹层打开时不让全局快捷键穿透）
+  e.stopPropagation();
+}
+function approveMetaRow(label, val) {
+  const row = document.createElement('div');
+  row.className = 'approve-meta-row';
+  const l = document.createElement('span');
+  l.className = 'approve-meta-k';
+  l.textContent = label;
+  const v = document.createElement('span');
+  v.className = 'approve-meta-v';
+  v.textContent = val;
+  row.appendChild(l);
+  row.appendChild(v);
+  return row;
+}
+function approveBtn(decision, label, cls) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.dataset.decision = decision;
+  b.textContent = label;
+  if (cls) b.className = cls;
+  b.addEventListener('click', () => approveAct(decision));
+  return b;
+}
+function approveArgRow(st, k) {
+  const row = document.createElement('div');
+  row.className = 'approve-kv';
+  const hot = aiToolIsHotKey(k);
+  if (st.danger && hot) row.classList.add('is-hot');
+  const ks = document.createElement('span');
+  ks.className = 'k';
+  ks.textContent = k + ':';
+  const vs = document.createElement('span');
+  vs.className = 'v';
+  const raw = st.args ? st.args[k] : '';
+  const shown = (st.showRaw && aiToolIsSensitiveKey(k)) ? aiToolMaskValue(raw) : aiToolFmtValue(raw);
+  row.appendChild(ks);
+  row.appendChild(vs);
+  // §C5：路径 / 命令 / URL 等敏感键**全展示不截断**；其它值 >200 字符 → 3 行截断 + 层内 [展开全文 ▾]
+  if (hot) {
+    vs.textContent = shown;
+    vs.classList.add('is-hot');
+    return row;
+  }
+  const lines = shown.split('\n');
+  let clipped = false;
+  let short = shown;
+  if (lines.length > 3 || shown.length > 200) {
+    short = lines.slice(0, 3).join('\n').slice(0, 600);
+    clipped = true;
+  }
+  vs.textContent = short;
+  if (clipped) {
+    const more = document.createElement('button');
+    more.type = 'button';
+    more.className = 'approve-more';
+    more.textContent = '展开全文 ▾';
+    more.addEventListener('click', () => {
+      const open = row.dataset.open === '1';
+      row.dataset.open = open ? '0' : '1';
+      vs.textContent = open ? short : shown;
+      more.textContent = open ? '展开全文 ▾' : '收起 ▴';
+    });
+    row.appendChild(more);
+  }
+  return row;
+}
+function approveRender() {
+  const st = approveState;
+  if (!st) return;
+  const box = st.box;
+  box.innerHTML = '';
+  const title = document.createElement('div');
+  title.className = 'modal-title';
+  title.id = 'approve-title';
+  title.textContent = st.phase2 ? '确认「总是允许」' : '工具执行审批';
+  box.appendChild(title);
+
+  const desc = document.createElement('div');
+  desc.className = 'approve-desc';
+  desc.id = 'approve-desc';
+
+  if (!st.phase2) {
+    const risk = document.createElement('div');
+    risk.className = 'approve-risk tone-' + st.risk.tone;
+    risk.id = 'approve-risk';
+    const ri = document.createElement('span');
+    ri.className = 'approve-risk-ico';
+    ri.setAttribute('aria-hidden', 'true');
+    ri.textContent = st.risk.icon;
+    const rt = document.createElement('span');
+    rt.className = 'approve-risk-txt';
+    rt.textContent = st.risk.badge;
+    risk.appendChild(ri);
+    risk.appendChild(rt);
+    box.appendChild(risk);
+
+    const meta = document.createElement('div');
+    meta.className = 'approve-meta';
+    meta.appendChild(approveMetaRow('工具', st.parts.name || st.name));
+    meta.appendChild(approveMetaRow('来源', st.parts.sourceText || '未知来源'));
+    if (st.risk.impact) meta.appendChild(approveMetaRow('影响', st.risk.impact));
+    desc.appendChild(meta);
+    box.appendChild(desc);
+
+    const secTitle = document.createElement('div');
+    secTitle.className = 'approve-sec-title';
+    const stLabel = document.createElement('span');
+    stLabel.textContent = '参数';
+    secTitle.appendChild(stLabel);
+    if (st.redacted) {
+      const db = document.createElement('button');
+      db.type = 'button';
+      db.className = 'approve-more';
+      db.textContent = st.showRaw ? '隐藏原文' : '查看原文';
+      db.addEventListener('click', () => approveToggleRaw(st));
+      secTitle.appendChild(db);
+    }
+    box.appendChild(secTitle);
+
+    const argsBox = document.createElement('div');
+    argsBox.className = 'approve-args';
+    argsBox.id = 'approve-args';
+    const keys = st.args ? Object.keys(st.args) : [];
+    if (!keys.length) {
+      const e = document.createElement('div');
+      e.className = 'approve-kv is-empty';
+      e.textContent = '（无参数）';
+      argsBox.appendChild(e);
+    } else {
+      for (const k of keys) argsBox.appendChild(approveArgRow(st, k));
+    }
+    box.appendChild(argsBox);
+
+    if (st.danger) {
+      const note = document.createElement('div');
+      note.className = 'approve-note';
+      note.textContent = '危险级操作不支持「记住」，每次都需要你确认。';
+      box.appendChild(note);
+    }
+
+    const count = document.createElement('div');
+    count.className = 'approve-count';
+    count.id = 'approve-count';
+    count.textContent = aiToolCountdownText(st.remain);
+    box.appendChild(count);
+
+    const actions = document.createElement('div');
+    actions.className = 'approve-actions is-main';
+    actions.appendChild(approveBtn('deny', '拒绝', 'btn-danger-text'));
+    if (!st.danger) {
+      actions.appendChild(approveBtn('session', '本次会话允许', ''));
+      actions.appendChild(approveBtn('always', '总是允许此工具', ''));
+    }
+    actions.appendChild(approveBtn('once', '允许一次', 'primary'));
+    box.appendChild(actions);
+  } else {
+    const p = document.createElement('div');
+    p.className = 'approve-confirm';
+    const where = (st.parts.source === 'mcp') ? (st.parts.server || 'MCP') : 'Glean';
+    p.textContent = '之后 ' + (st.parts.name || st.name) + '（' + where
+      + '）的调用将不再询问，直接执行。可在『AI 资源管理 → MCP → 审批策略』撤销。';
+    desc.appendChild(p);
+    box.appendChild(desc);
+    const actions = document.createElement('div');
+    actions.className = 'approve-actions';
+    actions.appendChild(approveBtn('cancel', '取消', 'primary'));
+    actions.appendChild(approveBtn('always-ok', '记入并允许', 'btn-danger-text'));
+    box.appendChild(actions);
+  }
+}
+function approveFocus(decision) {
+  if (!approveState) return;
+  const b = approveState.box.querySelector('[data-decision="' + decision + '"]');
+  if (b) { try { b.focus(); } catch (_) {} }
+}
+async function approveToggleRaw(st) {
+  if (!approveState || approveState.id !== st.id) return;
+  if (st.showRaw) { st.showRaw = false; approveRender(); approveFocus('deny'); return; }
+  try {
+    const r = await window.api.aiToolDetail(st.id);
+    if (!r || r.ok === false) { toast('取原文失败：' + ((r && r.error) || '未知错误'), true); return; }
+    if (!approveState || approveState.id !== st.id) return;
+    st.args = (r.argsRaw && typeof r.argsRaw === 'object') ? r.argsRaw : st.args;
+    st.showRaw = true;
+    approveRender();
+    approveFocus('deny');
+  } catch (e) {
+    toast('取原文失败：' + ((e && e.message) || e), true);
+  }
+}
+function approveInert(on) {
+  try {
+    if (on) {
+      if (approveInertedEls) return;
+      approveInertedEls = [];
+      const kids = Array.prototype.slice.call(document.body.children);
+      for (const ch of kids) {
+        if (ch === approveMaskEl) continue;
+        if (!('inert' in ch)) continue;
+        if (ch.inert) continue;
+        ch.inert = true;
+        approveInertedEls.push(ch);
+      }
+    } else if (approveInertedEls) {
+      for (const ch of approveInertedEls) { try { ch.inert = false; } catch (_) {} }
+      approveInertedEls = null;
+    }
+  } catch (_) { approveInertedEls = null; }
+}
+function approveTimerStart() {
+  if (!approveState) return;
+  if (approveState.timer) clearInterval(approveState.timer);
+  approveState.timer = setInterval(() => {
+    if (!approveState) return;
+    approveState.remain = Math.max(0, approveState.remain - 1);
+    const c = approveState.box.querySelector('#approve-count');
+    if (c) c.textContent = aiToolCountdownText(approveState.remain);
+    // §C4：倒计时归零 → 关层（真正的拒绝由后端 120s fail-closed 给出并回发 denied）
+    if (approveState.remain <= 0) approveClose();
+  }, 1000);
+}
+function approveOpen(card, d) {
+  approveLayer();
+  const box = approveMaskEl.querySelector('#approve-box');
+  const policy = (d && d.policy) || {};
+  const args = (d && d.args && typeof d.args === 'object') ? d.args : (card.args || {});
+  const risk = aiToolRiskMeta(policy.sideEffect, args);
+  approveState = {
+    id: card.id,
+    card: card,
+    box: box,
+    name: card.name,
+    parts: card.parts,
+    args: args,
+    showRaw: false,
+    redacted: !!(d && d.argsRedacted),
+    risk: risk,
+    danger: (risk.level === 'danger'),
+    remain: Math.round(AI_APPROVAL_TIMEOUT_MS / 1000),
+    timer: null,
+    phase2: false,
+    invoker: (card.refs && card.refs.head) || aiSendBtn || null,
+  };
+  approveRender();
+  approveInert(true);
+  approveMaskEl.setAttribute('aria-hidden', 'false');
+  approveMaskEl.classList.remove('hidden');
+  cancelClose(approveMaskEl);
+  playOpen(box, true);
+  approveFocus('deny');   // §C2：默认焦点 = [拒绝]（安全默认）
+  approveTimerStart();
+}
+function approveClose() {
+  if (!approveState) return;
+  const st = approveState;
+  approveState = null;
+  if (st.timer) clearInterval(st.timer);
+  approveInert(false);
+  const layer = approveMaskEl;
+  if (layer) {
+    closeFloat(layer, () => {
+      layer.setAttribute('aria-hidden', 'true');
+      st.box.classList.remove('anim-pop', 'anim-pop-slow');
+    }, [st.box]);
+  }
+  // §C6：焦点归还触发元素（工具卡头行 / #ai-send）
+  if (st.invoker && typeof st.invoker.focus === 'function') { try { st.invoker.focus(); } catch (_) {} }
+}
+function approveSend(id, decision) {
+  try {
+    if (!window.api || typeof window.api.aiToolApprove !== 'function') return;
+    const r = window.api.aiToolApprove({ id: id, decision: decision });
+    if (r && typeof r.then === 'function') {
+      r.then((res) => {
+        // 幂等失败（如「无在途审批」：已超时 / 已决议）不报错——那是正常竞态，不是功能故障
+        if (res && res.ok === false && String(res.error || '').indexOf('无在途审批') < 0) {
+          toast('审批回填失败：' + (res.error || '未知错误'), true);
+        }
+      }, () => {});
+    }
+  } catch (_) {}
+}
+function approveAct(decision) {
+  if (!approveState) return;
+  if (decision === 'cancel') { approveState.phase2 = false; approveRender(); approveFocus('deny'); return; }
+  // §C7：always 需**原位二次确认**（不新开弹窗，§C1「≤2 层」）
+  if (decision === 'always') { approveState.phase2 = true; approveRender(); approveFocus('cancel'); return; }
+  const id = approveState.id;
+  const d = (decision === 'always-ok') ? 'always' : decision;
+  approveSend(id, d);
+  approveClose();
+}
+
 async function runAi(kind, cmd) {
   if (aiBusyReqId) { toast('AI 正在生成，请等它结束或点「停止」', true); return; }
   if (!aiReady()) { toast('请先配置 AI（接口地址 / 模型 / ApiKey）', true); openAiConfig(); return; }
@@ -4781,6 +5581,10 @@ async function runAi(kind, cmd) {
     bubble.textContent = acc;
     aiLogEl.scrollTop = aiLogEl.scrollHeight;
   };
+  // v2.13 M2.3b：本轮工具卡路由（清索引但**保留**消息流里上一轮的卡）+ 组插入锚点 = 本次助手气泡
+  aiToolResetRound();
+  aiToolAnchor = bubble;
+  aiToolHandler = (d) => { if (!d || d.reqId !== aiBusyReqId) return; handleAiToolEvent(d); };
   const instr = (kind && AI_ACTIONS[kind]) || (cmd || '请处理下面的内容：');
   // v2.9 P4-B：通用问答（空上下文）不带文档正文，系统提示语换为问答口径；其余沿用文档助手口径
   // v2.10 块 A/C：选中专家 → system 换专家人设（四种作用域下选择器都可用）；
@@ -4836,6 +5640,7 @@ async function runAi(kind, cmd) {
     bubble.textContent = '请求异常：' + ((err && err.message) || String(err));
   } finally {
     aiStreamHandler = null;
+    aiToolEndRound(); // v2.13 M2.3b：清工具 handler / 锚点，并关掉可能在途的审批层（收尾不留浮层）
     aiBusyReqId = '';
     setAiBusy(false);
   }
@@ -4927,6 +5732,13 @@ async function openAiConfig() {
 try {
   if (window.api && typeof window.api.onAiStream === 'function') {
     window.api.onAiStream((d) => { if (aiStreamHandler) aiStreamHandler(d); });
+  }
+} catch (_) {}
+// v2.13 M2.3b：ai:tool 事件注册（主→渲独立通道；ipcRenderer.on 不计入 main.js 的 ipcMain.handle 数）
+//   与 ai:stream 同款：常驻转发到模块级 aiToolHandler，实际归属由 runAi / runAiNewDoc 在请求存活期赋值。
+try {
+  if (window.api && typeof window.api.onAiTool === 'function') {
+    window.api.onAiTool((d) => { if (aiToolHandler) aiToolHandler(d); });
   }
 } catch (_) {}
 if (btnAi) btnAi.addEventListener('click', (e) => { e.stopPropagation(); toggleAiPane(); });
@@ -5842,6 +6654,10 @@ async function runAiNewDoc() {
     bubble.textContent = acc;
     aiLogEl.scrollTop = aiLogEl.scrollHeight;
   };
+  // v2.13 M2.3b：新建文档流程同走 ai:chat（同通道、同工具开关）——工具卡与审批一并接线
+  aiToolResetRound();
+  aiToolAnchor = bubble;
+  aiToolHandler = (d) => { if (!d || d.reqId !== aiBusyReqId) return; handleAiToolEvent(d); };
   const messages = [
     { role: 'system', content: '你是 Markdown 写作助手。为用户的主题写一篇结构完整的 Markdown 文档正文（可含标题、小节与列表），直接输出正文，不要解释、不要客套、不要包裹代码围栏。' },
     { role: 'user', content: '请围绕以下主题 / 要求写一篇 Markdown 文档：\n\n' + topic },
@@ -5868,6 +6684,7 @@ async function runAiNewDoc() {
     bubble.textContent = '请求异常：' + ((err && err.message) || String(err));
   } finally {
     aiStreamHandler = null;
+    aiToolEndRound(); // v2.13 M2.3b：同上（新建文档流程同样收尾审批层 / 工具 handler）
     aiBusyReqId = '';
     setAiBusy(false);
   }
@@ -6524,6 +7341,13 @@ document.addEventListener('keydown', async (e) => {
   const active = document.activeElement || {};
   const inInput = ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName);
   const mod = e.ctrlKey || e.metaKey;
+  // v2.13 M2.3b §C6：审批弹层打开时**独占键盘**——Esc = 拒绝（安全默认），其余键不触发全局快捷键。
+  //   正常路径由 #approve-mask 的 approveKeydown 先消费并 stopPropagation；此处是「焦点意外逃离弹层」
+  //   时的兜底防线，保证 Esc 语义永不退化成「关闭即放行」。
+  if (approveState) {
+    if (e.key === 'Escape') { e.preventDefault(); approveAct('deny'); }
+    return;
+  }
   if (e.key === 'Escape') {
     // 优先级：面板/弹层 > 无干扰 > 沉浸全屏（v2.2 #11/#12 协调）——有弹层先关弹层，绝不被全屏退出抢先。
     if (findOpen) { closeFindBar(); return; } // v2.12：文档内查找条最优先关（Esc 从条上收回焦点到编辑器）

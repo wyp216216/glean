@@ -3636,3 +3636,212 @@ body[data-theme='mo'] {
 .mcp-off-zone .ai-lib-toolbar { margin-bottom: 0; }
 /* disabled 按钮不触发自定义 tooltip（renderer.js 跳过 t.disabled）→ 由外层承载 title */
 .tip-hold { display: inline-flex; }
+
+/* ============================================================
+   v2.13 M2.3b · AI 工具调用卡片（UI 规范块 B）+ 工具执行审批弹层（块 C）
+   权威：docs/v2.13 UI 规范要点.md §B0–B6 / §C0–C8
+   ★ 零硬编码色值：全部走既有令牌（--panel/--bg/--line/--text/--text-dim/--accent/
+     --warning/--warning-bg/--danger/--danger-bg/--font-mono/--motion-*），兼容全部 18 套主题。
+   ★ 减动效：全局闸（styles.css:2411 的 body[data-reduced-motion] 通配符 + :1807 的
+     prefers-reduced-motion 媒体查询）已把过渡/动画时长压 0；本段再补「旋转图标短路」一条。
+   ============================================================ */
+
+/* ---- 组容器（§B5）：多工具按调用顺序纵向堆叠；组左侧 2px 竖线（纯形通道，无色） ---- */
+.ai-tool-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  border-left: 2px solid var(--line);
+  padding-left: 8px;
+}
+.ai-tool-group-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+.ai-tool-group-toggle {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--accent);
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+}
+.ai-tool-group-toggle:hover { color: var(--accent); text-decoration: underline; }
+.ai-tool-group-body { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+
+/* ---- 工具卡（§B3）：与 .ai-diff 视觉同族（圆角 8px / 1px --line / 头行 11px），
+   但语义独立 —— **不复用 .ai-diff class** ---- */
+.ai-tool {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  overflow: hidden;
+  min-width: 0;
+}
+/* 五态第二通道「形」：左边条 3px（与 v2.12 §D2 diff 边条同值，视觉语言统一） */
+.ai-tool[data-state='call']    { box-shadow: inset 3px 0 0 var(--text-dim); }
+.ai-tool[data-state='await']   { box-shadow: inset 3px 0 0 var(--warning); }
+.ai-tool[data-state='ok']      { box-shadow: inset 3px 0 0 var(--accent); }
+.ai-tool[data-state='fail']    { box-shadow: inset 3px 0 0 var(--danger); }
+.ai-tool[data-state='denied']  { box-shadow: inset 3px 0 0 var(--danger); }
+.ai-tool[data-state='aborted'] { box-shadow: inset 3px 0 0 var(--text-dim); }
+.ai-tool-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  font-size: 11px;
+  border-bottom: 1px solid var(--line);
+  cursor: pointer;
+}
+.ai-tool[data-state='await'] .ai-tool-head { background: var(--warning-bg); }
+.ai-tool[data-state='fail'] .ai-tool-head { background: var(--danger-bg); }
+.ai-tool-head:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ai-tool-head[aria-disabled='true'] { cursor: default; }
+.ai-tool-ico { flex: none; font-size: 14px; color: var(--text-dim); }
+.ai-tool-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ai-tool-state { flex: none; font-size: 11px; white-space: nowrap; }
+.ai-tool[data-state='call'] .ai-tool-state    { color: var(--text-dim); }
+.ai-tool[data-state='await'] .ai-tool-state   { color: var(--warning); }
+.ai-tool[data-state='ok'] .ai-tool-state      { color: var(--accent); }
+.ai-tool[data-state='fail'] .ai-tool-state    { color: var(--danger); }
+.ai-tool[data-state='denied'] .ai-tool-state  { color: var(--danger); }
+.ai-tool[data-state='aborted'] .ai-tool-state { color: var(--text-dim); }
+.ai-tool-state-ico { display: inline-block; }
+/* 仅「调用中」的图标旋转（§B2）；减动效短路见文末 */
+.ai-tool[data-state='call'] .ai-tool-state-ico { animation: ai-tool-spin var(--motion-breath) linear infinite; }
+.ai-tool-src { font-size: 10px; color: var(--text-dim); padding: 4px 10px 0; }
+.ai-tool-body { padding: 4px 10px 8px; }
+.ai-tool-sec-title { font-size: 10px; color: var(--text-dim); letter-spacing: .5px; margin: 4px 0 2px; }
+.ai-tool-kv { font-family: var(--font-mono); font-size: 11px; line-height: 1.6; word-break: break-word; }
+.ai-tool-kv .k { color: var(--text-dim); }
+.ai-tool-kv .v { color: var(--text); }
+.ai-tool-kv.is-empty { color: var(--text-dim); }
+/* 结果区（§B4）：默认 6 行截断 + 渐隐遮罩；展开态 320px 内滚（滚动条走全局 --scrollbar-thumb） */
+.ai-tool-result {
+  position: relative;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--text);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.ai-tool-result.is-clipped { max-height: 106px; overflow: hidden; }
+.ai-tool-result.is-clipped::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 32px;
+  background: linear-gradient(to bottom, transparent, var(--panel));
+  pointer-events: none;
+}
+.ai-tool-result.is-expanded { max-height: 320px; overflow-y: auto; }
+.ai-tool-result.is-empty .ai-tool-result-text { color: var(--text-dim); }
+.ai-tool-more {
+  display: block;
+  margin: 4px 0 0 auto;
+  font-size: 11px;
+  color: var(--accent);
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+}
+.ai-tool-more:hover { color: var(--accent); text-decoration: underline; }
+.ai-tool-full {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--text);
+}
+@keyframes ai-tool-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+
+/* ---- 审批弹层（§C1/§C2/§C3/§C5）：独立层 #approve-mask（外壳类 .modal-mask）+ .modal.approve ---- */
+.modal.approve { width: 480px; max-width: 92vw; }
+.approve-desc { min-width: 0; }
+.approve-risk {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 1.6;
+  border-radius: 6px;
+  padding: 6px 8px;
+  margin-bottom: 8px;
+}
+.approve-risk.tone-read { color: var(--text-dim); background: transparent; }
+.approve-risk.tone-warn { color: var(--warning); background: var(--warning-bg); }
+.approve-risk.tone-danger { color: var(--danger); background: var(--danger-bg); }
+.approve-risk-ico { flex: none; }
+.approve-risk-txt { min-width: 0; word-break: break-word; }
+.approve-meta { font-size: 11.5px; line-height: 1.9; margin-bottom: 8px; }
+.approve-meta-row { display: flex; gap: 8px; }
+.approve-meta-k { flex: none; width: 40px; color: var(--text-dim); }
+.approve-meta-v { flex: 1; min-width: 0; color: var(--text); word-break: break-word; }
+.approve-sec-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 10px;
+  color: var(--text-dim);
+  letter-spacing: .5px;
+  margin: 4px 0 2px;
+}
+.approve-more {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--accent);
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+}
+.approve-more:hover { color: var(--accent); text-decoration: underline; }
+.approve-args {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  padding: 6px 8px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.approve-kv { display: flex; gap: 6px; font-family: var(--font-mono); font-size: 11px; line-height: 1.6; padding: 1px 0; }
+.approve-kv .k { flex: none; color: var(--text-dim); }
+.approve-kv .v { flex: 1; min-width: 0; color: var(--text); word-break: break-all; white-space: pre-wrap; }
+.approve-kv .v.is-hot { color: var(--danger); }
+/* §C5：危险级的高危参数（命令 / 路径 / URL）加 --danger 左边条 2px —— 形通道，不只靠色 */
+.approve-kv.is-hot { border-left: 2px solid var(--danger); padding-left: 6px; }
+.approve-kv.is-empty { color: var(--text-dim); }
+.approve-note { font-size: 11px; color: var(--text-dim); line-height: 1.7; margin-top: 8px; }
+.approve-count { font-size: 11px; color: var(--text-dim); margin-top: 10px; font-variant-numeric: tabular-nums; }
+.approve-actions { display: flex; align-items: center; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+/* §C2：主按钮（允许一次）末位且最右；其余三档靠左。仅主面板用 is-main（二次确认面板不位移） */
+.approve-actions.is-main button.primary { margin-left: auto; }
+.approve-confirm { font-size: 12px; line-height: 1.8; color: var(--text); }
+
+/* ---- 减动效：本段「旋转图标」短路（其余过渡 / 动画由全局闸压 0） ---- */
+body[data-reduced-motion] .ai-tool[data-state='call'] .ai-tool-state-ico { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  .ai-tool[data-state='call'] .ai-tool-state-ico { animation: none; }
+}
