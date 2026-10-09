@@ -927,19 +927,30 @@ body.side-tools-folded #type-dock .type-dock-head { display: none; }
 }
 
 /* ===== v2.16 M2-b1：顶栏三区化（.tb-left/.tb-mid/.tb-right）===== */
-/* 三区容器：左（品牌 + 导航 + 标题，定宽）/ 中（命令入口，弹性居中）/ 右（动作区 + 次级托盘，定宽）。
+/* 三区容器：左（品牌 + 导航 + 标题，可收缩）/ 中（命令入口，弹性居中 + 宽度下限）/ 右（动作区，定宽；托盘为下拉）。
    零字面色值（全走 --panel/--line/--text/--text-dim/--accent/--accent-soft/--bg），字号只用既有档；
-   顶栏高度**不变**：三区不设纵向 padding，仍由 #topbar 的 8px 上下内边距决定。 */
+   顶栏高度**不变**：三区不设纵向 padding，仍由 #topbar 的 8px 上下内边距决定。
+   ★ 与派单稿 §2.4 的偏差：稿给 `.tb-left{flex:none}`。真机实测窄窗（900px）下，若左区定宽且标题
+   max-width 取 38vw/320px，中区命令入口会被压到 ~43px。故左区改为 `0 1 auto`（窄窗先让标题让位）
+   + 中区加 `min-width:200px` 下限，保证 #cmd-trigger 任何宽度下 ≥200px 可用。 */
 .tb-left,
 .tb-mid,
 .tb-right { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.tb-left { flex: none; }
-.tb-mid { flex: 1; justify-content: center; }
-.tb-right { flex: none; }
+/* 左区可收缩（0 1 auto）：窗口变窄时**先让标题让位**，绝不把中区命令入口挤没。
+   （若写 flex:none，长标题会把 #cmd-trigger 压到几十 px → 不可用。） */
+.tb-left { flex: 0 1 auto; min-width: 0; }
+/* 中区给一个宽度下限（flex:1 + min-width）：剩余空间给它，且窄窗也不被压扁 */
+.tb-mid { flex: 1; min-width: 200px; justify-content: center; }
+/* 右区定宽；position:relative 作 #topbar-tray 下拉的定位锚 */
+.tb-right { flex: none; position: relative; }
+/* 左区里只有 #now-title 允许收缩，其余（品牌 / 分隔 / 上一篇 / 下一篇）定宽不压扁 */
+#topbar .tb-left > .brand,
+#topbar .tb-left > .tb-sep,
+#topbar .tb-left > button { flex: none; }
 /* 左区 1px 竖分隔（走 --line） */
 .tb-sep { flex: none; width: 1px; align-self: stretch; margin: 2px 4px; background: var(--line); }
 /* 长标题不许把中区挤飞（min-width:0 + 省略号已在 #now-title 上，此处补上限） */
-#topbar .tb-left #now-title { max-width: min(38vw, 320px); }
+#topbar .tb-left #now-title { max-width: min(20vw, 200px); }
 /* 中区命令入口：仿输入框的 <button>（★ 不用真 input，避免抢焦点 / 触发 inInput 守卫）。
    选择器用 #topbar .tb-cmd（1,1,0）压过 #topbar button（1,0,1），保住 no-drag 等继承属性。 */
 #topbar .tb-cmd {
@@ -968,10 +979,28 @@ body.side-tools-folded #type-dock .type-dock-head { display: none; }
   flex: none; font-size: 10px; color: var(--text-dim);
   border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; background: var(--panel);
 }
-/* 右区次级工具托盘（默认 .hidden；由 #btn-topbar-fold → applyTopbarCompact 与 settings.topbarCompact 同步开合） */
+/* 右区次级工具托盘（默认 .hidden；由 #btn-topbar-fold → applyTopbarCompact 与 settings.topbarCompact 同步开合）。
+   ★ 定位为**绝对定位下拉**，不是内联 item：托盘若内联，展开时会把 .tb-mid 命令入口挤到几十 px
+   （真机实测 A4：内联展开态 #cmd-trigger 仅 61.7px，而顶栏可用宽 1095px）。绝对定位后托盘脱离
+   文档流 → 中区宽度不再受其影响；且顶栏高度**不变**（下拉浮在内容之上，不撑高、不占位）。
+   锚点 = .tb-right 的 position:relative（见上）。 */
 #topbar .topbar-tray {
-  display: flex; align-items: center; gap: 6px;
-  padding-left: 6px; border-left: 1px solid var(--line);
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 31; /* 顶栏衍生层：与 .topbar-stash(31) 同层，高于 #ctx-menu(30)，低于 .ai-pane/.theme-panel(32) */
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  min-width: 152px;
+  margin-top: 8px; /* = #topbar 的下内边距：让下拉顶边与顶栏底边齐平（top:100% 是 .tb-right 底，尚在顶栏 padding 内） */
+  padding: 6px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px var(--shadow);
+  -webkit-app-region: no-drag; /* 下拉浮出顶栏拖拽区，兜底确保可点（顶栏内一切可点元素必须 no-drag） */
 }
 /* ===== /v2.16 M2-b1 ===== */
 
