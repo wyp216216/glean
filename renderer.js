@@ -571,6 +571,7 @@ let settings = { theme: 'auto', fontSize: 16, lineHeight: 2, mode: 'read', sideb
   // v2.2 渲染层新增（真正的默认值由主进程 loadSettings 兜底下发，此处仅为 init 前的访问安全）
   tagSelection: {},                                             // { [libraryId]: tagId | '' } 标签跨库记忆（§14.5）
   sidebarCollapsed: false, topbarCollapsed: false,              // v2.4 C1/C2 界面收纳
+  sidebarLevel: 0,                                              // v2.16 M3-a 侧栏三档折叠（0 卡片列 / 1 48px 圆标条 / 2 全隐藏；sidebarCollapsed 是它的派生量）
   sidebarPanelFold: false,                                      // v2.6 R11 侧栏工具区整块折叠（false=展开）
   topbarCompact: true,                                          // v2.5 R1 顶栏次级控件收纳（默认极简）
   mindmapStyle: 'mono',                                         // v2.5 R6 脑图风格
@@ -767,7 +768,7 @@ const SHORTCUTS = [
   { group: '视图', items: [
     // v2.16 M2-a：命令面板占全局 Ctrl+K；原「插入链接」迁到 Ctrl+Shift+K（见下方编辑组）
     { keys: ['Ctrl', 'K'], label: '命令面板' },
-    { keys: ['Ctrl', '\\'], label: '侧边栏 开/收' },
+    { keys: ['Ctrl', '\\'], label: '侧边栏 三档切换' },
     { keys: ['Ctrl', 'Shift', '\\'], label: '顶部工具栏 开/收' },
     // v2.12 键位改向（用户拍板）：Ctrl+Shift+F 由「无干扰模式」改为「全库搜索」；无干扰挪到 Ctrl+Shift+Z
     { keys: ['Ctrl', 'Shift', 'F'], label: '全库搜索' },
@@ -3262,6 +3263,7 @@ async function refresh(silent) {
   // v2.9 P3：类型视图下数据源变化（切库 / 外部文件变更 / 新建 / 删除）→ 总览页图表随侧栏同步重取。
   // 只在「已渲染过一次」时动作（overviewData 非空），避免启动时与 setView 的首次取数重复一遍。
   if (ovVisible() && overviewData && isTypeView(view)) ovRender(view);
+  renderRailDots(); // v2.16 M3-a：数据/视图变化后同步圆标条（覆盖 tree / diary / todo 等不调 renderList 的档）
 }
 
 function resolveInitialFile() {
@@ -4003,6 +4005,9 @@ function applyListStagger(animate) {
 function renderList(silent) {
   const kw = currentKw();
   listEl.innerHTML = '';
+  // v2.16 M3-a：#rail-dots 与 #list 同一显示集（items + matchesFilters 口径）→ 列表每次重渲都同步圆标条，
+  //   保证搜索 / 类型胶囊 / 日期过滤等直接调 renderList 的入口也把圆标条一起收口（含下方两条 early return 分支）。
+  renderRailDots();
   if (fulltextEl.checked && kw) {
     renderFulltext(kw, silent);
     return;
@@ -4140,6 +4145,67 @@ function isoWeekNo(iso) {
   return 1 + Math.round(((thu - firstThu) / 86400000 - 3 + fday) / 7);
 }
 
+// ===== v2.16 M3-a：48px 首字圆标条（#rail-dots）=====
+// 侧栏三档折叠的中间档：卡片列 → 48px 圆标条 → 全隐藏。
+// ★ 取代 v2.9 用户验证过的「列表条」（body.sidebar-listbar / SIDEBAR_LISTBAR_VIEWS）——
+//   逐字说明：sidebar-listbar 已被圆标条取代（旧分支与常量一并删除，见 applyCollapse）。
+// 每个「#list 显示集」内的文档一个 .doc-dot（同一 items + matchesFilters 口径，含搜索 / 类型 / 日期过滤）。
+//   · 首字 = 标题首个非空白字符（CJK / 英文 / 数字都取首个字符；空标题回落 •）
+//   · .on   = 当前文档（currentRel）
+//   · title = 标题 · 日期 · 字数（当前文档末尾追加「（当前）」）
+//   · .g    = 分组指示：每组**最后一条**加 <span class="g">▾</span>（分组口径与 renderList 的
+//             listGroupOf 同源，组序含 sink 沉底同款）
+//   · 点击 → openFile()（与 #list 卡片点击同一条打开路径，不新写打开逻辑）
+//   容器 `.rail-dots` 仅在 body.sidebar-rail 下 display:flex，自身 overflow-y:auto —— rail 总高不撑破侧栏。
+function railDotTitle(it) {
+  const bits = [];
+  bits.push(String(it.title || it.name || '').trim() || '（无标题）');
+  if (it.date) bits.push(it.date);
+  const w = Number(it.words); // v2.16 M3-a：主进程 excerpts:list 顺带下发的正文去空白字符数
+  if (w > 0) bits.push(w + ' 字');
+  let s = bits.join(' · ');
+  if (it.file === currentRel) s += '（当前）';
+  return s;
+}
+function renderRailDots() {
+  if (!railDotsEl) return; // index.html 未挂载 / vm stub 缺容器 → 静默（不抛）
+  railDotsEl.innerHTML = '';
+  const kw = currentKw();
+  const shown = items.filter((it) => matchesFilters(it, kw));
+  if (!shown.length) return;
+  // 分组：先见即建桶 + sink 沉底（与 renderList 完全同款，保证圆标条与卡片列组序一致）
+  const buckets = new Map();
+  const order = [];
+  for (const it of shown) {
+    const g = listGroupOf(it);
+    if (!buckets.has(g.key)) { buckets.set(g.key, { sink: !!g.sink, items: [] }); order.push(g.key); }
+    buckets.get(g.key).items.push(it);
+  }
+  const groupKeys = order.filter((k) => !buckets.get(k).sink).concat(order.filter((k) => buckets.get(k).sink));
+  for (const gk of groupKeys) {
+    const g = buckets.get(gk);
+    for (let i = 0; i < g.items.length; i++) {
+      const it = g.items[i];
+      // v2.16 M3-a：用 <button> 而非 <div @click>（前端红线：有语义标签就不得用 div 承接点击；
+      //   原生 button 自带 Enter/Space 激活 + :focus-visible，视觉由 .doc-dot 重置为 32px 圆）。
+      const dot = document.createElement('button');
+      dot.type = 'button';
+      dot.className = 'doc-dot' + (it.file === currentRel ? ' on' : '');
+      dot.title = railDotTitle(it);
+      const t = String(it.title || it.name || '').trim();
+      dot.appendChild(document.createTextNode(t ? Array.from(t)[0] : '•'));
+      if (i === g.items.length - 1) { // 每组最后一条 = 组末（设计稿 :849）
+        const gm = document.createElement('span');
+        gm.className = 'g';
+        gm.textContent = '▾';
+        dot.appendChild(gm);
+      }
+      dot.addEventListener('click', () => openFile(it.file));
+      railDotsEl.appendChild(dot);
+    }
+  }
+}
+
 // ===== v2.3 B7 列表指示条（06 §15.2.7，修正 #8）=====
 // 全列表共享一条绝对定位竖条：translateY 过渡（normal 档），height 直接赋值不动画（只动 transform/opacity）。
 function updateListIndicator(instant, autoScroll) {
@@ -4259,6 +4325,7 @@ async function openFile(rel, keepOverview) {
   persist({ lastFile: { libraryId: activeLibId, rel } }); // §E3 边界 5：只记文档，不因总览写 lastFile
   renderTree();
   if (inListPaneView()) renderList(); // v2.9 P2：note / meeting 复用 #list，打开文档后 active 高亮要跟上
+  renderRailDots(); // v2.16 M3-a：当前文档变化 → 圆标条 .on 跟随（tree / diary / todo 等非列表档也覆盖）
   updateOverview(); // 统一收口：总览 / 文档区 / #empty-state 归属（keepOverview 时补回接管）
   // v2.11 R-B5：切文档同步刷新 AI 作用域（原先只能等开面板 / 编辑操作时才刷，切文档后标签陈旧）
   if (aiPaneEl && aiPaneEl.classList.contains('open')) renderAiScope();
@@ -4708,7 +4775,7 @@ const CMD_ITEMS = [
   { id: 'mindmap',      group: '顶栏', label: '脑图预览',           hint: '',             alias: '脑图 思维导图 mindmap',    run: () => { const b = el('btn-mindmap'); if (b) b.click(); } },
   { id: 'export',       group: '顶栏', label: '导出',               hint: '',             alias: '导出 export',              run: () => { const b = el('btn-export'); if (b) b.click(); } },
   { id: 'theme',        group: '顶栏', label: '主题',               hint: '',             alias: '主题 换肤 theme',          run: () => { const b = el('btn-theme'); if (b) b.click(); } },
-  { id: 'sidebar',      group: '布局', label: '侧栏 开/收',         hint: 'Ctrl+\\',      alias: '侧栏 侧边栏 sidebar',      run: () => toggleSidebar() },
+  { id: 'sidebar',      group: '布局', label: '侧栏 三档切换',       hint: 'Ctrl+\\',      alias: '侧栏 侧边栏 sidebar',      run: () => toggleSidebar() },
   { id: 'topbar-fold',  group: '布局', label: '顶栏功能按钮 收/展', hint: '',             alias: '顶栏 功能按钮 折叠 fold',  run: () => { const b = el('btn-topbar-fold'); if (b) b.click(); } },
   { id: 'mode-read',    group: '模式', label: '阅读模式',           hint: '',             alias: '阅读 模式 read',           run: () => { const b = el('btn-mode-read'); if (b) b.click(); } },
   { id: 'mode-edit',    group: '模式', label: '编辑模式',           hint: 'Ctrl+E',       alias: '编辑 模式 edit',           run: () => { const b = el('btn-mode-edit'); if (b) b.click(); } },
@@ -9029,7 +9096,7 @@ document.addEventListener('keydown', async (e) => {
     return;
   }
   if (mod && e.key === '\\') {
-    // v2.4 C1/C2：Ctrl+\ 侧边栏、Ctrl+Shift+\ 顶栏（收纳开关）
+    // v2.4 C1/C2：Ctrl+\ 侧边栏、Ctrl+Shift+\ 顶栏（收纳开关）；v2.16 M3-a：侧栏改三档循环
     e.preventDefault();
     if (e.shiftKey) toggleTopbar();
     else toggleSidebar();
@@ -11229,31 +11296,46 @@ const fabBallEl = el('fab-ball');
 const fabMenuEl = el('fab-menu');
 const fabMaskEl = el('fab-mask');
 
+// v2.16 M3-a：侧栏折叠档位（0 卡片列 / 1 48px 圆标条 / 2 全隐藏）—— settings.sidebarLevel 是唯一真源，
+//   settings.sidebarCollapsed 保留为**派生量**（= level === 2；名字不许删：老门禁 _check_asar* 的
+//   /sidebarCollapsed/ 与 _check_v211 的逐字行依赖它）。init() 已归一迁移，这里再兜一层，防未归一路径。
+function sidebarLevelOf() {
+  const lv = settings.sidebarLevel;
+  return (lv === 0 || lv === 1 || lv === 2) ? lv : (settings.sidebarCollapsed ? 2 : 0);
+}
 function applyCollapse() {
-  // v2.9 用户验证反馈（2026-09-22）：列表类视图下收侧栏 → 收成「列表条」——只藏导航件
-  // （库行/工具区/类型 dock/同步栏），#list 卡片列表留在屏上可继续点；树 / 待办视图维持整收。
-  const listbar = !!settings.sidebarCollapsed && SIDEBAR_LISTBAR_VIEWS.includes(view);
-  document.body.classList.toggle('sidebar-listbar', listbar);
-  document.body.classList.toggle('sidebar-collapsed', !!settings.sidebarCollapsed && !listbar);
+  // v2.16 M3-a：两级 → 三级折叠。
+  //   level 1 = 48px 首字圆标条（body.sidebar-rail，取代 v2.9 的「列表条」）；
+  //   level 2 = 全隐藏（body.sidebar-collapsed，语义与现状一致：margin-left:-320px + #sidebar-hotzone 热区不动）。
+  //   ★ sidebar-listbar 已被圆标条取代 → 旧分支与 SIDEBAR_LISTBAR_VIEWS 常量一并删除；中间档现在与
+  //     视图无关（任何视图下都收成同一条圆标条，不再有「仅列表类视图才列表条」的条件）。
+  const level = sidebarLevelOf();
+  document.body.classList.toggle('sidebar-rail', level === 1);
+  document.body.classList.toggle('sidebar-collapsed', level === 2);
   document.body.classList.toggle('topbar-collapsed', !!settings.topbarCollapsed);
   document.body.classList.remove('sidebar-peek', 'topbar-peek');
-  if (btnSbRestore) btnSbRestore.classList.toggle('hidden', !listbar);
+  // #btn-sb-restore：设计稿「保留为图标条态 » 钮」→ 仅 level 1 显示
+  if (btnSbRestore) btnSbRestore.classList.toggle('hidden', level !== 1);
   // v2.11 R-B8 真机修（2026-09-22）：侧栏折叠联动——整收时左停靠 inset 归 0，面板重摆贴屏左；
   // 正文可用宽度变了（整收/展开改变 flex 兄弟占位，见 styles.css 正文让位规则）→ 补触发 ECharts 重排（window resize 挂不住容器变化）。
   if (aiDock && aiDock.side === 'left') { paintAiDockRect(); ovResizeCharts(); }
+  renderRailDots(); // v2.16 M3-a：形态切换时按需重算圆标条（.on 跟随 currentRel / 显示集）
 }
-// 侧栏主面板为 #list（文档卡片列表）的视图集合——收侧栏时走「列表条」形态；todo 用独立面板，整收
-const SIDEBAR_LISTBAR_VIEWS = ['list', 'note', 'meeting', 'diary'];
+// v2.16 M3-a：48px 圆标条容器（index.html #sidebar 内，#type-dock 之后）
+const railDotsEl = el('rail-dots');
 const btnSbRestore = el('btn-sb-restore');
 function toggleSidebar() {
-  persist({ sidebarCollapsed: !settings.sidebarCollapsed });
+  // v2.16 M3-a：三档循环 0 → 1 → 2 → 0（取代原「开/收」两态）。
+  //   三个入口（#tb-sidebar-toggle / #btn-sb-restore / Ctrl+\）全部只调本函数，不复制逻辑。
+  const next = (sidebarLevelOf() + 1) % 3;
+  persist({ sidebarLevel: next, sidebarCollapsed: next === 2 });
   applyCollapse();
   syncFabItems();
 }
-// v2.9：列表条形态下的「展开侧栏」入口（完整侧栏恢复）
+// v2.9 → v2.16 M3-a：图标条态（level 1）下的「» 」钮（完整侧栏 → 下一档）
 if (btnSbRestore) btnSbRestore.addEventListener('click', (e) => { e.stopPropagation(); toggleSidebar(); });
-// v2.16 M2-b2：顶栏左区常驻「侧栏 开/收」钮（设计稿 .tb-ic「☰」）——复用 toggleSidebar()，不复制逻辑。
-//   与 #btn-sb-restore 同一入口（单一真源：settings.sidebarCollapsed → applyCollapse → body class）。
+// v2.16 M2-b2：顶栏左区常驻「侧栏 三档切换」钮（设计稿 .tb-ic「☰」）——复用 toggleSidebar()，不复制逻辑。
+//   与 #btn-sb-restore 同一入口（单一真源：settings.sidebarLevel → applyCollapse → body class）。
 const tbSidebarToggleEl = el('tb-sidebar-toggle');
 if (tbSidebarToggleEl) tbSidebarToggleEl.addEventListener('click', (e) => { e.stopPropagation(); toggleSidebar(); });
 function toggleTopbar() {
@@ -11673,7 +11755,7 @@ const FAB_ACTIONS = [
     if (!currentRel) { toast('先选一篇文档再编辑'); return; }
     requestMode(mode === 'edit' ? 'read' : 'edit');
   } },
-  { id: 'sidebar', icon: '☰', title: '侧边栏 开/收（Ctrl+\\）', run: toggleSidebar },
+  { id: 'sidebar', icon: '☰', title: '侧边栏 三档切换（Ctrl+\\）', run: toggleSidebar },
   { id: 'topbar', icon: '▤', title: '顶部工具栏 开/收（Ctrl+Shift+\\）', run: toggleTopbar },
   // v2.7 R1：不再代理 btn-theme.click()——合成事件继续冒泡会撞上 document 级关闭监听，
   // 面板刚开就被关（「闪一下设置不了」）。改为直调统一入口，并把悬浮球项本身当作定位锚。
@@ -11696,7 +11778,7 @@ function syncFabItems() {
     const act = FAB_ACTIONS.find((a) => a.id === b.dataset.act);
     if (!act) return;
     let on = false;
-    if (act.id === 'sidebar') on = !settings.sidebarCollapsed;
+    if (act.id === 'sidebar') on = sidebarLevelOf() !== 2; // v2.16 M3-a：level 0/1 均视为「侧栏可见」（level 2 全隐藏才灭）
     else if (act.id === 'topbar') on = !settings.topbarCollapsed;
     else if (act.id === 'mode') on = mode === 'edit';
     else if (act.id === 'diary') on = view === 'diary';      // R3 新增
@@ -13067,6 +13149,15 @@ async function openHistoryPanel(rel) {
 (async function init() {
   settings = await window.api.getSettings();
   if (settings.syntaxHelp === undefined) settings.syntaxHelp = true;
+  // v2.16 M3-a：侧栏三档折叠状态归一（老配置迁移）——老用户磁盘上只有布尔 sidebarCollapsed、没有
+  //   sidebarLevel。首次读到 sidebarLevel 缺失/非法时映射：sidebarCollapsed true → 2（全隐藏）、
+  //   false → 0（卡片列）；再把派生量 sidebarCollapsed 回填为 (level === 2)。
+  //   ★ sidebarCollapsed 这个名字必须保留（老门禁 _check_asar* 的 /sidebarCollapsed/ 依赖 main.js，
+  //     渲染层这行派生赋值保证内存态自洽；真正写盘由 toggleSidebar 的 persist 落两键）。
+  if (settings.sidebarLevel !== 0 && settings.sidebarLevel !== 1 && settings.sidebarLevel !== 2) {
+    settings.sidebarLevel = settings.sidebarCollapsed ? 2 : 0;
+  }
+  settings.sidebarCollapsed = settings.sidebarLevel === 2;
   // v2.2 主进程通知（userData 迁移回退等）→ toast
   try { window.api.onAppNotice((msg) => toast(msg, true)); } catch (_) {}
   applyTheme();
