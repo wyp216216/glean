@@ -132,7 +132,7 @@ hasTeeth('B1 动作路由到既有函数',
   R, R.replace("run: () => v215ToggleWrap('==')", "run: () => v215ToggleWrapX('==')"));
 hasTeeth('B3 syncSelbar 挂 cursorActivity',
   (src) => { const b = sliceBetween(src, 'v2.16 M4-2：选区浮动工具条跟随', 'textarea 同形接口'); return b.indexOf("cm.on('cursorActivity'") >= 0 && b.indexOf('syncSelbar') >= 0; },
-  R, R.replace("  cm.on('cursorActivity', () => { syncSelbar(); });\n", ''));
+  R, R.replace("  cm.on('cursorActivity', () => { syncSelbar(); syncSlash(); });\n", ''));
 
 // ============================================================================
 section('C. ★ R4 命门：容器 mousedown 委托无条件 preventDefault（保住 CM 选区）');

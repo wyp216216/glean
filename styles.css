@@ -3529,6 +3529,30 @@ body.reader-clean.reader-peek #ghost-brand { opacity: 0; } /* 浮现条接管品
 #content mark.md-mark { background: var(--accent-soft); color: inherit; border-radius: 4px; padding: 0 2px; }
 /* ===== /v2.16 M4-2 ===== */
 
+/* ===== v2.16 M4-3：/ 斜杠命令菜单（编辑态）=====
+   圆角 / 字号 / 阴影全部映射真机既有档（面板 8px、图标方框 6px、字号 11/12/13、--shadow）；
+   零字面色值（全走变量表）；z-index:30 = #ctx-menu / #selbar 同层（设计稿值）。 */
+#slash {
+  position: fixed;
+  z-index: 30;
+  width: 300px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 10px 30px var(--shadow);
+  overflow: hidden;
+}
+#slash .sh { font-size: 11px; color: var(--text-dim); padding: 8px 12px 4px; }
+#slash .si { display: flex; align-items: center; gap: 9px; padding: 7px 12px; font-size: 13px; color: var(--text); cursor: pointer; }
+#slash .si .sic {
+  width: 24px; height: 24px; border-radius: 6px; background: var(--bg); border: 1px solid var(--line);
+  display: flex; align-items: center; justify-content: center; font-size: 12px; color: var(--text-dim);
+}
+#slash .si .hint { margin-left: auto; font-size: 11px; color: var(--text-dim); }
+#slash .si.on { background: var(--accent-soft); }
+#slash .si.on .sic { border-color: var(--accent); color: var(--accent); }
+/* ===== /v2.16 M4-3 ===== */
+
 .edge-hotzone { position: fixed; z-index: 30; background: transparent; display: none; }
 body.sidebar-collapsed #sidebar-hotzone { display: block; left: 0; top: 0; bottom: 0; width: 6px; }
 body.topbar-collapsed #topbar-hotzone {

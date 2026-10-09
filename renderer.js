@@ -108,6 +108,8 @@ const themePanelEl = el('theme-panel');
 const insertPanelEl = el('insert-panel');
 // v2.16 M4-2：选区浮动工具条容器（编辑态；按钮由 buildSelbar() 动态生成，见文件后段 M4-2 区段）
 const selbarEl = el('selbar');
+// v2.16 M4-3：/ 斜杠命令菜单容器（编辑态；条目由 buildSlash() 动态生成，见文件后段 M4-3 区段）
+const slashEl = el('slash');
 const syntaxBarEl = el('syntax-bar');
 const syntaxHintEl = el('syntax-hint');
 const imgSyntaxHintEl = el('syntax-img-hint'); // v2.15 第 5 件：/img 斜杠指令行内提示（复用语法条，不另造浮层）
@@ -206,13 +208,14 @@ function initCodeMirror() {
   });
   // scroll → 容器 scroll 事件桥：既有「编辑器滚动 → 预览同频 / 编辑态滚动记忆」靠它
   cm.on('scroll', () => { try { editorEl.dispatchEvent(new Event('scroll')); } catch (_) {} });
-  // v2.16 M4-2：选区浮动工具条跟随（唯一真源 syncSelbar；滚动用 rAF 合并高频事件，不做全隐）
-  cm.on('cursorActivity', () => { syncSelbar(); });
+  // v2.16 M4-2：选区浮动工具条跟随（唯一真源 syncSelbar） + v2.16 M4-3：/ 斜杠菜单跟随（唯一真源 syncSlash）；
+  //   滚动用 rAF 合并高频事件，不做全隐
+  cm.on('cursorActivity', () => { syncSelbar(); syncSlash(); });
   cm.on('focus', () => { syncSelbar(); });
   cm.on('blur', () => { syncSelbar(); });
   cm.on('scroll', () => {
     if (selbarScrollRaf) return;
-    selbarScrollRaf = requestAnimationFrame(() => { selbarScrollRaf = 0; syncSelbar(); });
+    selbarScrollRaf = requestAnimationFrame(() => { selbarScrollRaf = 0; syncSelbar(); syncSlash(); });
   });
   // —— textarea 同形接口（代理到 CM API）——
   Object.defineProperty(editorEl, 'value', {
@@ -4590,6 +4593,7 @@ async function setMode(m) {
   if (aiPaneEl && aiPaneEl.classList.contains('open')) renderAiScope();
   syncReaderChrome(); // v2.16 M4-1b：模式切换收口「阅读态零 chrome」（唯一真源 = mode）
   syncSelbar();       // v2.16 M4-2：模式切换收口选区浮条（非编辑态 / 无选区自然隐藏）
+  syncSlash();        // v2.16 M4-3：模式切换收口 / 斜杠菜单（非编辑态自然关闭）
 }
 btnModeRead.addEventListener('click', (e) => { e.stopPropagation(); requestMode('read'); });
 btnModeEdit.addEventListener('click', (e) => { e.stopPropagation(); requestMode('edit'); });
@@ -4691,6 +4695,15 @@ const MD_SYNTAX = [
     ],
   },
 ];
+
+// v2.16 M4-3：按 label 从 MD_SYNTAX 取条目（斜杠菜单复用「表格 / 图片 / 待办」的 insert/tail，
+//   **禁止把字面值抄进菜单表**——双真源会「改一处漏一处」）。找不到返回 null。
+function mdSyntaxItem(label) {
+  for (const g of MD_SYNTAX) {
+    for (const it of (g.items || [])) if (it.label === label) return it;
+  }
+  return null;
+}
 
 // 行首特征 → 当前行的语法提示（编辑时实时更新）
 const LINE_RULES = [
@@ -8593,6 +8606,7 @@ function enterZen(silent) {
   syncStatusButtons();
   updateOverview(); // v2.9 P3（§E3 边界 3）：zen 下不渲染总览（updateOverview 内含 zenActive() 判据）
   syncSelbar();     // v2.16 M4-2：进 zen 即收选区浮条（按 mode/zen 自然隐藏）
+  syncSlash();      // v2.16 M4-3：进 zen 即关 / 斜杠菜单
   if (!silent) toast('无干扰模式 · 按 Esc 或移鼠标到顶部退出');
 }
 function exitZen() {
@@ -9077,6 +9091,9 @@ document.addEventListener('click', (e) => {
   if (!shortcutPanelEl.classList.contains('hidden') && !shortcutPanelEl.contains(e.target) && e.target !== statusShortcutsEl) {
     closeShortcuts(); // v2.2 #12 快捷键面板：点击外部关闭
   }
+  if (!slashEl.classList.contains('hidden') && !slashEl.contains(e.target)) {
+    closeSlash(); // v2.16 M4-3：/ 斜杠菜单点击外部关闭
+  }
 });
 
 // ===== 搜索 =====
@@ -9151,12 +9168,14 @@ document.addEventListener('keydown', async (e) => {
       || !themePanelEl.classList.contains('hidden')
       || !insertPanelEl.classList.contains('hidden')
       || !cmdPaletteEl.classList.contains('hidden') // v2.16 M2-a：命令面板并入统一收口
+      || !slashEl.classList.contains('hidden')      // v2.16 M4-3：/ 斜杠菜单（主动弹出面板，与 #selbar 的「附属态」语义不同）
       || !el('modal-mask').classList.contains('hidden');
     hideCtxMenu();
     tocPanelEl.classList.add('hidden');
     hideThemePanel();
     hideInsertPanel();
     closeCmdPalette(); // v2.16 M2-a：Esc 关命令面板（焦点从输入框收回 body）
+    closeSlash();      // v2.16 M4-3：Esc 关 / 斜杠菜单
     // v2.8 S1 复审修：本分支必须排在「先关浮层」之后。原实现把它插在浮层清理之前，
     // 于是待办视图开着主题面板/大纲/插入面板时按 Esc → 视图跳回 list 而浮层不关，
     // 违反上文自述优先级「有弹层先关弹层」。有关闭动作发生过就不再抢后续 Esc 语义。
@@ -9509,6 +9528,14 @@ function v215ToggleCodeFence() {
   }
 }
 
+// v2.16 M4-3：斜杠菜单「数学公式」落点——插入块级公式围栏，光标落在两条 $$ 之间的空行
+function v216InsertMathBlock() {
+  if (!cm) return;
+  const s = editorEl.selectionStart, e = editorEl.selectionEnd;
+  const t = '$$\n\n$$';
+  v215ApplyEdit(s, e, t, s + 3, s + 3); // s+3 = '$$' + '\n' 之后，正好在两条换行之间的空行上
+}
+
 // ==================================================================
 // v2.15 第 3 件：右键菜单「AI 快捷指令」组（仅 mode==='edit' 且已打开文档时出现）
 //   作用域与面板内快捷按钮同口径：有非空选区 → 选区；无选区 → 取**光标所在段落**
@@ -9622,6 +9649,172 @@ function hideSelbar() {
 buildSelbar();
 // 窗口失焦：隐藏（选区附属态，失焦即收）
 window.addEventListener('blur', hideSelbar);
+
+// ==================================================================
+// v2.16 M4-3：/ 斜杠命令菜单（行首独占触发，6 动作，捕获阶段接管键盘）
+//   目的：为 M4-4「删 #syntax-bar」补齐另一半替代品（#syntax-bar 本批一行不动）。
+//   触发（R1，行首独占）：编辑态下当前行行首到光标以 '/' 起、query 无空白、光标右侧行内无余文。
+//   键盘（R2）：在 #editor 上装**捕获阶段** keydown。CM5 把键绑在 #editor 的**后代**隐藏 textarea 上
+//     → 捕获阶段必然先于 CM；CM 只对已处理键 preventDefault、**不 stopPropagation**。
+//   ★ Esc 必须 stopPropagation —— 否则冒泡到全局 Esc 收口（hadPanel 那段）会连带关掉别的浮层。
+// ==================================================================
+const SLASH_W = 300;
+const SLASH_ITEMS = [
+  { icon: '✦', label: '让 AI 续写', hint: 'Tab', run: () => runCtxAi('continue') },
+  // 表格 insert 以 '\n' 开头（本意「接在已有文字后另起一行」）；行首 /query 删掉后该行已空 →
+  //   会多留一个空行，故此处剥掉一个前导 '\n'（R3）。字面值一律经 mdSyntaxItem 取，禁止抄进菜单表。
+  { icon: '▦', label: '表格', hint: '/table',
+    run: () => { const it = mdSyntaxItem('表格（3 列）'); if (it) insertText(it.insert.replace(/^\n/, ''), it); } },
+  { icon: '{ }', label: '代码块', hint: '/code', run: () => v215ToggleCodeFence() },
+  { icon: '🖼', label: '图片', hint: '/img',
+    run: () => { const it = mdSyntaxItem('图片'); if (it) insertText(it.insert, it); } },
+  { icon: '✓', label: '待办', hint: '/todo',
+    run: () => { const it = mdSyntaxItem('待办未完成'); if (it) insertText(it.insert, it); } },
+  { icon: '∑', label: '数学公式', hint: '/math', run: () => v216InsertMathBlock() },
+];
+let slashOpen = false, slashFrom = 0, slashIdx = 0, slashQuery = '', slashRaf = 0;
+
+function buildSlash() {
+  if (!slashEl || slashEl.childElementCount) return;
+  const sh = document.createElement('div');
+  sh.className = 'sh';
+  sh.textContent = '插入 · 输入筛选';
+  slashEl.appendChild(sh);
+  for (const it of SLASH_ITEMS) {
+    const row = document.createElement('div');
+    row.className = 'si';
+    const ic = document.createElement('span');
+    ic.className = 'sic';
+    ic.textContent = it.icon;
+    const lb = document.createElement('span');
+    lb.className = 'sl-label';
+    lb.textContent = it.label;
+    const h = document.createElement('span');
+    h.className = 'hint';
+    h.textContent = it.hint;
+    row.appendChild(ic); row.appendChild(lb); row.appendChild(h);
+    slashEl.appendChild(row);
+  }
+}
+
+// query = 行首 '/' 之后到光标的片段；空 query → 6 条全显。
+// ★ 匹配口径（R5）：对 label 与「斜杠别名 hint（以 / 开头者，去前导 /）」做忽略大小写 substring。
+//   注意：`Tab` 是**按键提示**（非搜索关键词），不参与匹配——否则 `/ta` 会同时命中「让 AI 续写(Tab)」
+//   与「表格(table)」，与 R10 P3「/ta 只剩表格」的验收冲突。此口径已回报 team-lead 知悉。
+function slashFiltered(q) {
+  const query = String(q == null ? slashQuery : q).toLowerCase();
+  if (!query) return SLASH_ITEMS.slice();
+  return SLASH_ITEMS.filter((it) => {
+    if (it.label.toLowerCase().indexOf(query) >= 0) return true;
+    const alias = it.hint.charAt(0) === '/' ? it.hint.slice(1).toLowerCase() : '';
+    return !!alias && alias.indexOf(query) >= 0;
+  });
+}
+
+function renderSlash(list) {
+  const rows = slashEl.querySelectorAll('.si');
+  for (let i = 0; i < SLASH_ITEMS.length; i++) {
+    const row = rows[i];
+    if (!row) continue;
+    const at = list.indexOf(SLASH_ITEMS[i]);
+    row.classList.toggle('hidden', at < 0);
+    row.classList.toggle('on', at === slashIdx);
+  }
+}
+
+function positionSlash() {
+  if (!cm || !slashEl) return;
+  const c = cm.charCoords(cm.getCursor(), 'window');
+  const w = slashEl.offsetWidth || SLASH_W;
+  const h = slashEl.offsetHeight || 200;
+  const left = Math.max(8, Math.min(c.left, window.innerWidth - w - 8));
+  const top = Math.max(8, Math.min(c.bottom + 6, window.innerHeight - h - 8));
+  slashEl.style.left = Math.round(left) + 'px';
+  slashEl.style.top = Math.round(top) + 'px';
+}
+
+// 触发判据（R1 行首独占）：返回 {from, cursor, query} 或 null
+function slashDetect() {
+  if (mode !== 'edit' || !cm || zenActive()) return null;
+  if (editorEl.selectionEnd !== editorEl.selectionStart) return null; // 选区非空 → 关
+  const value = editorEl.value;
+  const cursor = editorEl.selectionStart;
+  const lineStart = value.lastIndexOf('\n', cursor - 1) + 1;
+  if (cursor - lineStart < 1) return null;                     // 行首无 '/'
+  if (value.charAt(lineStart) !== '/') return null;            // 行首必须是 '/'
+  const lineEnd = value.indexOf('\n', cursor);
+  if (value.slice(cursor, lineEnd === -1 ? value.length : lineEnd) !== '') return null; // 光标右侧行内有余文 → 关
+  const query = value.slice(lineStart + 1, cursor);
+  if (/\s/.test(query)) return null;                           // query 含空白 → 关
+  return { from: lineStart, cursor: cursor, query: query };
+}
+
+function closeSlash() {
+  slashOpen = false; slashQuery = '';
+  if (slashEl) slashEl.classList.add('hidden');
+}
+
+// 显示 / 过滤唯一真源（rAF 合并高频 input / cursorActivity）
+function syncSlash() {
+  if (!slashEl) return;
+  if (slashRaf) return;
+  slashRaf = requestAnimationFrame(() => { slashRaf = 0; syncSlashNow(); });
+}
+function syncSlashNow() {
+  if (!slashEl) return;
+  const info = slashDetect();
+  if (!info) { closeSlash(); return; }
+  buildSlash();
+  if (!slashOpen || info.query !== slashQuery) slashIdx = 0; // 新开 / query 变化 → 高亮回第 0 条
+  slashQuery = info.query;
+  slashFrom = info.from;
+  slashOpen = true;
+  const list = slashFiltered(info.query);
+  if (!list.length) { closeSlash(); return; }                // 无命中 → 菜单整体关闭（本批裁定）
+  if (slashIdx >= list.length) slashIdx = 0;
+  slashEl.classList.remove('hidden');                        // 先转可见才能量到 offsetHeight
+  renderSlash(list);
+  positionSlash();
+  // 与 #insert-panel 互斥（照 openThemePanel 逐点显式调用先例）——不去动 #selbar（选区非空 vs query 空，天然互斥）
+  if (insertPanelEl && !insertPanelEl.classList.contains('hidden')) hideInsertPanel();
+}
+
+function slashMove(d) {
+  const list = slashFiltered();
+  if (!list.length) return;
+  slashIdx = (slashIdx + d + list.length) % list.length;
+  renderSlash(list);
+}
+
+function slashAccept() {
+  if (!slashOpen) return;
+  const list = slashFiltered();
+  const it = list[slashIdx];
+  const cursor = editorEl.selectionStart;
+  const from = slashFrom;
+  closeSlash();
+  if (!it) return;
+  // ★ 撤销原子性：删 '/query' 与动作插入合进一次 cm.operation()（CM5 history 会并成一步撤销）
+  cm.operation(() => {
+    v215ApplyEdit(from, cursor, '', from, from);
+    it.run();
+  });
+}
+
+buildSlash();
+
+// ★ R2：捕获阶段接管键盘（仅菜单打开时生效）
+editorEl.addEventListener('keydown', (e) => {
+  if (!slashOpen) return;
+  if (e.isComposing) return;
+  if (e.key === 'ArrowDown') { e.preventDefault(); slashMove(1); return; }
+  if (e.key === 'ArrowUp') { e.preventDefault(); slashMove(-1); return; }
+  if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); e.stopPropagation(); slashAccept(); return; }
+  if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeSlash(); return; }
+}, true);
+// 输入重算（input 由 CM change 桥接；cursorActivity / scroll 另在 initCodeMirror 挂）
+editorEl.addEventListener('input', () => { syncSlash(); });
+window.addEventListener('blur', closeSlash);
 
 // ===== 外部变更 =====
 let refreshing = false;

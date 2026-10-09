@@ -189,6 +189,11 @@
            容器、编辑态实际滚动在 CM 内层，absolute 锚点会漂）。空壳仅占位；显示/隐藏/定位的
            唯一真源 = syncSelbar()。 -->
       <div id="selbar" class="hidden"></div>
+      <!-- v2.16 M4-3：/ 斜杠命令菜单（仅编辑态）。为 M4-4「删 #syntax-bar」补齐另一半替代品；
+           #syntax-bar 本批一行不动。行首独占 '/' 触发；条目由 renderer.js 生成（照 showInsertPanel
+           范式 + mdSyntaxItem）；键盘由 #editor 捕获阶段 keydown 接管（ArrowUp/Down/Enter/Tab/Esc）；
+           定位 position:fixed + cm.charCoords(光标,'window')；显隐/过滤唯一真源 = syncSlash()。 -->
+      <div id="slash" class="hidden"></div>
       <!-- 脑图预览（v2.4 F2）：与 #content 互斥；markmap 本地库渲染 -->
       <div id="mindmap" class="hidden">
         <svg id="mindmap-svg"></svg>
