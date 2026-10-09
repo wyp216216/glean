@@ -890,10 +890,15 @@ function bootstrap() {
 
   // ---------- 文件读写 ----------
   let hlBlockCount = 0; // R10 限流计数（每篇 parse 前重置；>80 块回落纯文本）
+  let mathCount = 0; // v2.15 批2 KaTeX 计数闸（每篇 parse 前重置；>200 条回落转义文本，防超大文档被公式拖死）
+  // v2.15 批2 KaTeX 渲染选项（**模块级共享单一真源**；displayMode 由 renderMath 逐次按行内/块级覆盖）。
+  //   ★ 出错不抛异常：坏公式由 KaTeX 输出 .katex-error 节点而非向外抛（配合 renderMath 的逐条兜底）。
+  const KATEX_OPTS = { throwOnError: false, output: 'html' };
   // v2.14 M1 修：第 2 参 docRel = 当前文档的库内相对路径（Markdown 相对图按**文档所在目录**解析的基准）。
   //   缺 docRel 时退化为按库根解析（老调用 file:preview 等不炸）。
   function renderMarkdown(raw, docRel) {
     hlBlockCount = 0;
+    mathCount = 0;
     try {
       const { marked } = require('marked');
       // v2.5 R10：代码块语法高亮（highlight.js common 48 语言，CJS 主进程直用）。
@@ -918,6 +923,53 @@ function bootstrap() {
         const segs = String(rel).replace(/\\/g, '/').split('/').filter(Boolean).map(encodeURIComponent);
         return 'file:///' + base + '/' + segs.join('/');
       };
+      // v2.15 批2 KaTeX：数学公式（行内 $…$ / 块级 $$…$$）→ 主进程 marked 扩展，产出**已渲染好的 KaTeX HTML**，
+      //   故阅读态 / 编辑分屏预览 / 导出 HTML / 导出 PDF 四条链路（共用本 renderMarkdown）同时生效，
+      //   且导出物**只需 CSS、不需 JS**。资源：主进程 require('katex')（与 marked / highlight.js 同级，主进程允许 npm 依赖）。
+      //   ★ 逐条 try/catch + 出错不抛异常（共享选项 KATEX_OPTS）—— 本函数外层 catch 会把**整篇**退化成 <pre>，
+      //     一个坏公式绝不能干掉整篇。
+      let katex = null;
+      try { katex = require('katex'); } catch {}
+      const renderMath = (tex, displayMode) => {
+        mathCount++;
+        // ★ 性能闸：>200 条后原样输出转义文本（照抄 hljs 的 hlBlockCount>80 先例），防超大文档被公式拖死。
+        if (!katex || mathCount > 200) return '<span class="katex-raw">' + escHl(tex) + '</span>';
+        try {
+          return katex.renderToString(String(tex), Object.assign({}, KATEX_OPTS, { displayMode: !!displayMode }));
+        } catch (_) {
+          // 逐条兜底：单个公式渲染异常 → 原样输出转义文本，不连累整篇（绝不向 marked 抛）。
+          return '<span class="katex-raw">' + escHl(tex) + '</span>';
+        }
+      };
+      // v2.15 批2：两个数学 marked 扩展的工厂。独立成函数便于门禁 _check_v215_katex.js **真跑**
+      //   （门禁从源码提取本函数 + 真实 marked/katex 跑 §5 的守卫用例）。renderMath 为唯一外部依赖。
+      function katexExtensions(renderMath) {
+        return [
+          { // 块级数学：$$…$$，可跨行，$$ 独占一段起止；renderer 输出 KaTeX displayMode HTML。
+            name: 'katexMathBlock',
+            level: 'block',
+            start(src) { const i = src.search(/^\$\$/m); return i < 0 ? undefined : i; },
+            tokenizer(src) {
+              const m = /^\$\$([\s\S]+?)\$\$(?:\n|$)/.exec(src);
+              if (m) return { type: 'katexMathBlock', raw: m[0], text: m[1].trim() };
+            },
+            renderer(token) { return renderMath(token.text, true) + '\n'; },
+          },
+          { // 行内数学：$…$，必须同一行内闭合。★ 语法守卫三条 —— 开 $ 后不得紧跟空白 / 闭 $ 前不得是空白 /
+            //   内容字符类显式排除反引号（0x60），即会吞掉行内代码定界符的 $…$ 一律不渲染（与 codespan 不抢 token）。
+            //   \$ 转义由 marked escape 先行处理（输出字面 $）；代码块 / 行内代码内的 $…$ 由 marked 块级 / 行内
+            //   分词自然隔离（以上四条均由 _check_v215_katex.js 真跑钉住，不靠推理）。守卫失守仅退化为普通文本。
+            name: 'katexMathInline',
+            level: 'inline',
+            start(src) { const i = src.indexOf('$'); return i < 0 ? undefined : i; },
+            tokenizer(src) {
+              const m = /^\$(?!\$)(?!\s)([^\n`$]+?)(?<!\s)\$(?!\$)/.exec(src);
+              if (m) return { type: 'katexMathInline', raw: m[0], text: m[1] };
+            },
+            renderer(token) { return renderMath(token.text, false); },
+          },
+        ];
+      }
       // v2.4 F1：[[wiki 链接]] → <a class="wikilink">。自定义 inline token（比正则替换 html 可靠，
       // 代码块/行内代码内不误伤）；跳转由渲染层解析库内文件。
       marked.use({
@@ -934,7 +986,9 @@ function bootstrap() {
               .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
             return '<a class="wikilink" href="#" data-wikilink="' + t + '">' + t + '</a>';
           },
-        }],
+        },
+        // v2.15 批2：在**同一个** marked.use 的 extensions 数组里追加数学两扩展（inline + block）。
+        ...katexExtensions(renderMath)],
         renderer: hljs ? {
           // marked 12 传 token 对象；兼容旧字符串签名
           code(token) {
@@ -1210,6 +1264,25 @@ function bootstrap() {
       'font-family:' + (fontFamily || EXPORT_FONT_FALLBACK) + ';'
     );
   }
+  // v2.15 批2 KaTeX：导出 HTML/PDF 自包含 CSS —— **仅当渲染产物含公式**时返回内联 KaTeX CSS
+  //   （@font-face 的 fonts/*.woff2 重写为 base64 data: URI —— PDF 走 loadFile + printToPDF，不内联会掉字形），
+  //   否则返回 ''（**不含公式的文档导出体积零变化**）。export:html 与 export:pdf 共用此 helper（同源数据多入口同步纪律）。
+  //   入参是 renderMarkdown 的产出 HTML —— 以「真实渲染结果含 .katex 节点」为判据，避免 `$5` 之类误判。
+  //   只内联 woff2（Electron/Chromium 原生支持），丢弃 woff/ttf 回退 → 体积减半且导出物零外部引用。
+  function katexCssForExport(html) {
+    if (String(html || '').indexOf('class="katex') < 0) return '';
+    try {
+      const distDir = path.join(__dirname, 'node_modules', 'katex', 'dist');
+      let css = fs.readFileSync(path.join(distDir, 'katex.min.css'), 'utf-8');
+      css = css.replace(/src:url\(fonts\/([^)]+?)\.woff2\)[^;}]*/g, (all, name) => {
+        try {
+          const buf = fs.readFileSync(path.join(distDir, 'fonts', name + '.woff2'));
+          return 'src:url(data:font/woff2;base64,' + buf.toString('base64') + ') format("woff2")';
+        } catch (_) { return all; }
+      });
+      return '\n' + css;
+    } catch (_) { return ''; }
+  }
   const EXPORT_CSS = [
     'body{margin:0;background:#f7f5f0;color:#3a352c;font-family:Georgia,"Songti SC","SimSun","Microsoft YaHei",serif;}',
     'article{max-width:720px;margin:0 auto;padding:56px 48px 96px;}',
@@ -1251,13 +1324,15 @@ function bootstrap() {
       });
       if (res.canceled || !res.filePath) return { ok: false, canceled: true };
       // D5：传入了用户当前字体栈就用它（离线打开仍像样），否则回落系统字体栈
+      const body = renderMarkdown(raw);
       const doc =
         '<!DOCTYPE html>\n<html lang="zh-CN">\n<head>\n<meta charset="utf-8">\n<title>' +
         base +
         '</title>\n<style>' +
         exportCss(sanitizeFontFamily(fontFamily)) +
+        katexCssForExport(body) +
         '</style>\n</head>\n<body>\n<article>\n' +
-        renderMarkdown(raw) +
+        body +
         '\n</article>\n</body>\n</html>\n';
       fs.writeFileSync(res.filePath, doc, 'utf-8');
       return { ok: true, path: res.filePath };
@@ -1304,11 +1379,13 @@ function bootstrap() {
         filters: [{ name: 'PDF', extensions: ['pdf'] }],
       });
       if (res.canceled || !res.filePath) return { ok: false, canceled: true };
+      const body = renderMarkdown(raw);
       const html =
         '<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><style>' +
         EXPORT_CSS +
+        katexCssForExport(body) +
         '</style></head><body><article>' +
-        renderMarkdown(raw) +
+        body +
         '</article></body></html>';
       const tmpFile = path.join(app.getPath('temp'), 'excerpt-export-' + Date.now() + '.html');
       fs.writeFileSync(tmpFile, html, 'utf-8');

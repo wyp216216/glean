@@ -4197,3 +4197,33 @@ body[data-reduced-motion] .ai-tool[data-state='call'] .ai-tool-state-ico { anima
   color: var(--text-dim);
   text-align: center;
 }
+
+/* ============================================================
+   v2.15 批2 KaTeX 数学公式主题兼容
+   KaTeX 官方 CSS 全部走 currentColor（无任何写死色值），因此本块**不重定义颜色常量**，
+   只做两件确实必要的事：
+     ① 兜底公式前景恒取正文色（--text），保证 18 套主题下公式颜色 != 页面底色
+        （不出现黑字压暗底、也不出现白字压亮底）；
+     ② 块级公式过宽时横向滚动，不撑破阅读 / 预览版面。
+   硬约束：本块**零字面色值**（只许用既有 CSS 变量），由 _check_v215_katex.js 正则扫描钉住。
+   ============================================================ */
+#content .katex,
+.preview-pane .katex,
+.katex {
+  color: var(--text, inherit);
+}
+
+/* 块级公式：KaTeX 默认宽度随内容溢出，这里给容器横向滚动兜底 */
+.katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 2px 0;
+}
+
+/* 降级文本：公式超限（>200 条）或渲染异常时 renderMarkdown 输出 .katex-raw，用弱化色区分 */
+.katex-raw {
+  color: var(--text-dim, inherit);
+  font-family: monospace;
+  word-break: break-all;
+}
+

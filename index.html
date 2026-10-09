@@ -14,6 +14,9 @@
   <!-- v2.12：CodeMirror 5 单文件随包（编辑器内核，替代 textarea）。禁 CDN —— 与 lib/markmap、lib/echarts 同款做法。
        ★ 必须在 styles.css 之前引入：本应用对 .CodeMirror / 查找条的**主题变量覆盖**写在 styles.css 里（靠后者胜）。 -->
   <link rel="stylesheet" href="lib/codemirror/lib/codemirror.css" />
+  <!-- v2.15 批2 KaTeX：数学公式样式。直接引 node_modules（一处版本零漂移，随 build.files 白名单入包）；
+       字体走 CSS 内相对路径 fonts/*（与 css 同目录），CSP 未声明 font-src → 回落 default-src 'self' 本地放行。 -->
+  <link rel="stylesheet" href="node_modules/katex/dist/katex.min.css" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>

@@ -260,7 +260,8 @@ const LEGACY = extractLegacy();
   ok(Array.isArray(PKG.build.files) && PKG.build.files.includes('templates/**'),
     'package.json build.files 含 templates/**（模块随包，否则模板功能静默失效）');
   // 零新增依赖（覆盖 package.json 本体，而非只看源码没 require）——本轮基线固化
-  const DEPS = ['echarts', 'highlight.js', 'isomorphic-git', 'marked', 'node-sqlite3-wasm'];
+  //   v2.15 批2 留痕（老陈）：基线追加 'katex'（《v2.15 批2 派单稿》§1.2 授权的唯一新增依赖，数学公式渲染）。
+  const DEPS = ['echarts', 'highlight.js', 'isomorphic-git', 'katex', 'marked', 'node-sqlite3-wasm'];
   const DEVDEPS = ['electron', 'electron-builder', 'png-to-ico', 'sharp'];
   const sameSet = (a, b) => Array.isArray(a) && a.slice().sort().join('|') === b.slice().sort().join('|');
   ok(sameSet(Object.keys(PKG.dependencies || {}), DEPS), 'package.json dependencies 与本轮基线一致（零新增）', Object.keys(PKG.dependencies || {}).join(','));

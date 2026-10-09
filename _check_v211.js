@@ -401,9 +401,11 @@ function mkEl(id) {
   ok(/default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:/.test(HTML),
     'CSP 未放宽（与 v2.9 / v2.10 基线逐字一致）');
   {
+    // v2.15 批2 留痕（老陈）：dependencies 基线由 5 项 → 6 项 —— 经《v2.15 批2 KaTeX 派单稿》§1.2 授权
+    //   新增 `katex`（本批**唯一**新增依赖，用于数学公式渲染）。本断言原意「不引手势/拖拽库」不变，仅同步钉值。
     const deps = Object.keys(PKG.dependencies || {}).sort().join(',');
-    ok(deps === 'echarts,highlight.js,isomorphic-git,marked,node-sqlite3-wasm',
-      'R-B4a/零新依赖：dependencies 仍为原 5 项（纯原生 pointer 事件，不引手势库）', deps);
+    ok(deps === 'echarts,highlight.js,isomorphic-git,katex,marked,node-sqlite3-wasm',
+      'R-B4a/零新依赖：dependencies 仍为基线 6 项（纯原生 pointer 事件，不引手势库）', deps);
   }
   ok(!/hammer|use-gesture|interact\.?js|interactjs|sortablejs|dragabilly/i.test(readSrc('package.json')),
     'R-B4a/零新依赖：package.json 未出现手势/拖拽库（反向对照——本功能纯原生 pointer 事件）');
