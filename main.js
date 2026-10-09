@@ -414,7 +414,11 @@ function bootstrap() {
       reducedMotion: false, // 减弱动效开关（§1 拍板 3：手动开=强制减弱，手动关=跟随系统 prefers-reduced-motion）
       syncDialogTab: 'github', // 同步弹窗记忆 Tab（v2.5 R8：github/gitee/common；旧值渲染层回落）
       // ---- v2.4.0 新增（12 需求）：Object.assign 兜底即兼容旧配置，无需迁移 ----
-      sidebarCollapsed: false, // C1 侧边栏收起
+      sidebarCollapsed: false, // C1 侧边栏收起（v2.16 M3-a 起保留为派生量 = sidebarLevel === 2，名字不许删）
+      // ---- v2.16 M3-a 新增（侧栏三级折叠）：0 卡片列 / 1 48px 首字圆标条 / 2 全隐藏 ----
+      //   sidebarLevel 是唯一真源；老配置只有布尔 sidebarCollapsed（无此键）→ 渲染层 init() 归一迁移
+      //   （true → 2 / false → 0）。Object.assign 兜底即兼容旧配置，无需主进程迁移代码。
+      sidebarLevel: 0, // v2.16 M3-a 侧栏三档折叠（0/1/2）
       topbarCollapsed: false, // C2 顶栏收起
       sidebarPanelFold: false, // v2.6 R11 侧栏工具区整块折叠（false=展开）
       topbarCompact: true, // v2.5 R1 顶栏次级控件收进「⋯」（默认极简）
@@ -881,12 +885,16 @@ function bootstrap() {
       let author = '';
       let tags = [];
       let book = '';
+      let words = 0; // v2.16 M3-a：正文去空白字符数（圆标条 tooltip 三件套之一）
       try {
         const raw = fs.readFileSync(safeJoin(lib.path, f.rel), 'utf-8');
         author = parseAuthor(raw);
         tags = parseTags(raw);
         // v2.9 P2：摘抄视图「按来源书分组」的依据（E4）。与 DB documents.book_title 同口径（同一 parseBookTitle）。
         book = parseBookTitle(raw);
+        // v2.16 M3-a：复用这里**已经读到的 raw** 顺带算字数（零额外 I/O）——#rail-dots 的
+        //   tooltip 需要「标题 · 日期 · 字数」三件套，渲染层无其它按文档取字数的通道（本稿不新增 IPC）。
+        words = raw.replace(/\s/g, '').length;
       } catch {}
       return {
         file: f.rel,
@@ -897,6 +905,7 @@ function bootstrap() {
         author,
         book, // v2.9 P2 新增（只增不破）：来源书名，缺省 ''
         tags, // v2.2 #2 新增（只增不破）：文档「标签：」行多值
+        words, // v2.16 M3-a 新增（只增不破）：正文去空白字符数，供 #rail-dots 的 tooltip
         // type 优先级：文档标签行 > 文件名覆盖表 > 作者自动分类（无作者行 type='' → 渲染层归「未分类」）
         type: tags.length ? tags[0] : (TYPE_OVERRIDES[f.name] || classifyType(author)),
       };
