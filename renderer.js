@@ -763,6 +763,8 @@ const SHORTCUTS = [
     { keys: ['Ctrl', 'Shift', 'N'], label: '新建文件夹' },
   ] },
   { group: '视图', items: [
+    // v2.16 M2-a：命令面板占全局 Ctrl+K；原「插入链接」迁到 Ctrl+Shift+K（见下方编辑组）
+    { keys: ['Ctrl', 'K'], label: '命令面板' },
     { keys: ['Ctrl', '\\'], label: '侧边栏 开/收' },
     { keys: ['Ctrl', 'Shift', '\\'], label: '顶部工具栏 开/收' },
     // v2.12 键位改向（用户拍板）：Ctrl+Shift+F 由「无干扰模式」改为「全库搜索」；无干扰挪到 Ctrl+Shift+Z
@@ -4676,6 +4678,170 @@ el('btn-insert').addEventListener('click', (e) => {
   if (willShow) showInsertPanel();
   else hideInsertPanel();
 });
+
+// ===== v2.16 M2-a：命令面板（Ctrl+K，全局）=====
+// 开合范式与 #insert-panel 同族：classList.remove('hidden') + playOpen + closeFloat；
+//   ★ **不用 openModal**（共享单例弹层 #modal-box 不可嵌套）。#cmd-palette 自身即遮罩：
+//   点 .cmd-box 以外（即遮罩本身）关闭；Esc 并入既有统一收口（见下方 document keydown）。
+// 交互骨架照 openAiRefPicker()：搜索框 + 实时过滤（label/别名/分组，不区分大小写）+ 上限 + 空态。
+const cmdPaletteEl = el('cmd-palette');
+const cmdInputEl = el('cmd-input');
+const cmdListEl = el('cmd-list');
+const CMD_MAX = 200;   // 列表上限（口径同 openAiRefPicker 的「仅显示前 200 条」）
+let cmdShown = [];     // 当前渲染出来的项（供 ↑↓ / Enter 复用，避免重复过滤）
+let cmdActiveIdx = 0;  // 当前选中项索引（相对过滤后列表）
+
+// 命令数据源：先把顶栏次级动作全部接进来（M2-b 把顶栏按钮移走后能力不丢）。
+// run 一律「判空 → 转调既有按钮/函数」，**不复制业务逻辑**；按钮缺失时静默跳过（不抛）。
+const CMD_ITEMS = [
+  { id: 'new-file',     group: '文件', label: '新建文档',           hint: 'Ctrl+N',       alias: '新建 文档 new',            run: () => { const b = el('btn-new-file'); if (b) b.click(); } },
+  { id: 'more',         group: '文件', label: '更多操作菜单',       hint: '',             alias: '更多 菜单 more',           run: () => { const b = el('btn-more'); if (b) b.click(); } },
+  { id: 'fs-dec',       group: '顶栏', label: '字号减小',           hint: '',             alias: '字号 减小 font',           run: () => { const b = el('btn-fs-dec'); if (b) b.click(); } },
+  { id: 'fs-inc',       group: '顶栏', label: '字号增大',           hint: '',             alias: '字号 增大 font',           run: () => { const b = el('btn-fs-inc'); if (b) b.click(); } },
+  { id: 'lh',           group: '顶栏', label: '行距',               hint: '',             alias: '行距 行高 line-height',    run: () => { const b = el('btn-lh'); if (b) b.click(); } },
+  { id: 'toc',          group: '顶栏', label: '大纲',               hint: '',             alias: '大纲 目录 outline toc',    run: () => { const b = el('btn-toc'); if (b) b.click(); } },
+  { id: 'mindmap',      group: '顶栏', label: '脑图预览',           hint: '',             alias: '脑图 思维导图 mindmap',    run: () => { const b = el('btn-mindmap'); if (b) b.click(); } },
+  { id: 'export',       group: '顶栏', label: '导出',               hint: '',             alias: '导出 export',              run: () => { const b = el('btn-export'); if (b) b.click(); } },
+  { id: 'theme',        group: '顶栏', label: '主题',               hint: '',             alias: '主题 换肤 theme',          run: () => { const b = el('btn-theme'); if (b) b.click(); } },
+  { id: 'sidebar',      group: '布局', label: '侧栏 开/收',         hint: 'Ctrl+\\',      alias: '侧栏 侧边栏 sidebar',      run: () => toggleSidebar() },
+  { id: 'topbar-fold',  group: '布局', label: '顶栏功能按钮 收/展', hint: '',             alias: '顶栏 功能按钮 折叠 fold',  run: () => { const b = el('btn-topbar-fold'); if (b) b.click(); } },
+  { id: 'mode-read',    group: '模式', label: '阅读模式',           hint: '',             alias: '阅读 模式 read',           run: () => { const b = el('btn-mode-read'); if (b) b.click(); } },
+  { id: 'mode-edit',    group: '模式', label: '编辑模式',           hint: 'Ctrl+E',       alias: '编辑 模式 edit',           run: () => { const b = el('btn-mode-edit'); if (b) b.click(); } },
+  { id: 'view-tree',    group: '视图', label: '目录树视图',         hint: '',             alias: '目录树 树 tree',           run: () => setView('tree') },
+  { id: 'view-list',    group: '视图', label: '列表视图',           hint: '',             alias: '列表 list',                run: () => setView('list') },
+  { id: 'view-diary',   group: '视图', label: '日记',               hint: '',             alias: '日记 diary',               run: () => enterTypeView('diary') },
+  { id: 'view-note',    group: '视图', label: '摘抄笔记',           hint: '',             alias: '摘抄 笔记 note',           run: () => enterTypeView('note') },
+  { id: 'view-meeting', group: '视图', label: '会议周报',           hint: '',             alias: '会议 周报 meeting',        run: () => enterTypeView('meeting') },
+  { id: 'view-todo',    group: '视图', label: '待办事项',           hint: '',             alias: '待办 任务 todo',           run: () => enterTypeView('todo') },
+  { id: 'zen',          group: '视图', label: '无干扰模式 开/收',   hint: 'Ctrl+Shift+Z', alias: '无干扰 禅 专注 zen',       run: () => toggleZen() },
+  { id: 'ai',           group: 'AI',   label: 'AI 助手面板 开/收',  hint: 'Ctrl+Shift+A', alias: 'AI 助手 面板 ai',          run: () => toggleAiPane() },
+];
+
+/** 过滤命令（label + 别名 + 分组，不区分大小写）；空查询返回全集副本 */
+function cmdMatches() {
+  const q = String(cmdInputEl ? cmdInputEl.value : '').trim().toLowerCase();
+  if (!q) return CMD_ITEMS.slice();
+  return CMD_ITEMS.filter((it) => {
+    const hay = (it.label + ' ' + (it.alias || '') + ' ' + (it.group || '')).toLowerCase();
+    return hay.indexOf(q) >= 0;
+  });
+}
+
+/** 重建列表（过滤 + 上限 + 空态）；选中一律回到第 0 项 */
+function renderCmdList() {
+  cmdShown = cmdMatches().slice(0, CMD_MAX);
+  if (cmdActiveIdx < 0 || cmdActiveIdx >= cmdShown.length) cmdActiveIdx = 0;
+  cmdListEl.innerHTML = '';
+  if (!cmdShown.length) {
+    const e = document.createElement('div');
+    e.className = 'cmd-empty';
+    e.textContent = '没有匹配的命令';
+    cmdListEl.appendChild(e);
+    return;
+  }
+  cmdShown.forEach((it, i) => {
+    const row = document.createElement('div');
+    row.className = 'cmd-item' + (i === cmdActiveIdx ? ' active' : '');
+    row.setAttribute('role', 'option');
+    if (i === cmdActiveIdx) row.setAttribute('aria-selected', 'true');
+    const g = document.createElement('span');
+    g.className = 'cmd-group';
+    g.textContent = it.group || '';
+    const lb = document.createElement('span');
+    lb.className = 'cmd-label';
+    lb.textContent = it.label;
+    row.appendChild(g);
+    row.appendChild(lb);
+    if (it.hint) {
+      const h = document.createElement('span');
+      h.className = 'cmd-hint';
+      h.textContent = it.hint;
+      row.appendChild(h);
+    }
+    row.addEventListener('mouseenter', () => paintCmdActive(i));
+    row.addEventListener('click', () => runCmdItem(it));
+    cmdListEl.appendChild(row);
+  });
+}
+
+/** 只改 class / aria（不重建列表）：鼠标 hover 与 ↑↓ 共用同一条路径 */
+function paintCmdActive(i) {
+  const rows = cmdListEl.children || [];
+  if (i < 0 || i >= rows.length) return;
+  cmdActiveIdx = i;
+  for (let k = 0; k < rows.length; k++) {
+    const r = rows[k];
+    if (!r.classList || !r.classList.contains('cmd-item')) continue; // 空态节点跳过
+    const on = k === i;
+    r.classList.toggle('active', on);
+    if (on) {
+      r.setAttribute('aria-selected', 'true');
+      if (typeof r.scrollIntoView === 'function') r.scrollIntoView({ block: 'nearest' }); // 滚动入视
+    } else {
+      r.removeAttribute('aria-selected');
+    }
+  }
+}
+
+/** ↑↓ 移动选中（末→首、首→末循环） */
+function moveCmdActive(delta) {
+  const n = cmdShown.length;
+  if (!n) return;
+  let i = cmdActiveIdx + delta;
+  if (i < 0) i = n - 1;
+  if (i >= n) i = 0;
+  paintCmdActive(i);
+}
+
+/** 执行命令：先关面板再跑（跑的是既有按钮/函数的 click 转调） */
+function runCmdItem(it) {
+  if (!it) return;
+  closeCmdPalette();
+  try { it.run(); } catch (_) { /* 命令内异常不冒泡（面板已关） */ }
+}
+
+function openCmdPalette() {
+  if (!cmdPaletteEl) return;
+  cancelClose(cmdPaletteEl); // 连按 Ctrl+K / 关动画中重开：作废旧关闭，防被旧关闭藏掉
+  cmdActiveIdx = 0;
+  if (cmdInputEl) cmdInputEl.value = '';
+  renderCmdList();
+  cmdPaletteEl.classList.remove('hidden');
+  playOpen(cmdPaletteEl); // B4：浮层级淡入（遮罩淡入 + 本体 pop-in）
+  if (cmdInputEl && typeof cmdInputEl.focus === 'function') cmdInputEl.focus(); // 打开即聚焦
+}
+
+function closeCmdPalette() {
+  if (!cmdPaletteEl) return;
+  closeFloat(cmdPaletteEl); // B4：关闭动效统一收口
+  // 焦点别滞留在隐藏输入框里：从面板内收回 → 交还 document.body
+  const ae = document.activeElement;
+  if (ae && ae !== document.body && cmdPaletteEl.contains(ae) && typeof ae.blur === 'function') ae.blur();
+  if (document.body && typeof document.body.focus === 'function') document.body.focus();
+}
+
+function toggleCmdPalette() {
+  if (!cmdPaletteEl) return;
+  const visible = !cmdPaletteEl.classList.contains('hidden') && !cmdPaletteEl.classList.contains('is-closing');
+  if (visible) closeCmdPalette();
+  else openCmdPalette();
+}
+
+// 面板内键位：↑↓ 选择 / Enter 执行 / Tab 不逃逸。Esc **不在此消费** → 冒泡到 document 统一收口。
+if (cmdInputEl) cmdInputEl.addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); moveCmdActive(1); return; }
+  if (e.key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); moveCmdActive(-1); return; }
+  if (e.key === 'Tab') { e.preventDefault(); e.stopPropagation(); return; } // 焦点不逃出面板
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    e.stopPropagation();
+    if (cmdShown[cmdActiveIdx]) runCmdItem(cmdShown[cmdActiveIdx]);
+    return;
+  }
+});
+if (cmdInputEl) cmdInputEl.addEventListener('input', () => { cmdActiveIdx = 0; renderCmdList(); });
+// 点遮罩（.cmd-box 以外）关闭：事件目标恰为 #cmd-palette 本体
+if (cmdPaletteEl) cmdPaletteEl.addEventListener('click', (e) => { if (e.target === cmdPaletteEl) closeCmdPalette(); });
 
 // 语法参考弹层
 function showSyntaxHelp() {
@@ -8795,11 +8961,13 @@ document.addEventListener('keydown', async (e) => {
       || !tocPanelEl.classList.contains('hidden')
       || !themePanelEl.classList.contains('hidden')
       || !insertPanelEl.classList.contains('hidden')
+      || !cmdPaletteEl.classList.contains('hidden') // v2.16 M2-a：命令面板并入统一收口
       || !el('modal-mask').classList.contains('hidden');
     hideCtxMenu();
     tocPanelEl.classList.add('hidden');
     hideThemePanel();
     hideInsertPanel();
+    closeCmdPalette(); // v2.16 M2-a：Esc 关命令面板（焦点从输入框收回 body）
     // v2.8 S1 复审修：本分支必须排在「先关浮层」之后。原实现把它插在浮层清理之前，
     // 于是待办视图开着主题面板/大纲/插入面板时按 Esc → 视图跳回 list 而浮层不关，
     // 违反上文自述优先级「有弹层先关弹层」。有关闭动作发生过就不再抢后续 Esc 语义。
@@ -8809,6 +8977,15 @@ document.addEventListener('keydown', async (e) => {
       return;
     }
     if (isFullscreen) toggleFullscreen(); // v2.2 #11：无弹层且全屏态才退全屏
+    return;
+  }
+  // v2.16 M2-a：Ctrl+K = 全局命令面板（★ 不限 mode，阅读/编辑均可用；焦点在输入框内也可用）。
+  //   原「插入链接」已迁到 Ctrl+Shift+K（见下方 mode === 'edit' 分支）。
+  //   ★ 本分支必须落在文件后段那条 `inInput || mod` 早退守卫**之前**，
+  //     否则「输入框内按 / 带修饰键」会被守卫吞掉（命令面板要求全局可用）。
+  if (mod && !e.shiftKey && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    toggleCmdPalette();
     return;
   }
   // 日历面板键盘导航（§14.4，面板打开时）：←→ 切日、PgUp/PgDn 切月、Enter 选择
