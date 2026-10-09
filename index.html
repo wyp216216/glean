@@ -22,8 +22,10 @@
 <body>
   <aside id="sidebar">
     <div class="sidebar-head">
+      <!-- v2.16 M2-b2：库切换 #lib-select 已迁入顶栏左区（.tb-left）；本 .lib-row 语义收敛为「库管理」
+           （＋库 / 移除 / 折叠工具区）。#btn-add-lib / #btn-remove-lib / #btn-lib-path / #lib-path
+           本稿原地不动；「彻底拆除侧栏库块、收进顶栏库切换面板」留到下一批 M2-b2b（要带留痕改 3 处老门禁）。 -->
       <div class="lib-row">
-        <select id="lib-select" title="切换文档库"></select>
         <button id="btn-add-lib" title="添加文档库（选择文件夹）">＋库</button>
         <button id="btn-remove-lib" title="从列表移除当前库（不删磁盘文件）">移除</button>
         <!-- v2.6 R11：原 ▾ 升级为工具区整块折叠钮（面板折叠图标，fold-ico 同族） -->
@@ -91,6 +93,23 @@
     <div id="topbar">
       <div class="tb-left">
         <span id="brand" class="brand" title="Glean · 拾穗">Glean<span class="brand-sub">拾穗</span></span>
+        <!-- v2.16 M2-b2：品牌右侧「当前库文档总数」徽标（设计稿 :667 的「8」）。数据来源＝
+             refresh() 里已算好的 flatFiles.length（与 #dir-text 同源，纯复用、不新造统计逻辑）。 -->
+        <span id="npin" class="tb-npin" title="当前库文档总数">0</span>
+        <span class="tb-sep" aria-hidden="true"></span>
+        <!-- v2.16 M2-b2：库切换自侧栏 .lib-row 迁入（只搬 DOM）——renderer 侧
+             libSelect(renderer.js:4) / loadLibraries 填充(:2544-2551) / change 处理(:2585-2591) / activeLibId 一字未改。 -->
+        <select id="lib-select" title="切换文档库"></select>
+        <!-- v2.16 M2-b2：列表开关（设计稿 .tb-ic「☰」）→ 点击复用 toggleSidebar()（renderer.js:11243），不复制逻辑 -->
+        <button id="tb-sidebar-toggle" class="tb-ic" title="侧栏 开/收（Ctrl+\）" aria-label="侧栏 开/收">☰</button>
+        <!-- v2.16 M2-b2：mode-seg 整块自 .tb-right 迁入左区第一组（设计稿 :1059「位置移入顶栏左区」），内部一字未动 -->
+        <div id="mode-seg" class="mode-seg" data-mode="read" role="group" aria-label="阅读 / 编辑模式切换">
+          <span class="mode-thumb"></span>
+          <button id="btn-mode-read" class="mode-opt active" title="阅读模式">阅读</button>
+          <button id="btn-mode-edit" class="mode-opt" title="编辑模式（Ctrl+E）">编辑</button>
+        </div>
+        <!-- v2.16 M2-b2：第二组分隔（第一组「设计稿左区」与第二组「遗留导航」之间）。
+             #btn-prev/#btn-next/#now-title 属 M4 语义（阅读态浮现条），M4 迁走后本 .tb-sep 一并删除。 -->
         <span class="tb-sep" aria-hidden="true"></span>
         <button id="btn-prev" title="上一篇（↑ / Ctrl+↑）">‹</button>
         <button id="btn-next" title="下一篇（↓ / Ctrl+↓）">›</button>
@@ -105,12 +124,7 @@
       </div>
       <div class="tb-right">
         <button id="btn-new-file" title="新建文档（Ctrl+N）">新建</button>
-        <!-- B8 分段滑块（06 §15.4）：替换原「编辑」单钮，Ctrl+E 与点击同路径 -->
-        <div id="mode-seg" class="mode-seg" data-mode="read" role="group" aria-label="阅读 / 编辑模式切换">
-          <span class="mode-thumb"></span>
-          <button id="btn-mode-read" class="mode-opt active" title="阅读模式">阅读</button>
-          <button id="btn-mode-edit" class="mode-opt" title="编辑模式（Ctrl+E）">编辑</button>
-        </div>
+        <!-- v2.16 M2-b2：原 B8 分段滑块 #mode-seg 已**整块**迁入顶栏左区第一组（设计稿 :1059），内部一字未动。 -->
         <!-- v2.16 M2-b1：编辑态动作（预览 / 保存）**留在 .tb-right 主行、不进托盘**。
              理由：二者可见性由编辑态驱动（class="hidden" + setMode/applyMode 逻辑），且**不属于**
              TOPBAR_SECONDARY —— M2-b1 前「收起顶栏」（topbarCompact）从不隐藏它们。若放进托盘，
