@@ -33,6 +33,8 @@ kbd { font-family:Consolas,monospace; font-size:10px; border:1px solid #3a3f47; 
 .scene { display:none; }
 .scene.active { display:block; }
 .frame-host { transform-origin:top left; }
+/* 每个画框由一层不带缩放的 slot 承载实际占位高度（同一场景多个画框时也各占各的） */
+.frame-slot { height:900px; overflow:hidden; }
 
 /* ============ 画框与两套主题皮肤 ============ */
 .frame { position:relative; width:1440px; height:900px; border-radius:12px; overflow:hidden;
@@ -169,6 +171,121 @@ kbd { font-family:Consolas,monospace; font-size:10px; border:1px solid #3a3f47; 
 .doc-dot .g { position:absolute; right:-3px; bottom:-3px; width:14px; height:14px; border-radius:50%;
   background:var(--panel); border:1px solid var(--line); font-size:8px; color:var(--dim);
   display:flex; align-items:center; justify-content:center; }
+
+/* ============ 固定工作台入口区（#type-dock 升级：不随库 / 不随折叠 / 不随滚动） ============ */
+/* 统一线性图标：落地时替换 emoji（现 ☀❝👥☑ 风格混杂）为同一套 24×24 stroke 图标实现 */
+.ico { width:18px; height:18px; display:block; flex:none; }
+.ico.sm { width:15px; height:15px; }
+.dock { flex:none; padding:9px 10px 4px; background:var(--panel); }
+.dock-grid { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+.dock-row { display:flex; gap:5px; }
+.dock-it { position:relative; display:flex; align-items:center; gap:6px; padding:6px 7px; min-width:0;
+  border:1px solid var(--line); background:var(--bg); border-radius:var(--r-m); cursor:pointer; }
+.dock-it:hover { border-color:var(--accent); }
+.dock-it .di { color:var(--dim); }
+.dock-it .dn { font-size:11.5px; color:var(--text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.dock-it .db { margin-left:auto; font-size:10px; font-weight:700; min-width:16px; height:16px; padding:0 4px;
+  border-radius:999px; background:var(--panel); border:1px solid var(--line); color:var(--dim);
+  display:flex; align-items:center; justify-content:center; }
+.dock-it.on { border-color:var(--accent); background:var(--accent-soft); }
+.dock-it.on .di { color:var(--accent); }
+.dock-it.on .dn { color:var(--accent); font-weight:600; }
+.dock-it.on .db { background:var(--accent); border-color:var(--accent); color:var(--on-accent); }
+/* 「全库」徽记（口径 A：跨库聚合） */
+.dock-it .gl { position:absolute; top:-6px; right:4px; font-size:8.5px; font-weight:700; letter-spacing:.2px;
+  background:var(--note); color:var(--bg); border-radius:999px; padding:1px 5px; }
+/* 固定区 / 可滚动区的视觉分界 */
+.dock-sep { display:flex; align-items:center; gap:7px; font-size:10px; color:var(--dim);
+  margin:7px 10px 4px; letter-spacing:.3px; }
+.dock-sep::before, .dock-sep::after { content:""; height:1px; background:var(--line); flex:1; }
+/* 48px 图标条态：4 图标竖排留在顶部，不下沉、不变形 */
+.dock-rail { flex:none; display:flex; flex-direction:column; align-items:center; gap:5px; padding:8px 0 4px; }
+.dock-rail .dock-it { width:34px; height:34px; padding:0; justify-content:center; border-radius:var(--r-m); }
+.dock-rail .dock-it .dn { display:none; }
+.dock-rail .dock-it .db { position:absolute; right:-2px; top:-2px; margin:0; min-width:8px; width:8px; height:8px;
+  padding:0; font-size:0; background:var(--accent); border-color:var(--accent); }
+.dock-rail .dock-it .gl { display:none; }
+
+/* ============ 工作台（待办 / 日记） ============ */
+.wb { flex:1; min-width:0; display:flex; flex-direction:column; min-height:0; }
+.wb-head { flex:none; padding:20px 30px 0; border-bottom:1px solid var(--line); }
+.wb-head h2 { font-size:20px; display:flex; align-items:center; gap:9px; }
+.wb-head .sub { font-size:12px; color:var(--dim); margin-top:6px; display:flex; align-items:center; gap:9px; }
+.wb-head .gl-tag { font-size:10px; font-weight:700; background:var(--note-bg); color:var(--note);
+  border:1px dashed var(--note); border-radius:999px; padding:1px 7px; }
+.wb-tabs { display:flex; gap:4px; margin:14px 0 -1px; }
+.wb-tabs button { border:none; background:transparent; color:var(--dim); font-size:12.5px; padding:7px 13px;
+  border-radius:var(--r-s) var(--r-s) 0 0; border-bottom:2px solid transparent; }
+.wb-tabs button.on { color:var(--text); font-weight:600; border-bottom-color:var(--accent); }
+.wb-body { flex:1; overflow:hidden; padding:16px 30px 22px; }
+.wb-grp { font-size:11px; font-weight:700; color:var(--dim); letter-spacing:.3px; margin:14px 0 7px;
+  display:flex; align-items:center; gap:8px; }
+.wb-grp:first-child { margin-top:0; }
+.wb-grp .n { font-weight:400; opacity:.8; }
+.todo { position:relative; display:flex; align-items:center; gap:10px; padding:9px 12px; margin-bottom:6px;
+  border:1px solid var(--line); background:var(--bg); border-radius:var(--r-m); }
+.todo:hover { border-color:var(--accent); }
+.todo .cb { width:16px; height:16px; border-radius:4px; border:1.6px solid var(--line); flex:none;
+  display:flex; align-items:center; justify-content:center; font-size:11px; color:transparent; }
+.todo.done .cb { background:var(--accent); border-color:var(--accent); color:var(--on-accent); }
+.todo .tx { flex:1; font-size:13px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.todo.done .tx { color:var(--dim); text-decoration:line-through; }
+.todo .src { font-size:10.5px; color:var(--dim); flex:none; }
+.todo .ai { flex:none; font-size:10.5px; font-weight:600; background:var(--accent); color:var(--on-accent);
+  border:none; border-radius:999px; padding:3px 9px; opacity:0; transform:translateY(2px);
+  transition:opacity .16s ease, transform .16s ease; }
+.todo:hover .ai { opacity:1; transform:translateY(0); }
+.todo.show-ai .ai { opacity:1; transform:translateY(0); }   /* 演示用 */
+/* 日记：日历打点 */
+.diary-wrap { display:flex; gap:20px; }
+.cal-box { flex:1; min-width:0; }
+.cal-head { display:flex; align-items:center; gap:10px; font-size:13px; font-weight:600; margin-bottom:10px; }
+.cal-head .nav { color:var(--dim); font-weight:400; }
+.cal-wk { display:grid; grid-template-columns:repeat(7,1fr); gap:6px; font-size:10px; color:var(--dim);
+  margin-bottom:6px; text-align:center; }
+.cal { display:grid; grid-template-columns:repeat(7,1fr); gap:6px; }
+.cal .d { height:46px; border:1px solid var(--line); border-radius:var(--r-s); background:var(--bg);
+  font-size:11px; color:var(--dim); padding:5px 6px; position:relative; }
+.cal .d .n { color:var(--text); }
+.cal .d.wrote { border-color:var(--accent); }
+.cal .d.wrote::after { content:""; position:absolute; left:6px; bottom:6px; width:6px; height:6px;
+  border-radius:50%; background:var(--accent); }
+.cal .d.miss::after { content:""; position:absolute; left:6px; bottom:6px; width:6px; height:6px;
+  border-radius:50%; border:1.4px dashed var(--danger); }
+.cal .d.today { background:var(--accent); border-color:var(--accent); }
+.cal .d.today .n { color:var(--on-accent); font-weight:700; }
+.cal .d.today::after { background:var(--on-accent); }
+.cal-legend { display:flex; gap:14px; font-size:10.5px; color:var(--dim); margin-top:10px; }
+.cal-legend i { display:inline-block; width:7px; height:7px; border-radius:50%; margin-right:5px; vertical-align:0; }
+.diary-side { width:330px; flex:none; }
+.entry { border:1px solid var(--line); background:var(--bg); border-radius:var(--r-m); padding:9px 11px; margin-bottom:7px;
+  position:relative; }
+.entry .ed { font-size:11px; color:var(--dim); }
+.entry .et { font-size:13px; font-weight:600; margin-top:3px; }
+.entry .es { font-size:11.5px; color:var(--dim); margin-top:4px; line-height:1.5; }
+.entry .ai { position:absolute; right:9px; bottom:8px; opacity:0; font-size:10.5px; font-weight:600;
+  background:var(--accent); color:var(--on-accent); border-radius:999px; padding:3px 9px; transition:opacity .16s ease; }
+.entry:hover .ai, .entry.show-ai .ai { opacity:1; }
+
+/* ============ 口径 A / B 并列对比（决策用） ============ */
+.ab { display:grid; grid-template-columns:1fr 1fr; gap:18px; margin-top:12px; }
+.ab .card { border:1px solid #2b2f36; border-radius:10px; padding:15px 17px; background:#1b1e23; }
+.ab .card.rec { border-color:#c9a227; box-shadow:0 0 0 1px rgba(201,162,39,.25); }
+.ab .hd { display:flex; align-items:center; gap:9px; font-size:13.5px; color:#e4e7eb; font-weight:600; }
+.ab .hd .bdg { font-size:10px; font-weight:700; border-radius:4px; padding:1px 7px; background:#33383f; color:#aab1bb; }
+.ab .card.rec .hd .bdg { background:#c9a227; color:#0A0A0A; }
+.ab p { font-size:12.5px; color:#9aa1ab; line-height:1.7; margin-top:8px; }
+.ab .pick { display:flex; align-items:center; gap:9px; font-size:12.5px; color:#c9cdd4; margin-top:12px;
+  border-top:1px dashed #2b2f36; padding-top:11px; }
+.ab .radio { width:15px; height:15px; border-radius:50%; border:1.6px solid #4a5058; flex:none; }
+.ab .card.rec .radio { border-color:#c9a227; box-shadow:inset 0 0 0 3.5px #c9a227; }
+.ab .mock { margin-top:11px; border:1px solid #2b2f36; border-radius:8px; padding:10px; background:#15171b; }
+.ab .mock .lbl { font-size:10.5px; color:#8a919b; margin-bottom:7px; }
+.ab .mock .row { display:flex; align-items:center; gap:8px; font-size:11.5px; color:#c9cdd4; }
+.ab .mock .row + .row { margin-top:6px; }
+.ab .mock .ent { border:1px solid #33383f; border-radius:6px; padding:3px 8px; font-size:11px; color:#c9cdd4; }
+.ab .mock .ent.hot { border-color:#c9a227; color:#e0a93e; }
+.ab .mock .ent.dim { color:#6b7280; border-style:dashed; }
 /* 48px 图标条态（左栏二级折叠 / AI 栏折叠态共用） */
 .rail { width:var(--rail); flex:none; background:var(--panel); display:flex; flex-direction:column;
   align-items:center; padding:10px 0; gap:4px; }
@@ -381,6 +498,14 @@ kbd { font-family:Consolas,monospace; font-size:10px; border:1px solid #3a3f47; 
 </head>
 <body>
 
+<!-- 统一线性图标符号集（24×24 stroke，语义沿用现状 ☀ ❝ 👥 ☑ 四项；落地时替换 icon 实现） -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <symbol id="ic-diary" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5.5" width="16" height="14.5" rx="2.5"/><path d="M4 10h16"/><path d="M8.5 3.5v4M15.5 3.5v4"/><circle cx="12" cy="15" r="1.7"/></g></symbol>
+  <symbol id="ic-note" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 4h7l4 4v12h-11z"/><path d="M13.5 4v4h4"/><path d="M9.5 13h5M9.5 16.5h3"/></g></symbol>
+  <symbol id="ic-meeting" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="9.5" cy="9" r="2.7"/><path d="M4.6 18.2c0-2.7 2.1-4.5 4.9-4.5s4.9 1.8 4.9 4.5"/><circle cx="16.8" cy="10.3" r="2.1"/><path d="M14.1 17.9c.3-2 1.5-3.2 3-3.2 1.4 0 2.4 1.1 2.7 3.2"/></g></symbol>
+  <symbol id="ic-todo" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="4.5" y="4.5" width="15" height="15" rx="3.2"/><path d="M8.4 12.2l2.6 2.7 4.7-5.4"/></g></symbol>
+</defs></svg>
+
 <header class="doc-head">
   <div class="doc-title">Glean 拾穗 · v2.16 视觉重构 <small>高保真视觉稿 ｜ 极简 · 折叠 · 多功能 · 以辅助 AI 使用为核心</small></div>
   <div class="doc-sub">画布 1440×900 ｜ 参考友商：Cursor（AI 一等栏 / Ctrl+K）· Typora（零 chrome 阅读）· Notion（选区工具条 / 斜杠命令）· Obsidian（全栏可折叠）｜ 琥珀色气泡 = 设计标注</div>
@@ -391,6 +516,7 @@ kbd { font-family:Consolas,monospace; font-size:10px; border:1px solid #3a3f47; 
       <button data-v="v3">③ 折叠态 + Ctrl+K</button>
       <button data-v="v4">④ 改造前后对比</button>
       <button data-v="v5">⑤ 主题映射 &amp; 改动清单</button>
+      <button data-v="v6">⑥ 固定区 + 跨库工作台</button>
     </nav>
     <div class="doc-theme">主题预览
       <button data-skin="paper" class="active">纸白（paper）</button>
@@ -402,11 +528,22 @@ kbd { font-family:Consolas,monospace; font-size:10px; border:1px solid #3a3f47; 
 <main class="stage-wrap"><div class="stage" id="stage">
 
 <!-- ================= 视图① 阅读态 ================= -->
-<section class="scene active" id="v1"><div class="frame-host"><div class="frame" data-skin="paper">
+<section class="scene active" id="v1"><div class="frame-slot"><div class="frame-host"><div class="frame" data-skin="paper">
   <div class="app">
     <div class="body">
       <!-- 左栏全隐藏：左缘热区唤出 -->
-      <div style="width:10px; flex:none; cursor:pointer;" title="悬停 / Ctrl+\ 唤出文档卡片列"></div>
+      <!-- 阅读态：文档列可全隐，但固定工作台入口区常驻（极简 4 图标 + 徽标缩为小圆点） -->
+      <aside class="rail l" style="width:44px; background:var(--bg);" aria-label="固定工作台入口">
+        <div class="dock-rail">
+          <div class="dock-it" title="日记（今日未写）"><svg class="ico di" aria-hidden="true"><use href="#ic-diary"/></svg><span class="db">1</span></div>
+          <div class="dock-it" title="摘抄笔记（38）"><svg class="ico di" aria-hidden="true"><use href="#ic-note"/></svg><span class="db">1</span></div>
+          <div class="dock-it" title="会议周报（2）"><svg class="ico di" aria-hidden="true"><use href="#ic-meeting"/></svg><span class="db">1</span></div>
+          <div class="dock-it" title="待办事项（7 项未完成）"><svg class="ico di" aria-hidden="true"><use href="#ic-todo"/></svg><span class="db">1</span></div>
+        </div>
+        <div class="sp"></div>
+        <div class="ri" title="展开文档列表（Ctrl+\）">»</div>
+      </aside>
+      <div style="width:6px; flex:none; cursor:pointer;" title="悬停 / Ctrl+\ 唤出文档卡片列"></div>
       <main class="reader-main" id="readerMain">
         <!-- 零 chrome 态的品牌兜底：顶栏收起后，品牌降为左上角幽灵字标（永不无品牌） -->
         <span class="ghost-brand brand-logo sm"><span class="b-dot"></span>Glean<span class="b-cn">拾穗</span></span>
@@ -466,15 +603,16 @@ kbd { font-family:Consolas,monospace; font-size:10px; border:1px solid #3a3f47; 
   </div>
 
   <div class="note" data-n="1" style="top:64px; left:24px; width:236px;"><span class="tag mod">改造现有 #zen-bar / #topbar-hotzone</span><b>阅读态零 chrome：</b>平时无顶栏无侧栏；悬停顶缘 8px 热区或按 Alt 浮现精简工具条（逻辑复用既有禅模式热区实现，240ms 滑入）。</div>
-  <div class="note" data-n="2" style="top:288px; left:24px; width:220px;"><span class="tag mod">改造现有 #sidebar</span><b>左栏全隐藏态：</b>屏幕左缘悬停 / Ctrl+\ 悬浮唤出卡片列（复用既有 #sidebar-hotzone），不占布局。</div>
+  <div class="note" data-n="7" style="top:400px; left:24px; width:226px;"><span class="tag mod">改造现有 #type-dock</span><b>固定区在阅读态也常驻：</b>文档列可全隐，但日记 / 摘抄 / 会议 / 待办四个入口钉在最左，只留图标（徽标缩成小圆点）——这就是用户说的「定死在某个地方」。</div>
+  <div class="note" data-n="2" style="top:288px; left:24px; width:220px;"><span class="tag mod">改造现有 #sidebar</span><b>左栏全隐藏态：</b>屏幕左缘悬停 / Ctrl+\ 悬浮唤出卡片列（复用既有 #sidebar-hotzone），不占布局（固定入口区除外，见 ⑦）。</div>
   <div class="note" data-n="6" style="top:168px; left:24px; width:220px;"><span class="tag mod">保留现有 #brand</span><b>品牌锚点 = 常驻：</b>顶栏收起时降为左上角幽灵字标（opacity .4），悬停浮现的顶栏里品牌同样在位——任何折叠态都不出现无品牌界面。</div>
   <div class="note" data-n="3" style="top:118px; right:66px; width:216px;"><span class="tag mod">改造现有 #ai-pane</span><b>AI 折叠成 48px 图标条：</b>阅读态也常驻——AI 是一等公民，随时可问。点击 » 展开为一等栏。</div>
   <div class="note" data-n="4" style="top:296px; right:66px; width:212px;"><span class="tag new">新增</span><b>图上直接问 AI：</b>渲染块（mermaid / 表格 / KaTeX）悬停出现「✦ 问 AI 这张图」，把块内容注入对话上下文。</div>
   <div class="note" data-n="5" style="bottom:64px; left:430px; width:200px;"><span class="tag mod">改造现有 #statusbar</span><b>状态幽灵化：</b>字数/同步态降为右下角低透明幽灵字，悬停恢复完整状态条。</div>
-</div></div></section>
+</div></div></div></section>
 
 <!-- ================= 视图② 编辑态 + AI 一等栏 ================= -->
-<section class="scene" id="v2"><div class="frame-host"><div class="frame" data-skin="paper">
+<section class="scene" id="v2"><div class="frame-slot"><div class="frame-host"><div class="frame" data-skin="paper">
   <div class="app">
     <div class="tbar">
       <div class="tb-l">
@@ -496,6 +634,17 @@ kbd { font-family:Consolas,monospace; font-size:10px; border:1px solid #3a3f47; 
     <div class="body">
       <aside class="sbar">
         <div class="sb-search">⌕ 搜索文档…</div>
+        <!-- ===== 固定工作台入口区（#type-dock 升级）：不随库切换 / 不随左栏折叠消失 / 不随下方列表滚动 ===== -->
+        <div class="dock" style="position:relative;">
+          <div class="dock-grid">
+            <div class="dock-it"><svg class="ico di" aria-hidden="true"><use href="#ic-diary"/></svg><span class="dn">日记</span><span class="db">✓</span></div>
+            <div class="dock-it"><svg class="ico di" aria-hidden="true"><use href="#ic-note"/></svg><span class="dn">摘抄</span><span class="db">38</span></div>
+            <div class="dock-it"><svg class="ico di" aria-hidden="true"><use href="#ic-meeting"/></svg><span class="dn">会议</span><span class="db">2</span></div>
+            <div class="dock-it"><svg class="ico di" aria-hidden="true"><use href="#ic-todo"/></svg><span class="dn">待办</span><span class="db">7</span></div>
+          </div>
+          <span class="npin" style="position:absolute; top:-7px; right:-6px;">11</span>
+        </div>
+        <div class="dock-sep">文档列表 · 随库切换</div>
         <div class="cards">
           <div class="card-group"><span class="caret">▾</span>最近<span class="cnt">5</span><span class="add">＋</span></div>
           <div class="doc-card on">
@@ -517,14 +666,7 @@ kbd { font-family:Consolas,monospace; font-size:10px; border:1px solid #3a3f47; 
             <div class="m"><span>10-08</span><span>980 字</span></div>
             <div class="sn">离线采集→上传的补偿与重试边界</div>
           </div>
-          <div class="card-group"><span class="caret">▾</span>服务梳理<span class="cnt">2</span><span class="add">＋</span></div>
-          <div class="doc-card">
-            <div class="t">📄 服务梳理检视</div>
-            <div class="m"><span>10-07</span><span>1560 字</span></div>
-            <div class="sn">common-core / crypto / datasource 三件套</div>
-          </div>
-          <div class="card-group"><span class="caret">▸</span>摘抄笔记<span class="cnt">3</span></div>
-          <div class="card-group"><span class="caret">▸</span>待办事项<span class="cnt">4</span></div>
+          <div class="card-group"><span class="caret">▸</span>服务梳理<span class="cnt">2</span><span class="add">＋</span></div>
         </div>
         <div class="sb-foot"><span class="dot"></span>云同步已配置<button style="margin-left:auto; border:1px solid var(--line); background:transparent; color:var(--dim); font-size:10px; border-radius:4px; padding:2px 7px;">Git</button></div>
       </aside>
@@ -609,19 +751,20 @@ kbd { font-family:Consolas,monospace; font-size:10px; border:1px solid #3a3f47; 
     </div>
   </div>
 
-  <div class="note" data-n="1" style="top:60px; left:400px; width:238px;"><span class="tag mod">改造现有 #topbar 平铺按钮群</span><b>顶栏三区收敛：</b>左=品牌+库+树开关+模式；中=命令面板输入框；右=AI/主题/设置。原 新建/A±/行距/大纲/脑图/导出/AI 等 13 钮全部迁入命令面板与浮层。</div>
-  <div class="note" data-n="8" style="top:530px; left:14px; width:236px;"><span class="tag mod">保留现有 #brand</span><b>品牌锚点 = 常驻，任何折叠态不消失：</b>左栏收成 48px 图标条或全隐藏时，「• Glean 拾穗」仍在顶栏；零 chrome 时降为左上角幽灵字标。</div>
-  <div class="note" data-n="10" style="top:623px; left:14px; width:236px;"><span class="tag new">新增 · 卡片 × AI 结合点</span><b>悬停任意卡片，右下浮现「✦ 问 AI」：</b>以该文档为上下文直接开问——卡片机制 × 以 AI 为核心的交汇处。</div>
-  <div class="note" data-n="9" style="top:706px; left:14px; width:236px;"><span class="tag mod">改造现有 #sidebar 卡片列表</span><b>卡片机制保留并优化：</b>组头分层 + 轻卡片（标题/日期/字数 + 细边/浅底/小圆角）；当前卡左缘 3px accent 竖条 + 微浮起。<br>折叠三级：264px 卡片列 → 48px 首字圆标 → 全隐藏。</div>
+  <div class="note" data-n="1" style="top:60px; left:400px; width:238px;"><span class="tag mod">改造现有 #topbar 平铺按钮群</span><b>顶栏三区收敛：</b>左=品牌+库+列表开关+模式；中=命令面板输入框；右=AI/主题/设置。原 新建/A±/行距/大纲/脑图/导出/AI 等 13 钮全部迁入命令面板与浮层。</div>
+  <div class="note" data-n="11" style="top:498px; left:14px; width:236px;"><span class="tag mod">改造现有 #type-dock</span><b>固定工作台入口区 —— 三不：</b>不随库切换 / 不随左栏折叠消失 / 不随下方列表滚动（钉住，与卡片列之间有分界线）。每项带计数徽标，图标见 ⑥。</div>
+  <div class="note" data-n="8" style="top:580px; left:14px; width:236px;"><span class="tag mod">保留现有 #brand</span><b>品牌锚点 = 常驻：</b>任何折叠态不消失，零 chrome 时降为左上角幽灵字标。</div>
+  <div class="note" data-n="9" style="top:648px; left:14px; width:236px;"><span class="tag mod">改造现有 #sidebar 卡片列表</span><b>卡片机制保留并优化：</b>组头分层 + 轻卡片（标题/日期/字数 + 细边/浅底/小圆角）；当前卡左缘 3px accent 竖条 + 微浮起。<br>折叠三级：264px → 48px 首字圆标 → 全隐藏。</div>
+  <div class="note" data-n="10" style="top:748px; left:14px; width:236px;"><span class="tag new">新增 · 卡片 × AI 结合点</span><b>悬停卡片右下浮现「✦ 问 AI」：</b>以该文档为上下文直接开问。</div>
   <div class="note" data-n="3" style="top:210px; left:472px; width:210px;"><span class="tag new">新增</span><b>选区浮动工具条：</b>选中即浮现，「✦ 问 AI」永远第一位——AI 优先于格式化。格式化能力来自被取消的 <b>#syntax-bar</b>。</div>
-  <div class="note" data-n="4" style="bottom:120px; left:96px; width:216px;"><span class="tag mod">改造现有 #syntax-bar + #syntax-img-hint</span><b>/ 斜杠命令：</b>取消顶部长条语法栏，语法插入下沉到行内；/img 沿用既有行内提示逻辑。</div>
+  <div class="note" data-n="4" style="top:452px; left:640px; width:216px;"><span class="tag mod">改造现有 #syntax-bar + #syntax-img-hint</span><b>/ 斜杠命令：</b>取消顶部长条语法栏，语法插入下沉到行内；/img 沿用既有行内提示逻辑。</div>
   <div class="note" data-n="5" style="top:88px; right:400px; width:200px;"><span class="tag mod">改造现有 #ai-pane</span><b>AI 升为一等栏：</b>flex 常驻第三栏、默认展开 380px、边缘拖拽调宽（300–560）、可折叠成 48px 图标条。原悬浮球 #fab 退役。</div>
   <div class="note" data-n="6" style="bottom:150px; right:20px; width:206px;"><span class="tag new">新增 · 上下文 chips</span><b>上下文显性化：</b>当前文档 / 选区 / 库内引用一目了然（改造 #ai-refs-row），AI 看到什么、用户就看到什么。</div>
   <div class="note" data-n="7" style="bottom:44px; right:410px; width:212px;"><span class="tag mod">保留 #ai-quick / #ai-my-prompt-sel</span><b>快捷指令与「我的指令」原位保留</b>，从 AI 面板底栏收进输入区工具行。</div>
-</div></div></section>
+</div></div></div></section>
 
 <!-- ================= 视图③ 折叠态 + Ctrl+K ================= -->
-<section class="scene" id="v3"><div class="frame-host"><div class="frame" data-skin="paper">
+<section class="scene" id="v3"><div class="frame-slot"><div class="frame-host"><div class="frame" data-skin="paper">
   <div class="app">
     <div class="tbar">
       <div class="tb-l">
@@ -643,14 +786,18 @@ kbd { font-family:Consolas,monospace; font-size:10px; border:1px solid #3a3f47; 
     <div class="body">
       <!-- 左栏 48px 图标条态 -->
       <aside class="rail l">
+        <!-- 固定工作台入口区：折叠态 4 图标竖排留在顶部（不下沉、不变形），徽标缩成小圆点 -->
+        <div class="dock-rail">
+          <div class="dock-it" title="日记（今日未写）"><svg class="ico di" aria-hidden="true"><use href="#ic-diary"/></svg><span class="db">1</span></div>
+          <div class="dock-it" title="摘抄笔记（38）"><svg class="ico di" aria-hidden="true"><use href="#ic-note"/></svg><span class="db">1</span></div>
+          <div class="dock-it" title="会议周报（2）"><svg class="ico di" aria-hidden="true"><use href="#ic-meeting"/></svg><span class="db">1</span></div>
+          <div class="dock-it" title="待办事项（7 项未完成）"><svg class="ico di" aria-hidden="true"><use href="#ic-todo"/></svg><span class="db">1</span></div>
+        </div>
+        <div class="sep"></div>
         <div class="doc-dot on" title="架构与流程图 · 2026-10-09 10:13 · 6913 字（当前）">架</div>
         <div class="doc-dot" title="项目检视 · 2026-10-08 · 1240 字">项</div>
         <div class="doc-dot" title="业务逻辑检视 · 10-08 · 980 字">业</div>
         <div class="doc-dot" title="服务梳理检视 · 10-07 · 1560 字">服<span class="g">▾</span></div>
-        <div class="sep"></div>
-        <div class="ri" title="摘抄笔记（3）">✂</div>
-        <div class="ri" title="待办事项（4）">✓</div>
-        <div class="ri" title="日历">📅</div>
         <div class="sp"></div>
         <div class="ri" title="云同步">☁</div>
         <div class="ri" title="随机一篇">🎲</div>
@@ -696,13 +843,13 @@ kbd { font-family:Consolas,monospace; font-size:10px; border:1px solid #3a3f47; 
   </div>
 
   <div class="note" data-n="1" style="top:70px; left:470px; width:250px;"><span class="tag new">新增（参考 Cursor / Obsidian）</span><b>Ctrl+K 命令面板：</b>搜索 / 跳转 / 命令 / AI 速答四合一，占据顶栏主位输入框的展开态。原顶栏平铺按钮全部成为这里的「命令」条目。</div>
-  <div class="note" data-n="2" style="bottom:170px; left:66px; width:224px;"><span class="tag mod">改造现有 #sidebar 二级折叠</span><b>48px 图标条态：</b>卡片降级为<b>文档首字圆标</b>（架/项/业/服，当前篇 accent 实底），悬停出 tooltip 带完整卡片信息（标题·日期·字数）——卡片信息不丢，只是收起；下接类型图标（摘抄/待办/日历）。点击恢复完整卡片列。<br><span style="opacity:.85;">品牌锚点仍在顶栏（见 ⑧）。</span></div>
+  <div class="note" data-n="2" style="bottom:170px; left:66px; width:224px;"><span class="tag mod">改造现有 #sidebar 二级折叠</span><b>48px 图标条态：</b>顶部四位固定入口不下沉（不下沉/不变形，徽标缩成小圆点），其下才是文档首字圆标（架/项/业/服，当前篇 accent 实底），悬停出 tooltip 带完整卡片信息（标题·日期·字数）——卡片信息不丢，只是收起。点击恢复完整卡片列。<br><span style="opacity:.85;">固定区三不见 ⑪；品牌锚点仍在顶栏。</span></div>
   <div class="note" data-n="3" style="bottom:170px; right:64px; width:210px;"><span class="tag mod">改造现有 #ai-pane 折叠态</span><b>AI 图标条：</b>与左栏对称的 48px 收纳；三栏均可独立折叠，全收起即 Typora 式沉浸。</div>
   <div class="note" data-n="4" style="top:330px; left:472px; width:218px;"><span class="tag new">新增 · AI 速答</span><b>Tab 直达 AI：</b>面板内任何查询可一键转成 AI 问答，答案就地返回——命令面板是 AI 的统一轻入口。</div>
-</div></div></section>
+</div></div></div></section>
 
 <!-- ================= 视图④ 改造前后对比 ================= -->
-<section class="scene" id="v4"><div class="frame-host"><div class="frame" data-skin="paper">
+<section class="scene" id="v4"><div class="frame-slot"><div class="frame-host"><div class="frame" data-skin="paper">
   <div class="cmp-wrap">
     <div class="cmp-title">④ 改造前后对比 —— 同一篇《架构与流程图》，编辑态</div>
     <div class="cmp-cols">
@@ -800,7 +947,7 @@ kbd { font-family:Consolas,monospace; font-size:10px; border:1px solid #3a3f47; 
       <div class="cmp-row"><span class="was">阅读态与编辑态 chrome 差异弱（阅读态顶栏依旧满配）</span><span class="arr">→</span><span class="now">阅读态零 chrome：悬停顶缘/Alt 浮现（复用 #zen-hotzone 逻辑），状态降为右下幽灵字</span></div>
     </div>
   </div>
-</div></div></section>
+</div></div></div></section>
 
 <!-- ================= 视图⑤ 主题映射 & 改动清单 ================= -->
 <section class="scene" id="v5"><div class="spec">
@@ -858,6 +1005,7 @@ kbd { font-family:Consolas,monospace; font-size:10px; border:1px solid #3a3f47; 
     <tr><td><code>#ai-pane</code>（悬浮/停靠双态，320–800px）</td><td>升为 flex 一等栏：默认展开 380px，边缘分隔条拖宽，头部 » 折叠成 48px 图标条（.ai-rail 新增）</td><td>三态：展开 / 48px 图标条 / 全隐藏；对话·上下文 chips·快捷指令·文档问答四页签收纳</td></tr>
     <tr><td><code>#fab</code> / <code>#fab-ball</code> / <code>#fab-menu</code></td><td>退役（入口由 AI 一等栏 + Ctrl+K 承担）</td><td>-1 悬浮层；AI 入口从「漂浮球」变「常驻栏」，辅助 AI 从可选项变核心动线</td></tr>
     <tr><td><code>#sidebar</code> 卡片式文档列表（现 .pane / .item 卡片，320px 单级折叠）</td><td>卡片机制<b>保留</b>：264px <b>轻卡片列</b>（组头分层 + 标题/日期/字数元信息行 + 细边/浅底/小圆角，不做厚重数据库卡）；新增 <code>.doc-card</code> 三处优化：① 当前卡左缘 3px accent 竖条 + accent 底 + 微浮起 ② 悬停右下浮现「✦ 问 AI」 ③ 组头（最近 ▾ / 服务梳理 ▾）取代树形缩进</td><td>三级折叠：264px 卡片列 → 48px <b>首字圆标</b>条（<code>.doc-dot</code>，tooltip 保留标题·日期·字数）→ 全隐藏；全隐藏态复用 <code>#sidebar-hotzone</code> 左缘热区唤出；#btn-sb-restore 保留为图标条态 » 钮</td></tr>
+    <tr><td><code>#type-dock</code>（<code>index.html:60</code>；<code>renderer.js:600</code> TYPE_DEFS / <code>renderer.js:3394</code> renderTypeDock）</td><td>升级为<b>固定工作台入口区</b>（日记 / 摘抄 / 会议 / 待办）：位置仍在库切换器之下、文档列表之上；展开态图标+名称+<b>计数徽标</b>，折叠态 4 图标竖排置顶徽标缩为小圆点；图标由现状 ☀❝👥☑ 统一为同一套 24×24 线性图标</td><td><b>新增「三不」全局语义</b>：不随库切换 / 不随左栏折叠消失 / 不随文档列表滚动（钉住）；与卡片列之间加「文档列表 · 随库切换」分界标签。★ 内容口径待用户拍板：口径 A 跨库聚合（主推）/ 口径 B 仅入口固定（退化），见 ⑥ 第 1 张卡</td></tr>
     <tr><td><code>#brand</code>「• Glean 拾穗」（顶栏左首，用户明确要求保留）</td><td>保留并优化：作为顶栏左区第一元素（圆点 = --accent + accent-soft 光晕环，字标 Glean + 小号「拾穗」），其后加 1px 竖分隔再接库切换</td><td>品牌锚点<b>常驻</b>：任何折叠态不消失；阅读态顶栏收起时降为左上角幽灵字标（opacity .4，悬停浮现顶栏即由顶栏品牌接管，避免重影）</td></tr>
     <tr><td><code>.mode-seg</code></td><td>保留组件，位置移入顶栏左区第一组</td><td>阅读态下整个顶栏隐藏（零 chrome），模式切换也走悬停浮现条</td></tr>
     <tr><td><code>#statusbar</code></td><td>编辑态保留精简行；阅读态降为右下角幽灵字，悬停恢复</td><td>信息密度让位给正文；字数/页码/时钟进悬停展开</td></tr>
@@ -869,6 +1017,288 @@ kbd { font-family:Consolas,monospace; font-size:10px; border:1px solid #3a3f47; 
   <h3>落地风险提示（最需要先验证的一件事）</h3>
   <p><b>#ai-pane 从「绝对定位浮层」改为 flex 一等栏</b>是本次最大结构变更：现有 .ai-dock-divider / --ai-dock-width / body 让位量（--ai-dock-w）整套几何逻辑都建立在「面板浮在文档之上」的前提上。改造时需确认编辑同步预览（#preview-pane 50% 分栏）与 AI 栏同时打开时的最小可用宽度（建议阈值：正文 &lt; 480px 时自动把 AI 栏弹回图标条态），否则窄窗口下三栏挤压会先崩。<br>次风险：卡片悬停的「✦ 问 AI」需把该文档 rel 注入对话上下文（走既有 ai-refs 机制，不改 AI 通道），落地时确认 rel→内容读取的失败态（文件被外部改动 / 已删除）要有明确反馈，不能让按钮点了没反应。</p>
 </div></section>
+
+<!-- ================= 视图⑥ 固定工作台入口区 + 跨库工作台 ================= -->
+<section class="scene" id="v6">
+  <div class="spec">
+    <h2>⑥ 固定工作台入口区 —— 先定「不随库切换」到底指什么</h2>
+    <p>用户原话：「日记、摘抄、会议周报、待办事项可以定死在某个地方吗？可以用图标什么的，<b>这几个不用随库切换的</b>。」入口位置固定这件事没有分歧（见下方两帧），<b>但「不随库切换」的内容口径有两条分支，会决定后端要不要做跨库聚合读取</b>——两案并列在下面，请勾选一处再开工（点击卡片即切换选中）。</p>
+    <div class="ab">
+      <div class="card rec" data-ab="A">
+        <div class="hd">口径 A · 跨库聚合<span class="bdg">主推</span></div>
+        <p>点「日记」= 汇总<b>所有库</b>的日记；「待办」= 所有库的未完成事项。当前库只决定下方文档列表，不影响四个入口。<br>入口带「全库」徽记，工作台顶部标注「跨 N 个库」——用户对「内容从哪来」有明确预期。</p>
+        <div class="mock">
+          <div class="lbl">入口（徽记 = 全库聚合）</div>
+          <div class="row"><span class="ent hot">☀ 日记 ✓ 全库</span><span class="ent hot">❝ 摘抄 38 全库</span></div>
+          <div class="row"><span class="ent hot">👥 会议 2 全库</span><span class="ent hot">☑ 待办 7 全库</span></div>
+          <div class="lbl" style="margin-top:10px;">内容（跨 3 库混排）</div>
+          <div class="row"><span class="ent">glean-docs · 架构与流程图</span></div>
+          <div class="row"><span class="ent">work-notes · 服务梳理检视</span><span class="ent">reading · 项目检视</span></div>
+        </div>
+        <p style="font-size:11.5px;">吻合度：与用户原话「不用随库切换」最贴合；代价 = 需跨库读取（3 个库 × 4 类目录扫描），要求后端支持聚合查询与失败降级。</p>
+        <div class="pick"><span class="radio"></span>按此口径落地（默认选中）</div>
+      </div>
+      <div class="card" data-ab="B">
+        <div class="hd">口径 B · 仅入口固定<span class="bdg">退化态</span></div>
+        <p>入口位置固定、不随库折叠消失，<b>但内容仍只看当前库</b>；换库后点「待办」看到的还是当前库的待办。<br>入口无徽记，工作台不出现「跨 N 个库」标注。</p>
+        <div class="mock">
+          <div class="lbl">入口（只有位置固定）</div>
+          <div class="row"><span class="ent">☀ 日记 ✓</span><span class="ent">❝ 摘抄 38</span></div>
+          <div class="row"><span class="ent">👥 会议 2</span><span class="ent">☑ 待办 7</span></div>
+          <div class="lbl" style="margin-top:10px;">内容（仅当前库 glean-docs）</div>
+          <div class="row"><span class="ent">glean-docs · 架构与流程图</span></div>
+          <div class="row"><span class="ent dim">work-notes · 不可见</span><span class="ent dim">reading · 不可见</span></div>
+        </div>
+        <p style="font-size:11.5px;">吻合度：只解决「位置飘」的一半，用户感知的「内容飘」没根治；优点 = 改动最小（#type-dock 位置不动即可，零跨库读取）。</p>
+        <div class="pick"><span class="radio"></span>选用此口径（仅在明确不要跨库时）</div>
+      </div>
+    </div>
+    <p style="margin-top:12px;"><b>无论选 A 还是 B，以下三件都不变：</b>① 入口固定在库切换器之下、文档列表之上；② 折叠时 4 图标竖排留在顶部；③ 下方两帧的工作台形态（勾选列表 / 日历打点 / 每项 ✦ 问 AI）——差别只在「全库」徽记与跨库汇总文案是否出现。</p>
+  </div>
+
+  <!-- ---------- 帧 6-1：待办工作台（口径 A 画法） ---------- -->
+  <div class="frame-slot" style="margin-top:20px"><div class="frame-host"><div class="frame" data-skin="paper">
+    <div class="app">
+      <div class="tbar">
+        <div class="tb-l">
+          <span class="brand-logo" title="Glean · 拾穗"><span class="b-dot"></span>Glean<span class="b-cn">拾穗</span></span>
+          <span class="vline"></span>
+          <button class="tb-btn lib">📓 glean-docs ▾</button>
+          <button class="tb-ic" title="文档列表开关">☰</button>
+          <div class="mode-seg"><button class="on">阅读</button><button>编辑</button></div>
+        </div>
+        <div class="tb-c">
+          <div class="cmdbox"><span class="spark">✦</span><span class="ph">搜索、跳转、命令，或直接问 AI…</span><kbd>Ctrl K</kbd></div>
+        </div>
+        <div class="tb-r">
+          <button class="tb-ic on" title="AI 栏开关">✦</button>
+          <button class="tb-ic" title="主题">◐</button>
+          <button class="tb-ic" title="设置">⚙</button>
+        </div>
+      </div>
+      <div class="body">
+        <aside class="sbar">
+          <div class="sb-search">⌕ 搜索文档…</div>
+          <div class="dock">
+            <div class="dock-grid">
+              <div class="dock-it"><svg class="ico di" aria-hidden="true"><use href="#ic-diary"/></svg><span class="dn">日记</span><span class="db">1</span><span class="gl">全库</span></div>
+              <div class="dock-it"><svg class="ico di" aria-hidden="true"><use href="#ic-note"/></svg><span class="dn">摘抄</span><span class="db">38</span><span class="gl">全库</span></div>
+              <div class="dock-it"><svg class="ico di" aria-hidden="true"><use href="#ic-meeting"/></svg><span class="dn">会议</span><span class="db">2</span><span class="gl">全库</span></div>
+              <div class="dock-it on"><svg class="ico di" aria-hidden="true"><use href="#ic-todo"/></svg><span class="dn">待办</span><span class="db">7</span><span class="gl">全库</span></div>
+            </div>
+          </div>
+          <div class="dock-sep">文档列表 · 随库切换</div>
+          <div class="cards">
+            <div class="card-group"><span class="caret">▾</span>最近<span class="cnt">5</span><span class="add">＋</span></div>
+            <div class="doc-card">
+              <div class="t">📄 架构与流程图</div>
+              <div class="m"><span>2026-10-09</span><span>6913 字</span></div>
+              <div class="sn">Mermaid 父工程架构 + 采集/上传调用流程…</div>
+            </div>
+            <div class="doc-card">
+              <div class="t">📄 项目检视</div>
+              <div class="m"><span>2026-10-08</span><span>1240 字</span></div>
+            </div>
+          </div>
+          <div class="sb-foot"><span class="dot"></span>云同步已配置<button style="margin-left:auto; border:1px solid var(--line); background:transparent; color:var(--dim); font-size:10px; border-radius:4px; padding:2px 7px;">Git</button></div>
+        </aside>
+        <div class="divider"></div>
+
+        <main class="main">
+          <div class="wb">
+            <div class="wb-head">
+              <h2><svg class="ico" style="color:var(--accent)" aria-hidden="true"><use href="#ic-todo"/></svg>待办事项<span class="gl-tag">口径 A · 跨库聚合</span></h2>
+              <div class="sub"><span>汇总 3 个库：glean-docs · work-notes · reading</span><span>·</span><span>共 7 项待完成</span></div>
+              <div class="wb-tabs"><button class="on">今天 3</button><button>本周 7</button><button>全部 7</button><button>已完成 12</button></div>
+            </div>
+            <div class="wb-body">
+              <div class="wb-grp">今天 <span class="n">3</span></div>
+              <div class="todo show-ai">
+                <span class="cb"></span><span class="tx">补齐「架构与流程图」的重试时序图</span>
+                <span class="src">glean-docs/架构与流程图.md</span><button class="ai">✦ 问 AI</button>
+              </div>
+              <div class="todo">
+                <span class="cb"></span><span class="tx">确认 common-crypto 是否支持 SM4</span>
+                <span class="src">work-notes/服务梳理检视.md</span><button class="ai">✦ 问 AI</button>
+              </div>
+              <div class="todo">
+                <span class="cb"></span><span class="tx">离线同步技术评审 · 会前准备</span>
+                <span class="src">会议周报 10-08</span><button class="ai">✦ 问 AI</button>
+              </div>
+              <div class="wb-grp">本周 <span class="n">4</span></div>
+              <div class="todo">
+                <span class="cb"></span><span class="tx">把 10-08 评审结论回写进「项目检视」</span>
+                <span class="src">reading/项目检视.md</span><button class="ai">✦ 问 AI</button>
+              </div>
+              <div class="todo">
+                <span class="cb"></span><span class="tx">给 v2.16 设计稿补一张跨库聚合示意</span>
+                <span class="src">glean-docs/v2.16</span><button class="ai">✦ 问 AI</button>
+              </div>
+              <div class="wb-grp">已完成 <span class="n">12 · 近 2 条</span></div>
+              <div class="todo done"><span class="cb">✓</span><span class="tx">输出图床 CSP 白名单结论</span><span class="src">v2.14 提案</span></div>
+              <div class="todo done"><span class="cb">✓</span><span class="tx">归档 v2.15 OCR 方案</span><span class="src">glean-docs</span></div>
+            </div>
+          </div>
+          <div class="stbar"><span>待办事项（全库聚合）</span><span class="sp"></span><span>7 项未完成 · 3 个库</span><span>⛶</span><span>⌨</span></div>
+        </main>
+
+        <aside class="aipane" style="width:360px">
+          <div class="ai-head">
+            <span class="ttl"><span class="spark">✦</span>AI 助手</span>
+            <span class="model">deepseek-v3 ▾</span>
+            <span class="sp"></span>
+            <button title="新会话">＋</button><button title="AI 设置">⚙</button><button title="折叠成图标条">»</button>
+          </div>
+          <div class="ai-tabs"><button class="on">对话</button><button>上下文 2</button><button>快捷指令</button></div>
+          <div class="ai-ctx">
+            <span class="ctx-chip hot">☑ 待办 · 全库 7 项</span>
+            <span class="ctx-chip">📄 会议周报 10-08 <span class="x">×</span></span>
+            <button class="ctx-add">＋ 引用</button>
+          </div>
+          <div class="ai-log">
+            <div class="msg user">把今天这 3 项按依赖关系排个序，标出阻塞项</div>
+            <div class="msg ai">建议顺序：<b>① 确认 SM4 支持</b> → ② 补齐重试时序图 → ③ 会前准备。① 是 ② 的前置（加密实现决定时序图结论），当前阻塞项为 ①。
+              <div class="tool"><span class="ok">✓</span> read_note(服务梳理检视.md) · 全库检索</div>
+            </div>
+          </div>
+          <div class="ai-quick"><button>排优先级</button><button>生成周计划</button><button>找相关笔记</button></div>
+          <div class="ai-input">
+            <div class="ph">对这份待办清单下达指令…（Enter 发送）</div>
+            <div class="row"><span class="hint">作用域：待办清单（全库 7 项）</span><button class="send">发送</button></div>
+          </div>
+        </aside>
+      </div>
+    </div>
+
+    <div class="note" data-n="1" style="top:392px; left:14px; width:236px;"><span class="tag mod">改造现有 #type-dock（index.html:60 / renderer.js:600）</span><b>固定入口区 —— 三不：</b>不随库切换 / 不随左栏折叠消失 / 不随下方列表滚动。<br>图标统一化：现 ☀❝👥☑ 为 emoji 混杂风格，<b>落地时替换为同一套 24×24 线性图标实现</b>（本稿已按统一画法示意）。</div>
+    <div class="note" data-n="2" style="top:508px; left:14px; width:236px;"><span class="tag new">新增 · 计数徽标</span><b>每项带计数：</b>待办=未完成数 / 日记=今日未写 / 会议=本周场次 / 摘抄=总数；当前所在类型高亮（accent 底）。徽标口径由 renderer.js 统一计算，禁止各页各算一套。</div>
+    <div class="note" data-n="3" style="top:624px; left:14px; width:236px;"><span class="tag new">新增 · 项级 AI</span><b>每条待办悬停浮现「✦ 问 AI」：</b>以该项为上下文开问（该条来源文档 + 清单整体），点开即把 AI 栏切到「待办清单」作用域。</div>
+    <div class="note" data-n="4" style="top:730px; left:14px; width:236px;"><span class="tag new">新增 · 分界线</span><b>固定区 / 可滚动区分界：</b>分界标签写明「文档列表 · 随库切换」——一眼看出哪些跟着库走、哪些不跟。</div>
+    <div class="note" data-n="5" style="top:150px; left:700px; width:250px;"><span class="tag new">新增 · 口径可见性兜底</span><b>工作台顶部标注「跨 N 个库」：</b>点进来的内容也明示这是全库视角（口径 A）。若最终选口径 B，此处标注与「全库」徽记一并撤下。</div>
+  </div></div></div>
+
+  <!-- ---------- 帧 6-2：日记工作台 ---------- -->
+  <div class="frame-slot" style="margin-top:20px"><div class="frame-host"><div class="frame" data-skin="paper">
+    <div class="app">
+      <div class="tbar">
+        <div class="tb-l">
+          <span class="brand-logo" title="Glean · 拾穗"><span class="b-dot"></span>Glean<span class="b-cn">拾穗</span></span>
+          <span class="vline"></span>
+          <button class="tb-btn lib">📓 glean-docs ▾</button>
+          <button class="tb-ic" title="文档列表开关">☰</button>
+          <div class="mode-seg"><button class="on">阅读</button><button>编辑</button></div>
+        </div>
+        <div class="tb-c">
+          <div class="cmdbox"><span class="spark">✦</span><span class="ph">搜索、跳转、命令，或直接问 AI…</span><kbd>Ctrl K</kbd></div>
+        </div>
+        <div class="tb-r">
+          <button class="tb-ic" title="AI 栏开关">✦</button>
+          <button class="tb-ic" title="主题">◐</button>
+          <button class="tb-ic" title="设置">⚙</button>
+        </div>
+      </div>
+      <div class="body">
+        <aside class="sbar">
+          <div class="sb-search">⌕ 搜索文档…</div>
+          <div class="dock">
+            <div class="dock-grid">
+              <div class="dock-it on"><svg class="ico di" aria-hidden="true"><use href="#ic-diary"/></svg><span class="dn">日记</span><span class="db">1</span><span class="gl">全库</span></div>
+              <div class="dock-it"><svg class="ico di" aria-hidden="true"><use href="#ic-note"/></svg><span class="dn">摘抄</span><span class="db">38</span><span class="gl">全库</span></div>
+              <div class="dock-it"><svg class="ico di" aria-hidden="true"><use href="#ic-meeting"/></svg><span class="dn">会议</span><span class="db">2</span><span class="gl">全库</span></div>
+              <div class="dock-it"><svg class="ico di" aria-hidden="true"><use href="#ic-todo"/></svg><span class="dn">待办</span><span class="db">7</span><span class="gl">全库</span></div>
+            </div>
+          </div>
+          <div class="dock-sep">文档列表 · 随库切换</div>
+          <div class="cards">
+            <div class="card-group"><span class="caret">▾</span>最近<span class="cnt">5</span><span class="add">＋</span></div>
+            <div class="doc-card on">
+              <div class="t">📄 日记/2026-10-08</div>
+              <div class="m"><span>昨天</span><span>640 字</span></div>
+              <div class="sn">与老陈过离线同步方案…</div>
+              <button class="askai">✦ 问 AI</button>
+            </div>
+            <div class="doc-card">
+              <div class="t">📄 项目检视</div>
+              <div class="m"><span>10-08</span><span>1240 字</span></div>
+            </div>
+          </div>
+          <div class="sb-foot"><span class="dot"></span>云同步已配置<button style="margin-left:auto; border:1px solid var(--line); background:transparent; color:var(--dim); font-size:10px; border-radius:4px; padding:2px 7px;">Git</button></div>
+        </aside>
+        <div class="divider"></div>
+
+        <main class="main">
+          <div class="wb">
+            <div class="wb-head">
+              <h2><svg class="ico" style="color:var(--accent)" aria-hidden="true"><use href="#ic-diary"/></svg>日记<span class="gl-tag">口径 A · 跨库聚合</span></h2>
+              <div class="sub"><span>汇总 3 个库</span><span>·</span><span>10 月已写 8 篇</span><span>·</span><span style="color:var(--warning)">今日（10-09 周五）未写</span></div>
+              <div class="wb-tabs"><button class="on">本月</button><button>本周</button><button>全部</button></div>
+            </div>
+            <div class="wb-body">
+              <div class="diary-wrap">
+                <div class="cal-box">
+                  <div class="cal-head"><span>2026 年 10 月</span><span class="nav">‹ ›　今天</span></div>
+                  <div class="cal-wk"><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span></div>
+                  <div class="cal">
+                    <div class="d" style="opacity:.5"><span class="n">28</span></div><div class="d" style="opacity:.5"><span class="n">29</span></div><div class="d" style="opacity:.5"><span class="n">30</span></div>
+                    <div class="d wrote"><span class="n">01</span></div><div class="d wrote"><span class="n">02</span></div><div class="d wrote"><span class="n">03</span></div><div class="d wrote"><span class="n">04</span></div>
+                    <div class="d wrote"><span class="n">05</span></div><div class="d wrote"><span class="n">06</span></div><div class="d wrote"><span class="n">07</span></div><div class="d wrote"><span class="n">08</span></div>
+                    <div class="d today"><span class="n">09</span><span style="display:block;font-size:8px;opacity:.9;">未写</span></div>
+                    <div class="d"><span class="n">10</span></div><div class="d"><span class="n">11</span></div>
+                    <div class="d"><span class="n">12</span></div><div class="d"><span class="n">13</span></div><div class="d"><span class="n">14</span></div><div class="d"><span class="n">15</span></div><div class="d"><span class="n">16</span></div><div class="d"><span class="n">17</span></div><div class="d"><span class="n">18</span></div>
+                    <div class="d"><span class="n">19</span></div><div class="d"><span class="n">20</span></div><div class="d"><span class="n">21</span></div><div class="d"><span class="n">22</span></div><div class="d"><span class="n">23</span></div><div class="d"><span class="n">24</span></div><div class="d"><span class="n">25</span></div>
+                    <div class="d"><span class="n">26</span></div><div class="d"><span class="n">27</span></div><div class="d"><span class="n">28</span></div><div class="d"><span class="n">29</span></div><div class="d"><span class="n">30</span></div><div class="d"><span class="n">31</span></div><div class="d" style="opacity:.5"><span class="n">01</span></div>
+                  </div>
+                  <div class="cal-legend">
+                    <span><i style="background:var(--accent)"></i>已写（跨库合计 8 篇）</span>
+                    <span><i style="background:var(--accent); box-shadow:0 0 0 2px var(--accent-soft)"></i>今天（底色 accent）</span>
+                    <span><i style="border:1.4px dashed var(--danger)"></i>缺写（可设提醒）</span>
+                  </div>
+                </div>
+                <div class="diary-side">
+                  <div class="wb-grp" style="margin-top:0">最近日记 <span class="n">全库</span></div>
+                  <div class="entry show-ai">
+                    <div class="ed">10-08 周四 · glean-docs</div>
+                    <div class="et">与老陈过离线同步方案</div>
+                    <div class="es">加密走 SM4 兜底；重试队列独立表；下次评审只对时序图。</div>
+                    <span class="ai">✦ 问 AI</span>
+                  </div>
+                  <div class="entry">
+                    <div class="ed">10-07 周三 · work-notes</div>
+                    <div class="et">Spring Cloud 2021 兼容性笔记</div>
+                    <div class="es">Spring Boot 2.7 与 2021.x 版本矩阵，注意 gateway 版本对齐。</div>
+                    <span class="ai">✦ 问 AI</span>
+                  </div>
+                  <div class="entry">
+                    <div class="ed">10-06 周二 · glean-docs</div>
+                    <div class="et">图床 CSP 白名单结论</div>
+                    <div class="es">只放行 githubusercontent / gitee 两个域名。</div>
+                    <span class="ai">✦ 问 AI</span>
+                  </div>
+                  <button style="width:100%; margin-top:2px; border:none; background:var(--accent); color:var(--on-accent); font-size:12.5px; font-weight:600; padding:9px 0; border-radius:var(--r-m);">✦ 把这周日记总结成周报</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="stbar"><span>日记（全库聚合）</span><span class="sp"></span><span>今日未写 · 10 月 8 篇</span><span>⛶</span><span>⌨</span></div>
+        </main>
+
+        <aside class="rail r">
+          <div class="ri on" title="AI 助手（Ctrl+Shift+A）">✦</div>
+          <div class="rail-tip">AI</div>
+          <div class="sep"></div>
+          <div class="ri" title="文档问答">💬</div>
+          <div class="ri" title="快捷指令">⚡</div>
+          <div class="sp"></div>
+          <div class="ri" title="展开 AI 栏">»</div>
+        </aside>
+      </div>
+    </div>
+
+    <div class="note" data-n="6" style="top:200px; left:320px; width:246px;"><span class="tag new">新增 · 日历打点</span><b>三种点语义：</b>实心 accent 点 = 该日已写（跨库合计）；accent 底格 = 今天；红色虚线圈 = 缺写（可设提醒）。图例常驻，不靠猜颜色。</div>
+    <div class="note" data-n="7" style="bottom:150px; right:400px; width:246px;"><span class="tag new">新增 · AI 汇总入口</span><b>「把这周日记总结成周报」：</b>以日历区间 + 全部库为上下文一次性生成；单篇日记悬停仍可「✦ 问 AI」。</div>
+    <div class="note" data-n="8" style="top:392px; left:14px; width:236px;"><span class="tag mod">同款固定入口区</span><b>切到日记，入口区位置与形态完全不变</b>（只换高亮项）——「定死在某个地方」在四个工作台之间保持一致；下方卡片列仍随库切换。</div>
+  </div></div></div>
+</section>
 
 </div></main>
 
@@ -912,17 +1342,25 @@ kbd { font-family:Consolas,monospace; font-size:10px; border:1px solid #3a3f47; 
       document.addEventListener('mousemove', mv); document.addEventListener('mouseup', up);
     });
   }
-  // 画框等比缩放适配窗口宽
+  // 口径 A / B 勾选（点击卡片即切换选中）
+  document.querySelectorAll('.ab .card').forEach(function(c){
+    c.addEventListener('click', function(){
+      document.querySelectorAll('.ab .card').forEach(function(x){ x.classList.remove('rec'); });
+      c.classList.add('rec');
+    });
+  });
+  // 画框等比缩放适配窗口宽（每框独立 .frame-slot 承载缩放后的实际占位高度）
   function fit(){
-    var avail = document.querySelector('.stage-wrap').clientWidth - 0;
+    var avail = document.querySelector('.stage-wrap').clientWidth;
     var s = Math.min(1, avail / 1440);
+    document.querySelectorAll('.frame-slot').forEach(function(slot){
+      slot.style.height = (900 * s) + 'px';
+      slot.style.overflow = 'hidden';
+    });
     document.querySelectorAll('.frame-host').forEach(function(h){
       h.style.transform = 'scale(' + s + ')';
       h.style.width = '1440px'; h.style.height = '900px';
-      h.parentElement.style.height = (900 * s) + 'px';
-      h.parentElement.style.overflow = 'hidden';
     });
-    document.getElementById('stage').style.transform = '';
   }
   window.addEventListener('resize', fit); fit();
 })();
