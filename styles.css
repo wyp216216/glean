@@ -3496,6 +3496,39 @@ body:not(.reader-clean) #ghost-brand { display: none; }
 body.reader-clean.reader-peek #ghost-brand { opacity: 0; } /* 浮现条接管品牌，避免重影 */
 /* ===== /v2.16 M4-1b ===== */
 
+/* ===== v2.16 M4-2：选区浮动工具条（编辑态）+ ==高亮== 阅读态样式 ===== */
+/* 圆角 / 字号 / 阴影全部映射到真机既有档（面板 8px、按钮 4px、字号 12 档、--shadow）；
+   零字面色值（全走变量表）；z-index:30 = #ctx-menu 同层（设计稿值）。 */
+#selbar {
+  position: fixed;              /* 必须 fixed：定位基准是视口，随 cm.charCoords('window') 对齐 */
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 3px;
+  box-shadow: 0 6px 20px var(--shadow);
+}
+#selbar button {
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  min-width: 26px;
+  height: 26px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+#selbar button:hover { background: var(--accent-soft); }
+#selbar .ai { background: var(--accent); color: var(--on-accent); font-weight: 700; padding: 0 10px; margin-left: 3px; }
+#selbar .ai:hover { filter: brightness(1.06); }
+#selbar .vsep { width: 1px; height: 16px; background: var(--line); margin: 0 3px; }
+/* ==高亮== 阅读态（main.js 的 mdHighlight 扩展产出 mark.md-mark；18 套主题跟随，零字面色值） */
+#content mark.md-mark { background: var(--accent-soft); color: inherit; border-radius: 4px; padding: 0 2px; }
+/* ===== /v2.16 M4-2 ===== */
+
 .edge-hotzone { position: fixed; z-index: 30; background: transparent; display: none; }
 body.sidebar-collapsed #sidebar-hotzone { display: block; left: 0; top: 0; bottom: 0; width: 6px; }
 body.topbar-collapsed #topbar-hotzone {

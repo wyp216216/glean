@@ -106,6 +106,8 @@ const ovRangeSel = {};      // 图 key → 当前时间档 n（记住用户选�
 const tocPanelEl = el('toc-panel');
 const themePanelEl = el('theme-panel');
 const insertPanelEl = el('insert-panel');
+// v2.16 M4-2：选区浮动工具条容器（编辑态；按钮由 buildSelbar() 动态生成，见文件后段 M4-2 区段）
+const selbarEl = el('selbar');
 const syntaxBarEl = el('syntax-bar');
 const syntaxHintEl = el('syntax-hint');
 const imgSyntaxHintEl = el('syntax-img-hint'); // v2.15 第 5 件：/img 斜杠指令行内提示（复用语法条，不另造浮层）
@@ -204,6 +206,14 @@ function initCodeMirror() {
   });
   // scroll → 容器 scroll 事件桥：既有「编辑器滚动 → 预览同频 / 编辑态滚动记忆」靠它
   cm.on('scroll', () => { try { editorEl.dispatchEvent(new Event('scroll')); } catch (_) {} });
+  // v2.16 M4-2：选区浮动工具条跟随（唯一真源 syncSelbar；滚动用 rAF 合并高频事件，不做全隐）
+  cm.on('cursorActivity', () => { syncSelbar(); });
+  cm.on('focus', () => { syncSelbar(); });
+  cm.on('blur', () => { syncSelbar(); });
+  cm.on('scroll', () => {
+    if (selbarScrollRaf) return;
+    selbarScrollRaf = requestAnimationFrame(() => { selbarScrollRaf = 0; syncSelbar(); });
+  });
   // —— textarea 同形接口（代理到 CM API）——
   Object.defineProperty(editorEl, 'value', {
     configurable: true,
@@ -4579,6 +4589,7 @@ async function setMode(m) {
   // v2.11 R-B5：切编辑 / 阅读模式同步刷新 AI 作用域（选中文本 ↔ 整篇的判定随 mode 变）
   if (aiPaneEl && aiPaneEl.classList.contains('open')) renderAiScope();
   syncReaderChrome(); // v2.16 M4-1b：模式切换收口「阅读态零 chrome」（唯一真源 = mode）
+  syncSelbar();       // v2.16 M4-2：模式切换收口选区浮条（非编辑态 / 无选区自然隐藏）
 }
 btnModeRead.addEventListener('click', (e) => { e.stopPropagation(); requestMode('read'); });
 btnModeEdit.addEventListener('click', (e) => { e.stopPropagation(); requestMode('edit'); });
@@ -8581,6 +8592,7 @@ function enterZen(silent) {
   zenHotzoneEl.classList.remove('hidden');
   syncStatusButtons();
   updateOverview(); // v2.9 P3（§E3 边界 3）：zen 下不渲染总览（updateOverview 内含 zenActive() 判据）
+  syncSelbar();     // v2.16 M4-2：进 zen 即收选区浮条（按 mode/zen 自然隐藏）
   if (!silent) toast('无干扰模式 · 按 Esc 或移鼠标到顶部退出');
 }
 function exitZen() {
@@ -9512,6 +9524,104 @@ async function runCtxAi(act) {
   openAiPane(); // 结果（气泡 + 应用 diff）长在面板里，右键入口也要把面板亮出来
   await runAi(act, '');
 }
+
+// ==================================================================
+// v2.16 M4-2：选区浮动工具条（编辑态，9 动作）
+//   目的：为 M4-4「删 #syntax-bar」补替代品（#syntax-bar 本批一行不动）。
+//   9 动作**全部复用既有 v215 编辑函数**，不另造写回口；显示 / 隐藏 / 定位**唯一真源 = syncSelbar()**。
+//   定位：position:fixed + cm.charCoords(pos,'window')（#reader 是 overflow-y:auto 滚动容器，
+//     编辑态实际滚动发生在 CM 内层 .CodeMirror-scroll，absolute 锚点会漂）。
+// ==================================================================
+// 动作数据表（照 showInsertPanel() 的「数据驱动 + 动态生成」范式：省 HTML，且便于门禁从 JS 侧钉）
+const SELBAR_ACTIONS = [
+  { act: 'ai', label: '✦ 问 AI', title: '对此选区下达 AI 指令', cls: 'ai',
+    run: () => { openAiPane(); try { aiInputEl.focus(); } catch (_) {} } },
+  { sep: true },
+  { act: 'bold', html: '<b>B</b>', title: '加粗', run: () => v215ToggleWrap('**') },
+  { act: 'italic', html: '<i>I</i>', title: '斜体', run: () => v215ToggleWrap('*') },
+  { act: 'strike', html: '<s>S</s>', title: '删除线', run: () => v215ToggleWrap('~~') },
+  { act: 'code', html: '&lt;/&gt;', title: '行内代码', run: () => v215ToggleWrap('`') },
+  { act: 'mark', label: 'H', title: '高亮', run: () => v215ToggleWrap('==') },
+  { act: 'quote', label: '❝', title: '引用', run: () => v215BlockTransform('quote') },
+  { act: 'link', label: '🔗', title: '链接', run: () => v215InsertLink() },
+  { act: 'translate', label: '译', title: '翻译此选区', run: () => runCtxAi('translate') },
+];
+let selbarScrollRaf = 0;
+
+function buildSelbar() {
+  if (!selbarEl || selbarEl.childElementCount) return;
+  // R4 ★★：**容器上委托一次 mousedown，无条件 preventDefault**——点按钮会把焦点从 CM 抢走 →
+  //   选区塌陷 → editorEl.selectionStart/End 归零 → 所有格式化动作静默落空。preventDefault 保住
+  //   焦点与选区（click 仍会正常派发）。这是本批最关键的实现细节，门禁与真机探针都钉住它。
+  selbarEl.addEventListener('mousedown', (e) => { e.preventDefault(); });
+  for (const it of SELBAR_ACTIONS) {
+    if (it.sep) {
+      const s = document.createElement('span');
+      s.className = 'vsep';
+      selbarEl.appendChild(s);
+      continue;
+    }
+    const b = document.createElement('button');
+    if (it.cls) b.className = it.cls;
+    b.title = it.title;
+    b.setAttribute('data-act', it.act);
+    if (it.html) b.innerHTML = it.html; else b.textContent = it.label;
+    b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); runSelbarAction(it.run); });
+    selbarEl.appendChild(b);
+  }
+}
+
+// 动作执行后调一次 syncSelbar（toggle 会把光标留在选区，浮条应就地更新）
+function runSelbarAction(fn) {
+  try { if (typeof fn === 'function') fn(); } finally { syncSelbar(); }
+}
+
+// 选区信息：非空且不只空白 / 换行才成立；返回 CM 位置对象 {from,to}
+function selbarSelection() {
+  if (!cm) return null;
+  const sel = cm.getSelection();
+  if (!sel || !sel.trim()) return null; // 空 / 纯空白 / 纯换行 → 不算选区
+  return { from: cm.getCursor('from'), to: cm.getCursor('to') };
+}
+
+function selbarFocused() {
+  return !!cm && (cm.hasFocus() || !!(editorEl && editorEl.contains(document.activeElement)));
+}
+
+function selbarShown() { return !!selbarEl && !selbarEl.classList.contains('hidden'); }
+
+// 定位：横向居中于选区中点并 clamp 到 [8, innerWidth - barW - 8]；纵向优先上方，放不下则改下方
+function positionSelbar(info) {
+  const barW = selbarEl.offsetWidth || 240;
+  const barH = selbarEl.offsetHeight || 30;
+  const a = cm.charCoords(info.from, 'window');
+  const b = cm.charCoords(info.to, 'window');
+  const midX = (Math.min(a.left, b.right) + Math.max(a.left, b.right)) / 2;
+  const left = Math.max(8, Math.min(midX - barW / 2, window.innerWidth - barW - 8));
+  let top = a.top - barH - 8;
+  if (top < 8) top = b.bottom + 8;
+  selbarEl.style.left = Math.round(left) + 'px';
+  selbarEl.style.top = Math.round(top) + 'px';
+}
+
+// ★ 显示 / 隐藏 / 定位唯一真源（同步执行：CM cursorActivity 已是事件粒度，避免 setTimeout 叠）
+function syncSelbar() {
+  if (!selbarEl) return;
+  const info = selbarSelection();
+  const show = mode === 'edit' && !!info && !zenActive() && selbarFocused();
+  if (!show) { selbarEl.classList.add('hidden'); return; }
+  selbarEl.classList.remove('hidden'); // 先转可见才能量到 offsetWidth / offsetHeight
+  positionSelbar(info);
+}
+
+function hideSelbar() {
+  if (selbarScrollRaf) { cancelAnimationFrame(selbarScrollRaf); selbarScrollRaf = 0; }
+  if (selbarEl) selbarEl.classList.add('hidden');
+}
+
+buildSelbar();
+// 窗口失焦：隐藏（选区附属态，失焦即收）
+window.addEventListener('blur', hideSelbar);
 
 // ===== 外部变更 =====
 let refreshing = false;
@@ -11220,6 +11330,7 @@ async function saveToAssets(oldPath) {
 // 编辑态右键：行内含本地图片语法才出现菜单项（保持菜单干净 §5.1）
 // v2.15 第 3 件：光标不在图语法上时，编辑态 + 已打开文档 → 给「AI 快捷指令」组（不干扰阅读态系统菜单）
 editorEl.addEventListener('contextmenu', (e) => {
+  hideSelbar(); // v2.16 M4-2：右键菜单与 #selbar 同 z-index:30，先藏浮条免叠（R7）
   const img = editorLineImgAtCursor();
   if (img) {
     e.preventDefault();
@@ -13291,6 +13402,7 @@ async function openHistoryPanel(rel) {
   editorEl.classList.toggle('hidden', mode !== 'edit');
   applySyntaxBar();
   syncReaderChrome(); // v2.16 M4-1b：启动即按 mode 落「阅读态零 chrome」初态
+  syncSelbar();       // v2.16 M4-2：启动即落选区浮条初态（默认隐藏）
   applyReducedMotion(); // v2.3：减弱动效闸（手动开=强制，手动关=跟随系统，启动读一次系统值）
   applyPreview(); // v2.2 #8：按记忆恢复编辑同步预览（窗宽允许时；阅读态隐藏）
   syncStatusButtons();

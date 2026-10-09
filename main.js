@@ -1038,7 +1038,26 @@ function bootstrap() {
           },
         },
         // v2.15 批2：在**同一个** marked.use 的 extensions 数组里追加数学两扩展（inline + block）。
-        ...katexExtensions(renderMath)],
+        ...katexExtensions(renderMath),
+        // v2.16 M4-2：==高亮== → <mark class="md-mark">（GFM 不含，需自定义 inline 扩展）。
+        //   三条守卫（由真跑门禁 _check_v216_selbar.js 钉住，不靠推理）：
+        //     ① (?=\S) 开 == 后不得紧跟空白 + (?<=\S) 闭 == 前不得是空白 → 不吞 `a == b` 这种普通比较；
+        //     ② 内容字符类 [^\n] → 跨行不匹配；
+        //     ③ 结尾 (?!==) → 防空 token（`====` 之类）。
+        //   行内代码 / 代码块里的 == 由 marked 分词自然隔离（与 katexMathInline 同口径）。
+        //   转义只做 & < > 三样（内容进的是文本节点）；不依赖外层 escHl（它在另一个 try 块，未必可达）。
+        { name: 'mdHighlight',
+          level: 'inline',
+          start(src) { const i = src.indexOf('=='); return i < 0 ? undefined : i; },
+          tokenizer(src) {
+            const m = /^==(?=\S)([^\n]+?)(?<=\S)==(?!==)/.exec(src);
+            if (m) return { type: 'mdHighlight', raw: m[0], text: m[1] };
+          },
+          renderer(token) {
+            const t = String(token.text || '')
+              .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+            return '<mark class="md-mark">' + t + '</mark>';
+          } }],
         renderer: hljs ? {
           // marked 12 传 token 对象；兼容旧字符串签名
           code(token) {
@@ -1357,6 +1376,9 @@ function bootstrap() {
     '.hljs-tag,.hljs-name,.hljs-section{color:#A83226;}',
     '.hljs-attr,.hljs-attribute,.hljs-variable{color:#7A5600;}',
     '.hljs-type,.hljs-built_in,.hljs-title.class_{color:#6E4E00;}',
+    // v2.16 M4-2：==高亮== 导出样式。该值必须与 styles.css `:root` 的 --accent-soft 亮色值
+    //   **逐值一致**（同 --hl-* 导出对钉纪律）；一致性由 _check_v216_selbar.js 互读两文件比对。
+    'mark.md-mark{background:#e7dccb;color:inherit;border-radius:4px;padding:0 2px;}',
   ].join('');
 
   ipcMain.handle('export:html', async (_e, rel, fontFamily) => {
