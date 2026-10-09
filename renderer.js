@@ -717,6 +717,14 @@ const SHORTCUTS = [
     // v2.12：Ctrl+F 由「搜索文档」改为「文档内查找」（编辑态，CM 查找条）
     { keys: ['Ctrl', 'F'], label: '文档内查找（编辑模式）' },
     { keys: ['Ctrl', 'B'], label: '加粗所选（编辑模式）' },
+    // v2.15 第 1 件新增（与下方 document keydown 分支一一对应；改键位须两处同步，见本表头注释）
+    { keys: ['Ctrl', 'I'], label: '斜体（编辑模式）' },
+    { keys: ['Ctrl', 'K'], label: '链接（编辑模式）' },
+    { keys: ['Ctrl', 'Shift', '1…6'], label: '一到六级标题（编辑模式）' },
+    { keys: ['Ctrl', 'Shift', '7'], label: '有序列表（编辑模式）' },
+    { keys: ['Ctrl', 'Shift', '8'], label: '无序列表（编辑模式）' },
+    { keys: ['Ctrl', 'Shift', '9'], label: '引用（编辑模式）' },
+    { keys: ['Ctrl', 'Shift', 'C'], label: '代码块（编辑模式）' },
     { keys: ['Ctrl', '/'], label: 'Markdown 语法参考（编辑模式）' },
     { keys: ['Tab'], label: '缩进两格（编辑模式）' },
   ] },
@@ -4032,17 +4040,17 @@ const MD_SYNTAX = [
   {
     group: '标题与段落',
     items: [
-      { tk: '# 空格', label: '一级标题', insert: '# ', wrapLine: true, demo: '# 标题', memo: '最多 6 级，## 二级、### 三级…' },
+      { tk: '# 空格', label: '一级标题', insert: '# ', wrapLine: true, demo: '# 标题', memo: '最多 6 级，## 二级、### 三级…；Ctrl+Shift+1…6 快捷键' },
       { tk: '空行', label: '分段', insert: '\n\n', demo: '段落之间空一行', memo: '不空行会被当成同一段' },
       { tk: '---', label: '分隔线', insert: '\n---\n', demo: '---', memo: '三个短横单独一行' },
-      { tk: '> 空格', label: '引用块', insert: '> ', wrapLine: true, demo: '> 引用内容', memo: '连续多行各加一个 >' },
+      { tk: '> 空格', label: '引用块', insert: '> ', wrapLine: true, demo: '> 引用内容', memo: '连续多行各加一个 >；Ctrl+Shift+9 快捷键' },
     ],
   },
   {
     group: '强调',
     items: [
       { tk: '**粗体**', label: '加粗', insert: '**', wrapSel: true, demo: '**重点**', memo: 'Ctrl+B 快捷键' },
-      { tk: '*斜体*', label: '斜体', insert: '*', wrapSel: true, demo: '*强调*', memo: '' },
+      { tk: '*斜体*', label: '斜体', insert: '*', wrapSel: true, demo: '*强调*', memo: 'Ctrl+I 快捷键' },
       { tk: '~~删除~~', label: '删除线', insert: '~~', wrapSel: true, demo: '~~作废~~', memo: '' },
       { tk: '`代码`', label: '行内代码', insert: '`', wrapSel: true, demo: '`npm start`', memo: '反引号在键盘左上角' },
     ],
@@ -4050,8 +4058,8 @@ const MD_SYNTAX = [
   {
     group: '列表',
     items: [
-      { tk: '- 空格', label: '无序列表', insert: '- ', wrapLine: true, memo: '子项缩进两个空格' },
-      { tk: '1. 空格', label: '有序列表', insert: '1. ', wrapLine: true, memo: '数字会自动递增' },
+      { tk: '- 空格', label: '无序列表', insert: '- ', wrapLine: true, memo: '子项缩进两个空格；Ctrl+Shift+8 快捷键' },
+      { tk: '1. 空格', label: '有序列表', insert: '1. ', wrapLine: true, memo: '数字会自动递增；Ctrl+Shift+7 快捷键' },
       { tk: '- [ ]', label: '待办未完成', insert: '- [ ] ', wrapLine: true, memo: '阅读模式渲染成复选框' },
       { tk: '- [x]', label: '待办已完成', insert: '- [x] ', wrapLine: true, memo: '' },
     ],
@@ -4059,14 +4067,14 @@ const MD_SYNTAX = [
   {
     group: '链接与图片',
     items: [
-      { tk: '[文字](url)', label: '链接', insert: '[', wrapSel: true, tail: '](https://)', memo: '选中文字后点，直接套成链接' },
+      { tk: '[文字](url)', label: '链接', insert: '[', wrapSel: true, tail: '](https://)', memo: '选中文字后点，直接套成链接；Ctrl+K 快捷键' },
       { tk: '![alt](url)', label: '图片', insert: '![图片描述](', tail: ')', memo: 'url 可以是本地路径或网址' },
     ],
   },
   {
     group: '代码块与表格',
     items: [
-      { tk: '```js', label: '代码块', insert: '\n```js\n', tail: '\n```\n', memo: '开头的 ``` 后面可写语言名' },
+      { tk: '```js', label: '代码块', insert: '\n```js\n', tail: '\n```\n', memo: '开头的 ``` 后面可写语言名；Ctrl+Shift+C 快捷键' },
       { tk: '| 表格 |', label: '表格（3 列）', insert: '\n| 列1 | 列2 | 列3 |\n| --- | --- | --- |\n| ', tail: ' |  |  |\n', memo: '第二行 --- 是必需的分隔行' },
     ],
   },

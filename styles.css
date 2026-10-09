@@ -2125,6 +2125,8 @@ body.ai-dock-right #reader-wrap { padding-right: var(--ai-dock-w, 460px); }
 .ai-model {
   font-size: 10px;
   color: var(--text-dim);
+  /* v2.15：解除 flex 自动最小尺寸（min-width:auto），否则窄态下本项压不到 120px 以下、挤爆 .ai-head */
+  min-width: 0;
   max-width: 120px;
   overflow: hidden;
   text-overflow: ellipsis;

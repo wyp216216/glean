@@ -9,6 +9,10 @@
  *   D 纯逻辑真行为（标记区抽取 + new Function）：行级 toggle / 段落解析 / 历史剪枝
  *   E 无键位冲突：既有组合键分支未被改坏
  *   F 有牙自证：每条否定断言给出「改动哪个表达式会让它 FAIL」
+ *   G 第 4 件：SHORTCUTS 表补录 7 组键位（逐项字面断言）
+ *   H 第 4 件：MD_SYNTAX 对应项补 memo（Ctrl+/ 语法参考面板可见）
+ *   I 第 4 件：.ai-model 补 min-width:0（解除 flex 自动最小尺寸）
+ *   J 第 4 件新增断言的有牙自证
  *
  * 纪律：纯 Node 可跑（env -u ELECTRON_RUN_AS_NODE node _check_v215_keys.js）；收尾显式 process.exit。
  * ========================================================================== */
@@ -46,6 +50,7 @@ function around(src, needle, b, a) {
 }
 
 const R = readSrc('renderer.js');
+const CSS = readSrc('styles.css');
 const keyBody = sliceBetween(R, "document.addEventListener('keydown'", 'function wrapSelection(token) {');
 // Ctrl+Shift 数字/字母块（整体带 mode === 'edit' 守卫）——用块级范围判定，比「调用点前 N 字符窗口」精确
 const shiftBlock = sliceBetween(keyBody, "if (mod && e.shiftKey && !e.altKey && mode === 'edit') {", "  if (e.key === '/' && mod && mode === 'edit') {");
@@ -161,6 +166,66 @@ hasTeeth('v215HeadingLine 同层取消', (s) => {
   const p = pureOf(s);
   return p.v215TransformBlock('# 标题', 'heading', 1) === '标题';
 }, R, R.replace('if (m && m[1].length === level) return m[2];', 'if (false) return m[2];'));
+
+// ---------- G. 第 4 件：SHORTCUTS 表补录 ----------
+section('G. 第 4 件：SHORTCUTS 表补录 7 组键位（Ctrl+/ 一览数据源）');
+const editGroup = sliceBetween(R, "{ group: '编辑', items: [", '  ] },');
+ok(editGroup.length > 200, '「编辑」组已定位', 'len=' + editGroup.length);
+const wantShort = [
+  "{ keys: ['Ctrl', 'I'], label: '斜体（编辑模式）' }",
+  "{ keys: ['Ctrl', 'K'], label: '链接（编辑模式）' }",
+  "{ keys: ['Ctrl', 'Shift', '1…6'], label: '一到六级标题（编辑模式）' }",
+  "{ keys: ['Ctrl', 'Shift', '7'], label: '有序列表（编辑模式）' }",
+  "{ keys: ['Ctrl', 'Shift', '8'], label: '无序列表（编辑模式）' }",
+  "{ keys: ['Ctrl', 'Shift', '9'], label: '引用（编辑模式）' }",
+  "{ keys: ['Ctrl', 'Shift', 'C'], label: '代码块（编辑模式）' }",
+];
+for (const s of wantShort) ok(editGroup.includes(s), '补录项：' + s, '');
+ok((editGroup.match(/\{ keys: \['Ctrl'\]/g) || []).length === 0 && wantShort.every((s) => editGroup.includes(s)),
+  '7 组新增项逐项命中（字面，无宽松子串）', '');
+ok(editGroup.includes("{ keys: ['Ctrl', 'B'], label: '加粗所选（编辑模式）' }"), '既有 Ctrl+B 项保留（对照）', '');
+ok(editGroup.includes("{ keys: ['Ctrl', '/'], label: 'Markdown 语法参考（编辑模式）' }")
+  && editGroup.includes("{ keys: ['Tab'], label: '缩进两格（编辑模式）' }"), '既有 Ctrl+/ 与 Tab 项保留', '');
+
+// ---------- H. 第 4 件：MD_SYNTAX memo 补录 ----------
+section('H. 第 4 件：MD_SYNTAX 对应项补 memo（Ctrl+/ 面板可见快捷键）');
+const mdSyntax = sliceBetween(R, 'const MD_SYNTAX = [', '// 行首特征 → 当前行的语法提示');
+const wantMemo = [
+  "memo: 'Ctrl+I 快捷键'",
+  "memo: '最多 6 级，## 二级、### 三级…；Ctrl+Shift+1…6 快捷键'",
+  "memo: '连续多行各加一个 >；Ctrl+Shift+9 快捷键'",
+  "memo: '子项缩进两个空格；Ctrl+Shift+8 快捷键'",
+  "memo: '数字会自动递增；Ctrl+Shift+7 快捷键'",
+  "memo: '选中文字后点，直接套成链接；Ctrl+K 快捷键'",
+  "memo: '开头的 ``` 后面可写语言名；Ctrl+Shift+C 快捷键'",
+];
+ok(mdSyntax.length > 200, 'MD_SYNTAX 已定位', 'len=' + mdSyntax.length);
+for (const s of wantMemo) ok(mdSyntax.includes(s), '补录 memo：' + s, '');
+ok(mdSyntax.includes("memo: 'Ctrl+B 快捷键'"), '既有加粗项 memo 未变（写法基准）', '');
+
+// ---------- I. 第 4 件：.ai-model min-width ----------
+section('I. 第 4 件：.ai-model 补 min-width:0（解除 flex 自动最小尺寸）');
+const aiModelBlock = sliceBetween(CSS, '.ai-model {', '}');
+ok(aiModelBlock.length > 20, '.ai-model 规则块已定位', 'len=' + aiModelBlock.length);
+ok(aiModelBlock.includes('min-width: 0;'), '.ai-model 含 min-width: 0', '');
+ok(aiModelBlock.includes('max-width: 120px;'), '既有 max-width:120px 保留（未被误删）', '');
+ok(aiModelBlock.includes('text-overflow: ellipsis;') && aiModelBlock.includes('white-space: nowrap;'), '省略号三件套保留', '');
+ok(!/#[0-9a-fA-F]{3,8}\b/.test(aiModelBlock), '.ai-model 无硬编码色值（未引入新色）', '');
+
+// ---------- J. 第 4 件有牙自证 ----------
+section('J. 第 4 件新增断言的有牙自证（原样 PASS / 变异 FAIL）');
+const editGroupOf = (s) => sliceBetween(s, "{ group: '编辑', items: [", '  ] },');
+const aiModelOf = (s) => sliceBetween(s, '.ai-model {', '}');
+hasTeeth('SHORTCUTS 含 Ctrl+I 项', (s) => editGroupOf(s).includes("{ keys: ['Ctrl', 'I'], label: '斜体（编辑模式）' }"),
+  R, R.replace("    { keys: ['Ctrl', 'I'], label: '斜体（编辑模式）' },\n", ''));
+hasTeeth('SHORTCUTS 新增恰 7 组', (s) => wantShort.filter((x) => editGroupOf(s).includes(x)).length === 7,
+  R, R.replace("    { keys: ['Ctrl', 'Shift', 'C'], label: '代码块（编辑模式）' },\n", ''));
+hasTeeth('MD_SYNTAX 斜体 memo = Ctrl+I', (s) => sliceBetween(s, 'const MD_SYNTAX = [', '// 行首特征 → 当前行的语法提示').includes("memo: 'Ctrl+I 快捷键'"),
+  R, R.replace("memo: 'Ctrl+I 快捷键'", "memo: ''"));
+hasTeeth('.ai-model 含 min-width:0', (s) => aiModelOf(s).includes('min-width: 0;'),
+  CSS, CSS.replace('  /* v2.15：解除 flex 自动最小尺寸（min-width:auto），否则窄态下本项压不到 120px 以下、挤爆 .ai-head */\n  min-width: 0;\n', ''));
+hasTeeth('.ai-model 无硬编码色', (s) => !/#[0-9a-fA-F]{3,8}\b/.test(aiModelOf(s)),
+  CSS, CSS.replace('  max-width: 120px;\n', '  max-width: 120px;\n  border-color: #f00;\n'));
 
 // ---------- 收口 ----------
 console.log('\n===== 结果：' + pass + ' pass / ' + fail + ' fail =====');
