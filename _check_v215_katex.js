@@ -130,17 +130,25 @@ const STYLES = readSrc('styles.css');
 const katex = require('katex');
 const { Marked } = require('marked');
 const escHl = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-// 与 main.js renderMath 同口径（throwOnError:false + 逐条兜底）
-const renderMath = (tex, displayMode) => {
-  try { return katex.renderToString(String(tex), { displayMode: !!displayMode, throwOnError: false, output: 'html' }); }
-  catch (_) { return '<span class="katex-raw">' + escHl(tex) + '</span>'; }
-};
+// ★ 提取 main.js **真实**的 KATEX_OPTS + renderMath（含性能闸/原样回落），每次调用新建 → 计数器全新，
+//   保证测的是主进程源码而非门禁副本（性能闸回落断言因此可判定「恰好 50 条」）。
+function realRenderMath(src) {
+  const s = src || MAIN;
+  const ob = extractBalanced(s, 'const KATEX_OPTS =');
+  const rb = extractBalanced(s, 'const renderMath = (tex, displayMode) =>');
+  if (!ob || !rb) return null;
+  return new Function('katex', 'escHl',
+    'const KATEX_OPTS = ' + ob + ';\n' +
+    'let mathCount = 0;\n' +
+    'const renderMath = function (tex, displayMode) ' + rb + ';\n' +
+    'return renderMath;')(katex, escHl);
+}
 
-// 从任意源码文本提取 katexExtensions 并实例化（供真值集成 + 有牙变异复用）
-function extsFromSrc(src) {
+// 从任意源码文本提取 katexExtensions 并实例化（供真值集成 + 有牙变异复用）；rm = 注入的 renderMath
+function extsFromSrc(src, rm) {
   const body = extractBalanced(src, 'function katexExtensions(');
-  if (!body) return null;
-  return new Function('renderMath', 'function katexExtensions(renderMath)' + body + '\nreturn katexExtensions(renderMath);')(renderMath);
+  if (!body || !rm) return null;
+  return new Function('renderMath', 'function katexExtensions(renderMath)' + body + '\nreturn katexExtensions(renderMath);')(rm);
 }
 function renderWith(exts, md) {
   const m = new Marked({ gfm: true, breaks: false });
@@ -204,18 +212,18 @@ ok(MAIN.indexOf('(?!\\$)(?!\\s)') >= 0, 'D7 ★ 行内守卫：开 $ 后不得�
 
 // D6/D7 有牙自证 —— 用**真值集成**证明判据翻假（不只是源码串匹配）
 hasTeeth('D6 反引号排除（含反引号的 $…$ 不渲染）', (src) => {
-  let e = null; try { e = extsFromSrc(src); } catch (_) { return false; }
+  let e = null; try { e = extsFromSrc(src, realRenderMath(src)); } catch (_) { return false; }
   return !!e && hasKatex(e, 'x $a`b$ y') === false;
 }, MAIN, MAIN.replace('([^\\n`$]+?)', '([^\\n$]+?)'));
 hasTeeth('D7 行内守卫1（开 $ 后紧空白不成公式）', (src) => {
-  let e = null; try { e = extsFromSrc(src); } catch (_) { return false; }
+  let e = null; try { e = extsFromSrc(src, realRenderMath(src)); } catch (_) { return false; }
   return !!e && hasKatex(e, 'x $ 5$ y') === false;
 }, MAIN, MAIN.replace('(?!\\$)(?!\\s)', '(?!\\$)'));
 
 // ============================================================
 section('E. 真值集成：真实 marked + 真实 katex + 源码提取的扩展');
 // ============================================================
-const E = extsFromSrc(MAIN);
+const E = extsFromSrc(MAIN, realRenderMath(MAIN));
 ok(!!E && E.length === 2, 'E0 ★ 从 main.js 源码提取 katexExtensions 并实例化（2 个扩展）');
 if (E) {
   ok(hasKatex(E, '行内 $a^2+b^2$ 完') === true, 'E1 正向：行内 $…$ → .katex');
@@ -265,6 +273,51 @@ if (blockStart >= 0) {
   ok(hexes.length === 0, 'G2 ★ 主题块零字面色值（剥注释后扫十六进制）', hexes.length ? 'found=' + hexes.join(',') : '');
   ok(noComment.indexOf('var(--text') >= 0, 'G3 主题块用既有变量 --text 兜底公式前景');
 }
+
+// ============================================================
+section('H. 块级 $$ start off-by-one 修复 + 性能闸原样回落');
+// ============================================================
+// marked 调块扩展 start 时传 src.slice(1)（marked.cjs:1403），再把返回值 +1 当下标裁段落（:1412）。
+//   → start 里用 ^ 锚点会把「绝对下标 1 处的 $$」误判为行首，段落被提前切断（假阳性 / 静默软换行）。
+//   修法：start 只匹配**前面有换行**的 $$（/\n\$\$/），$$ 在下标 0 的情形由 block tokenizer 首位兜住。
+const HE = extsFromSrc(MAIN, realRenderMath(MAIN));
+ok(!!HE, 'H0 ★ 提取 main.js 真实 katexExtensions + 真实 renderMath');
+if (HE) {
+  const o1 = renderWith(HE, 'a$$x$$');
+  ok(o1.indexOf('katex-display') < 0 && o1.indexOf('<p>a$$x$$</p>') >= 0,
+    'H1 ★ a$$x$$ → 无块级公式（假阳性消除），原样 <p>a$$x$$</p>', JSON.stringify(o1));
+  [['a$$x$$b', 'a$$x$$b'], ['x$$y', 'x$$y'], ['设$$x$$为', '设$$x$$为']].forEach(([md], k) => {
+    const o = renderWith(HE, md);
+    const p = /<p>([\s\S]*)<\/p>/.exec(o);
+    ok(!!p && p[1].indexOf('\n') < 0 && p[1].indexOf('$$') >= 0,
+      'H2.' + (k + 1) + ' ★ ' + JSON.stringify(md) + ' → <p> 内无软换行、原样输出', JSON.stringify(o));
+  });
+  ok(renderWith(HE, '$$x$$').indexOf('katex-display') >= 0, 'H3 回归：文首 $$x$$ 仍产出 katex-display');
+  ok(renderWith(HE, 'para\n\n$$\nx=1\n$$\n\nend').indexOf('katex-display') >= 0, 'H4 回归：空行分隔块级仍渲染');
+  ok(renderWith(HE, 'para1\n$$\nx=1\n$$\npara2').indexOf('katex-display') >= 0,
+    'H5 ★ 回归：无空行打断段落仍渲染（派单稿 ⑦b 保留，不改「必须空行」）');
+  ok(renderWith(HE, 'a $x$ b').indexOf('class="katex"') >= 0, 'H6 回归：行内 $x$ 仍渲染');
+}
+// 性能闸回归：fresh 计数器（realRenderMath 每次新建）→ 250 公式恰 50 条回落，且回落含 $ 定界符
+const HP = extsFromSrc(MAIN, realRenderMath(MAIN));
+if (HP) {
+  const long = Array.from({ length: 250 }, (_, i) => '$x_{' + (i + 1) + '}$').join('\n');
+  const out = renderWith(HP, long);
+  const raws = out.match(/<span class="katex-raw">[^<]*<\/span>/g) || [];
+  ok(raws.length === 50, 'H7 ★ 250 公式 → 恰 50 条回落（第 201..250 条）', 'raws=' + raws.length);
+  ok(raws.length > 0 && raws.every((s) => /\$x_\{\d+\}\$/.test(s)),
+    'H8 ★ 回落文本保留 $ 定界符（原样输出 $x_{n}$，非裸 tex）', JSON.stringify(raws[0] || ''));
+  ok(raws.length > 0 && raws[0].indexOf('$x_{201}$') >= 0, 'H9 ★ 首条回落 = $x_{201}$（边界正确）', JSON.stringify(raws[0] || ''));
+}
+// 有牙自证：把块级 start 变异回 /^\$\$/m → H1 必翻红
+hasTeeth('H1 块级 start off-by-one（改回 ^ 锚点即翻红）', (src) => {
+  let e = null; try { e = extsFromSrc(src, realRenderMath(src)); } catch (_) { return false; }
+  if (!e) return false;
+  const o = renderWith(e, 'a$$x$$');
+  return o.indexOf('katex-display') < 0 && o.indexOf('<p>a$$x$$</p>') >= 0;
+}, MAIN, MAIN.replace(
+  'start(src) { const m = /\\n\\$\\$/.exec(src); return m ? m.index + 1 : undefined; },',
+  'start(src) { const i = src.search(/^\\$\\$/m); return i < 0 ? undefined : i; },'));
 
 // ============================================================
 console.log('\n============================================');

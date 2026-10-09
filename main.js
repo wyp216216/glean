@@ -932,13 +932,15 @@ function bootstrap() {
       try { katex = require('katex'); } catch {}
       const renderMath = (tex, displayMode) => {
         mathCount++;
+        // 性能闸 / 异常回落的**原样**输出需保留 $ 定界符（行内 $…$ / 块级 $$…$$），否则不叫「原样」。
+        const delim = displayMode ? '$$' : '$';
         // ★ 性能闸：>200 条后原样输出转义文本（照抄 hljs 的 hlBlockCount>80 先例），防超大文档被公式拖死。
-        if (!katex || mathCount > 200) return '<span class="katex-raw">' + escHl(tex) + '</span>';
+        if (!katex || mathCount > 200) return '<span class="katex-raw">' + escHl(delim + tex + delim) + '</span>';
         try {
           return katex.renderToString(String(tex), Object.assign({}, KATEX_OPTS, { displayMode: !!displayMode }));
         } catch (_) {
           // 逐条兜底：单个公式渲染异常 → 原样输出转义文本，不连累整篇（绝不向 marked 抛）。
-          return '<span class="katex-raw">' + escHl(tex) + '</span>';
+          return '<span class="katex-raw">' + escHl(delim + tex + delim) + '</span>';
         }
       };
       // v2.15 批2：两个数学 marked 扩展的工厂。独立成函数便于门禁 _check_v215_katex.js **真跑**
@@ -948,7 +950,15 @@ function bootstrap() {
           { // 块级数学：$$…$$，可跨行，$$ 独占一段起止；renderer 输出 KaTeX displayMode HTML。
             name: 'katexMathBlock',
             level: 'block',
-            start(src) { const i = src.search(/^\$\$/m); return i < 0 ? undefined : i; },
+            // ★ start 的 off-by-one 机制（后来者勿改回 /^\$\$/m）：
+            //   marked 调块扩展 start 时传的是 src.slice(1)（node_modules/marked/lib/marked.cjs:1403），
+            //   再把返回值 +1 当 src 下标裁段落（:1412 cutSrc = src.substring(0, startIndex + 1)）。
+            //   于是「绝对下标 1 处的 $$」在 slice(1) 后落到下标 0，被 ^ 锚点误判为行首 → 段落被提前切断，
+            //   伪影：a$$x$$ 产出裸块级公式（假阳性）、a$$x$$b 被静默插入软换行（改写原文）。
+            //   start 只需负责「让 $$ 打断段落」，故只匹配**前面有换行**的 $$；$$ 位于 chunk 绝对下标 0
+            //   的情形由 block tokenizer 在 while(src) 首位自行兜住（marked.cjs:1293-1304，扩展先于 paragraph
+            //   尝试），不需要 start 返回 0。
+            start(src) { const m = /\n\$\$/.exec(src); return m ? m.index + 1 : undefined; },
             tokenizer(src) {
               const m = /^\$\$([\s\S]+?)\$\$(?:\n|$)/.exec(src);
               if (m) return { type: 'katexMathBlock', raw: m[0], text: m[1].trim() };
