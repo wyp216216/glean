@@ -3,7 +3,7 @@
  *
  * 覆盖（派单稿 §R9）：
  *   A index.html：★ #selbar 空壳存在、落在 #reader 区间内且在 #editor 之后；
- *     ★ 反向钉 #syntax-bar 仍在（本批不删，防越界）
+ *     ★ 反向钉 #syntax-bar 已不存在（M4-4 已取消长条，防被"复辟"）
  *   B renderer.js：9 个动作各自调到指定既有 v215 函数（唯一形态 run: () => …）；
  *     syncSelbar 唯一真源；挂 cm.on('cursorActivity') 与 cm.on('scroll')；enterZen/setMode 各含 syncSelbar()
  *   C ★ R4 命门：容器 mousedown 委托里确有 preventDefault()（保住 CM 选区）
@@ -84,19 +84,21 @@ const EX = sliceBetween(M, 'const EXPORT_CSS = [', '].join(');
 const ACCENT_SOFT = (/--accent-soft:\s*(#[0-9a-fA-F]{3,8})/.exec(S) || [])[1];
 
 // ============================================================================
-section('A. index.html：#selbar 空壳在位 + #syntax-bar 未越界');
+section('A. index.html：#selbar 空壳在位 + #syntax-bar 已不存在（M4-4 取消）');
 // ============================================================================
 ok(HNC.indexOf('id="selbar"') >= 0, 'A1 ★ index.html 含 #selbar 空壳');
 ok(READER_HTML.indexOf('id="selbar"') >= 0, 'A2 ★ #selbar 落在 #reader 区间内', 'readerLen=' + READER_HTML.length);
 ok(READER_HTML.indexOf('id="editor"') >= 0 && READER_HTML.indexOf('id="editor"') < READER_HTML.indexOf('id="selbar"'),
   'A3 ★ #selbar 在 #editor 之后（编辑区兄弟节点，锚 = #reader）');
-ok(HNC.indexOf('id="syntax-bar"') >= 0, 'A4 ★ 反向钉：#syntax-bar 仍在（本批一行不删，留给 M4-4）');
+// v2.16 M4-4：反转 —— #syntax-bar 已随 M4-4 取消，此处反向钉「不存在」。
+// 原断言（留痕）：ok(HNC.indexOf('id="syntax-bar"') >= 0, 'A4 ★ 反向钉：#syntax-bar 仍在（本批一行不删，留给 M4-4）');
+ok(HNC.indexOf('id="syntax-bar"') < 0, 'A4 ★ 反向钉：#syntax-bar 已不存在（M4-4 取消长条）');
 hasTeeth('A1 #selbar 存在',
   (src) => htmlNC(src).indexOf('id="selbar"') >= 0,
   H, H.replace('id="selbar"', 'id="selbar-x"'));
-hasTeeth('A4 #syntax-bar 未越界删除',
-  (src) => htmlNC(src).indexOf('id="syntax-bar"') >= 0,
-  H, H.replace('id="syntax-bar"', 'id="syntaxbar-x"'));
+hasTeeth('A4 #syntax-bar 已删除',
+  (src) => htmlNC(src).indexOf('id="syntax-bar"') < 0,
+  H, H.replace('<main id="reader">', '<div id="syntax-bar"></div>\n    <main id="reader">'));
 
 // ============================================================================
 section('B. renderer.js：9 动作复用既有 v215 函数 + syncSelbar 接线');

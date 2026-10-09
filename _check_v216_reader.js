@@ -115,7 +115,10 @@ ok(SCHED.indexOf("classList.remove('reader-peek')") >= 0, 'B7 scheduleZenHide() 
 ok(UPD.indexOf("el('zen-exit')") >= 0 && UPD.indexOf('readerClean() && !zenActive()') >= 0,
   'B8 ★ updateZenBar() 按态隐藏 #zen-exit（阅读态隐藏 / zen 态显示）');
 ok(SETM.indexOf('syncReaderChrome();') >= 0, 'B9 ★ setMode() 末尾调 syncReaderChrome()（模式切换收口）');
-ok(RNC.indexOf('applySyntaxBar();\n  syncReaderChrome();') >= 0, 'B10 启动 init 处调 syncReaderChrome()（落初态）');
+// v2.16 M4-4：applySyntaxBar() 已随 #syntax-bar 取消，init 处相邻形态变为 editorEl 显隐 → syncReaderChrome()。
+// 原断言（留痕）：ok(RNC.indexOf('applySyntaxBar();\n  syncReaderChrome();') >= 0, 'B10 启动 init 处调 syncReaderChrome()（落初态）');
+ok(RNC.indexOf("editorEl.classList.toggle('hidden', mode !== 'edit');\n  syncReaderChrome();") >= 0,
+  'B10 启动 init 处调 syncReaderChrome()（落初态）');
 ok(/if \(e\.key === 'Alt' && readerClean\(\) && !zenActive\(\)/.test(RNC) && RNC.indexOf('showZenBar();') >= 0,
   'B11 ★ Alt 唤出分支在位（阅读态 + 非 zen + 无修饰键 → showZenBar）');
 // v2.16 M4-1b1：#zen-edit 出口

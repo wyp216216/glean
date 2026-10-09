@@ -2,7 +2,7 @@
  * _check_v216_slash.js —— v2.16 M4-3「/ 斜杠命令菜单（行首触发，6 动作，捕获阶段接管键盘）」专项门禁
  *
  * 覆盖（派单稿 §R9）：
- *   A index.html：#slash 空壳在 #reader 区间内、且在 #selbar 之后；★ 反向钉 #syntax-bar 仍在
+ *   A index.html：#slash 空壳在 #reader 区间内、且在 #selbar 之后；★ 反向钉 #syntax-bar 已不存在（M4-4）
  *   B renderer.js：6 动作各自调到指定既有函数（唯一形态）；mdSyntaxItem 存在；
  *     ★ 反向钉：菜单表内不出现表格字面值；捕获阶段 keydown 监听在位；Esc 分支含 stopPropagation；
  *     syncSlash 被 cm.on('cursorActivity') 与 cm.on('scroll') 调用；slashAccept 用 cm.operation()（撤销原子性）
@@ -85,19 +85,21 @@ function escBranch(src) {
 }
 
 // ============================================================================
-section('A. index.html：#slash 空壳在位 + #syntax-bar 未越界');
+section('A. index.html：#slash 空壳在位 + #syntax-bar 已不存在（M4-4 取消）');
 // ============================================================================
 ok(HNC.indexOf('id="slash"') >= 0, 'A1 ★ index.html 含 #slash 空壳');
 ok(READER_HTML.indexOf('id="slash"') >= 0, 'A2 ★ #slash 落在 #reader 区间内', 'readerLen=' + READER_HTML.length);
 ok(READER_HTML.indexOf('id="selbar"') >= 0 && READER_HTML.indexOf('id="selbar"') < READER_HTML.indexOf('id="slash"'),
   'A3 ★ #slash 在 #selbar 之后（M4-2 浮条的下一个兄弟）');
-ok(HNC.indexOf('id="syntax-bar"') >= 0, 'A4 ★ 反向钉：#syntax-bar 仍在（本批一行不删，留给 M4-4）');
+// v2.16 M4-4：反转 —— #syntax-bar 已随 M4-4 取消，此处反向钉「不存在」。
+// 原断言（留痕）：ok(HNC.indexOf('id="syntax-bar"') >= 0, 'A4 ★ 反向钉：#syntax-bar 仍在（本批一行不删，留给 M4-4）');
+ok(HNC.indexOf('id="syntax-bar"') < 0, 'A4 ★ 反向钉：#syntax-bar 已不存在（M4-4 取消长条）');
 hasTeeth('A1 #slash 存在',
   (src) => htmlNC(src).indexOf('id="slash"') >= 0,
   H, H.replace('id="slash"', 'id="slash-x"'));
-hasTeeth('A4 #syntax-bar 未越界删除',
-  (src) => htmlNC(src).indexOf('id="syntax-bar"') >= 0,
-  H, H.replace('id="syntax-bar"', 'id="syntaxbar-x"'));
+hasTeeth('A4 #syntax-bar 已删除',
+  (src) => htmlNC(src).indexOf('id="syntax-bar"') < 0,
+  H, H.replace('<main id="reader">', '<div id="syntax-bar"></div>\n    <main id="reader">'));
 
 // ============================================================================
 section('B. renderer.js：6 动作复用既有函数 + 捕获阶段接管键盘');

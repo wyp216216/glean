@@ -57,11 +57,13 @@ function inOrder(src, arr) {
   return true;
 }
 const cnt = (s, m) => s.split(m).length - 1;
-// #topbar 区间：开标签 → 下一个兄弟 <div id="syntax-bar">（嵌套 </div> 无法正则配对，用确定的兄弟边界）
+// #topbar 区间：开标签 → 下一个兄弟 <main id="reader">（嵌套 </div> 无法正则配对，用确定的兄弟边界）
+// v2.16 M4-4：#syntax-bar 已删 → 右边界哨兵由 '<div id="syntax-bar"' 改锚为 '<main id="reader">'
+//   （带尾部 '>' 才能与 '<main id="reader-wrap">' 区分，二者不互为子串）。region 内容一字不变。
 function topbarRegion(src) {
   const i = src.indexOf('<div id="topbar">');
   if (i < 0) return '';
-  const j = src.indexOf('<div id="syntax-bar"', i);
+  const j = src.indexOf('<main id="reader">', i);
   return src.slice(i, j < 0 ? src.length : j);
 }
 const trayCss = (seg) => { const i = seg.indexOf('#topbar .topbar-tray {'); return i < 0 ? '' : seg.slice(i, seg.indexOf('}', i)); };

@@ -552,7 +552,7 @@ const F = (name) => sandbox[name];
 
   // ---------- #2 AI 关闭钮 ----------
   console.log('\n--- C2. #2 AI 面板关闭钮可见可点 ---');
-  elById('btn-ai').click();
+  elById('btn-ai-topbar').click();
   await sleep(5);
   ok(elById('ai-pane').classList.contains('open') === true, '#2 openAiPane → 面板展开');
   ok(elById('ai-pane').contains(elById('ai-close')) === true, '#2 关闭钮在面板子树内（结构性可见前提）');
@@ -561,7 +561,7 @@ const F = (name) => sandbox[name];
   await sleep(5);
   ok(elById('ai-pane').classList.contains('open') === false, '#2 程序化点 × → 面板收起');
   // 关闭中止在途请求
-  elById('btn-ai').click(); await sleep(5);
+  elById('btn-ai-topbar').click(); await sleep(5);
   elById('ai-close').click(); await sleep(5);
   ok(elById('ai-pane').classList.contains('open') === false, '#2 再次打开→关闭正常（可反复）');
 
@@ -575,7 +575,7 @@ const F = (name) => sandbox[name];
   let releaseChat = null;
   apiStub.aiChat = () => new Promise((res) => { releaseChat = res; });
   // 注意：不覆盖 aiAbort——保留默认记录器（它会往 apiCalls 里记一笔，用于断言「确实发了中止」）
-  elById('btn-ai').click();
+  elById('btn-ai-topbar').click();
   await sleep(5);
   elById('editor').value = '一段用于 AI 的文本'; // aiScope() 默认取整篇（mode=edit）
   ok(sandbox.aiReady() === true, '#2/S2 前置：AI 已配置（aiReady）');

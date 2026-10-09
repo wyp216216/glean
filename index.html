@@ -90,6 +90,10 @@
   </aside>
 
   <main id="reader-wrap">
+    <!-- v2.16 M4-4：#syntax-bar（插入 ▾ / 光标语法提示 / AI / 语法参考 / ×）整条取消（设计稿 :1053）。
+         能力拆入：① #selbar 选区浮动工具条（M4-2）② #slash 斜杠命令（M4-3）③ Ctrl+K 命令面板「插入」组（本批）。
+         /img 行内提示迁宿主到 AI 面板 #ai-input 上方；AI 入口走 #btn-ai-topbar；语法参考只留 Ctrl+/（showSyntaxHelp 函数保留）。
+         （本注置于 #topbar 之前，避免污染 _check_v216_topbar.js topbarRegion 区间尾部的闭合判据。） -->
     <!-- v2.16 M2-b1：顶栏三区化（.tb-left 品牌+导航 / .tb-mid 命令入口 / .tb-right 动作区）。
          ★ 元素只归位、id 一个不删；次级 6 钮（TOPBAR_SECONDARY 中除 #btn-theme 外的 6 个）搬进
            #topbar-tray（默认 hidden，由 #btn-topbar-fold 经 settings.topbarCompact 统一驱动）；
@@ -152,18 +156,6 @@
         </div>
       </div>
     </div>
-    <div id="syntax-bar" class="hidden">
-      <button id="btn-insert" title="快捷插入 Markdown 语法">插入 ▾</button>
-      <span class="sep">|</span>
-      <!-- v2.15 第 5 件：`/img` 斜杠指令行内提示（复用既有语法条，不新造浮层；块 G2）。
-           由 updateImgSyntaxHint() 依 #ai-input 内容显隐；未配置图像端点时整条转灰 + 保留「去 AI 设置」可点（块 G3）。 -->
-      <span id="syntax-img-hint" class="hidden"></span>
-      <span id="syntax-hint" class="hint"></span>
-      <span class="flex-sp"></span>
-      <button id="btn-ai" title="AI 助手（对选中文本或整篇下达指令）">AI</button>
-      <button id="btn-syntax-help" title="查看完整 Markdown 语法参考（Ctrl+/）">语法参考</button>
-      <button id="btn-syntax-close" title="隐藏语法提示">×</button>
-    </div>
     <main id="reader">
       <!-- v2.16 M4-1b：阅读态零 chrome 的品牌兜底（顶栏收起时左上角幽灵字标；悬停浮现条时由
            #zen-bar 的品牌接管并置 opacity:0，避免重影）。#reader 是 position:relative，作绝对定位锚。 -->
@@ -182,15 +174,15 @@
            renderer.js 里 const editorEl = el('editor') 及全链路引用一字不动，CM 实例挂进本容器）。
            隐藏/显隐、绝对铺满 #reader、预览分栏等既有 CSS 规则继续生效（见 styles.css #editor 段）。 -->
       <div id="editor" class="hidden"></div>
-      <!-- v2.16 M4-2：选区浮动工具条（仅编辑态）。本批目的 = 为 M4-4「删 #syntax-bar」补替代品，
-           #syntax-bar 本批一行不动。9 个动作全部复用 v215 既有编辑函数（不另造写回口）；
+      <!-- v2.16 M4-2：选区浮动工具条（仅编辑态）。目的 = 为 M4-4「删 #syntax-bar」补替代品
+           （M4-4 已完成，#syntax-bar 已删）。9 个动作全部复用 v215 既有编辑函数（不另造写回口）；
            按钮由 renderer.js 的 buildSelbar() 动态生成（照 showInsertPanel() 范式）。
            定位走 position:fixed + cm.charCoords(pos,'window')（#reader 是 overflow-y:auto 滚动
            容器、编辑态实际滚动在 CM 内层，absolute 锚点会漂）。空壳仅占位；显示/隐藏/定位的
            唯一真源 = syncSelbar()。 -->
       <div id="selbar" class="hidden"></div>
-      <!-- v2.16 M4-3：/ 斜杠命令菜单（仅编辑态）。为 M4-4「删 #syntax-bar」补齐另一半替代品；
-           #syntax-bar 本批一行不动。行首独占 '/' 触发；条目由 renderer.js 生成（照 showInsertPanel
+      <!-- v2.16 M4-3：/ 斜杠命令菜单（仅编辑态）。为 M4-4「删 #syntax-bar」补齐另一半替代品
+           （M4-4 已完成，已删）。行首独占 '/' 触发；条目由 renderer.js 生成（照 showInsertPanel
            范式 + mdSyntaxItem）；键盘由 #editor 捕获阶段 keydown 接管（ArrowUp/Down/Enter/Tab/Esc）；
            定位 position:fixed + cm.charCoords(光标,'window')；显隐/过滤唯一真源 = syncSlash()。 -->
       <div id="slash" class="hidden"></div>
@@ -432,6 +424,10 @@
         <button id="ai-prompt-manage" class="link-btn" type="button" title="管理已保存的指令（改名 / 删除）">管理</button>
       </div>
       <div id="ai-prompt-mgr" class="ai-prompt-mgr hidden"></div>
+      <!-- v2.16 M4-4：`/img` 行内提示自 #syntax-bar 迁入 AI 面板，作 .ai-input-row 的前一兄弟。
+           语义 = AI 输入框旁的 `/img` 指令行内提示（仍由 updateImgSyntaxHint() 依 #ai-input 内容显隐）。
+           TODO(v2.16 M5)：随 #ai-pane 改 flex 一等栏，本条随之迁入对应页签。 -->
+      <span id="syntax-img-hint" class="hidden"></span>
       <div class="ai-input-row">
         <textarea id="ai-input" rows="2" placeholder="指挥 AI 操作这篇文档…（Enter 发送 / Shift+Enter 换行）"></textarea>
         <button id="ai-send" class="primary" title="发送">发送</button>

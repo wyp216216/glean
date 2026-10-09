@@ -1649,29 +1649,8 @@ body.sidebar-rail #sidebar #btn-git { font-size: 10px; padding: 0 3px; }
 .tpl-card .nm { font-size: 13px; font-weight: 600; }
 .tpl-card .ds { font-size: 11px; color: var(--text-dim); margin-top: 3px; line-height: 1.5; }
 
-/* ---------- 编辑：语法提示 ---------- */
-#syntax-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 5px 14px;
-  border-bottom: 1px solid var(--line);
-  background: var(--panel);
-  font-size: 11px;
-  color: var(--text-dim);
-}
-#syntax-bar .hint { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#syntax-bar .hint b { color: var(--accent); font-weight: 600; }
-#syntax-bar code {
-  background: var(--accent-soft);
-  color: var(--accent);
-  padding: 1px 5px;
-  border-radius: 4px;
-  font-size: 11px;
-  font-family: "Cascadia Mono", Consolas, monospace;
-}
-#syntax-bar button { padding: 2px 7px; font-size: 11px; }
-#syntax-bar .sep { color: var(--line); }
+/* v2.16 M4-4：#syntax-bar 样式整段删除（长条已取消；能力拆入 #selbar / #slash / Ctrl+K）。
+   原 #syntax-bar code 的 code 基础样式随宿主迁移 —— /img 提示的 code 样式改由 #syntax-img-hint code 自带。 */
 
 /* 快捷插入面板 */
 #insert-panel {
@@ -1751,11 +1730,19 @@ body.sidebar-rail #sidebar #btn-git { font-size: 10px; padding: 0 3px; }
 /* 未配置的功能项：灰置但**保留可点**（aria-disabled + 点击给「去哪配」引导；块 G3 铁律 10 不静默隐藏） */
 .ctx-item.is-disabled { color: var(--text-dim); cursor: default; }
 .ctx-item.is-disabled:hover { background: transparent; color: var(--text-dim); }
-/* `/img` 斜杠指令行内提示：复用 #syntax-bar（不新造浮层），命令词走 code 口径 */
-#syntax-img-hint { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; }
+/* `/img` 斜杠指令行内提示：v2.16 M4-4 迁宿主到 AI 面板（.ai-input-row 前一兄弟，非浮层）；命令词走 code 口径。
+   code 基础样式原由 #syntax-bar code 提供，迁出后自带（见下）。 */
+#syntax-img-hint { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; min-width: 0; }
+#syntax-img-hint code {
+  background: var(--accent-soft);
+  color: var(--accent);
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-family: "Cascadia Mono", Consolas, monospace;
+}
 #syntax-img-hint .img-hint-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #syntax-img-hint.is-warn code { background: transparent; color: var(--text-dim); } /* 未配置：整条转灰（去掉 accent 高亮） */
-#syntax-bar.img-mode #syntax-hint { display: none; } /* 图态下让位给 /img 提示，避免两条提示争位 */
 
 /* ---------- v2.15 M3：库内 Git 面板（浮层，非弹层）---------- */
 .git-panel {
@@ -1946,7 +1933,6 @@ body[data-paper='on'] #content {
 /* ---------- 无干扰模式（02 §3.2.3）：隐藏 chrome，保留 toast ---------- */
 body[data-zen] #sidebar,
 body[data-zen] #topbar,
-body[data-zen] #syntax-bar,
 body[data-zen] #statusbar,
 body[data-zen] #toc-panel,
 body[data-zen] #theme-panel,

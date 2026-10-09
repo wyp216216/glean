@@ -6,7 +6,7 @@
  *   B OCR：ai:ocr 调用（{libraryId,rel} / {dataUrl} 双口径）+ 失败分支（后端中文文案 + 引导 openAiConfig）
  *   C 右键「识别文字」：落在 AI 分组内、与图床项同组不顶掉；未配置灰置（aria-disabled）+ 可执行引导
  *   D sync-image 分支：AI 分组**恒接**（4 条路径都 afterImgBed，无早退吞掉）+ 图床项仍在
- *   E `/img` 行内提示：复用 #syntax-bar（不新造浮层）+ 未配置转灰 + 去 AI 设置可点
+ *   E `/img` 行内提示：v2.16 M4-4 起宿主 = AI 面板（不新造浮层）+ 未配置转灰 + 去 AI 设置可点
  *   F 纯逻辑 v215ParseImgCmd / v215LibRelFromDoc（实跑）
  *   G index.html + CSS（仅变量、不新增字号）
  *   H 有牙自证（原样 PASS / 变异 FAIL）
@@ -140,9 +140,11 @@ ok(syncImg.includes('addCtxOcrItem(node.path);'), 'AI 分组含「识别文字�
 ok((syncImg.match(/return finishCtxMenu\(x, y\);/g) || []).length === 3, '早退路径均为 3 条（与既有守卫一一对应）', '');
 
 // ---------- E ----------
-section('E. `/img` 行内提示（复用 #syntax-bar · 未配置转灰）');
+section('E. `/img` 行内提示（宿主迁到 AI 面板 · 未配置转灰）');
 ok(mmRegion.includes('function updateImgSyntaxHint()'), 'updateImgSyntaxHint 存在', '');
-ok(mmRegion.includes("syntaxBarEl.classList.toggle('img-mode', g.isImg)"), '图态切换（复用语法条，不新造浮层）', '');
+// v2.16 M4-4：`syntaxBarEl.classList.toggle('img-mode', g.isImg)` 让位行已随 #syntax-bar 删除（宿主迁到 #ai-pane）。
+ok(!mmRegion.includes('syntaxBarEl'),
+  'v2.16 M4-4：updateImgSyntaxHint() 不再引用已删的 syntaxBarEl（img-mode 让位行已移除）', '');
 ok(mmRegion.includes("imgSyntaxHintEl.classList.toggle('is-warn', !ready)"), '未配置 → 整条转灰（.is-warn）', '');
 ok(mmRegion.includes("code.textContent = '/img'"), '命令词走 code 口径', '');
 ok(mmRegion.includes("txt.textContent = ready ? '生成配图：描述你要的画面，Enter 生成' : '未配置图像生成端点'"), '文案：已配置提示 / 未配置原因', '');
@@ -174,8 +176,8 @@ if (P) {
 
 // ---------- G ----------
 section('G. index.html + CSS（仅变量）');
-ok(H.includes('id="syntax-img-hint"'), 'index.html：#syntax-img-hint 复用语法条', '');
-for (const cls of ['.ctx-item.is-disabled', '#syntax-img-hint', '#syntax-img-hint .img-hint-text', '#syntax-img-hint.is-warn', '#syntax-bar.img-mode']) {
+ok(H.includes('id="syntax-img-hint"'), 'index.html：#syntax-img-hint 仍在（M4-4 已迁宿主到 AI 面板 #ai-input 上方）', '');
+for (const cls of ['.ctx-item.is-disabled', '#syntax-img-hint', '#syntax-img-hint .img-hint-text', '#syntax-img-hint.is-warn']) {
   ok(CSS.includes(cls), 'CSS：' + cls, '');
 }
 {

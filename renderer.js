@@ -110,9 +110,8 @@ const insertPanelEl = el('insert-panel');
 const selbarEl = el('selbar');
 // v2.16 M4-3：/ 斜杠命令菜单容器（编辑态；条目由 buildSlash() 动态生成，见文件后段 M4-3 区段）
 const slashEl = el('slash');
-const syntaxBarEl = el('syntax-bar');
-const syntaxHintEl = el('syntax-hint');
-const imgSyntaxHintEl = el('syntax-img-hint'); // v2.15 第 5 件：/img 斜杠指令行内提示（复用语法条，不另造浮层）
+// v2.15 第 5 件 / v2.16 M4-4：/img 斜杠指令行内提示（宿主自 #syntax-bar 迁入 AI 面板，见 index.html）
+const imgSyntaxHintEl = el('syntax-img-hint');
 const ctxMenuEl = el('ctx-menu');
 const toastEl = el('toast');
 const statusFileEl = el('status-file');
@@ -1287,7 +1286,6 @@ function pickTheme(id, e) {
   };
   const after = () => {
     renderThemePanel();
-    if (mode === 'edit') updateSyntaxHint();
     FX.burst(bx, by); // v2.7 R4 主题切换迸发：与 B6 圆形扩散同点起爆（减弱动效时自身短路，不绘制）
   };
   // ④ 减弱动效 / 不支持 View Transitions → skipTransition 语义：直接切色（PRD 拍板 7，try/catch 兜底）
@@ -4480,7 +4478,6 @@ async function renderCurrent() {
   updateNav();
   updateStatus();
   syncAiDocActions(); // v2.10 B：AI 面板「删除文档」禁用态跟随当前文档
-  applySyntaxBar();
 }
 
 function updateStatus() {
@@ -4552,10 +4549,6 @@ async function requestMode(m) {
   }
 }
 async function setMode(m) {
-  if (m === 'edit' && !settings.syntaxHelp) {
-    // 关掉过提示的人再进编辑模式时，主动问一次要不要恢复
-    settings.syntaxHelp = true;
-  }
   if (m !== 'edit' && settings.typewriter) {
     // 退出编辑自动关打字机（02 §3.2.4），回阅读不残留滚动状态
     settings.typewriter = false;
@@ -4571,10 +4564,8 @@ async function setMode(m) {
   editorEl.classList.toggle('hidden', m !== 'edit');
   if (m === 'edit') cmRefresh(); // v2.12：CM 容器转可见后重测（display:none 期间量不到尺寸）
   else closeFindBar(false);      // v2.12：离开编辑态即收起「文档内查找条」（不抢焦点，编辑器已不可见）
-  applySyntaxBar();
   if (m !== 'edit') {
     hideInsertPanel();
-    syntaxBarEl.classList.add('hidden');
   }
   persist({ mode: m, syntaxHelp: settings.syntaxHelp });
   updatePageIndicator();
@@ -4605,13 +4596,9 @@ editorEl.addEventListener('input', () => {
   scheduleMindmapDualRender(); // v2.5 R7：脑图对照实时刷新（防抖 300ms / 大文档 600ms）
 });
 editorEl.addEventListener('click', () => {
-  updateSyntaxHint();
   typewriterTick();
 });
-editorEl.addEventListener('keyup', (e) => {
-  if (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End') {
-    updateSyntaxHint();
-  }
+editorEl.addEventListener('keyup', () => {
   typewriterTick();
 });
 
@@ -4705,21 +4692,8 @@ function mdSyntaxItem(label) {
   return null;
 }
 
-// 行首特征 → 当前行的语法提示（编辑时实时更新）
-const LINE_RULES = [
-  { re: /^#\s+\S/, tip: '一级标题 <code># 标题</code>　再打一个 # 就是二级' },
-  { re: /^##\s+\S/, tip: '二级标题 <code>## 标题</code>　这是最常用的层级' },
-  { re: /^###\s+\S/, tip: '三级标题 <code>### 标题</code>　更深的层级会显得碎，慎用' },
-  { re: /^#{4,}\s/, tip: '四级及以下标题 <code>####</code>　阅读页不会出现在大纲里' },
-  { re: /^```/, tip: '代码块 <code>```语言名</code>　记得在结尾再写一行 <code>```</code> 闭合' },
-  { re: /^\s*[-*+]\s+\[[ xX]\]/, tip: '待办项 <code>- [ ] 未完成　- [x] 已完成</code>' },
-  { re: /^\s*[-*+]\s+/, tip: '无序列表 <code>- 内容</code>　子项缩进两个空格' },
-  { re: /^\s*\d+\.\s+/, tip: '有序列表 <code>1. 内容</code>　序号会自动递增，不用手动改' },
-  { re: /^\s*>\s?/, tip: '引用块 <code>&gt; 内容</code>　摘抄原文常用' },
-  { re: /^\s*\|.*\|/, tip: '表格行 <code>| 列1 | 列2 |</code>　分隔行用 <code>| --- | --- |</code>' },
-  { re: /^---+$/, tip: '分隔线 <code>---</code>' },
-  { re: /^\s*\[[ xX]\]\s*$/, tip: '这一行可以补成 <code>- [ ] 事项</code>，阅读页会渲染成复选框' },
-];
+// v2.16 M4-4：原「光标上下文语法提示」（LINE_RULES + updateSyntaxHint()）随 #syntax-bar 取消而删除
+//   （设计稿 :992 已把它列在取消项，三条替代不含它）。MD_SYNTAX 保留，仍是插入项与语法参考的单一数据源。
 
 // v2.12：插入 / 包裹类操作统一改走 CM 的「区间替换」（不再整篇 setValue）——保住撤销粒度 / 光标 / 滚动。
 // 计算部分与旧 textarea 实现逐字等价（行为不变）；cmSilent 抑制 change→input 桥，
@@ -4766,36 +4740,6 @@ function insertText(text, opts) {
   } finally { cmSilent--; }
   cm.focus();
   markDirty();
-  updateSyntaxHint();
-}
-
-function updateSyntaxHint() {
-  if (mode !== 'edit') return;
-  const pos = editorEl.selectionStart;
-  const value = editorEl.value;
-  const lineStart = value.lastIndexOf('\n', pos - 1) + 1;
-  const lineEnd = value.indexOf('\n', pos);
-  const line = value.slice(lineStart, lineEnd === -1 ? value.length : lineEnd);
-
-  let tip = '';
-  for (const r of LINE_RULES) {
-    if (r.re.test(line)) {
-      tip = r.tip;
-      break;
-    }
-  }
-  if (!tip) {
-    // 没命中行首规则时，看光标附近是否在标记中间
-    const before = value.slice(Math.max(0, pos - 3), pos);
-    const after = value.slice(pos, pos + 3);
-    if (/\*\*$/.test(before) || /^\*\*/.test(after)) tip = '粗体 <code>**文字**</code>';
-    else if (/`$/.test(before)) tip = '行内代码 <code>`代码`</code>';
-    else if (/\[$/.test(before)) tip = '链接 <code>[显示文字](网址)</code>';
-    else if (/!\[$/.test(before)) tip = '图片 <code>![描述](图片地址)</code>';
-    else if (/\{$/.test(before) && !/^\$/.test(after)) tip = '';
-    else tip = '普通段落　用 <code>**粗体**</code> <code>*斜体*</code> <code>`代码`</code> 做强调';
-  }
-  syntaxHintEl.innerHTML = tip;
 }
 
 // 「插入」面板
@@ -4837,14 +4781,8 @@ function showInsertPanel() {
   setOrigin(insertPanelEl, el('btn-insert'));
 }
 
-el('btn-insert').addEventListener('click', (e) => {
-  e.stopPropagation();
-  const willShow = insertPanelEl.classList.contains('hidden');
-  hideCtxMenu();
-  hideThemePanel();
-  if (willShow) showInsertPanel();
-  else hideInsertPanel();
-});
+// v2.16 M4-4：`#btn-insert`（插入 ▾）鼠标入口已删 —— 能力改由 Ctrl+K 命令面板「插入」组承接（见下方 CMD_ITEMS）。
+//   `showInsertPanel()` / `#insert-panel` 本体 / `MD_SYNTAX` 保留（本体清理另开单后置），此处只摘触发钮监听。
 
 // ===== v2.16 M2-a：命令面板（Ctrl+K，全局）=====
 // 开合范式与 #insert-panel 同族：classList.remove('hidden') + playOpen + closeFloat；
@@ -4884,11 +4822,35 @@ const CMD_ITEMS = [
   { id: 'ai',           group: 'AI',   label: 'AI 助手面板 开/收',  hint: 'Ctrl+Shift+A', alias: 'AI 助手 面板 ai',          run: () => toggleAiPane() },
 ];
 
+// v2.16 M4-4：承接被删的「插入 ▾」——把 MD_SYNTAX 全部项生成为命令面板「插入」分组条目。
+//   MD_SYNTAX 是唯一数据源（★ 禁止把 insert / tk 字面值抄进 CMD_ITEMS，防双真源）。
+//   needEdit=true：插入只对编辑态有意义 → 非编辑态不列出（见 cmdMatches()；本批裁定的处置方案）。
+function m44InsertItems() {
+  const out = [];
+  for (const g of MD_SYNTAX) {
+    for (const it of (g.items || [])) {
+      out.push({
+        id: 'ins:' + it.label,
+        group: '插入',
+        label: it.label,
+        hint: it.tk,
+        alias: it.label + ' ' + it.tk + ' ' + (g.group || ''),
+        needEdit: true,
+        run: () => insertText(it.insert, it),
+      });
+    }
+  }
+  return out;
+}
+for (const m44It of m44InsertItems()) CMD_ITEMS.push(m44It);
+
 /** 过滤命令（label + 别名 + 分组，不区分大小写）；空查询返回全集副本 */
 function cmdMatches() {
   const q = String(cmdInputEl ? cmdInputEl.value : '').trim().toLowerCase();
-  if (!q) return CMD_ITEMS.slice();
-  return CMD_ITEMS.filter((it) => {
+  // v2.16 M4-4：插入项只在编辑态有意义 → 非编辑态不列出（Ctrl+K 是全局的，阅读态也能开）。
+  const base = mode === 'edit' ? CMD_ITEMS : CMD_ITEMS.filter((it) => !it.needEdit);
+  if (!q) return base.slice();
+  return base.filter((it) => {
     const hay = (it.label + ' ' + (it.alias || '') + ' ' + (it.group || '')).toLowerCase();
     return hay.indexOf(q) >= 0;
   });
@@ -5056,13 +5018,8 @@ function showSyntaxHelp() {
   });
 }
 
-el('btn-syntax-help').addEventListener('click', showSyntaxHelp);
-el('btn-syntax-close').addEventListener('click', () => {
-  settings.syntaxHelp = false;
-  syntaxBarEl.classList.add('hidden');
-  persist({ syntaxHelp: false });
-  toast('已隐藏语法提示，可在编辑模式下重新开启');
-});
+// v2.16 M4-4：`#btn-syntax-help` / `#btn-syntax-close` 随 #syntax-bar 一并取消（鼠标入口丢）；
+//   `showSyntaxHelp()` 函数与 `Ctrl+/` 保留（⑥⑦⑧ 三处门禁钉的就是这个函数本身，不动）。
 
 // ==================================================================
 // v2.7 R2 编辑器 AI（OpenAI 兼容自定义接入）
@@ -5078,7 +5035,6 @@ const aiModelEl = el('ai-model');
 const aiScopeEl = el('ai-scope');
 const aiSendBtn = el('ai-send');
 const aiStopBtn = el('ai-stop');
-const btnAi = el('btn-ai');
 // v2.9 P4-B：顶栏常驻 AI 入口 + 面板头部「生成中…」标签
 const btnAiTopbar = el('btn-ai-topbar');
 const aiBusyTagEl = el('ai-busy-tag');
@@ -6965,8 +6921,8 @@ try {
     window.api.onAiTool((d) => { if (aiToolHandler) aiToolHandler(d); });
   }
 } catch (_) {}
-if (btnAi) btnAi.addEventListener('click', (e) => { e.stopPropagation(); toggleAiPane(); });
-// v2.9 P4-B：顶栏常驻 AI 入口——未配置时开面板并直接弹出配置区（引导态）；已配置则同 btn-ai 开合
+// v2.16 M4-4：`#btn-ai`（条内 AI 钮）已随 #syntax-bar 取消 —— 等价入口只余 #btn-ai-topbar / Ctrl+Shift+A（同一 toggleAiPane）。
+// v2.9 P4-B：顶栏常驻 AI 入口——未配置时开面板并直接弹出配置区（引导态）；已配置则开关面板
 if (btnAiTopbar) btnAiTopbar.addEventListener('click', (e) => {
   e.stopPropagation();
   if (!aiReady()) { openAiPane(); openAiConfig(); return; }
@@ -7325,7 +7281,7 @@ if (window.api && typeof window.api.promptsList === 'function') loadPrompts(); /
 //   ① 图片右键「识别文字」：落在 AI 分组（.ctx-group-label）内、与图床项同组，不顶掉图床；
 //   ② `/img 画面描述` 在 AI 输入框发送 → **不走普通对话**，生成配图 → 存库内 assets → 插入 ![](相对路径)；
 //   ③ 未配置 = 灰置 + 可执行引导（块 G3「缺什么 + 去哪配 + 配什么」），绝不静默隐藏（铁律 10）。
-//   纪律：渲染层零 fs / 不新增 IPC / 不新造浮层（复用 #syntax-bar 与既有右键菜单）。
+//   纪律：渲染层零 fs / 不新增 IPC / 不新造浮层（复用 AI 面板 #syntax-img-hint 与既有右键菜单）。
 // ==================================================================
 /* v2.15_M4_PURE_BEGIN */
 // `/img` 前缀解析：命中 → { isImg:true, prompt }（prompt 为前缀后的全部文字，可含空格/换行）；
@@ -7445,11 +7401,12 @@ async function ocrInlineImage(libRel, dataUrl) {
   }
 }
 
-// `/img` 行内提示（块 G2）：复用 #syntax-bar，命令词走 code 口径；未配置整条转灰 + 保留「去 AI 设置」可点
+// `/img` 行内提示（块 G2）：v2.16 M4-4 起宿主 = AI 面板 #ai-input 上方（原 #syntax-bar 已删）；
+//   命令词走 code 口径；未配置整条转灰 + 保留「去 AI 设置」可点。
+//   TODO(v2.16 M5)：随 #ai-pane 改 flex 一等栏，本条随之迁入对应页签。
 function updateImgSyntaxHint() {
   if (!imgSyntaxHintEl) return;
   const g = v215ParseImgCmd(aiInputEl ? (aiInputEl.value || '') : '');
-  syntaxBarEl.classList.toggle('img-mode', g.isImg); // 图态下让位：隐藏光标提示，避免两条提示争位
   if (!g.isImg) { imgSyntaxHintEl.classList.add('hidden'); imgSyntaxHintEl.innerHTML = ''; return; }
   const ready = aiReady();
   imgSyntaxHintEl.classList.toggle('is-warn', !ready);
@@ -8406,11 +8363,6 @@ el('ai-agent-sel').addEventListener('change', (e) => {
 });
 loadAiAgents(); // 启动即扫（无 glean-ai/ 时不报错不弹窗）
 
-function applySyntaxBar() {
-  syntaxBarEl.classList.toggle('hidden', mode !== 'edit' || !settings.syntaxHelp);
-  if (mode === 'edit' && settings.syntaxHelp) updateSyntaxHint();
-}
-
 function hideThemePanel() {
   closeFloat(themePanelEl); // B4：关闭动效统一收口
 }
@@ -9235,7 +9187,7 @@ document.addEventListener('keydown', async (e) => {
     return;
   }
   if (mod && e.shiftKey && e.key.toLowerCase() === 'a') {
-    // v2.9 P4-B：AI 面板开合（须先于无 shift 的 Ctrl+A 全选分支；与顶栏钮 / btn-ai 同一 toggleAiPane）
+    // v2.9 P4-B：AI 面板开合（须先于无 shift 的 Ctrl+A 全选分支；与顶栏钮同一 toggleAiPane）
     e.preventDefault();
     toggleAiPane();
     return;
@@ -9454,7 +9406,6 @@ function v215ApplyEdit(repFrom, repTo, repText, selFrom, selTo) {
   statusDirtyEl.classList.remove('hidden');
   updateStatus();
   cm.focus();
-  updateSyntaxHint();
 }
 
 // Ctrl+I：斜体 toggle（选区两侧正好是 token → 拆掉；否则包上）
@@ -9554,7 +9505,7 @@ async function runCtxAi(act) {
 
 // ==================================================================
 // v2.16 M4-2：选区浮动工具条（编辑态，9 动作）
-//   目的：为 M4-4「删 #syntax-bar」补替代品（#syntax-bar 本批一行不动）。
+//   目的：为 M4-4「删 #syntax-bar」补替代品（M4-4 已完成，#syntax-bar 已删）。
 //   9 动作**全部复用既有 v215 编辑函数**，不另造写回口；显示 / 隐藏 / 定位**唯一真源 = syncSelbar()**。
 //   定位：position:fixed + cm.charCoords(pos,'window')（#reader 是 overflow-y:auto 滚动容器，
 //     编辑态实际滚动发生在 CM 内层 .CodeMirror-scroll，absolute 锚点会漂）。
@@ -9652,7 +9603,7 @@ window.addEventListener('blur', hideSelbar);
 
 // ==================================================================
 // v2.16 M4-3：/ 斜杠命令菜单（行首独占触发，6 动作，捕获阶段接管键盘）
-//   目的：为 M4-4「删 #syntax-bar」补齐另一半替代品（#syntax-bar 本批一行不动）。
+//   目的：为 M4-4「删 #syntax-bar」补齐另一半替代品（M4-4 已完成，已删）。
 //   触发（R1，行首独占）：编辑态下当前行行首到光标以 '/' 起、query 无空白、光标右侧行内无余文。
 //   键盘（R2）：在 #editor 上装**捕获阶段** keydown。CM5 把键绑在 #editor 的**后代**隐藏 textarea 上
 //     → 捕获阶段必然先于 CM；CM 只对已处理键 preventDefault、**不 stopPropagation**。
@@ -13621,7 +13572,6 @@ async function openHistoryPanel(rel) {
   syncModeSeg(mode); // v2.3 B8：分段滑块落位（重开无动画，§15.4.2）
   btnSave.classList.toggle('hidden', mode !== 'edit');
   editorEl.classList.toggle('hidden', mode !== 'edit');
-  applySyntaxBar();
   syncReaderChrome(); // v2.16 M4-1b：启动即按 mode 落「阅读态零 chrome」初态
   syncSelbar();       // v2.16 M4-2：启动即落选区浮条初态（默认隐藏）
   applyReducedMotion(); // v2.3：减弱动效闸（手动开=强制，手动关=跟随系统，启动读一次系统值）
