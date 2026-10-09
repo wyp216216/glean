@@ -117,13 +117,16 @@ function register(ipcMain, ctx) {
     }
   }
 
-  // 取待识别图片的 dataURL：优先入参 dataUrl；否则 { rel } 读库内文件（safeJoin 收敛）
+  // 取待识别图片的 dataURL：优先入参 dataUrl；否则 { libraryId?, rel } 读库内文件（safeJoin 收敛）
   function resolveImage(a) {
     if (typeof a.dataUrl === 'string' && a.dataUrl) return { ok: true, value: a.dataUrl };
     const rel = String(a.rel || '').trim();
     if (!rel) return { ok: false, error: '缺少图片（需 dataUrl 或 rel）' };
-    const lib = (typeof ctx.activeLib === 'function') ? ctx.activeLib() : null;
-    if (!lib || !lib.path) return { ok: false, error: '未选择文档库' };
+    // libraryId 优先用 findLib 定位；缺省回落到当前激活库
+    let lib = null;
+    if (a.libraryId && typeof ctx.findLib === 'function') lib = ctx.findLib(a.libraryId);
+    if (!lib && typeof ctx.activeLib === 'function') lib = ctx.activeLib();
+    if (!lib || !lib.path) return { ok: false, error: '文档库不存在（或未选择文档库）' };
     let abs;
     try { abs = ctx.safeJoin(lib.path, rel); } catch (e) { return { ok: false, error: '路径越界，已拒绝' }; }
     let buf;

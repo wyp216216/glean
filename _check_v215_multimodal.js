@@ -120,6 +120,8 @@ if (M) {
   ok(/文生图/.test(M.describeImageHttpError(404, '')) && /HTTP 500/.test(M.describeImageHttpError(500, 'boom')),
     'D14 ★ 文生图 404 → 可读指引；其余 → HTTP <code>');
 }
+ok(/a\.libraryId && typeof ctx\.findLib === 'function'/.test(EXT) && /ctx\.findLib\(a\.libraryId\)/.test(EXT),
+  'D15 ★ 支持 { libraryId, rel } 定位库（findLib 优先，回落 activeLib）');
 hasTeeth('D imageUrlOf 拼 /images/generations', (src) =>
   /'\/images\/generations'/.test(src), EXT, EXT.replace(/\/images\/generations/g, '/image-gen-x'));
 
@@ -147,8 +149,15 @@ section('F. 真值单测：ai:ocr / ai:image（假 fetch）');
   }), 'utf-8');
   const handlers = {};
   const ipcMain = { handle: (ch, fn) => { handlers[ch] = fn; } };
+  // safeJoin 桩：与 main.js 同语义（越出 root 即抛）——否则 F16 越界用例测不出东西
+  const safeJoinStub = (root, rel) => {
+    const base = path.resolve(root);
+    const full = path.resolve(base, rel || '');
+    if (full !== base && !full.startsWith(base + path.sep)) throw new Error('路径越界，已拒绝');
+    return full;
+  };
   let mod = null;
-  try { mod = require('./ai-ext/index'); mod.register(ipcMain, { userDataDir: () => tmp, safeStorage: null, activeLib: () => null, safeJoin: (r, p) => path.resolve(r, p), diag: () => {} }); }
+  try { mod = require('./ai-ext/index'); mod.register(ipcMain, { userDataDir: () => tmp, safeStorage: null, activeLib: () => null, findLib: (id) => (id === 'lib1' ? { id: 'lib1', path: tmp } : null), safeJoin: safeJoinStub, diag: () => {} }); }
   catch (e) { mod = null; }
   ok(!!mod && !!handlers['ai:ocr'] && !!handlers['ai:image'], 'F0 register 后拿到 ai:ocr / ai:image 两 handler');
 
@@ -203,6 +212,18 @@ section('F. 真值单测：ai:ocr / ai:image（假 fetch）');
     global.fetch = async () => { throw new Error('不应被调用'); };
     r = await handlers['ai:image']({}, { prompt: '   ' });
     ok(r && r.ok === false && /请输入图片描述/.test(r.error), 'F13 空 prompt → 拒', JSON.stringify(r));
+
+    // F14 库内图路径 { libraryId, rel } → 读出 dataURL 后走 vision
+    fs.writeFileSync(path.join(tmp, 'a.png'), Buffer.from([137, 80, 78, 71]), 'utf-8');
+    calls = [];
+    global.fetch = async (url, opts) => { calls.push({ url, opts }); return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: 'OK' } }] }) }; };
+    r = await handlers['ai:ocr']({}, { libraryId: 'lib1', rel: 'a.png' });
+    ok(r && r.ok === true && r.text === 'OK', 'F14 ★★ ai:ocr 支持 { libraryId, rel } 读库内图', JSON.stringify(r));
+    const mb = JSON.parse(calls[0].opts.body);
+    ok(/^data:image\/png;base64,/.test(mb.messages[0].content[1].image_url.url), 'F15 库内图被读成 data:image/png;base64,…');
+    // F16 越界 rel → 拒（safeJoin）
+    r = await handlers['ai:ocr']({}, { libraryId: 'lib1', rel: '../secret.png' });
+    ok(r && r.ok === false && /路径越界/.test(r.error), 'F16 ★ 越界 rel → 拒（路径越界）', JSON.stringify(r));
   } catch (e) {
     ok(false, 'F 真值段抛异常：' + ((e && e.message) || e));
   } finally {

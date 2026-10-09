@@ -2286,6 +2286,7 @@ function bootstrap() {
         userDataDir: () => app.getPath('userData'),
         safeStorage,
         activeLib,
+        findLib,
         safeJoin,
         diag,
       });
