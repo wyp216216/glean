@@ -7664,6 +7664,27 @@ document.addEventListener('keydown', async (e) => {
     wrapSelection('**');
     return;
   }
+  // ===== v2.15 第 1 件：编辑格式化快捷键补齐（全部与 Ctrl+B 同口径：仅 mode==='edit' + preventDefault）=====
+  //   ★ 数字键：Shift 会改变 e.key（Shift+1 → '!'），Ctrl+Shift+数字 一律按物理键位 e.code 判定。
+  if (mod && !e.shiftKey && e.key.toLowerCase() === 'i' && mode === 'edit') {
+    e.preventDefault();
+    v215ToggleWrap('*'); // 斜体（toggle）
+    return;
+  }
+  if (mod && !e.shiftKey && e.key.toLowerCase() === 'k' && mode === 'edit') {
+    e.preventDefault();
+    v215InsertLink(); // 链接
+    return;
+  }
+  if (mod && e.shiftKey && !e.altKey && mode === 'edit') {
+    const dm = /^Digit([1-9])$/.exec(e.code || '');
+    const dn = dm ? Number(dm[1]) : 0;
+    if (dn >= 1 && dn <= 6) { e.preventDefault(); v215BlockTransform('heading', dn); return; } // 一~六级标题
+    if (dn === 7) { e.preventDefault(); v215BlockTransform('ordered'); return; } // 有序列表
+    if (dn === 8) { e.preventDefault(); v215BlockTransform('bullet'); return; } // 无序列表
+    if (dn === 9) { e.preventDefault(); v215BlockTransform('quote'); return; } // 引用
+    if (e.key.toLowerCase() === 'c') { e.preventDefault(); v215ToggleCodeFence(); return; } // 代码块
+  }
   if (e.key === '/' && mod && mode === 'edit') {
     e.preventDefault();
     showSyntaxHelp();
@@ -7724,6 +7745,152 @@ function wrapSelection(token) {
   dirty = true;
   statusDirtyEl.classList.remove('hidden');
   updateStatus();
+}
+
+// ==================================================================
+// v2.15 第 1 件：编辑格式化快捷键（Ctrl+I 斜体 / Ctrl+K 链接 / Ctrl+Shift+1..6 标题 /
+//   Ctrl+Shift+7 有序 / 8 无序 / 9 引用 / Ctrl+Shift+C 代码块）
+//   与 Ctrl+B 同口径：**仅 mode==='edit' 生效**、一律 preventDefault、落盘走 CM 区间替换
+//   （保住撤销粒度 / 光标 / 滚动，cmSilent 抑制 change→input 桥，脏标记显式 markDirty）。
+//   ★ 数字键坑：按住 Shift 会改变 e.key（Shift+1 → '!'、Shift+7 → '&'），故 Ctrl+Shift+数字
+//     一律按**物理键位** e.code（Digit1..Digit9）判定，否则永远匹配不到。
+// ==================================================================
+/* v2.15_PURE_BEGIN */
+// —— 行级变换（纯函数，无外部依赖；门禁按标记抽取后 new Function 单测）——
+// 标题：同层 → 取消（回到纯文本）；异层 → 替换层数；无标题 → 加 N 个 # + 一个空格
+function v215HeadingLine(line, level) {
+  const m = /^(#{1,6})\s+(.*)$/.exec(line);
+  if (m && m[1].length === level) return m[2];
+  if (m) return '#'.repeat(level) + ' ' + m[2];
+  return '#'.repeat(level) + ' ' + line;
+}
+// 有序列表：统一加 '1. '（渲染器自动递增）；已有编号则 toggle 去掉
+function v215OrderedLine(line) {
+  return /^\d+\.\s+/.test(line) ? line.replace(/^\d+\.\s+/, '') : '1. ' + line;
+}
+// 无序列表：加 '- '；已有则 toggle 去掉
+function v215BulletLine(line) {
+  return /^-\s+/.test(line) ? line.replace(/^-\s+/, '') : '- ' + line;
+}
+// 引用：加 '> '；已有则 toggle 去掉（不叠加成 '> > '）
+function v215QuoteLine(line) {
+  return /^>\s?/.test(line) ? line.replace(/^>\s?/, '') : '> ' + line;
+}
+// 整块按行变换（多行选区逐行处理，不是只处理首行）
+function v215TransformBlock(block, kind, level) {
+  const fn = kind === 'heading' ? function (l) { return v215HeadingLine(l, level); }
+    : kind === 'ordered' ? v215OrderedLine
+      : kind === 'bullet' ? v215BulletLine
+        : v215QuoteLine;
+  return block.split('\n').map(fn).join('\n');
+}
+// 光标所在段落 = 连续非空行；光标落在空行或空文本 → 返回 {from:0,to:0}（调用方据此判「无段落」）
+function v215ParagraphRange(text, pos) {
+  const lines = String(text || '').split('\n');
+  if (typeof pos !== 'number' || pos < 0 || !lines.length) return { from: 0, to: 0 };
+  let li = 0, off = 0;
+  while (li < lines.length - 1 && pos > off + lines[li].length) { off += lines[li].length + 1; li++; }
+  const blank = function (s) { return !String(s).trim(); };
+  if (blank(lines[li])) return { from: 0, to: 0 };
+  let a = li, b = li;
+  while (a > 0 && !blank(lines[a - 1])) a--;
+  while (b < lines.length - 1 && !blank(lines[b + 1])) b++;
+  let from = 0;
+  for (let i = 0; i < a; i++) from += lines[i].length + 1;
+  let to = from;
+  for (let i = a; i <= b; i++) { to += lines[i].length; if (i < b) to += 1; }
+  return { from: from, to: to };
+}
+// 会话历史剪枝：只保留最近 maxMsgs 条（超出从最早丢）
+function v215HistoryPrune(hist, maxMsgs) {
+  if (!Array.isArray(hist)) return [];
+  return hist.length > maxMsgs ? hist.slice(hist.length - maxMsgs) : hist;
+}
+/* v2.15_PURE_END */
+
+// 统一落盘口（与 wrapSelection / insertText 同款）
+function v215ApplyEdit(repFrom, repTo, repText, selFrom, selTo) {
+  if (!cm) return;
+  cmSilent++;
+  try {
+    cm.replaceRange(repText, cm.posFromIndex(repFrom), cm.posFromIndex(repTo));
+    if (typeof selFrom === 'number') cm.setSelection(cm.posFromIndex(selFrom), cm.posFromIndex(selTo));
+  } finally { cmSilent--; }
+  dirty = true;
+  statusDirtyEl.classList.remove('hidden');
+  updateStatus();
+  cm.focus();
+  updateSyntaxHint();
+}
+
+// Ctrl+I：斜体 toggle（选区两侧正好是 token → 拆掉；否则包上）
+function v215ToggleWrap(token) {
+  if (!cm) return;
+  const value = editorEl.value;
+  const s = editorEl.selectionStart, e = editorEl.selectionEnd, t = token.length;
+  if (value.slice(s - t, s) === token && value.slice(e, e + t) === token) {
+    v215ApplyEdit(s - t, e + t, value.slice(s, e), s - t, e - t);
+    return;
+  }
+  v215ApplyEdit(s, e, token + value.slice(s, e) + token, s + t, e + t);
+}
+
+// Ctrl+Shift+1..6 / 7 / 8 / 9：按行前缀 toggle（选区覆盖的每一行；无选区则光标所在行）
+function v215BlockTransform(kind, level) {
+  if (!cm) return;
+  const value = editorEl.value;
+  const s0 = editorEl.selectionStart, e0 = editorEl.selectionEnd;
+  const from = value.lastIndexOf('\n', s0 - 1) + 1;
+  let to = value.indexOf('\n', e0);
+  if (to === -1) to = value.length;
+  const block = value.slice(from, to);
+  const out = v215TransformBlock(block, kind, level);
+  if (out === block) { cm.focus(); return; }
+  let sNew = s0, eNew = e0;
+  if (s0 === e0) {
+    // 无选区：光标按「行首前缀长度差」平移（与 insertText 的 wrapLine 口径一致：加前缀后落在前缀之后）
+    const lines = block.split('\n');
+    const outLines = out.split('\n');
+    let li = 0, off = 0;
+    while (li < lines.length - 1 && (s0 - from) > off + lines[li].length) { off += lines[li].length + 1; li++; }
+    const col0 = (s0 - from) - off;
+    const shift = outLines[li].length - lines[li].length;
+    const colNew = Math.max(0, Math.min(col0 + shift, outLines[li].length));
+    let newOff = 0;
+    for (let i = 0; i < li; i++) newOff += outLines[i].length + 1;
+    sNew = eNew = from + newOff + colNew;
+  } else {
+    sNew = from; eNew = from + out.length;
+  }
+  v215ApplyEdit(from, to, out, sNew, eNew);
+}
+
+// Ctrl+K：链接。有选区 → [选中文字](url) 且把 url 选中待替换；无选区 → [](url) 且光标落在 [] 内
+function v215InsertLink() {
+  if (!cm) return;
+  const value = editorEl.value;
+  const s = editorEl.selectionStart, e = editorEl.selectionEnd;
+  const sel = value.slice(s, e);
+  if (sel) {
+    const u0 = s + 1 + sel.length + 2; // '[' + sel + '](' → url 起点
+    v215ApplyEdit(s, e, '[' + sel + '](url)', u0, u0 + 3);
+  } else {
+    v215ApplyEdit(s, e, '[](url)', s + 1, s + 1);
+  }
+}
+
+// Ctrl+Shift+C：代码块围栏。有选区 → 前后各一行围栏包裹；无选区 → 插入成对围栏且光标落中间
+function v215ToggleCodeFence() {
+  if (!cm) return;
+  const value = editorEl.value;
+  const s = editorEl.selectionStart, e = editorEl.selectionEnd;
+  const sel = value.slice(s, e);
+  if (sel) {
+    const text = '```\n' + sel + '\n```';
+    v215ApplyEdit(s, e, text, s, s + text.length);
+  } else {
+    v215ApplyEdit(s, e, '```\n\n```', s + 4, s + 4);
+  }
 }
 
 // ===== 外部变更 =====
