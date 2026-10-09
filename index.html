@@ -60,8 +60,12 @@
     <!-- v2.7 R3：类型工具列（日记 / 摘抄笔记 / 会议周报）——常显，不随工具区折叠一起消失。
          每类：点击筛选该类型；右侧 ＋ 用该类模板新建并归档到配置路径；右键改归档路径（相对当前库）。 -->
     <div id="type-dock" class="type-dock"></div>
-    <!-- v2.9 用户验证反馈：列表条形态（收侧栏但保留卡片列表）下的恢复入口，仅该形态可见 -->
-    <button id="btn-sb-restore" class="hidden" title="展开侧栏（Ctrl+\）">»</button>
+    <!-- v2.16 M3-a：48px 首字圆标条（三档折叠的中间档）——空容器，内容由 renderRailDots() 填充；
+         仅在 body.sidebar-rail 下可见（卡片列 / 全隐藏两档 display:none，侧栏宽度与卡片列不受影响）。 -->
+    <div id="rail-dots" class="rail-dots"></div>
+    <!-- v2.9 用户验证反馈；v2.16 M3-a：中间档由「列表条」改为「48px 首字圆标条」，
+         本钮保留为**图标条态**（body.sidebar-rail）的 » 入口，仅该档可见 -->
+    <button id="btn-sb-restore" class="hidden" title="侧栏 三档切换（Ctrl+\）">»</button>
     <div id="tree" class="pane"></div>
     <div id="list" class="pane hidden"></div>
     <!-- v2.8 #4：待办聚合视图（规范五）——与 #tree/#list 同级的主数据面板；
@@ -101,7 +105,7 @@
              libSelect(renderer.js:4) / loadLibraries 填充(:2544-2551) / change 处理(:2585-2591) / activeLibId 一字未改。 -->
         <select id="lib-select" title="切换文档库"></select>
         <!-- v2.16 M2-b2：列表开关（设计稿 .tb-ic「☰」）→ 点击复用 toggleSidebar()（renderer.js:11243），不复制逻辑 -->
-        <button id="tb-sidebar-toggle" class="tb-ic" title="侧栏 开/收（Ctrl+\）" aria-label="侧栏 开/收">☰</button>
+        <button id="tb-sidebar-toggle" class="tb-ic" title="侧栏 三档切换（Ctrl+\）" aria-label="侧栏 三档切换">☰</button>
         <!-- v2.16 M2-b2：mode-seg 整块自 .tb-right 迁入左区第一组（设计稿 :1059「位置移入顶栏左区」），内部一字未动 -->
         <div id="mode-seg" class="mode-seg" data-mode="read" role="group" aria-label="阅读 / 编辑模式切换">
           <span class="mode-thumb"></span>
