@@ -1,0 +1,822 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>Glean 拾穗 · v2.16 视觉重构 高保真视觉稿（设计小张）</title>
+<!--
+  ⚠ 本文件是设计稿（交付物），不是产品代码：不受产品 CSP 约束，内联脚本可放心使用。
+  尺寸基准：1440×900 桌面窗口。主题：纸白 / 墨黑（映射到 styles.css 既有变量，见第⑤视图）。
+  标注约定：琥珀色气泡 = 设计说明；「新增」/「改造现有 xxx」= 落地来源（选择器名真实）。
+-->
+<style>
+/* ============ 文档自身 chrome（不随主题变） ============ */
+* { margin:0; padding:0; box-sizing:border-box; }
+html,body { background:#14161a; color:#c9cdd4; font-family:"Segoe UI","Microsoft YaHei",system-ui,sans-serif; }
+button { font-family:inherit; cursor:pointer; }
+kbd { font-family:Consolas,monospace; font-size:10px; border:1px solid #3a3f47; border-bottom-width:2px; border-radius:4px; padding:1px 5px; color:#aab1bb; background:#1e2126; }
+
+.doc-head { position:sticky; top:0; z-index:99; background:rgba(17,19,23,.94); border-bottom:1px solid #262a30; padding:14px 28px 0; backdrop-filter:blur(6px); }
+.doc-title { font-size:17px; color:#f0f2f5; font-weight:600; }
+.doc-title small { color:#8a919b; font-weight:400; margin-left:10px; font-size:12px; }
+.doc-sub { font-size:12px; color:#7c838d; margin-top:4px; }
+.doc-row { display:flex; align-items:flex-end; justify-content:space-between; margin-top:12px; }
+.doc-tabs { display:flex; gap:2px; }
+.doc-tabs button { background:transparent; border:none; color:#8a919b; font-size:13px; padding:9px 16px; border-radius:8px 8px 0 0; border-bottom:2px solid transparent; }
+.doc-tabs button:hover { color:#d5d9df; }
+.doc-tabs button.active { color:#f0f2f5; border-bottom-color:#c9a227; }
+.doc-theme { display:flex; align-items:center; gap:6px; padding-bottom:8px; font-size:12px; color:#8a919b; }
+.doc-theme button { background:#1e2126; border:1px solid #33383f; color:#aab1bb; font-size:12px; padding:4px 14px; border-radius:999px; }
+.doc-theme button.active { background:#c9a227; border-color:#c9a227; color:#0A0A0A; font-weight:600; }
+
+.stage-wrap { padding:26px 28px 60px; overflow-x:auto; }
+.stage { width:1440px; margin:0 auto; }
+.scene { display:none; }
+.scene.active { display:block; }
+.frame-host { transform-origin:top left; }
+
+/* ============ 画框与两套主题皮肤 ============ */
+.frame { position:relative; width:1440px; height:900px; border-radius:12px; overflow:hidden;
+  box-shadow:0 18px 60px rgba(0,0,0,.5), 0 0 0 1px rgba(255,255,255,.06); }
+.frame[data-skin="paper"]{
+  --bg:#f7f5f0; --panel:#efece4; --line:#ddd8cc; --text:#3a352c; --dim:#756e61;
+  --accent:#92663c; --accent-soft:#e7dccb; --on-accent:#FFFFFF; --danger:#b4453a;
+  --warning:#6E4700; --shadow:rgba(0,0,0,.15); --note:#8a5a00; --note-bg:#f3e9d2;
+}
+.frame[data-skin="ink"]{
+  --bg:#101010; --panel:#191919; --line:#2c2c2c; --text:#e8e8e8; --dim:#8b8b8b;
+  --accent:#c9a227; --accent-soft:#262626; --on-accent:#0A0A0A; --danger:#e05c4a;
+  --warning:#EDC06B; --shadow:rgba(0,0,0,.6); --note:#e0a93e; --note-bg:#2a2413;
+}
+/* 新增布局令牌（三套尺寸档见第⑤视图映射表） */
+.frame { --topbar-h:48px; --sbw:264px; --rail:48px; --aiw:380px; --r-s:6px; --r-m:8px; --r-l:10px; }
+
+/* ============ 标注气泡 ============ */
+.note { position:absolute; z-index:40; max-width:250px; font-size:12px; line-height:1.55;
+  color:var(--note); background:var(--note-bg); border:1px dashed var(--note);
+  border-radius:var(--r-m); padding:7px 10px 7px 30px; box-shadow:0 4px 14px var(--shadow); }
+.note::before { content:attr(data-n); position:absolute; left:8px; top:7px; width:16px; height:16px;
+  border-radius:50%; background:var(--note); color:var(--bg); font-size:10px; font-weight:700;
+  display:flex; align-items:center; justify-content:center; }
+.note b { font-weight:700; }
+.note .tag { display:inline-block; font-size:10px; font-weight:700; border-radius:4px; padding:0 5px;
+  margin-right:4px; vertical-align:1px; }
+.tag.new { background:var(--accent); color:var(--on-accent); }
+.tag.mod { background:transparent; color:var(--note); border:1px solid var(--note); }
+
+/* ============ 应用骨架 ============ */
+.app { position:absolute; inset:0; display:flex; flex-direction:column; background:var(--bg); color:var(--text); }
+.tbar { height:var(--topbar-h); flex:none; display:flex; align-items:center; gap:8px; padding:0 12px;
+  background:var(--panel); border-bottom:1px solid var(--line); }
+.tb-l,.tb-r { display:flex; align-items:center; gap:6px; flex:none; }
+.tb-c { flex:1; display:flex; justify-content:center; min-width:0; }
+.tb-btn { background:transparent; border:1px solid transparent; color:var(--text); font-size:13px;
+  padding:5px 10px; border-radius:var(--r-s); display:flex; align-items:center; gap:5px; }
+.tb-btn:hover { background:var(--accent-soft); }
+.tb-btn.lib { font-weight:600; }
+.tb-ic { width:30px; height:30px; border-radius:var(--r-s); border:1px solid transparent; background:transparent;
+  color:var(--dim); font-size:14px; display:flex; align-items:center; justify-content:center; }
+.tb-ic:hover { background:var(--accent-soft); color:var(--text); }
+.tb-ic.on { background:var(--accent); color:var(--on-accent); }
+.mode-seg { display:flex; background:var(--bg); border:1px solid var(--line); border-radius:var(--r-s); padding:2px; }
+.mode-seg button { border:none; background:transparent; color:var(--dim); font-size:12px; padding:3px 12px; border-radius:4px; }
+.mode-seg button.on { background:var(--accent); color:var(--on-accent); }
+/* 命令面板输入框（顶栏主位） */
+.cmdbox { width:min(560px,100%); display:flex; align-items:center; gap:8px; background:var(--bg);
+  border:1px solid var(--line); border-radius:999px; padding:6px 8px 6px 14px; color:var(--dim); font-size:13px; }
+.cmdbox .spark { color:var(--accent); font-size:14px; }
+.cmdbox .ph { flex:1; }
+.cmdbox kbd { border-color:var(--line); background:var(--panel); color:var(--dim); }
+
+.body { flex:1; display:flex; min-height:0; }
+
+/* ============ 左栏：完整树 ↔ 48px 图标条 ↔ 全隐藏 ============ */
+.sbar { width:var(--sbw); flex:none; background:var(--panel); border-right:1px solid var(--line);
+  display:flex; flex-direction:column; }
+.sb-search { margin:10px 10px 6px; display:flex; align-items:center; gap:6px; background:var(--bg);
+  border:1px solid var(--line); border-radius:var(--r-s); padding:6px 9px; color:var(--dim); font-size:12px; }
+.sb-group { font-size:11px; color:var(--dim); padding:8px 14px 4px; display:flex; justify-content:space-between; }
+.sb-group .add { color:var(--dim); cursor:pointer; }
+.tree { flex:1; overflow:hidden; padding:2px 8px; }
+.node { display:flex; align-items:center; gap:7px; font-size:13px; padding:5px 8px; border-radius:var(--r-s); color:var(--text); }
+.node .ic { font-size:12px; color:var(--dim); width:16px; text-align:center; flex:none; }
+.node .caret { color:var(--dim); font-size:9px; width:10px; flex:none; }
+.node .name { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.node .meta { font-size:10px; color:var(--dim); }
+.node.on { background:var(--accent-soft); color:var(--accent); font-weight:600; }
+.node.on .ic,.node.on .caret { color:var(--accent); }
+.node.sub { padding-left:26px; }
+.sb-foot { flex:none; border-top:1px solid var(--line); padding:8px 12px; display:flex; align-items:center;
+  gap:8px; font-size:11px; color:var(--dim); }
+.sb-foot .dot { width:6px; height:6px; border-radius:50%; background:var(--accent); }
+/* 48px 图标条态（左栏二级折叠 / AI 栏折叠态共用） */
+.rail { width:var(--rail); flex:none; background:var(--panel); display:flex; flex-direction:column;
+  align-items:center; padding:10px 0; gap:4px; }
+.rail.l { border-right:1px solid var(--line); }
+.rail.r { border-left:1px solid var(--line); }
+.rail .ri { width:34px; height:34px; border-radius:var(--r-m); display:flex; align-items:center; justify-content:center;
+  font-size:16px; color:var(--dim); cursor:pointer; }
+.rail .ri:hover { background:var(--accent-soft); color:var(--text); }
+.rail .ri.on { background:var(--accent); color:var(--on-accent); }
+.rail .sep { width:22px; height:1px; background:var(--line); margin:6px 0; }
+.rail .sp { flex:1; }
+.rail .avatar { width:26px; height:26px; border-radius:50%; background:var(--accent-soft); color:var(--accent);
+  display:flex; align-items:center; justify-content:center; font-size:12px; }
+.rail-tip { font-size:9px; color:var(--dim); transform:scale(.9); margin-top:1px; }
+
+/* ============ 分隔条（拖拽调宽） ============ */
+.divider { width:5px; flex:none; cursor:col-resize; background:transparent; position:relative; z-index:5; margin:0 -2px; }
+.divider::after { content:""; position:absolute; left:2px; top:0; bottom:0; width:1px; background:var(--line); }
+.divider:hover::after { width:3px; background:var(--accent); }
+
+/* ============ 主编辑区 ============ */
+.main { flex:1; min-width:0; display:flex; flex-direction:column; position:relative; }
+.editor { flex:1; overflow:hidden; padding:34px 48px; font-family:Consolas,"Microsoft YaHei",monospace;
+  font-size:14px; line-height:1.9; color:var(--text); }
+.el { white-space:pre; }
+.el.h1 { font-size:22px; font-weight:700; font-family:"Segoe UI","Microsoft YaHei",sans-serif; }
+.el.h2 { font-size:17px; font-weight:700; margin-top:14px; font-family:"Segoe UI","Microsoft YaHei",sans-serif; }
+.el.dim { color:var(--dim); }
+.el code { background:var(--panel); border:1px solid var(--line); border-radius:4px; padding:0 4px; font-size:13px; }
+.el .md-tok { color:var(--accent); }
+.fence { background:var(--panel); border:1px solid var(--line); border-radius:var(--r-m); padding:10px 14px;
+  margin:8px 0; color:var(--dim); font-size:13px; }
+.fence .lang { color:var(--accent); font-size:11px; margin-bottom:4px; display:flex; justify-content:space-between; }
+.fence .lang .act { cursor:pointer; }
+.sel-hl { background:var(--accent-soft); border-radius:3px; box-shadow:0 0 0 1px var(--accent) inset; }
+.caret-blk { display:inline-block; width:2px; height:18px; background:var(--accent); vertical-align:-3px; }
+/* 选区浮动工具条 */
+.selbar { position:absolute; z-index:30; display:flex; align-items:center; gap:1px; background:var(--panel);
+  border:1px solid var(--line); border-radius:var(--r-m); padding:3px; box-shadow:0 6px 20px var(--shadow); }
+.selbar button { border:none; background:transparent; color:var(--text); font-size:12px; min-width:26px; height:26px;
+  border-radius:var(--r-s); }
+.selbar button:hover { background:var(--accent-soft); }
+.selbar .ai { background:var(--accent); color:var(--on-accent); font-weight:700; padding:0 10px; margin-left:3px; }
+.selbar .ai:hover { filter:brightness(1.06); }
+.selbar .vsep { width:1px; height:16px; background:var(--line); margin:0 3px; }
+/* 斜杠命令菜单 */
+.slash { position:absolute; z-index:30; width:300px; background:var(--panel); border:1px solid var(--line);
+  border-radius:var(--r-l); box-shadow:0 10px 30px var(--shadow); overflow:hidden; }
+.slash .sh { font-size:11px; color:var(--dim); padding:8px 12px 4px; }
+.slash .si { display:flex; align-items:center; gap:9px; padding:7px 12px; font-size:13px; color:var(--text); }
+.slash .si .sic { width:24px; height:24px; border-radius:var(--r-s); background:var(--bg); border:1px solid var(--line);
+  display:flex; align-items:center; justify-content:center; font-size:12px; color:var(--dim); }
+.slash .si .hint { margin-left:auto; font-size:11px; color:var(--dim); }
+.slash .si.on { background:var(--accent-soft); }
+.slash .si.on .sic { border-color:var(--accent); color:var(--accent); }
+/* 底部状态条 */
+.stbar { flex:none; height:26px; border-top:1px solid var(--line); background:var(--panel); display:flex;
+  align-items:center; gap:14px; padding:0 14px; font-size:11px; color:var(--dim); }
+.stbar .dirty { color:var(--warning); }
+.stbar .sp { flex:1; }
+
+/* ============ AI 一等栏（380px） ============ */
+.aipane { width:var(--aiw); flex:none; background:var(--panel); border-left:1px solid var(--line);
+  display:flex; flex-direction:column; min-width:0; }
+.ai-head { flex:none; height:44px; display:flex; align-items:center; gap:8px; padding:0 12px; border-bottom:1px solid var(--line); }
+.ai-head .ttl { font-size:13px; font-weight:700; display:flex; align-items:center; gap:6px; }
+.ai-head .spark { color:var(--accent); font-size:15px; }
+.ai-head .model { font-size:11px; color:var(--dim); background:var(--bg); border:1px solid var(--line);
+  border-radius:999px; padding:1px 8px; }
+.ai-head .sp { flex:1; }
+.ai-head button { border:none; background:transparent; color:var(--dim); width:24px; height:24px; border-radius:var(--r-s); font-size:13px; }
+.ai-head button:hover { background:var(--accent-soft); color:var(--text); }
+.ai-tabs { flex:none; display:flex; gap:2px; padding:6px 10px 0; }
+.ai-tabs button { border:none; background:transparent; color:var(--dim); font-size:12px; padding:5px 10px;
+  border-radius:var(--r-s) var(--r-s) 0 0; border-bottom:2px solid transparent; }
+.ai-tabs button.on { color:var(--text); border-bottom-color:var(--accent); font-weight:600; }
+.ai-ctx { flex:none; display:flex; flex-wrap:wrap; gap:5px; padding:8px 12px; border-bottom:1px solid var(--line); }
+.ctx-chip { display:flex; align-items:center; gap:5px; font-size:11px; color:var(--text); background:var(--bg);
+  border:1px solid var(--line); border-radius:999px; padding:3px 9px; }
+.ctx-chip .x { color:var(--dim); cursor:pointer; }
+.ctx-chip.hot { border-color:var(--accent); color:var(--accent); }
+.ctx-add { font-size:11px; color:var(--dim); border:1px dashed var(--line); background:transparent;
+  border-radius:999px; padding:3px 9px; cursor:pointer; }
+.ai-log { flex:1; overflow:hidden; padding:12px; display:flex; flex-direction:column; gap:10px; }
+.msg { max-width:92%; font-size:12.5px; line-height:1.65; border-radius:var(--r-l); padding:8px 11px; }
+.msg.user { align-self:flex-end; background:var(--accent); color:var(--on-accent); border-bottom-right-radius:4px; }
+.msg.ai { align-self:flex-start; background:var(--bg); border:1px solid var(--line); border-bottom-left-radius:4px; }
+.msg.ai .tool { margin-top:7px; border:1px solid var(--line); background:var(--panel); border-radius:var(--r-s);
+  padding:5px 8px; font-size:11px; color:var(--dim); display:flex; align-items:center; gap:6px; }
+.msg.ai .tool .ok { color:var(--accent); }
+.ai-quick { flex:none; display:flex; gap:6px; padding:0 12px 8px; }
+.ai-quick button { flex:1; border:1px solid var(--line); background:var(--bg); color:var(--text); font-size:11.5px;
+  padding:5px 0; border-radius:var(--r-s); }
+.ai-quick button:hover { border-color:var(--accent); color:var(--accent); }
+.ai-input { flex:none; margin:0 12px 10px; background:var(--bg); border:1px solid var(--line); border-radius:var(--r-l);
+  padding:9px 11px; }
+.ai-input .ph { font-size:12px; color:var(--dim); line-height:1.5; }
+.ai-input .row { display:flex; align-items:center; gap:6px; margin-top:8px; }
+.ai-input .row .hint { flex:1; font-size:10px; color:var(--dim); }
+.ai-input .send { border:none; background:var(--accent); color:var(--on-accent); font-size:12px; font-weight:600;
+  padding:5px 16px; border-radius:var(--r-s); }
+.ai-input .icb { border:1px solid var(--line); background:transparent; color:var(--dim); font-size:11px;
+  border-radius:var(--r-s); padding:4px 8px; }
+
+/* ============ 阅读态（零 chrome） ============ */
+.reader-main { flex:1; overflow:hidden; position:relative; }
+.article { max-width:720px; margin:0 auto; padding:64px 48px 80px; font-size:16px; line-height:2; color:var(--text); }
+.article h1 { font-size:28px; line-height:1.4; margin-bottom:18px; }
+.article h2 { font-size:20px; margin:30px 0 12px; }
+.article .ref { border-left:3px solid var(--accent); background:var(--quote-bg,#00000008); padding:10px 16px;
+  border-radius:0 var(--r-m) var(--r-m) 0; color:var(--dim); font-size:14px; margin-bottom:22px; }
+.article p { margin:12px 0; }
+.article .meta-line { font-size:12px; color:var(--dim); margin-top:36px; display:flex; gap:12px; }
+.mm-mock { border:1px solid var(--line); background:var(--panel); border-radius:var(--r-l); padding:14px; margin:14px 0; }
+.mm-mock .bar { display:flex; justify-content:space-between; font-size:11px; color:var(--dim); margin-bottom:8px; }
+.mm-mock .bar .acts { display:flex; gap:8px; }
+.mm-mock .bar .acts span { cursor:pointer; }
+.mm-mock .bar .acts .ai { color:var(--accent); font-weight:600; }
+.mm-svg { display:block; margin:0 auto; }
+.mm-svg .bx { fill:var(--bg); stroke:var(--accent); }
+.mm-svg .bx2 { fill:var(--accent-soft); stroke:var(--accent); }
+.mm-svg .lb { fill:var(--text); font-size:11px; font-family:"Microsoft YaHei",sans-serif; }
+.mm-svg .ln { stroke:var(--dim); fill:none; }
+/* 悬停浮现的顶缘工具条 */
+.peek { position:absolute; top:0; left:0; right:0; height:52px; z-index:20; display:flex; align-items:center;
+  gap:8px; padding:0 16px; background:var(--panel); border-bottom:1px solid var(--line);
+  box-shadow:0 8px 24px var(--shadow); }
+.peek .ttl { font-size:13px; font-weight:600; max-width:280px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.peek .mode-seg { margin-left:8px; }
+.peek .sp { flex:1; }
+.peek .tb-ic { width:28px; height:28px; }
+.hot-top { position:absolute; top:0; left:0; right:0; height:8px; z-index:21; cursor:pointer; }
+.reader-main:not(.hovered) .peek { opacity:0; pointer-events:none; transform:translateY(-100%); transition:all .22s ease; }
+.reader-main.hovered .peek { opacity:1; transform:translateY(0); transition:all .22s ease; }
+.ghost-status { position:absolute; right:64px; bottom:18px; font-size:11px; color:var(--dim); opacity:.75; z-index:10; }
+
+/* ============ Ctrl+K 命令面板 ============ */
+.dim-mask { position:absolute; inset:0; z-index:50; background:rgba(0,0,0,.28); }
+.palette { position:absolute; z-index:51; top:72px; left:50%; transform:translateX(-50%); width:640px;
+  background:var(--panel); border:1px solid var(--line); border-radius:14px; box-shadow:0 24px 70px var(--shadow); overflow:hidden; }
+.pal-in { display:flex; align-items:center; gap:10px; padding:15px 18px; border-bottom:1px solid var(--line); }
+.pal-in .spark { color:var(--accent); font-size:17px; }
+.pal-in .txt { flex:1; font-size:15px; color:var(--text); }
+.pal-in .caret2 { display:inline-block; width:2px; height:18px; background:var(--accent); vertical-align:-3px; }
+.pal-in .esc { font-size:10px; color:var(--dim); }
+.pal-sec { font-size:11px; color:var(--dim); padding:9px 18px 3px; }
+.pal-it { display:flex; align-items:center; gap:10px; padding:8px 18px; font-size:13.5px; color:var(--text); }
+.pal-it .pic { width:26px; height:26px; border-radius:var(--r-s); background:var(--bg); border:1px solid var(--line);
+  display:flex; align-items:center; justify-content:center; font-size:12px; color:var(--dim); flex:none; }
+.pal-it .sub { margin-left:auto; font-size:11px; color:var(--dim); }
+.pal-it.on { background:var(--accent-soft); }
+.pal-it.on .pic { border-color:var(--accent); color:var(--accent); }
+.pal-it.ai-ans { border-top:1px dashed var(--line); margin-top:4px; padding-top:10px; }
+.pal-it.ai-ans .pic { background:var(--accent); border-color:var(--accent); color:var(--on-accent); }
+.pal-foot { display:flex; gap:14px; padding:9px 18px; border-top:1px solid var(--line); font-size:11px; color:var(--dim); }
+
+/* ============ 视图④：对比 ============ */
+.cmp-wrap { position:absolute; inset:0; background:var(--bg); padding:22px 26px; display:flex; flex-direction:column; }
+.cmp-title { font-size:15px; font-weight:700; color:var(--text); margin-bottom:14px; }
+.cmp-cols { display:flex; gap:22px; flex:1; min-height:0; }
+.cmp-col { flex:1; display:flex; flex-direction:column; min-width:0; }
+.cmp-cap { font-size:12px; margin-bottom:8px; display:flex; align-items:center; gap:8px; }
+.cmp-cap .bdg { font-size:10px; font-weight:700; border-radius:4px; padding:1px 7px; }
+.cmp-cap .old .bdg { background:var(--danger); color:#fff; }
+.cmp-cap .new .bdg { background:var(--accent); color:var(--on-accent); }
+.cmp-shot { flex:1; border:1px solid var(--line); border-radius:var(--r-m); overflow:hidden; position:relative;
+  background:var(--panel); }
+.cmp-shot .mini { position:absolute; top:0; left:0; width:1440px; height:900px; transform-origin:top left; }
+.cmp-rows { flex:none; margin-top:14px; border:1px solid var(--line); border-radius:var(--r-m); overflow:hidden; }
+.cmp-row { display:grid; grid-template-columns:1fr 26px 1fr; gap:8px; align-items:center; padding:7px 14px;
+  font-size:12px; border-bottom:1px solid var(--line); }
+.cmp-row:last-child { border-bottom:none; }
+.cmp-row .was { color:var(--dim); text-decoration:line-through; text-decoration-color:var(--danger); }
+.cmp-row .now { color:var(--text); font-weight:600; }
+.cmp-row .arr { color:var(--accent); text-align:center; }
+.cmp-row .sel { background:var(--panel); }
+.cmp-row .sel .was,.cmp-row .sel .now { text-decoration:none; }
+.mini .flatbar { display:flex; align-items:center; gap:4px; height:40px; padding:0 10px; background:var(--panel);
+  border-bottom:1px solid var(--line); font-size:11px; color:var(--text); }
+.mini .flatbar .brand { font-weight:700; margin-right:6px; }
+.mini .flatbar button { border:none; background:transparent; color:var(--text); font-size:11px; padding:3px 6px; border-radius:4px; }
+.mini .flatbar button.pri { background:var(--accent); color:var(--on-accent); }
+.mini .flatbar .sp { flex:1; }
+.mini .synbar { display:flex; align-items:center; gap:8px; height:30px; padding:0 12px; background:var(--bg);
+  border-bottom:1px solid var(--line); font-size:11px; color:var(--dim); }
+.mini .mini-body { display:flex; height:calc(100% - 70px); }
+.mini .mini-sb { width:292px; flex:none; background:var(--panel); border-right:1px solid var(--line); padding:10px; font-size:11px; color:var(--dim); }
+.mini .mini-sb .lib { display:flex; gap:4px; margin-bottom:8px; }
+.mini .mini-sb .lib .selbox { flex:1; border:1px solid var(--line); border-radius:4px; padding:3px 6px; background:var(--bg); color:var(--text); }
+.mini .mini-sb .lib .tbtn { border:1px solid var(--line); border-radius:4px; padding:3px 6px; background:var(--bg); color:var(--text); }
+.mini .mini-sb .card { border:1px solid var(--line); border-radius:6px; padding:8px; margin-bottom:8px; background:var(--bg); }
+.mini .mini-sb .card .t { font-size:12px; color:var(--text); font-weight:600; }
+.mini .mini-main { flex:1; position:relative; background:var(--bg); padding:24px 32px; font-size:13px; color:var(--text); }
+.mini .fab-ball { position:absolute; right:26px; top:120px; width:40px; height:40px; border-radius:50%;
+  background:var(--accent); color:var(--on-accent); display:flex; align-items:center; justify-content:center;
+  font-size:17px; box-shadow:0 4px 14px var(--shadow); }
+
+/* ============ 视图⑤：映射与改动清单 ============ */
+.spec { background:#17191d; border-radius:12px; padding:30px 36px; min-height:600px; }
+.spec h2 { color:#f0f2f5; font-size:17px; margin:0 0 6px; }
+.spec h3 { color:#e4e7eb; font-size:14px; margin:26px 0 10px; }
+.spec p { font-size:12.5px; color:#9aa1ab; line-height:1.7; }
+.spec table { width:100%; border-collapse:collapse; font-size:12.5px; margin-top:8px; }
+.spec th { text-align:left; color:#8a919b; font-weight:600; padding:7px 10px; border-bottom:1px solid #2b2f36; }
+.spec td { padding:7px 10px; border-bottom:1px solid #22262c; color:#c9cdd4; }
+.spec td code, .spec p code { font-family:Consolas,monospace; background:#1e2126; border-radius:4px; padding:1px 6px; color:#d8b64a; font-size:11.5px; }
+.sw { display:inline-block; width:14px; height:14px; border-radius:4px; vertical-align:-2px; margin-right:7px; border:1px solid #3a3f47; }
+.spec .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:26px; }
+</style>
+</head>
+<body>
+
+<header class="doc-head">
+  <div class="doc-title">Glean 拾穗 · v2.16 视觉重构 <small>高保真视觉稿 ｜ 极简 · 折叠 · 多功能 · 以辅助 AI 使用为核心</small></div>
+  <div class="doc-sub">画布 1440×900 ｜ 参考友商：Cursor（AI 一等栏 / Ctrl+K）· Typora（零 chrome 阅读）· Notion（选区工具条 / 斜杠命令）· Obsidian（全栏可折叠）｜ 琥珀色气泡 = 设计标注</div>
+  <div class="doc-row">
+    <nav class="doc-tabs" id="tabs">
+      <button data-v="v1" class="active">① 阅读态（零 chrome）</button>
+      <button data-v="v2">② 编辑态 + AI 一等栏</button>
+      <button data-v="v3">③ 折叠态 + Ctrl+K</button>
+      <button data-v="v4">④ 改造前后对比</button>
+      <button data-v="v5">⑤ 主题映射 &amp; 改动清单</button>
+    </nav>
+    <div class="doc-theme">主题预览
+      <button data-skin="paper" class="active">纸白（paper）</button>
+      <button data-skin="ink">墨黑（ink）</button>
+    </div>
+  </div>
+</header>
+
+<main class="stage-wrap"><div class="stage" id="stage">
+
+<!-- ================= 视图① 阅读态 ================= -->
+<section class="scene active" id="v1"><div class="frame-host"><div class="frame" data-skin="paper">
+  <div class="app">
+    <div class="body">
+      <!-- 左栏全隐藏：左缘热区唤出 -->
+      <div style="width:10px; flex:none; cursor:pointer;" title="悬停 / Ctrl+\ 唤出文档树"></div>
+      <main class="reader-main" id="readerMain">
+        <!-- 悬停顶缘浮现的工具条（平时不可见，此处为 hover 示意态） -->
+        <div class="peek">
+          <span class="ttl">架构与流程图</span>
+          <div class="mode-seg"><button>阅读</button><button class="on">编辑</button></div>
+          <button class="tb-ic" title="大纲">☰</button>
+          <button class="tb-ic" title="脑图">❋</button>
+          <button class="tb-ic" title="导出">↥</button>
+          <span class="sp"></span>
+          <button class="tb-ic" title="上一篇">‹</button>
+          <button class="tb-ic" title="下一篇">›</button>
+        </div>
+        <div class="hot-top" id="hotTop" title="悬停此处唤出工具条"></div>
+
+        <article class="article">
+          <h1>架构与流程图</h1>
+          <div class="ref">本文用 Mermaid 语法绘制，IDE/GitHub 可直接预览渲染。<br>关联文档：同目录 <b>项目检视.md</b> · <b>业务逻辑检视.md</b> · <b>服务梳理检视.md</b></div>
+
+          <h2>一、项目架构图</h2>
+          <div class="mm-mock">
+            <div class="bar"><span>mermaid · graph TD</span>
+              <span class="acts"><span>源码</span><span class="ai">✦ 问 AI 这张图</span><span>⤢</span></span>
+            </div>
+            <svg class="mm-svg" width="600" height="188" viewBox="0 0 600 188">
+              <rect class="bx" x="210" y="8" width="180" height="30" rx="6"/><text class="lb" x="300" y="27" text-anchor="middle">issue_offline 父工程</text>
+              <rect class="bx2" x="40" y="76" width="240" height="30" rx="6"/><text class="lb" x="160" y="95" text-anchor="middle">issue-common 通用基础</text>
+              <rect class="bx2" x="330" y="76" width="230" height="30" rx="6"/><text class="lb" x="445" y="95" text-anchor="middle">issue-biz 业务模块</text>
+              <rect class="bx" x="80" y="146" width="160" height="28" rx="6"/><text class="lb" x="160" y="164" text-anchor="middle">OfflineCollect 采集</text>
+              <rect class="bx" x="360" y="146" width="160" height="28" rx="6"/><text class="lb" x="440" y="164" text-anchor="middle">OfflineUpload 上传</text>
+              <path class="ln" d="M300 38 L160 76"/><path class="ln" d="M300 38 L445 76"/>
+              <path class="ln" d="M160 106 L160 146"/><path class="ln" d="M445 106 L440 146"/>
+            </svg>
+          </div>
+          <p>父工程聚合通用基础与业务模块，采集与上传两个服务均依赖 common 提供的加密、数据源与 MyBatis-Plus 基础设施。</p>
+          <h2>二、服务间调用流程</h2>
+          <p>采集服务落库后经事件通知上传服务，上传失败进入重试队列……</p>
+          <div class="meta-line"><span>6913 字（中文 917）· 292 行</span><span>2026-10-09 周五 10:13</span><span>glean-docs / 架构与流程图.md</span></div>
+        </article>
+        <div class="ghost-status">6913 字 · ☁ 已同步</div>
+      </main>
+
+      <!-- AI 折叠图标条：阅读态仍常驻可用（一等公民） -->
+      <aside class="rail r">
+        <div class="ri on" title="AI 助手（Ctrl+Shift+A）">✦</div>
+        <div class="rail-tip">AI</div>
+        <div class="sep"></div>
+        <div class="ri" title="文档问答">💬</div>
+        <div class="ri" title="快捷指令">⚡</div>
+        <div class="sp"></div>
+        <div class="ri" title="展开 AI 栏">»</div>
+      </aside>
+    </div>
+  </div>
+
+  <div class="note" data-n="1" style="top:64px; left:24px; width:236px;"><span class="tag mod">改造现有 #zen-bar / #topbar-hotzone</span><b>阅读态零 chrome：</b>平时无顶栏无侧栏；悬停顶缘 8px 热区或按 Alt 浮现精简工具条（逻辑复用既有禅模式热区实现，240ms 滑入）。</div>
+  <div class="note" data-n="2" style="top:250px; left:24px; width:220px;"><span class="tag mod">改造现有 #sidebar</span><b>左栏全隐藏态：</b>屏幕左缘悬停 / Ctrl+\ 悬浮唤出文档树（复用既有 #sidebar-hotzone），不占布局。</div>
+  <div class="note" data-n="3" style="top:118px; right:66px; width:216px;"><span class="tag mod">改造现有 #ai-pane</span><b>AI 折叠成 48px 图标条：</b>阅读态也常驻——AI 是一等公民，随时可问。点击 » 展开为一等栏。</div>
+  <div class="note" data-n="4" style="top:296px; right:66px; width:212px;"><span class="tag new">新增</span><b>图上直接问 AI：</b>渲染块（mermaid / 表格 / KaTeX）悬停出现「✦ 问 AI 这张图」，把块内容注入对话上下文。</div>
+  <div class="note" data-n="5" style="bottom:64px; left:430px; width:200px;"><span class="tag mod">改造现有 #statusbar</span><b>状态幽灵化：</b>字数/同步态降为右下角低透明幽灵字，悬停恢复完整状态条。</div>
+</div></div></section>
+
+<!-- ================= 视图② 编辑态 + AI 一等栏 ================= -->
+<section class="scene" id="v2"><div class="frame-host"><div class="frame" data-skin="paper">
+  <div class="app">
+    <div class="tbar">
+      <div class="tb-l">
+        <button class="tb-btn lib">📓 glean-docs ▾</button>
+        <button class="tb-ic" title="文档树开关（Ctrl+\）">☰</button>
+        <div class="mode-seg"><button>阅读</button><button class="on">编辑</button></div>
+      </div>
+      <div class="tb-c">
+        <div class="cmdbox"><span class="spark">✦</span><span class="ph">搜索、跳转、命令，或直接问 AI…</span><kbd>Ctrl K</kbd></div>
+      </div>
+      <div class="tb-r">
+        <button class="tb-ic on" title="AI 栏开关">✦</button>
+        <button class="tb-ic" title="主题">◐</button>
+        <button class="tb-ic" title="设置">⚙</button>
+      </div>
+    </div>
+    <div class="body">
+      <aside class="sbar">
+        <div class="sb-search">⌕ 搜索文档…</div>
+        <div class="sb-group"><span>最近</span><span class="add">＋</span></div>
+        <div class="tree">
+          <div class="node"><span class="caret">▾</span><span class="ic">📓</span><span class="name">glean-docs</span></div>
+          <div class="node sub"><span class="caret">▾</span><span class="ic">📁</span><span class="name">架构</span></div>
+          <div class="node sub on"><span class="ic">📄</span><span class="name">架构与流程图</span><span class="meta">10:13</span></div>
+          <div class="node sub"><span class="ic">📄</span><span class="name">项目检视</span><span class="meta">昨日</span></div>
+          <div class="node sub"><span class="ic">📄</span><span class="name">业务逻辑检视</span><span class="meta">10-08</span></div>
+          <div class="node sub"><span class="caret">▸</span><span class="ic">📁</span><span class="name">服务梳理</span></div>
+          <div class="node"><span class="caret">▸</span><span class="ic">📁</span><span class="name">摘抄笔记</span></div>
+          <div class="node"><span class="caret">▸</span><span class="ic">📁</span><span class="name">会议周报</span></div>
+          <div class="node"><span class="caret">▸</span><span class="ic">✓</span><span class="name">待办事项</span></div>
+          <div class="node"><span class="ic">📄</span><span class="name">README</span><span class="meta">glean-ai</span></div>
+        </div>
+        <div class="sb-foot"><span class="dot"></span>云同步已配置<button style="margin-left:auto; border:1px solid var(--line); background:transparent; color:var(--dim); font-size:10px; border-radius:4px; padding:2px 7px;">Git</button></div>
+      </aside>
+      <div class="divider" id="sbDiv" title="拖拽调宽"></div>
+
+      <main class="main">
+        <div class="editor" style="position:relative;">
+          <div class="el h1"><span class="md-tok"># </span>架构与流程图</div>
+          <div class="el dim"><span class="md-tok">&gt; </span>本文用 Mermaid 语法绘制，IDE/GitHub 可直接预览渲染。</div>
+          <div class="el dim"><span class="md-tok">&gt; </span>关联文档：同目录 <code>项目检视.md</code>、<code>业务逻辑检视.md</code>…</div>
+          <div class="el">&nbsp;</div>
+          <div class="el h2"><span class="md-tok">## </span>一、项目架构图</div>
+          <div class="fence">
+            <div class="lang"><span>```mermaid</span><span class="act">预览 · ✦AI 解释</span></div>
+            <div>graph TD</div>
+            <div>&nbsp;&nbsp;ROOT[issue_offline 父工程<br>Spring Boot 2.7 + Spring Cloud 2021]</div>
+            <div>&nbsp;&nbsp;subgraph COMMON[issue-common 通用基础]</div>
+            <div>&nbsp;&nbsp;&nbsp;&nbsp;C1[common-core] --- C2[common-crypto/br·AES/SM]</div>
+            <div>&nbsp;&nbsp;end</div>
+          </div>
+          <div class="el">&nbsp;</div>
+          <div class="el">采集服务落库后经<span class="sel-hl">事件通知上传服务</span>，上传失败进入重试队列。<span class="caret-blk"></span></div>
+          <!-- 选区浮动工具条 -->
+          <div class="selbar" style="left:250px; top:283px;">
+            <button class="ai" title="对此选区下达 AI 指令">✦ 问 AI</button>
+            <span class="vsep"></span>
+            <button title="加粗"><b>B</b></button>
+            <button title="斜体"><i>I</i></button>
+            <button title="删除线"><s>S</s></button>
+            <button title="行内代码">&lt;/&gt;</button>
+            <button title="高亮">H</button>
+            <button title="引用">❝</button>
+            <button title="链接">🔗</button>
+            <button title="翻译此选区">译</button>
+          </div>
+          <div class="el">&nbsp;</div>
+          <div class="el"><span class="md-tok">/</span><span class="caret-blk"></span></div>
+          <!-- 斜杠命令菜单 -->
+          <div class="slash" style="left:48px; top:388px;">
+            <div class="sh">插入 · 输入筛选</div>
+            <div class="si on"><span class="sic">✦</span>让 AI 续写<span class="hint">Tab</span></div>
+            <div class="si"><span class="sic">▦</span>表格<span class="hint">/table</span></div>
+            <div class="si"><span class="sic">{ }</span>代码块<span class="hint">/code</span></div>
+            <div class="si"><span class="sic">🖼</span>图片（粘贴或 /img）<span class="hint">/img</span></div>
+            <div class="si"><span class="sic">✓</span>待办<span class="hint">/todo</span></div>
+            <div class="si"><span class="sic">∑</span>数学公式<span class="hint">/math</span></div>
+          </div>
+        </div>
+        <div class="stbar"><span>架构与流程图.md</span><span class="dirty">● 未保存</span><span class="sp"></span><span>6913 字（中文 917）· 292 行</span><span>Ⅰ</span><span>❐</span><span>⛶</span><span>⌨</span></div>
+      </main>
+
+      <div class="divider" id="aiDiv" title="拖拽调宽（300–560px）"></div>
+
+      <!-- AI 一等栏 -->
+      <aside class="aipane" id="aiPane">
+        <div class="ai-head">
+          <span class="ttl"><span class="spark">✦</span>AI 助手</span>
+          <span class="model">deepseek-v3 ▾</span>
+          <span class="sp"></span>
+          <button title="新会话">＋</button><button title="AI 设置">⚙</button><button title="折叠成图标条">»</button>
+        </div>
+        <div class="ai-tabs"><button class="on">对话</button><button>上下文 3</button><button>快捷指令</button><button>文档问答</button></div>
+        <div class="ai-ctx">
+          <span class="ctx-chip hot">📄 架构与流程图</span>
+          <span class="ctx-chip">✂ 选区 · 事件通知上传服务 <span class="x">×</span></span>
+          <span class="ctx-chip">📄 项目检视.md <span class="x">×</span></span>
+          <button class="ctx-add">＋ 引用</button>
+        </div>
+        <div class="ai-log">
+          <div class="msg user">帮我把「事件通知上传服务」这段展开成带时序的流程说明</div>
+          <div class="msg ai">已按采集 → 落库 → 事件 → 上传 → 重试展开，要点如下……
+            <div class="tool"><span class="ok">✓</span> read_note(架构与流程图.md) · 0.8s</div>
+            <div class="tool"><span class="ok">✓</span> search_notes(上传 重试) · 命中 3 篇</div>
+          </div>
+        </div>
+        <div class="ai-quick"><button>续写</button><button>改写</button><button>总结</button><button>翻译</button></div>
+        <div class="ai-input">
+          <div class="ph">指挥 AI 操作这篇文档…（Enter 发送 / Shift+Enter 换行）</div>
+          <div class="row"><span class="hint">作用域：选区（42 字）</span><button class="icb">@引用</button><button class="icb">/ 指令</button><button class="send">发送</button></div>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <div class="note" data-n="1" style="top:60px; left:400px; width:238px;"><span class="tag mod">改造现有 #topbar 平铺按钮群</span><b>顶栏三区收敛：</b>左=库+树开关+模式；中=命令面板输入框；右=AI/主题/设置。原 新建/A±/行距/大纲/脑图/导出/AI 等 13 钮全部迁入命令面板与浮层。</div>
+  <div class="note" data-n="2" style="bottom:96px; left:22px; width:212px;"><span class="tag mod">改造现有 #sidebar（320px）</span><b>左栏收窄为 264px：</b>二级折叠 = 完整树 → 48px 图标条 → 全隐藏。信息密度提升（日期上树节点）。</div>
+  <div class="note" data-n="3" style="top:210px; left:472px; width:210px;"><span class="tag new">新增</span><b>选区浮动工具条：</b>选中即浮现，「✦ 问 AI」永远第一位——AI 优先于格式化。格式化能力来自被取消的 <b>#syntax-bar</b>。</div>
+  <div class="note" data-n="4" style="bottom:120px; left:96px; width:216px;"><span class="tag mod">改造现有 #syntax-bar + #syntax-img-hint</span><b>/ 斜杠命令：</b>取消顶部长条语法栏，语法插入下沉到行内；/img 沿用既有行内提示逻辑。</div>
+  <div class="note" data-n="5" style="top:88px; right:400px; width:200px;"><span class="tag mod">改造现有 #ai-pane</span><b>AI 升为一等栏：</b>flex 常驻第三栏、默认展开 380px、边缘拖拽调宽（300–560）、可折叠成 48px 图标条。原悬浮球 #fab 退役。</div>
+  <div class="note" data-n="6" style="bottom:150px; right:20px; width:206px;"><span class="tag new">新增 · 上下文 chips</span><b>上下文显性化：</b>当前文档 / 选区 / 库内引用一目了然（改造 #ai-refs-row），AI 看到什么、用户就看到什么。</div>
+  <div class="note" data-n="7" style="bottom:44px; right:410px; width:212px;"><span class="tag mod">保留 #ai-quick / #ai-my-prompt-sel</span><b>快捷指令与「我的指令」原位保留</b>，从 AI 面板底栏收进输入区工具行。</div>
+</div></div></section>
+
+<!-- ================= 视图③ 折叠态 + Ctrl+K ================= -->
+<section class="scene" id="v3"><div class="frame-host"><div class="frame" data-skin="paper">
+  <div class="app">
+    <div class="tbar">
+      <div class="tb-l">
+        <button class="tb-btn lib">📓 glean-docs ▾</button>
+        <button class="tb-ic" title="文档树开关">☰</button>
+        <div class="mode-seg"><button class="on">阅读</button><button>编辑</button></div>
+      </div>
+      <div class="tb-c">
+        <div class="cmdbox" style="border-color:var(--accent); box-shadow:0 0 0 2px var(--accent-soft); color:var(--text);"><span class="spark">✦</span><span class="txt" style="color:var(--text);">大纲&nbsp;</span><span class="caret2"></span></div>
+      </div>
+      <div class="tb-r">
+        <button class="tb-ic" title="AI 栏开关">✦</button>
+        <button class="tb-ic" title="主题">◐</button>
+        <button class="tb-ic" title="设置">⚙</button>
+      </div>
+    </div>
+    <div class="body">
+      <!-- 左栏 48px 图标条态 -->
+      <aside class="rail l">
+        <div class="ri on" title="文档树">🌲</div><div class="rail-tip">文档</div>
+        <div class="sep"></div>
+        <div class="ri" title="摘抄">✂</div>
+        <div class="ri" title="待办">✓</div>
+        <div class="ri" title="日历">📅</div>
+        <div class="sp"></div>
+        <div class="ri" title="云同步">☁</div>
+        <div class="ri" title="随机一篇">🎲</div>
+        <div class="avatar">拾</div>
+      </aside>
+
+      <main class="reader-main">
+        <article class="article" style="opacity:.45; padding-top:80px;">
+          <h1>架构与流程图</h1>
+          <h2>一、项目架构图</h2>
+          <p>父工程聚合通用基础与业务模块……（背景内容被命令面板压暗，焦点在面板）</p>
+          <h2>二、服务间调用流程</h2>
+          <p>采集服务落库后经事件通知上传服务……</p>
+        </article>
+        <div class="dim-mask"></div>
+        <!-- Ctrl+K 命令面板 -->
+        <div class="palette">
+          <div class="pal-in"><span class="spark">✦</span><span class="txt">大纲<span class="caret2"></span></span><span class="esc">Esc 关闭</span></div>
+          <div class="pal-sec">本文档</div>
+          <div class="pal-it on"><span class="pic">☰</span>大纲 · 架构与流程图<span class="sub">↵ 打开大纲面板</span></div>
+          <div class="pal-sec">跳转</div>
+          <div class="pal-it"><span class="pic">📄</span>项目检视.md<span class="sub">架构/ · 昨日</span></div>
+          <div class="pal-it"><span class="pic">📄</span>业务逻辑检视.md<span class="sub">架构/ · 10-08</span></div>
+          <div class="pal-sec">命令</div>
+          <div class="pal-it"><span class="pic">✎</span>切换到编辑模式<span class="sub">Ctrl E</span></div>
+          <div class="pal-it"><span class="pic">↥</span>导出为 PDF / HTML</div>
+          <div class="pal-it"><span class="pic">◐</span>切换主题：墨黑<span class="sub">18 套可选</span></div>
+          <div class="pal-it ai-ans"><span class="pic">✦</span>问 AI：「这篇文档的大纲结构是什么？」<span class="sub">Tab · AI 速答</span></div>
+          <div class="pal-foot"><span>↑↓ 选择</span><span>↵ 打开</span><span>Tab 问 AI</span><span>Ctrl K 唤起 / 再按关闭</span></div>
+        </div>
+      </main>
+
+      <!-- AI 折叠图标条 -->
+      <aside class="rail r">
+        <div class="ri on" title="AI 助手">✦</div><div class="rail-tip">AI</div>
+        <div class="sep"></div>
+        <div class="ri" title="文档问答">💬</div>
+        <div class="ri" title="快捷指令">⚡</div>
+        <div class="sp"></div>
+        <div class="ri" title="展开 AI 栏">»</div>
+      </aside>
+    </div>
+  </div>
+
+  <div class="note" data-n="1" style="top:70px; left:470px; width:250px;"><span class="tag new">新增（参考 Cursor / Obsidian）</span><b>Ctrl+K 命令面板：</b>搜索 / 跳转 / 命令 / AI 速答四合一，占据顶栏主位输入框的展开态。原顶栏平铺按钮全部成为这里的「命令」条目。</div>
+  <div class="note" data-n="2" style="bottom:170px; left:66px; width:216px;"><span class="tag mod">改造现有 #sidebar 二级折叠</span><b>48px 图标条态：</b>完整树收成图标列（文档/摘抄/待办/日历/同步），悬停图标可弹出预览浮层，点击恢复完整栏。</div>
+  <div class="note" data-n="3" style="bottom:170px; right:64px; width:210px;"><span class="tag mod">改造现有 #ai-pane 折叠态</span><b>AI 图标条：</b>与左栏对称的 48px 收纳；三栏均可独立折叠，全收起即 Typora 式沉浸。</div>
+  <div class="note" data-n="4" style="top:330px; left:472px; width:218px;"><span class="tag new">新增 · AI 速答</span><b>Tab 直达 AI：</b>面板内任何查询可一键转成 AI 问答，答案就地返回——命令面板是 AI 的统一轻入口。</div>
+</div></div></section>
+
+<!-- ================= 视图④ 改造前后对比 ================= -->
+<section class="scene" id="v4"><div class="frame-host"><div class="frame" data-skin="paper">
+  <div class="cmp-wrap">
+    <div class="cmp-title">④ 改造前后对比 —— 同一篇《架构与流程图》，编辑态</div>
+    <div class="cmp-cols">
+      <div class="cmp-col">
+        <div class="cmp-cap old"><span class="bdg">现状 v2.15</span>顶栏 13+ 钮平铺 · AI 是悬浮球 + 侧挂面板 · 顶部还有一条语法栏</div>
+        <div class="cmp-shot"><div class="mini">
+          <div class="flatbar">
+            <span class="brand">● Glean 拾穗</span>
+            <button>新建</button><button>阅读</button><button>编辑</button><button>预览</button><button class="pri">保存</button>
+            <button>A－</button><button>A＋</button><button>行距</button><button>大纲</button><button>脑图</button><button>导出</button>
+            <button>✦AI</button><button>◐主题</button><button>⋯</button><span class="sp"></span><button>— □ ×</button>
+          </div>
+          <div class="synbar">插入 ▾ ｜ **粗体** · *斜体* · #标题 · `代码` · <span style="color:var(--accent);">AI</span> · 语法参考 · ×</div>
+          <div class="mini-body">
+            <div class="mini-sb">
+              <div class="lib"><span class="selbox">glean-docs ▾</span><span class="tbtn">＋库</span><span class="tbtn">移除</span></div>
+              <div style="margin:6px 0;">其他文档（5）</div>
+              <div class="card"><div class="t">架构与流程图</div><div>2026-10-09 周五 10:13</div></div>
+              <div class="card"><div class="t">项目检视</div><div>2026-10-08</div></div>
+              <div class="card"><div class="t">业务逻辑检视</div><div>10-08</div></div>
+              <div class="card"><div class="t">README</div><div>glean-ai</div></div>
+              <div style="margin-top:14px;">☁ 云同步未配置 ⟳ Git</div>
+            </div>
+            <div class="mini-main">
+              <div style="font-weight:700; font-size:16px;"># 架构与流程图</div>
+              <div style="color:var(--dim); font-size:12px; margin-top:8px;">&gt; 本文用 Mermaid 语法绘制，IDE/GitHub 可直接预览渲染…</div>
+              <div style="margin-top:8px; color:var(--dim); font-size:12px;">## 一、项目架构图　```mermaid　graph TD…</div>
+              <div class="fab-ball">✦</div>
+            </div>
+          </div>
+        </div></div>
+      </div>
+      <div class="cmp-col">
+        <div class="cmp-cap new"><span class="bdg">新设计 v2.16</span>顶栏三区 · AI 一等栏 · 工具下沉到选区与斜杠 · 三栏可折叠</div>
+        <div class="cmp-shot"><div class="mini">
+          <div class="flatbar" style="gap:8px;">
+            <button style="font-weight:600;">📓 glean-docs ▾</button><button>☰</button>
+            <span style="border:1px solid var(--line); border-radius:4px; padding:2px 8px; font-size:10px;">阅读｜编辑</span>
+            <span style="flex:1;"></span>
+            <span style="border:1px solid var(--line); border-radius:999px; padding:3px 14px; color:var(--dim); font-size:10px; width:44%; text-align:left;">✦ 搜索、跳转、命令，或问 AI…  Ctrl K</span>
+            <span style="flex:1;"></span>
+            <button style="background:var(--accent); color:var(--on-accent); border-radius:4px;">✦</button><button>◐</button><button>⚙</button>
+          </div>
+          <div class="mini-body" style="height:calc(100% - 40px);">
+            <div class="mini-sb" style="width:170px;">
+              <div style="border:1px solid var(--line); border-radius:4px; padding:3px 6px; background:var(--bg); margin-bottom:8px;">⌕ 搜索文档…</div>
+              <div style="color:var(--text);">▾ 📓 glean-docs</div>
+              <div style="padding-left:14px; color:var(--accent); font-weight:600;">📄 架构与流程图</div>
+              <div style="padding-left:14px;">📄 项目检视</div>
+              <div style="padding-left:14px;">📁 服务梳理 ▸</div>
+              <div style="margin-top:8px;">☁ 已同步 · Git</div>
+            </div>
+            <div style="flex:1; padding:16px 20px; font-size:12px; color:var(--text);">
+              <div style="font-weight:700; font-size:14px;"><span class="md-tok" style="color:var(--accent);"># </span>架构与流程图</div>
+              <div style="margin-top:6px; color:var(--dim);">&gt; 本文用 Mermaid 语法绘制…</div>
+              <div style="margin-top:8px;">采集服务落库后经<span style="background:var(--accent-soft); border-radius:3px; padding:0 2px;">事件通知上传服务</span>，失败进入重试队列。</div>
+              <div style="margin-top:10px; display:inline-flex; gap:4px; background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:3px 5px; font-size:10px;">
+                <span style="background:var(--accent); color:var(--on-accent); border-radius:4px; padding:1px 7px;">✦ 问 AI</span><span>B</span><span>I</span><span>&lt;/&gt;</span><span>❝</span><span>译</span>
+              </div>
+              <div style="margin-top:10px; color:var(--accent);">/ <span style="background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:3px 8px; font-size:10px; color:var(--text);">✦ 让 AI 续写 ｜ ▦ 表格 ｜ { } 代码块 ｜ 🖼 /img</span></div>
+            </div>
+            <div style="width:170px; flex:none; background:var(--panel); border-left:1px solid var(--line); padding:8px; font-size:10px; color:var(--text);">
+              <div style="font-weight:700;">✦ AI 助手 <span style="color:var(--dim);">▸▸▸</span></div>
+              <div style="margin:5px 0; display:flex; gap:3px; flex-wrap:wrap;"><span style="border:1px solid var(--accent); color:var(--accent); border-radius:999px; padding:0 5px;">📄 当前</span><span style="border:1px solid var(--line); border-radius:999px; padding:0 5px; color:var(--dim);">✂ 选区</span><span style="border:1px solid var(--line); border-radius:999px; padding:0 5px; color:var(--dim);">📄 引用</span></div>
+              <div style="background:var(--accent); color:var(--on-accent); border-radius:6px; padding:4px 6px; margin-bottom:4px;">把选区展开成流程说明</div>
+              <div style="background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:4px 6px;">已展开：采集→落库→事件→上传→重试…</div>
+              <div style="margin-top:6px; display:flex; gap:3px;"><span style="border:1px solid var(--line); border-radius:4px; padding:0 5px;">续写</span><span style="border:1px solid var(--line); border-radius:4px; padding:0 5px;">改写</span><span style="border:1px solid var(--line); border-radius:4px; padding:0 5px;">总结</span><span style="border:1px solid var(--line); border-radius:4px; padding:0 5px;">译</span></div>
+              <div style="margin-top:6px; border:1px solid var(--line); border-radius:6px; padding:4px; color:var(--dim); background:var(--bg);">指挥 AI 操作这篇文档… <span style="float:right; background:var(--accent); color:var(--on-accent); border-radius:4px; padding:0 6px;">发送</span></div>
+            </div>
+          </div>
+        </div></div>
+      </div>
+    </div>
+    <div class="cmp-rows">
+      <div class="cmp-row sel"><span class="was">顶栏 13+ 个平铺按钮（#btn-new-file/#btn-fs-dec/#btn-fs-inc/#btn-lh/#btn-toc/#btn-mindmap/#btn-export/#btn-ai-topbar/#btn-more…）</span><span class="arr">→</span><span class="now">顶栏三区：库/树/模式 + Ctrl+K 命令面板 + AI/主题/设置（7 个控件）</span></div>
+      <div class="cmp-row"><span class="was">顶部长条语法栏 #syntax-bar（插入▾ / 语法提示 / AI / 语法参考）</span><span class="arr">→</span><span class="now">选区浮动工具条 + / 斜杠命令 + Ctrl+K，工具按需浮现，chrome -1 条</span></div>
+      <div class="cmp-row"><span class="was">AI 侧挂 #ai-pane（320–800 悬浮/停靠）+ 右下悬浮球 #fab / #fab-ball</span><span class="arr">→</span><span class="now">AI 一等栏：常驻 380px 可拖宽，折叠成 48px 图标条；#fab 退役，入口统一</span></div>
+      <div class="cmp-row"><span class="was">左栏 #sidebar 320px，仅单级折叠（收成卡片列表 / 全收）</span><span class="arr">→</span><span class="now">264px 两级折叠：完整树 → 48px 图标条 → 全隐藏（左缘热区 #sidebar-hotzone 唤出）</span></div>
+      <div class="cmp-row"><span class="was">阅读态与编辑态 chrome 差异弱（阅读态顶栏依旧满配）</span><span class="arr">→</span><span class="now">阅读态零 chrome：悬停顶缘/Alt 浮现（复用 #zen-hotzone 逻辑），状态降为右下幽灵字</span></div>
+    </div>
+  </div>
+</div></div></section>
+
+<!-- ================= 视图⑤ 主题映射 & 改动清单 ================= -->
+<section class="scene" id="v5"><div class="spec">
+  <h2>⑤ 主题映射与改动清单</h2>
+  <p>设计稿严格复用 styles.css 既有主题令牌，未新增任何颜色体系；下方仅「新增布局令牌」为尺寸/动效档位，与颜色无关。18 套主题机制不变，其余 16 套按同规则取值。</p>
+
+  <h3>色值 ↔ 既有 CSS 变量映射（2 套代表）</h3>
+  <div class="grid2">
+    <div>
+      <table>
+        <tr><th>纸白（body[data-theme='paper']）</th><th>取值</th><th>用在哪</th></tr>
+        <tr><td><code>--bg</code></td><td><span class="sw" style="background:#f7f5f0"></span>#f7f5f0</td><td>画布底 / 命令面板输入底</td></tr>
+        <tr><td><code>--panel</code></td><td><span class="sw" style="background:#efece4"></span>#efece4</td><td>顶栏 / 侧栏 / AI 栏 / 浮层底</td></tr>
+        <tr><td><code>--line</code></td><td><span class="sw" style="background:#ddd8cc"></span>#ddd8cc</td><td>分区边线 / 分隔条</td></tr>
+        <tr><td><code>--text</code></td><td><span class="sw" style="background:#3a352c"></span>#3a352c</td><td>正文 / 主文字</td></tr>
+        <tr><td><code>--text-dim</code></td><td><span class="sw" style="background:#756e61"></span>#756e61</td><td>次级文字 / 占位 / 图标默认</td></tr>
+        <tr><td><code>--accent</code></td><td><span class="sw" style="background:#92663c"></span>#92663c</td><td>主按钮 / 选中 / AI 标识色 ✦</td></tr>
+        <tr><td><code>--accent-soft</code></td><td><span class="sw" style="background:#e7dccb"></span>#e7dccb</td><td>选区高亮 / hover / 上下文 chip 热态</td></tr>
+        <tr><td><code>--on-accent</code></td><td><span class="sw" style="background:#FFFFFF"></span>#FFFFFF</td><td>压在 accent 上的前景</td></tr>
+        <tr><td><code>--danger</code> / <code>--warning</code></td><td>#b4453a / #6E4700</td><td>未保存·冲突 / 限流·只读提示</td></tr>
+      </table>
+    </div>
+    <div>
+      <table>
+        <tr><th>墨黑（body[data-theme='ink']）</th><th>取值</th><th>用在哪</th></tr>
+        <tr><td><code>--bg</code></td><td><span class="sw" style="background:#101010"></span>#101010</td><td>同上（深色对应物）</td></tr>
+        <tr><td><code>--panel</code></td><td><span class="sw" style="background:#191919"></span>#191919</td><td>同上</td></tr>
+        <tr><td><code>--line</code></td><td><span class="sw" style="background:#2c2c2c"></span>#2c2c2c</td><td>同上</td></tr>
+        <tr><td><code>--text</code></td><td><span class="sw" style="background:#e8e8e8"></span>#e8e8e8</td><td>同上</td></tr>
+        <tr><td><code>--text-dim</code></td><td><span class="sw" style="background:#8b8b8b"></span>#8b8b8b</td><td>同上</td></tr>
+        <tr><td><code>--accent</code></td><td><span class="sw" style="background:#c9a227"></span>#c9a227</td><td>同上（深色 accent 提亮档）</td></tr>
+        <tr><td><code>--accent-soft</code></td><td><span class="sw" style="background:#262626"></span>#262626</td><td>同上</td></tr>
+        <tr><td><code>--on-accent</code></td><td><span class="sw" style="background:#0A0A0A"></span>#0A0A0A</td><td>浅 accent 深字（8.18:1）</td></tr>
+        <tr><td><code>--danger</code> / <code>--warning</code></td><td>#e05c4a / #EDC06B</td><td>同上</td></tr>
+      </table>
+    </div>
+  </div>
+
+  <h3>新增布局 / 动效令牌（尺寸档，非颜色）</h3>
+  <table>
+    <tr><th>令牌</th><th>取值</th><th>说明</th></tr>
+    <tr><td><code>--topbar-h</code></td><td>48px</td><td>顶栏高度（原 topbar 视觉高度一致，按钮数从 13+ 收敛到 7）</td></tr>
+    <tr><td><code>--sbw</code></td><td>264px</td><td>左栏默认宽（原 <code>--sidebar-w: 320px</code> 收窄 56px）</td></tr>
+    <tr><td><code>--rail</code></td><td>48px</td><td>图标条态宽度（左栏二级 / AI 栏折叠共用，触控目标 ≥ 34×34px）</td></tr>
+    <tr><td><code>--aiw</code></td><td>380px（300–560 可拖）</td><td>AI 一等栏默认宽（原 #ai-pane 停靠 320–800 档位收窄）</td></tr>
+    <tr><td><code>--r-s / --r-m / --r-l</code></td><td>6 / 8 / 10px</td><td>圆角三档（沿用现有 6/8/10 惯例）</td></tr>
+    <tr><td>动效</td><td>浮现 220ms ease-out / 折叠 240ms</td><td>悬停浮现、栏折叠统一时长；命令面板 160ms 淡入 + 8px 上移</td></tr>
+  </table>
+
+  <h3>改动清单（改造对象 = 真实选择器）</h3>
+  <table>
+    <tr><th>改造对象（现有选择器）</th><th>改成什么</th><th>折叠 / 极简策略落点</th></tr>
+    <tr><td><code>#topbar</code> 平铺按钮群（#btn-new-file / #btn-fs-dec / #btn-fs-inc / #btn-lh / #btn-toc / #btn-mindmap / #btn-export / #btn-ai-topbar / #btn-more / #btn-topbar-fold）</td><td>三区结构：左=库切换+树开关+.mode-seg；中=命令面板输入框；右=AI 开关+主题+设置</td><td>原按钮全部转为命令面板「命令」条目或对应浮层（大纲/脑图/导出各有专属浮层），顶栏 0 平铺钮</td></tr>
+    <tr><td><code>#syntax-bar</code>（+ #syntax-img-hint / #btn-ai / #btn-syntax-help）</td><td>整条取消；能力拆为：① 选区浮动工具条（新增）② / 斜杠命令 ③ Ctrl+K</td><td>工具按需浮现，编辑态少一条常驻 chrome；/img 行内提示逻辑迁入斜杠菜单</td></tr>
+    <tr><td><code>#ai-pane</code>（悬浮/停靠双态，320–800px）</td><td>升为 flex 一等栏：默认展开 380px，边缘分隔条拖宽，头部 » 折叠成 48px 图标条（.ai-rail 新增）</td><td>三态：展开 / 48px 图标条 / 全隐藏；对话·上下文 chips·快捷指令·文档问答四页签收纳</td></tr>
+    <tr><td><code>#fab</code> / <code>#fab-ball</code> / <code>#fab-menu</code></td><td>退役（入口由 AI 一等栏 + Ctrl+K 承担）</td><td>-1 悬浮层；AI 入口从「漂浮球」变「常驻栏」，辅助 AI 从可选项变核心动线</td></tr>
+    <tr><td><code>#sidebar</code>（320px 单级折叠）</td><td>264px；两级折叠：完整树 → 48px 图标条（新增 .rail.l）→ 全隐藏</td><td>全隐藏态复用 <code>#sidebar-hotzone</code> 左缘热区唤出；#btn-sb-restore 保留为图标条态的 » 钮</td></tr>
+    <tr><td><code>.mode-seg</code></td><td>保留组件，位置移入顶栏左区第一组</td><td>阅读态下整个顶栏隐藏（零 chrome），模式切换也走悬停浮现条</td></tr>
+    <tr><td><code>#statusbar</code></td><td>编辑态保留精简行；阅读态降为右下角幽灵字，悬停恢复</td><td>信息密度让位给正文；字数/页码/时钟进悬停展开</td></tr>
+    <tr><td><code>#zen-bar</code> / <code>#zen-hotzone</code> / <code>#topbar-hotzone</code></td><td>保留，作为「悬停浮现」机制的既有实现基线</td><td>阅读态零 chrome 不新造轮子，与禅模式共用热区与浮现动效参数</td></tr>
+    <tr><td><code>#ai-refs-row</code> / <code>#ai-quick</code> / <code>#ai-my-prompt-sel</code></td><td>迁入 AI 一等栏：上下文 chips 行 / 快捷指令行 / 输入区工具行</td><td>AI 面板内零弹层原则不变（v2.15 M2 惯例延续）</td></tr>
+    <tr><td><code>#toc-panel</code> / <code>#mindmap</code> / <code>#insert-panel</code></td><td>保留现浮层形态，入口改挂命令面板与悬停浮现条</td><td>浮层定位惯例（fixed + getBoundingClientRect）不变</td></tr>
+  </table>
+
+  <h3>落地风险提示（最需要先验证的一件事）</h3>
+  <p><b>#ai-pane 从「绝对定位浮层」改为 flex 一等栏</b>是本次最大结构变更：现有 .ai-dock-divider / --ai-dock-width / body 让位量（--ai-dock-w）整套几何逻辑都建立在「面板浮在文档之上」的前提上。改造时需确认编辑同步预览（#preview-pane 50% 分栏）与 AI 栏同时打开时的最小可用宽度（建议阈值：正文 &lt; 480px 时自动把 AI 栏弹回图标条态），否则窄窗口下三栏挤压会先崩。</p>
+</div></section>
+
+</div></main>
+
+<script>
+(function(){
+  // 视图切换
+  var tabs = document.querySelectorAll('#tabs button');
+  tabs.forEach(function(b){ b.addEventListener('click', function(){
+    tabs.forEach(function(x){ x.classList.remove('active'); });
+    b.classList.add('active');
+    document.querySelectorAll('.scene').forEach(function(s){ s.classList.remove('active'); });
+    document.getElementById(b.dataset.v).classList.add('active');
+  });});
+  // 主题切换（作用于所有画框）
+  var skinBtns = document.querySelectorAll('.doc-theme button');
+  skinBtns.forEach(function(b){ b.addEventListener('click', function(){
+    skinBtns.forEach(function(x){ x.classList.remove('active'); });
+    b.classList.add('active');
+    document.querySelectorAll('.frame').forEach(function(f){ f.dataset.skin = b.dataset.skin; });
+  });});
+  // 阅读态：悬停顶缘浮现工具条（真实交互演示）
+  var rm = document.getElementById('readerMain');
+  if (rm) {
+    document.getElementById('hotTop').addEventListener('mouseenter', function(){ rm.classList.add('hovered'); });
+    rm.addEventListener('mouseleave', function(){ rm.classList.remove('hovered'); });
+    setTimeout(function(){ rm.classList.add('hovered'); }, 600);          // 先展示浮现态 2.4s
+    setTimeout(function(){ rm.classList.remove('hovered'); }, 3000);      // 再回落到零 chrome，配标注理解
+  }
+  // AI 一等栏拖拽调宽（视图②，300–560px）
+  var aiDiv = document.getElementById('aiDiv'), pane = document.getElementById('aiPane');
+  if (aiDiv && pane) {
+    aiDiv.addEventListener('mousedown', function(e){
+      e.preventDefault();
+      function mv(ev){
+        // 以分隔条当前位置换算：面板左缘 = divider 右缘，宽度 = frame 右缘 - 面板左缘，简化为按鼠标位移
+        var dx = e.clientX - ev.clientX;
+        var base = parseInt(getComputedStyle(pane).width, 10) || 380;
+        pane.style.width = Math.min(560, Math.max(300, base + dx)) + 'px';
+      }
+      function up(){ document.removeEventListener('mousemove', mv); document.removeEventListener('mouseup', up); }
+      document.addEventListener('mousemove', mv); document.addEventListener('mouseup', up);
+    });
+  }
+  // 画框等比缩放适配窗口宽
+  function fit(){
+    var avail = document.querySelector('.stage-wrap').clientWidth - 0;
+    var s = Math.min(1, avail / 1440);
+    document.querySelectorAll('.frame-host').forEach(function(h){
+      h.style.transform = 'scale(' + s + ')';
+      h.style.width = '1440px'; h.style.height = '900px';
+      h.parentElement.style.height = (900 * s) + 'px';
+      h.parentElement.style.overflow = 'hidden';
+    });
+    document.getElementById('stage').style.transform = '';
+  }
+  window.addEventListener('resize', fit); fit();
+})();
+</script>
+</body>
+</html>
