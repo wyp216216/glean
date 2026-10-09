@@ -422,6 +422,11 @@ function bootstrap() {
       diaryTemplate: null, // F1 日记模板；null → 渲染层 DEFAULT_DIARY_TPL 兜底
       // ---- v2.7.0 新增（17 需求 R3）：Object.assign 兜底即兼容旧配置，无需迁移 ----
       typePaths: { diary: '日记', note: '笔记', meeting: '会议', todo: '待办' }, // 类型归档路径（相对当前库，用户可在类型工具列右键改）
+      // ---- v2.16 新增（M1-a 固定工作台）：Object.assign 兜底即兼容旧配置，无需迁移 ----
+      // 固定工作台绑定：每个类型一个固定**绝对路径**（不随当前库切换）；null = 回落「当前库下 typePaths[key] / DEF_PATH[key]」相对目录。
+      //   读写由 workbench/ 子模块承接（挂载见下方 whenReady；7 通道全在模块内 register → main.js handle 计数不变）。
+      //   ⚠ 分叉点名：ai/host-boot.js:120 另有一份 typePaths defaults（无头 MCP 侧、无 workbenchPaths），与 GUI settings 是两份 defaults，改语义须两处同步。
+      workbenchPaths: { diary: null, note: null, meeting: null, todo: null },
       // ---- v2.8.0 新增（规范五）：Object.assign 兜底即兼容旧配置，无需迁移 ----
       todoFilter: 'all', // 待办视图筛选：all | open | done
       todoCollapsedRels: [], // 待办视图折叠态组（按来源文档 rel 记忆，[] = 全展开）
@@ -750,6 +755,22 @@ function bootstrap() {
       findLib,
       safeJoin,
       toRel,
+      diag,
+    };
+  }
+
+  // ---------- v2.16 M1-a：workbench 模块依赖注入 ctx ----------
+  // 与 historyCtx 同口径，另注入 settings / saveSettings（workbench:set 需落盘）+ dialog / getWindow（workbench:pick 原生选择器）。
+  // 注意：**不注入 safeJoin** —— 本模块自带 isInside 守卫（safeJoin 的 startsWith 在 Windows 下大小写敏感会误判）。
+  function workbenchCtx() {
+    return {
+      userDataDir: () => app.getPath('userData'),
+      activeLib,
+      findLib,
+      settings,      // 读 workbenchPaths / typePaths / libraries
+      saveSettings,  // workbench:set 落盘（同一函数，避免第二套持久化）
+      dialog,        // workbench:pick 原生目录选择器
+      getWindow: () => win,
       diag,
     };
   }
@@ -2344,6 +2365,16 @@ function bootstrap() {
       diag('history 模块已挂载（4 通道）');
     } catch (err) {
       diag('history 模块挂载失败（历史版本不可用）: ' + (err && err.message));
+    }
+
+    // ---------- v2.16 M1-a：固定工作台入口区（workbench/ 模块，7 通道）----------
+    // 每类型绑定一个固定**绝对路径**（不随库切换）+ 浏览/读写；自带 isInside 越界与大小写守卫（不复用 safeJoin）。
+    // 7 条通道全在本模块内 register → main.js handle 计数不变。挂载失败只降级（工作台不可用），不阻塞窗口创建与文件读写。
+    try {
+      require('./workbench/index').register(ipcMain, workbenchCtx());
+      diag('workbench 模块已挂载（7 通道）');
+    } catch (err) {
+      diag('workbench 模块挂载失败（固定工作台不可用）: ' + (err && err.message));
     }
 
     // ---------- v2.15 M2：自定义 Prompt 模板（prompts/ 模块，3 通道）----------
