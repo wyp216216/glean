@@ -111,6 +111,9 @@
     <div id="syntax-bar" class="hidden">
       <button id="btn-insert" title="快捷插入 Markdown 语法">插入 ▾</button>
       <span class="sep">|</span>
+      <!-- v2.15 第 5 件：`/img` 斜杠指令行内提示（复用既有语法条，不新造浮层；块 G2）。
+           由 updateImgSyntaxHint() 依 #ai-input 内容显隐；未配置图像端点时整条转灰 + 保留「去 AI 设置」可点（块 G3）。 -->
+      <span id="syntax-img-hint" class="hidden"></span>
       <span id="syntax-hint" class="hint"></span>
       <span class="flex-sp"></span>
       <button id="btn-ai" title="AI 助手（对选中文本或整篇下达指令）">AI</button>

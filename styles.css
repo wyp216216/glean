@@ -1293,6 +1293,16 @@ body.side-tools-folded #type-dock {
   box-shadow: 0 12px 30px var(--shadow);
 }
 
+/* ---------- v2.15 M4：右键「识别文字」灰置项 + `/img` 行内提示（块 G）——仅用变量，主题无关 ---------- */
+/* 未配置的功能项：灰置但**保留可点**（aria-disabled + 点击给「去哪配」引导；块 G3 铁律 10 不静默隐藏） */
+.ctx-item.is-disabled { color: var(--text-dim); cursor: default; }
+.ctx-item.is-disabled:hover { background: transparent; color: var(--text-dim); }
+/* `/img` 斜杠指令行内提示：复用 #syntax-bar（不新造浮层），命令词走 code 口径 */
+#syntax-img-hint { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; }
+#syntax-img-hint .img-hint-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#syntax-img-hint.is-warn code { background: transparent; color: var(--text-dim); } /* 未配置：整条转灰（去掉 accent 高亮） */
+#syntax-bar.img-mode #syntax-hint { display: none; } /* 图态下让位给 /img 提示，避免两条提示争位 */
+
 /* ---------- v2.15 M3：库内 Git 面板（浮层，非弹层）---------- */
 .git-panel {
   position: fixed;

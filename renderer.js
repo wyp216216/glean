@@ -107,6 +107,7 @@ const themePanelEl = el('theme-panel');
 const insertPanelEl = el('insert-panel');
 const syntaxBarEl = el('syntax-bar');
 const syntaxHintEl = el('syntax-hint');
+const imgSyntaxHintEl = el('syntax-img-hint'); // v2.15 第 5 件：/img 斜杠指令行内提示（复用语法条，不另造浮层）
 const ctxMenuEl = el('ctx-menu');
 const toastEl = el('toast');
 const statusFileEl = el('status-file');
@@ -6194,10 +6195,20 @@ el('ai-quick').addEventListener('click', (e) => {
   runAi(b.dataset.act, '');
 });
 if (aiSendBtn) aiSendBtn.addEventListener('click', () => {
-  const cmd = aiInputEl.value.trim();
-  if (!cmd) { toast('先输入指令', true); aiInputEl.focus(); return; }
+  const raw = aiInputEl.value.trim();
+  if (!raw) { toast('先输入指令', true); aiInputEl.focus(); return; }
+  // v2.15 第 5 件：`/img 画面描述` 斜杠指令 → 不走普通对话，直接走文生图（块 G）
+  const g = v215ParseImgCmd(raw);
+  if (g.isImg) {
+    if (!g.prompt) { toast('在 /img 后面写一句画面描述，例：/img 一只戴帽子的猫', true); aiInputEl.focus(); return; }
+    aiInputEl.value = '';
+    updateImgSyntaxHint();
+    runAiGenImage(g.prompt);
+    return;
+  }
   aiInputEl.value = '';
-  runAi('', cmd);
+  updateImgSyntaxHint();
+  runAi('', raw);
 });
 if (aiStopBtn) aiStopBtn.addEventListener('click', async () => {
   if (!aiBusyReqId) return;
@@ -6511,9 +6522,161 @@ if (aiPromptSaveBtn) aiPromptSaveBtn.addEventListener('click', openPromptSaveFor
 if (aiPromptManageBtn) aiPromptManageBtn.addEventListener('click', togglePromptMgr);
 if (aiInputEl) aiInputEl.addEventListener('input', function () {
   syncPromptSaveBtn();
+  updateImgSyntaxHint(); // v2.15 第 5 件：`/img` 行内提示跟随输入框内容（块 G2）
   if (aiPromptSaveForm && typeof aiPromptSaveForm.__refresh === 'function') aiPromptSaveForm.__refresh();
 });
 if (window.api && typeof window.api.promptsList === 'function') loadPrompts(); // 启动拉一次；失败不崩
+
+
+// ==================================================================
+// v2.15 M4：OCR 图片识别 + 文生图 `/img`（数据源 ai:ocr / ai:image；UI 规范块 G）
+//   ① 图片右键「识别文字」：落在 AI 分组（.ctx-group-label）内、与图床项同组，不顶掉图床；
+//   ② `/img 画面描述` 在 AI 输入框发送 → **不走普通对话**，生成配图 → 存库内 assets → 插入 ![](相对路径)；
+//   ③ 未配置 = 灰置 + 可执行引导（块 G3「缺什么 + 去哪配 + 配什么」），绝不静默隐藏（铁律 10）。
+//   纪律：渲染层零 fs / 不新增 IPC / 不新造浮层（复用 #syntax-bar 与既有右键菜单）。
+// ==================================================================
+/* v2.15_M4_PURE_BEGIN */
+// `/img` 前缀解析：命中 → { isImg:true, prompt }（prompt 为前缀后的全部文字，可含空格/换行）；
+//   否则 → { isImg:false, prompt:'' }。纯逻辑：供门禁 new Function 抽取真跑。
+function v215ParseImgCmd(text) {
+  const t = String(text == null ? '' : text).trim();
+  const m = /^\/img(?:[ \t]+([\s\S]*))?$/i.exec(t);
+  if (!m) return { isImg: false, prompt: '' };
+  return { isImg: true, prompt: (m[1] || '').trim() };
+}
+// 「文档相对路径」→「库内相对路径」：ai:ocr 的 rel 以**库根**为基准，而正文里存的是文档相对路径。
+//   docRel 例 'notes/a.md'，srcRel 例 '../assets/x.png' → 'assets/x.png'。'.' / '..' 段归一，
+//   越出库根的多余 '..' 直接丢弃（不产生 '../' 前缀，与后端 safeJoin 的越界拒绝口径一致）。
+function v215LibRelFromDoc(docRel, srcRel) {
+  const seg = (p) => String(p == null ? '' : p).replace(/\\/g, '/').split('/').filter((x) => x && x !== '.');
+  const dir = seg(docRel);
+  dir.pop(); // 去掉文件名，留「文档目录」段
+  const parts = dir.concat(seg(srcRel));
+  const out = [];
+  for (const p of parts) {
+    if (p === '..') { if (out.length) out.pop(); }
+    else out.push(p);
+  }
+  return out.join('/');
+}
+/* v2.15_M4_PURE_END */
+
+// 后端 ai:ocr / ai:image 的失败体是 { ok:false, code, error }（不是 sync 的 message 字段），单独取文案
+function aiErrText(res) {
+  if (!res) return '未知错误';
+  return String(res.error || res.message || '未知错误');
+}
+// 统一落点：编辑态 → 复用既有插入链路 insertText（光标处插入，保留撤销粒度）；
+//   非编辑态无法定位光标 → 复制到剪贴板并给编辑模式引导（结果不丢，块 G3 的可执行文案）。
+function insertMarkdownOrCopy(md, what) {
+  if (mode === 'edit' && cm) { insertText(md); return true; }
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      navigator.clipboard.writeText(md).then(
+        function () { toast(what + '已复制到剪贴板（进入编辑模式 Ctrl+E 后可粘贴）'); },
+        function () { toast('请先进入编辑模式（Ctrl+E）再插入' + what, true); }
+      );
+    } else {
+      toast('请先进入编辑模式（Ctrl+E）再插入' + what, true);
+    }
+  } catch (_) { /* 剪贴板 API 不可用（老内核）：降级为编辑模式引导，不阻断主流程 */ toast('请先进入编辑模式（Ctrl+E）再插入' + what, true); }
+  return false;
+}
+
+// 文生图 `/img`：生成 → 存库内 assets（主进程不写盘，落盘复用既有 assets:save）→ 插入 ![](相对路径)
+let aiImgBusy = false;
+async function runAiGenImage(prompt) {
+  const p = String(prompt == null ? '' : prompt).trim();
+  if (!p) { toast('在 /img 后面写一句画面描述，例：/img 一只戴帽子的猫', true); if (aiInputEl) aiInputEl.focus(); return; }
+  if (aiImgBusy) { toast('正在生成配图，请稍候…', true); return; }
+  if (!aiReady()) {
+    toast('未配置图像生成端点：请先在 AI 设置里填接口地址 / 模型，并换成支持 images 端点的服务（如 OpenAI gpt-image-1）', true);
+    openAiConfig();
+    return;
+  }
+  if (!activeLibId) { toast('请先在左侧选择一个文档库', true); return; }
+  openAiPane();
+  aiImgBusy = true;
+  const bubble = aiAppendBubble('assistant pending', '正在生成配图：' + p + ' …');
+  try {
+    const r = await window.api.aiImage({ prompt: p });
+    if (!r || !r.ok) {
+      bubble.className = 'ai-msg assistant';
+      bubble.textContent = '文生图失败：' + aiErrText(r) + '\n（可在 AI 设置里换成支持 images 端点的服务）';
+      return;
+    }
+    const origName = 'ai-img-' + Date.now() + '.png';
+    const s = await window.api.assetsSave({ libraryId: activeLibId, dataUrl: r.dataUrl, origName: origName });
+    if (!s || !s.ok || !s.data || !s.data.rel) {
+      bubble.className = 'ai-msg assistant';
+      bubble.textContent = '配图已生成，但保存到库内 assets 失败：' + aiErrText(s);
+      return;
+    }
+    const rel = relFromDoc(currentRel, s.data.rel);
+    const md = '![' + p.slice(0, 40) + '](' + rel + ')';
+    const inserted = insertMarkdownOrCopy(md, '配图语法 ');
+    bubble.className = 'ai-msg assistant';
+    bubble.textContent = '已生成配图并存入库内：' + rel + (inserted ? '（已插入到光标处）' : '');
+    if (inserted) toast(s.data.dedup ? '配图已在库内 assets（复用同一图片）' : '配图已保存到库内 assets');
+  } catch (e) {
+    bubble.className = 'ai-msg assistant';
+    bubble.textContent = '文生图出错：' + ((e && e.message) || String(e));
+  } finally {
+    aiImgBusy = false;
+  }
+}
+
+// 图片 OCR：识别文字 → 插入光标处。rel 走**库内相对路径**（派单稿口径：ai:ocr 以 {libraryId, rel} 为准）；
+//   剪贴板新粘的图尚无库内路径时可传 dataUrl（本菜单场景恒有路径，dataUrl 作兜底）。
+async function ocrInlineImage(libRel, dataUrl) {
+  if (!aiReady()) {
+    toast('需在 AI 设置填入支持视觉的模型（如 gpt-4o / claude）', true);
+    openAiConfig();
+    return;
+  }
+  if (!libRel && !dataUrl) { toast('未定位到图片路径，可重新粘贴后再试', true); return; }
+  toast('识别中…');
+  try {
+    const args = dataUrl ? { dataUrl: dataUrl } : { libraryId: activeLibId, rel: libRel };
+    const r = await window.api.aiOcr(args);
+    if (!r || !r.ok) {
+      // 后端已把「模型不支持视觉」等转成中文（ai-ext/index.js describeOcrHttpError）
+      toast(aiErrText(r), true);
+      openAiConfig(); // 块 G3：失败引导直达设置
+      return;
+    }
+    const text = String(r.text == null ? '' : r.text);
+    if (!text.trim()) { toast('未识别到文字', true); return; }
+    if (insertMarkdownOrCopy(text, '识别文字 ')) toast('已插入识别到的文字');
+  } catch (e) {
+    toast('识别失败：' + ((e && e.message) || String(e)), true);
+  }
+}
+
+// `/img` 行内提示（块 G2）：复用 #syntax-bar，命令词走 code 口径；未配置整条转灰 + 保留「去 AI 设置」可点
+function updateImgSyntaxHint() {
+  if (!imgSyntaxHintEl) return;
+  const g = v215ParseImgCmd(aiInputEl ? (aiInputEl.value || '') : '');
+  syntaxBarEl.classList.toggle('img-mode', g.isImg); // 图态下让位：隐藏光标提示，避免两条提示争位
+  if (!g.isImg) { imgSyntaxHintEl.classList.add('hidden'); imgSyntaxHintEl.innerHTML = ''; return; }
+  const ready = aiReady();
+  imgSyntaxHintEl.classList.toggle('is-warn', !ready);
+  imgSyntaxHintEl.classList.remove('hidden');
+  imgSyntaxHintEl.innerHTML = '';
+  const code = document.createElement('code');
+  code.textContent = '/img';
+  const txt = document.createElement('span');
+  txt.className = 'img-hint-text';
+  txt.textContent = ready ? '生成配图：描述你要的画面，Enter 生成' : '未配置图像生成端点';
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'link-btn';
+  btn.textContent = '去 AI 设置';
+  btn.addEventListener('click', (e) => { e.preventDefault(); openAiConfig(); });
+  imgSyntaxHintEl.appendChild(code);
+  imgSyntaxHintEl.appendChild(txt);
+  imgSyntaxHintEl.appendChild(btn);
+}
 
 
 // ==================================================================
@@ -7971,6 +8134,31 @@ function addCtxGroupLabel(text) {
   lab.textContent = text;
   ctxMenuEl.appendChild(lab);
 }
+// v2.15 第 5 件：可灰置但保留「可点引导」的菜单项（块 G3：未配置 = 灰置不隐藏 + 点击给去处）
+function addCtxItemSoft(label, handler, disabled) {
+  const item = document.createElement('div');
+  item.className = 'ctx-item' + (disabled ? ' is-disabled' : '');
+  if (disabled) { item.setAttribute('aria-disabled', 'true'); item.title = label; }
+  item.textContent = label;
+  item.addEventListener('click', async () => {
+    hideCtxMenu();
+    await handler();
+  });
+  ctxMenuEl.appendChild(item);
+}
+// 图片右键「识别文字」项（块 G1：落在 AI 分组内；G3：未配置则灰置 + 可执行引导，不静默隐藏）
+//   入参 docSrc = 正文里那条 `![](...)` 的原始 src（**文档相对路径**）；此处换算成 ai:ocr 要的**库内相对路径**。
+function addCtxOcrItem(docSrc) {
+  const libRel = currentRel ? v215LibRelFromDoc(currentRel, docSrc) : docSrc;
+  if (aiReady()) {
+    addCtxItem('识别文字', () => ocrInlineImage(libRel));
+  } else {
+    addCtxItemSoft('识别文字（需配置支持看图的模型）', async () => {
+      toast('需在 AI 设置填入支持视觉的模型（如 gpt-4o / claude）', true);
+      openAiConfig(); // 直达设置；保留可点以便读屏读到原因（aria-disabled 而非 disabled）
+    }, true);
+  }
+}
 function showCtxMenu(x, y, node) {
   ctxMenuEl.innerHTML = '';
   if (node.kind === 'editor-ai') {
@@ -7987,6 +8175,12 @@ function showCtxMenu(x, y, node) {
   } else if (node.kind === 'sync-image') {
     // v2.14 M1：**默认路径** = 存进库内 assets（本地图为主）；放第一条
     addCtxItem('保存到库内 assets', () => saveToAssets(node.path));
+    // v2.15 第 5 件：图片组之后**恒接** AI 分组（块 G1/D8）——故用 afterImgBed 统一收尾，
+    //   图床各守卫分支不得再 early-return 跳过 AI 分组（否则未配图床时「识别文字」被静默隐藏，违反铁律 10）。
+    const afterImgBed = () => {
+      addCtxGroupLabel('AI');
+      addCtxOcrItem(node.path);
+    };
     // 图床上传（§5.1 + v2.1 §13.2）：平台感知守卫——Gitee 槽仅认令牌（账密/SSH 不适用 REST）
     const st = lastSyncStatus;
     const configured = st && st.configured && imageCredsReady();
@@ -7995,19 +8189,23 @@ function showCtxMenu(x, y, node) {
         toast(imagePlatformLabel() + ' 图床凭据未配置', true);
         openSyncSettings();
       });
+      afterImgBed();
       return finishCtxMenu(x, y);
     }
     if (uploadingRels.has(node.path)) {
       addCtxItem('上传中…', () => {});
+      afterImgBed();
       return finishCtxMenu(x, y);
     }
     if (st.rateRemaining === 0) {
       addCtxItem('上传到图床（余量已用完，' + fmtResetTime(st.rateResetAt) + ' 重置）', () => {
         toast('API 余量已用完，' + fmtResetTime(st.rateResetAt) + ' 重置', true);
       });
+      afterImgBed();
       return finishCtxMenu(x, y);
     }
     addCtxItem('上传此图到图床', () => uploadAndReplace(node.path));
+    afterImgBed();
   } else if (node.kind === 'dir') {
     // v2.10 M2②（§四-11 / §七）：目录不给删除入口——本轮只允许删文件，不做目录删除
     addCtxItem('新建文档', () => newFile(node.rel));
