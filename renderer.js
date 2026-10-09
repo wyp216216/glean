@@ -8557,6 +8557,224 @@ let lastSyncStatus = null;     // getSyncStatus 缓存
 let syncCfgCache = null;       // getSyncConfig 缓存（v2.1：图床平台感知守卫用）
 // v2.14 M1：pasteHintShown 已移除——粘贴不再依赖「图床是否配置」，默认直接存库内 assets
 
+// ==================================================================
+// v2.15 M3：库内 Git 提交 / 推送面板（数据源 git:status / commit / push / log）
+//   非弹层浮层；提交 / 推送成功后刷新状态区 + 历史区；isRepo===false 给「会自动初始化」说明（非错误态）。
+// ==================================================================
+/* v2.15_M3_PURE_BEGIN */
+// 改动计数：changes.{added,modified,deleted} 后端口径是**数组**，此处归一为计数
+function v215GitCounts(changes) {
+  const c = changes || {};
+  const n = function (a) { return Array.isArray(a) ? a.length : 0; };
+  const added = n(c.added), modified = n(c.modified), deleted = n(c.deleted);
+  return { added: added, modified: modified, deleted: deleted, total: added + modified + deleted };
+}
+// 提交闸门：无改动 → 灰置；提交信息为空 → 灰置
+function v215CommitGate(counts, message) {
+  const total = counts && counts.total ? counts.total : 0;
+  if (!total) return { ok: false, reason: '没有需要提交的改动' };
+  if (!String(message == null ? '' : message).trim()) return { ok: false, reason: '请填写提交信息' };
+  return { ok: true };
+}
+/* v2.15_M3_PURE_END */
+
+let gitStatusCache = null;   // 最近一次 gitStatus 结果
+let gitCommits = [];         // 最近一次 gitLog 结果
+let gitMsgDraft = '';        // 提交信息草稿（重渲染不丢）
+let gitBusy = false;
+let gitPanelMsg = '';        // 面板内提示文案
+let gitPanelMsgKind = '';    // '' | 'ok' | 'err'
+
+function gitShortDate(s) {
+  const t = String(s == null ? '' : s);
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(t);
+  return m ? (m[1] + '-' + m[2] + '-' + m[3]) : t.slice(0, 10);
+}
+function closeGitPanel() {
+  const p = el('git-panel');
+  if (p) p.classList.add('hidden');
+}
+function toggleGitPanel(anchor) {
+  const p = el('git-panel');
+  if (!p) return;
+  if (!p.classList.contains('hidden')) { closeGitPanel(); return; }
+  p.classList.remove('hidden');
+  renderGitPanel();
+  const r = anchor ? anchor.getBoundingClientRect() : null;
+  if (r) {
+    p.style.left = Math.max(8, Math.min(r.left, window.innerWidth - p.offsetWidth - 8)) + 'px';
+    p.style.top = Math.max(8, Math.min(r.bottom + 6, window.innerHeight - p.offsetHeight - 8)) + 'px';
+  }
+  refreshGit();
+}
+async function refreshGit() {
+  try {
+    const st = await window.api.gitStatus();
+    if (st && st.ok) {
+      gitStatusCache = st;
+    } else {
+      gitStatusCache = null;
+      gitPanelMsg = '读取状态失败：' + ((st && st.error) || '未知错误');
+      gitPanelMsgKind = 'err';
+    }
+  } catch (e) {
+    gitStatusCache = null;
+    gitPanelMsg = '读取状态失败：' + ((e && e.message) || String(e));
+    gitPanelMsgKind = 'err';
+  }
+  try {
+    const lg = await window.api.gitLog();
+    gitCommits = (lg && lg.ok && Array.isArray(lg.commits)) ? lg.commits : [];
+  } catch (e) {
+    gitCommits = [];
+  }
+  renderGitPanel();
+}
+function gitLine(label, value) {
+  const l = document.createElement('div');
+  l.className = 'git-line';
+  const k = document.createElement('span');
+  k.className = 'git-k';
+  k.textContent = label;
+  l.appendChild(k);
+  l.appendChild(document.createTextNode(value));
+  return l;
+}
+function renderGitPanel() {
+  const p = el('git-panel');
+  if (!p) return;
+  p.innerHTML = '';
+  const st = gitStatusCache;
+  const counts = v215GitCounts(st ? st.changes : null);
+
+  // ---- 状态区 ----
+  const sec1 = document.createElement('div'); sec1.className = 'git-sec';
+  const t1 = document.createElement('div'); t1.className = 'git-sec-title'; t1.textContent = '状态';
+  sec1.appendChild(t1);
+  if (!st) {
+    const l = document.createElement('div'); l.className = 'git-line';
+    const n = document.createElement('span'); n.className = 'git-note';
+    n.textContent = gitPanelMsg || '读取状态失败';
+    l.appendChild(n);
+    sec1.appendChild(l);
+  } else if (!st.isRepo) {
+    const l = document.createElement('div'); l.className = 'git-line';
+    const n = document.createElement('span'); n.className = 'git-note';
+    n.textContent = '当前库还不是 Git 仓库，提交时会自动初始化（本地库，无远端）。';
+    l.appendChild(n);
+    sec1.appendChild(l);
+  } else {
+    sec1.appendChild(gitLine('分支：', st.branch || '（未检出）'));
+    const l2 = document.createElement('div'); l2.className = 'git-line';
+    const k2 = document.createElement('span'); k2.className = 'git-k'; k2.textContent = '改动：';
+    l2.appendChild(k2);
+    ['+' + counts.added, '~' + counts.modified, '-' + counts.deleted].forEach(function (s, i) {
+      if (i) l2.appendChild(document.createTextNode(' '));
+      const c = document.createElement('span'); c.className = 'git-count'; c.textContent = s;
+      l2.appendChild(c);
+    });
+    sec1.appendChild(l2);
+    sec1.appendChild(gitLine('领先 / 落后 origin：', (st.ahead || 0) + ' / ' + (st.behind || 0)));
+  }
+  p.appendChild(sec1);
+
+  // ---- 提交区 ----
+  const sec2 = document.createElement('div'); sec2.className = 'git-sec';
+  const t2 = document.createElement('div'); t2.className = 'git-sec-title'; t2.textContent = '提交';
+  sec2.appendChild(t2);
+  const fld = document.createElement('div'); fld.className = 'git-field';
+  const msg = document.createElement('input');
+  msg.type = 'text'; msg.id = 'git-msg'; msg.placeholder = '提交信息，例：更新读书笔记'; msg.value = gitMsgDraft;
+  const cbtn = document.createElement('button');
+  cbtn.type = 'button'; cbtn.id = 'git-commit'; cbtn.textContent = '提交';
+  const gate = v215CommitGate(counts, gitMsgDraft);
+  cbtn.disabled = gitBusy || !gate.ok;
+  cbtn.title = gate.ok ? '' : gate.reason;
+  msg.addEventListener('input', function () {
+    gitMsgDraft = msg.value;
+    const g = v215CommitGate(counts, msg.value);
+    cbtn.disabled = gitBusy || !g.ok;
+    cbtn.title = g.ok ? '' : g.reason;
+  });
+  cbtn.addEventListener('click', async function () {
+    if (gitBusy) return;
+    gitBusy = true;
+    gitPanelMsg = '提交中…'; gitPanelMsgKind = '';
+    renderGitPanel();
+    try {
+      const r = await window.api.gitCommit(gitMsgDraft.trim());
+      if (r && r.ok) { gitPanelMsg = '已提交 ' + (r.sha7 || ''); gitPanelMsgKind = 'ok'; gitMsgDraft = ''; }
+      else { gitPanelMsg = '提交失败：' + ((r && r.error) || '未知错误'); gitPanelMsgKind = 'err'; }
+    } catch (e) { gitPanelMsg = '提交失败：' + ((e && e.message) || String(e)); gitPanelMsgKind = 'err'; }
+    gitBusy = false;
+    await refreshGit();
+  });
+  fld.appendChild(msg); fld.appendChild(cbtn);
+  sec2.appendChild(fld);
+  p.appendChild(sec2);
+
+  // ---- 推送区 ----
+  const sec3 = document.createElement('div'); sec3.className = 'git-sec';
+  const t3 = document.createElement('div'); t3.className = 'git-sec-title'; t3.textContent = '推送';
+  const prow = document.createElement('div'); prow.className = 'git-btn-row';
+  const pbtn = document.createElement('button');
+  pbtn.type = 'button'; pbtn.id = 'git-push'; pbtn.textContent = '推送';
+  pbtn.disabled = gitBusy;
+  pbtn.title = (st && st.isRepo) ? '推送到 origin' : '还不是 Git 仓库，先提交';
+  pbtn.addEventListener('click', async function () {
+    if (gitBusy) return;
+    gitBusy = true;
+    gitPanelMsg = '推送中…'; gitPanelMsgKind = '';
+    renderGitPanel();
+    try {
+      const r = await window.api.gitPush();
+      if (r && r.ok) { gitPanelMsg = '已推送到 ' + (r.branch || ''); gitPanelMsgKind = 'ok'; }
+      else { gitPanelMsg = '推送失败：' + ((r && r.error) || '未知错误'); gitPanelMsgKind = 'err'; }
+    } catch (e) { gitPanelMsg = '推送失败：' + ((e && e.message) || String(e)); gitPanelMsgKind = 'err'; }
+    gitBusy = false;
+    await refreshGit();
+  });
+  prow.appendChild(pbtn);
+  sec3.appendChild(t3); sec3.appendChild(prow);
+  p.appendChild(sec3);
+
+  if (gitPanelMsg) {
+    const m = document.createElement('div');
+    m.className = 'git-msg' + (gitPanelMsgKind === 'ok' ? ' is-ok' : (gitPanelMsgKind === 'err' ? ' is-err' : ''));
+    m.textContent = gitPanelMsg;
+    p.appendChild(m);
+  }
+
+  // ---- 历史区（只读，最近 20 条）----
+  const sec4 = document.createElement('div'); sec4.className = 'git-sec';
+  const t4 = document.createElement('div'); t4.className = 'git-sec-title'; t4.textContent = '最近提交';
+  sec4.appendChild(t4);
+  if (!gitCommits.length) {
+    const e0 = document.createElement('div'); e0.className = 'git-empty'; e0.textContent = '暂无提交记录';
+    sec4.appendChild(e0);
+  } else {
+    gitCommits.slice(0, 20).forEach(function (c) {
+      const row = document.createElement('div'); row.className = 'git-log-item';
+      const sha = document.createElement('span'); sha.className = 'git-sha'; sha.textContent = c.sha7 || '';
+      const sub = document.createElement('span'); sub.className = 'git-subject';
+      sub.textContent = c.subject || ''; sub.title = c.subject || '';
+      const dt = document.createElement('span'); dt.className = 'git-date'; dt.textContent = gitShortDate(c.date);
+      row.appendChild(sha); row.appendChild(sub); row.appendChild(dt);
+      sec4.appendChild(row);
+    });
+  }
+  p.appendChild(sec4);
+}
+const btnGit = el('btn-git');
+if (btnGit) btnGit.addEventListener('click', function (e) { e.stopPropagation(); toggleGitPanel(btnGit); });
+document.addEventListener('click', function (e) {
+  const p = el('git-panel');
+  if (!p || p.classList.contains('hidden') || p.contains(e.target)) return;
+  if (btnGit && (e.target === btnGit || btnGit.contains(e.target))) return;
+  closeGitPanel();
+});
+document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeGitPanel(); });
+
 // v2.1 §13.2：图床槽平台感知（账密/SSH 都不适用于 REST 上传，仅令牌可用）
 function imageCredsReady() {
   const cfg = syncCfgCache;

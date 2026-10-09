@@ -1292,6 +1292,44 @@ body.side-tools-folded #type-dock {
   z-index: 28;
   box-shadow: 0 12px 30px var(--shadow);
 }
+
+/* ---------- v2.15 M3：库内 Git 面板（浮层，非弹层）---------- */
+.git-panel {
+  position: fixed;
+  width: 340px;
+  max-height: calc(100vh - 120px);
+  overflow-y: auto;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px;
+  z-index: 29;
+  box-shadow: 0 12px 30px var(--shadow);
+}
+.git-sec { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.git-sec:first-child { padding-top: 0; }
+.git-sec:last-child { border-bottom: none; padding-bottom: 0; }
+.git-sec-title { font-size: 10px; color: var(--accent); letter-spacing: 1px; font-weight: 600; margin-bottom: 6px; }
+.git-line { font-size: 12px; color: var(--text); line-height: 1.7; word-break: break-word; }
+.git-line .git-k { color: var(--text-dim); }
+.git-line .git-count { font-variant-numeric: tabular-nums; color: var(--text); }
+.git-line .git-note { color: var(--text-dim); font-size: 11px; line-height: 1.7; }
+.git-field { display: flex; gap: 6px; align-items: center; margin-top: 6px; }
+.git-field input[type='text'] {
+  flex: 1; min-width: 0; font-size: 12px; padding: 4px 6px;
+  border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text);
+}
+.git-field input[type='text']:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.git-field button { flex: none; }
+.git-btn-row { display: flex; gap: 6px; align-items: center; }
+.git-msg { font-size: 11px; color: var(--text-dim); margin-top: 6px; }
+.git-msg.is-ok { color: var(--accent); }
+.git-msg.is-err { color: var(--danger); }
+.git-log-item { display: flex; gap: 8px; align-items: baseline; font-size: 11px; line-height: 1.7; padding: 2px 0; }
+.git-log-item .git-sha { flex: none; font-family: var(--font-mono); color: var(--text-dim); }
+.git-log-item .git-subject { flex: 1; min-width: 0; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.git-log-item .git-date { flex: none; color: var(--text-dim); }
+.git-empty { font-size: 12px; color: var(--text-dim); text-align: center; padding: 10px; }
 #insert-panel .ip-group {
   font-size: 10.5px;
   color: var(--accent);

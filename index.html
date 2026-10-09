@@ -70,6 +70,8 @@
         <span id="sync-text" class="txt">云同步未配置</span>
       </div>
       <button id="btn-sync-now" title="立即同步">⟳</button>
+      <!-- v2.15 M3：库内 Git 提交 / 推送入口（浮层 #git-panel） -->
+      <button id="btn-git" title="库内 Git 提交 / 推送">Git</button>
     </div>
     <div class="dir-hint">
       <span id="dir-text">—</span>
@@ -172,6 +174,8 @@
   <div id="cm-find" class="cm-find hidden" role="search" aria-label="文档内查找"></div>
   <div id="cal-panel" class="cal-panel hidden"></div>
   <div id="shortcut-panel" class="shortcut-panel hidden"></div>
+  <!-- v2.15 M3：库内 Git 提交 / 推送面板（数据源 git:status/commit/push/log；非弹层，控件由 renderGitPanel 填充） -->
+  <div id="git-panel" class="git-panel hidden" role="dialog" aria-label="Git 提交与推送"></div>
   <!-- ============================================================
        v2.13 M1.3 · AI 资源管理面板容器（三页签：Agent / Skill / MCP，承 v2.11 R-B3）
        来源：docs/v2.13 UI 规范要点.md §D1 / §D5；
