@@ -165,6 +165,9 @@
       <button id="btn-syntax-close" title="隐藏语法提示">×</button>
     </div>
     <main id="reader">
+      <!-- v2.16 M4-1b：阅读态零 chrome 的品牌兜底（顶栏收起时左上角幽灵字标；悬停浮现条时由
+           #zen-bar 的品牌接管并置 opacity:0，避免重影）。#reader 是 position:relative，作绝对定位锚。 -->
+      <div id="ghost-brand" title="把鼠标移到顶缘或按 Alt 唤出工具栏">• Glean 拾穗</div>
       <!-- 阅读背景层（§14.2）：最底层，z-index 0，恒在内容层之下；关闭时整体移除渲染 -->
       <div id="bg-layer" class="bg-layer hidden"></div>
       <div id="empty-state">从左侧选择一篇文档开始阅读</div>

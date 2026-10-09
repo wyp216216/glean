@@ -77,6 +77,17 @@ function diskSidebarLevel() { try { return JSON.parse(fs.readFileSync(SETTINGS_J
   await ev("document.body.dataset.reducedMotion='on'; 1");
   ok(await ev("document.body.dataset.reducedMotion === 'on'"), '前置：减动效总闸已开');
 
+  // v2.16 M4-1b：阅读态零 chrome 会把 #topbar 整条收起（max-height:0）——本探针测的是「顶栏几何」，
+  //   必须在顶栏**可见**的态下量。故先归一化到编辑态（非 reader-clean）、退出 zen，收尾（G6）还原。
+  const origMode = await ev('mode');
+  const origZen = await ev('!!settings.zen');
+  const origSyntaxHelp = await ev('!!settings.syntaxHelp');
+  console.log('  [diag] 归一化前 mode=' + origMode + ' zen=' + origZen);
+  await ev("(async function(){ if (zenActive()) exitZen(); if (mode !== 'edit') await setMode('edit'); return true; })()");
+  await sleep(400);
+  ok(await ev("!document.body.classList.contains('reader-clean')"),
+    '前置2 ★ 已归一化到顶栏可见态（非 reader-clean；M4-1b 起阅读态会把顶栏收起）');
+
   const origCompact = await ev('!!settings.topbarCompact');
   const origDisk = diskCompact();
   console.log('  [diag] 初始 topbarCompact = ' + origCompact + '（磁盘=' + origDisk + '）');
@@ -263,6 +274,10 @@ function diskSidebarLevel() { try { return JSON.parse(fs.readFileSync(SETTINGS_J
   ok(await ev('settings.sidebarLevel') === origLevel && await ev('!!settings.sidebarCollapsed') === origSidebar,
     'G5 内存态 sidebarLevel + sidebarCollapsed 均已复原', 'origLevel=' + origLevel + ' origSC=' + origSidebar);
   await ev("document.getElementById('cmd-palette').classList.add('hidden'); document.getElementById('toc-panel').classList.add('hidden'); 1");
+  // v2.16 M4-1b：还原探针归一化前的 mode / zen / syntaxHelp（归一化到编辑态是本探针的前提，非用户态变更）
+  await ev("(async function(){ if (zenActive()) exitZen(); if (mode !== " + JSON.stringify(origMode) + ") await setMode(" + JSON.stringify(origMode) + "); settings.syntaxHelp = " + JSON.stringify(origSyntaxHelp) + "; window.api.setSettings({ mode: " + JSON.stringify(origMode) + ", syntaxHelp: " + JSON.stringify(origSyntaxHelp) + ", zen: " + JSON.stringify(origZen) + " }); return true; })()");
+  await sleep(500);
+  ok(await ev('mode') === origMode, 'G6 mode 已复原（M4-1b 归一化态回滚）', origMode + ' -> ' + await ev('mode'));
 
   console.log('\n============================================');
   console.log('  v2.16 M2-b1/b2 顶栏三区化 + 左区真机探针：' + pass + ' 通过 / ' + fail + ' 失败');

@@ -3464,6 +3464,38 @@ body.topbar-collapsed.topbar-peek #topbar {
   box-shadow: 0 6px 24px var(--shadow);
 }
 
+/* ===== v2.16 M4-1b：阅读态零 chrome（顶栏整条收起 + 幽灵品牌）===== */
+/* 顶栏收起：照抄 body.topbar-collapsed 范式（用 max-height 折叠而非 display:none，复用既有过渡、避免布局跳变） */
+body.reader-clean #topbar {
+  max-height: 0;
+  opacity: 0;
+  visibility: hidden;
+  padding-top: 0;
+  padding-bottom: 0;
+  border-bottom-width: 0;
+}
+/* 阅读态隐藏 6px 顶栏热区（与 #zen-hotzone 重叠会互相打架） */
+body.reader-clean #topbar-hotzone { display: none !important; }
+/* 阅读态由 24px 禅模式热区承接「悬停浮现」与窗口拖拽（顶栏收起后唯一拖拽区） */
+body.reader-clean #zen-hotzone { display: block; }
+
+/* 幽灵品牌：阅读态顶栏收起时的左上角品牌兜底（任何折叠态都不出现无品牌界面）。
+   锚点 = #reader（position:relative）；纯展示、不抢热区/浮现条交互 */
+#ghost-brand {
+  position: absolute;
+  top: 10px;
+  left: 14px;
+  z-index: 20;
+  font-size: 13px;
+  color: var(--text-dim);
+  opacity: .4;
+  transition: opacity var(--motion-fast) var(--ease-out);
+  pointer-events: none;
+}
+body:not(.reader-clean) #ghost-brand { display: none; }
+body.reader-clean.reader-peek #ghost-brand { opacity: 0; } /* 浮现条接管品牌，避免重影 */
+/* ===== /v2.16 M4-1b ===== */
+
 .edge-hotzone { position: fixed; z-index: 30; background: transparent; display: none; }
 body.sidebar-collapsed #sidebar-hotzone { display: block; left: 0; top: 0; bottom: 0; width: 6px; }
 body.topbar-collapsed #topbar-hotzone {

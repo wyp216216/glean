@@ -4578,6 +4578,7 @@ async function setMode(m) {
   updateOverview(); // v2.9 P3：模式切换后统一裁决右侧归属（编辑态 → 总览让位已在上文置位）
   // v2.11 R-B5：切编辑 / 阅读模式同步刷新 AI 作用域（选中文本 ↔ 整篇的判定随 mode 变）
   if (aiPaneEl && aiPaneEl.classList.contains('open')) renderAiScope();
+  syncReaderChrome(); // v2.16 M4-1b：模式切换收口「阅读态零 chrome」（唯一真源 = mode）
 }
 btnModeRead.addEventListener('click', (e) => { e.stopPropagation(); requestMode('read'); });
 btnModeEdit.addEventListener('click', (e) => { e.stopPropagation(); requestMode('edit'); });
@@ -8554,6 +8555,18 @@ function typewriterTick() {
 
 // ===== 无干扰模式（02 §3.2.3）=====
 let zenHideTimer = null;
+// v2.16 M4-1b：阅读态零 chrome（与 zen 共用 #zen-hotzone / #zen-bar，但独立态、**不写 settings.zen**）
+function readerClean() { return mode === 'read'; }
+
+function syncReaderChrome() {
+  const on = readerClean();
+  document.body.classList.toggle('reader-clean', on);
+  // 热区：阅读态或 zen 态任一成立即显示（避免两者互相覆盖）
+  if (zenHotzoneEl) zenHotzoneEl.classList.toggle('hidden', !(on || zenActive()));
+  // 离开阅读态且非 zen：收起浮现条 + 幽灵品牌复位
+  if (!on && !zenActive() && zenBarEl) { zenBarEl.classList.remove('show'); document.body.classList.remove('reader-peek'); }
+  // zen 态下由 zen 逻辑独管，避免与 enterZen/exitZen 抢
+}
 function zenActive() {
   return document.body.dataset.zen === 'on';
 }
@@ -8576,7 +8589,9 @@ function exitZen() {
   persist({ zen: false });
   zenBarEl.classList.remove('show');
   zenBarEl.classList.add('hidden');
-  zenHotzoneEl.classList.add('hidden');
+  // v2.16 M4-1b：不直接关热区——阅读态零 chrome 下热区仍须保留（改由 syncReaderChrome 按态裁决）
+  document.body.classList.remove('reader-peek');
+  syncReaderChrome();
   clearTimeout(zenHideTimer);
   syncStatusButtons();
   updateOverview(); // v2.9 P3：退出 zen → 重新裁决（类型视图下总览恢复）
@@ -8586,16 +8601,21 @@ function toggleZen() {
   else enterZen(false);
 }
 function showZenBar() {
-  if (!zenActive()) return;
+  // v2.16 M4-1b：阅读态零 chrome 放宽守卫——阅读态（readerClean）也允许浮现条
+  if (!zenActive() && !readerClean()) return;
   clearTimeout(zenHideTimer);
   updateZenBar();
   zenBarEl.classList.remove('hidden');
   requestAnimationFrame(() => requestAnimationFrame(() => zenBarEl.classList.add('show')));
+  document.body.classList.add('reader-peek'); // 幽灵品牌让位（浮现条接管品牌，避免重影）
 }
 function scheduleZenHide() {
   // 移开 800ms 收回（02 §3.2.3），收回动效 200ms 由 CSS transition 承担
   clearTimeout(zenHideTimer);
-  zenHideTimer = setTimeout(() => zenBarEl.classList.remove('show'), 800);
+  zenHideTimer = setTimeout(() => {
+    zenBarEl.classList.remove('show');
+    document.body.classList.remove('reader-peek'); // v2.16 M4-1b：收回时幽灵品牌复位
+  }, 800);
 }
 zenHotzoneEl.addEventListener('mouseenter', showZenBar);
 zenHotzoneEl.addEventListener('mouseleave', scheduleZenHide);
@@ -8613,6 +8633,9 @@ function updateZenBar() {
   zenTitleEl.textContent = currentTitle || '拾穗';
   zenDirtyEl.classList.toggle('hidden', !dirty);
   el('zen-save').classList.toggle('hidden', mode !== 'edit');
+  // v2.16 M4-1b：阅读态零 chrome 下 #zen-exit（zen 专用语义）隐藏；zen 态仍显示（退出零 chrome = 切编辑态）
+  const ex = el('zen-exit');
+  if (ex) ex.classList.toggle('hidden', readerClean() && !zenActive());
 }
 function syncStatusButtons() {
   // 状态栏栏数钮：禁用态必有 tooltip 原因（02 §3.3 统一四件套）
@@ -9250,6 +9273,14 @@ document.addEventListener('keydown', async (e) => {
   // 与旧 textarea 行为等价（插入两个空格、替换选区、光标随后、不跳焦点），且走 CM 撤销栈。
   // 旧分支判据 `document.activeElement === editorEl` 在 CM 下恒假（焦点落在 CM 内部 textarea），
   // 故此处不再重复处理，避免与 extraKeys 双写。
+  // v2.16 M4-1b：阅读态零 chrome —— Alt 唤出悬停浮现条（顶栏收起时无内联入口，Alt 是键盘可达兜底）。
+  //   仅「阅读态 + 非 zen + 无任何修饰键」时接管；Mod 组合键分支均在本处之前判定，不干扰既有 Alt 组合。
+  if (e.key === 'Alt' && readerClean() && !zenActive() && !e.ctrlKey && !e.shiftKey && !e.metaKey) {
+    e.preventDefault();
+    showZenBar();
+    scheduleZenHide();
+    return;
+  }
   if (inInput || mod) return;
   // 翻页模式键位表（02 §3.4）：仅在阅读态生效，编辑态（编辑器聚焦）↑↓ 始终光标移动
   if (mode === 'read' && settings.readerMode === 'paged') {
@@ -13252,6 +13283,7 @@ async function openHistoryPanel(rel) {
   btnSave.classList.toggle('hidden', mode !== 'edit');
   editorEl.classList.toggle('hidden', mode !== 'edit');
   applySyntaxBar();
+  syncReaderChrome(); // v2.16 M4-1b：启动即按 mode 落「阅读态零 chrome」初态
   applyReducedMotion(); // v2.3：减弱动效闸（手动开=强制，手动关=跟随系统，启动读一次系统值）
   applyPreview(); // v2.2 #8：按记忆恢复编辑同步预览（窗宽允许时；阅读态隐藏）
   syncStatusButtons();
