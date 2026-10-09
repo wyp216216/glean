@@ -560,7 +560,11 @@ body.topbar-secondary-folded #btn-topbar-fold .fold-ico { transform: scaleX(-1);
 .sidebar-head { padding: 14px 14px 8px; border-bottom: 1px solid var(--line); }
 
 .lib-row { display: flex; gap: 6px; align-items: center; }
-.lib-row select { flex: 1; min-width: 0; font-size: 13px; }
+/* v2.16 M2-b2：#lib-select 已迁入顶栏左区（见 .tb-left 与文末 M2-b2 样式段）。
+   原 `.lib-row select { flex:1; min-width:0; font-size:13px }` 随元素迁出失效 → 删除（不留死选择器）。
+   侧栏 .lib-row 收敛为「库管理」3 钮（＋库 / 移除 / 折叠）：合计 ≈136px < 侧栏内容宽 264px，无横向溢出；
+   「＋库」拉满剩余宽度，视觉均齐。 */
+.lib-row #btn-add-lib { flex: 1; }
 /* v2.7 D3：路径行常显一行截断（原 word-break + max-height 的两行截断已废）——
    完整路径走 title 悬浮查看，点击仍可复制（renderer 侧复制逻辑未动）。 */
 .lib-path {
@@ -1003,6 +1007,70 @@ body.side-tools-folded #type-dock .type-dock-head { display: none; }
   -webkit-app-region: no-drag; /* 下拉浮出顶栏拖拽区，兜底确保可点（顶栏内一切可点元素必须 no-drag） */
 }
 /* ===== /v2.16 M2-b1 ===== */
+
+/* ===== v2.16 M2-b2：顶栏左区（库切换 / 列表开关 / npin 计数）===== */
+/* 设计稿依据 docs/设计稿/v2.16 视觉重构（小张）.html：:665-680（主顶栏左区）/ :1052（分区）/
+   :1058-1059（品牌后 1px 竖分隔再接库切换；.mode-seg 位置移入顶栏左区第一组）。
+   左区次序＝品牌 → #npin → .tb-sep → #lib-select → #tb-sidebar-toggle → #mode-seg → .tb-sep → 导航。
+   纪律：零字面色值（全走 --bg/--panel/--line/--text/--text-dim/--accent/--accent-soft）；
+   字号只用既有 10/11/12/13/15 档；顶栏高度不变（不设纵向 padding）。 */
+
+/* ① #npin：品牌右侧「当前库文档总数」徽标（小号 + --text-dim 字 + --accent-soft 胶囊底） */
+#topbar .tb-npin {
+  flex: none;
+  min-width: 18px;
+  padding: 0 6px;
+  font-size: 10px;
+  line-height: 16px;
+  text-align: center;
+  color: var(--text-dim);
+  background: var(--accent-soft);
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+
+/* ② #lib-select（自侧栏迁入）：原生 <select> 弱化为胶囊按钮样（<库名> ▾）。
+   appearance:none 去原生箭头 → ▾ 由两层 linear-gradient 用 var(--text-dim) 绘制（零字面色值）；
+   width:auto 覆盖 select 基线的 width:100%（否则 flex 项会撑满左区）。 */
+#topbar .tb-left > #lib-select {
+  flex: 0 1 auto;
+  width: auto;
+  min-width: 0;
+  max-width: 180px;
+  height: 24px;
+  padding: 0 20px 0 8px;
+  font-size: 12px;
+  color: var(--text);
+  background-color: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+  text-overflow: ellipsis;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--text-dim) 50%),
+    linear-gradient(135deg, var(--text-dim) 50%, transparent 50%);
+  background-position: calc(100% - 13px) calc(50% - 1px), calc(100% - 9px) calc(50% - 1px);
+  background-size: 4px 4px, 4px 4px;
+  background-repeat: no-repeat, no-repeat;
+}
+#topbar .tb-left > #lib-select:hover { border-color: var(--accent); }
+#topbar .tb-left > #lib-select:focus-visible { border-color: var(--accent); outline: none; }
+
+/* ③ #tb-sidebar-toggle（设计稿 .tb-ic「☰」）：方形图标钮，与顶栏其它钮齐平 */
+#topbar .tb-ic {
+  flex: none;
+  width: 24px;
+  padding: 0;
+  text-align: center;
+  font-size: 13px;
+  line-height: 22px;
+  color: var(--text-dim);
+}
+#topbar .tb-ic:hover { color: var(--accent); }
+/* ===== /v2.16 M2-b2 ===== */
 
 /* ---------- 阅读 / 编辑区 ---------- */
 #reader { flex: 1; overflow-y: auto; position: relative; }
