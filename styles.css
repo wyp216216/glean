@@ -1126,6 +1126,15 @@ body.side-tools-folded #type-dock {
 .ctx-item { padding: 7px 10px; border-radius: 5px; font-size: 13px; cursor: pointer; }
 .ctx-item:hover { background: var(--accent-soft); color: var(--accent); }
 .ctx-item.danger:hover { background: var(--danger-bg); color: var(--danger); }
+/* v2.15 第 3 件：右键菜单分组标题（不可点，纯视觉分组；仅用变量，主题无关） */
+.ctx-group-label {
+  padding: 6px 10px 3px;
+  font-size: 11px;
+  color: var(--text-dim);
+  letter-spacing: .04em;
+  cursor: default;
+  user-select: none;
+}
 
 /* ---------- toast ---------- */
 /* v2.3 B5：toast 由单条底部居中改为右下堆叠容器，样式见文件末尾动效区 #toast 规则 */

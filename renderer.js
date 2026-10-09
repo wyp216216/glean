@@ -7423,9 +7423,24 @@ function addCtxItem(label, handler, danger) {
   });
   ctxMenuEl.appendChild(item);
 }
+// v2.15 第 3 件：分组标题（不可点，纯视觉分组）
+function addCtxGroupLabel(text) {
+  const lab = document.createElement('div');
+  lab.className = 'ctx-group-label';
+  lab.textContent = text;
+  ctxMenuEl.appendChild(lab);
+}
 function showCtxMenu(x, y, node) {
   ctxMenuEl.innerHTML = '';
-  if (node.kind === 'export') {
+  if (node.kind === 'editor-ai') {
+    // v2.15 第 3 件：AI 快捷指令组（仅编辑态 + 有文档、且光标不在行内本地图语法上时走这里）
+    //   act 键复用 AI_ACTIONS（continue/rewrite/summarize/translate），不新造指令串
+    addCtxGroupLabel('AI 快捷指令');
+    addCtxItem('AI：续写', () => runCtxAi('continue'));
+    addCtxItem('AI：改写', () => runCtxAi('rewrite'));
+    addCtxItem('AI：总结', () => runCtxAi('summarize'));
+    addCtxItem('AI：翻译', () => runCtxAi('translate'));
+  } else if (node.kind === 'export') {
     addCtxItem('导出为 HTML', () => doExport('html', node.rel));
     addCtxItem('导出为 PDF', () => doExport('pdf', node.rel));
   } else if (node.kind === 'sync-image') {
@@ -7829,6 +7844,15 @@ function v215HistoryPrune(hist, maxMsgs) {
   if (!Array.isArray(hist)) return [];
   return hist.length > maxMsgs ? hist.slice(hist.length - maxMsgs) : hist;
 }
+// v2.15 第 3 件：右键 AI 的作用域区间 —— 有非空选区 → 选区原样；无选区 → 光标所在段落。
+//   （空行 / 空文本时 v215ParagraphRange 返回 {from:0,to:0}，即 from==to，调用方据此判「无段落」）
+function v215CtxAiRange(text, selFrom, selTo) {
+  if (typeof selFrom === 'number' && typeof selTo === 'number' && selTo > selFrom) {
+    return { from: selFrom, to: selTo, selected: true };
+  }
+  const pr = v215ParagraphRange(text, selFrom);
+  return { from: pr.from, to: pr.to, selected: false };
+}
 /* v2.15_PURE_END */
 
 // 统一落盘口（与 wrapSelection / insertText 同款）
@@ -7914,6 +7938,22 @@ function v215ToggleCodeFence() {
   } else {
     v215ApplyEdit(s, e, '```\n\n```', s + 4, s + 4);
   }
+}
+
+// ==================================================================
+// v2.15 第 3 件：右键菜单「AI 快捷指令」组（仅 mode==='edit' 且已打开文档时出现）
+//   作用域与面板内快捷按钮同口径：有非空选区 → 选区；无选区 → 取**光标所在段落**
+//   （不整篇——右键是「就地处理这一段」的意图）。复用 aiScope()/runAi()/落盘 diff 链，不另开旁路。
+// ==================================================================
+async function runCtxAi(act) {
+  if (mode !== 'edit' || !currentRel) { toast('请先在编辑态打开一篇文档', true); return; }
+  if (!cm) return;
+  const r = v215CtxAiRange(editorEl.value || '', editorEl.selectionStart, editorEl.selectionEnd);
+  if (r.to <= r.from) { toast('光标所在处没有可处理的段落', true); return; }
+  // 无选区 → 把「光标段落」摆成选区，让 aiScope() 走「选中文本」分支（结果 diff 只动这一段）
+  if (!r.selected) cm.setSelection(cm.posFromIndex(r.from), cm.posFromIndex(r.to));
+  openAiPane(); // 结果（气泡 + 应用 diff）长在面板里，右键入口也要把面板亮出来
+  await runAi(act, '');
 }
 
 // ===== 外部变更 =====
@@ -9403,11 +9443,19 @@ async function saveToAssets(oldPath) {
 }
 
 // 编辑态右键：行内含本地图片语法才出现菜单项（保持菜单干净 §5.1）
+// v2.15 第 3 件：光标不在图语法上时，编辑态 + 已打开文档 → 给「AI 快捷指令」组（不干扰阅读态系统菜单）
 editorEl.addEventListener('contextmenu', (e) => {
   const img = editorLineImgAtCursor();
-  if (!img) return; // 不拦截系统行为
-  e.preventDefault();
-  showCtxMenu(e.clientX, e.clientY, { kind: 'sync-image', path: img.path });
+  if (img) {
+    e.preventDefault();
+    showCtxMenu(e.clientX, e.clientY, { kind: 'sync-image', path: img.path });
+    return;
+  }
+  if (mode === 'edit' && currentRel) {
+    e.preventDefault();
+    showCtxMenu(e.clientX, e.clientY, { kind: 'editor-ai', rel: currentRel });
+  }
+  // 其余情况不拦截：保留系统右键菜单
 });
 
 // 阅读态右键：img 且 src 指向库内文件（§5.1 入口 2）
