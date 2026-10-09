@@ -140,6 +140,12 @@ contextBridge.exposeInMainWorld('api', {
   promptsSave: (args) => ipcRenderer.invoke('prompts:save', args),
   promptsDelete: (args) => ipcRenderer.invoke('prompts:delete', args),
 
+  // ---------- v2.15 M3：库内 Git 提交/推送（git/index.js，4 通道；非 main.js → handle 计数不变） ----------
+  gitStatus: () => ipcRenderer.invoke('git:status'),
+  gitCommit: (message) => ipcRenderer.invoke('git:commit', { message }),
+  gitPush: () => ipcRenderer.invoke('git:push'),
+  gitLog: () => ipcRenderer.invoke('git:log'),
+
   // ---------- v2.13 M1.2：MCP 服务端配置（Glean 作为 MCP Server，契约冻结于 ④ §6.3）----------
   aiMcpServerGet: () => ipcRenderer.invoke('ai:mcp:server:get'),
   aiMcpServerSet: (patch) => ipcRenderer.invoke('ai:mcp:server:set', patch),

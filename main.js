@@ -2271,6 +2271,14 @@ function bootstrap() {
       diag('prompts 模块挂载失败（自定义 Prompt 不可用）: ' + (err && err.message));
     }
 
+    // ---------- v2.15 M3：库内 Git 提交/推送（git/ 模块，4 通道；复用 sync/git-engine）----------
+    try {
+      require('./git/index').register(ipcMain, { activeLib, diag });
+      diag('git 模块已挂载（4 通道）');
+    } catch (err) {
+      diag('git 模块挂载失败（Git 提交/推送不可用）: ' + (err && err.message));
+    }
+
     // ---------- v2.7.0 编辑器 AI（ai/ 模块，17 需求 R2） ----------
     // 与 sync 同口径：ApiKey 只进主进程并 safeStorage 加密落盘，明文绝不回传渲染层。
     // 请求由主进程代理（渲染层不带 key），SSE 流式经 ai:stream 事件回推。

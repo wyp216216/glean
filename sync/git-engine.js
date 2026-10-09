@@ -106,7 +106,9 @@ async function ensureRepo({ dir, owner, repo, branch }) {
   }
   try {
     const remotes = await git.listRemotes({ fs, dir });
-    if (!remotes.some((r) => r.remote === 'origin')) {
+    // v2.15 M3：仅当确有 owner/repo 时才建 origin（否则会写出 https://github.com/undefined/undefined.git 这种坏远端）。
+    // 既有同步调用方恒传 owner/repo，故此守卫对其零影响；仅本地初始化场景（git:commit 按需）受益。
+    if (owner && repo && !remotes.some((r) => r.remote === 'origin')) {
       // remote URL 永远干净，凭据走 onAuth（§2.3 红线）
       await git.addRemote({ fs, dir, remote: 'origin', url: remoteUrl(owner, repo) });
     }
@@ -550,7 +552,11 @@ async function cliRemoteSha(dir, branch) {
 }
 
 async function cliStatusLines(dir) {
-  const r = await gitcli.spawnGit(['status', '--porcelain', '-c', 'core.quotepath=false'], { cwd: dir });
+  // v2.15 M3 修：`-c name=value` 是 git 顶层选项，必须**置于子命令之前**。
+  //   旧写法 `git status --porcelain -c core.quotepath=false` 会被 git 判为 `unknown switch 'c'`
+  //   （退出码 129）→ 连带 cliCommitAll / cliMerge 全挂（且其 usage 文案里的 ahead-behind 会被
+  //   classifyCliError 误判成 4005）。修正为顶层选项前置。
+  const r = await gitcli.spawnGit(['-c', 'core.quotepath=false', 'status', '--porcelain'], { cwd: dir });
   if (r.code !== 0) throw gitcli.classifyCliError(r, '状态检查', { isSsh: true });
   return (r.stdout || '').split('\n').filter((l) => l.trim());
 }
@@ -823,4 +829,12 @@ module.exports = {
   clearIndexLock,
   conflictMeta,
   AUTHOR,
+  // v2.15 M3：对外开放给 git/ 模块复用的基础动作（纯追加，零行为改动）——
+  // 目的：让「库内 Git 提交/推送」复用本引擎，而不是另起一套 spawn。
+  ensureRepo,
+  cliCommitAll,
+  cliPush,
+  cliHeadSha,
+  cliRemoteSha,
+  cliStatusLines,
 };
