@@ -1,5 +1,5 @@
 /* ============================================================================
- * _probe_v216_topbar.js —— v2.16 M2-b1「#topbar 三区化」真机探针
+ * _probe_v216_topbar.js —— v2.16 M2-b1「#topbar 三区化」/ M2-b2「顶栏左区对齐设计稿」真机探针
  *
  * 对**真实启动**的应用（真 main.js + 真 preload + 真 renderer.js + 真 index.html）走 CDP 断言。
  * ⚠ 不是 CI 门禁（不叫 _check_*）：需活体 app、沙箱外、且要保活。零第三方依赖。
@@ -37,6 +37,7 @@ const J = (o) => JSON.stringify(o);
 function getJson(url) { return new Promise((res, rej) => { http.get(url, (r) => { let d = ''; r.on('data', (c) => (d += c)); r.on('end', () => { try { res(JSON.parse(d)); } catch (e) { rej(e); } }); }).on('error', rej); }); }
 const SETTINGS_JSON = path.join(process.env.APPDATA || '', 'Glean', 'settings.json');
 function diskCompact() { try { return JSON.parse(fs.readFileSync(SETTINGS_JSON, 'utf8')).topbarCompact; } catch (_) { return '(unreadable)'; } }
+function diskSidebar() { try { return JSON.parse(fs.readFileSync(SETTINGS_JSON, 'utf8')).sidebarCollapsed; } catch (_) { return '(unreadable)'; } }
 
 (async () => {
   const list = await getJson('http://127.0.0.1:' + PORT + '/json/list');
@@ -75,12 +76,28 @@ function diskCompact() { try { return JSON.parse(fs.readFileSync(SETTINGS_JSON, 
   const origCompact = await ev('!!settings.topbarCompact');
   const origDisk = diskCompact();
   console.log('  [diag] 初始 topbarCompact = ' + origCompact + '（磁盘=' + origDisk + '）');
+  const origSidebar = await ev('!!settings.sidebarCollapsed');
+  const origSidebarDisk = diskSidebar();
+  console.log('  [diag] 初始 sidebarCollapsed = ' + origSidebar + '（磁盘=' + origSidebarDisk + '）');
 
   // ========================================================================
   console.log('\n--- A. 三区容器 + #cmd-trigger ---');
   const zones = JSON.parse(await ev("JSON.stringify({l:!!document.querySelector('#topbar > .tb-left'), m:!!document.querySelector('#topbar > .tb-mid'), r:!!document.querySelector('#topbar > .tb-right'), direct:document.getElementById('topbar').children.length})"));
   ok(zones.l && zones.m && zones.r, 'A1 .tb-left / .tb-mid / .tb-right 三区都是 #topbar 的直接子元素');
   ok(zones.direct === 3, 'A2 #topbar 直接子元素恰 3 个（三区化，无残留散元素）', 'n=' + zones.direct);
+  // v2.16 M2-b2：左区新元素齐备 + DOM 次序（brand→npin→lib-select→tb-sidebar-toggle→mode-seg）
+  const lz = JSON.parse(await ev("(function(){var l=document.querySelector('#topbar > .tb-left');var ids=['npin','lib-select','tb-sidebar-toggle','mode-seg'];var present=ids.map(function(id){var e=document.getElementById(id);return !!e && l.contains(e);});var ord=[];for(var i=0;i<ids.length-1;i++){ord.push(!!(document.getElementById(ids[i]).compareDocumentPosition(document.getElementById(ids[i+1])) & Node.DOCUMENT_POSITION_FOLLOWING));}var bf=!!(document.getElementById('brand').compareDocumentPosition(document.getElementById('npin')) & Node.DOCUMENT_POSITION_FOLLOWING);return JSON.stringify({present:present,ordered:ord.every(function(x){return x;}),brandFirst:bf,leftW:Math.round(l.getBoundingClientRect().width)});})()"));
+  ok(lz.present.every(function (x) { return x; }), 'A7 ★ 顶栏左区含 #npin / #lib-select / #tb-sidebar-toggle / #mode-seg（4 件齐备且都在 .tb-left 内）', J(lz.present));
+  ok(lz.brandFirst && lz.ordered, 'A8 ★ 左区 DOM 次序 brand→npin→lib-select→tb-sidebar-toggle→mode-seg', 'ordered=' + lz.ordered + ' leftW=' + lz.leftW);
+  const li = JSON.parse(await ev("(function(){var s=document.getElementById('lib-select');var t=document.getElementById('tb-sidebar-toggle');var n=document.getElementById('npin');var d=document.getElementById('dir-text');return JSON.stringify({selVis:s.offsetParent!==null,selOpts:s.options.length,togVis:t.offsetParent!==null,npin:n.textContent,dir:d.textContent,flat:String(typeof flatFiles!=='undefined'?flatFiles.length:'?')});})()"));
+  ok(li.selVis === true, 'A9 #lib-select 在顶栏左区可见（offsetParent≠null）');
+  ok(li.togVis === true, 'A10 #tb-sidebar-toggle 可见（常驻入口）');
+  ok(li.npin === li.flat || (li.npin === '—' && li.dir === '—'),
+    'A11 ★ #npin 文本 === 当前库文档总数 flatFiles.length（无库时回落 —，与 #dir-text 同源）',
+    'npin=' + li.npin + ' flat=' + li.flat + ' dir=' + J(li.dir));
+  ok(li.selOpts >= 1, 'A12 ★ #lib-select 已填充库选项（迁位后 loadLibraries 仍生效）', 'options.length=' + li.selOpts);
+  ok(await ev("document.getElementById('mode-seg').parentElement.classList.contains('tb-left')") === true,
+    'A13 ★ #mode-seg 父容器是 .tb-left（整块迁入左区）');
   // ★ 先压到**产品默认态**（settings.topbarCompact 默认 true → 次级托盘收起），使 A 段测量可复现
   await ev("settings.topbarCompact = true; applyTopbarCompact(); 1");
   await sleep(150);
@@ -189,24 +206,45 @@ function diskCompact() { try { return JSON.parse(fs.readFileSync(SETTINGS_JSON, 
   await ev("document.getElementById('now-title').textContent = " + J(savedTitle) + "; 1");
   const hBack = await ev("document.getElementById('topbar').getBoundingClientRect().height");
   ok(Math.abs(hBack - BASE_TOP_H) < 0.75, 'F4 清除窄窗模拟后高度复原', hBack.toFixed(3));
+  // v2.16 M2-b2：左区增元素后，窄窗下不得挤压中区 / 不得溢出行
+  ok(nar.zones[0] < 560, 'F5 ★ 窄窗 900px 下 .tb-left 未失控膨胀（靠 #lib-select / #now-title 收缩）', 'leftW=' + nar.zones[0]);
+  ok(nar.trigW > 150, 'F6 ★ 窄窗 900px 下 #cmd-trigger 仍可用（中区未被左区挤没）', 'trigW=' + nar.trigW);
 
   // ========================================================================
-  console.log('\n--- G. 清理：topbarCompact 磁盘态复原 ---');
-  await ev("settings.topbarCompact = " + (origCompact ? 'true' : 'false') + "; applyTopbarCompact(); window.api.setSettings({ topbarCompact: " + (origCompact ? 'true' : 'false') + " }); 1");
+  console.log('\n--- H. ★ 点 #tb-sidebar-toggle → settings.sidebarCollapsed 翻转（复用 toggleSidebar） ---');
+  const sb0 = await ev('!!settings.sidebarCollapsed');
+  await ev("document.getElementById('tb-sidebar-toggle').click(); 1");
+  await sleep(220);
+  const sb1 = await ev('!!settings.sidebarCollapsed');
+  const colOn = await ev("document.body.classList.contains('sidebar-collapsed') || document.body.classList.contains('sidebar-listbar')");
+  ok(sb1 === !sb0, 'H1 ★ 点 #tb-sidebar-toggle → settings.sidebarCollapsed 翻转', sb0 + ' -> ' + sb1);
+  ok(colOn === sb1, 'H2 ★ body 折叠 class 与 settings.sidebarCollapsed 一致（applyCollapse 单一真源）', 'collapsed=' + colOn + ' setting=' + sb1);
+  await ev("document.getElementById('tb-sidebar-toggle').click(); 1");
+  await sleep(220);
+  const sb2 = await ev('!!settings.sidebarCollapsed');
+  const colBack = await ev("document.body.classList.contains('sidebar-collapsed') || document.body.classList.contains('sidebar-listbar')");
+  ok(sb2 === sb0 && colBack === sb0, 'H3 再点 → 回到原态 + class 复原（可反复）', sb0 + ' -> ' + sb2 + ' col=' + colBack);
+
+  // ========================================================================
+  console.log('\n--- G. 清理：topbarCompact + sidebarCollapsed 磁盘态复原 ---');
+  await ev("settings.topbarCompact = " + (origCompact ? 'true' : 'false') + "; applyTopbarCompact(); settings.sidebarCollapsed = " + (origSidebar ? 'true' : 'false') + "; applyCollapse(); window.api.setSettings({ topbarCompact: " + (origCompact ? 'true' : 'false') + ", sidebarCollapsed: " + (origSidebar ? 'true' : 'false') + " }); 1");
   await sleep(750);
   const nowDisk = diskCompact();
   ok(nowDisk === origDisk, 'G1 settings.json 的 topbarCompact 已复原为原值', J(origDisk) + ' -> ' + J(nowDisk));
   ok(await ev('!!settings.topbarCompact') === origCompact, 'G2 内存态 topbarCompact 已复原', 'orig=' + origCompact);
+  const nowSidebarDisk = diskSidebar();
+  ok(nowSidebarDisk === origSidebarDisk, 'G3 settings.json 的 sidebarCollapsed 已复原为原值（本稿新增，不留脏）', J(origSidebarDisk) + ' -> ' + J(nowSidebarDisk));
+  ok(await ev('!!settings.sidebarCollapsed') === origSidebar, 'G4 内存态 sidebarCollapsed 已复原', 'orig=' + origSidebar);
   await ev("document.getElementById('cmd-palette').classList.add('hidden'); document.getElementById('toc-panel').classList.add('hidden'); 1");
 
   console.log('\n============================================');
-  console.log('  v2.16 M2-b1 顶栏三区化真机探针：' + pass + ' 通过 / ' + fail + ' 失败');
+  console.log('  v2.16 M2-b1/b2 顶栏三区化 + 左区真机探针：' + pass + ' 通过 / ' + fail + ' 失败');
   if (fail) { console.log('失败项：'); fails.forEach((f) => console.log('  - ' + f)); }
   console.log('============================================');
   ws.close();
   process.exit(fail === 0 ? 0 : 1);
 })().catch((e) => {
   console.log('\n\u2717 探针异常：' + ((e && e.message) || e));
-  console.log('  v2.16 M2-b1 真机探针：' + pass + ' 通过 / ' + fail + ' 失败（提前中断）');
+  console.log('  v2.16 M2-b1/b2 真机探针：' + pass + ' 通过 / ' + fail + ' 失败（提前中断）');
   process.exit(2);
 });

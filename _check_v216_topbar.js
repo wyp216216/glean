@@ -1,20 +1,22 @@
 /* ============================================================================
- * _check_v216_topbar.js —— v2.16 M2-b1「#topbar 三区化」专项门禁
+ * _check_v216_topbar.js —— v2.16 M2-b1「#topbar 三区化」+ M2-b2「顶栏左区对齐设计稿」专项门禁
  *
- * 覆盖（派单稿 §3.1 十项必覆盖 → 逐项展开为 71 条断言 + 9 处有牙自证）：
+ * 覆盖（M2-b1 三区化 + M2-b2 左区；逐项展开为断言 + 有牙自证）：
  *   §1  index.html 结构：#topbar 区间内 .tb-left/.tb-mid/.tb-right/#cmd-trigger/#topbar-tray 齐备
- *        且三区各一、左/右区**内部元素顺序**正确、#topbar-tray 是 .tb-right 末子、#cmd-trigger 子件齐
+ *        且三区各一、★ 左区**第一组连续相邻**（brand→npin→tb-sep→lib-select→tb-sidebar-toggle→mode-seg）
+ *        + 左区完整次序、右区次序（#mode-seg 已迁出）、#topbar-tray 是 .tb-right 末子、#cmd-trigger 子件齐
  *   §2  ★ #btn-ai-topbar 字符串下标 < #btn-theme（回归防线）
- *   §3/§4/§5  btn-more+more-menu（且 more-menu 未进 #topbar）/ btn-topbar-fold+fold-ico / mode-seg
+ *   §3/§4/§5  btn-more+more-menu（且 more-menu 未进 #topbar）/ btn-topbar-fold+fold-ico / mode-seg（迁左区）
  *   §6  TOPBAR_SECONDARY 的 7 个 id 在 index.html 全部存在（M2-b1 一个都不许删）
  *   §7  ★ 次级 6 钮真搬进托盘：6 个 id 下标都在 #topbar-tray 之后，且全在 .tb-right 段内；
  *        且 #topbar 开标签与 .tb-left 之间无 id="btn-*；★ 编辑态动作 #btn-preview/#btn-save 留主行
- *        （下标在托盘之前 + 托盘内不含它们 = 不随 topbarCompact 隐藏）
  *   §8  renderer.js：TOPBAR_SECONDARY 逐字未变 + applyTopbarCompact/toggleTopbarCompact 仍在 +
  *        托盘同源同步 + #cmd-trigger→openCmdPalette + persist 单一真源 + 启动路径调用
- *   §9  CSS 段：零字面色值 + 无新增字号档 + 三区弹性 + 托盘**绝对定位下拉**（z-index 走层级表）+ no-drag
- *   §10 ★ 有牙自证 9 处（顺序对调 / 删托盘 / 6 钮移出 / 预览留主行 / 字面色值 / 删同源同步 / 托盘内联 /
- *                          数组变更 / 左区定宽）
+ *   §9  CSS 段：M2-b1 段（零字面色值 + 无新增字号档 + 三区弹性 + 托盘**绝对定位下拉** + no-drag）
+ *        + M2-b2 段（npin 胶囊 / #lib-select 胶囊化 / .tb-ic；同样零字面色值 + 零新增字号档）
+ *   §10 ★ 有牙自证 15 处（顺序对调 / 删托盘 / 6 钮移出 / 预览留主行 / 字面色值 / 删同源同步 / 托盘内联 /
+ *                          数组变更 / 左区定宽 + M2-b2：首组连续 / mode-seg 出右区 / lib-select 归位 /
+ *                          tb-sidebar-toggle / npin / M2-b2 字面色值）
  *
  * 纪律（沿用 _check_v214 / _check_v215 / _check_v216_* 系列）：纯 Node 可跑、不启 GUI、不联网；
  *   关键否定断言配有牙自证；收尾显式 process.exit。
@@ -68,6 +70,30 @@ const H = readSrc('index.html');
 const S = readSrc('styles.css');
 const REGION = topbarRegion(H);
 const RIGHT_SEG = REGION.slice(REGION.indexOf('<div class="tb-right">'));
+// v2.16 M2-b2：#.tb-left 区间（开标签 → .tb-mid 之前，含嵌套的 #mode-seg 块）+ 侧栏 .lib-row 区间
+const LEFT_SEG = REGION.slice(REGION.indexOf('<div class="tb-left">'), REGION.indexOf('<div class="tb-mid">'));
+const LIBROW_SEG = sliceBetween(H, '<div class="lib-row">', '</div>');
+// ---- v2.16 M2-b2 具名判据（供 §1 断言 + §10 有牙自证共用同一真源）----
+const tbLeftSlice = (src) => { const reg = topbarRegion(src); return reg.slice(reg.indexOf('<div class="tb-left">'), reg.indexOf('<div class="tb-mid">')); };
+// 左区第一组「品牌→npin→竖线→库切换→列表开关→mode-seg」**连续相邻**（跨度内不得插入其它具名元素）
+function leftFirstGroupContiguous(src) {
+  const L = tbLeftSlice(src);
+  const iB = L.indexOf('id="brand"'), iM = L.indexOf('id="mode-seg"');
+  if (iB < 0 || iM < 0 || iM < iB) return false;
+  const span = L.slice(iB, iM + 'id="mode-seg"'.length);
+  const marks = span.match(/id="[^"]+"|class="tb-sep"/g) || [];
+  const want = ['id="brand"', 'id="npin"', 'class="tb-sep"', 'id="lib-select"', 'id="tb-sidebar-toggle"', 'id="mode-seg"'];
+  return marks.length === want.length && want.every((w, i) => marks[i] === w);
+}
+function modeSegNotInRight(src) {
+  const reg = topbarRegion(src);
+  return reg.slice(reg.indexOf('<div class="tb-right">')).indexOf('id="mode-seg"') < 0;
+}
+function libSelectInLeftNotRow(src) {
+  return tbLeftSlice(src).indexOf('id="lib-select"') >= 0 && sliceBetween(src, '<div class="lib-row">', '</div>').indexOf('id="lib-select"') < 0;
+}
+const tbToggleInLeft = (src) => tbLeftSlice(src).indexOf('id="tb-sidebar-toggle"') >= 0;
+const npinInLeft = (src) => tbLeftSlice(src).indexOf('id="npin"') >= 0;
 // 托盘承载的 6 个「受 topbarCompact 管辖」的次级动作（= TOPBAR_SECONDARY 中除 #btn-theme 外的 6 个）
 const TRAY_IDS = ['btn-fs-dec', 'btn-fs-inc', 'btn-lh', 'btn-toc', 'btn-mindmap', 'btn-export'];
 // 编辑态动作（预览 / 保存）：留 .tb-right 主行、**不进托盘** —— 不随 topbarCompact 隐藏（M2-b1 前语义）
@@ -87,15 +113,24 @@ ok(REGION.indexOf('<span class="flex-sp">') < 0, '1c #topbar 里原 .flex-sp 已
 ok(REGION.indexOf('class="tb-sep"') >= 0, '1d 左区含 .tb-sep 竖分隔');
 ok(cnt(REGION, 'class="tb-left"') === 1 && cnt(REGION, 'class="tb-mid"') === 1 && cnt(REGION, 'class="tb-right"') === 1,
   '1e 三区容器各恰 1 个（无重复/无残留）');
-ok(inOrder(REGION, ['id="brand"', 'class="tb-sep"', 'id="btn-prev"', 'id="btn-next"', 'id="now-title"']),
-  '1f .tb-left 内部次序：brand → tb-sep → btn-prev → btn-next → now-title');
+// v2.16 M2-b2：左区重排为「设计稿第一组 + 遗留导航第二组」（设计稿 :665-680 / :1052 / :1058-1059）。
+ok(inOrder(LEFT_SEG, ['id="brand"', 'id="npin"', 'class="tb-sep"', 'id="lib-select"', 'id="tb-sidebar-toggle"', 'id="mode-seg"', 'id="btn-prev"', 'id="btn-next"', 'id="now-title"']),
+  '1f .tb-left 内部次序：brand → npin → tb-sep → lib-select → tb-sidebar-toggle → mode-seg → btn-prev → btn-next → now-title');
+ok(LEFT_SEG.indexOf('id="mode-seg"') < LEFT_SEG.lastIndexOf('class="tb-sep"'),
+  '1f1 第二组 .tb-sep 在 #mode-seg 之后（两组之间的分隔）');
+ok(leftFirstGroupContiguous(H),
+  '★ 1f2 左区第一组连续相邻：brand→npin→tb-sep→lib-select→tb-sidebar-toggle→mode-seg（跨度内无其它具名元素插入）');
+ok(libSelectInLeftNotRow(H), '★ 1f3 #lib-select 已在 .tb-left 内、且不在侧栏 .lib-row 内（真迁位）');
+ok(tbToggleInLeft(H), '1f4 #tb-sidebar-toggle 在 .tb-left 内');
+ok(npinInLeft(H), '1f5 #npin 在 .tb-left 内（品牌右侧计数徽标）');
 {
   const midSeg = sliceBetween(REGION, '<div class="tb-mid">', '</div>');
   ok(midSeg.indexOf('id="cmd-trigger"') >= 0 && !/id="btn-[a-z]/.test(midSeg),
     '1g .tb-mid 只收纳 #cmd-trigger（无其他具名按钮混入）');
 }
-ok(inOrder(REGION, ['id="btn-new-file"', 'id="mode-seg"', 'id="btn-preview"', 'id="btn-save"', 'id="btn-ai-topbar"', 'id="btn-theme"', 'id="btn-more"', 'id="btn-topbar-fold"', 'id="topbar-tray"']),
-  '1h .tb-right 内部次序：new-file → mode-seg → preview → save → ai-topbar → theme → more → fold → tray');
+ok(inOrder(RIGHT_SEG, ['id="btn-new-file"', 'id="btn-preview"', 'id="btn-save"', 'id="btn-ai-topbar"', 'id="btn-theme"', 'id="btn-more"', 'id="btn-topbar-fold"', 'id="topbar-tray"']),
+  '1h .tb-right 内部次序：new-file → preview → save → ai-topbar → theme → more → fold → tray（#mode-seg 已迁出）');
+ok(modeSegNotInRight(H), '★ 1h2 #mode-seg 不在 .tb-right 内（已整块迁入 .tb-left）');
 ok(/id="btn-export"[\s\S]*?<\/button>\s*<\/div>\s*<\/div>\s*<\/div>\s*$/.test(REGION),
   '1i #topbar-tray 是 .tb-right 的末子元素（结构收尾 = 三区闭合）');
 ok(REGION.indexOf('class="tb-cmd-ico"') >= 0 && REGION.indexOf('class="tb-cmd-text"') >= 0 && REGION.indexOf('class="tb-cmd-kbd"') >= 0,
@@ -215,6 +250,26 @@ ok(!/animation:[^;]*[0-9]+ms/.test(SEG_NC) && !/transition:[^;]*[0-9]+ms/.test(S
   '9s 动效时长走变量（无写死毫秒）');
 ok(!/body\.topbar-collapsed/.test(SEG), '9t 本段未触碰 body.topbar-collapsed*（asar 门禁钉住）');
 
+// ---- v2.16 M2-b2 样式段（顶栏左区：npin / lib-select 胶囊化 / tb-ic）----
+const START2 = '/* ===== v2.16 M2-b2';
+const END2 = '/* ===== /v2.16 M2-b2';
+const SEG2 = sliceBetween(S, START2, END2);
+const SEG2_NC = SEG2.replace(/\/\*[\s\S]*?\*\//g, '');
+ok(SEG2.length > 300, '9u 找到 v2.16 M2-b2 样式段（起止哨兵齐备）', 'len=' + SEG2.length);
+ok(!LITCOLOR_RE.test(SEG2_NC), '9v ★ M2-b2 段零字面色值（全走变量表）',
+  LITCOLOR_RE.test(SEG2_NC) ? '命中: ' + (SEG2_NC.match(LITCOLOR_RE) || [])[0] : 'clean');
+{
+  const sizes2 = (SEG2_NC.match(/font-size:\s*([0-9.]+)px/g) || []).map((s) => s.replace(/font-size:\s*/, '').replace('px', ''));
+  const bad2 = sizes2.filter((n) => ['10', '11', '12', '13', '15'].indexOf(n) < 0);
+  ok(sizes2.length > 0 && bad2.length === 0, '9w ★ M2-b2 段零新增字号档（仅 10/11/12/13/15px）',
+    'found=' + sizes2.join('/') + (bad2.length ? ' bad=' + bad2.join(',') : ''));
+}
+ok(/#topbar \.tb-npin \{/.test(SEG2_NC) && /background: var\(--accent-soft\)/.test(SEG2_NC) && /color: var\(--text-dim\)/.test(SEG2_NC),
+  '9x #npin 样式：胶囊底 --accent-soft + 字 --text-dim（设计稿 :667）');
+ok(/#topbar \.tb-left > #lib-select \{/.test(SEG2_NC) && /appearance: none/.test(SEG2_NC) && /var\(--text-dim\)/.test(SEG2_NC),
+  '9y ★ #lib-select 胶囊化（appearance:none + --line 描边 + ▾ 用 var(--text-dim) 绘制，零字面色值）');
+ok(/#topbar \.tb-ic \{/.test(SEG2_NC), '9z #tb-sidebar-toggle 走 .tb-ic 方形图标钮样式');
+
 // ============================================================================
 section('10. ★ 有牙自证（原样 PASS / 变异 FAIL）');
 // ============================================================================
@@ -222,6 +277,30 @@ const swapOrder = (src) => src.replace(
   '        <button id="btn-ai-topbar" title="AI 助手（Ctrl+Shift+A）">✦ AI</button>\n        <button id="btn-theme" title="切换主题（多套配色）">◐ 主题</button>',
   '        <button id="btn-theme" title="切换主题（多套配色）">◐ 主题</button>\n        <button id="btn-ai-topbar" title="AI 助手（Ctrl+Shift+A）">✦ AI</button>');
 const delTray = (src) => src.replace(/\s*<div id="topbar-tray"[\s\S]*?<\/div>\n/, '\n');
+// ---- v2.16 M2-b2 变异构造（全部在内存字符串上做，不动磁盘 index.html）----
+const injectExtraInFirstGroup = (src) => src.replace('<span id="npin"', '<button id="zzz-injected" title="x">z</button><span id="npin"');
+const delNpin = (src) => src.replace(/ *<span id="npin"[\s\S]*?<\/span>\n/, '\n');
+const delTbToggle = (src) => src.replace(/ *<button id="tb-sidebar-toggle"[\s\S]*?<\/button>\n/, '\n');
+const moveModeSegToRight = (src) => {
+  const sStart = src.indexOf('        <div id="mode-seg"');
+  const editBtn = src.indexOf('<button id="btn-mode-edit"');
+  if (sStart < 0 || editBtn < 0) return src;
+  const sEnd = src.indexOf('</div>', editBtn) + '</div>\n'.length;
+  const block = src.slice(sStart, sEnd);
+  const without = src.slice(0, sStart) + src.slice(sEnd);
+  const anchor = without.indexOf('        <button id="btn-preview"');
+  return without.slice(0, anchor) + block + without.slice(anchor);
+};
+const moveLibSelectBackToRow = (src) => {
+  const SEL = '<select id="lib-select" title="切换文档库"></select>';
+  const i = src.indexOf(SEL);
+  if (i < 0) return src;
+  const ls = src.lastIndexOf('\n', i) + 1, le = src.indexOf('\n', i) + 1;
+  const without = src.slice(0, ls) + src.slice(le);
+  const anchor = without.indexOf('<button id="btn-add-lib"');
+  const rs = without.lastIndexOf('\n', anchor) + 1;
+  return without.slice(0, rs) + '        ' + SEL + '\n' + without.slice(rs);
+};
 
 hasTeeth('2 #btn-ai-topbar 先于 #btn-theme',
   (src) => src.indexOf('id="btn-ai-topbar"') < src.indexOf('id="btn-theme"'),
@@ -256,10 +335,29 @@ hasTeeth('8 TOPBAR_SECONDARY 逐字未变',
 hasTeeth('9e 左区可收缩（非 flex:none）',
   (src) => /\.tb-left \{ flex: 0 1 auto; min-width: 0; \}/.test(sliceBetween(src, START, END).replace(/\/\*[\s\S]*?\*\//g, '')),
   S, S.replace('.tb-left { flex: 0 1 auto; min-width: 0; }', '.tb-left { flex: none; }'));
+// ---- v2.16 M2-b2 有牙（4 条结构 + 1 条样式）----
+hasTeeth('1f2 左区第一组连续相邻',
+  (src) => leftFirstGroupContiguous(src),
+  H, injectExtraInFirstGroup(H));
+hasTeeth('1h2 #mode-seg 不在 .tb-right 内',
+  (src) => modeSegNotInRight(src),
+  H, moveModeSegToRight(H));
+hasTeeth('1f3 #lib-select 在 .tb-left 且不在 .lib-row',
+  (src) => libSelectInLeftNotRow(src),
+  H, moveLibSelectBackToRow(H));
+hasTeeth('1f4 #tb-sidebar-toggle 在 .tb-left 内',
+  (src) => tbToggleInLeft(src),
+  H, delTbToggle(H));
+hasTeeth('1f5 #npin 在 .tb-left 内',
+  (src) => npinInLeft(src),
+  H, delNpin(H));
+hasTeeth('9v M2-b2 零字面色值',
+  (src) => !/#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/.test(sliceBetween(src, START2, END2).replace(/\/\*[\s\S]*?\*\//g, '')),
+  S, S.replace('#topbar .tb-npin {', '#topbar .tb-npin { color: #abcdef;'));
 
 // ============================================================================
 console.log('\n============================================');
-console.log('  v2.16 M2-b1 顶栏三区化门禁：' + pass + ' 通过 / ' + fail + ' 失败（有牙自证 ' + teeth + ' 处，skip ' + skip + '）');
+console.log('  v2.16 M2-b1/b2 顶栏三区化 + 左区门禁：' + pass + ' 通过 / ' + fail + ' 失败（有牙自证 ' + teeth + ' 处，skip ' + skip + '）');
 if (fail) { console.log('失败项：'); fails.forEach((f) => console.log('  - ' + f)); }
 console.log('============================================');
 process.exit(fail === 0 ? 0 : 1);
