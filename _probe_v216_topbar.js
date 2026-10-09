@@ -101,11 +101,13 @@ function diskSidebar() { try { return JSON.parse(fs.readFileSync(SETTINGS_JSON, 
   // ★ 先压到**产品默认态**（settings.topbarCompact 默认 true → 次级托盘收起），使 A 段测量可复现
   await ev("settings.topbarCompact = true; applyTopbarCompact(); 1");
   await sleep(150);
-  const trig = JSON.parse(await ev("(function(){var b=document.getElementById('cmd-trigger');var r=b.getBoundingClientRect();var cs=getComputedStyle(b);return JSON.stringify({tag:b.tagName,vis:b.offsetParent!==null,w:r.width,h:r.height,disp:cs.display,tbW:document.getElementById('topbar').getBoundingClientRect().width});})()"));
+  const trig = JSON.parse(await ev("(function(){var b=document.getElementById('cmd-trigger');var r=b.getBoundingClientRect();var cs=getComputedStyle(b);var t=document.getElementById('topbar');return JSON.stringify({tag:b.tagName,vis:b.offsetParent!==null,w:r.width,h:r.height,disp:cs.display,tbW:t.getBoundingClientRect().width,tbScroll:t.scrollWidth,tbClient:t.clientWidth});})()"));
   ok(trig.tag === 'BUTTON', 'A3 #cmd-trigger 是 <button>（非 input，不抢焦点 / 不触发 inInput 守卫）', trig.tag);
-  ok(trig.vis === true && trig.disp !== 'none' && trig.w > 200 && trig.h > 10,
-    'A4 ★ #cmd-trigger 可见且宽高合理（产品默认态：托盘收起）', 'w=' + trig.w.toFixed(1) + ' h=' + trig.h.toFixed(1) + ' #topbar宽=' + trig.tbW.toFixed(0));
+  ok(trig.vis === true && trig.disp !== 'none' && trig.w >= 200 && trig.h > 10,
+    'A4 ★ #cmd-trigger 可见且宽 ≥200px（= .tb-mid 文档下限；M2-b2 左区增宽后中区可坐此下限）',
+    'w=' + trig.w.toFixed(1) + ' h=' + trig.h.toFixed(1) + ' #topbar宽=' + trig.tbW.toFixed(0));
   ok(trig.w <= 462, 'A5 #cmd-trigger 宽 ≤ max-width:460px', 'w=' + trig.w.toFixed(1));
+  ok(trig.tbScroll <= trig.tbClient + 1, 'A14 ★ 顶栏无横向溢出（三区都在顶栏内容盒内，无脱屏）', 'scrollW=' + trig.tbScroll + ' clientW=' + trig.tbClient);
   // 诊断（非断言）：托盘**展开**时中区是否被挤压 —— M2-b1 把托盘改为**绝对定位下拉**后，展开态
   //   不再占内联宽度，中区不应被压扁（这是设计意图；下面 A6 把它升为硬断言）。
   await ev("settings.topbarCompact = false; applyTopbarCompact(); 1");
@@ -114,7 +116,8 @@ function diskSidebar() { try { return JSON.parse(fs.readFileSync(SETTINGS_JSON, 
   console.log('  [diag] 托盘**展开**态 #cmd-trigger 宽 = ' + trigExp.w.toFixed(1) + 'px（托盘 position=' + trigExp.trayPos + '，顶栏底=' + trigExp.topbarBottom + '，托盘顶=' + trigExp.trayTop + '）');
   ok(trigExp.trayVis === true, 'A6a 托盘展开态：托盘可见（compact=false → 去掉 hidden）');
   ok(trigExp.trayPos === 'absolute', 'A6b ★ 托盘是绝对定位下拉（脱离文档流）', trigExp.trayPos);
-  ok(trigExp.w > 200, 'A6c ★ 托盘**展开**时中区命令入口未被挤压（下拉不占内联宽度）', 'w=' + trigExp.w.toFixed(1));
+  ok(trigExp.w >= trig.w - 0.5, 'A6c ★ 托盘**展开**时中区命令入口未被挤压（展开态宽度 ≥ 收起态，下拉不占内联宽度）',
+    'exp=' + trigExp.w.toFixed(1) + ' collapsed=' + trig.w.toFixed(1));
   ok(trigExp.trayTop >= trigExp.topbarBottom - 2, 'A6d 托盘下拉**浮在顶栏之下/底边齐平**（不撑高顶栏、不侵入顶栏）', 'trayTop=' + trigExp.trayTop + ' topbarBottom=' + trigExp.topbarBottom);
   await ev("settings.topbarCompact = true; applyTopbarCompact(); 1");
   await sleep(120);
@@ -144,11 +147,10 @@ function diskSidebar() { try { return JSON.parse(fs.readFileSync(SETTINGS_JSON, 
   ok(filtered.length >= 1 && filtered.some((l) => /大纲/.test(l)), 'E1 面板内搜「大纲」命中', J(filtered));
   await ev("document.getElementById('toc-panel').classList.add('hidden'); 1");
   await ev("(function(){var e=new KeyboardEvent('keydown',{key:'Enter',code:'Enter',bubbles:true,cancelable:true});document.getElementById('cmd-input').dispatchEvent(e);return true;})()");
-  await sleep(300);
+  const palClosed = await poll("document.getElementById('cmd-palette').classList.contains('hidden')", true, 2500);
   const tocOpen = await ev("!document.getElementById('toc-panel').classList.contains('hidden')");
-  const palClosed = await ev("document.getElementById('cmd-palette').classList.contains('hidden')");
   ok(tocOpen === true, 'E2 ★ 面板内执行「大纲」→ #toc-panel 打开（M2-b1 移入托盘后能力未丢）', 'tocOpen=' + tocOpen);
-  ok(palClosed === true, 'E3 命令执行后面板已自动关闭', 'closed=' + palClosed);
+  ok(palClosed === true, 'E3 命令执行后面板已自动关闭（轮询 ≤2.5s，消除固定 sleep 的时序抖动）', 'closed=' + palClosed);
   await ev("document.getElementById('toc-panel').classList.add('hidden'); 1"); // 复原
 
   // ========================================================================
