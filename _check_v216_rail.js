@@ -64,6 +64,13 @@ ok(MIG_RE.test(R), 'A4 ★ init 迁移：老配置（无 sidebarLevel）→ side
 ok(/settings\.sidebarCollapsed = settings\.sidebarLevel === 2;/.test(R), 'A5 ★ sidebarCollapsed 派生量回填 = (level === 2)');
 ok(/function sidebarLevelOf\(\) \{[\s\S]{0,200}?\(lv === 0 \|\| lv === 1 \|\| lv === 2\) \? lv : \(settings\.sidebarCollapsed \? 2 : 0\)/.test(R),
   'A6 sidebarLevelOf() 兜底（非法值回落布尔派生，防未归一路径）');
+// ★ 迁移必须在 main.js 读文件处做：defaults 已含 sidebarLevel:0，renderer 侧永远看不到「缺失」
+const MAIN_MIG = /const raw = JSON\.parse\(fs\.readFileSync\(settingsFile\(\), 'utf-8'\)\);[\s\S]{0,500}?if \(raw && raw\.sidebarLevel !== 0 && raw\.sidebarLevel !== 1 && raw\.sidebarLevel !== 2\) \{[\s\S]{0,200}?raw\.sidebarLevel = raw\.sidebarCollapsed \? 2 : 0;/;
+ok(MAIN_MIG.test(M), 'A7 ★ main.js loadSettings 老配置迁移（defaults 遮蔽缺失键的根因修复点）');
+ok(/raw\.sidebarCollapsed = raw\.sidebarLevel === 2;/.test(M), 'A8 main.js 回填派生量 sidebarCollapsed = (level === 2)');
+hasTeeth('A7 main.js 迁移',
+  (src) => MAIN_MIG.test(src),
+  M, M.replace('raw.sidebarLevel = raw.sidebarCollapsed ? 2 : 0;', 'raw.sidebarLevel = 0;'));
 hasTeeth('A4 迁移映射',
   (src) => MIG_RE.test(src),
   R, R.replace('settings.sidebarLevel = settings.sidebarCollapsed ? 2 : 0;', 'settings.sidebarLevel = 0;'));

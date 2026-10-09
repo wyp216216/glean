@@ -450,7 +450,17 @@ function bootstrap() {
     };
     let s = defaults;
     try {
-      s = Object.assign(defaults, JSON.parse(fs.readFileSync(settingsFile(), 'utf-8')));
+      const raw = JSON.parse(fs.readFileSync(settingsFile(), 'utf-8'));
+      // v2.16 M3-a：侧栏三档折叠老配置迁移——**必须在此处**做：defaults 已含 sidebarLevel:0，
+      //   一旦 Object.assign 就再区分不出「磁盘缺失该键」。磁盘无合法 sidebarLevel、只有布尔
+      //   sidebarCollapsed 时映射 true = 2（全隐藏）/ false = 0（卡片列）；随后回填派生量。
+      if (raw && raw.sidebarLevel !== 0 && raw.sidebarLevel !== 1 && raw.sidebarLevel !== 2) {
+        raw.sidebarLevel = raw.sidebarCollapsed ? 2 : 0;
+      }
+      if (raw && (raw.sidebarLevel === 0 || raw.sidebarLevel === 1 || raw.sidebarLevel === 2)) {
+        raw.sidebarCollapsed = raw.sidebarLevel === 2; // 派生量回填（名字保留：老门禁 /sidebarCollapsed/ 依赖）
+      }
+      s = Object.assign(defaults, raw);
     } catch {}
 
     // 旧配置迁移 / 首次启动自动登记候选库
