@@ -83,6 +83,11 @@ function getJson(url) { return new Promise((res, rej) => { http.get(url, (r) => 
   };
   const origLevel = await ev('sidebarLevelOf()');
   console.log('  [diag] 初始 sidebarLevel = ' + origLevel + '（磁盘=' + JSON.stringify(diskLevelRaw()) + '）');
+  // 侧效复原用（本探针会切库 / 切视图 / 打开文档，收尾必须还原，不留脏）
+  const origLib = await ev("document.getElementById('lib-select').value");
+  const origView = await ev('view');
+  const origRel = await ev('currentRel');
+  console.log('  [diag] 初始 lib=' + origLib + ' view=' + origView + ' rel=' + JSON.stringify(origRel));
 
   // ========================================================================
   if (EXPECT_LEVEL != null) {
@@ -162,22 +167,45 @@ function getJson(url) { return new Promise((res, rej) => { http.get(url, (r) => 
 
   // ========================================================================
   console.log('\n--- O. ★ 窄窗 + 长列表：圆标条自身可滚、不撑破侧栏 ---');
+  // 切到「文档最多」的库，让圆标条真正长（收尾在 G 复原库 / 视图 / 文档）
+  const libOpts = JSON.parse(await ev("(function(){var s=document.getElementById('lib-select');return JSON.stringify(Array.prototype.map.call(s.options,function(o){return o.value;}));})()"));
+  let bestLib = origLib, bestN = -1;
+  for (const v of libOpts) {
+    await ev("(function(){var s=document.getElementById('lib-select');s.value=" + JSON.stringify(v) + ";s.dispatchEvent(new Event('change'));return 1;})()");
+    await sleep(650);
+    const n = (await ev("(typeof flatFiles!=='undefined'?flatFiles.length:-1)")) || 0;
+    console.log('  [diag] 库 ' + v + ' 文档数 = ' + n);
+    if (n > bestN) { bestN = n; bestLib = v; }
+  }
+  await ev("(function(){var s=document.getElementById('lib-select');s.value=" + JSON.stringify(bestLib) + ";s.dispatchEvent(new Event('change'));return 1;})()");
+  await sleep(700);
+  await ev("setView('list'); 1"); await sleep(300);
   await setLevel(1);
   await send('Emulation.setDeviceMetricsOverride', { width: 900, height: 420, deviceScaleFactor: 1, mobile: false });
-  await sleep(400);
-  const ov = JSON.parse(await ev("(function(){var rd=document.getElementById('rail-dots');var sb=document.getElementById('sidebar');var sy=document.getElementById('sync-bar');var vh=window.innerHeight;var r=rd.getBoundingClientRect();var s=sb.getBoundingClientRect();return JSON.stringify({dots:document.querySelectorAll('#rail-dots .doc-dot').length,scrollH:rd.scrollHeight,clientH:rd.clientHeight,canScroll:rd.scrollHeight>rd.clientHeight,rdBottom:Math.round(r.bottom),sbBottom:Math.round(s.bottom),vh:vh,syncVis:sy.offsetParent!==null,syncBottom:Math.round(sy.getBoundingClientRect().bottom),sbH:Math.round(s.height)});})()"));
+  await sleep(500);
+  const ov = JSON.parse(await ev("(function(){var rd=document.getElementById('rail-dots');var sb=document.getElementById('sidebar');var sy=document.getElementById('sync-bar');var vh=window.innerHeight;var r=rd.getBoundingClientRect();var s=sb.getBoundingClientRect();return JSON.stringify({lib:document.getElementById('lib-select').value,docs:(typeof flatFiles!=='undefined'?flatFiles.length:'?'),itemsOnScreen:(typeof items!=='undefined'?items.length:'?'),dots:document.querySelectorAll('#rail-dots .doc-dot').length,scrollH:rd.scrollHeight,clientH:rd.clientHeight,canScroll:rd.scrollHeight>rd.clientHeight,rdBottom:Math.round(r.bottom),sbBottom:Math.round(s.bottom),vh:vh,syncVis:sy.offsetParent!==null,syncBottom:Math.round(sy.getBoundingClientRect().bottom),sbH:Math.round(s.height)});})()"));
   console.log('  [diag 窄窗溢出] ' + J(ov));
-  ok(ov.canScroll === true, 'O1 ★ 文档多 + 窄窗下 #rail-dots 自身溢出可滚（scrollHeight>clientHeight）', ov.scrollH + '>' + ov.clientH + ' dots=' + ov.dots);
+  ok(ov.dots >= 10, 'O0 ★ 已切到长列表库（圆标条文档数 ≥ 10，真·长列表）', 'lib=' + ov.lib + ' docs=' + ov.docs + ' dots=' + ov.dots);
+  ok(ov.canScroll === true, 'O1 ★ 长列表 + 窄窗下 #rail-dots 自身溢出可滚（scrollHeight>clientHeight）', ov.scrollH + '>' + ov.clientH + ' dots=' + ov.dots);
   ok(ov.sbBottom <= ov.vh + 1, 'O2 ★ #sidebar 不撑破视口（底边 ≤ 视口高）', 'sbBottom=' + ov.sbBottom + ' vh=' + ov.vh);
   ok(ov.syncVis === true && ov.syncBottom <= ov.vh + 1, 'O3 ★ 圆标条态底部区仍在视口内可触达（未 display:none / 未被挤出）', 'syncBottom=' + ov.syncBottom);
   await send('Emulation.clearDeviceMetricsOverride', {});
-  await sleep(250);
+  await sleep(300);
 
   // ========================================================================
-  console.log('\n--- G. 清理：侧栏档位复原为初始值 ---');
+  console.log('\n--- G. 清理：库 / 视图 / 文档 / 侧栏档位复原为初始值 ---');
+  await ev("(function(){var s=document.getElementById('lib-select');s.value=" + JSON.stringify(origLib) + ";s.dispatchEvent(new Event('change'));return 1;})()");
+  await sleep(700);
+  await ev("setView(" + JSON.stringify(origView) + "); 1"); await sleep(300);
+  if (origRel) { await ev("openFile(" + JSON.stringify(origRel) + ", true)"); await sleep(600); }
   await setLevel(origLevel);
   const back = await ev('sidebarLevelOf()');
+  const backLib = await ev("document.getElementById('lib-select').value");
+  const backView = await ev('view');
+  const backRel = await ev('currentRel');
   ok(back === origLevel, 'G1 侧栏档位已复原为初始值', origLevel + ' -> ' + back);
+  ok(backLib === origLib, 'G2 活动库已复原', origLib + ' -> ' + backLib);
+  ok(backView === origView && backRel === origRel, 'G3 视图 / 当前文档已复原（不留 lastFile 脏）', backView + ' / ' + JSON.stringify(backRel));
 
   console.log('\n============================================');
   console.log('  v2.16 M3-a 侧栏三级折叠真机探针：' + pass + ' 通过 / ' + fail + ' 失败');
