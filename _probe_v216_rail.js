@@ -135,6 +135,22 @@ function getJson(url) { return new Promise((res, rej) => { http.get(url, (r) => 
   ok((await ev("document.body.classList.contains('sidebar-listbar')")) === false, 'N10 全程无 sidebar-listbar 残留');
 
   // ========================================================================
+  console.log('\n--- N2. ★ #btn-sb-restore 语义 = 「恢复完整」（回 level 0），非循环下一档 ---');
+  await setLevel(1);
+  await ev("document.getElementById('btn-sb-restore').click(); 1"); await sleep(320);
+  const rb = JSON.parse(await clsOf());
+  const rbW = await ev("Math.round(document.getElementById('sidebar').getBoundingClientRect().width)");
+  console.log('  [diag » 点击后] ' + J(rb) + ' width=' + rbW);
+  ok(rb.lv === 0 && rb.rail === false && rb.collapsed === false,
+    'N11 ★ level 1 点 #btn-sb-restore → 回 level 0（完整卡片列；不再进 level 2「消失」）', 'lv=' + rb.lv + ' class=' + rb.cls);
+  ok(rbW === 320, 'N12 ★ 点 » 后 #sidebar 宽回 320px（完整卡片列）', 'w=' + rbW);
+  await setLevel(2);
+  const rv = JSON.parse(await ev("JSON.stringify({hidden:document.getElementById('btn-sb-restore').classList.contains('hidden'),vis:document.getElementById('btn-sb-restore').offsetParent!==null,hotzone:getComputedStyle(document.getElementById('sidebar-hotzone')).display})"));
+  ok(rv.hidden === true && rv.vis === false, 'N13 ★ level 2（整收）下 #btn-sb-restore 不可见（hidden；侧栏已移出屏）', 'hidden=' + rv.hidden);
+  ok(rv.hotzone === 'block', 'N14 level 2 下唤出通道 = #sidebar-hotzone（display:block；另有 ☰ / Ctrl+\\ 循环）');
+  await setLevel(0);
+
+  // ========================================================================
   console.log('\n--- W. ★ #sidebar 实测宽度 ---');
   const w0b = await ev("Math.round(document.getElementById('sidebar').getBoundingClientRect().width)");
   ok(w0b === 320, 'W1 ★ level 0 侧栏宽 = 320px（本稿不改宽度，--sidebar-w 仍是 320px）', 'w=' + w0b);

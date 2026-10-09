@@ -6,7 +6,8 @@
  *     sidebarLevelOf() 兜底；main.js 默认 sidebarLevel:0（不改 sidebarCollapsed 声明）
  *   B applyCollapse：body.sidebar-rail ⇔ level 1 / body.sidebar-collapsed ⇔ level 2；
  *     旧「列表条」sidebar-listbar + SIDEBAR_LISTBAR_VIEWS 已删净；AI 停靠尾行逐字保留
- *   C toggleSidebar：三档循环 (level+1)%3 + persist 两键；#btn-sb-restore 仅 level 1 显示
+ *   C toggleSidebar：三档循环 (level+1)%3 + persist 两键（入口 = #tb-sidebar-toggle / Ctrl+\）；
+ *     #btn-sb-restore 的 » = 「恢复完整」→ 固定回 level 0（不调 toggleSidebar）；仅 level 1 显示
  *   D 圆标条：#rail-dots 空容器在 #type-dock 之后；renderRailDots()：.doc-dot / .on / .g /
  *     railDotTitle 三件套 / 点击复用 openFile；容器 overflow-y:auto
  *   E CSS 段：zero 字面色值 / 只用既有字号档 / #type-dock DOM 结构未动 / body.side-tools-folded #type-dock 仍在
@@ -119,15 +120,31 @@ ok(/const next = \(sidebarLevelOf\(\) \+ 1\) % 3;/.test(TG), 'C1 ★ 三档循�
 ok(/persist\(\{ sidebarLevel: next, sidebarCollapsed: next === 2 \}\);/.test(TG),
   'C2 ★ persist 同时落 sidebarLevel 与派生 sidebarCollapsed');
 ok(/applyCollapse\(\);/.test(TG) && /syncFabItems\(\);/.test(TG), 'C3 仍走 applyCollapse + syncFabItems（收口不变）');
-// 三入口只调 toggleSidebar（不复制逻辑）
+// v2.16 M3-a 修（team-lead 裁定）：入口分流 —— #tb-sidebar-toggle / Ctrl+\ 走三档循环；
+//   #btn-sb-restore 的 » = 「恢复完整」，固定回 level 0（点击不得再进 level 2）
 const eTb = /if \(tbSidebarToggleEl\) tbSidebarToggleEl\.addEventListener\('click', \(e\) => \{ e\.stopPropagation\(\); toggleSidebar\(\); \}\);/.test(R);
-const eRe = /if \(btnSbRestore\) btnSbRestore\.addEventListener\('click', \(e\) => \{ e\.stopPropagation\(\); toggleSidebar\(\); \}\);/.test(R);
 const eKey = /if \(e\.shiftKey\) toggleTopbar\(\);\s*else toggleSidebar\(\);/.test(R);
-ok(eTb && eRe && eKey, 'C4 ★ 三入口（#tb-sidebar-toggle / #btn-sb-restore / Ctrl+\\）均只调 toggleSidebar()',
-  'tb=' + eTb + ' restore=' + eRe + ' key=' + eKey);
+// #btn-sb-restore 监听体（从 addEventListener 到 syncFabItems(); });）
+const RESTORE_BODY = (R.match(/if \(btnSbRestore\) btnSbRestore\.addEventListener\('click'[\s\S]*?syncFabItems\(\);\s*\}\);/) || [''])[0];
+ok(eTb && eKey, 'C4a ★ #tb-sidebar-toggle 与 Ctrl+\\ 走三档循环（只调 toggleSidebar()）', 'tb=' + eTb + ' key=' + eKey);
+ok(RESTORE_BODY.length > 50 && /persist\(\{ sidebarLevel: 0, sidebarCollapsed: false \}\);/.test(RESTORE_BODY),
+  'C4b ★ #btn-sb-restore 点击 = 回 level 0（persist sidebarLevel:0 + 派生 sidebarCollapsed:false 同时写）');
+ok(RESTORE_BODY.length > 50 && RESTORE_BODY.indexOf('toggleSidebar()') < 0,
+  'C5 ★ #btn-sb-restore 监听体内零 toggleSidebar()（脱离三档循环 —— 点「展开」不再「消失」）',
+  'len=' + RESTORE_BODY.length);
 hasTeeth('C1 三档循环',
   (src) => /const next = \(sidebarLevelOf\(\) \+ 1\) % 3;/.test(src),
   R, R.replace('const next = (sidebarLevelOf() + 1) % 3;', 'const next = settings.sidebarCollapsed ? 0 : 2;'));
+hasTeeth('C4b » 回 level 0',
+  (src) => (src.match(/if \(btnSbRestore\) btnSbRestore\.addEventListener\('click'[\s\S]*?syncFabItems\(\);\s*\}\);/) || [''])[0].indexOf('sidebarLevel: 0') >= 0,
+  R, R.replace('persist({ sidebarLevel: 0, sidebarCollapsed: false }); // 派生量必须同时写（applyCollapse 依赖）',
+    'persist({ sidebarLevel: (sidebarLevelOf() + 1) % 3, sidebarCollapsed: (sidebarLevelOf() + 1) % 3 === 2 });'));
+hasTeeth('C5 » 脱离循环',
+  (src) => {
+    const b = (src.match(/if \(btnSbRestore\) btnSbRestore\.addEventListener\('click'[\s\S]*?syncFabItems\(\);\s*\}\);/) || [''])[0];
+    return b.length > 50 && b.indexOf('toggleSidebar()') < 0;
+  },
+  R, R.replace("  syncFabItems();\n});\n// v2.16 M2-b2：顶栏左区常驻", "  syncFabItems();\n  toggleSidebar();\n});\n// v2.16 M2-b2：顶栏左区常驻"));
 
 // ============================================================================
 section('D. 圆标条：#rail-dots 容器 + renderRailDots()');
@@ -226,8 +243,8 @@ ok((fabBlock.match(/\{ id: '/g) || []).length === 12, 'F4 ★ FAB_ACTIONS 仍恰
   'n=' + (fabBlock.match(/\{ id: '/g) || []).length);
 ok(/id="tb-sidebar-toggle" class="tb-ic" title="侧栏 三档切换（Ctrl\+\\）"/.test(H),
   'F5 #tb-sidebar-toggle title 同步（index.html）');
-ok(/id="btn-sb-restore" class="hidden" title="侧栏 三档切换（Ctrl\+\\）"/.test(H),
-  'F6 #btn-sb-restore title 同步（index.html）');
+ok(/id="btn-sb-restore" class="hidden" title="展开侧栏（回完整卡片列）"/.test(H),
+  'F6 ★ #btn-sb-restore title = 「展开侧栏（回完整卡片列）」（不再暗示 Ctrl+\\ 循环 —— » 语义是恢复完整）');
 ok(/:root \{ --sidebar-w: 320px; \}/.test(S), 'F7 ★ --sidebar-w 仍 320px（本稿不改侧栏宽度，留 M3-b）');
 ok(/if \(act\.id === 'sidebar'\) on = sidebarLevelOf\(\) !== 2;/.test(R),
   'F8 FAB sidebar 选中态改判 level !== 2（level 0/1 均视为可见）');

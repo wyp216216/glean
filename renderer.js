@@ -11326,14 +11326,21 @@ const railDotsEl = el('rail-dots');
 const btnSbRestore = el('btn-sb-restore');
 function toggleSidebar() {
   // v2.16 M3-a：三档循环 0 → 1 → 2 → 0（取代原「开/收」两态）。
-  //   三个入口（#tb-sidebar-toggle / #btn-sb-restore / Ctrl+\）全部只调本函数，不复制逻辑。
+  //   三档循环的两个入口 = #tb-sidebar-toggle 与 Ctrl+\；#btn-sb-restore 是「恢复完整」钮，不在此列（见下）。
   const next = (sidebarLevelOf() + 1) % 3;
   persist({ sidebarLevel: next, sidebarCollapsed: next === 2 });
   applyCollapse();
   syncFabItems();
 }
-// v2.9 → v2.16 M3-a：图标条态（level 1）下的「» 」钮（完整侧栏 → 下一档）
-if (btnSbRestore) btnSbRestore.addEventListener('click', (e) => { e.stopPropagation(); toggleSidebar(); });
+// v2.16 M3-a 修（team-lead 裁定）：» 的字形语义与 v2.9 既有语义都是「恢复完整侧栏」。三档循环里
+//   它在 level 1（48px 圆标条）调 toggleSidebar() 会进 level 2（整收）→ 点「展开」反而「消失」，反直觉。
+//   故本钮固定 = 回 level 0（完整卡片列）；三档循环只由 #tb-sidebar-toggle 与 Ctrl+\ 承担。
+if (btnSbRestore) btnSbRestore.addEventListener('click', (e) => {
+  e.stopPropagation();
+  persist({ sidebarLevel: 0, sidebarCollapsed: false }); // 派生量必须同时写（applyCollapse 依赖）
+  applyCollapse();
+  syncFabItems();
+});
 // v2.16 M2-b2：顶栏左区常驻「侧栏 三档切换」钮（设计稿 .tb-ic「☰」）——复用 toggleSidebar()，不复制逻辑。
 //   与 #btn-sb-restore 同一入口（单一真源：settings.sidebarLevel → applyCollapse → body class）。
 const tbSidebarToggleEl = el('tb-sidebar-toggle');

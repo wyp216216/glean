@@ -64,8 +64,9 @@
          仅在 body.sidebar-rail 下可见（卡片列 / 全隐藏两档 display:none，侧栏宽度与卡片列不受影响）。 -->
     <div id="rail-dots" class="rail-dots"></div>
     <!-- v2.9 用户验证反馈；v2.16 M3-a：中间档由「列表条」改为「48px 首字圆标条」，
-         本钮保留为**图标条态**（body.sidebar-rail）的 » 入口，仅该档可见 -->
-    <button id="btn-sb-restore" class="hidden" title="侧栏 三档切换（Ctrl+\）">»</button>
+         本钮保留为**图标条态**（body.sidebar-rail）的 » 入口，仅该档可见；
+         M3-a 修：» 语义 = 「恢复完整」（点它直接回完整卡片列 level 0），不是三档循环的下一档 -->
+    <button id="btn-sb-restore" class="hidden" title="展开侧栏（回完整卡片列）">»</button>
     <div id="tree" class="pane"></div>
     <div id="list" class="pane hidden"></div>
     <!-- v2.8 #4：待办聚合视图（规范五）——与 #tree/#list 同级的主数据面板；
