@@ -618,15 +618,10 @@ body.side-tools-folded #lib-path {
               visibility var(--motion-normal),
               padding var(--motion-normal) var(--ease-inout);
 }
-body.side-tools-folded #type-dock {
-  max-height: 0;
-  opacity: 0;
-  visibility: hidden;
-  padding-top: 0;
-  padding-bottom: 0;
-  overflow: hidden;
-  border-bottom: none;
-}
+/* v2.16 M1-b：「三不」语义 —— 固定工作台入口区不随左栏折叠消失，原「折叠态整块收起
+   #type-dock」的三条规则（max-height:0 / opacity:0 / visibility:hidden）已删除；
+   新的折叠态样式（图标竖排 + 徽标缩为小圆点）集中在下方
+   「v2.16 M1-b：固定工作台入口区（#type-dock 升级）」块内（含 body.side-tools-folded #type-dock）。 */
 
 /* ---------- v2.7 R3：类型工具列 ----------
    常显在侧栏（不随 #side-tools 折叠一起消失）——「类型 → 归档路径」的直达入口。
@@ -679,6 +674,51 @@ body.side-tools-folded #type-dock {
   opacity: 0;
 }
 .type-row:hover .tadd, .type-row:focus-within .tadd { opacity: 1; }
+
+/* ===== v2.16 M1-b：固定工作台入口区（#type-dock 升级） =====
+   ① 统一 24×24 线性图标（renderer buildTypeIcon 直建 SVG；stroke=currentColor 随 .type-row
+      的 color 走 → 零字面色值、天然主题安全）。vm 门禁 stub 无 createElementNS → 退回 emoji
+      文本，下列规则自然不生效（门禁渲染结果与改动前一致）。
+   ② 徽标 / 路径的绑定态：命中绑定目录时徽标走强调色；绑定目录在所有库之外时路径列走 warning。
+   ③ 「三不」之二：不随左栏折叠消失 —— 折叠态 4 图标竖排置顶（不下沉、不变形），.tn/.tp/.tadd
+      隐藏，徽标缩为小圆点（不再显示数字）。 */
+.type-row .ti { display: flex; align-items: center; justify-content: center; }
+.type-row .ti-ico { width: 18px; height: 18px; display: block; }
+/* 徽标命中绑定目录口径（有值）→ 强调色强调；无值/未取到仍走上方 .type-row .tc 的 --text-dim */
+.type-row .tc.wb-has { color: var(--accent); }
+/* 绑定目录在所有库之外（insideLib === null）→ 路径列 warning 前景（设计稿点名要提示） */
+.type-row .tp.warn-out { color: var(--warning); }
+
+body.side-tools-folded #type-dock {
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+body.side-tools-folded #type-dock .type-row {
+  position: relative;
+  justify-content: center;
+  gap: 0;
+  padding: 6px 0;
+}
+body.side-tools-folded #type-dock .type-row .tn,
+body.side-tools-folded #type-dock .type-row .tp,
+body.side-tools-folded #type-dock .type-row .tadd { display: none; }
+body.side-tools-folded #type-dock .type-row .tc { display: none; }
+/* count > 0 → 小圆点（font-size:0 让数字不占位；背景走 --accent，无新增色） */
+body.side-tools-folded #type-dock .type-row .tc.wb-has {
+  display: block;
+  position: absolute;
+  top: 4px;
+  left: 50%;
+  margin-left: 5px;
+  width: 7px;
+  height: 7px;
+  font-size: 0;
+  border-radius: 50%;
+  background: var(--accent);
+}
+/* ===== /v2.16 M1-b 固定工作台入口区样式段 =====
+   上段为本批新增样式，**一律零字面色值**（全走既有变量表）；
+   _check_v216_typedock.js 会剥注释后扫本段的十六进制 / rgb() / hsl() 字面量。 */
 
 .view-row {
   display: flex;
@@ -2963,8 +3003,9 @@ body.sidebar-collapsed #sidebar { margin-left: -320px; }
 /* v2.9 用户验证反馈：列表类视图收侧栏 → 收成「列表条」——导航件全藏，#list 卡片列表
    留在屏上可继续点开文档；恢复入口 #btn-sb-restore 右上角常显。树 / 待办仍走整收。 */
 body.sidebar-listbar #sidebar { margin-left: 0; position: relative; }
+/* v2.16 M1-b：「三不」语义 —— 固定工作台入口区（#type-dock）**不随左栏折叠消失**，
+   故从下列 display:none 列表移除（原四项：.sidebar-head / #type-dock / #sync-bar / .dir-hint）。 */
 body.sidebar-listbar #sidebar .sidebar-head,
-body.sidebar-listbar #sidebar #type-dock,
 body.sidebar-listbar #sidebar #sync-bar,
 body.sidebar-listbar #sidebar .dir-hint { display: none; }
 #btn-sb-restore {

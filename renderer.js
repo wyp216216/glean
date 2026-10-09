@@ -618,6 +618,64 @@ const TYPE_DEFS = [
 ];
 function typeDef(key) { return TYPE_DEFS.find((d) => d.key === key) || null; }
 function typeDefByLabel(label) { return TYPE_DEFS.find((d) => d.label === label) || null; }
+
+// ===== v2.16 M1-b：固定工作台入口区 —— 统一 24×24 线性图标 =====
+// 数据取自 docs/设计稿/v2.16 视觉重构（小张）.html:551-554。stroke=currentColor → 色随 .type-row
+// 的 color 走，**零字面色值**、天然主题安全。TYPE_DEFS[].icon（emoji）保留不动（其它消费点未知）。
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const TYPE_ICONS = {
+  diary: [
+    ['rect', { x: '4', y: '5.5', width: '16', height: '14.5', rx: '2.5' }],
+    ['path', { d: 'M4 10h16' }],
+    ['path', { d: 'M8.5 3.5v4M15.5 3.5v4' }],
+    ['circle', { cx: '12', cy: '15', r: '1.7' }],
+  ],
+  note: [
+    ['path', { d: 'M6.5 4h7l4 4v12h-11z' }],
+    ['path', { d: 'M13.5 4v4h4' }],
+    ['path', { d: 'M9.5 13h5M9.5 16.5h3' }],
+  ],
+  meeting: [
+    ['circle', { cx: '9.5', cy: '9', r: '2.7' }],
+    ['path', { d: 'M4.6 18.2c0-2.7 2.1-4.5 4.9-4.5s4.9 1.8 4.9 4.5' }],
+    ['circle', { cx: '16.8', cy: '10.3', r: '2.1' }],
+    ['path', { d: 'M14.1 17.9c.3-2 1.5-3.2 3-3.2 1.4 0 2.4 1.1 2.7 3.2' }],
+  ],
+  todo: [
+    ['rect', { x: '4.5', y: '4.5', width: '15', height: '15', rx: '3.2' }],
+    ['path', { d: 'M8.4 12.2l2.6 2.7 4.7-5.4' }],
+  ],
+};
+/**
+ * 建一枚 24×24 线性图标 DOM（不经 index.html 的 <symbol>/<use>，免得动被钉死的 <head>）。
+ * ★ 防御：vm 门禁 stub（_check_v28/v29）只实现 document.createElement，**没有 createElementNS**
+ *   → 返回 null，调用方退回 emoji 文本，保证 vm 环境渲染结果与改动前一致（门禁不红）。
+ */
+function buildTypeIcon(key) {
+  const spec = TYPE_ICONS[key];
+  if (!spec) return null;
+  if (typeof document === 'undefined' || !document || typeof document.createElementNS !== 'function') return null;
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('class', 'ti-ico');
+  svg.setAttribute('aria-hidden', 'true');
+  const g = document.createElementNS(SVG_NS, 'g');
+  g.setAttribute('fill', 'none');
+  g.setAttribute('stroke', 'currentColor');
+  g.setAttribute('stroke-width', '1.6');
+  g.setAttribute('stroke-linecap', 'round');
+  g.setAttribute('stroke-linejoin', 'round');
+  for (const pair of spec) {
+    const node = document.createElementNS(SVG_NS, pair[0]);
+    for (const k in pair[1]) node.setAttribute(k, pair[1][k]);
+    g.appendChild(node);
+  }
+  svg.appendChild(g);
+  return svg;
+}
+// 固定工作台绑定快照（workbench:get 的 items 按 key 索引）；null = 未取到 → 渲染退回库内计数
+let workbenchState = null;
+
 // 归档路径（相对当前库）：用户可在类型工具列右键修改；缺省回落到定义里的 defPath
 function typePathOf(key) {
   const m = (settings.typePaths && typeof settings.typePaths === 'object') ? settings.typePaths : {};
@@ -2535,6 +2593,9 @@ libSelect.addEventListener('change', async () => {
   clearAiRefs(); // v2.10 C：引用 rel 属于旧库，切库即清（不产生跨库悬空引用）
   loadAiAgents(); // v2.10 A：技能库列表跟着当前库走（验收 7）
   await refresh();
+  // v2.16 M1-b：换库补一次工作台重算——现状 refresh() 只经 renderTypeChips 末尾间接刷 type-dock，
+  //   未绑定的类型要按「当前库 + 相对目录」回落，路径与计数都必须随库更新，故此处显式补一次。
+  renderTypeDock();
   autoExpandRootDirs();
   renderTree();
   // v2.9 P3：切库补开不是「用户主动打开文档」→ 传 keepOverview，类型视图下总览继续接管（§E3 边界 1）
@@ -3419,11 +3480,14 @@ function renderTypeDock() {
     const row = document.createElement('div');
     // v2.9 P2：active 跟 view 走（四类内容视图入口形态统一，不再出现「待办在别处」的不一致）
     row.className = 'type-row' + (view === d.key ? ' active' : '');
+    row.dataset.wbKey = d.key; // v2.16 M1-b：供 refreshWorkbench 就地回写（不重建整列）
     row.title = d.label + ' · 进类型视图（归档到「' + path + '」）\n点击进入视图 · ＋ 新建 · 右键改路径';
 
     const ic = document.createElement('span');
     ic.className = 'ti';
-    ic.textContent = d.icon;
+    // v2.16 M1-b：统一 24×24 线性图标（vm stub 无 createElementNS → 退回 emoji，行为不变）
+    const ico = buildTypeIcon(d.key);
+    if (ico) ic.appendChild(ico); else ic.textContent = d.icon;
     const nm = document.createElement('span');
     nm.className = 'tn';
     nm.textContent = d.label;
@@ -3455,6 +3519,69 @@ function renderTypeDock() {
     row.appendChild(tp);
     row.appendChild(add);
     typeDockEl.appendChild(row);
+  }
+  // v2.16 M1-b：骨架渲染后**非阻塞**拉绑定信息，回来后就地回写 .tc/.tp/title（不重建整列，避免抖动）
+  refreshWorkbench();
+}
+/**
+ * v2.16 M1-b：拉取固定工作台绑定信息（绑定路径 / 是否存在 / 库内归属 / 各口径计数）。
+ *   防御：vm 门禁 stub（_check_v28/v29）的 window.api 无 workbenchGet → 直接返回，
+ *   workbenchState 保持 null → 渲染退回库内计数，行为与改动前一致；失败静默降级，不抛。
+ */
+async function refreshWorkbench() {
+  if (!window.api || typeof window.api.workbenchGet !== 'function') return;
+  let res = null;
+  try { res = await window.api.workbenchGet(); } catch (_) { return; }
+  if (!res || !res.ok || !Array.isArray(res.items)) return;
+  const next = {};
+  for (const it of res.items) if (it && it.key) next[it.key] = it;
+  workbenchState = next;
+  paintWorkbenchInPlace();
+}
+/**
+ * 徽标文本（派单稿 §2 口径）：todo→open / meeting→本周文件数 / note→总数 / diary→今日未写则「未写」。
+ * 返回 null = 无数据（调用方退回库内计数）或该类型无数值可示。
+ */
+function workbenchBadgeOf(key) {
+  const it = workbenchState && workbenchState[key];
+  if (!it || !it.count) return null;
+  const c = it.count;
+  if (key === 'todo') return String(c.open || 0);
+  if (key === 'meeting') return String(c.week || 0);
+  if (key === 'note') return String(c.total || 0);
+  if (key === 'diary') return c.today ? '' : '未写';
+  return String(c.total || 0);
+}
+/** 徽标是否「有值」（折叠态据此缩为小圆点）：数字 0 / 空串 → 无值 */
+function workbenchBadgeOn(key) {
+  const t = workbenchBadgeOf(key);
+  return t !== null && t !== '' && t !== '0';
+}
+/** 把 workbenchState 就地回写到现有 4 行（不重建整列 → 不抖动） */
+function paintWorkbenchInPlace() {
+  if (!typeDockEl || !workbenchState) return;
+  const rows = typeDockEl.querySelectorAll('.type-row');
+  for (const row of rows) {
+    const key = (row.dataset && row.dataset.wbKey) ? row.dataset.wbKey : null;
+    const d = typeDef(key);
+    const it = key ? workbenchState[key] : null;
+    if (!d || !it) continue;
+    const badge = workbenchBadgeOf(key);
+    const outRow = !it.fallback && !it.insideLib; // 绑定目录在所有库之外 → warning 态
+    const pathText = it.fallback ? ('跟当前库 · ' + typePathOf(key)) : (it.path || '');
+    const ct = row.querySelector('.tc');
+    if (ct) {
+      ct.textContent = badge === null ? '' : String(badge);
+      ct.classList.toggle('wb-has', workbenchBadgeOn(key));
+    }
+    const tp = row.querySelector('.tp');
+    if (tp) {
+      tp.textContent = pathText;
+      tp.title = it.path || '';
+      tp.classList.toggle('warn-out', outRow);
+    }
+    row.title = d.label + ' · 进类型视图（' + pathText + '）\n点击进入视图 · ＋ 新建 · 右键改路径'
+      + (outRow ? '\n⚠ 库外目录：不参与索引 / 搜索 / 同步' : '');
   }
 }
 // 类型归档路径配置入口：右键类型行（相对当前库的文件夹名，支持多级如 日记/2026）
