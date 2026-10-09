@@ -873,7 +873,9 @@ function bootstrap() {
 
   // ---------- 文件读写 ----------
   let hlBlockCount = 0; // R10 限流计数（每篇 parse 前重置；>80 块回落纯文本）
-  function renderMarkdown(raw) {
+  // v2.14 M1 修：第 2 参 docRel = 当前文档的库内相对路径（Markdown 相对图按**文档所在目录**解析的基准）。
+  //   缺 docRel 时退化为按库根解析（老调用 file:preview 等不炸）。
+  function renderMarkdown(raw, docRel) {
     hlBlockCount = 0;
     try {
       const { marked } = require('marked');
@@ -882,6 +884,23 @@ function bootstrap() {
       let hljs = null;
       try { hljs = require('highlight.js/lib/common'); } catch {}
       const escHl = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      // v2.14 M1：属性转义 + 库内相对图路径判据 + 相对路径 → file:// URL
+      const escAttr = (s) => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      // 判据（正向白名单）：非空、不以 / \ # ? 开头、不以 // 开头、不匹配 scheme（^[a-z][a-z0-9+.-]*:）。
+      //   → 命中即「库内相对路径」；http/https/data/file/blob/mailto/绝对路径一律不算（原样返回）。
+      const isLibRelImg = (s) => {
+        if (!s) return false;
+        if (/^[\/\\#?]/.test(s)) return false;
+        if (s.startsWith('//')) return false;
+        if (/^[a-zA-Z][a-zA-Z0-9+.\-]*:/.test(s)) return false;
+        return true;
+      };
+      // 相对路径 → 绝对 file:// URL：库根 + 相对路径，反斜杠转正斜杠，**逐段** encodeURIComponent（保留 / 分隔）
+      const toFileUrl = (libPath, rel) => {
+        const base = String(libPath).replace(/\\/g, '/').replace(/\/+$/, '').replace(/^\/+/, '');
+        const segs = String(rel).replace(/\\/g, '/').split('/').filter(Boolean).map(encodeURIComponent);
+        return 'file:///' + base + '/' + segs.join('/');
+      };
       // v2.4 F1：[[wiki 链接]] → <a class="wikilink">。自定义 inline token（比正则替换 html 可靠，
       // 代码块/行内代码内不误伤）；跳转由渲染层解析库内文件。
       marked.use({
@@ -925,6 +944,33 @@ function bootstrap() {
             } catch {}
             return '<pre><code>' + escHl(text) + '</code></pre>';
           },
+          // v2.14 M1：库内相对图路径 → 绝对 file:// URL（**只在主进程做这一层改写**，渲染层不二次改写）。
+          //   基准 = **文档所在目录**（docRel 的 dirname，Markdown 语义）；缺 docRel 时退化=库根。
+          //   非库内相对路径（外链/data/绝对）**原样返回**；无 activeLib 或库目录不存在时原样返回、不抛异常。
+          //   ★ 越界防护：docDir+raw 经 path.posix.normalize 折叠 ./ 与 ../，若逃出库根（以 .. 起头）
+          //      → **原样返回 raw**（不拼 file://），拒绝读库外任意本地图（与 safeJoin 的 PATH_ESCAPE 同口径）。
+          image(token) {
+            let href, title, alt;
+            if (token && typeof token === 'object') { href = token.href; title = token.title; alt = token.text; }
+            else { href = arguments[0]; title = arguments[1]; alt = arguments[2]; }
+            const raw = String(href == null ? '' : href);
+            let src = raw;
+            if (isLibRelImg(raw)) {
+              try {
+                const lib = activeLib();
+                if (lib && lib.path && fs.existsSync(lib.path)) {
+                  const d = docRel ? path.posix.dirname(String(docRel).replace(/\\/g, '/')) : '';
+                  let relFromRoot = (d && d !== '.') ? d + '/' + raw : raw;
+                  relFromRoot = path.posix.normalize(relFromRoot); // 折叠 ./ 与 ../
+                  if (!relFromRoot.startsWith('..')) src = toFileUrl(lib.path, relFromRoot);
+                  // 逃出库根 → 保持 src = raw（不拼 file://）
+                }
+              } catch (_) { src = raw; }
+            }
+            const t = title == null ? '' : String(title);
+            const a = alt == null ? '' : String(alt);
+            return '<img src="' + escAttr(src) + '" alt="' + escAttr(a) + '"' + (t ? ' title="' + escAttr(t) + '"' : '') + '>';
+          },
         } : undefined,
       });
       return marked.parse(raw, { breaks: false, gfm: true });
@@ -959,17 +1005,19 @@ function bootstrap() {
     return {
       ok: true,
       raw,
-      html: isTxt ? txtToHtml(raw) : renderMarkdown(raw),
+      html: isTxt ? txtToHtml(raw) : renderMarkdown(raw, rel),
       docKind: isTxt ? 'txt' : 'md',
       mtime: fs.statSync(abs).mtimeMs,
       rel,
     };
   });
 
-  // v2.2 #8 编辑预览：入参 {content} → { ok, html }；渲染配置与 file:read 同源（marked breaks:false, gfm:true）
+  // v2.2 #8 编辑预览：入参 {content, rel} → { ok, html }；渲染配置与 file:read 同源（marked breaks:false, gfm:true）
+  //   v2.14 M1 修：透传 rel 作 renderMarkdown 第 2 参 → 预览态相对图也按**文档所在目录**解析
   ipcMain.handle('file:preview', (_e, args) => {
     const content = args && typeof args === 'object' ? String(args.content == null ? '' : args.content) : String(args == null ? '' : args);
-    return { ok: true, html: renderMarkdown(content) };
+    const rel = args && typeof args === 'object' ? args.rel : undefined;
+    return { ok: true, html: renderMarkdown(content, rel) };
   });
 
   ipcMain.handle('file:write', (_e, rel, content) => {

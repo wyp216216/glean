@@ -25,8 +25,9 @@ contextBridge.exposeInMainWorld('api', {
 
   // 文件操作
   readFile: (rel) => ipcRenderer.invoke('file:read', rel),
-  // v2.2 #8 编辑预览：{content} → {ok, html}（主进程 marked 渲染，渲染层零 nodeIntegration）
-  previewFile: (content) => ipcRenderer.invoke('file:preview', { content }),
+  // v2.2 #8 编辑预览：{content, rel} → {ok, html}（主进程 marked 渲染，渲染层零 nodeIntegration）
+  //   v2.14 M1 修：转发第 2 参 rel → 预览态相对图按文档目录解析
+  previewFile: (content, rel) => ipcRenderer.invoke('file:preview', { content, rel }),
   // v2.2 #7 阅读背景：无参 = 弹选图对话框；传路径 = 读回该背景 dataURL（启动恢复，不弹框）
   pickBackground: (existingPath) => ipcRenderer.invoke('app:pick-background', existingPath),
   // v2.2 #13 顶栏随主题：切主题时下发 {color,symbolColor}（Win10 老版本不支持时主进程静默降级）
@@ -87,6 +88,11 @@ contextBridge.exposeInMainWorld('api', {
   uploadImage: (args) => ipcRenderer.invoke('image:upload', args),
   uploadImageFromDataUrl: (args) => ipcRenderer.invoke('image:uploadData', args),
   listImageRepo: (args) => ipcRenderer.invoke('image:list', args),
+
+  // ---------- v2.14 M1：库内本地图（assets/；挂 sync/index.js，非 main.js → handle 计数不变） ----------
+  // assets:save 主进程生成文件名 + sha256 去重 + safeJoin 限 assets/；assets:import 读库内图字节 → dataURL
+  assetsSave: (args) => ipcRenderer.invoke('assets:save', args),
+  assetsImport: (args) => ipcRenderer.invoke('assets:import', args),
 
   // ---------- v2.4（docs/v2/12 需求） ----------
   // F1 日记本：按日期确保存在（无则用模板创建），返回 { ok, rel }

@@ -1830,7 +1830,8 @@ async function renderPreview() {
   }
   let html = '';
   try {
-    const r = await window.api.previewFile(content);
+    // v2.14 M1 修：透传 currentRel → 预览态相对图按文档目录解析（与阅读态同口径）
+    const r = await window.api.previewFile(content, currentRel);
     if (r && r.ok) html = r.html || '';
   } catch (_) { html = ''; }
   if (seq !== previewSeq) return; // 渲染在途时新输入合并（取最新内容，不排队）
@@ -5062,6 +5063,21 @@ const AI_TOOL_DECISIONS = ['once', 'session', 'always', 'deny'];
 function aiToolDecisionsFor(level) {
   return (aiToolRiskLevel(level) === 'danger') ? ['deny', 'once'] : ['deny', 'session', 'always', 'once'];
 }
+// —— v2.14 M1：库内相对路径互转（以「文档所在目录」为基准，Markdown 相对图语义）——
+//   入参 docRel = 当前文档库内相对路径（如 'notes/a.md'）；targetLibRel = 目标文件库内相对路径
+//   （如 'assets/x.png'）。返回「从文档目录到目标」的相对路径（以 / 分段求公共前缀，其余用 .. 回退）。
+//   纯函数：零外部依赖，供门禁用 new Function 抽取做真值单测。
+function relFromDoc(docRel, targetLibRel) {
+  const seg = (p) => String(p == null ? '' : p).replace(/\\/g, '/').split('/').filter((x) => x && x !== '.');
+  const docSegs = seg(docRel);
+  docSegs.pop(); // 去掉文件名，剩「文档目录」段
+  const tSegs = seg(targetLibRel);
+  let i = 0;
+  while (i < docSegs.length && i < tSegs.length && docSegs[i] === tSegs[i]) i++;
+  const up = new Array(docSegs.length - i).fill('..');
+  const out = up.concat(tSegs.slice(i));
+  return out.length ? out.join('/') : '.';
+}
 /* v2.13_M2.3b_PURE_END */
 //   ------------------------------------------------------------------
 //   运行时状态（模块级单变量；不跨请求泄漏）
@@ -7390,6 +7406,8 @@ function showCtxMenu(x, y, node) {
     addCtxItem('导出为 HTML', () => doExport('html', node.rel));
     addCtxItem('导出为 PDF', () => doExport('pdf', node.rel));
   } else if (node.kind === 'sync-image') {
+    // v2.14 M1：**默认路径** = 存进库内 assets（本地图为主）；放第一条
+    addCtxItem('保存到库内 assets', () => saveToAssets(node.path));
     // 图床上传（§5.1 + v2.1 §13.2）：平台感知守卫——Gitee 槽仅认令牌（账密/SSH 不适用 REST）
     const st = lastSyncStatus;
     const configured = st && st.configured && imageCredsReady();
@@ -7764,7 +7782,7 @@ const btnSyncNow = el('btn-sync-now');
 let syncBusy = false;          // 前端镜像 inFlight（按钮 spinner / 防重入）
 let lastSyncStatus = null;     // getSyncStatus 缓存
 let syncCfgCache = null;       // getSyncConfig 缓存（v2.1：图床平台感知守卫用）
-let pasteHintShown = false;    // 未配置时粘贴图提示每次会话只弹一次（§5.2）
+// v2.14 M1：pasteHintShown 已移除——粘贴不再依赖「图床是否配置」，默认直接存库内 assets
 
 // v2.1 §13.2：图床槽平台感知（账密/SSH 都不适用于 REST 上传，仅令牌可用）
 function imageCredsReady() {
@@ -9146,6 +9164,52 @@ async function uploadAndReplace(oldPath) {
   }
 }
 
+// v2.14 M1：把**库内本地图**规范化进 assets/（主进程生成规范文件名 + sha256 去重），并替换文中路径。
+//   与 uploadAndReplace 同款「替换语义」，但目标是本地路径而非外链。读盘只在主进程（assets:import）。
+async function saveToAssets(oldPath) {
+  if (!activeLibId) { toast('请先在左侧选择一个文档库', true); return; }
+  const base = String(oldPath).split(/[\\/]/).pop();
+  toast('正在保存 ' + base + ' 到库内 assets…');
+  try {
+    const imp = await window.api.assetsImport({ libraryId: activeLibId, rel: oldPath });
+    if (!imp.ok || !imp.data || !imp.data.dataUrl) { toast(syncErrText(imp), true); return; }
+    const r = await window.api.assetsSave({ libraryId: activeLibId, dataUrl: imp.data.dataUrl });
+    if (!r.ok || !r.data || !r.data.rel) { toast(syncErrText(r), true); return; }
+    const oldRel = imp.data.rel;   // 主进程归一后的库内相对路径（文中待替换路径的真源）
+    // v2.14 M1 修：新路径以**文档目录**为基准；匹配时兼容旧的「库根基准」写法（两种都试）
+    const newRel = relFromDoc(currentRel, r.data.rel);
+    const needles = [];
+    const nDoc = relFromDoc(currentRel, oldRel);
+    if (nDoc && needles.indexOf(nDoc) < 0) needles.push(nDoc);
+    if (oldRel && needles.indexOf(oldRel) < 0) needles.push(oldRel);
+    const applyTo = (text) => {
+      for (let i = 0; i < needles.length; i++) {
+        const k = '](' + needles[i] + ')';
+        if (text.includes(k)) return text.split(k).join('](' + newRel + ')');
+      }
+      return null;
+    };
+    let done = false;
+    if (mode === 'edit') {
+      const out = applyTo(editorEl.value || '');
+      if (out != null) { editorEl.value = out; markDirty(); done = true; }
+    } else {
+      const out = applyTo(currentRaw || '');
+      if (out != null) {
+        currentRaw = out;
+        const res = await window.api.readFile(currentRel);
+        if (res.ok) await window.api.writeFile(currentRel, currentRaw);
+        await renderCurrent();
+        done = true;
+      }
+    }
+    toast(r.data.dedup ? '已在库内 assets（复用同一图片）' : '已保存到库内 assets');
+    if (!done) toast('（正文中未定位到原路径，未自动替换）', true);
+  } catch (_) {
+    toast('保存到库内 assets 失败', true);
+  }
+}
+
 // 编辑态右键：行内含本地图片语法才出现菜单项（保持菜单干净 §5.1）
 editorEl.addEventListener('contextmenu', (e) => {
   const img = editorLineImgAtCursor();
@@ -9164,7 +9228,8 @@ contentEl.addEventListener('contextmenu', (e) => {
   showCtxMenu(e.clientX, e.clientY, { kind: 'sync-image', path: src });
 });
 
-// 粘贴图片（§5.2）：图床已配置 → 自动上传，占位符原位替换；失败不丢图
+// 粘贴图片（v2.14 M1）：默认存进库内 assets 目录（本地图为主，图床降级为右键显式上传）；
+//   占位符原位替换；失败清占位符 + 明确 toast（不静默），图片数据不丢（仍在剪贴板）。
 editorEl.addEventListener('paste', async (e) => {
   if (mode !== 'edit') return;
   const items = e.clipboardData && e.clipboardData.items;
@@ -9174,18 +9239,9 @@ editorEl.addEventListener('paste', async (e) => {
     if (it.type && it.type.startsWith('image/')) { imgFile = it.getAsFile(); break; }
   }
   if (!imgFile) return;
-  // v2.1 §13.2：平台感知守卫（图床槽平台=Gitee 且无 Gitee 令牌时不上传，账密不适用 REST）
-  const st = lastSyncStatus;
-  const cfgReady = st && st.configured && imageCredsReady();
-  if (!cfgReady) {
-    if (!pasteHintShown) {
-      pasteHintShown = true;
-      toast('可在同步设置中启用图床，粘贴的图片将自动转外链');
-    }
-    return; // 保留现状行为
-  }
   e.preventDefault();
-  const placeholder = '![上传中…]()';
+  if (!activeLibId) { toast('请先在左侧选择一个文档库，再粘贴图片', true); return; }
+  const placeholder = '![保存中…]()';
   // v2.12：占位符原位插入 / 回填都走 CM（保留撤销粒度；cmSilent 抑制 input 桥，脏标记显式调用）
   const pFrom = editorEl.selectionStart;
   const pTo = editorEl.selectionEnd;
@@ -9202,20 +9258,21 @@ editorEl.addEventListener('paste', async (e) => {
       fr.onerror = reject;
       fr.readAsDataURL(imgFile);
     });
-    const r = await window.api.uploadImageFromDataUrl({ dataUrl, libraryId: activeLibId });
-    if (!r.ok || !r.data || !r.data.url) {
+    const r = await window.api.assetsSave({ libraryId: activeLibId, dataUrl, origName: imgFile.name || '' });
+    if (!r.ok || !r.data || !r.data.rel) {
       cmReplaceFirst(placeholder, '');
       markDirty();
-      toast(syncErrText(r) + '；图片数据仍在剪贴板，可配置后重试', true);
+      toast(syncErrText(r) + '；图片数据仍在剪贴板，可重试', true);
       return;
     }
-    cmReplaceFirst(placeholder, r.data.markdown || ('![](' + r.data.url + ')'));
+    // v2.14 M1 修：回填「以文档目录为基准」的相对路径 → 子目录文档里粘贴的图不再裂
+    cmReplaceFirst(placeholder, '![](' + relFromDoc(currentRel, r.data.rel) + ')');
     markDirty();
-    toast('已上传并插入外链');
+    toast(r.data.dedup ? '已在库内 assets 中（复用同一图片）' : '已保存到库内 assets');
   } catch (err) {
     cmReplaceFirst(placeholder, '');
     markDirty();
-    toast('图片上传失败，数据仍在剪贴板，可重试', true);
+    toast('图片保存失败，数据仍在剪贴板，可重试', true);
   }
 });
 

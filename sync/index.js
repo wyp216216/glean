@@ -8,6 +8,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const configStore = require('./config');
 const { createVault } = require('./vault');
 const githubRest = require('./github-rest');
@@ -432,6 +433,88 @@ function register(ipcMain, ctx) {
     const token = vault.getToken(config.imageRepo.platform || 'github');
     const r = await githubRest.listImages({ cfg: config.imageRepo, token, page: args.page || 1 });
     return ok(r);
+  }));
+
+  // ==================== v2.14 M1：库内本地图（assets/，不动 CSP） ====================
+  // 目的：「粘贴图 → 存进文档库 <lib>/assets/ → 预览/阅读态用绝对 file:// URL 显示」。
+  //   主进程负责 IO / 命名 / 去重 / 路径安全；渲染层只传 dataUrl 或库内相对路径，
+  //   **绝不接受渲染层传文件名/目标路径**（防目录穿越）。与 image:uploadData 同一套 base64 白名单。
+  const ASSET_DATAURL_RE = /^data:image\/(png|jpeg|jpg|gif|webp|bmp|avif|x-icon|vnd\.microsoft\.icon);base64,([A-Za-z\d+/=]+)$/;
+  const ASSET_EXT_MAP = { jpeg: 'jpg', 'x-icon': 'ico', 'vnd.microsoft.icon': 'ico' };
+  const ASSET_MIME = {
+    png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif',
+    webp: 'image/webp', bmp: 'image/bmp', avif: 'image/avif', ico: 'image/x-icon',
+  };
+  // origName 仅用于**取扩展名兜底**（ext-only），不参与路径拼接。
+  function assetExtFromOrigName(origName) {
+    const m = /\.([A-Za-z0-9]+)$/.exec(String(origName || ''));
+    const e = m ? m[1].toLowerCase() : '';
+    return ASSET_MIME[e] ? e : '';
+  }
+
+  ipcMain.handle('assets:save', (_e, args) => guard(async () => {
+    args = args || {};
+    const m = ASSET_DATAURL_RE.exec(String(args.dataUrl || ''));
+    if (!m) return fail(E.PARAM, 'dataUrl 必须是 base64 图片格式');
+    const lib = resolveLib(args.libraryId);
+    if (!lib || !lib.path || !fs.existsSync(lib.path)) return fail(E.LOCAL_IO, '文档库不存在');
+    const ext = ASSET_EXT_MAP[m[1]] || m[1] || assetExtFromOrigName(args.origName) || 'png';
+    const bytes = Buffer.from(m[2], 'base64');
+    if (!bytes.length) return fail(E.PARAM, '图片数据为空');
+
+    // 目标目录**固定** <lib>/assets/（递归建）；文件名与相对路径都在主进程生成
+    let assetsDir, abs;
+    try {
+      assetsDir = ctx.safeJoin(lib.path, 'assets');
+    } catch { return fail(E.PATH_ESCAPE, '路径越界，已拒绝'); }
+    try { fs.mkdirSync(assetsDir, { recursive: true }); } catch { return fail(E.LOCAL_IO, '无法创建 assets 目录'); }
+
+    const sha = crypto.createHash('sha256').update(bytes).digest('hex');
+    const sha8 = sha.slice(0, 8);
+    // 去重判据：assets/ 下若已存在**内容 sha256 相同**的文件 → 直接复用（dedup:true），不再落盘。
+    //   先用文件名里的 `-<sha8>.` 做 O(1) 候选筛选，再读回候选文件复核完整 sha256（防 sha8 碰撞误判）。
+    let dupName = null;
+    try {
+      for (const n of fs.readdirSync(assetsDir)) {
+        if (n.indexOf('-' + sha8 + '.') < 0) continue;
+        let buf = null;
+        try { buf = fs.readFileSync(path.join(assetsDir, n)); } catch { continue; }
+        if (crypto.createHash('sha256').update(buf).digest('hex') === sha) { dupName = n; break; }
+      }
+    } catch {}
+    if (dupName) return ok({ rel: 'assets/' + dupName, fileName: dupName, bytes: bytes.length, dedup: true });
+
+    // 文件名：img-YYYYMMDD-HHmmss-<6位随机hex>-<sha8>.<ext>（sha8 便于下次 O(1) 命中）
+    const fileName = 'img-' + timestampStamp() + '-' + crypto.randomBytes(3).toString('hex') + '-' + sha8 + '.' + ext;
+    try { abs = ctx.safeJoin(assetsDir, fileName); } catch { return fail(E.PATH_ESCAPE, '路径越界，已拒绝'); }
+    try { fs.writeFileSync(abs, bytes); } catch { return fail(E.LOCAL_IO, '图片写入失败'); }
+    diag('[assets] 已保存 assets/' + fileName + '（' + bytes.length + 'B）');
+    return ok({ rel: 'assets/' + fileName, fileName, bytes: bytes.length, dedup: false });
+  }));
+
+  // 读库内图片字节 → dataURL（供渲染层右键「保存到库内 assets」把既有本地图规范化进 assets/）。
+  //   渲染层零 fs：读盘只在主进程；rel 走 safeJoin，且允许「库内绝对路径」形态（阅读态 img.src 解出的绝对路径）。
+  ipcMain.handle('assets:import', (_e, args) => guard(async () => {
+    args = args || {};
+    let rel = String(args.rel || '');
+    if (!rel) return fail(E.PARAM, 'rel 不能为空');
+    const lib = resolveLib(args.libraryId);
+    if (!lib || !lib.path || !fs.existsSync(lib.path)) return fail(E.LOCAL_IO, '文档库不存在');
+    // 绝对路径：先归一成库内相对路径；不在库内 → 拒绝（不读库外文件）
+    if (path.isAbsolute(rel)) {
+      let relToLib = '';
+      try { relToLib = ctx.toRel(lib.path, rel); } catch { return fail(E.PATH_ESCAPE, '路径越界，已拒绝'); }
+      if (!relToLib || relToLib.split(/[\\/]/)[0] === '..') return fail(E.PATH_ESCAPE, '图片不在当前库内，已拒绝');
+      rel = relToLib;
+    }
+    let abs;
+    try { abs = ctx.safeJoin(lib.path, rel); } catch { return fail(E.PATH_ESCAPE, '路径越界，已拒绝'); }
+    if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) return fail(E.LOCAL_IO, '图片不存在');
+    let buf;
+    try { buf = fs.readFileSync(abs); } catch { return fail(E.LOCAL_IO, '图片读取失败'); }
+    const e = (path.extname(abs) || '').replace('.', '').toLowerCase();
+    const mime = ASSET_MIME[ASSET_EXT_MAP[e] || e] || 'image/png';
+    return ok({ rel, dataUrl: 'data:' + mime + ';base64,' + buf.toString('base64'), bytes: buf.length });
   }));
 
   return { ok, fail }; // 便于测试扩展
