@@ -18,6 +18,9 @@
  *   P9 / 后按 Esc → 菜单关闭，且 mode 仍 edit（不被全局 Esc 收口误伤）
  *   P10 ★ 反向断言：非行首 /（行中间）不触发菜单
  *   P11 / 后 ArrowLeft 把光标移出 query → 菜单关闭
+ *   P12 ★ M4-3b：v216ContinueAnchor() 空行锚点（只调纯挪光标函数，**不触发 AI**）——
+ *       ① 末尾空行 → true 且 selectionStart===8（上一非空行行尾）；② 非空行 → false 且光标不动；
+ *       ③ 上方无非空行 → false 且光标不动
  *   G 收尾复原：文档内容 / mode / 各浮层 / settings.json 磁盘态；临时文件删除（fs.existsSync 复核）
  *
  * ── 运行配方 ─────────────────────────────────────────────────────────────
@@ -246,6 +249,28 @@ let TEMP_ABS = ''; // 供异常路径也清理临时文件（不静默留垃圾�
   await pressKey('ArrowLeft', 'ArrowLeft', 37); await sleep(250);
   const hidden11 = await ev("document.getElementById('slash').classList.contains('hidden')");
   ok(hidden11 === true, 'P11 ★ 光标移出 query（ArrowLeft）→ 菜单关闭');
+
+  // ========================================================================
+  console.log('\n--- P12. ★ M4-3b：v216ContinueAnchor() 空行锚点（不触发 AI） ---');
+  // (a) 光标落在末尾空行 → true，selectionStart 落到上一非空行行尾（"para one" 之后 = 8）
+  const p12a = JSON.parse(await ev("(function(){editorEl.value='para one\\n\\n';cm.setCursor(cm.lastLine(),0);cm.focus();var before=editorEl.selectionStart;var r=v216ContinueAnchor();return JSON.stringify({r:r,sel:editorEl.selectionStart,before:before});})()"));
+  console.log('  [diag] P12a = ' + J(p12a));
+  ok(p12a.r === true && p12a.sel === 8,
+    'P12a ★ 光标在末尾空行 → v216ContinueAnchor() 返回 true 且 selectionStart===8（上一非空行行尾）',
+    'before=' + p12a.before + ' sel=' + p12a.sel);
+  // (b) 光标在非空行内 → false，光标不动
+  const p12b = JSON.parse(await ev("(function(){editorEl.value='para one\\n';cm.setCursor(0,4);cm.focus();var before=editorEl.selectionStart;var r=v216ContinueAnchor();return JSON.stringify({r:r,sel:editorEl.selectionStart,before:before});})()"));
+  console.log('  [diag] P12b = ' + J(p12b));
+  ok(p12b.r === false && p12b.sel === p12b.before,
+    'P12b ★ 光标在非空行 → 返回 false 且光标不动', 'before=' + p12b.before + ' sel=' + p12b.sel);
+  // (c) 上方无任何非空行 → false，光标不动
+  //   ★ 此例曾把派单原码的**死循环**打出来：v[0]==='\n' 时 lastIndexOf('\n',-1) 被规范钳到 0 → ps 恒为 1
+  //     → i 卡在 0 → 渲染线程挂死（CDP Runtime.evaluate 20s 超时）。已修（i>0 才用 lastIndexOf），此例即回归钉。
+  const p12c = JSON.parse(await ev("(function(){editorEl.value='\\n\\n';cm.setCursor(cm.lastLine(),0);cm.focus();var before=editorEl.selectionStart;var r=v216ContinueAnchor();return JSON.stringify({r:r,sel:editorEl.selectionStart,before:before});})()"));
+  console.log('  [diag] P12c = ' + J(p12c));
+  ok(p12c.r === false && p12c.sel === p12c.before,
+    'P12c ★ 上方无任何非空行 → 返回 false 且光标不动', 'before=' + p12c.before + ' sel=' + p12c.sel);
+  await clearOverlays(); await sleep(150); // P12 只调纯函数，理论上不会弹层；兜底清一次
 
   // ========================================================================
   console.log('\n--- G. 收尾复原 ---');

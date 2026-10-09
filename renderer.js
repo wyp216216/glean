@@ -9659,8 +9659,36 @@ window.addEventListener('blur', hideSelbar);
 //   ★ Esc 必须 stopPropagation —— 否则冒泡到全局 Esc 收口（hadPanel 那段）会连带关掉别的浮层。
 // ==================================================================
 const SLASH_W = 300;
+
+// v2.16 M4-3b：「让 AI 续写」的段落锚点。斜杠菜单默认第 0 条，用户常在文末新起一行撞它；
+//   此时光标落在空行 → v215ParagraphRange 返回 {from:0,to:0} → runCtxAi 弹「没有可处理的段落」（无用 toast）。
+//   处置：**不改纯函数**（v215ParagraphRange 一字不动，反向钉由门禁守住），只在调用前把光标挪到
+//   「上一非空行的行尾」，让「段落锚点」落到用户真正想续写的那一段。返回 true=已挪、false=未动。
+function v216ContinueAnchor() {
+  if (!cm) return false;
+  const v = editorEl.value;
+  const s = editorEl.selectionStart;
+  const ls = v.lastIndexOf('\n', s - 1) + 1;
+  let le = v.indexOf('\n', ls);
+  if (le === -1) le = v.length;
+  if (v.slice(ls, le).trim() !== '') return false;   // 光标行非空 → 不动
+  let i = ls - 1;                                    // 上一行的行尾（即 '\n' 的下标）
+  while (i >= 0) {
+    // ★ i===0 时必须显式取 ps=0：规范把 lastIndexOf(…, 负) 钳到 0，若 v[0]==='\n' 则返回 0
+    //   → ps 恒为 1 → i 卡在 0 造成**死循环**（真机 P12c 的 "\n\n" 实测挂起 20s，已修）。
+    const ps = i > 0 ? v.lastIndexOf('\n', i - 1) + 1 : 0;
+    if (v.slice(ps, i).trim() !== '') {
+      cm.setSelection(cm.posFromIndex(i), cm.posFromIndex(i));
+      cm.focus();
+      return true;
+    }
+    i = ps - 1;
+  }
+  return false;
+}
+
 const SLASH_ITEMS = [
-  { icon: '✦', label: '让 AI 续写', hint: 'Tab', run: () => runCtxAi('continue') },
+  { icon: '✦', label: '让 AI 续写', hint: 'Tab', run: () => { v216ContinueAnchor(); runCtxAi('continue'); } },
   // 表格 insert 以 '\n' 开头（本意「接在已有文字后另起一行」）；行首 /query 删掉后该行已空 →
   //   会多留一个空行，故此处剥掉一个前导 '\n'（R3）。字面值一律经 mdSyntaxItem 取，禁止抄进菜单表。
   { icon: '▦', label: '表格', hint: '/table',

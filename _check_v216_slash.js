@@ -7,7 +7,11 @@
  *     ★ 反向钉：菜单表内不出现表格字面值；捕获阶段 keydown 监听在位；Esc 分支含 stopPropagation；
  *     syncSlash 被 cm.on('cursorActivity') 与 cm.on('scroll') 调用；slashAccept 用 cm.operation()（撤销原子性）
  *   C styles.css：本批段 #slash 是 position:fixed + width:300px + 零字面色值 + 字号白名单
- *   D ★ 有牙自证（9 处，原样 PASS / 变异 FAIL）
+ *   E renderer.js（M4-3b）：v216ContinueAnchor() 定义唯一 + 「让 AI 续写」唯一形态；
+ *     ★ 反向钉：v215ParagraphRange 仍含 `return { from: 0, to: 0 };`（空行语义未被顺手改掉）；
+ *     ★ 反向钉：v216ContinueAnchor 的 ps 计算含 i===0 保护（防负索引钳位死循环——真机实测过）；
+ *     ★ 正向真跑：v2.15_PURE 标记切片 + new Function 抽出 v215ParagraphRange 真跑两条（空行/非空行），证明反向钉非空壳
+ *   D ★ 有牙自证（12 处，原样 PASS / 变异 FAIL）
  *   ★ ipcMain.handle( 计数仍为 33
  *
  * 纪律：纯 Node 可跑、不启 GUI、不联网；关键否定断言配有牙自证；收尾显式 process.exit。
@@ -156,6 +160,56 @@ hasTeeth('C2 #slash position:fixed',
 hasTeeth('C4 零字面色值',
   (src) => !/#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(/.test(cssNC(sliceBetween(src, 'v2.16 M4-3：/ 斜杠命令菜单', '/v2.16 M4-3'))),
   S, S.replace('/* ===== /v2.16 M4-3 ===== */', '  border-color: #123;\n/* ===== /v2.16 M4-3 ===== */'));
+
+// ============================================================================
+section('E. renderer.js：M4-3b 空行锚点 + v215ParagraphRange 未被改动');
+// ============================================================================
+// 「让 AI 续写」的唯一形态（带引号完整片段，防被别的写法蒙混）
+const CONT_FORM = "run: () => { v216ContinueAnchor(); runCtxAi('continue'); }";
+ok(cnt(R, 'function v216ContinueAnchor(') === 1,
+  'E1 ★ v216ContinueAnchor() 存在且定义唯一（放在 SLASH_ITEMS 之前）', 'cnt=' + cnt(R, 'function v216ContinueAnchor('));
+ok(MENU.indexOf(CONT_FORM) >= 0 && cnt(R, CONT_FORM) === 1,
+  'E2 ★ 「让 AI 续写」动作是唯一形态：先 v216ContinueAnchor() 挪锚点，再 runCtxAi(\'continue\')', 'cnt=' + cnt(R, CONT_FORM));
+// ★ 反向钉：空行语义**未被**「顺手改掉」——我们的修法是「调用前挪光标」，不是改纯函数。
+//   若有人把 v215ParagraphRange 的 `return { from: 0, to: 0 };` 改成返回真实区间，本钉必红。
+ok(fnBody(R, 'v215ParagraphRange').indexOf('return { from: 0, to: 0 };') >= 0,
+  'E3 ★ 反向钉：v215ParagraphRange 函数体仍含 `return { from: 0, to: 0 };`（空行语义未被改动）');
+// ★ 反向钉：v216ContinueAnchor 的 while 内 ps 计算必须对 i===0 显式取 0。
+//   否则 lastIndexOf('\n', -1) 被规范钳到 0，v[0]==='\n' 时返回 0 → ps 恒为 1 → i 卡在 0 **死循环**
+//   （真机 P12c 的 "\n\n" 实测挂起 20s —— 这是派单原码的缺陷，已修，此钉防复发）。
+const PR_GUARD = "i > 0 ? v.lastIndexOf('\\n', i - 1) + 1 : 0";
+ok(fnBody(R, 'v216ContinueAnchor').indexOf(PR_GUARD) >= 0,
+  'E7 ★ 反向钉：v216ContinueAnchor 的 ps 计算含 i===0 保护（`i > 0 ? … : 0`），防负索引钳位死循环');
+// ★ 正向真跑：用 v2.15_PURE 标记切片 + new Function 把纯函数拿出去**真跑**，证明上面那条反向钉不是空壳。
+const PURE_BLK = sliceBetween(R, '/* v2.15_PURE_BEGIN */', '/* v2.15_PURE_END */');
+let v215PR = null, pureErr = '';
+try { v215PR = new Function(PURE_BLK + '\nreturn { v215ParagraphRange: v215ParagraphRange };')(); } catch (e) { pureErr = e.message; }
+ok(!!v215PR && typeof v215PR.v215ParagraphRange === 'function',
+  'E4 ★ 纯函数抽取可 eval（v2.15_PURE 切片 + new Function 真跑）', pureErr || 'blkLen=' + PURE_BLK.length);
+if (v215PR) {
+  const rBlank = v215PR.v215ParagraphRange('para one\n\n', 10);   // 光标落在末尾空行
+  const rText = v215PR.v215ParagraphRange('para one\n', 4);        // 光标落在非空行
+  console.log('  [diag] E5 blank=' + JSON.stringify(rBlank) + '  text=' + JSON.stringify(rText));
+  ok(rBlank.from === 0 && rBlank.to === 0,
+    'E5 ★ 正向真跑①：空行 → {from:0,to:0}（证明 E3 反向钉不是空壳）', JSON.stringify(rBlank));
+  ok(rText.to > rText.from && rText.from === 0 && rText.to === 8,
+    'E6 ★ 正向真跑②：非空行 → 非零区间（段落 0..8）', JSON.stringify(rText));
+} else {
+  ok(false, 'E5 ★ 正向真跑①（纯函数抽取失败，本条强制红）');
+  ok(false, 'E6 ★ 正向真跑②（纯函数抽取失败，本条强制红）');
+}
+hasTeeth('E1 v216ContinueAnchor 定义唯一',
+  (src) => cnt(src, 'function v216ContinueAnchor(') === 1,
+  R, R.replace('function v216ContinueAnchor()', 'function v216ContinueAnchorX()'));
+hasTeeth('E2 「让 AI 续写」唯一形态',
+  (src) => cnt(src, "run: () => { v216ContinueAnchor(); runCtxAi('continue'); }") === 1,
+  R, R.replace("run: () => { v216ContinueAnchor(); runCtxAi('continue'); }", "run: () => runCtxAi('continue')"));
+hasTeeth('E3 v215ParagraphRange 空行语义未被改',
+  (src) => fnBody(src, 'v215ParagraphRange').indexOf('return { from: 0, to: 0 };') >= 0,
+  R, R.split('return { from: 0, to: 0 };').join('return { from: 0, to: 0, blank: true };'));
+hasTeeth('E7 v216ContinueAnchor 负索引保护',
+  (src) => fnBody(src, 'v216ContinueAnchor').indexOf("i > 0 ? v.lastIndexOf('\\n', i - 1) + 1 : 0") >= 0,
+  R, R.replace("i > 0 ? v.lastIndexOf('\\n', i - 1) + 1 : 0", "v.lastIndexOf('\\n', i - 1) + 1"));
 
 // ============================================================================
 section('H. 主进程 IPC 句柄计数未变（33）');
