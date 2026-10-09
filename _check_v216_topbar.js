@@ -4,7 +4,8 @@
  * 覆盖（M2-b1 三区化 + M2-b2 左区；逐项展开为断言 + 有牙自证）：
  *   §1  index.html 结构：#topbar 区间内 .tb-left/.tb-mid/.tb-right/#cmd-trigger/#topbar-tray 齐备
  *        且三区各一、★ 左区**第一组连续相邻**（brand→npin→tb-sep→lib-select→tb-sidebar-toggle→mode-seg）
- *        + 左区完整次序、右区次序（#mode-seg 已迁出）、#topbar-tray 是 .tb-right 末子、#cmd-trigger 子件齐
+ *        + 左区次序（v2.16 M4-1a 起仅此一组的 6 件；第二组 nav/title 已迁出）、右区次序、#topbar-tray 是
+ *        .tb-right 末子、#cmd-trigger 子件齐
  *   §2  ★ #btn-ai-topbar 字符串下标 < #btn-theme（回归防线）
  *   §3/§4/§5  btn-more+more-menu（且 more-menu 未进 #topbar）/ btn-topbar-fold+fold-ico / mode-seg（迁左区）
  *   §6  TOPBAR_SECONDARY 的 7 个 id 在 index.html 全部存在（M2-b1 一个都不许删）
@@ -114,10 +115,12 @@ ok(REGION.indexOf('class="tb-sep"') >= 0, '1d 左区含 .tb-sep 竖分隔');
 ok(cnt(REGION, 'class="tb-left"') === 1 && cnt(REGION, 'class="tb-mid"') === 1 && cnt(REGION, 'class="tb-right"') === 1,
   '1e 三区容器各恰 1 个（无重复/无残留）');
 // v2.16 M2-b2：左区重排为「设计稿第一组 + 遗留导航第二组」（设计稿 :665-680 / :1052 / :1058-1059）。
-ok(inOrder(LEFT_SEG, ['id="brand"', 'id="npin"', 'class="tb-sep"', 'id="lib-select"', 'id="tb-sidebar-toggle"', 'id="mode-seg"', 'id="btn-prev"', 'id="btn-next"', 'id="now-title"']),
-  '1f .tb-left 内部次序：brand → npin → tb-sep → lib-select → tb-sidebar-toggle → mode-seg → btn-prev → btn-next → now-title');
-ok(LEFT_SEG.indexOf('id="mode-seg"') < LEFT_SEG.lastIndexOf('class="tb-sep"'),
-  '1f1 第二组 .tb-sep 在 #mode-seg 之后（两组之间的分隔）');
+// v2.16 M4-1a：第二组（#btn-prev/#btn-next/#now-title + 第二个 .tb-sep）已整体迁出 → 本断言收敛为第一组。
+ok(inOrder(LEFT_SEG, ['id="brand"', 'id="npin"', 'class="tb-sep"', 'id="lib-select"', 'id="tb-sidebar-toggle"', 'id="mode-seg"']),
+  '1f .tb-left 内部次序：brand → npin → tb-sep → lib-select → tb-sidebar-toggle → mode-seg');
+// v2.16 M4-1a：第二个 .tb-sep 随 #btn-prev/#btn-next/#now-title 一并迁出，本断言退役（前提消失）。
+//   覆盖：1d 已钉「左区含 .tb-sep」；新增门禁 _check_v216_m4a.js 用 cnt() 精确钉「.tb-left 内 .tb-sep 恰 1 个」。
+//（原断言：ok(LEFT_SEG.indexOf('id="mode-seg"') < LEFT_SEG.lastIndexOf('class="tb-sep"'), '1f1 第二组 .tb-sep 在 #mode-seg 之后（两组之间的分隔）');）
 ok(leftFirstGroupContiguous(H),
   '★ 1f2 左区第一组连续相邻：brand→npin→tb-sep→lib-select→tb-sidebar-toggle→mode-seg（跨度内无其它具名元素插入）');
 ok(libSelectInLeftNotRow(H), '★ 1f3 #lib-select 已在 .tb-left 内、且不在侧栏 .lib-row 内（真迁位）');
@@ -228,7 +231,8 @@ ok(/\.tb-left \{ flex: 0 1 auto; min-width: 0; \}/.test(SEG_NC), '9e ★ 左区�
 ok(/\.tb-right \{ flex: none; position: relative; \}/.test(SEG_NC), '9f ★ 右区定宽 + position:relative（托盘下拉锚点）');
 ok(/\.tb-mid \{ flex: 1; min-width: 200px; justify-content: center; \}/.test(SEG_NC), '9g 中区宽度下限 200px（命令入口不被挤没）');
 ok(/max-width: 460px;/.test(SEG_NC), '9h #cmd-trigger max-width 460px');
-ok(/#topbar \.tb-left #now-title \{ max-width: min/.test(SEG_NC), '9i #now-title 有 max-width（长标题不挤飞中区）');
+// v2.16 M4-1a：#now-title 元素已迁出顶栏 → 其 max-width 断言退役（元素不存在，前提消失）。
+//（原断言：ok(/#topbar \.tb-left #now-title \{ max-width: min/.test(SEG_NC), '9i #now-title 有 max-width（长标题不挤飞中区）');）
 ok(/#topbar \.topbar-tray \{/.test(SEG_NC), '9j .topbar-tray 样式在段内');
 ok(/position: absolute/.test(TRAY_CSS) && /top: 100%/.test(TRAY_CSS), '9k ★ 托盘绝对定位下拉（脱离文档流，不撑高不挤压中区）',
   TRAY_CSS ? '' : 'TRAY_CSS 未取到');

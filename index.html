@@ -113,12 +113,8 @@
           <button id="btn-mode-read" class="mode-opt active" title="阅读模式">阅读</button>
           <button id="btn-mode-edit" class="mode-opt" title="编辑模式（Ctrl+E）">编辑</button>
         </div>
-        <!-- v2.16 M2-b2：第二组分隔（第一组「设计稿左区」与第二组「遗留导航」之间）。
-             #btn-prev/#btn-next/#now-title 属 M4 语义（阅读态浮现条），M4 迁走后本 .tb-sep 一并删除。 -->
-        <span class="tb-sep" aria-hidden="true"></span>
-        <button id="btn-prev" title="上一篇（↑ / Ctrl+↑）">‹</button>
-        <button id="btn-next" title="下一篇（↓ / Ctrl+↓）">›</button>
-        <span id="now-title"></span>
+        <!-- v2.16 M4-1a：#btn-prev/#btn-next/#now-title 与第二个 .tb-sep 已整体迁出——导航/标题职责由
+             #zen-bar 既有镜像三件套 #zen-prev/#zen-next/#zen-title 承接（早接线；M4-1a 起为唯一真源）。 -->
       </div>
       <div class="tb-mid">
         <button id="cmd-trigger" class="tb-cmd" type="button" aria-label="命令面板（Ctrl+K）">

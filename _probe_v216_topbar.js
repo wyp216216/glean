@@ -11,7 +11,7 @@
  *   D ★ 次级钮默认不可见 → 点 #btn-topbar-fold 后可见（#topbar-tray 与 settings.topbarCompact 单一真源）；
  *     ★ D8/D9 编辑态动作（预览/保存）不在托盘内 → 收起态仍可按编辑态显示（能力不丢）
  *   E ★ 命令面板点「大纲」→ #toc-panel 打开（能力未丢）
- *   F 窄窗 900px：三区不换行、#now-title 省略不撑破
+ *   F 窄窗 900px：三区不换行（v2.16 M4-1a：#now-title 已迁出顶栏，省略号断言 F2 退役）
  *   G 清理：topbarCompact 磁盘态复原（settings.json）
  *
  * ── 运行配方（承 _probe_v216_cmdpalette.js）──────────────────────────────
@@ -194,27 +194,24 @@ function diskSidebarLevel() { try { return JSON.parse(fs.readFileSync(SETTINGS_J
   await sleep(120);
 
   // ========================================================================
-  console.log('\n--- F. 窄窗 900px：三区不换行 + #now-title 省略 ---');
-  const savedTitle = await ev("document.getElementById('now-title').textContent");
-  await ev("document.getElementById('now-title').textContent = '一个非常非常长的文档标题用来验证省略号不会把中区挤飞一二三四五六七八九十'; 1");
+  console.log('\n--- F. 窄窗 900px：三区不换行 ---');
   try {
     await send('Emulation.setDeviceMetricsOverride', { width: 900, height: 800, deviceScaleFactor: 1, mobile: false });
   } catch (e) { console.log('  [warn] Emulation.setDeviceMetricsOverride 不可用：' + e.message); }
   await sleep(350);
-  const nar = JSON.parse(await ev("(function(){var t=document.getElementById('topbar');var l=t.querySelector('.tb-left'),m=t.querySelector('.tb-mid'),r=t.querySelector('.tb-right');var lb=l.getBoundingClientRect(),mb=m.getBoundingClientRect(),rb=r.getBoundingClientRect(),tb=t.getBoundingClientRect();var nt=document.getElementById('now-title');return JSON.stringify({vp:window.innerWidth,ordered:lb.left<mb.left&&mb.left<rb.left,contained:Math.max(lb.bottom,mb.bottom,rb.bottom)<=tb.bottom+0.5&&Math.min(lb.top,mb.top,rb.top)>=tb.top-0.5,topH:tb.height,tbW:tb.width,zones:[Math.round(lb.width),Math.round(mb.width),Math.round(rb.width)],ntClipped:nt.scrollWidth>nt.clientWidth,ntW:Math.round(nt.getBoundingClientRect().width),trigW:Math.round(document.getElementById('cmd-trigger').getBoundingClientRect().width)});})()"));
+  const nar = JSON.parse(await ev("(function(){var t=document.getElementById('topbar');var l=t.querySelector('.tb-left'),m=t.querySelector('.tb-mid'),r=t.querySelector('.tb-right');var lb=l.getBoundingClientRect(),mb=m.getBoundingClientRect(),rb=r.getBoundingClientRect(),tb=t.getBoundingClientRect();return JSON.stringify({vp:window.innerWidth,ordered:lb.left<mb.left&&mb.left<rb.left,contained:Math.max(lb.bottom,mb.bottom,rb.bottom)<=tb.bottom+0.5&&Math.min(lb.top,mb.top,rb.top)>=tb.top-0.5,topH:tb.height,tbW:tb.width,zones:[Math.round(lb.width),Math.round(mb.width),Math.round(rb.width)],trigW:Math.round(document.getElementById('cmd-trigger').getBoundingClientRect().width)});})()"));
   console.log('  [diag] 窄窗实测 = ' + J(nar));
   ok(nar.ordered === true && nar.contained === true,
     'F1 ★ 900px 下三区同一行（水平有序 + 纵向都在顶栏带内 = 未换行）',
     'zones=' + J(nar.zones) + ' topH=' + nar.topH.toFixed(3));
-  ok(nar.ntClipped === true, 'F2 ★ 长标题被省略号截断（scrollWidth>clientWidth）而不撑破', 'ntW=' + (nar.ntW || 0).toFixed(1) + ' clipped=' + nar.ntClipped);
+  // v2.16 M4-1a：#now-title 已迁出顶栏 → F2（省略号截断）退役；本批不改测 #zen-title（阅读态/zen 才是它的舞台）
   ok(Math.abs(nar.topH - BASE_TOP_H) < 0.75, 'F3 窄窗下顶栏高度不变（未换行撑高）', nar.topH.toFixed(3));
   await send('Emulation.clearDeviceMetricsOverride', {});
   await sleep(250);
-  await ev("document.getElementById('now-title').textContent = " + J(savedTitle) + "; 1");
   const hBack = await ev("document.getElementById('topbar').getBoundingClientRect().height");
   ok(Math.abs(hBack - BASE_TOP_H) < 0.75, 'F4 清除窄窗模拟后高度复原', hBack.toFixed(3));
   // v2.16 M2-b2：左区增元素后，窄窗下不得挤压中区 / 不得溢出行
-  ok(nar.zones[0] < 560, 'F5 ★ 窄窗 900px 下 .tb-left 未失控膨胀（靠 #lib-select / #now-title 收缩）', 'leftW=' + nar.zones[0]);
+  ok(nar.zones[0] < 560, 'F5 ★ 窄窗 900px 下 .tb-left 未失控膨胀（M4-1a 起左区不含标题）', 'leftW=' + nar.zones[0]);
   ok(nar.trigW > 150, 'F6 ★ 窄窗 900px 下 #cmd-trigger 仍可用（中区未被左区挤没）', 'trigW=' + nar.trigW);
 
   // ========================================================================

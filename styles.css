@@ -919,16 +919,8 @@ body.side-tools-folded #type-dock .type-dock-head { display: none; }
 #topbar input,
 #topbar select,
 #topbar .no-drag { padding: 4px 8px; font-size: 12px; -webkit-app-region: no-drag; }
-#now-title {
-  flex: 0 1 auto;
-  min-width: 0;
-  font-size: 13px;
-  color: var(--text-dim);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  padding: 0 6px;
-}
+/* v2.16 M4-1a：#now-title 样式段已删除——元素迁出顶栏，标题改由 #zen-bar 的 #zen-title 呈现
+   （其省略号三件套早已在 styles.css 的 #zen-title 段具备）。 */
 
 /* ===== v2.16 M2-b1：顶栏三区化（.tb-left/.tb-mid/.tb-right）===== */
 /* 三区容器：左（品牌 + 导航 + 标题，可收缩）/ 中（命令入口，弹性居中 + 宽度下限）/ 右（动作区，定宽；托盘为下拉）。
@@ -947,14 +939,13 @@ body.side-tools-folded #type-dock .type-dock-head { display: none; }
 .tb-mid { flex: 1; min-width: 200px; justify-content: center; }
 /* 右区定宽；position:relative 作 #topbar-tray 下拉的定位锚 */
 .tb-right { flex: none; position: relative; }
-/* 左区里只有 #now-title 允许收缩，其余（品牌 / 分隔 / 上一篇 / 下一篇）定宽不压扁 */
+/* 左区各件定宽不压扁（品牌 / 分隔 / 按钮）；v2.16 M4-1a 起左区已无可收缩的标题，
+   故整段为定宽（窄窗先让中区让位由 .tb-mid 的 min-width:200px 兜底） */
 #topbar .tb-left > .brand,
 #topbar .tb-left > .tb-sep,
 #topbar .tb-left > button { flex: none; }
 /* 左区 1px 竖分隔（走 --line） */
 .tb-sep { flex: none; width: 1px; align-self: stretch; margin: 2px 4px; background: var(--line); }
-/* 长标题不许把中区挤飞（min-width:0 + 省略号已在 #now-title 上，此处补上限） */
-#topbar .tb-left #now-title { max-width: min(20vw, 200px); }
 /* 中区命令入口：仿输入框的 <button>（★ 不用真 input，避免抢焦点 / 触发 inInput 守卫）。
    选择器用 #topbar .tb-cmd（1,1,0）压过 #topbar button（1,0,1），保住 no-drag 等继承属性。 */
 #topbar .tb-cmd {

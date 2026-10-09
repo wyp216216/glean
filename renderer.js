@@ -66,11 +66,10 @@ const todoPaneEl = el('todo-pane'); // v2.8 #4 待办聚合视图面板（与 #t
 const dirTextEl = el('dir-text');
 const btnRandom = el('btn-random');
 
-const topbarTitle = el('now-title');
+// v2.16 M4-1a：#btn-prev/#btn-next/#now-title 已迁出顶栏 → 三个常量一并删除
+//   （导航/标题职责归 #zen-bar 既有 #zen-prev/#zen-next/#zen-title；模块级 currentTitle 承接标题真源）。
 // v2.16 M2-b2：顶栏左区「当前库文档总数」徽标（#npin）；值在 refresh() 里与 #dir-text 同源填。
 const npinEl = el('npin');
-const btnPrev = el('btn-prev');
-const btnNext = el('btn-next');
 const btnNewFile = el('btn-new-file');
 // v2.3 B8：原「编辑」单钮改为阅读/编辑分段滑块（06 §15.4）
 const modeSegEl = el('mode-seg');
@@ -591,6 +590,8 @@ let templates = [];
 let currentRel = null;
 let currentRaw = '';
 let dirty = false;
+// v2.16 M4-1a：当前文档标题的单一真源（原由顶栏 #now-title 承担）。renderCurrent 写、updateZenBar 落到 #zen-title。
+let currentTitle = '';
 let mode = 'read';
 let view = 'tree';
 let currentType = '';
@@ -4401,8 +4402,8 @@ async function openFile(rel, keepOverview) {
 let lastDocEnterAt = 0; // v2.3 B3：上次进入文档的时刻（800ms 内连续切换取消动画，跨调用保持）
 async function renderCurrent() {
   const meta = flatFiles.find((f) => f.rel === currentRel);
-  topbarTitle.textContent = meta ? meta.title : currentRel || '';
-  topbarTitle.title = currentRel || '';
+  // v2.16 M4-1a：不再写 DOM（#now-title 已迁出）——标题落模块级 currentTitle，由 updateZenBar() 落到 #zen-title
+  currentTitle = meta ? meta.title : (currentRel || '');
   if (!currentRel) { updateMindmapBtn(); return; }
   if (mindmapOpen) closeMindmap(); // v2.4 F2：切换文档/模式时退出脑图，回到正常渲染
 
@@ -4488,8 +4489,10 @@ function updateStatus() {
 function updateNav() {
   const seq = sequence();
   const idx = seq.indexOf(currentRel);
-  btnPrev.disabled = idx <= 0;
-  btnNext.disabled = idx === -1 || idx >= seq.length - 1;
+  // v2.16 M4-1a：直写 #zen-* 承接方（顶栏 #btn-prev/#btn-next 已迁出，不再写它们）
+  const zp = el('zen-prev'), zn = el('zen-next');
+  if (zp) zp.disabled = idx <= 0;
+  if (zn) zn.disabled = idx === -1 || idx >= seq.length - 1;
   updateZenBar();
 }
 
@@ -4500,8 +4503,8 @@ function step(delta) {
   const next = idx === -1 ? (delta > 0 ? 0 : seq.length - 1) : idx + delta;
   if (next >= 0 && next < seq.length) openFile(seq[next]);
 }
-btnPrev.addEventListener('click', () => step(-1));
-btnNext.addEventListener('click', () => step(1));
+// v2.16 M4-1a：顶栏 #btn-prev/#btn-next 已迁出 → 其 click 接线删除；承接方 #zen-prev/#zen-next 的
+//   click 接线在下方 zen 段（el('zen-prev').addEventListener('click', () => step(-1))）早已存在，未动。
 btnRandom.addEventListener('click', () => {
   const seq = sequence();
   if (!seq.length) return;
@@ -8605,11 +8608,11 @@ el('zen-exit').addEventListener('click', exitZen);
 statusZenBtn.addEventListener('click', toggleZen);
 statusColsBtn.addEventListener('click', () => setColumns(settings.columns === 2 ? 1 : 2));
 function updateZenBar() {
-  zenTitleEl.textContent = topbarTitle.textContent || '拾穗';
+  // v2.16 M4-1a：标题真源 = 模块级 currentTitle（#now-title 已迁出）；#zen-prev/#zen-next 的禁用态改由
+  //   updateNav() 直写，此处不再镜像读已删除的 btnPrev/btnNext（否则本函数静默失效、状态不更新）
+  zenTitleEl.textContent = currentTitle || '拾穗';
   zenDirtyEl.classList.toggle('hidden', !dirty);
   el('zen-save').classList.toggle('hidden', mode !== 'edit');
-  el('zen-prev').disabled = btnPrev.disabled;
-  el('zen-next').disabled = btnNext.disabled;
 }
 function syncStatusButtons() {
   // 状态栏栏数钮：禁用态必有 tooltip 原因（02 §3.3 统一四件套）
@@ -8764,7 +8767,8 @@ async function performDelete(rel) {
     contentEl.classList.add('hidden');
     editorEl.classList.add('hidden');
     emptyEl.style.display = '';
-    topbarTitle.textContent = '';
+    currentTitle = '';
+    updateNav(); // v2.16 M4-1a：无当前文档 → #zen-prev/#zen-next 双双禁用 + #zen-title 回落「拾穗」
     statusFileEl.textContent = '—';
     statusCountEl.textContent = '';
     btnToc.classList.add('hidden');
