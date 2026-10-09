@@ -2,15 +2,17 @@
  * _check_v216_reader.js —— v2.16 M4-1b「阅读态零 chrome + 悬停浮现条 + 幽灵品牌」专项门禁
  *
  * 覆盖（派单稿 §4.1）：
- *   A index.html：★ #ghost-brand 存在、且在 #reader 区间内、文案非空（品牌兜底）；#zen-* 承接方不丢
+ *   A index.html：★ #ghost-brand 存在、且在 #reader 区间内、文案非空（品牌兜底）；#zen-* 承接方不丢；
+ *     v2.16 M4-1b1：★ #zen-edit 在 #zen-bar 区间内（阅读态切回编辑态的鼠标出口）
  *   B renderer.js：readerClean() 含 mode==='read'；syncReaderChrome() 存在且切 body.reader-clean / 热区；
  *     showZenBar() 守卫放宽到 readerClean()；setMode()/init 调 syncReaderChrome()；
- *     updateZenBar() 按态隐藏 #zen-exit；scheduleZenHide()/showZenBar() 收放 .reader-peek；Alt 唤出分支在位
+ *     updateZenBar() 按态隐藏 #zen-exit；scheduleZenHide()/showZenBar() 收放 .reader-peek；Alt 唤出分支在位；
+ *     v2.16 M4-1b1：★ #zen-edit 的 click 走 requestMode('edit')（不直调 setMode）；updateZenBar() 按态显隐它
  *   C ★ R2：syncReaderChrome() / readerClean() 函数体内**不出现** settings.zen（限定范围判据，非全文件裸搜）
  *   D styles.css：★ body.reader-clean #topbar 折叠（含 max-height:0）；顶栏热区禁用；zen 热区承接；
  *     #ghost-brand 段在位；★ 本批段**零字面色值**；字号仅用 10/11/12/13/15 档
  *   E exitZen() 内不再直接隐藏热区（改 syncReaderChrome 裁决）；配正向：syncReaderChrome 内确有该 toggle
- *   G ★ 有牙自证（7 处，原样 PASS / 变异 FAIL）
+ *   G ★ 有牙自证（10 处，原样 PASS / 变异 FAIL）
  *
  * 纪律：纯 Node 可跑、不启 GUI、不联网；关键否定断言配有牙自证；收尾显式 process.exit。
  * ========================================================================== */
@@ -68,6 +70,8 @@ const htmlNC = (s) => String(s == null ? '' : s).replace(/<!--[\s\S]*?-->/g, '')
 const HNC = htmlNC(H);
 const RNC = jsNC(R);
 const READER_HTML = sliceBetween(H, '<main id="reader">', '</main>');
+// v2.16 M4-1b1：#zen-bar 区间（浮现条；与 #reader 同级，不在 #reader 内）
+const ZEN_BAR = sliceBetween(H, '<div id="zen-bar"', '</div>');
 // 本批 CSS 段（begin/end 标记之间）
 const CSS_BLK = sliceBetween(S, 'v2.16 M4-1b：阅读态零 chrome（顶栏整条收起', '/v2.16 M4-1b');
 const CSS_BLK_NC = cssNC(CSS_BLK);
@@ -80,9 +84,17 @@ ok(READER_HTML.indexOf('id="ghost-brand"') >= 0, 'A2 ★ #ghost-brand 在 #reade
 ok(/id="ghost-brand"[^>]*>\s*[^<\s]/.test(HNC), 'A3 ★ #ghost-brand 文案非空（真品牌字标，非空壳）');
 ok(HNC.indexOf('id="zen-hotzone"') >= 0 && HNC.indexOf('id="zen-bar"') >= 0,
   'A4 正向：#zen-hotzone / #zen-bar 仍在（复用既有悬浮机制，M4-1b 未新造元素）');
+// v2.16 M4-1b1：阅读态零 chrome 下顶栏不可鼠标点达 → 浮现条须有「切回编辑态」出口 #zen-edit
+ok(ZEN_BAR.indexOf('id="zen-edit"') >= 0, 'A5 ★ #zen-edit 在 #zen-bar 区间内（阅读态切回编辑态的鼠标出口）', 'barLen=' + ZEN_BAR.length);
+ok(ZEN_BAR.indexOf('id="zen-save"') < ZEN_BAR.indexOf('id="zen-edit"') && ZEN_BAR.indexOf('id="zen-edit"') < ZEN_BAR.indexOf('id="zen-exit"'),
+  'A6 ★ #zen-edit 位置在 #zen-save 之后、#zen-exit 之前（次序符合派单稿）');
+ok(/id="zen-edit"[^>]*>\s*[^<\s]/.test(HNC), 'A7 #zen-edit 文案非空（可见按钮，非空壳）');
 hasTeeth('A1 #ghost-brand 存在',
   (src) => htmlNC(src).indexOf('id="ghost-brand"') >= 0,
   H, H.replace('id="ghost-brand"', 'id="ghost-brand-x"'));
+hasTeeth('A5 #zen-edit 在 #zen-bar 内',
+  (src) => sliceBetween(src, '<div id="zen-bar"', '</div>').indexOf('id="zen-edit"') >= 0,
+  H, H.replace('<button id="zen-edit" class="hidden" title="切到编辑模式（Ctrl+E）">编辑</button>', ''));
 
 // ============================================================================
 section('B. renderer.js：阅读态同步器 + 守卫放宽 + 接线');
@@ -106,12 +118,25 @@ ok(SETM.indexOf('syncReaderChrome();') >= 0, 'B9 ★ setMode() 末尾调 syncRea
 ok(RNC.indexOf('applySyntaxBar();\n  syncReaderChrome();') >= 0, 'B10 启动 init 处调 syncReaderChrome()（落初态）');
 ok(/if \(e\.key === 'Alt' && readerClean\(\) && !zenActive\(\)/.test(RNC) && RNC.indexOf('showZenBar();') >= 0,
   'B11 ★ Alt 唤出分支在位（阅读态 + 非 zen + 无修饰键 → showZenBar）');
+// v2.16 M4-1b1：#zen-edit 出口
+const ZENEDIT_LINE = "el('zen-edit').addEventListener('click', () => requestMode('edit'))";
+ok(R.indexOf(ZENEDIT_LINE) >= 0, 'B12 ★ #zen-edit 的 click 走 requestMode(\'edit\')（不直调 setMode，保住 modeInFlight 互斥）');
+ok(!/el\('zen-edit'\)\.addEventListener\('click', \(\) => setMode\(/.test(RNC),
+  'B13 ★ #zen-edit 未直调 setMode（绕过 modeInFlight 会破坏模式互斥）');
+ok(UPD.indexOf("el('zen-edit')") >= 0 && /toggle\('hidden', !\(readerClean\(\) && !zenActive\(\)\)\)/.test(UPD),
+  'B14 ★ updateZenBar() 按态显隐 #zen-edit（仅在阅读态零 chrome 显示）');
 hasTeeth('B1 readerClean 判 read',
   (src) => fnBody(src, 'readerClean').indexOf("mode === 'read'") >= 0,
   R, R.replace("function readerClean() { return mode === 'read'; }", 'function readerClean() { return true; }'));
 hasTeeth('B5 showZenBar 守卫放宽',
   (src) => fnBody(src, 'showZenBar').indexOf('if (!zenActive() && !readerClean()) return;') >= 0,
   R, R.replace('if (!zenActive() && !readerClean()) return;', 'if (!zenActive()) return;'));
+hasTeeth('B12 #zen-edit 走 requestMode',
+  (src) => src.indexOf("el('zen-edit').addEventListener('click', () => requestMode('edit'))") >= 0,
+  R, R.replace("el('zen-edit').addEventListener('click', () => requestMode('edit'))", "el('zen-edit').addEventListener('click', () => setMode('edit'))"));
+hasTeeth('B14 updateZenBar 显隐 #zen-edit',
+  (src) => { const b = fnBody(src, 'updateZenBar'); return b.indexOf("el('zen-edit')") >= 0 && /toggle\('hidden', !\(readerClean\(\) && !zenActive\(\)\)\)/.test(b); },
+  R, R.replace("  const ze = el('zen-edit');\n  if (ze) ze.classList.toggle('hidden', !(readerClean() && !zenActive()));", ''));
 
 // ============================================================================
 section('C. ★ R2：新增函数体内不得写 settings.zen（限定范围判据）');

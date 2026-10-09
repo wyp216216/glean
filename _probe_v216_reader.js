@@ -13,6 +13,7 @@
  *   P5 浮现时 #ghost-brand opacity 归 0
  *   P6 切编辑态：reader-clean 撤、#topbar 恢复、#ghost-brand display:none、#zen-hotzone 收
  *   P7 #zen-exit：阅读态隐藏 / zen 态显示
+ *   P8 v2.16 M4-1b1：#zen-edit 阅读态浮现条内可见（实几何）→ 真鼠标点击 → 切编辑态 + #topbar 恢复 + 自身隐藏
  *   G 收尾复原：mode / settings.zen / topbarCompact / #zen-bar 收起 / settings.json 磁盘态核对
  *
  * ── 运行配方 ─────────────────────────────────────────────────────────────
@@ -158,6 +159,31 @@ function disk() { try { return JSON.parse(fs.readFileSync(SETTINGS_JSON, 'utf8')
   await ev("exitZen()"); await sleep(300);
 
   // ========================================================================
+  console.log('\n--- P8. #zen-edit：阅读态浮现条里的「切回编辑态」鼠标出口 ---');
+  await ev("setMode('read')"); await sleep(300);
+  await ev("zenBarEl.classList.remove('show'); document.body.classList.remove('reader-peek'); 1"); await sleep(120);
+  await ev("showZenBar()"); await sleep(300);
+  const ze = JSON.parse(await ev("(function(){var b=document.getElementById('zen-edit');var cs=getComputedStyle(b);var r=b.getBoundingClientRect();return JSON.stringify({show:document.getElementById('zen-bar').classList.contains('show'),disp:cs.display,w:Math.round(r.width),h:Math.round(r.height),txt:b.textContent.trim()});})()"));
+  console.log('  [diag] P8 = ' + J(ze));
+  ok(ze.show === true, 'P8a 前置：浮现条已唤出（.show）');
+  ok(ze.disp !== 'none' && ze.w > 0 && ze.h > 0,
+    'P8b ★ 阅读态浮现条内 #zen-edit 可见（display≠none 且实几何>0；不用 offsetParent——#zen-bar 为 fixed，offsetParent 恒 null）',
+    'disp=' + ze.disp + ' rect=' + ze.w + '×' + ze.h);
+  ok(/编辑/.test(ze.txt), 'P8c #zen-edit 文案 = 编辑（可见按钮）', J(ze.txt));
+  // 真鼠标点击 #zen-edit 中心
+  await ev("(function(){var b=document.getElementById('zen-edit');var r=b.getBoundingClientRect();window.__zeC={x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)};return 1;})()");
+  const zeC = JSON.parse(await ev('JSON.stringify(window.__zeC)'));
+  await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: zeC.x, y: zeC.y, button: 'left', clickCount: 1 });
+  await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: zeC.x, y: zeC.y, button: 'left', clickCount: 1 });
+  const zeOk = await poll("mode === 'edit'", true, 4000);
+  const ze2 = JSON.parse(await ev("(function(){var t=document.getElementById('topbar');var cs=getComputedStyle(t);var b=document.getElementById('zen-edit');return JSON.stringify({mode:mode,rc:document.body.classList.contains('reader-clean'),maxH:cs.maxHeight,vis:cs.visibility,zeHidden:b.classList.contains('hidden'),zeDisp:getComputedStyle(b).display});})()"));
+  console.log('  [diag] P8 after click = ' + J(ze2) + ' clickedAt=' + J(zeC));
+  ok(zeOk && ze2.mode === 'edit', 'P8d ★ 点击 #zen-edit → 进入编辑态（走 requestMode(\'edit\')）', 'mode=' + ze2.mode);
+  ok(ze2.rc === false, 'P8e ★ 点击后 body.reader-clean 撤销');
+  ok(ze2.maxH !== '0px' && ze2.vis !== 'hidden', 'P8f ★ 点击后 #topbar 恢复可见', 'maxH=' + ze2.maxH + ' vis=' + ze2.vis);
+  ok(ze2.zeHidden === true, 'P8g ★ 切编辑态后 #zen-edit 自身变隐藏（该出口只在阅读态零 chrome 出现）');
+
+  // ========================================================================
   console.log('\n--- P6. 切编辑态：零 chrome 撤销 ---');
   await ev("setMode('edit')"); await sleep(600);
   const p6 = JSON.parse(await ev("(function(){var t=document.getElementById('topbar');var cs=getComputedStyle(t);var g=document.getElementById('ghost-brand');var hz=document.getElementById('zen-hotzone');return JSON.stringify({rc:document.body.classList.contains('reader-clean'),maxH:cs.maxHeight,vis:cs.visibility,gDisp:getComputedStyle(g).display,hzDisp:getComputedStyle(hz).display,mode:mode});})()"));
@@ -169,12 +195,15 @@ function disk() { try { return JSON.parse(fs.readFileSync(SETTINGS_JSON, 'utf8')
 
   // ========================================================================
   console.log('\n--- G. 收尾复原 ---');
-  await ev("setMode(" + J(snap.mode) + ")"); await sleep(300);
+  // v2.16 M4-1b1：先把指针移开顶缘热区——否则阅读态下 #zen-hotzone 在光标正下方由 display:none 变 block，
+  //   Chrome 会补发 hover（mouseenter）→ showZenBar() 又把条弹出，G4 会假红（探针收尾问题，非产品缺陷）
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 400, y: 600 }); await sleep(250);
+  await ev("setMode(" + J(snap.mode) + ")"); await sleep(350);
   await ev("if (document.body.dataset.zen) exitZen(); 1"); await sleep(200);
-  await ev("zenBarEl.classList.remove('show'); document.body.classList.remove('reader-peek'); 1");
   // 还原持久化键（probe 可能改到 mode / syntaxHelp / typewriter / zen / topbarCompact）
   await ev("settings.syntaxHelp = " + JSON.stringify(snap.syntaxHelp) + "; settings.typewriter = " + JSON.stringify(snap.typewriter) + "; settings.topbarCompact = " + JSON.stringify(snap.compact) + "; settings.zen = " + JSON.stringify(snap.zen) + "; applyTopbarCompact(); window.api.setSettings({mode:" + JSON.stringify(snap.mode) + ",syntaxHelp:" + JSON.stringify(snap.syntaxHelp) + ",typewriter:" + JSON.stringify(snap.typewriter) + ",topbarCompact:" + JSON.stringify(snap.compact) + ",zen:" + JSON.stringify(snap.zen) + "}); 1");
   await sleep(800);
+  await ev("zenBarEl.classList.remove('show'); document.body.classList.remove('reader-peek'); 1"); await sleep(250);
 
   const g = JSON.parse(await ev("JSON.stringify({mode:mode,zen:!!settings.zen,compact:!!settings.topbarCompact,rc:document.body.classList.contains('reader-clean'),show:document.getElementById('zen-bar').classList.contains('show')})"));
   const d2 = disk();

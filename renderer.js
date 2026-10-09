@@ -8624,6 +8624,9 @@ zenBarEl.addEventListener('mouseleave', scheduleZenHide);
 el('zen-save').addEventListener('click', () => save());
 el('zen-prev').addEventListener('click', () => step(-1));
 el('zen-next').addEventListener('click', () => step(1));
+// v2.16 M4-1b1：阅读态零 chrome 下顶栏不可鼠标点达 → 浮现条的「编辑」出口。
+//   ★ 必走既有 requestMode('edit')（带 modeInFlight 锁），不得直调 setMode（绕过会破坏模式切换互斥）。
+el('zen-edit').addEventListener('click', () => requestMode('edit'));
 el('zen-exit').addEventListener('click', exitZen);
 statusZenBtn.addEventListener('click', toggleZen);
 statusColsBtn.addEventListener('click', () => setColumns(settings.columns === 2 ? 1 : 2));
@@ -8636,6 +8639,10 @@ function updateZenBar() {
   // v2.16 M4-1b：阅读态零 chrome 下 #zen-exit（zen 专用语义）隐藏；zen 态仍显示（退出零 chrome = 切编辑态）
   const ex = el('zen-exit');
   if (ex) ex.classList.toggle('hidden', readerClean() && !zenActive());
+  // v2.16 M4-1b1：#zen-edit 恰相反——仅在「阅读态零 chrome」显示（顶栏已收起，此处是切回编辑态的唯一鼠标出口）；
+  //   zen 态下它是多余出口（zen 有自己的退出语义），故隐藏。
+  const ze = el('zen-edit');
+  if (ze) ze.classList.toggle('hidden', !(readerClean() && !zenActive()));
 }
 function syncStatusButtons() {
   // 状态栏栏数钮：禁用态必有 tooltip 原因（02 §3.3 统一四件套）
