@@ -2259,6 +2259,18 @@ function bootstrap() {
       diag('history 模块挂载失败（历史版本不可用）: ' + (err && err.message));
     }
 
+    // ---------- v2.15 M2：自定义 Prompt 模板（prompts/ 模块，3 通道）----------
+    // 落盘 <userData>/prompts.json；3 条通道全在本模块内 register → main.js handle 计数不变。
+    try {
+      require('./prompts/index').register(ipcMain, {
+        userDataDir: () => app.getPath('userData'),
+        diag,
+      });
+      diag('prompts 模块已挂载（3 通道）');
+    } catch (err) {
+      diag('prompts 模块挂载失败（自定义 Prompt 不可用）: ' + (err && err.message));
+    }
+
     // ---------- v2.7.0 编辑器 AI（ai/ 模块，17 需求 R2） ----------
     // 与 sync 同口径：ApiKey 只进主进程并 safeStorage 加密落盘，明文绝不回传渲染层。
     // 请求由主进程代理（渲染层不带 key），SSE 流式经 ai:stream 事件回推。

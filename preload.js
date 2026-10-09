@@ -134,6 +134,12 @@ contextBridge.exposeInMainWorld('api', {
   aiRefsPick: () => ipcRenderer.invoke('ai:refs:pick'),
   aiRefsRead: (payload) => ipcRenderer.invoke('ai:refs:read', payload),
 
+  // ---------- v2.15 M2：自定义 Prompt 模板（prompts/index.js，3 通道；非 main.js → handle 计数不变） ----------
+  // list 返回全部；save 无 id=新增、有 id=按 id 更新；delete 按 id 删。
+  promptsList: () => ipcRenderer.invoke('prompts:list'),
+  promptsSave: (args) => ipcRenderer.invoke('prompts:save', args),
+  promptsDelete: (args) => ipcRenderer.invoke('prompts:delete', args),
+
   // ---------- v2.13 M1.2：MCP 服务端配置（Glean 作为 MCP Server，契约冻结于 ④ §6.3）----------
   aiMcpServerGet: () => ipcRenderer.invoke('ai:mcp:server:get'),
   aiMcpServerSet: (patch) => ipcRenderer.invoke('ai:mcp:server:set', patch),
