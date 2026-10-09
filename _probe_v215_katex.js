@@ -67,6 +67,12 @@ const MD = [
   '',
   '转义守卫：\\$5 元。',
   '',
+  // ★ v2.15 批2 修：行内 `$$`（$$ 不独占一段）不得被误判为块级、不得静默插软换行。
+  //   `a$$x$$` 会让 marked 块扩展 start 收到 slice(1) 后的串、`$$` 落到下标 0 被 `^` 误判为行首（off-by-one）。
+  '行内 $$ 守卫A：a$$x$$',
+  '',
+  '行内 $$ 守卫B：设$$E=mc^2$$为。',
+  '',
   '守卫1 开$后紧空白：x $ 5$ y',
   '',
   '守卫2 闭$前是空白：x $5 $ y',
@@ -201,6 +207,14 @@ const MD = [
   // 坏公式不连累整篇
   ok(!/^<pre>/.test(H.trim()) && /<h1/.test(H), 'A11 ★★ 含坏公式 `$\\frac{1}{$` 时**整篇未退化为 <pre>**（<h1> 仍在）', 'head=' + J(H.slice(0, 24)));
   ok(/结尾正常段落/.test(H), 'A12 ★ 坏公式之后的正常内容仍渲染（结尾段落存在）');
+  // ★ v2.15 批2 修（marked 块扩展 start 的 slice(1) off-by-one）：行内 `$$` 必须原样保留
+  const mIA = /<p>([^<]*守卫A[^<]*)<\/p>/.exec(H);
+  ok(!!mIA && mIA[1] === '行内 $$ 守卫A：a$$x$$',
+    'A13 ★★ 行内 `a$$x$$` 原样输出（未被升为块级公式、无软换行）', mIA ? J(mIA[1]) : '(未匹配)');
+  const mIB = /<p>([^<]*守卫B[^<]*)<\/p>/.exec(H);
+  ok(!!mIB && mIB[1] === '行内 $$ 守卫B：设$$E=mc^2$$为。',
+    'A14 ★★ `设$$E=mc^2$$为。` 原样输出（不再静默插软换行）', mIB ? J(mIB[1]) : '(未匹配)');
+  ok((H.match(/class="katex"/g) || []).length === 3, 'A15 ★ 行内 `$$` 未增加 .katex 根节点（仍恰为 3，与 A1 互证）', 'n=' + (H.match(/class="katex"/g) || []).length);
   const nBad = (H.match(/katex-error/g) || []).length;
   console.log('  [diag] katex-error 节点数 = ' + nBad + '（throwOnError:false 时坏公式以红字原样呈现，不抛异常）');
 
@@ -317,6 +331,8 @@ const MD = [
   ok(!!(rf && rf.ok), 'F1 超大公式量不抛异常（仍返回 ok）');
   ok(nF === 200, 'F2 ★★ 性能闸精确生效：渲染 **恰好 200** 个（>200 条回落原样输出）', 'n=' + nF);
   ok(nRaw === 50, 'F3 ★★ 超出闸门的 50 条公式回落为 `katex-raw` 原文（总数 250 = 200 渲染 + 50 原文，账目对齐）', 'raw=' + nRaw);
+  const rawSegs = Hf.match(/<span class="katex-raw">[\s\S]*?<\/span>/g) || [];
+  ok(rawSegs.length === 50 && rawSegs.every((s) => /\$/.test(s)), 'F4 ★★ 回落文本**保留 `$` 定界符**（不是丢掉定界符的裸内容）', '首条=' + JSON.stringify((rawSegs[0] || '').slice(0, 60)));
   await ev("currentRel = " + J(REL) + "; currentRaw = " + J(MD) + "; dirty = false; 1");
 
   // ---------- G. 清理 ----------
