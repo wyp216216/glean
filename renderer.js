@@ -3475,6 +3475,26 @@ function renderTypeDock() {
     ? d.match.reduce((a, l) => a + (counts[l] || 0), 0)
     : (counts[d.label] || 0));
   typeDockEl.innerHTML = '';
+  // v2.16 M1-b：顶部小标题行（⚲ 固定工作台 · 绑定路径 + 「绑定」钮）——**JS 生成**，
+  //   不得写进 index.html（index.html:60 空容器串被 v27 门禁逐字钉住）。用 .type-dock-head
+  //   而非 .type-row，避免污染「#type-dock 恰 4 个 .type-row」的门禁断言。
+  const dockHead = document.createElement('div');
+  dockHead.className = 'type-dock-head';
+  const dockCap = document.createElement('span');
+  dockCap.className = 'tdh-cap';
+  dockCap.textContent = '⚲ 固定工作台 · 绑定路径';
+  const dockBind = document.createElement('button');
+  dockBind.type = 'button';
+  dockBind.className = 'tdh-bind';
+  dockBind.textContent = '绑定';
+  dockBind.title = '管理四类固定工作台的绑定路径';
+  dockBind.addEventListener('click', (e) => {
+    e.stopPropagation();
+    openWorkbenchBindPanel();
+  });
+  dockHead.appendChild(dockCap);
+  dockHead.appendChild(dockBind);
+  typeDockEl.appendChild(dockHead);
   for (const d of TYPE_DEFS) {
     const path = typePathOf(d.key);
     const row = document.createElement('div');
@@ -3584,16 +3604,304 @@ function paintWorkbenchInPlace() {
       + (outRow ? '\n⚠ 库外目录：不参与索引 / 搜索 / 同步' : '');
   }
 }
-// 类型归档路径配置入口：右键类型行（相对当前库的文件夹名，支持多级如 日记/2026）
+// ===== v2.16 M1-b：固定工作台绑定面板（openModal 单弹层内的两视图切换） =====
+// ⚠️ 本项目只有一个共享弹层 #modal-box，openModal **不能嵌套** → 「绑定面板 ⇄ 更改路径」
+//   做成同一 #modal-body 内的视图切换（一个「‹ 返回」），不开第二个 modal。
+// ⚠️ 所有 DOM 引用在打开函数内**局部创建**，不在模块顶层缓存（closeModal 会清空 #modal-body）。
+// 失败短码 → 明确文案（派单稿 §3.3：所有分支都要有反馈，不能让按钮点了没反应）
+const WB_ERR_TEXT = {
+  BAD_PATH: '路径不存在或不是文件夹',
+  BAD_KEY: '未知工作台类型',
+  BAD_REL: '相对路径非法',
+  PATH_ESCAPE: '该路径不在允许范围内',
+  FILE_NOT_FOUND: '目录不存在',
+  NO_BASE: '未绑定且无当前库',
+  LOCAL_IO: '本地读写失败',
+};
+function workbenchErrText(res) {
+  const code = (res && (res.error || res.code)) || '';
+  return WB_ERR_TEXT[code] || (res && res.message) || '操作失败';
+}
+/** 路径比较（仅用于高亮/预选：归一斜杠 + 去尾斜杠 + 大小写折叠） */
+function wbSamePath(a, b) {
+  const n = (x) => String(x == null ? '' : x).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  return !!a && !!b && n(a) === n(b);
+}
+/** 面板行图标（复用 #type-dock 同一套线性图标；stub 无 createElementNS → 退回 emoji） */
+function workbenchIconOf(key) {
+  const sp = document.createElement('span');
+  sp.className = 'wb-ico';
+  const ico = buildTypeIcon(key);
+  if (ico) sp.appendChild(ico);
+  else sp.textContent = (typeDef(key) || {}).icon || '';
+  return sp;
+}
+/** 面板显示用的路径文案：已绑定 → 绝对路径；未绑定 → 「跟当前库 · <相对目录名>」 */
+function workbenchPathText(key) {
+  const it = workbenchState && workbenchState[key];
+  if (it && !it.fallback) return it.path || '';
+  return '跟当前库 · ' + typePathOf(key);
+}
+/**
+ * 打开绑定面板。focusKey 非空时直接进入该类型的「更改路径」视图（右键类型行走这条）。
+ * 先 await refreshWorkbench() 拿最新绑定信息再开面板（首次打开时 workbenchState 可能为 null）。
+ */
+async function openWorkbenchBindPanel(focusKey) {
+  await refreshWorkbench(); // stub 无 API → 立即返回，workbenchState 维持原值
+  const host = document.createElement('div');
+  host.className = 'wb-panel';
+  function showList() {
+    el('modal-title').textContent = '固定工作台 · 绑定路径';
+    renderWorkbenchBindList(host, showList, showPicker);
+  }
+  function showPicker(key) {
+    el('modal-title').textContent = '「' + ((typeDef(key) || {}).label || '') + '」更改绑定路径';
+    renderWorkbenchPathPicker(host, key, showList);
+  }
+  openModal({ title: '固定工作台 · 绑定路径', body: host, hideOk: true, cancelText: '关闭', size: 'm' });
+  if (focusKey) showPicker(focusKey); else showList();
+}
+/** 绑定面板视图：4 行（图标 + 名称 + 绑定路径 +「更改」）+ 底部「恢复默认（跟当前库）」 */
+function renderWorkbenchBindList(host, showList, showPicker) {
+  host.innerHTML = '';
+  const hint = document.createElement('div');
+  hint.className = 'wb-hint';
+  hint.textContent = '四类入口常驻侧栏（不随库切换 / 不随折叠消失 / 不随列表滚动）。未绑定的类型按「当前库 + 相对目录」回落。';
+  host.appendChild(hint);
+
+  for (const d of TYPE_DEFS) {
+    const it = workbenchState && workbenchState[d.key];
+    const bound = !!(it && !it.fallback);
+    const row = document.createElement('div');
+    row.className = 'wb-row' + (bound ? ' bound' : '');
+    row.appendChild(workbenchIconOf(d.key));
+    const nm = document.createElement('div');
+    nm.className = 'wb-name';
+    nm.textContent = d.label;
+    row.appendChild(nm);
+    const pt = document.createElement('div');
+    let pcls = 'wb-path';
+    if (bound && it && it.exists === false) pcls += ' miss';
+    else if (bound && it && !it.insideLib) pcls += ' warn-out';
+    pt.className = pcls;
+    pt.textContent = workbenchPathText(d.key);
+    pt.title = (it && it.path) || workbenchPathText(d.key);
+    row.appendChild(pt);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'wb-btn';
+    btn.textContent = '更改';
+    btn.title = '为「' + d.label + '」选择绑定目录';
+    btn.addEventListener('click', () => showPicker(d.key));
+    row.appendChild(btn);
+    host.appendChild(row);
+  }
+
+  const foot = document.createElement('div');
+  foot.className = 'wb-foot';
+  const reset = document.createElement('button');
+  reset.type = 'button';
+  reset.className = 'wb-btn ghost';
+  reset.textContent = '恢复默认（跟当前库）';
+  reset.title = '将四类全部恢复为「跟当前库」回落（清除固定绑定）';
+  reset.addEventListener('click', () => resetAllWorkbench(host, showList));
+  foot.appendChild(reset);
+  host.appendChild(foot);
+}
+/** 「更改路径」视图：档①库内目录树（workbench:browse）/ 档②任意目录（workbench:pick） */
+function renderWorkbenchPathPicker(host, key, showList) {
+  host.innerHTML = '';
+  const d = typeDef(key) || {};
+
+  // 顶栏：‹ 返回
+  const top = document.createElement('div');
+  top.className = 'wb-top';
+  const back = document.createElement('button');
+  back.type = 'button';
+  back.className = 'wb-btn ghost';
+  back.textContent = '‹ 返回';
+  back.addEventListener('click', () => showList());
+  top.appendChild(back);
+  const cur = document.createElement('div');
+  cur.className = 'wb-hint';
+  cur.textContent = '当前：' + workbenchPathText(key);
+  cur.title = workbenchPathText(key);
+  cur.style.flex = '1';
+  cur.style.minWidth = '0';
+  cur.style.overflow = 'hidden';
+  cur.style.textOverflow = 'ellipsis';
+  cur.style.whiteSpace = 'nowrap';
+  top.appendChild(cur);
+  host.appendChild(top);
+
+  // 档①：从已登记的库中选择（workbenchBrowse 返回整棵子树，一次调用铺平树）
+  const sec = document.createElement('div');
+  sec.className = 'wb-sec';
+  sec.textContent = '① 从已登记的库中选择';
+  host.appendChild(sec);
+  const treeBox = document.createElement('div');
+  treeBox.className = 'wb-tree';
+  host.appendChild(treeBox);
+  let selectedPath = null;
+  let selectedEl = null;
+  const pickConfirm = document.createElement('button');
+  pickConfirm.type = 'button';
+  pickConfirm.className = 'wb-btn';
+  pickConfirm.textContent = '绑定到选中目录';
+  pickConfirm.disabled = true;
+  pickConfirm.addEventListener('click', () => {
+    if (selectedPath) applyWorkbenchBind(key, selectedPath, d.label, showList);
+  });
+
+  const curBound = (workbenchState && workbenchState[key] && workbenchState[key].path) || '';
+  const wantName = d.defPath || '';
+  const libs = (libraries || []).filter((l) => l && l.path);
+  if (!libs.length) {
+    const em = document.createElement('div');
+    em.className = 'wb-hint';
+    em.textContent = '（暂无已登记的库，请用下方「浏览到本机任意目录…」）';
+    treeBox.appendChild(em);
+  } else if (!window.api || typeof window.api.workbenchBrowse !== 'function') {
+    const em = document.createElement('div');
+    em.className = 'wb-hint';
+    em.textContent = '（当前环境不支持目录浏览，请用下方「浏览到本机任意目录…」）';
+    treeBox.appendChild(em);
+  } else {
+    const sel = document.createElement('select');
+    sel.className = 'wb-select';
+    for (const l of libs) {
+      const o = document.createElement('option');
+      o.value = l.id;
+      o.textContent = l.name + (l.exists ? '' : '（路径不存在）');
+      sel.appendChild(o);
+    }
+    if (activeLibId && libs.some((l) => l.id === activeLibId)) sel.value = activeLibId;
+    host.insertBefore(sel, treeBox);
+    const loadTree = async () => {
+      treeBox.innerHTML = '';
+      selectedPath = null;
+      selectedEl = null;
+      pickConfirm.disabled = true;
+      const lib = libs.find((l) => l.id === sel.value) || libs[0];
+      if (!lib) return;
+      if (!lib.exists) {
+        const em = document.createElement('div');
+        em.className = 'wb-hint';
+        em.textContent = '（库路径不存在）';
+        treeBox.appendChild(em);
+        return;
+      }
+      let res = null;
+      try { res = await window.api.workbenchBrowse({ path: lib.path }); } catch (_) { res = null; }
+      if (!res || !res.ok) {
+        const em = document.createElement('div');
+        em.className = 'wb-hint';
+        em.textContent = '读取目录失败：' + workbenchErrText(res);
+        treeBox.appendChild(em);
+        return;
+      }
+      const nodes = [{ name: lib.name, path: lib.path, rel: '' }].concat(res.dirs || []);
+      for (const n of nodes) {
+        const it = document.createElement('button');
+        it.type = 'button';
+        it.className = 'wb-dir';
+        it.textContent = (n.rel ? n.rel : n.name);
+        it.title = n.path;
+        it.dataset.path = n.path;
+        it.addEventListener('click', () => {
+          if (selectedEl) selectedEl.classList.remove('sel');
+          selectedEl = it;
+          selectedPath = n.path;
+          it.classList.add('sel');
+          pickConfirm.disabled = false;
+        });
+        // 默认预选：当前绑定目录 ＞ <库>/<defPath> 同名目录
+        if (!selectedEl && ((curBound && wbSamePath(n.path, curBound)) || (wantName && n.name === wantName))) {
+          selectedEl = it;
+          selectedPath = n.path;
+          it.classList.add('sel');
+          pickConfirm.disabled = false;
+        }
+        treeBox.appendChild(it);
+      }
+    };
+    sel.addEventListener('change', loadTree);
+    loadTree();
+  }
+
+  // 档②：浏览到本机任意目录…
+  const sec2 = document.createElement('div');
+  sec2.className = 'wb-sec';
+  sec2.textContent = '② 浏览到本机任意目录';
+  host.appendChild(sec2);
+  const pickBtn = document.createElement('button');
+  pickBtn.type = 'button';
+  pickBtn.className = 'wb-btn';
+  pickBtn.textContent = '浏览到本机任意目录…';
+  pickBtn.addEventListener('click', async () => {
+    if (!window.api || typeof window.api.workbenchPick !== 'function') {
+      toast('当前环境不支持目录选择', true);
+      return;
+    }
+    pickBtn.disabled = true;
+    let res = null;
+    try { res = await window.api.workbenchPick({ startPath: curBound || undefined }); } catch (_) { res = null; }
+    pickBtn.disabled = false;
+    if (!res || !res.ok) { toast('目录选择失败：' + workbenchErrText(res), true); return; }
+    if (!res.path) return; // 用户取消 → 不报错（设计稿点名）
+    applyWorkbenchBind(key, res.path, d.label, showList);
+  });
+  host.appendChild(pickBtn);
+
+  // 底部：绑定 / 恢复默认
+  const foot = document.createElement('div');
+  foot.className = 'wb-foot';
+  const resetOne = document.createElement('button');
+  resetOne.type = 'button';
+  resetOne.className = 'wb-btn ghost';
+  resetOne.textContent = '恢复默认（跟当前库）';
+  resetOne.title = '解除「' + (d.label || '') + '」的固定绑定，回落「当前库 + 相对目录」';
+  resetOne.addEventListener('click', () => applyWorkbenchBind(key, null, d.label, showList));
+  foot.appendChild(resetOne);
+  foot.appendChild(pickConfirm);
+  host.appendChild(foot);
+}
+/** 落绑定：workbenchSet({key, path})（path=null 表示恢复「跟库」回落）→ 反馈 + 重绘 */
+async function applyWorkbenchBind(key, path, label, showList) {
+  if (!window.api || typeof window.api.workbenchSet !== 'function') {
+    toast('当前环境不支持绑定', true);
+    return;
+  }
+  let res = null;
+  try { res = await window.api.workbenchSet({ key, path }); } catch (_) { res = null; }
+  if (!res || !res.ok) { toast('绑定失败：' + workbenchErrText(res), true); return; }
+  await refreshWorkbench();
+  if (path) toast('「' + label + '」已绑定到：' + path);
+  else toast('「' + label + '」已恢复为「跟当前库」');
+  if (typeof showList === 'function') showList();
+}
+/** 面板底部「恢复默认（跟当前库）」：四类全部解除固定绑定 */
+async function resetAllWorkbench(host, showList) {
+  if (!window.api || typeof window.api.workbenchSet !== 'function') {
+    toast('当前环境不支持绑定', true);
+    return;
+  }
+  let anyFail = false;
+  for (const d of TYPE_DEFS) {
+    let res = null;
+    try { res = await window.api.workbenchSet({ key: d.key, path: null }); } catch (_) { res = null; }
+    if (!res || !res.ok) anyFail = true;
+  }
+  await refreshWorkbench();
+  toast(anyFail ? '部分类型恢复失败，请重试' : '四类已恢复为「跟当前库」', anyFail);
+  if (typeof showList === 'function') showList();
+}
+// 类型归档路径配置入口：右键类型行 → 打开「更改路径」面板（v2.16 M1-b：由 askText 改为面板）。
+// setTypePath() 保留不动（它仍是 settings.typePaths 的写入口，即「跟库回落」的配置源）。
 async function editTypePath(key) {
   const d = typeDef(key);
   if (!d) return;
-  const next = await askText('「' + d.label + '」归档路径', typePathOf(key), '相对当前库的文件夹名，如：日记');
-  if (next === null) return;
-  if (!String(next).trim()) { toast('路径不能为空', true); return; }
-  setTypePath(key, String(next).trim());
-  renderTypeDock();
-  toast('「' + d.label + '」归档到：' + typePathOf(key));
+  await openWorkbenchBindPanel(key);
 }
 
 // ===== 日期过滤（§14.4 点日期 → 过滤闭环）=====

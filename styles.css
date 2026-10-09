@@ -716,6 +716,48 @@ body.side-tools-folded #type-dock .type-row .tc.wb-has {
   border-radius: 50%;
   background: var(--accent);
 }
+/* 顶部小标题行：⚲ 固定工作台 · 绑定路径 + 「绑定」钮（M1-b2，JS 生成） */
+.type-dock-head { display: flex; align-items: center; gap: 6px; padding: 2px 2px 4px; }
+.type-dock-head .tdh-cap { flex: 1; min-width: 0; font-size: 10px; letter-spacing: .3px; color: var(--text-dim);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.type-dock-head .tdh-bind { flex: none; padding: 1px 8px; font-size: 10px; border: 1px solid var(--line);
+  background: transparent; color: var(--text-dim); border-radius: 999px; }
+.type-dock-head .tdh-bind:hover, .type-dock-head .tdh-bind:focus-visible { color: var(--accent); border-color: var(--accent); }
+/* 折叠态：图标竖排置顶时隐藏标题行（4 图标仍常驻，落实「不随折叠消失」） */
+body.side-tools-folded #type-dock .type-dock-head { display: none; }
+
+/* 绑定面板 / 「更改路径」视图（同一 #modal-body 内切换） */
+.wb-panel { display: flex; flex-direction: column; gap: 8px; }
+.wb-hint { font-size: 11px; color: var(--text-dim); line-height: 1.6; }
+.wb-top { display: flex; align-items: center; gap: 8px; }
+.wb-sec { font-size: 11px; font-weight: 600; color: var(--text-dim); letter-spacing: .3px; margin-top: 2px; }
+.wb-row { display: flex; align-items: center; gap: 9px; padding: 7px 9px;
+  border: 1px solid var(--line); border-radius: 7px; }
+.wb-row.bound { border-color: var(--accent); }
+.wb-ico { flex: none; display: flex; align-items: center; color: var(--text-dim); }
+.wb-ico svg { width: 16px; height: 16px; display: block; }
+.wb-row.bound .wb-ico { color: var(--accent); }
+.wb-name { flex: none; font-size: 12.5px; color: var(--text); }
+.wb-path { flex: 1; min-width: 0; font-size: 11px; color: var(--text-dim);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wb-row.bound .wb-path { color: var(--text); }
+.wb-path.warn-out { color: var(--warning); }
+.wb-path.miss { color: var(--danger); }
+.wb-btn { flex: none; padding: 3px 10px; font-size: 11px; border: 1px solid var(--line);
+  background: transparent; color: var(--text); border-radius: 6px; }
+.wb-btn:hover, .wb-btn:focus-visible { border-color: var(--accent); color: var(--accent); }
+.wb-btn.ghost { border-color: transparent; color: var(--text-dim); }
+.wb-btn.ghost:hover, .wb-btn.ghost:focus-visible { color: var(--accent); }
+.wb-btn:disabled { opacity: .5; cursor: default; border-color: var(--line); color: var(--text-dim); }
+.wb-select { width: 100%; padding: 5px 8px; font-size: 12px; border: 1px solid var(--line);
+  border-radius: 6px; background: var(--bg); color: var(--text); }
+.wb-tree { max-height: 190px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; padding: 4px; }
+.wb-dir { display: block; width: 100%; text-align: left; padding: 4px 8px; border: none;
+  background: transparent; color: var(--text-dim); font-size: 11.5px; border-radius: 5px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wb-dir:hover, .wb-dir:focus-visible { background: var(--accent-soft); color: var(--text); }
+.wb-dir.sel { background: var(--accent-soft); color: var(--accent); }
+.wb-foot { display: flex; justify-content: flex-end; gap: 8px; padding-top: 6px; border-top: 1px solid var(--line); }
 /* ===== /v2.16 M1-b 固定工作台入口区样式段 =====
    上段为本批新增样式，**一律零字面色值**（全走既有变量表）；
    _check_v216_typedock.js 会剥注释后扫本段的十六进制 / rgb() / hsl() 字面量。 */

@@ -153,6 +153,50 @@ ok(/try \{ res = await window\.api\.workbenchGet\(\); \} catch \(_\) \{ return; 
   '8d workbenchGet 失败静默降级（不抛，不 toast）');
 
 // ============================================================================
+section('9. M1-b2：绑定面板 + 更改路径选择器（单弹层视图切换）');
+// ============================================================================
+const PANEL_NAMES = ['openWorkbenchBindPanel', 'renderWorkbenchBindList', 'renderWorkbenchPathPicker', 'applyWorkbenchBind', 'resetAllWorkbench', 'workbenchPathText', 'workbenchErrText'];
+PANEL_NAMES.forEach((nm) => {
+  ok(new RegExp('function ' + nm + '\\(').test(R), '9 ' + nm + '() 已实现');
+});
+// 顶部小标题行：JS 生成、class = type-dock-head（不污染「恰 4 个 .type-row」）
+ok(/dockHead\.className = 'type-dock-head'/.test(R), "9b 顶部小标题行 class = 'type-dock-head'（非 .type-row）");
+ok(/⚲ 固定工作台 · 绑定路径/.test(R), '9c 标题文案「⚲ 固定工作台 · 绑定路径」');
+ok(/dockBind\.textContent = '绑定'/.test(R), '9d 标题行右侧「绑定」钮');
+// editTypePath 改为打开面板（不再是 askText）
+const EDIT_BODY = sliceBetween(R, 'async function editTypePath(key) {', '\n}');
+ok(EDIT_BODY.indexOf('openWorkbenchBindPanel(key)') >= 0 && EDIT_BODY.indexOf('askText(') < 0,
+  '9e ★ editTypePath 由 askText 改为 openWorkbenchBindPanel(key)（原输入框调用已消失）');
+// setTypePath 保留不动（settings.typePaths 的写入口）
+const SETBODY = sliceBetween(R, 'function setTypePath(key, p) {', '\n}');
+ok(/persist\(\{ typePaths: m \}\)/.test(SETBODY), '9f ★ setTypePath() 原样保留（settings.typePaths 仍是「跟库回落」配置源）');
+// 单弹层：面板区只有一次 openModal（视图切换不新开 modal）
+const PANEL_REGION = sliceBetween(R, 'async function openWorkbenchBindPanel(focusKey) {', 'async function applyWorkbenchBind(');
+const modalCalls = (PANEL_REGION.match(/openModal\(/g) || []).length;
+ok(modalCalls === 1, '9g ★ 面板区只调一次 openModal（「绑定面板 ⇄ 更改路径」为面板内视图切换，不嵌套）', 'calls=' + modalCalls);
+ok(/hideOk: true, cancelText: '关闭'/.test(PANEL_REGION), '9h 面板走 hideOk + 关闭（复用共享 #modal-box 的既有形态）');
+// workbenchPick 取消（path=null）不报错
+ok(/if \(!res\.path\) return; \/\/ 用户取消/.test(R), '9i ★ workbenchPick 返回 path=null（用户取消）→ 直接 return，不 toast 报错');
+// 失败短码 → 明确文案
+ok(/BAD_PATH: '路径不存在或不是文件夹'/.test(R) && /PATH_ESCAPE: '该路径不在允许范围内'/.test(R),
+  '9j 失败短码给明确文案（BAD_PATH / PATH_ESCAPE）');
+// 面板 CSS 齐备（.type-dock-head / .wb-row / .wb-tree / .wb-btn 均在 v2.16 段内）
+['.type-dock-head', '.wb-row', '.wb-tree', '.wb-btn', '.wb-foot'].forEach((sel) => {
+  ok(SEG.indexOf(sel) >= 0, '9k 面板样式 ' + sel + ' 在 v2.16 M1-b 段内');
+});
+// 有牙：把 editTypePath 改回 askText → 9e 翻红
+hasTeeth('9e editTypePath 走面板',
+  (src) => {
+    const b = sliceBetween(src, 'async function editTypePath(key) {', '\n}');
+    return b.indexOf('openWorkbenchBindPanel(key)') >= 0 && b.indexOf('askText(') < 0;
+  },
+  R, R.replace('await openWorkbenchBindPanel(key);', "const x = await askText('t', '', ''); setTypePath(key, x);"));
+// 有牙：在面板区再插一次 openModal（嵌套）→ 9g 翻红
+hasTeeth('9g 面板区单次 openModal',
+  (src) => (sliceBetween(src, 'async function openWorkbenchBindPanel(focusKey) {', 'async function applyWorkbenchBind(').match(/openModal\(/g) || []).length === 1,
+  R, R.replace('renderWorkbenchPathPicker(host, key, showList);\n  }', 'renderWorkbenchPathPicker(host, key, showList); openModal({ title: "x" });\n  }'));
+
+// ============================================================================
 console.log('\n============================================');
 console.log('  v2.16 M1-b #type-dock 门禁：' + pass + ' 通过 / ' + fail + ' 失败（有牙自证 ' + teeth + ' 处，skip ' + skip + '）');
 if (fail) { console.log('失败项：'); fails.forEach((f) => console.log('  - ' + f)); }
