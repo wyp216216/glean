@@ -89,7 +89,7 @@ kbd { font-family:Consolas,monospace; font-size:10px; border:1px solid #3a3f47; 
 
 .body { flex:1; display:flex; min-height:0; }
 
-/* ============ 左栏：完整树 ↔ 48px 图标条 ↔ 全隐藏 ============ */
+/* ============ 左栏：轻卡片列 ↔ 48px 图标条（首字圆标）↔ 全隐藏 ============ */
 .sbar { width:var(--sbw); flex:none; background:var(--panel); border-right:1px solid var(--line);
   display:flex; flex-direction:column; }
 .sb-search { margin:10px 10px 6px; display:flex; align-items:center; gap:6px; background:var(--bg);
@@ -108,6 +108,67 @@ kbd { font-family:Consolas,monospace; font-size:10px; border:1px solid #3a3f47; 
 .sb-foot { flex:none; border-top:1px solid var(--line); padding:8px 12px; display:flex; align-items:center;
   gap:8px; font-size:11px; color:var(--dim); }
 .sb-foot .dot { width:6px; height:6px; border-radius:50%; background:var(--accent); }
+
+/* 标注的小圆点徽标（挂在元素上，与说明气泡编号对应） */
+.npin { position:relative; width:16px; height:16px; border-radius:50%; background:var(--note); color:var(--bg);
+  font-size:10px; font-weight:700; display:inline-flex; align-items:center; justify-content:center; z-index:12; }
+/* 演示用：强制某张卡呈悬停态 */
+.doc-card.hilite .askai { opacity:1; transform:translateY(0); }
+.doc-card.hilite { border-color:var(--accent); }
+
+/* ============ 品牌锚点（顶栏常驻，任何折叠态不消失） ============ */
+.brand-logo { display:flex; align-items:center; gap:7px; font-size:14px; font-weight:700; color:var(--text);
+  padding:0 8px 0 2px; flex:none; letter-spacing:.2px; }
+.brand-logo .b-dot { width:9px; height:9px; border-radius:50%; background:var(--accent);
+  box-shadow:0 0 0 3px var(--accent-soft); flex:none; }
+.brand-logo .b-cn { font-size:11px; font-weight:500; color:var(--dim); letter-spacing:1px; }
+.brand-logo.sm { font-size:12px; gap:5px; }
+.brand-logo.sm .b-dot { width:7px; height:7px; box-shadow:0 0 0 2px var(--accent-soft); }
+.brand-logo.sm .b-cn { font-size:10px; }
+.vline { width:1px; height:18px; background:var(--line); flex:none; margin:0 4px; }
+/* 品牌常驻小提示胶囊（折叠态复用） */
+.bp-pill { font-size:10px; color:var(--note); border:1px dashed var(--note); border-radius:999px;
+  padding:1px 7px; margin-left:2px; flex:none; white-space:nowrap; }
+/* 阅读态全隐藏时的幽灵品牌字标（顶栏收起也不丢品牌） */
+.ghost-brand { position:absolute; top:12px; left:16px; z-index:9; opacity:.4; pointer-events:none; }
+.reader-main.hovered .ghost-brand { opacity:0; }   /* 浮现工具条时由顶栏品牌接管，避免重影 */
+
+/* ============ 左栏：轻卡片式文档列表（保留现状卡片机制，非树形缩进） ============ */
+.cards { flex:1; overflow:hidden; padding:2px 10px 8px; }
+.card-group { display:flex; align-items:center; gap:6px; font-size:11px; font-weight:600; color:var(--dim);
+  padding:11px 4px 6px; letter-spacing:.4px; }
+.card-group .caret { font-size:9px; }
+.card-group .cnt { color:var(--dim); font-weight:400; opacity:.8; }
+.card-group .add { margin-left:auto; cursor:pointer; font-weight:400; }
+.doc-card { position:relative; background:var(--bg); border:1px solid var(--line); border-radius:var(--r-m);
+  padding:8px 10px 9px; margin-bottom:7px; cursor:pointer; transition:border-color .16s ease, box-shadow .16s ease; }
+.doc-card:hover { border-color:var(--accent); }
+.doc-card .t { font-size:13px; font-weight:600; color:var(--text); display:flex; align-items:center; gap:6px;
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.doc-card .m { font-size:10.5px; color:var(--dim); margin-top:3px; display:flex; gap:8px; }
+.doc-card .sn { font-size:11px; color:var(--dim); margin-top:4px; line-height:1.5;
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap; opacity:.9; }
+/* 当前文档卡片：左缘 3px accent 竖条 + 微浮起 */
+.doc-card.on { background:var(--accent-soft); border-color:var(--accent); box-shadow:0 3px 10px var(--shadow); }
+.doc-card.on::before { content:""; position:absolute; left:-1px; top:7px; bottom:7px; width:3px;
+  border-radius:0 3px 3px 0; background:var(--accent); }
+.doc-card.on .t { color:var(--accent); }
+/* 卡片悬停右下浮现「✦ 问 AI」——卡片机制 × AI 核心理念的结合点 */
+.doc-card .askai { position:absolute; right:9px; bottom:9px; display:flex; align-items:center; gap:4px;
+  font-size:10.5px; font-weight:600; background:var(--accent); color:var(--on-accent); border:none;
+  border-radius:999px; padding:3px 9px; opacity:0; transform:translateY(3px);
+  transition:opacity .16s ease, transform .16s ease; box-shadow:0 2px 8px var(--shadow); }
+.doc-card:hover .askai { opacity:1; transform:translateY(0); }
+.doc-card.on .askai { opacity:1; transform:translateY(0); }  /* 演示：当前卡常显该钮 */
+/* 图标条态：文档首字圆标（卡片信息不丢，只是收起；悬停出 tooltip） */
+.doc-dot { position:relative; width:32px; height:32px; border-radius:50%; background:var(--bg);
+  border:1px solid var(--line); color:var(--text); font-size:13px; font-weight:600;
+  display:flex; align-items:center; justify-content:center; cursor:pointer; }
+.doc-dot:hover { border-color:var(--accent); color:var(--accent); }
+.doc-dot.on { background:var(--accent); border-color:var(--accent); color:var(--on-accent); }
+.doc-dot .g { position:absolute; right:-3px; bottom:-3px; width:14px; height:14px; border-radius:50%;
+  background:var(--panel); border:1px solid var(--line); font-size:8px; color:var(--dim);
+  display:flex; align-items:center; justify-content:center; }
 /* 48px 图标条态（左栏二级折叠 / AI 栏折叠态共用） */
 .rail { width:var(--rail); flex:none; background:var(--panel); display:flex; flex-direction:column;
   align-items:center; padding:10px 0; gap:4px; }
@@ -345,10 +406,14 @@ kbd { font-family:Consolas,monospace; font-size:10px; border:1px solid #3a3f47; 
   <div class="app">
     <div class="body">
       <!-- 左栏全隐藏：左缘热区唤出 -->
-      <div style="width:10px; flex:none; cursor:pointer;" title="悬停 / Ctrl+\ 唤出文档树"></div>
+      <div style="width:10px; flex:none; cursor:pointer;" title="悬停 / Ctrl+\ 唤出文档卡片列"></div>
       <main class="reader-main" id="readerMain">
+        <!-- 零 chrome 态的品牌兜底：顶栏收起后，品牌降为左上角幽灵字标（永不无品牌） -->
+        <span class="ghost-brand brand-logo sm"><span class="b-dot"></span>Glean<span class="b-cn">拾穗</span></span>
         <!-- 悬停顶缘浮现的工具条（平时不可见，此处为 hover 示意态） -->
         <div class="peek">
+          <span class="brand-logo sm"><span class="b-dot"></span>Glean<span class="b-cn">拾穗</span></span>
+          <span class="bp-pill">品牌锚点常驻</span>
           <span class="ttl">架构与流程图</span>
           <div class="mode-seg"><button>阅读</button><button class="on">编辑</button></div>
           <button class="tb-ic" title="大纲">☰</button>
@@ -401,7 +466,8 @@ kbd { font-family:Consolas,monospace; font-size:10px; border:1px solid #3a3f47; 
   </div>
 
   <div class="note" data-n="1" style="top:64px; left:24px; width:236px;"><span class="tag mod">改造现有 #zen-bar / #topbar-hotzone</span><b>阅读态零 chrome：</b>平时无顶栏无侧栏；悬停顶缘 8px 热区或按 Alt 浮现精简工具条（逻辑复用既有禅模式热区实现，240ms 滑入）。</div>
-  <div class="note" data-n="2" style="top:250px; left:24px; width:220px;"><span class="tag mod">改造现有 #sidebar</span><b>左栏全隐藏态：</b>屏幕左缘悬停 / Ctrl+\ 悬浮唤出文档树（复用既有 #sidebar-hotzone），不占布局。</div>
+  <div class="note" data-n="2" style="top:288px; left:24px; width:220px;"><span class="tag mod">改造现有 #sidebar</span><b>左栏全隐藏态：</b>屏幕左缘悬停 / Ctrl+\ 悬浮唤出卡片列（复用既有 #sidebar-hotzone），不占布局。</div>
+  <div class="note" data-n="6" style="top:168px; left:24px; width:220px;"><span class="tag mod">保留现有 #brand</span><b>品牌锚点 = 常驻：</b>顶栏收起时降为左上角幽灵字标（opacity .4），悬停浮现的顶栏里品牌同样在位——任何折叠态都不出现无品牌界面。</div>
   <div class="note" data-n="3" style="top:118px; right:66px; width:216px;"><span class="tag mod">改造现有 #ai-pane</span><b>AI 折叠成 48px 图标条：</b>阅读态也常驻——AI 是一等公民，随时可问。点击 » 展开为一等栏。</div>
   <div class="note" data-n="4" style="top:296px; right:66px; width:212px;"><span class="tag new">新增</span><b>图上直接问 AI：</b>渲染块（mermaid / 表格 / KaTeX）悬停出现「✦ 问 AI 这张图」，把块内容注入对话上下文。</div>
   <div class="note" data-n="5" style="bottom:64px; left:430px; width:200px;"><span class="tag mod">改造现有 #statusbar</span><b>状态幽灵化：</b>字数/同步态降为右下角低透明幽灵字，悬停恢复完整状态条。</div>
@@ -412,8 +478,10 @@ kbd { font-family:Consolas,monospace; font-size:10px; border:1px solid #3a3f47; 
   <div class="app">
     <div class="tbar">
       <div class="tb-l">
+        <span class="brand-logo" title="Glean · 拾穗"><span class="b-dot"></span>Glean<span class="b-cn">拾穗</span></span><span class="npin">8</span>
+        <span class="vline"></span>
         <button class="tb-btn lib">📓 glean-docs ▾</button>
-        <button class="tb-ic" title="文档树开关（Ctrl+\）">☰</button>
+        <button class="tb-ic" title="文档列表开关（Ctrl+\）">☰</button>
         <div class="mode-seg"><button>阅读</button><button class="on">编辑</button></div>
       </div>
       <div class="tb-c">
@@ -428,18 +496,35 @@ kbd { font-family:Consolas,monospace; font-size:10px; border:1px solid #3a3f47; 
     <div class="body">
       <aside class="sbar">
         <div class="sb-search">⌕ 搜索文档…</div>
-        <div class="sb-group"><span>最近</span><span class="add">＋</span></div>
-        <div class="tree">
-          <div class="node"><span class="caret">▾</span><span class="ic">📓</span><span class="name">glean-docs</span></div>
-          <div class="node sub"><span class="caret">▾</span><span class="ic">📁</span><span class="name">架构</span></div>
-          <div class="node sub on"><span class="ic">📄</span><span class="name">架构与流程图</span><span class="meta">10:13</span></div>
-          <div class="node sub"><span class="ic">📄</span><span class="name">项目检视</span><span class="meta">昨日</span></div>
-          <div class="node sub"><span class="ic">📄</span><span class="name">业务逻辑检视</span><span class="meta">10-08</span></div>
-          <div class="node sub"><span class="caret">▸</span><span class="ic">📁</span><span class="name">服务梳理</span></div>
-          <div class="node"><span class="caret">▸</span><span class="ic">📁</span><span class="name">摘抄笔记</span></div>
-          <div class="node"><span class="caret">▸</span><span class="ic">📁</span><span class="name">会议周报</span></div>
-          <div class="node"><span class="caret">▸</span><span class="ic">✓</span><span class="name">待办事项</span></div>
-          <div class="node"><span class="ic">📄</span><span class="name">README</span><span class="meta">glean-ai</span></div>
+        <div class="cards">
+          <div class="card-group"><span class="caret">▾</span>最近<span class="cnt">5</span><span class="add">＋</span></div>
+          <div class="doc-card on">
+            <div class="t">📄 架构与流程图</div>
+            <div class="m"><span>2026-10-09 周五 10:13</span><span>6913 字</span></div>
+            <div class="sn">Mermaid 画的父工程架构 + 采集/上传调用流程…</div>
+            <button class="askai">✦ 问 AI</button>
+            <span class="npin" style="position:absolute; top:-7px; left:-6px;">9</span>
+          </div>
+          <div class="doc-card hilite">
+            <div class="t">📄 项目检视</div>
+            <div class="m"><span>2026-10-08</span><span>1240 字</span></div>
+            <div class="sn">模块依赖与风险点逐条过一遍…</div>
+            <button class="askai">✦ 问 AI</button>
+            <span class="npin" style="position:absolute; bottom:-7px; right:-6px;">10</span>
+          </div>
+          <div class="doc-card">
+            <div class="t">📄 业务逻辑检视</div>
+            <div class="m"><span>10-08</span><span>980 字</span></div>
+            <div class="sn">离线采集→上传的补偿与重试边界</div>
+          </div>
+          <div class="card-group"><span class="caret">▾</span>服务梳理<span class="cnt">2</span><span class="add">＋</span></div>
+          <div class="doc-card">
+            <div class="t">📄 服务梳理检视</div>
+            <div class="m"><span>10-07</span><span>1560 字</span></div>
+            <div class="sn">common-core / crypto / datasource 三件套</div>
+          </div>
+          <div class="card-group"><span class="caret">▸</span>摘抄笔记<span class="cnt">3</span></div>
+          <div class="card-group"><span class="caret">▸</span>待办事项<span class="cnt">4</span></div>
         </div>
         <div class="sb-foot"><span class="dot"></span>云同步已配置<button style="margin-left:auto; border:1px solid var(--line); background:transparent; color:var(--dim); font-size:10px; border-radius:4px; padding:2px 7px;">Git</button></div>
       </aside>
@@ -524,8 +609,10 @@ kbd { font-family:Consolas,monospace; font-size:10px; border:1px solid #3a3f47; 
     </div>
   </div>
 
-  <div class="note" data-n="1" style="top:60px; left:400px; width:238px;"><span class="tag mod">改造现有 #topbar 平铺按钮群</span><b>顶栏三区收敛：</b>左=库+树开关+模式；中=命令面板输入框；右=AI/主题/设置。原 新建/A±/行距/大纲/脑图/导出/AI 等 13 钮全部迁入命令面板与浮层。</div>
-  <div class="note" data-n="2" style="bottom:96px; left:22px; width:212px;"><span class="tag mod">改造现有 #sidebar（320px）</span><b>左栏收窄为 264px：</b>二级折叠 = 完整树 → 48px 图标条 → 全隐藏。信息密度提升（日期上树节点）。</div>
+  <div class="note" data-n="1" style="top:60px; left:400px; width:238px;"><span class="tag mod">改造现有 #topbar 平铺按钮群</span><b>顶栏三区收敛：</b>左=品牌+库+树开关+模式；中=命令面板输入框；右=AI/主题/设置。原 新建/A±/行距/大纲/脑图/导出/AI 等 13 钮全部迁入命令面板与浮层。</div>
+  <div class="note" data-n="8" style="top:530px; left:14px; width:236px;"><span class="tag mod">保留现有 #brand</span><b>品牌锚点 = 常驻，任何折叠态不消失：</b>左栏收成 48px 图标条或全隐藏时，「• Glean 拾穗」仍在顶栏；零 chrome 时降为左上角幽灵字标。</div>
+  <div class="note" data-n="10" style="top:623px; left:14px; width:236px;"><span class="tag new">新增 · 卡片 × AI 结合点</span><b>悬停任意卡片，右下浮现「✦ 问 AI」：</b>以该文档为上下文直接开问——卡片机制 × 以 AI 为核心的交汇处。</div>
+  <div class="note" data-n="9" style="top:706px; left:14px; width:236px;"><span class="tag mod">改造现有 #sidebar 卡片列表</span><b>卡片机制保留并优化：</b>组头分层 + 轻卡片（标题/日期/字数 + 细边/浅底/小圆角）；当前卡左缘 3px accent 竖条 + 微浮起。<br>折叠三级：264px 卡片列 → 48px 首字圆标 → 全隐藏。</div>
   <div class="note" data-n="3" style="top:210px; left:472px; width:210px;"><span class="tag new">新增</span><b>选区浮动工具条：</b>选中即浮现，「✦ 问 AI」永远第一位——AI 优先于格式化。格式化能力来自被取消的 <b>#syntax-bar</b>。</div>
   <div class="note" data-n="4" style="bottom:120px; left:96px; width:216px;"><span class="tag mod">改造现有 #syntax-bar + #syntax-img-hint</span><b>/ 斜杠命令：</b>取消顶部长条语法栏，语法插入下沉到行内；/img 沿用既有行内提示逻辑。</div>
   <div class="note" data-n="5" style="top:88px; right:400px; width:200px;"><span class="tag mod">改造现有 #ai-pane</span><b>AI 升为一等栏：</b>flex 常驻第三栏、默认展开 380px、边缘拖拽调宽（300–560）、可折叠成 48px 图标条。原悬浮球 #fab 退役。</div>
@@ -538,8 +625,10 @@ kbd { font-family:Consolas,monospace; font-size:10px; border:1px solid #3a3f47; 
   <div class="app">
     <div class="tbar">
       <div class="tb-l">
+        <span class="brand-logo" title="Glean · 拾穗"><span class="b-dot"></span>Glean<span class="b-cn">拾穗</span></span><span class="bp-pill">品牌锚点常驻</span>
+        <span class="vline"></span>
         <button class="tb-btn lib">📓 glean-docs ▾</button>
-        <button class="tb-ic" title="文档树开关">☰</button>
+        <button class="tb-ic" title="文档列表开关">☰</button>
         <div class="mode-seg"><button class="on">阅读</button><button>编辑</button></div>
       </div>
       <div class="tb-c">
@@ -554,10 +643,13 @@ kbd { font-family:Consolas,monospace; font-size:10px; border:1px solid #3a3f47; 
     <div class="body">
       <!-- 左栏 48px 图标条态 -->
       <aside class="rail l">
-        <div class="ri on" title="文档树">🌲</div><div class="rail-tip">文档</div>
+        <div class="doc-dot on" title="架构与流程图 · 2026-10-09 10:13 · 6913 字（当前）">架</div>
+        <div class="doc-dot" title="项目检视 · 2026-10-08 · 1240 字">项</div>
+        <div class="doc-dot" title="业务逻辑检视 · 10-08 · 980 字">业</div>
+        <div class="doc-dot" title="服务梳理检视 · 10-07 · 1560 字">服<span class="g">▾</span></div>
         <div class="sep"></div>
-        <div class="ri" title="摘抄">✂</div>
-        <div class="ri" title="待办">✓</div>
+        <div class="ri" title="摘抄笔记（3）">✂</div>
+        <div class="ri" title="待办事项（4）">✓</div>
         <div class="ri" title="日历">📅</div>
         <div class="sp"></div>
         <div class="ri" title="云同步">☁</div>
@@ -604,7 +696,7 @@ kbd { font-family:Consolas,monospace; font-size:10px; border:1px solid #3a3f47; 
   </div>
 
   <div class="note" data-n="1" style="top:70px; left:470px; width:250px;"><span class="tag new">新增（参考 Cursor / Obsidian）</span><b>Ctrl+K 命令面板：</b>搜索 / 跳转 / 命令 / AI 速答四合一，占据顶栏主位输入框的展开态。原顶栏平铺按钮全部成为这里的「命令」条目。</div>
-  <div class="note" data-n="2" style="bottom:170px; left:66px; width:216px;"><span class="tag mod">改造现有 #sidebar 二级折叠</span><b>48px 图标条态：</b>完整树收成图标列（文档/摘抄/待办/日历/同步），悬停图标可弹出预览浮层，点击恢复完整栏。</div>
+  <div class="note" data-n="2" style="bottom:170px; left:66px; width:224px;"><span class="tag mod">改造现有 #sidebar 二级折叠</span><b>48px 图标条态：</b>卡片降级为<b>文档首字圆标</b>（架/项/业/服，当前篇 accent 实底），悬停出 tooltip 带完整卡片信息（标题·日期·字数）——卡片信息不丢，只是收起；下接类型图标（摘抄/待办/日历）。点击恢复完整卡片列。<br><span style="opacity:.85;">品牌锚点仍在顶栏（见 ⑧）。</span></div>
   <div class="note" data-n="3" style="bottom:170px; right:64px; width:210px;"><span class="tag mod">改造现有 #ai-pane 折叠态</span><b>AI 图标条：</b>与左栏对称的 48px 收纳；三栏均可独立折叠，全收起即 Typora 式沉浸。</div>
   <div class="note" data-n="4" style="top:330px; left:472px; width:218px;"><span class="tag new">新增 · AI 速答</span><b>Tab 直达 AI：</b>面板内任何查询可一键转成 AI 问答，答案就地返回——命令面板是 AI 的统一轻入口。</div>
 </div></div></section>
@@ -647,20 +739,35 @@ kbd { font-family:Consolas,monospace; font-size:10px; border:1px solid #3a3f47; 
         <div class="cmp-cap new"><span class="bdg">新设计 v2.16</span>顶栏三区 · AI 一等栏 · 工具下沉到选区与斜杠 · 三栏可折叠</div>
         <div class="cmp-shot"><div class="mini">
           <div class="flatbar" style="gap:8px;">
+            <span style="display:flex; align-items:center; gap:5px; font-weight:700;"><span style="width:7px;height:7px;border-radius:50%;background:var(--accent);"></span>Glean<span style="font-weight:400; color:var(--dim); font-size:9px;">拾穗</span></span>
+            <span style="width:1px;height:14px;background:var(--line);"></span>
             <button style="font-weight:600;">📓 glean-docs ▾</button><button>☰</button>
             <span style="border:1px solid var(--line); border-radius:4px; padding:2px 8px; font-size:10px;">阅读｜编辑</span>
             <span style="flex:1;"></span>
-            <span style="border:1px solid var(--line); border-radius:999px; padding:3px 14px; color:var(--dim); font-size:10px; width:44%; text-align:left;">✦ 搜索、跳转、命令，或问 AI…  Ctrl K</span>
+            <span style="border:1px solid var(--line); border-radius:999px; padding:3px 14px; color:var(--dim); font-size:10px; width:40%; text-align:left;">✦ 搜索、跳转、命令，或问 AI…  Ctrl K</span>
             <span style="flex:1;"></span>
             <button style="background:var(--accent); color:var(--on-accent); border-radius:4px;">✦</button><button>◐</button><button>⚙</button>
           </div>
           <div class="mini-body" style="height:calc(100% - 40px);">
-            <div class="mini-sb" style="width:170px;">
-              <div style="border:1px solid var(--line); border-radius:4px; padding:3px 6px; background:var(--bg); margin-bottom:8px;">⌕ 搜索文档…</div>
-              <div style="color:var(--text);">▾ 📓 glean-docs</div>
-              <div style="padding-left:14px; color:var(--accent); font-weight:600;">📄 架构与流程图</div>
-              <div style="padding-left:14px;">📄 项目检视</div>
-              <div style="padding-left:14px;">📁 服务梳理 ▸</div>
+            <div class="mini-sb" style="width:200px;">
+              <div style="border:1px solid var(--line); border-radius:4px; padding:3px 6px; background:var(--bg); margin-bottom:6px;">⌕ 搜索文档…</div>
+              <div style="font-weight:600; color:var(--dim); font-size:10px; margin:6px 0 4px;">▾ 最近 5</div>
+              <div style="position:relative; background:var(--accent-soft); border:1px solid var(--accent); border-radius:6px; padding:5px 7px; margin-bottom:5px;">
+                <span style="position:absolute; left:-1px; top:5px; bottom:5px; width:3px; border-radius:0 3px 3px 0; background:var(--accent);"></span>
+                <div style="color:var(--accent); font-weight:600; font-size:11px;">📄 架构与流程图</div>
+                <div style="font-size:9px; color:var(--dim); margin-top:2px;">2026-10-09 · 6913 字</div>
+                <span style="position:absolute; right:6px; bottom:5px; background:var(--accent); color:var(--on-accent); border-radius:999px; padding:1px 6px; font-size:8px; font-weight:600;">✦ 问 AI</span>
+              </div>
+              <div style="position:relative; background:var(--bg); border:1px solid var(--accent); border-radius:6px; padding:5px 7px; margin-bottom:5px;">
+                <div style="font-weight:600; font-size:11px;">📄 项目检视</div>
+                <div style="font-size:9px; color:var(--dim); margin-top:2px;">2026-10-08 · 1240 字</div>
+                <span style="position:absolute; right:6px; bottom:5px; background:var(--accent); color:var(--on-accent); border-radius:999px; padding:1px 6px; font-size:8px; font-weight:600;">✦ 问 AI</span>
+              </div>
+              <div style="background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:5px 7px;">
+                <div style="font-weight:600; font-size:11px;">📄 业务逻辑检视</div>
+                <div style="font-size:9px; color:var(--dim); margin-top:2px;">10-08 · 980 字</div>
+              </div>
+              <div style="font-weight:600; color:var(--dim); font-size:10px; margin:6px 0 4px;">▾ 服务梳理 2</div>
               <div style="margin-top:8px;">☁ 已同步 · Git</div>
             </div>
             <div style="flex:1; padding:16px 20px; font-size:12px; color:var(--text);">
@@ -685,10 +792,11 @@ kbd { font-family:Consolas,monospace; font-size:10px; border:1px solid #3a3f47; 
       </div>
     </div>
     <div class="cmp-rows">
-      <div class="cmp-row sel"><span class="was">顶栏 13+ 个平铺按钮（#btn-new-file/#btn-fs-dec/#btn-fs-inc/#btn-lh/#btn-toc/#btn-mindmap/#btn-export/#btn-ai-topbar/#btn-more…）</span><span class="arr">→</span><span class="now">顶栏三区：库/树/模式 + Ctrl+K 命令面板 + AI/主题/设置（7 个控件）</span></div>
+      <div class="cmp-row sel"><span class="was">顶栏 13+ 个平铺按钮（#btn-new-file/#btn-fs-dec/#btn-fs-inc/#btn-lh/#btn-toc/#btn-mindmap/#btn-export/#btn-ai-topbar/#btn-more…）</span><span class="arr">→</span><span class="now">顶栏三区：品牌+库/树/模式 + Ctrl+K 命令面板 + AI/主题/设置（7 个控件）</span></div>
       <div class="cmp-row"><span class="was">顶部长条语法栏 #syntax-bar（插入▾ / 语法提示 / AI / 语法参考）</span><span class="arr">→</span><span class="now">选区浮动工具条 + / 斜杠命令 + Ctrl+K，工具按需浮现，chrome -1 条</span></div>
       <div class="cmp-row"><span class="was">AI 侧挂 #ai-pane（320–800 悬浮/停靠）+ 右下悬浮球 #fab / #fab-ball</span><span class="arr">→</span><span class="now">AI 一等栏：常驻 380px 可拖宽，折叠成 48px 图标条；#fab 退役，入口统一</span></div>
-      <div class="cmp-row"><span class="was">左栏 #sidebar 320px，仅单级折叠（收成卡片列表 / 全收）</span><span class="arr">→</span><span class="now">264px 两级折叠：完整树 → 48px 图标条 → 全隐藏（左缘热区 #sidebar-hotzone 唤出）</span></div>
+      <div class="cmp-row sel"><span class="was">左栏 #sidebar 320px，仅单级折叠（收成卡片列表 / 全收）</span><span class="arr">→</span><span class="now">卡片列表保留：264px 轻卡片（组头分层 · 当前卡左缘 accent 竖条+微浮起 · 悬停「✦ 问 AI」）→ 48px 首字圆标条 → 全隐藏（#sidebar-hotzone 唤出）</span></div>
+      <div class="cmp-row sel"><span class="was">品牌 #brand「• Glean 拾穗」在顶栏左首（现状保留项）</span><span class="arr">→</span><span class="now">品牌锚点保留并优化：顶栏左首常驻，任何折叠态不消失；阅读态零 chrome 时降为左上角幽灵字标</span></div>
       <div class="cmp-row"><span class="was">阅读态与编辑态 chrome 差异弱（阅读态顶栏依旧满配）</span><span class="arr">→</span><span class="now">阅读态零 chrome：悬停顶缘/Alt 浮现（复用 #zen-hotzone 逻辑），状态降为右下幽灵字</span></div>
     </div>
   </div>
@@ -745,11 +853,12 @@ kbd { font-family:Consolas,monospace; font-size:10px; border:1px solid #3a3f47; 
   <h3>改动清单（改造对象 = 真实选择器）</h3>
   <table>
     <tr><th>改造对象（现有选择器）</th><th>改成什么</th><th>折叠 / 极简策略落点</th></tr>
-    <tr><td><code>#topbar</code> 平铺按钮群（#btn-new-file / #btn-fs-dec / #btn-fs-inc / #btn-lh / #btn-toc / #btn-mindmap / #btn-export / #btn-ai-topbar / #btn-more / #btn-topbar-fold）</td><td>三区结构：左=库切换+树开关+.mode-seg；中=命令面板输入框；右=AI 开关+主题+设置</td><td>原按钮全部转为命令面板「命令」条目或对应浮层（大纲/脑图/导出各有专属浮层），顶栏 0 平铺钮</td></tr>
+    <tr><td><code>#topbar</code> 平铺按钮群（#btn-new-file / #btn-fs-dec / #btn-fs-inc / #btn-lh / #btn-toc / #btn-mindmap / #btn-export / #btn-ai-topbar / #btn-more / #btn-topbar-fold）</td><td>三区结构：左=品牌+.库切换+列表开关+.mode-seg；中=命令面板输入框；右=AI 开关+主题+设置</td><td>原按钮全部转为命令面板「命令」条目或对应浮层（大纲/脑图/导出各有专属浮层），顶栏 0 平铺钮</td></tr>
     <tr><td><code>#syntax-bar</code>（+ #syntax-img-hint / #btn-ai / #btn-syntax-help）</td><td>整条取消；能力拆为：① 选区浮动工具条（新增）② / 斜杠命令 ③ Ctrl+K</td><td>工具按需浮现，编辑态少一条常驻 chrome；/img 行内提示逻辑迁入斜杠菜单</td></tr>
     <tr><td><code>#ai-pane</code>（悬浮/停靠双态，320–800px）</td><td>升为 flex 一等栏：默认展开 380px，边缘分隔条拖宽，头部 » 折叠成 48px 图标条（.ai-rail 新增）</td><td>三态：展开 / 48px 图标条 / 全隐藏；对话·上下文 chips·快捷指令·文档问答四页签收纳</td></tr>
     <tr><td><code>#fab</code> / <code>#fab-ball</code> / <code>#fab-menu</code></td><td>退役（入口由 AI 一等栏 + Ctrl+K 承担）</td><td>-1 悬浮层；AI 入口从「漂浮球」变「常驻栏」，辅助 AI 从可选项变核心动线</td></tr>
-    <tr><td><code>#sidebar</code>（320px 单级折叠）</td><td>264px；两级折叠：完整树 → 48px 图标条（新增 .rail.l）→ 全隐藏</td><td>全隐藏态复用 <code>#sidebar-hotzone</code> 左缘热区唤出；#btn-sb-restore 保留为图标条态的 » 钮</td></tr>
+    <tr><td><code>#sidebar</code> 卡片式文档列表（现 .pane / .item 卡片，320px 单级折叠）</td><td>卡片机制<b>保留</b>：264px <b>轻卡片列</b>（组头分层 + 标题/日期/字数元信息行 + 细边/浅底/小圆角，不做厚重数据库卡）；新增 <code>.doc-card</code> 三处优化：① 当前卡左缘 3px accent 竖条 + accent 底 + 微浮起 ② 悬停右下浮现「✦ 问 AI」 ③ 组头（最近 ▾ / 服务梳理 ▾）取代树形缩进</td><td>三级折叠：264px 卡片列 → 48px <b>首字圆标</b>条（<code>.doc-dot</code>，tooltip 保留标题·日期·字数）→ 全隐藏；全隐藏态复用 <code>#sidebar-hotzone</code> 左缘热区唤出；#btn-sb-restore 保留为图标条态 » 钮</td></tr>
+    <tr><td><code>#brand</code>「• Glean 拾穗」（顶栏左首，用户明确要求保留）</td><td>保留并优化：作为顶栏左区第一元素（圆点 = --accent + accent-soft 光晕环，字标 Glean + 小号「拾穗」），其后加 1px 竖分隔再接库切换</td><td>品牌锚点<b>常驻</b>：任何折叠态不消失；阅读态顶栏收起时降为左上角幽灵字标（opacity .4，悬停浮现顶栏即由顶栏品牌接管，避免重影）</td></tr>
     <tr><td><code>.mode-seg</code></td><td>保留组件，位置移入顶栏左区第一组</td><td>阅读态下整个顶栏隐藏（零 chrome），模式切换也走悬停浮现条</td></tr>
     <tr><td><code>#statusbar</code></td><td>编辑态保留精简行；阅读态降为右下角幽灵字，悬停恢复</td><td>信息密度让位给正文；字数/页码/时钟进悬停展开</td></tr>
     <tr><td><code>#zen-bar</code> / <code>#zen-hotzone</code> / <code>#topbar-hotzone</code></td><td>保留，作为「悬停浮现」机制的既有实现基线</td><td>阅读态零 chrome 不新造轮子，与禅模式共用热区与浮现动效参数</td></tr>
@@ -758,7 +867,7 @@ kbd { font-family:Consolas,monospace; font-size:10px; border:1px solid #3a3f47; 
   </table>
 
   <h3>落地风险提示（最需要先验证的一件事）</h3>
-  <p><b>#ai-pane 从「绝对定位浮层」改为 flex 一等栏</b>是本次最大结构变更：现有 .ai-dock-divider / --ai-dock-width / body 让位量（--ai-dock-w）整套几何逻辑都建立在「面板浮在文档之上」的前提上。改造时需确认编辑同步预览（#preview-pane 50% 分栏）与 AI 栏同时打开时的最小可用宽度（建议阈值：正文 &lt; 480px 时自动把 AI 栏弹回图标条态），否则窄窗口下三栏挤压会先崩。</p>
+  <p><b>#ai-pane 从「绝对定位浮层」改为 flex 一等栏</b>是本次最大结构变更：现有 .ai-dock-divider / --ai-dock-width / body 让位量（--ai-dock-w）整套几何逻辑都建立在「面板浮在文档之上」的前提上。改造时需确认编辑同步预览（#preview-pane 50% 分栏）与 AI 栏同时打开时的最小可用宽度（建议阈值：正文 &lt; 480px 时自动把 AI 栏弹回图标条态），否则窄窗口下三栏挤压会先崩。<br>次风险：卡片悬停的「✦ 问 AI」需把该文档 rel 注入对话上下文（走既有 ai-refs 机制，不改 AI 通道），落地时确认 rel→内容读取的失败态（文件被外部改动 / 已删除）要有明确反馈，不能让按钮点了没反应。</p>
 </div></section>
 
 </div></main>
