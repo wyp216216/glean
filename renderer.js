@@ -4299,7 +4299,7 @@ const AI_ACTIONS = {
 const AI_ACTION_LABEL = { continue: '续写', rewrite: '改写', summarize: '总结', translate: '翻译' };
 const AI_SYSTEM = '你是 Markdown 文档编辑助手。直接输出处理后的 Markdown 正文，不要解释、不要客套、不要包裹代码围栏。';
 
-let aiCfg = { baseUrl: '', model: '', hasKey: false, keyTail: '' };
+let aiCfg = { provider: '', keyRequired: false, baseUrl: '', model: '', hasKey: false, keyTail: '' };
 let aiBusyReqId = '';    // 当前进行中的请求 id（'' = 空闲）
 // v2.8 S2 复审修：被「用户主动中止」的 reqId（关面板 / 点停止）。中止会产生 code 1007
 // （'已中止生成'），若照常渲染 error 气泡，会在「关掉面板再打开」时残留红条。
@@ -4321,7 +4321,9 @@ const AI_HISTORY_MAX_MSGS = AI_HISTORY_MAX_ROUNDS * 2;
 let aiHistory = [];
 function aiHistoryClear() { aiHistory = []; }
 
-function aiReady() { return !!(aiCfg.hasKey && aiCfg.baseUrl && aiCfg.model); }
+// v2.15 M1：消费后端 keyRequired —— 本地免 key 端点（如 Ollama）无 hasKey 也应视为就绪，
+//   否则用户配好本地模型仍永远显示「未配置」，P3-1 等于白做。keyRequired 缺省（老主进程）→ 仍要求 hasKey。
+function aiReady() { return !!((!aiCfg.keyRequired || aiCfg.hasKey) && aiCfg.baseUrl && aiCfg.model); }
 
 // 作用域：编辑模式且有选区 → 选中文本；否则整篇。
 // v2.9 P4-B 作用域降级：待办视图 → 当前清单文本（**只读**，结果只给复制不给写入）；
@@ -4349,7 +4351,8 @@ function renderAiScope() {
 }
 function renderAiModel() {
   if (!aiModelEl) return;
-  aiModelEl.textContent = aiCfg.model || (aiCfg.hasKey ? '未设模型' : '未配置');
+  // v2.15 M1：是否就绪改按 aiReady()（免 key 端点无 hasKey 也算就绪），否则 Ollama 会误显「未配置」
+  aiModelEl.textContent = aiCfg.model || (aiReady() ? '未设模型' : '未配置');
   aiModelEl.title = aiCfg.baseUrl
     ? (aiCfg.baseUrl + (aiCfg.model ? ' · ' + aiCfg.model : '') + (aiCfg.hasKey ? ' · Key 尾号 ' + aiCfg.keyTail : ''))
     : '点右侧 ⚙ 配置接口地址 / 模型 / ApiKey';
@@ -4362,6 +4365,58 @@ async function loadAiConfig() {
   renderAiModel();
   syncAiEntry(); // v2.9 P4-B：配置载入后刷新顶栏角标
 }
+
+// ==================================================================
+// v2.15 M1：AI 服务商预设（下拉数据源 = 主进程 ai:providers；渲染层**不硬编码**预设表，避免两处真源）
+//   面板打开时拉取；失败（后端未挂载 / 通道异常）→ 给可读提示且**不阻塞**其余输入框。
+// ==================================================================
+let aiProviders = [];      // [{ id, label, baseUrl, keyRequired, modelHint }]
+let aiProvidersErr = '';   // 非空 = 上次拉取失败的可读原因
+async function loadAiProviders() {
+  try {
+    const r = await window.api.aiProviders();
+    if (Array.isArray(r)) {
+      aiProviders = r.filter((p) => p && typeof p.id === 'string');
+      aiProvidersErr = '';
+    } else {
+      aiProviders = [];
+      aiProvidersErr = '主进程未返回服务商列表';
+    }
+  } catch (e) {
+    aiProviders = [];
+    aiProvidersErr = '读取服务商预设失败：' + ((e && e.message) || String(e));
+  }
+  return aiProviders;
+}
+/* v2.15_M1_PURE_BEGIN */
+// —— 点选服务商预设时的联动决策（纯函数，无外部依赖；门禁按标记抽取 new Function 单测）——
+//   铁律 8：自动填充**只作用于空值，绝不覆盖用户手填**。
+//   · baseUrl 为空 → 'write'（写入预设真值）
+//   · baseUrl 恰等于某预设真值（= 未手改）→ 'replace'（直接换成新预设真值）
+//   · baseUrl 为用户自填（非任一预设真值）→ 'keep'（不动）+ 提供内联「改为推荐值」
+//   · 模型名**永不写真值**，只给 placeholder（模型是强用户相关选择，写真值逼用户手删）
+function v215PresetDecision(providers, curBaseUrl, pickedId) {
+  const list = Array.isArray(providers) ? providers : [];
+  const picked = list.find((p) => p && p.id === pickedId) || null;
+  if (!picked) return { ok: false, error: '未找到该服务商预设' };
+  const strip = function (s) { return String(s == null ? '' : s).trim().replace(/\/+$/, ''); };
+  const cur = strip(curBaseUrl);
+  const nextBase = String(picked.baseUrl == null ? '' : picked.baseUrl);
+  const isPresetValue = cur !== '' && list.some(function (p) {
+    const b = strip(p && p.baseUrl);
+    return b !== '' && b === cur;
+  });
+  const action = cur === '' ? 'write' : (isPresetValue ? 'replace' : 'keep');
+  return {
+    ok: true,
+    action: action,
+    baseUrlValue: action === 'keep' ? String(curBaseUrl == null ? '' : curBaseUrl) : nextBase,
+    recommended: nextBase,
+    modelPlaceholder: String(picked.modelHint == null ? '' : picked.modelHint),
+    keyRequired: picked.keyRequired !== false,
+  };
+}
+/* v2.15_M1_PURE_END */
 function aiLogEmpty() {
   aiLogEl.innerHTML = '';
   const tip = document.createElement('div');
@@ -5752,7 +5807,7 @@ function approveAct(decision) {
 
 async function runAi(kind, cmd) {
   if (aiBusyReqId) { toast('AI 正在生成，请等它结束或点「停止」', true); return; }
-  if (!aiReady()) { toast('请先配置 AI（接口地址 / 模型 / ApiKey）', true); openAiConfig(); return; }
+  if (!aiReady()) { toast('请先配置 AI（接口地址 / 模型；需鉴权的端点还要 ApiKey）', true); openAiConfig(); return; }
   const s = aiScope();
   // v2.9 P4-B：通用问答（无文档、空上下文）允许空文本；文档作用域仍要求非空
   if (!s.text.trim() && !(s.readonly && !s.text)) { toast('当前没有可处理的文本', true); return; }
@@ -5857,16 +5912,21 @@ function aiField(label, inputEl, hint) {
   inputEl.style.cssText = 'width:100%;box-sizing:border-box;';
   d.appendChild(l);
   d.appendChild(inputEl);
+  // v2.15 M1：把 label / hint 挂到 input 上，供「服务商预设」联动（Ollama 可选态 / 错误态）就改
+  inputEl.__labelEl = l;
   if (hint) {
     const h = document.createElement('div');
+    h.className = 'ai-field-hint';
     h.textContent = hint;
-    h.style.cssText = 'font-size:10px;color:var(--text-dim);margin-top:4px;';
     d.appendChild(h);
+    inputEl.__hintEl = h;
   }
   return d;
 }
 async function openAiConfig() {
   await loadAiConfig();
+  const providers = await loadAiProviders(); // 失败 → [] + aiProvidersErr（下方给可读提示，不阻塞其余字段）
+
   const wrap = document.createElement('div');
   const iBase = document.createElement('input');
   iBase.type = 'text';
@@ -5879,9 +5939,164 @@ async function openAiConfig() {
   const iKey = document.createElement('input');
   iKey.type = 'password';
   iKey.placeholder = aiCfg.hasKey ? ('已配置（尾号 ' + aiCfg.keyTail + '），留空则保持不变') : 'sk-…';
-  wrap.appendChild(aiField('接口地址 baseURL', iBase, '填到 /v1 或直接填完整地址都行，会自动补 /v1/chat/completions'));
-  wrap.appendChild(aiField('模型名', iModel, '例：deepseek-chat / gpt-4o-mini / qwen2.5:7b（本地 Ollama）'));
-  wrap.appendChild(aiField('ApiKey', iKey, '加密存本机（Windows DPAPI），不明文落盘、不回显、不回传界面'));
+  const fBase = aiField('接口地址 baseURL', iBase, '填到 /v1 或直接填完整地址都行，会自动补 /v1/chat/completions');
+  const fModel = aiField('模型名', iModel, '例：deepseek-chat / gpt-4o-mini / qwen2.5:7b（本地 Ollama）');
+  const fKey = aiField('ApiKey', iKey, '加密存本机（Windows DPAPI），不明文落盘、不回显、不回传界面');
+
+  // ---- v2.15 M1：服务商预设下拉（置顶；数据源 = ai:providers，渲染层不硬编码预设表）----
+  const selWrap = document.createElement('div');
+  selWrap.style.cssText = 'margin-bottom:12px;';
+  const selLabel = document.createElement('div');
+  selLabel.textContent = '服务商预设';
+  selLabel.style.cssText = 'font-size:11px;color:var(--text-dim);margin-bottom:4px;';
+  const sel = document.createElement('select');
+  sel.id = 'ai-provider-sel';
+  sel.title = '选一个预设自动填好接口地址（只填空值，不覆盖你手填的内容）';
+  const selHint = document.createElement('div');
+  selHint.className = 'ai-field-hint';
+  selWrap.appendChild(selLabel);
+  selWrap.appendChild(sel);
+  selWrap.appendChild(selHint);
+  if (!providers.length) {
+    sel.disabled = true;
+    selHint.className = 'ai-field-hint is-error';
+    selHint.textContent = (aiProvidersErr || '未获取到服务商列表') + '，请手动填写下面的接口地址与模型名';
+  } else {
+    providers.forEach(function (p) {
+      const o = document.createElement('option');
+      o.value = p.id;
+      o.textContent = p.label || p.id;
+      sel.appendChild(o);
+    });
+  }
+
+  // ---- 面板内联确认条（零 openModal；默认焦点落「取消」，承 v2.13 deny-by-default）----
+  function inlineConfirm(text, okText, okDanger, onOk) {
+    const bar = document.createElement('div');
+    bar.className = 'ai-inline-confirm';
+    const t = document.createElement('span');
+    t.className = 'confirm-text';
+    t.textContent = text;
+    const okBtn = document.createElement('button');
+    okBtn.type = 'button';
+    okBtn.className = 'link-btn' + (okDanger ? ' danger' : '');
+    okBtn.textContent = okText;
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.className = 'link-btn';
+    cancel.textContent = '取消';
+    okBtn.addEventListener('click', function () { onOk(); bar.remove(); });
+    cancel.addEventListener('click', function () { bar.remove(); });
+    bar.appendChild(t);
+    bar.appendChild(okBtn);
+    bar.appendChild(cancel);
+    setTimeout(function () { try { cancel.focus(); } catch (_) { /* 元素可能已卸载；焦点失败不阻断确认条逻辑 */ } }, 0); // 默认焦点 = 取消
+    return bar;
+  }
+
+  // ---- ApiKey 三通道可选态（Ollama 免 key：明示可留空，**不置灰、不禁用**）----
+  function renderKeyAffordance(keyRequired) {
+    if (iKey.__labelEl) iKey.__labelEl.textContent = keyRequired ? 'ApiKey' : 'ApiKey（可选）';
+    if (keyRequired) {
+      iKey.placeholder = aiCfg.hasKey ? ('已配置（尾号 ' + aiCfg.keyTail + '），留空则保持不变') : 'sk-…';
+      if (iKey.__hintEl) {
+        iKey.__hintEl.className = 'ai-field-hint';
+        iKey.__hintEl.textContent = '加密存本机（Windows DPAPI），不明文落盘、不回显、不回传界面';
+      }
+    } else {
+      iKey.placeholder = '本地 Ollama 通常无需 Key，可留空';
+      if (iKey.__hintEl) {
+        iKey.__hintEl.className = 'ai-field-hint';
+        iKey.__hintEl.textContent = '本地端点（localhost）一般不需要 Key；若你用了带鉴权的反代，也可照常填写';
+      }
+    }
+  }
+
+  // ---- 点选预设：只填空值、不覆盖（铁律 8）；模型名只换 placeholder，永不写真值 ----
+  function applyProvider(id) {
+    const dec = v215PresetDecision(providers, iBase.value, id);
+    if (!dec.ok) {
+      selHint.className = 'ai-field-hint is-error';
+      selHint.textContent = dec.error;
+      return;
+    }
+    if (dec.action === 'write' || dec.action === 'replace') {
+      iBase.value = dec.baseUrlValue;
+      selHint.className = 'ai-field-hint';
+      selHint.textContent = '';
+    } else {
+      // keep：绝不覆盖用户手填值，只给内联「改为推荐值」
+      selHint.className = 'ai-field-hint';
+      selHint.textContent = '已自定义地址，未随预设覆盖　';
+      if (dec.recommended) {
+        const act = document.createElement('button');
+        act.type = 'button';
+        act.className = 'link-btn';
+        act.textContent = '改为推荐值（' + dec.recommended + '）';
+        act.addEventListener('click', function () {
+          iBase.value = dec.recommended;
+          selHint.className = 'ai-field-hint';
+          selHint.textContent = '';
+          syncClear();
+        });
+        selHint.appendChild(act);
+      }
+    }
+    iModel.placeholder = dec.modelPlaceholder || 'deepseek-chat';
+    renderKeyAffordance(dec.keyRequired);
+    syncClear();
+  }
+  sel.addEventListener('change', function () { applyProvider(sel.value); });
+
+  // ---- 初始回显：命中预设则高亮，未命中 → 自定义（只设 placeholder / 可选态，不触发覆盖提示）----
+  function pickInitialProviderId() {
+    if (aiCfg.provider && providers.some(function (p) { return p.id === aiCfg.provider; })) return aiCfg.provider;
+    const b = String(iBase.value || '').trim().replace(/\/+$/, '');
+    const hit = b === '' ? null : providers.find(function (p) {
+      return p.baseUrl && String(p.baseUrl).replace(/\/+$/, '') === b;
+    });
+    if (hit) return hit.id;
+    if (providers.some(function (p) { return p.id === 'custom'; })) return 'custom';
+    return providers.length ? providers[0].id : '';
+  }
+
+  // ---- 「清空地址」内联入口 + 内联确认（§A6；破坏性动作零 openModal）----
+  const clearRow = document.createElement('div');
+  clearRow.className = 'ai-field-hint';
+  const clearLink = document.createElement('button');
+  clearLink.type = 'button';
+  clearLink.className = 'link-btn';
+  clearLink.textContent = '清空地址';
+  clearLink.addEventListener('click', function () {
+    if (!iBase.value.trim()) return;
+    clearRow.appendChild(inlineConfirm('将清空已填的接口地址，确定？', '清空', false, function () {
+      iBase.value = '';
+      selHint.className = 'ai-field-hint';
+      selHint.textContent = '';
+      syncClear();
+    }));
+  });
+  clearRow.appendChild(clearLink);
+  function syncClear() { clearRow.style.display = iBase.value.trim() ? '' : 'none'; }
+  iBase.addEventListener('input', syncClear);
+
+  wrap.appendChild(selWrap);
+  wrap.appendChild(fBase);
+  wrap.appendChild(clearRow);
+  wrap.appendChild(fModel);
+  wrap.appendChild(fKey);
+
+  if (providers.length) {
+    sel.value = pickInitialProviderId();
+    const ip = providers.find(function (p) { return p.id === sel.value; });
+    if (ip) {
+      iModel.placeholder = ip.modelHint || iModel.placeholder;
+      renderKeyAffordance(ip.keyRequired !== false);
+    }
+  } else {
+    renderKeyAffordance(aiCfg.keyRequired !== false);
+  }
+  syncClear();
 
   const row = document.createElement('div');
   row.style.cssText = 'display:flex;align-items:center;gap:10px;margin-top:4px;';
@@ -5894,11 +6109,24 @@ async function openAiConfig() {
   row.appendChild(tip);
   wrap.appendChild(row);
 
+  // 保存失败时把错误落到对应输入框（形 + 文，零弹层；§A5 错误态）
+  function markFieldError(errText) {
+    const t = String(errText || '');
+    iBase.style.borderColor = '';
+    iKey.style.borderColor = '';
+    if (/ApiKey|Key|鉴权|密钥|加密/i.test(t)) iKey.style.borderColor = 'var(--danger)';
+    else if (/地址|baseURL|接口/i.test(t)) iBase.style.borderColor = 'var(--danger)';
+    else iKey.style.borderColor = 'var(--danger)';
+  }
+  iBase.addEventListener('input', function () { iBase.style.borderColor = ''; });
+  iKey.addEventListener('input', function () { iKey.style.borderColor = ''; });
+
   const saveNow = async () => {
-    const patch = { baseUrl: iBase.value.trim(), model: iModel.value.trim() };
+    const patch = { provider: sel.value, baseUrl: iBase.value.trim(), model: iModel.value.trim() };
     if (iKey.value.trim()) patch.apiKey = iKey.value.trim();
     const r = await window.api.aiSetConfig(patch);
     if (r && r.ok) { aiCfg = Object.assign(aiCfg, r.config); renderAiModel(); }
+    else markFieldError(r && r.error);
     return r;
   };
   btnTest.addEventListener('click', async () => {
@@ -5918,7 +6146,7 @@ async function openAiConfig() {
 
   openModal({
     title: 'AI 设置',
-    message: '支持一切 OpenAI 兼容端点：只填 baseURL + 模型名 + ApiKey 即可。',
+    message: '支持一切 OpenAI 兼容端点：选一个服务商预设，或手动填 baseURL + 模型名 + ApiKey（本地模型免 Key）。',
     size: 'l',
     body: wrap,
     okText: '保存',
@@ -6849,7 +7077,7 @@ function aiAppendNewDocCard(topic, text, card) {
 }
 async function runAiNewDoc() {
   if (aiBusyReqId) { toast('AI 正在生成，请等它结束或点「停止」', true); return; }
-  if (!aiReady()) { toast('请先配置 AI（接口地址 / 模型 / ApiKey）', true); openAiConfig(); return; }
+  if (!aiReady()) { toast('请先配置 AI（接口地址 / 模型；需鉴权的端点还要 ApiKey）', true); openAiConfig(); return; }
   const topic = aiInputEl.value.trim();
   if (!topic) { toast('先在输入框写下新文档的主题或要求', true); aiInputEl.focus(); return; }
   aiInputEl.value = '';

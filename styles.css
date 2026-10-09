@@ -1399,6 +1399,26 @@ button:focus-visible,
   text-underline-offset: 2px;
 }
 .link-btn:hover { opacity: 0.85; }
+.link-btn.danger { color: var(--danger); }
+
+/* ---------- v2.15 M1：AI 设置面板 · 服务商预设（块 A）---------- */
+#ai-provider-sel {
+  width: 100%; box-sizing: border-box; font-size: 13px; padding: 7px 9px;
+  border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text);
+  font-family: inherit;
+}
+#ai-provider-sel:hover { border-color: var(--accent); }
+#ai-provider-sel:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#ai-provider-sel:disabled { opacity: 0.6; cursor: default; }
+.ai-field-hint { font-size: 10px; color: var(--text-dim); margin-top: 4px; line-height: 1.6; }
+.ai-field-hint.is-warn { color: var(--warning); }
+.ai-field-hint.is-error { color: var(--danger); }
+.ai-field-hint .link-btn { font-size: 10px; }
+.ai-inline-confirm {
+  display: flex; gap: 10px; align-items: center;
+  padding-top: 8px; margin-top: 6px; border-top: 1px solid var(--line);
+}
+.ai-inline-confirm .confirm-text { flex: 1; min-width: 0; font-size: 12px; line-height: 1.6; color: var(--text); }
 
 /* ---------- 双栏（02 §3.2.1）：连续滚动的两栏内容流，栏距 48px、栏间 1px 分隔 ---------- */
 body[data-columns='2'] #content {
