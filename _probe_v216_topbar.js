@@ -38,6 +38,8 @@ function getJson(url) { return new Promise((res, rej) => { http.get(url, (r) => 
 const SETTINGS_JSON = path.join(process.env.APPDATA || '', 'Glean', 'settings.json');
 function diskCompact() { try { return JSON.parse(fs.readFileSync(SETTINGS_JSON, 'utf8')).topbarCompact; } catch (_) { return '(unreadable)'; } }
 function diskSidebar() { try { return JSON.parse(fs.readFileSync(SETTINGS_JSON, 'utf8')).sidebarCollapsed; } catch (_) { return '(unreadable)'; } }
+// v2.16 M3-a：三档折叠唯一真源 sidebarLevel（0/1/2），sidebarCollapsed 仅为派生量
+function diskSidebarLevel() { try { return JSON.parse(fs.readFileSync(SETTINGS_JSON, 'utf8')).sidebarLevel; } catch (_) { return '(unreadable)'; } }
 
 (async () => {
   const list = await getJson('http://127.0.0.1:' + PORT + '/json/list');
@@ -79,6 +81,9 @@ function diskSidebar() { try { return JSON.parse(fs.readFileSync(SETTINGS_JSON, 
   const origSidebar = await ev('!!settings.sidebarCollapsed');
   const origSidebarDisk = diskSidebar();
   console.log('  [diag] 初始 sidebarCollapsed = ' + origSidebar + '（磁盘=' + origSidebarDisk + '）');
+  const origLevel = await ev('settings.sidebarLevel');
+  const origLevelDisk = diskSidebarLevel();
+  console.log('  [diag] 初始 sidebarLevel = ' + origLevel + '（磁盘=' + origLevelDisk + '）');
 
   // ========================================================================
   console.log('\n--- A. 三区容器 + #cmd-trigger ---');
@@ -213,30 +218,37 @@ function diskSidebar() { try { return JSON.parse(fs.readFileSync(SETTINGS_JSON, 
   ok(nar.trigW > 150, 'F6 ★ 窄窗 900px 下 #cmd-trigger 仍可用（中区未被左区挤没）', 'trigW=' + nar.trigW);
 
   // ========================================================================
-  console.log('\n--- H. ★ 点 #tb-sidebar-toggle → settings.sidebarCollapsed 翻转（复用 toggleSidebar） ---');
-  const sb0 = await ev('!!settings.sidebarCollapsed');
-  await ev("document.getElementById('tb-sidebar-toggle').click(); 1");
-  await sleep(220);
-  const sb1 = await ev('!!settings.sidebarCollapsed');
-  const colOn = await ev("document.body.classList.contains('sidebar-collapsed') || document.body.classList.contains('sidebar-listbar')");
-  ok(sb1 === !sb0, 'H1 ★ 点 #tb-sidebar-toggle → settings.sidebarCollapsed 翻转', sb0 + ' -> ' + sb1);
-  ok(colOn === sb1, 'H2 ★ body 折叠 class 与 settings.sidebarCollapsed 一致（applyCollapse 单一真源）', 'collapsed=' + colOn + ' setting=' + sb1);
-  await ev("document.getElementById('tb-sidebar-toggle').click(); 1");
-  await sleep(220);
-  const sb2 = await ev('!!settings.sidebarCollapsed');
-  const colBack = await ev("document.body.classList.contains('sidebar-collapsed') || document.body.classList.contains('sidebar-listbar')");
-  ok(sb2 === sb0 && colBack === sb0, 'H3 再点 → 回到原态 + class 复原（可反复）', sb0 + ' -> ' + sb2 + ' col=' + colBack);
+  console.log('\n--- H. ★ 点 #tb-sidebar-toggle → 三档循环（0 → 1 → 2 → 0，复用 toggleSidebar） ---');
+  // v2.16 M3-a：侧栏由两级改三级（0 卡片列 / 1 48px 圆标条 / 2 全隐藏）。原 H1/H3 的「翻转」口径
+  //   已不成立 → 改为三档循环逐档验（rail / collapsed body class 各自出现的步骤）。
+  const level0 = await ev('settings.sidebarLevel');
+  const clsOf = () => ev("(function(){var c=document.body.classList;return (c.contains('sidebar-rail')?'rail':'-')+'/'+(c.contains('sidebar-collapsed')?'collapsed':'-');})()");
+  const cls0 = await clsOf();
+  const step = async () => { await ev("document.getElementById('tb-sidebar-toggle').click(); 1"); await sleep(220); return { lv: await ev('settings.sidebarLevel'), cl: await clsOf(), sc: await ev('!!settings.sidebarCollapsed') }; };
+  const s1 = await step(), s2 = await step(), s3 = await step();
+  ok([level0, s1.lv, s2.lv, s3.lv].join('>') === [0, 1, 2, 0].join('>') || (s1.lv === (level0 + 1) % 3 && s2.lv === (level0 + 2) % 3 && s3.lv === level0),
+    'H1 ★ 点 #tb-sidebar-toggle 三次 = 三档循环 0→1→2→0（起点 ' + level0 + '）', [level0, s1.lv, s2.lv, s3.lv].join('→'));
+  ok(s1.cl === 'rail/-' && s1.sc === false, 'H2 ★ level 1 ⇔ body.sidebar-rail（无 sidebar-collapsed）', 'class=' + s1.cl + ' sc=' + s1.sc);
+  ok(s2.cl === '-/collapsed' && s2.sc === true, 'H3 ★ level 2 ⇔ body.sidebar-collapsed（派生量 sidebarCollapsed=true）', 'class=' + s2.cl + ' sc=' + s2.sc);
+  ok(s3.cl === cls0 && s3.lv === level0, 'H4 第三次 → 回到原档 + body class 复原（可反复）', 'class=' + s3.cl + ' / 起始=' + cls0);
+  ok((await ev("document.body.classList.contains('sidebar-listbar')")) === false,
+    'H5 ★ 已无 sidebar-listbar 残留（中间档由圆标条取代）');
+  ok((await ev("!!document.getElementById('rail-dots')")) === true,
+    'H6 ★ #rail-dots 容器就位（圆标条宿主）');
 
   // ========================================================================
-  console.log('\n--- G. 清理：topbarCompact + sidebarCollapsed 磁盘态复原 ---');
-  await ev("settings.topbarCompact = " + (origCompact ? 'true' : 'false') + "; applyTopbarCompact(); settings.sidebarCollapsed = " + (origSidebar ? 'true' : 'false') + "; applyCollapse(); window.api.setSettings({ topbarCompact: " + (origCompact ? 'true' : 'false') + ", sidebarCollapsed: " + (origSidebar ? 'true' : 'false') + " }); 1");
+  console.log('\n--- G. 清理：topbarCompact + sidebarLevel/sidebarCollapsed 磁盘态复原 ---');
+  await ev("settings.topbarCompact = " + (origCompact ? 'true' : 'false') + "; applyTopbarCompact(); settings.sidebarLevel = " + JSON.stringify(origLevel) + "; settings.sidebarCollapsed = " + (origSidebar ? 'true' : 'false') + "; applyCollapse(); window.api.setSettings({ topbarCompact: " + (origCompact ? 'true' : 'false') + ", sidebarLevel: " + JSON.stringify(origLevel) + ", sidebarCollapsed: " + (origSidebar ? 'true' : 'false') + " }); 1");
   await sleep(750);
   const nowDisk = diskCompact();
   ok(nowDisk === origDisk, 'G1 settings.json 的 topbarCompact 已复原为原值', J(origDisk) + ' -> ' + J(nowDisk));
   ok(await ev('!!settings.topbarCompact') === origCompact, 'G2 内存态 topbarCompact 已复原', 'orig=' + origCompact);
+  const nowLevelDisk = diskSidebarLevel();
+  ok(nowLevelDisk === origLevelDisk, 'G3 settings.json 的 sidebarLevel 已复原为原值（不留脏）', J(origLevelDisk) + ' -> ' + J(nowLevelDisk));
   const nowSidebarDisk = diskSidebar();
-  ok(nowSidebarDisk === origSidebarDisk, 'G3 settings.json 的 sidebarCollapsed 已复原为原值（本稿新增，不留脏）', J(origSidebarDisk) + ' -> ' + J(nowSidebarDisk));
-  ok(await ev('!!settings.sidebarCollapsed') === origSidebar, 'G4 内存态 sidebarCollapsed 已复原', 'orig=' + origSidebar);
+  ok(nowSidebarDisk === origSidebarDisk, 'G4 settings.json 的 sidebarCollapsed 已复原为原值', J(origSidebarDisk) + ' -> ' + J(nowSidebarDisk));
+  ok(await ev('settings.sidebarLevel') === origLevel && await ev('!!settings.sidebarCollapsed') === origSidebar,
+    'G5 内存态 sidebarLevel + sidebarCollapsed 均已复原', 'origLevel=' + origLevel + ' origSC=' + origSidebar);
   await ev("document.getElementById('cmd-palette').classList.add('hidden'); document.getElementById('toc-panel').classList.add('hidden'); 1");
 
   console.log('\n============================================');

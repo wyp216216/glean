@@ -192,11 +192,13 @@ function httpGetJson(url) {
   console.log('\n--- G. 三不语义 ---');
   const nl = JSON.parse(await ev("JSON.stringify(" + "(function(){const d=document.getElementById('type-dock'); return {inTree:!!d.closest('#tree'), inList:!!d.closest('#list')};})())"));
   ok(nl.inTree === false && nl.inList === false, '③ 不随列表滚动：#type-dock 不在 #tree / #list 内（滚动容器之外）');
-  await ev("document.body.classList.add('sidebar-listbar'); true");
+  // v2.16 M3-a 留痕：中间档由「列表条」（body.sidebar-listbar）改为「48px 首字圆标条」（body.sidebar-rail）；
+  //   「三不」之二的口径不变 —— #type-dock 在该档仍 display≠none（只是图标竖排 + 名称隐藏）。
+  await ev("document.body.classList.add('sidebar-rail'); true");
   await sleep(150);
   const stillVisible = await ev("getComputedStyle(document.getElementById('type-dock')).display");
-  ok(stillVisible !== 'none', '② 不随左栏折叠消失：body.sidebar-listbar 下 #type-dock 仍 display≠none', stillVisible);
-  await ev("document.body.classList.remove('sidebar-listbar'); true");
+  ok(stillVisible !== 'none', '② 不随左栏折叠消失：body.sidebar-rail 下 #type-dock 仍 display≠none', stillVisible);
+  await ev("document.body.classList.remove('sidebar-rail'); true");
 
   // ========================================================================
   console.log('\n--- H. 档① 真 browse / 档② API 就位 ---');
@@ -212,7 +214,7 @@ function httpGetJson(url) {
   console.log('\n--- I. 清理 ---');
   await ev("document.getElementById('modal-cancel').click(); true");
   await sleep(400);
-  const clean = await ev("JSON.stringify({maskHidden:document.getElementById('modal-mask').classList.contains('hidden'), st:document.body.classList.contains('side-tools-folded')||document.body.classList.contains('sidebar-listbar'), rows:document.querySelectorAll('#type-dock .type-row').length})");
+  const clean = await ev("JSON.stringify({maskHidden:document.getElementById('modal-mask').classList.contains('hidden'), st:document.body.classList.contains('side-tools-folded')||document.body.classList.contains('sidebar-rail'), rows:document.querySelectorAll('#type-dock .type-row').length})");
   const cj = JSON.parse(clean || '{}');
   ok(cj.maskHidden === true, '弹层已收起');
   ok(cj.st === false, '探针临时 body class 已复原');

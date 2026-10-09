@@ -1,0 +1,236 @@
+/* ============================================================================
+ * _check_v216_rail.js —— v2.16 M3-a「侧栏三级折叠（卡片列 → 48px 首字圆标条 → 全隐藏）」专项门禁
+ *
+ * 覆盖（派单稿 §3/§5）：
+ *   A 状态模型：settings.sidebarLevel ∈ 0|1|2 + sidebarCollapsed 派生（名字仍在）；老配置迁移；
+ *     sidebarLevelOf() 兜底；main.js 默认 sidebarLevel:0（不改 sidebarCollapsed 声明）
+ *   B applyCollapse：body.sidebar-rail ⇔ level 1 / body.sidebar-collapsed ⇔ level 2；
+ *     旧「列表条」sidebar-listbar + SIDEBAR_LISTBAR_VIEWS 已删净；AI 停靠尾行逐字保留
+ *   C toggleSidebar：三档循环 (level+1)%3 + persist 两键；#btn-sb-restore 仅 level 1 显示
+ *   D 圆标条：#rail-dots 空容器在 #type-dock 之后；renderRailDots()：.doc-dot / .on / .g /
+ *     railDotTitle 三件套 / 点击复用 openFile；容器 overflow-y:auto
+ *   E CSS 段：zero 字面色值 / 只用既有字号档 / #type-dock DOM 结构未动 / body.side-tools-folded #type-dock 仍在
+ *   F 文案同步：SHORTCUTS + FAB_ACTIONS（仍 12 项）+ 两处 title；--sidebar-w 仍 320px（本稿不改宽度）
+ *   G ★ 有牙自证（多处，原样 PASS / 变异 FAIL）
+ *
+ * 纪律：纯 Node 可跑、不启 GUI、不联网；关键否定断言配有牙自证；收尾显式 process.exit。
+ * ========================================================================== */
+'use strict';
+const fs = require('fs');
+const path = require('path');
+
+const ROOT = __dirname;
+const readSrc = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
+
+let pass = 0, fail = 0, skip = 0;
+const fails = [];
+function ok(cond, label, extra) {
+  if (cond) { pass++; console.log('  \u2713 ' + label + (extra ? '  ' + extra : '')); }
+  else { fail++; fails.push(label); console.log('  \u2717 ' + label + (extra ? '  ' + extra : '')); }
+}
+function section(t) { console.log('\n========== ' + t + ' =========='); }
+let teeth = 0;
+function hasTeeth(name, pred, pristine, mutated) {
+  teeth++;
+  let a = false, b = true;
+  try { a = pred(pristine); } catch (_) { a = false; }
+  try { b = pred(mutated); } catch (_) { b = false; }
+  ok(a && !b, '有牙自证：' + name + '（原样 PASS / 变异 FAIL）', 'pristine=' + a + ' mutated=' + b);
+}
+function sliceBetween(src, a, b) {
+  const i = src.indexOf(a);
+  if (i < 0) return '';
+  const j = src.indexOf(b, i + a.length);
+  return src.slice(i, j < 0 ? src.length : j);
+}
+
+const R = readSrc('renderer.js');
+const H = readSrc('index.html');
+const S = readSrc('styles.css');
+const M = readSrc('main.js');
+// 判据只看「声明」不看「注释」——留痕注释里出现的 sidebar-listbar 属正当记录（派单稿 §1.3 要求写）
+const jsNC = (s) => String(s == null ? '' : s).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+const cssNC = (s) => String(s == null ? '' : s).replace(/\/\*[\s\S]*?\*\//g, '');
+const htmlNC = (s) => String(s == null ? '' : s).replace(/<!--[\s\S]*?-->/g, '');
+
+// ============================================================================
+section('A. 状态模型：sidebarLevel 三档 + sidebarCollapsed 派生 + 老配置迁移');
+// ============================================================================
+ok(/sidebarLevel: 0,/.test(R), 'A1 renderer settings 默认含 sidebarLevel: 0（init 前访问安全）');
+ok(/sidebarLevel: 0,/.test(M), 'A2 main.js defaults 含 sidebarLevel: 0（不改 sidebarCollapsed 的声明）');
+ok(/sidebarCollapsed: false,/.test(M), 'A3 main.js 仍声明 sidebarCollapsed（名字不许删：_check_asar* 的 /sidebarCollapsed/ 依赖）');
+const MIG_RE = /if \(settings\.sidebarLevel !== 0 && settings\.sidebarLevel !== 1 && settings\.sidebarLevel !== 2\) \{[\s\S]{0,220}?settings\.sidebarLevel = settings\.sidebarCollapsed \? 2 : 0;[\s\S]{0,120}?\}/;
+ok(MIG_RE.test(R), 'A4 ★ init 迁移：老配置（无 sidebarLevel）→ sidebarCollapsed true=2 / false=0');
+ok(/settings\.sidebarCollapsed = settings\.sidebarLevel === 2;/.test(R), 'A5 ★ sidebarCollapsed 派生量回填 = (level === 2)');
+ok(/function sidebarLevelOf\(\) \{[\s\S]{0,200}?\(lv === 0 \|\| lv === 1 \|\| lv === 2\) \? lv : \(settings\.sidebarCollapsed \? 2 : 0\)/.test(R),
+  'A6 sidebarLevelOf() 兜底（非法值回落布尔派生，防未归一路径）');
+hasTeeth('A4 迁移映射',
+  (src) => MIG_RE.test(src),
+  R, R.replace('settings.sidebarLevel = settings.sidebarCollapsed ? 2 : 0;', 'settings.sidebarLevel = 0;'));
+
+// ============================================================================
+section('B. applyCollapse：三档 = sidebar-rail / sidebar-collapsed；旧「列表条」删净');
+// ============================================================================
+const AC = sliceBetween(R, 'function applyCollapse() {', '\n}');
+ok(/document\.body\.classList\.toggle\('sidebar-rail', level === 1\);/.test(AC),
+  'B1 ★ level 1 ⇔ body.sidebar-rail');
+ok(/document\.body\.classList\.toggle\('sidebar-collapsed', level === 2\);/.test(AC),
+  'B2 ★ level 2 ⇔ body.sidebar-collapsed（语义与现状一致）');
+ok(jsNC(R).indexOf('sidebar-listbar') < 0 && !/SIDEBAR_LISTBAR_VIEWS/.test(jsNC(R)),
+  'B3 ★ 旧「列表条」分支与 SIDEBAR_LISTBAR_VIEWS 已从 renderer.js 删净（被圆标条取代；注释留痕不算）');
+ok(cssNC(S).indexOf('sidebar-listbar') < 0 && htmlNC(H).indexOf('sidebar-listbar') < 0,
+  'B4 ★ styles.css / index.html 零 sidebar-listbar 声明/属性残留（注释留痕不算）');
+ok(/document\.body\.classList\.toggle\('topbar-collapsed', !!settings\.topbarCollapsed\);/.test(AC),
+  'B5 topbar-collapsed 分支保留（不受侧栏改档影响）');
+ok(AC.indexOf('if (aiDock && aiDock.side === \'left\') { paintAiDockRect(); ovResizeCharts(); }') >= 0,
+  'B6 ★ AI 停靠尾行逐字保留（_check_v211:499 钉住 —— paintAiDockRect() + ovResizeCharts()）');
+ok(/if \(btnSbRestore\) btnSbRestore\.classList\.toggle\('hidden', level !== 1\);/.test(AC),
+  'B7 ★ #btn-sb-restore 仅 level 1 显示（设计稿「保留为图标条态 » 钮」）');
+// 逐字硬约束（老门禁原文，本稿不许碰）
+ok(/if \(document\.body\.classList && document\.body\.classList\.contains\('sidebar-collapsed'\)\) return 0;/.test(R),
+  'B8 ★ _check_v211:495 逐字行仍在（aiDockLeftInset 侧栏整收回落 0）');
+ok(!/body\.sidebar-collapsed\.ai-dock-left #reader-wrap/.test(S),
+  'B9 ★ _check_v211:497 仍无 body.sidebar-collapsed.ai-dock-left #reader-wrap');
+hasTeeth('B1 rail ⇔ level 1',
+  (src) => /document\.body\.classList\.toggle\('sidebar-rail', level === 1\);/.test(src),
+  R, R.replace("document.body.classList.toggle('sidebar-rail', level === 1);", "document.body.classList.toggle('sidebar-listbar', level === 1);"));
+hasTeeth('B3 列表条删净',
+  (src) => {
+    const nc = jsNC(src);
+    return !/SIDEBAR_LISTBAR_VIEWS/.test(nc) && nc.indexOf('sidebar-listbar') < 0;
+  },
+  R, R.replace('function sidebarLevelOf() {', "const SIDEBAR_LISTBAR_VIEWS = ['list'];\nfunction sidebarLevelOf() {"));
+hasTeeth('B6 AI 停靠尾行',
+  (src) => src.indexOf("if (aiDock && aiDock.side === 'left') { paintAiDockRect(); ovResizeCharts(); }") >= 0,
+  R, R.replace("if (aiDock && aiDock.side === 'left') { paintAiDockRect(); ovResizeCharts(); }", '/* removed */'));
+
+// ============================================================================
+section('C. toggleSidebar：三档循环 + persist 两键');
+// ============================================================================
+const TG = sliceBetween(R, 'function toggleSidebar() {', '\n}');
+ok(/const next = \(sidebarLevelOf\(\) \+ 1\) % 3;/.test(TG), 'C1 ★ 三档循环 (level + 1) % 3');
+ok(/persist\(\{ sidebarLevel: next, sidebarCollapsed: next === 2 \}\);/.test(TG),
+  'C2 ★ persist 同时落 sidebarLevel 与派生 sidebarCollapsed');
+ok(/applyCollapse\(\);/.test(TG) && /syncFabItems\(\);/.test(TG), 'C3 仍走 applyCollapse + syncFabItems（收口不变）');
+// 三入口只调 toggleSidebar（不复制逻辑）
+const eTb = /if \(tbSidebarToggleEl\) tbSidebarToggleEl\.addEventListener\('click', \(e\) => \{ e\.stopPropagation\(\); toggleSidebar\(\); \}\);/.test(R);
+const eRe = /if \(btnSbRestore\) btnSbRestore\.addEventListener\('click', \(e\) => \{ e\.stopPropagation\(\); toggleSidebar\(\); \}\);/.test(R);
+const eKey = /if \(e\.shiftKey\) toggleTopbar\(\);\s*else toggleSidebar\(\);/.test(R);
+ok(eTb && eRe && eKey, 'C4 ★ 三入口（#tb-sidebar-toggle / #btn-sb-restore / Ctrl+\\）均只调 toggleSidebar()',
+  'tb=' + eTb + ' restore=' + eRe + ' key=' + eKey);
+hasTeeth('C1 三档循环',
+  (src) => /const next = \(sidebarLevelOf\(\) \+ 1\) % 3;/.test(src),
+  R, R.replace('const next = (sidebarLevelOf() + 1) % 3;', 'const next = settings.sidebarCollapsed ? 0 : 2;'));
+
+// ============================================================================
+section('D. 圆标条：#rail-dots 容器 + renderRailDots()');
+// ============================================================================
+const iDock = H.indexOf('<div id="type-dock" class="type-dock"></div>');
+const iRail = H.indexOf('<div id="rail-dots" class="rail-dots"></div>');
+const iRestore = H.indexOf('id="btn-sb-restore"');
+ok(iDock >= 0 && iRail > iDock, 'D1 ★ index.html：#rail-dots 空容器在 #type-dock 之后（#sidebar 内）', 'dock=' + iDock + ' rail=' + iRail);
+ok(iRestore > iRail, 'D2 #btn-sb-restore 排在 #rail-dots 之后（DOM 序不变）');
+const RR = sliceBetween(R, 'function renderRailDots() {', '\n}\n');
+ok(/function renderRailDots\(\) \{/.test(R), 'D3 renderRailDots() 已实现');
+ok(/if \(!railDotsEl\) return;/.test(RR), 'D4 ★ 空容器守卫（index.html 未挂载 / vm stub 缺容器 → 静默不抛）');
+ok(/const shown = items\.filter\(\(it\) => matchesFilters\(it, kw\)\);/.test(RR),
+  'D5 ★ 显示集口径 = items + matchesFilters（与 #list 同一口径）');
+ok(/dot\.className = 'doc-dot' \+ \(it\.file === currentRel \? ' on' : ''\);/.test(RR),
+  'D6 ★ .on = 当前文档（currentRel）');
+ok(/dot\.appendChild\(document\.createTextNode\(t \? Array\.from\(t\)\[0\] : '•'\)\);/.test(RR),
+  'D7 ★ 首字 = 标题首个非空白字符；空标题回落 •（Array.from 兼容代理对）');
+ok(/gm\.className = 'g';[\s\S]{0,80}?gm\.textContent = '▾';/.test(RR) && /if \(i === g\.items\.length - 1\)/.test(RR),
+  'D8 ★ 每组最后一条加 <span class="g">▾</span>（与 listGroupOf 同分组口径）');
+ok(/dot\.addEventListener\('click', \(\) => openFile\(it\.file\)\);/.test(RR),
+  'D9 ★ 点击复用 openFile()（与 #list 卡片点击同一条打开路径）');
+ok(/dot\.createElement\(|document\.createElement\('button'\)/.test(RR), 'D10 .doc-dot 用语义 <button>（非 div@click）');
+const RT = sliceBetween(R, 'function railDotTitle(it) {', '\n}');
+ok(/bits\.join\(' · '\)/.test(RT) && /it\.date/.test(RT) && /w \+ ' 字'/.test(RT) && /（当前）/.test(RT),
+  'D11 ★ tooltip 三件套：标题 · 日期 · 字数（当前文档追加「（当前）」）');
+ok(/if \(it\.file === currentRel\) s \+= '（当前）';/.test(RT), 'D12 （当前）判定同 .on');
+// 收口：renderList / refresh / openFile / applyCollapse 均调用 renderRailDots()
+const calls = (R.match(/renderRailDots\(\);/g) || []).length;
+ok(calls >= 4, 'D13 renderRailDots() 收口调用齐备（renderList / refresh / openFile / applyCollapse）', 'n=' + calls);
+ok(/listEl\.innerHTML = '';\n\s*\/\/ v2\.16 M3-a：#rail-dots 与 #list 同一显示集[\s\S]{0,160}?renderRailDots\(\);/.test(R),
+  'D14 renderList 收口处（含 early return 之前）调用');
+hasTeeth('D5 显示集口径',
+  (src) => /const shown = items\.filter\(\(it\) => matchesFilters\(it, kw\)\);/.test(sliceBetween(src, 'function renderRailDots() {', '\n}\n')),
+  R, R.replace("  railDotsEl.innerHTML = '';\n  const kw = currentKw();\n  const shown = items.filter((it) => matchesFilters(it, kw));",
+    "  railDotsEl.innerHTML = '';\n  const kw = currentKw();\n  const shown = items.slice();"));
+hasTeeth('D9 复用 openFile',
+  (src) => /dot\.addEventListener\('click', \(\) => openFile\(it\.file\)\);/.test(src),
+  R, R.replace("dot.addEventListener('click', () => openFile(it.file));", "dot.addEventListener('click', () => {});"));
+
+// ============================================================================
+section('E. CSS 段：zero 字面色值 / 既有字号档 / #type-dock DOM 未动');
+// ============================================================================
+const START = '/* ===== v2.16 M3-a：侧栏三档折叠';
+const END = '/* ===== /v2.16 M3-a ===== */';
+const SEG = sliceBetween(S, START, END);
+ok(SEG.length > 400, 'E1 找到 v2.16 M3-a 样式段（起止哨兵齐备）', 'len=' + SEG.length);
+const SEG_NC = SEG.replace(/\/\*[\s\S]*?\*\//g, '');
+const LITCOLOR_RE = /#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/;
+ok(!LITCOLOR_RE.test(SEG_NC), 'E2 ★ 本段零字面色值（全走变量表）',
+  LITCOLOR_RE.test(SEG_NC) ? '命中: ' + (SEG_NC.match(LITCOLOR_RE) || [])[0] : 'clean');
+const FONT_TIERS = SEG_NC.match(/font-size:\s*(\d+)px/g) || [];
+const badTier = FONT_TIERS.map((s) => s.match(/(\d+)px/)[1]).filter((n) => !['10', '11', '12', '13', '15'].includes(n));
+ok(badTier.length === 0, 'E3 ★ 只用既有字号档（10/11/12/13/15）', 'bad=' + (badTier.join(',') || '无'));
+ok(/body\.sidebar-rail #sidebar \{ width: 48px; min-width: 48px; \}/.test(SEG_NC),
+  'E4 ★ 图标条态侧栏宽 = 48px（--rail）');
+ok(/body\.sidebar-rail \.rail-dots \{[\s\S]{0,260}?overflow-y: auto;/.test(SEG_NC),
+  'E5 ★ #rail-dots 自身可滚（flex:1 + min-height:0 + overflow-y:auto → rail 不撑破侧栏）');
+ok(/body\.sidebar-rail #type-dock \.type-dock-head \{ display: none; \}/.test(SEG_NC),
+  'E6 #type-dock 图标条态：隐藏标题行');
+ok(/body\.sidebar-rail #type-dock \.type-row \{[\s\S]{0,120}?width: 34px;[\s\S]{0,60}?height: 34px;/.test(SEG_NC),
+  'E7 #type-dock 图标条态：.type-row 收成 34×34（对齐设计稿 .dock-rail）');
+ok(/body\.sidebar-rail #type-dock \.type-row \.tn,[\s\S]{0,140}?\.tp,[\s\S]{0,80}?\.tadd \{ display: none; \}/.test(SEG_NC),
+  'E8 #type-dock 图标条态：.tn/.tp/.tadd 隐藏');
+ok(/body\.sidebar-rail #type-dock \.type-row \.tc\.wb-has \{[\s\S]{0,180}?border-radius: 50%;[\s\S]{0,60}?background: var\(--accent\);/.test(SEG_NC),
+  'E9 #type-dock 图标条态：计数徽标缩成小圆点（--accent，零新增色）');
+ok(/body\.sidebar-rail #sidebar #sync-bar,\s*\n\s*body\.sidebar-rail #sidebar \.dir-hint \{/.test(SEG_NC)
+  && !/body\.sidebar-rail #sidebar #sync-bar,[\s\S]{0,90}?\.dir-hint \{\s*display: none/.test(SEG_NC),
+  'E10 ★ 底部区竖排紧凑（容器不整块 display:none —— 云同步 / Git / 随机仍可触达）');
+// #type-dock DOM 结构未动（与 M1-b 门禁同源，逐字钉住）
+ok(/row\.className = 'type-row' \+ \(view === d\.key \? ' active' : ''\)/.test(R),
+  'E11 ★ renderTypeDock 的 row.className 形态原样（DOM 结构不动，门禁钉住）');
+ok((R.match(/key: '(diary|note|meeting|todo)'/g) || []).length === 4,
+  'E12 #type-dock 仍恰 4 行（TYPE_DEFS 四条）');
+ok(/<div id="type-dock" class="type-dock"><\/div>/.test(H),
+  'E13 ★ index.html #type-dock 仍是精确空容器串（未往 HTML 写内容）');
+ok(S.includes('body.side-tools-folded #type-dock {'), 'E14 ★ body.side-tools-folded #type-dock 选择器仍在（_check_v28:90-93 钉住）');
+hasTeeth('E2 零字面色值',
+  (src) => {
+    const nc = sliceBetween(src, START, END).replace(/\/\*[\s\S]*?\*\//g, '');
+    return !/#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/.test(nc);
+  },
+  S, S.replace('body.sidebar-rail #sidebar { width: 48px; min-width: 48px; }', 'body.sidebar-rail #sidebar { width: 48px; min-width: 48px; background: #123456; }'));
+hasTeeth('E5 rail-dots 可滚',
+  (src) => /body\.sidebar-rail \.rail-dots \{[\s\S]{0,260}?overflow-y: auto;/.test(sliceBetween(src, START, END).replace(/\/\*[\s\S]*?\*\//g, '')),
+  S, S.replace('  overflow-y: auto;\n  overflow-x: hidden;\n  padding: 6px 0;\n}', '  overflow: hidden;\n  padding: 6px 0;\n}'));
+
+// ============================================================================
+section('F. 文案同步 + 宽度不动 + FAB 仍 12 项');
+// ============================================================================
+ok(/label: '侧边栏 三档切换'/.test(R), 'F1 SHORTCUTS 的 Ctrl+\\ 文案 = 侧边栏 三档切换');
+ok(/title: '侧边栏 三档切换（Ctrl\+\\\\）'/.test(R), 'F2 FAB_ACTIONS 的 sidebar title 同步');
+ok(/label: '侧栏 三档切换'/.test(R), 'F3 命令面板「布局」组 label 同步');
+const fabBlock = sliceBetween(R, 'const FAB_ACTIONS = [', '];');
+ok((fabBlock.match(/\{ id: '/g) || []).length === 12, 'F4 ★ FAB_ACTIONS 仍恰 12 项',
+  'n=' + (fabBlock.match(/\{ id: '/g) || []).length);
+ok(/id="tb-sidebar-toggle" class="tb-ic" title="侧栏 三档切换（Ctrl\+\\）"/.test(H),
+  'F5 #tb-sidebar-toggle title 同步（index.html）');
+ok(/id="btn-sb-restore" class="hidden" title="侧栏 三档切换（Ctrl\+\\）"/.test(H),
+  'F6 #btn-sb-restore title 同步（index.html）');
+ok(/:root \{ --sidebar-w: 320px; \}/.test(S), 'F7 ★ --sidebar-w 仍 320px（本稿不改侧栏宽度，留 M3-b）');
+ok(/if \(act\.id === 'sidebar'\) on = sidebarLevelOf\(\) !== 2;/.test(R),
+  'F8 FAB sidebar 选中态改判 level !== 2（level 0/1 均视为可见）');
+hasTeeth('F4 恰 12 项',
+  (src) => (sliceBetween(src, 'const FAB_ACTIONS = [', '];').match(/\{ id: '/g) || []).length === 12,
+  R, R.replace("const FAB_ACTIONS = [", "const FAB_ACTIONS = [\n  { id: 'x', icon: 'x', title: 'x', run: () => {} },"));
+
+// ============================================================================
+console.log('\n============================================');
+console.log('  v2.16 M3-a 侧栏三级折叠门禁：' + pass + ' 通过 / ' + fail + ' 失败（有牙自证 ' + teeth + ' 处，skip ' + skip + '）');
+if (fail) { console.log('失败项：'); fails.forEach((f) => console.log('  - ' + f)); }
+console.log('============================================');
+process.exit(fail === 0 ? 0 : 1);
