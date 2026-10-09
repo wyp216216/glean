@@ -43,6 +43,7 @@
       "tools/**",
       "prompts/**",
       "git/**",
+      "ai-ext/**",
       "node_modules/isomorphic-git/**",
       "node_modules/marked/**",
       "node_modules/node-sqlite3-wasm/**",

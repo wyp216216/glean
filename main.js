@@ -2279,6 +2279,21 @@ function bootstrap() {
       diag('git 模块挂载失败（Git 提交/推送不可用）: ' + (err && err.message));
     }
 
+    // ---------- v2.15 M4：多模态 OCR + 文生图（ai-ext/ 模块，2 通道）----------
+    // 独立读 <userData>/ai-config.json；结果只回 dataUrl（存库由渲染层调既有 assets 保存通道，本模块不写盘）。
+    try {
+      require('./ai-ext/index').register(ipcMain, {
+        userDataDir: () => app.getPath('userData'),
+        safeStorage,
+        activeLib,
+        safeJoin,
+        diag,
+      });
+      diag('ai-ext 模块已挂载（2 通道）');
+    } catch (err) {
+      diag('ai-ext 模块挂载失败（OCR/文生图不可用）: ' + (err && err.message));
+    }
+
     // ---------- v2.7.0 编辑器 AI（ai/ 模块，17 需求 R2） ----------
     // 与 sync 同口径：ApiKey 只进主进程并 safeStorage 加密落盘，明文绝不回传渲染层。
     // 请求由主进程代理（渲染层不带 key），SSE 流式经 ai:stream 事件回推。

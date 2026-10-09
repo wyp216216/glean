@@ -146,6 +146,11 @@ contextBridge.exposeInMainWorld('api', {
   gitPush: () => ipcRenderer.invoke('git:push'),
   gitLog: () => ipcRenderer.invoke('git:log'),
 
+  // ---------- v2.15 M4：多模态 OCR + 文生图（ai-ext/index.js，2 通道；非 main.js → handle 计数不变） ----------
+  // aiOcr 入参 { dataUrl } 或 { rel }（库内图）；aiImage 入参 { prompt }，均返回 dataUrl/text（主进程不写盘）。
+  aiOcr: (args) => ipcRenderer.invoke('ai:ocr', args),
+  aiImage: (args) => ipcRenderer.invoke('ai:image', args),
+
   // ---------- v2.13 M1.2：MCP 服务端配置（Glean 作为 MCP Server，契约冻结于 ④ §6.3）----------
   aiMcpServerGet: () => ipcRenderer.invoke('ai:mcp:server:get'),
   aiMcpServerSet: (patch) => ipcRenderer.invoke('ai:mcp:server:set', patch),
