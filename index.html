@@ -84,8 +84,10 @@
 
   <main id="reader-wrap">
     <!-- v2.16 M2-b1：顶栏三区化（.tb-left 品牌+导航 / .tb-mid 命令入口 / .tb-right 动作区）。
-         ★ 元素只归位、id 一个不删；次级 6 钮搬进 #topbar-tray（默认 hidden，由 #btn-topbar-fold 经
-           settings.topbarCompact 统一驱动）。#btn-ai-topbar 仍排在 #btn-theme 之前（文件字符串顺序钉住）。 -->
+         ★ 元素只归位、id 一个不删；次级 6 钮（TOPBAR_SECONDARY 中除 #btn-theme 外的 6 个）搬进
+           #topbar-tray（默认 hidden，由 #btn-topbar-fold 经 settings.topbarCompact 统一驱动）；
+           编辑态动作 #btn-preview / #btn-save 留主行（不随 topbarCompact 隐藏，见右区注释）。
+           #btn-ai-topbar 仍排在 #btn-theme 之前（文件字符串顺序钉住）。 -->
     <div id="topbar">
       <div class="tb-left">
         <span id="brand" class="brand" title="Glean · 拾穗">Glean<span class="brand-sub">拾穗</span></span>
@@ -109,16 +111,23 @@
           <button id="btn-mode-read" class="mode-opt active" title="阅读模式">阅读</button>
           <button id="btn-mode-edit" class="mode-opt" title="编辑模式（Ctrl+E）">编辑</button>
         </div>
+        <!-- v2.16 M2-b1：编辑态动作（预览 / 保存）**留在 .tb-right 主行、不进托盘**。
+             理由：二者可见性由编辑态驱动（class="hidden" + setMode/applyMode 逻辑），且**不属于**
+             TOPBAR_SECONDARY —— M2-b1 前「收起顶栏」（topbarCompact）从不隐藏它们。若放进托盘，
+             会被托盘开合连带隐藏 → 默认（topbarCompact 默认 true）编辑态看不到「保存 / 预览」= 能力回退，
+             且命令面板 CMD_ITEMS 并未覆盖这两个动作（无处兜底）。保持主行 = 与 M2-b1 前语义逐字一致。 -->
+        <button id="btn-preview" class="hidden" title="编辑同步预览（Ctrl+Shift+P）">预览</button>
+        <button id="btn-save" class="hidden primary" title="保存（Ctrl+S）">保存</button>
         <!-- v2.9 P4-B：顶栏常驻 AI 入口（编辑态 btn-ai 之外的常驻入口；未配置角标由 renderer.js syncAiEntry 摘挂） -->
         <button id="btn-ai-topbar" title="AI 助手（Ctrl+Shift+A）">✦ AI</button>
         <button id="btn-theme" title="切换主题（多套配色）">◐ 主题</button>
         <button id="btn-more" title="更多功能（字号 / 行距 / 大纲 / 脑图 / 导出 / 主题）">⋯</button>
         <!-- v2.6 R12：常驻布局开关（面板折叠图标，CSS 绘制）——收回入口不再依赖「⋯」菜单，任何宽度下不被挤压 -->
         <button id="btn-topbar-fold" title="收起功能按钮"><span class="fold-ico" aria-hidden="true"></span></button>
-        <!-- v2.16 M2-b1：次级工具托盘（默认 hidden；由 #btn-topbar-fold → applyTopbarCompact 统一开合） -->
+        <!-- v2.16 M2-b1：次级工具托盘（默认 hidden；由 #btn-topbar-fold → applyTopbarCompact 统一开合）。
+             只承载「受 topbarCompact 管辖」的 6 个次级动作（TOPBAR_SECONDARY 里除 #btn-theme 外的 6 个）；
+             #btn-theme 仍留主行（M2-b1 前就如此）。 -->
         <div id="topbar-tray" class="topbar-tray hidden" aria-label="次级工具">
-          <button id="btn-preview" class="hidden" title="编辑同步预览（Ctrl+Shift+P）">预览</button>
-          <button id="btn-save" class="hidden primary" title="保存（Ctrl+S）">保存</button>
           <button id="btn-fs-dec" title="减小字号">A－</button>
           <button id="btn-fs-inc" title="增大字号">A＋</button>
           <button id="btn-lh" title="切换行距">行距</button>
