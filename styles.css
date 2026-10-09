@@ -926,6 +926,55 @@ body.side-tools-folded #type-dock .type-dock-head { display: none; }
   padding: 0 6px;
 }
 
+/* ===== v2.16 M2-b1：顶栏三区化（.tb-left/.tb-mid/.tb-right）===== */
+/* 三区容器：左（品牌 + 导航 + 标题，定宽）/ 中（命令入口，弹性居中）/ 右（动作区 + 次级托盘，定宽）。
+   零字面色值（全走 --panel/--line/--text/--text-dim/--accent/--accent-soft/--bg），字号只用既有档；
+   顶栏高度**不变**：三区不设纵向 padding，仍由 #topbar 的 8px 上下内边距决定。 */
+.tb-left,
+.tb-mid,
+.tb-right { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.tb-left { flex: none; }
+.tb-mid { flex: 1; justify-content: center; }
+.tb-right { flex: none; }
+/* 左区 1px 竖分隔（走 --line） */
+.tb-sep { flex: none; width: 1px; align-self: stretch; margin: 2px 4px; background: var(--line); }
+/* 长标题不许把中区挤飞（min-width:0 + 省略号已在 #now-title 上，此处补上限） */
+#topbar .tb-left #now-title { max-width: min(38vw, 320px); }
+/* 中区命令入口：仿输入框的 <button>（★ 不用真 input，避免抢焦点 / 触发 inInput 守卫）。
+   选择器用 #topbar .tb-cmd（1,1,0）压过 #topbar button（1,0,1），保住 no-drag 等继承属性。 */
+#topbar .tb-cmd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  max-width: 460px;
+  margin: 0 auto;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text-dim);
+  cursor: pointer;
+  transition: border-color var(--motion-fast) var(--ease-out), background var(--motion-fast) var(--ease-out);
+}
+#topbar .tb-cmd:hover { border-color: var(--accent); color: var(--text); }
+#topbar .tb-cmd-ico { flex: none; font-size: 12px; color: var(--text-dim); }
+#topbar .tb-cmd-text {
+  flex: 1; min-width: 0; text-align: left; font-size: 12px; color: var(--text-dim);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+#topbar .tb-cmd-kbd {
+  flex: none; font-size: 10px; color: var(--text-dim);
+  border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; background: var(--panel);
+}
+/* 右区次级工具托盘（默认 .hidden；由 #btn-topbar-fold → applyTopbarCompact 与 settings.topbarCompact 同步开合） */
+#topbar .topbar-tray {
+  display: flex; align-items: center; gap: 6px;
+  padding-left: 6px; border-left: 1px solid var(--line);
+}
+/* ===== /v2.16 M2-b1 ===== */
+
 /* ---------- 阅读 / 编辑区 ---------- */
 #reader { flex: 1; overflow-y: auto; position: relative; }
 

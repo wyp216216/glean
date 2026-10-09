@@ -4843,6 +4843,10 @@ if (cmdInputEl) cmdInputEl.addEventListener('input', () => { cmdActiveIdx = 0; r
 // 点遮罩（.cmd-box 以外）关闭：事件目标恰为 #cmd-palette 本体
 if (cmdPaletteEl) cmdPaletteEl.addEventListener('click', (e) => { if (e.target === cmdPaletteEl) closeCmdPalette(); });
 
+// v2.16 M2-b1：顶栏中区命令入口（#cmd-trigger，仿输入框的 button）→ 直接复用 openCmdPalette()（不复制逻辑）
+const cmdTriggerEl = el('cmd-trigger');
+if (cmdTriggerEl) cmdTriggerEl.addEventListener('click', () => openCmdPalette());
+
 // 语法参考弹层
 function showSyntaxHelp() {
   const box = document.createElement('div');
@@ -11272,6 +11276,11 @@ function applyTopbarCompact() {
     const b = el(id);
     if (b) b.classList.toggle('compact-hide', compact);
   });
+  // v2.16 M2-b1：次级按钮已归入 #topbar-tray；托盘可见性由**同一开关**（settings.topbarCompact）驱动，
+  //   避免「托盘展开了但子钮仍被 .compact-hide !important 藏住」的语义打架 —— 单一真源，启动/切换都自洽。
+  //   （#btn-topbar-fold 仍走 toggleTopbarCompact()，行为不变：翻转设置 → 本函数一次收口托盘 + compact-hide + 图标）
+  const tray = el('topbar-tray');
+  if (tray) tray.classList.toggle('hidden', compact);
   // v2.6 R12：布局开关移交常驻折叠钮（btn-topbar-fold），「⋯」全态可见只管功能项；
   // body 类驱动折叠图标翻转，收回入口不再依赖「⋯」菜单（旧版全显时把 btn-more 藏了 = 回不去）
   document.body.classList.toggle('topbar-secondary-folded', compact);

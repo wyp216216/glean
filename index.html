@@ -83,33 +83,50 @@
   </aside>
 
   <main id="reader-wrap">
+    <!-- v2.16 M2-b1：顶栏三区化（.tb-left 品牌+导航 / .tb-mid 命令入口 / .tb-right 动作区）。
+         ★ 元素只归位、id 一个不删；次级 6 钮搬进 #topbar-tray（默认 hidden，由 #btn-topbar-fold 经
+           settings.topbarCompact 统一驱动）。#btn-ai-topbar 仍排在 #btn-theme 之前（文件字符串顺序钉住）。 -->
     <div id="topbar">
-      <span id="brand" class="brand" title="Glean · 拾穗">Glean<span class="brand-sub">拾穗</span></span>
-      <button id="btn-prev" title="上一篇（↑ / Ctrl+↑）">‹</button>
-      <button id="btn-next" title="下一篇（↓ / Ctrl+↓）">›</button>
-      <span id="now-title"></span>
-      <span class="flex-sp"></span>
-      <button id="btn-new-file" title="新建文档（Ctrl+N）">新建</button>
-      <!-- B8 分段滑块（06 §15.4）：替换原「编辑」单钮，Ctrl+E 与点击同路径 -->
-      <div id="mode-seg" class="mode-seg" data-mode="read" role="group" aria-label="阅读 / 编辑模式切换">
-        <span class="mode-thumb"></span>
-        <button id="btn-mode-read" class="mode-opt active" title="阅读模式">阅读</button>
-        <button id="btn-mode-edit" class="mode-opt" title="编辑模式（Ctrl+E）">编辑</button>
+      <div class="tb-left">
+        <span id="brand" class="brand" title="Glean · 拾穗">Glean<span class="brand-sub">拾穗</span></span>
+        <span class="tb-sep" aria-hidden="true"></span>
+        <button id="btn-prev" title="上一篇（↑ / Ctrl+↑）">‹</button>
+        <button id="btn-next" title="下一篇（↓ / Ctrl+↓）">›</button>
+        <span id="now-title"></span>
       </div>
-      <button id="btn-preview" class="hidden" title="编辑同步预览（Ctrl+Shift+P）">预览</button>
-      <button id="btn-save" class="hidden primary" title="保存（Ctrl+S）">保存</button>
-      <button id="btn-fs-dec" title="减小字号">A－</button>
-      <button id="btn-fs-inc" title="增大字号">A＋</button>
-      <button id="btn-lh" title="切换行距">行距</button>
-      <button id="btn-toc" class="hidden" title="文档大纲">大纲</button>
-      <button id="btn-mindmap" class="hidden" title="脑图预览（md 结构转思维导图，Esc 返回）">脑图</button>
-      <button id="btn-export" title="导出为 HTML / PDF">导出</button>
-      <!-- v2.9 P4-B：顶栏常驻 AI 入口（编辑态 btn-ai 之外的常驻入口；未配置角标由 renderer.js syncAiEntry 摘挂） -->
-      <button id="btn-ai-topbar" title="AI 助手（Ctrl+Shift+A）">✦ AI</button>
-      <button id="btn-theme" title="切换主题（多套配色）">◐ 主题</button>
-      <button id="btn-more" title="更多功能（字号 / 行距 / 大纲 / 脑图 / 导出 / 主题）">⋯</button>
-      <!-- v2.6 R12：常驻布局开关（面板折叠图标，CSS 绘制）——收回入口不再依赖「⋯」菜单，任何宽度下不被挤压 -->
-      <button id="btn-topbar-fold" title="收起功能按钮"><span class="fold-ico" aria-hidden="true"></span></button>
+      <div class="tb-mid">
+        <button id="cmd-trigger" class="tb-cmd" type="button" aria-label="命令面板（Ctrl+K）">
+          <span class="tb-cmd-ico" aria-hidden="true">⌕</span>
+          <span class="tb-cmd-text">搜索或输入命令…</span>
+          <kbd class="tb-cmd-kbd">Ctrl K</kbd>
+        </button>
+      </div>
+      <div class="tb-right">
+        <button id="btn-new-file" title="新建文档（Ctrl+N）">新建</button>
+        <!-- B8 分段滑块（06 §15.4）：替换原「编辑」单钮，Ctrl+E 与点击同路径 -->
+        <div id="mode-seg" class="mode-seg" data-mode="read" role="group" aria-label="阅读 / 编辑模式切换">
+          <span class="mode-thumb"></span>
+          <button id="btn-mode-read" class="mode-opt active" title="阅读模式">阅读</button>
+          <button id="btn-mode-edit" class="mode-opt" title="编辑模式（Ctrl+E）">编辑</button>
+        </div>
+        <!-- v2.9 P4-B：顶栏常驻 AI 入口（编辑态 btn-ai 之外的常驻入口；未配置角标由 renderer.js syncAiEntry 摘挂） -->
+        <button id="btn-ai-topbar" title="AI 助手（Ctrl+Shift+A）">✦ AI</button>
+        <button id="btn-theme" title="切换主题（多套配色）">◐ 主题</button>
+        <button id="btn-more" title="更多功能（字号 / 行距 / 大纲 / 脑图 / 导出 / 主题）">⋯</button>
+        <!-- v2.6 R12：常驻布局开关（面板折叠图标，CSS 绘制）——收回入口不再依赖「⋯」菜单，任何宽度下不被挤压 -->
+        <button id="btn-topbar-fold" title="收起功能按钮"><span class="fold-ico" aria-hidden="true"></span></button>
+        <!-- v2.16 M2-b1：次级工具托盘（默认 hidden；由 #btn-topbar-fold → applyTopbarCompact 统一开合） -->
+        <div id="topbar-tray" class="topbar-tray hidden" aria-label="次级工具">
+          <button id="btn-preview" class="hidden" title="编辑同步预览（Ctrl+Shift+P）">预览</button>
+          <button id="btn-save" class="hidden primary" title="保存（Ctrl+S）">保存</button>
+          <button id="btn-fs-dec" title="减小字号">A－</button>
+          <button id="btn-fs-inc" title="增大字号">A＋</button>
+          <button id="btn-lh" title="切换行距">行距</button>
+          <button id="btn-toc" class="hidden" title="文档大纲">大纲</button>
+          <button id="btn-mindmap" class="hidden" title="脑图预览（md 结构转思维导图，Esc 返回）">脑图</button>
+          <button id="btn-export" title="导出为 HTML / PDF">导出</button>
+        </div>
+      </div>
     </div>
     <div id="syntax-bar" class="hidden">
       <button id="btn-insert" title="快捷插入 Markdown 语法">插入 ▾</button>
