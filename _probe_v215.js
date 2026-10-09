@@ -3,7 +3,7 @@
  *
  * 走 Chrome DevTools Protocol 驱动**真实启动**的应用，断言（真机行为，非静态扫描）：
  *   A 七组新键位逐个生效（真机 document keydown 派发）：
- *      Ctrl+I 斜体 toggle（双向）／Ctrl+K 链接（选区→[文字](url) 且 url 被选中）／
+ *      Ctrl+I 斜体 toggle（双向）／Ctrl+Shift+K 链接（选区→[文字](url) 且 url 被选中）／
  *      Ctrl+Shift+1 标题（双向，且用物理键位 e.code：故意把 e.key 设成 '!' 仍须命中）／
  *      Ctrl+Shift+7 有序／8 无序／9 引用（各双向）／Ctrl+Shift+C 代码块 /
  *      多行选区逐行变换／阅读态不触发（defaultPrevented === false）
@@ -184,14 +184,14 @@ const sleep0 = sleep;
   r = await keyStroke(Object.assign({}, CTRL, { key: 'i', code: 'KeyI' }));
   ok(r.value === 'abc', 'A1c Ctrl+I 再次 → abc（选区两侧正好是 token → 拆掉，真 toggle）', 'value=' + J(r.value));
 
-  // A2 Ctrl+K 链接：有选区 → [文字](url) 且 url 被选中
+  // A2 Ctrl+Shift+K 链接（v2.16 M2-a 键位由 Ctrl+K 迁来）：有选区 → [文字](url) 且 url 被选中
   await ev("__v215p.setDoc('abc', 0, 3)");
-  r = await keyStroke(Object.assign({}, CTRL, { key: 'k', code: 'KeyK' }));
-  ok(r.value === '[abc](url)', 'A2a Ctrl+K（有选区）→ [abc](url)', 'value=' + J(r.value));
+  r = await keyStroke(Object.assign({}, CTRLS, { key: 'k', code: 'KeyK' }));
+  ok(r.value === '[abc](url)', 'A2a Ctrl+Shift+K（有选区）→ [abc](url)', 'value=' + J(r.value));
   ok(r.selStart === 6 && r.selEnd === 9, 'A2b ★ 落盘后 url 段被选中（待替换），游标 6..9', 'sel=' + r.selStart + '..' + r.selEnd);
   await ev("__v215p.setDoc('abc', 1, 1)");
-  r = await keyStroke(Object.assign({}, CTRL, { key: 'k', code: 'KeyK' }));
-  ok(r.value === 'a[](url)bc' && r.selStart === 2 && r.selEnd === 2, 'A2c Ctrl+K（无选区）→ [](url) 且光标落在 [] 内', 'value=' + J(r.value) + ' sel=' + r.selStart);
+  r = await keyStroke(Object.assign({}, CTRLS, { key: 'k', code: 'KeyK' }));
+  ok(r.value === 'a[](url)bc' && r.selStart === 2 && r.selEnd === 2, 'A2c Ctrl+Shift+K（无选区）→ [](url) 且光标落在 [] 内', 'value=' + J(r.value) + ' sel=' + r.selStart);
 
   // A3 Ctrl+Shift+1 标题，**故意把 e.key 设成 '!'**（Shift+1 的真实 e.key）→ 验证按 e.code 判定
   await ev("__v215p.setDoc('hello', 0, 0)");

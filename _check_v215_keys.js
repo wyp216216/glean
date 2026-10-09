@@ -3,7 +3,7 @@
  *
  * 覆盖（renderer.js）：
  *   A 分支存在（在全局 keydown 体内按**物理键位**判定，含 preventDefault）
- *     Ctrl+I 斜体 / Ctrl+K 链接 / Ctrl+Shift+1..6 标题 / 7 有序 / 8 无序 / 9 引用 / C 代码块
+ *     Ctrl+I 斜体 / Ctrl+Shift+K 链接（v2.16 M2-a 由 Ctrl+K 迁来） / Ctrl+Shift+1..6 标题 / 7 有序 / 8 无序 / 9 引用 / C 代码块
  *   B 与 Ctrl+B 同口径：每条分支都带 mode === 'edit' 守卫（阅读态不得触发）
  *   C 落盘函数存在（v215ApplyEdit / v215ToggleWrap / v215InsertLink / v215BlockTransform / v215ToggleCodeFence）
  *   D 纯逻辑真行为（标记区抽取 + new Function）：行级 toggle / 段落解析 / 历史剪枝
@@ -71,7 +71,7 @@ section('A. 快捷键分支存在（全局 keydown 体内）');
 ok(keyBody.length > 500, 'keydown 处理体已定位', 'len=' + keyBody.length);
 const branches = [
   { name: 'Ctrl+I 斜体', call: "v215ToggleWrap('*')", guardNeedle: "e.key.toLowerCase() === 'i'", scope: 'ik', back: 220 },
-  { name: 'Ctrl+K 链接', call: 'v215InsertLink()', guardNeedle: "e.key.toLowerCase() === 'k'", scope: 'ik', back: 220 },
+  { name: 'Ctrl+Shift+K 链接', call: 'v215InsertLink()', guardNeedle: "e.shiftKey && e.key.toLowerCase() === 'k'", scope: 'ik', back: 220 },
   { name: 'Ctrl+Shift+1..6 标题', call: "v215BlockTransform('heading', dn)", guardNeedle: 'dn >= 1 && dn <= 6', scope: 'shift' },
   { name: 'Ctrl+Shift+7 有序', call: "v215BlockTransform('ordered')", guardNeedle: 'dn === 7', scope: 'shift' },
   { name: 'Ctrl+Shift+8 无序', call: "v215BlockTransform('bullet')", guardNeedle: 'dn === 8', scope: 'shift' },
@@ -173,7 +173,7 @@ const editGroup = sliceBetween(R, "{ group: '编辑', items: [", '  ] },');
 ok(editGroup.length > 200, '「编辑」组已定位', 'len=' + editGroup.length);
 const wantShort = [
   "{ keys: ['Ctrl', 'I'], label: '斜体（编辑模式）' }",
-  "{ keys: ['Ctrl', 'K'], label: '链接（编辑模式）' }",
+  "{ keys: ['Ctrl', 'Shift', 'K'], label: '链接（编辑模式）' }",
   "{ keys: ['Ctrl', 'Shift', '1…6'], label: '一到六级标题（编辑模式）' }",
   "{ keys: ['Ctrl', 'Shift', '7'], label: '有序列表（编辑模式）' }",
   "{ keys: ['Ctrl', 'Shift', '8'], label: '无序列表（编辑模式）' }",
@@ -196,7 +196,7 @@ const wantMemo = [
   "memo: '连续多行各加一个 >；Ctrl+Shift+9 快捷键'",
   "memo: '子项缩进两个空格；Ctrl+Shift+8 快捷键'",
   "memo: '数字会自动递增；Ctrl+Shift+7 快捷键'",
-  "memo: '选中文字后点，直接套成链接；Ctrl+K 快捷键'",
+  "memo: '选中文字后点，直接套成链接；Ctrl+Shift+K 快捷键'",
   "memo: '开头的 ``` 后面可写语言名；Ctrl+Shift+C 快捷键'",
 ];
 ok(mdSyntax.length > 200, 'MD_SYNTAX 已定位', 'len=' + mdSyntax.length);

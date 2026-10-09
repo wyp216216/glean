@@ -778,7 +778,7 @@ const SHORTCUTS = [
     { keys: ['Ctrl', 'B'], label: '加粗所选（编辑模式）' },
     // v2.15 第 1 件新增（与下方 document keydown 分支一一对应；改键位须两处同步，见本表头注释）
     { keys: ['Ctrl', 'I'], label: '斜体（编辑模式）' },
-    { keys: ['Ctrl', 'K'], label: '链接（编辑模式）' },
+    { keys: ['Ctrl', 'Shift', 'K'], label: '链接（编辑模式）' },
     { keys: ['Ctrl', 'Shift', '1…6'], label: '一到六级标题（编辑模式）' },
     { keys: ['Ctrl', 'Shift', '7'], label: '有序列表（编辑模式）' },
     { keys: ['Ctrl', 'Shift', '8'], label: '无序列表（编辑模式）' },
@@ -4523,7 +4523,7 @@ const MD_SYNTAX = [
   {
     group: '链接与图片',
     items: [
-      { tk: '[文字](url)', label: '链接', insert: '[', wrapSel: true, tail: '](https://)', memo: '选中文字后点，直接套成链接；Ctrl+K 快捷键' },
+      { tk: '[文字](url)', label: '链接', insert: '[', wrapSel: true, tail: '](https://)', memo: '选中文字后点，直接套成链接；Ctrl+Shift+K 快捷键' },
       { tk: '![alt](url)', label: '图片', insert: '![图片描述](', tail: ')', memo: 'url 可以是本地路径或网址' },
     ],
   },
@@ -8903,9 +8903,9 @@ document.addEventListener('keydown', async (e) => {
     v215ToggleWrap('*'); // 斜体（toggle）
     return;
   }
-  if (mod && !e.shiftKey && e.key.toLowerCase() === 'k' && mode === 'edit') {
+  if (mod && e.shiftKey && e.key.toLowerCase() === 'k' && mode === 'edit') {
     e.preventDefault();
-    v215InsertLink(); // 链接
+    v215InsertLink(); // v2.16 M2-a：插入链接由 Ctrl+K 迁到 Ctrl+Shift+K（Ctrl+K 让给命令面板）
     return;
   }
   if (mod && e.shiftKey && !e.altKey && mode === 'edit') {
@@ -8980,8 +8980,8 @@ function wrapSelection(token) {
 }
 
 // ==================================================================
-// v2.15 第 1 件：编辑格式化快捷键（Ctrl+I 斜体 / Ctrl+K 链接 / Ctrl+Shift+1..6 标题 /
-//   Ctrl+Shift+7 有序 / 8 无序 / 9 引用 / Ctrl+Shift+C 代码块）
+// v2.15 第 1 件：编辑格式化快捷键（Ctrl+I 斜体 / Ctrl+Shift+K 链接 / Ctrl+Shift+1..6 标题 /
+//   Ctrl+Shift+7 有序 / 8 无序 / 9 引用 / Ctrl+Shift+C 代码块）—— v2.16 M2-a：链接键位由 Ctrl+K 改为 Ctrl+Shift+K
 //   与 Ctrl+B 同口径：**仅 mode==='edit' 生效**、一律 preventDefault、落盘走 CM 区间替换
 //   （保住撤销粒度 / 光标 / 滚动，cmSilent 抑制 change→input 桥，脏标记显式 markDirty）。
 //   ★ 数字键坑：按住 Shift 会改变 e.key（Shift+1 → '!'、Shift+7 → '&'），故 Ctrl+Shift+数字
@@ -9106,7 +9106,8 @@ function v215BlockTransform(kind, level) {
   v215ApplyEdit(from, to, out, sNew, eNew);
 }
 
-// Ctrl+K：链接。有选区 → [选中文字](url) 且把 url 选中待替换；无选区 → [](url) 且光标落在 [] 内
+// Ctrl+Shift+K：链接。有选区 → [选中文字](url) 且把 url 选中待替换；无选区 → [](url) 且光标落在 [] 内
+//   （v2.16 M2-a 键位迁移：原 Ctrl+K 改为 Ctrl+Shift+K，Ctrl+K 让给命令面板）
 function v215InsertLink() {
   if (!cm) return;
   const value = editorEl.value;
