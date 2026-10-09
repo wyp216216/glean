@@ -67,6 +67,8 @@ const dirTextEl = el('dir-text');
 const btnRandom = el('btn-random');
 
 const topbarTitle = el('now-title');
+// v2.16 M2-b2：顶栏左区「当前库文档总数」徽标（#npin）；值在 refresh() 里与 #dir-text 同源填。
+const npinEl = el('npin');
 const btnPrev = el('btn-prev');
 const btnNext = el('btn-next');
 const btnNewFile = el('btn-new-file');
@@ -3242,9 +3244,12 @@ async function refresh(silent) {
     libPathEl.textContent = lib.path;
     libPathEl.title = lib.path;
     dirTextEl.textContent = lib.exists ? flatFiles.length + ' 篇 · ' + lib.name : '路径不存在：' + lib.path;
+    // v2.16 M2-b2：#npin 复用同一处已算好的 flatFiles.length（不新造统计口径）
+    if (npinEl) npinEl.textContent = String(flatFiles.length);
   } else {
     libPathEl.textContent = '还没有文档库，点「＋库」添加一个文件夹';
     dirTextEl.textContent = '—';
+    if (npinEl) npinEl.textContent = '—';
   }
   const listRes = await window.api.listExcerpts();
   items = listRes.items || [];
@@ -11247,6 +11252,10 @@ function toggleSidebar() {
 }
 // v2.9：列表条形态下的「展开侧栏」入口（完整侧栏恢复）
 if (btnSbRestore) btnSbRestore.addEventListener('click', (e) => { e.stopPropagation(); toggleSidebar(); });
+// v2.16 M2-b2：顶栏左区常驻「侧栏 开/收」钮（设计稿 .tb-ic「☰」）——复用 toggleSidebar()，不复制逻辑。
+//   与 #btn-sb-restore 同一入口（单一真源：settings.sidebarCollapsed → applyCollapse → body class）。
+const tbSidebarToggleEl = el('tb-sidebar-toggle');
+if (tbSidebarToggleEl) tbSidebarToggleEl.addEventListener('click', (e) => { e.stopPropagation(); toggleSidebar(); });
 function toggleTopbar() {
   persist({ topbarCollapsed: !settings.topbarCollapsed });
   applyCollapse();
