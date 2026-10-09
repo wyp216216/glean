@@ -4002,6 +4002,31 @@ function applyListStagger(animate) {
   clearTimeout(applyListStagger._t);
   applyListStagger._t = setTimeout(openChannels, 600);
 }
+// ===== v2.16 M3-b：组头折叠 / 组内新建 / 悬停「✦ 问 AI」=====
+// 会话内组折叠状态（不持久化；派单稿 §3.2「状态记内存即可，不必持久化」）。key = 组 key。
+const collapsedGroups = new Set();
+// caret 点击：切该组折叠态 → 复用 renderList 收口重渲（.item 显隐 + caret 朝向由 collapsedGroups 统一驱动）
+function toggleGroup(gk) {
+  if (collapsedGroups.has(gk)) collapsedGroups.delete(gk); else collapsedGroups.add(gk);
+  renderList(true); // silent：不重播交错入场动画
+}
+// 组头「＋」= 复用既有「＋ 新建」入口（#btn-new-file 同一函数），不新写创建逻辑
+function newFileInGroup() {
+  const b = el('btn-new-file');
+  if (b) b.click();
+}
+// 悬停「✦ 问 AI」= 以该文档为上下文问 AI：复用 v2.10 C 的引用 chips（aiRefs）+ openAiPane，
+//   不新造通道、不新增 IPC（aiRefsRead / ai:chat 通道均为既有）
+function askAiAboutDoc(it) {
+  if (!it || !it.file) return;
+  if (!aiReady()) { toast('请先配置 AI（接口地址 / 模型；需鉴权的端点还要 ApiKey）', true); openAiConfig(); return; }
+  if (!aiRefs.some((x) => x.kind === 'library' && x.rel === it.file)) {
+    aiRefs.push({ kind: 'library', rel: it.file, title: it.title || it.name || it.file });
+  }
+  renderAiRefsRow();
+  openAiPane();
+}
+
 function renderList(silent) {
   const kw = currentKw();
   listEl.innerHTML = '';
@@ -4048,9 +4073,23 @@ function renderList(silent) {
     if (it.dirRel) bits.push(it.dirRel);
     if (it.author) bits.push(it.author);
     if (it.date) bits.push(it.date);
+    // v2.16 M3-b：设计稿元信息行要「日期 · 字数」——M3-a 起 excerpts:list 已顺带下发 words（3b770f7），
+    //   补进 bits（有字数才显示；零/缺失不伪造，与圆标条 railDotTitle 同口径）
+    const w = Number(it.words);
+    if (w > 0) bits.push(w + ' 字');
     d.textContent = bits.join(' · ') || it.name;
     div.appendChild(t);
     div.appendChild(d);
+    // v2.16 M3-b：悬停右下「✦ 问 AI」（设计稿 .doc-card .askai :159-164）—— 用 <button>（与 .doc-dot 同纪律）；
+    //   默认隐藏走 CSS（opacity:0 + pointer-events:none），hover / 当前卡 / :focus-within 浮现；
+    //   点击 = 以该文档为上下文问 AI（askAiAboutDoc：复用 aiRefs + openAiPane，不新造通道 / 不加 IPC）
+    const ask = document.createElement('button');
+    ask.type = 'button';
+    ask.className = 'askai';
+    ask.textContent = '✦ 问 AI';
+    ask.title = '以这篇文档为上下文问 AI';
+    ask.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); askAiAboutDoc(it); });
+    div.appendChild(ask);
     div.addEventListener('click', () => openFile(it.file));
     div.addEventListener('contextmenu', (e) => {
       e.preventDefault();
@@ -4058,6 +4097,7 @@ function renderList(silent) {
       showCtxMenu(e.clientX, e.clientY, { kind: 'file', rel: it.file, name: it.name, title: it.title });
     });
     listEl.appendChild(div);
+    return div; // v2.16 M3-b：返回节点，供组折叠时挂 .hidden
   };
   const buckets = new Map();
   const order = [];
@@ -4070,10 +4110,35 @@ function renderList(silent) {
   for (const gk of groupKeys) {
     const g = buckets.get(gk);
     const header = document.createElement('div');
-    header.className = 'type-header';
-    header.textContent = listGroupHeader(g.label, g.items.length);
+    // v2.16 M3-b：组头分层（设计稿 .card-group :140-144）——.type-header 保留（_check_v29:1070 依赖
+    //   它读组头文本，改名会连带改既有门禁），叠加 .card-group 取其「caret + label + cnt + ＋」观感。
+    //   ★ 首段 textContent 仍写 label（门禁 noteHeaders[0].indexOf('《') === 0 / 末组 indexOf('未标来源') === 0
+    //     依赖 label 打头）；caret/cnt/add 作为追加子节点，不夺首段。
+    header.className = 'type-header card-group';
+    header.textContent = g.label;
+    const collapsed = collapsedGroups.has(gk);
+    const caret = document.createElement('span');
+    caret.className = 'caret';
+    caret.textContent = collapsed ? '▸' : '▾';
+    caret.setAttribute('role', 'button');
+    caret.setAttribute('tabindex', '0');
+    caret.title = '折叠 / 展开该组';
+    caret.addEventListener('click', (e) => { e.stopPropagation(); toggleGroup(gk); });
+    header.appendChild(caret);
+    const cnt = document.createElement('span');
+    cnt.className = 'cnt';
+    cnt.textContent = String(g.items.length);
+    header.appendChild(cnt);
+    const add = document.createElement('span');
+    add.className = 'add';
+    add.textContent = '＋';
+    add.setAttribute('role', 'button');
+    add.setAttribute('tabindex', '0');
+    add.title = '在该组新建文档';
+    add.addEventListener('click', (e) => { e.stopPropagation(); newFileInGroup(); });
+    header.appendChild(add);
     listEl.appendChild(header);
-    g.items.forEach(addItem);
+    g.items.forEach((it) => { const node = addItem(it); if (collapsed) node.classList.add('hidden'); });
   }
   applyListFocusables(); // v2.9 P4：roving tabindex 复位（组内仅一个 Tab 停靠点）
   applyListStagger(silent !== true); // v2.5 R9 交错入场；v2.6 D9 静默刷新不重播
@@ -4131,6 +4196,8 @@ function listGroupOf(it) {
   const g = it.type || '其它文档';
   return { key: 't:' + g, label: g };
 }
+// v2.16 M3-b：组头改「caret + label + cnt + ＋」结构后，计数移入独立 .cnt 子节点，
+//   本函数（把计数拼进 label 串）不再被调用；保留定义以防别处/未来复用（无门禁钉其调用点）。
 function listGroupHeader(label, count) {
   return view === 'meeting' ? (label + ' · ' + count + ' 场') : (label + '（' + count + '）');
 }

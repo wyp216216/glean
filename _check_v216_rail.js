@@ -11,7 +11,7 @@
  *   D 圆标条：#rail-dots 空容器在 #type-dock 之后；renderRailDots()：.doc-dot / .on / .g /
  *     railDotTitle 三件套 / 点击复用 openFile；容器 overflow-y:auto
  *   E CSS 段：zero 字面色值 / 只用既有字号档 / #type-dock DOM 结构未动 / body.side-tools-folded #type-dock 仍在
- *   F 文案同步：SHORTCUTS + FAB_ACTIONS（仍 12 项）+ 两处 title；--sidebar-w 仍 320px（本稿不改宽度）
+ *   F 文案同步：SHORTCUTS + FAB_ACTIONS（仍 12 项）+ 两处 title；--sidebar-w 已按 M3-b 收窄为 264px
  *   G ★ 有牙自证（多处，原样 PASS / 变异 FAIL）
  *
  * 纪律：纯 Node 可跑、不启 GUI、不联网；关键否定断言配有牙自证；收尾显式 process.exit。
@@ -245,7 +245,8 @@ ok(/id="tb-sidebar-toggle" class="tb-ic" title="侧栏 三档切换（Ctrl\+\\�
   'F5 #tb-sidebar-toggle title 同步（index.html）');
 ok(/id="btn-sb-restore" class="hidden" title="展开侧栏（回完整卡片列）"/.test(H),
   'F6 ★ #btn-sb-restore title = 「展开侧栏（回完整卡片列）」（不再暗示 Ctrl+\\ 循环 —— » 语义是恢复完整）');
-ok(/:root \{ --sidebar-w: 320px; \}/.test(S), 'F7 ★ --sidebar-w 仍 320px（本稿不改侧栏宽度，留 M3-b）');
+// v2.16 M3-b：设计稿把卡片列由 320px 收窄为 264px → 本行改钉 264px（本断言语义是「宽度在本稿落定」）
+ok(/:root \{ --sidebar-w: 264px; \}/.test(S), 'F7 ★ --sidebar-w 已按 M3-b 收窄为 264px（设计稿轻卡片列）');
 ok(/if \(act\.id === 'sidebar'\) on = sidebarLevelOf\(\) !== 2;/.test(R),
   'F8 FAB sidebar 选中态改判 level !== 2（level 0/1 均视为可见）');
 hasTeeth('F4 恰 12 项',

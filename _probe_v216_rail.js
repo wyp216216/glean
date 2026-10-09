@@ -7,7 +7,7 @@
  * 断言分组：
  *   N ★ 三档循环：level 0 → 1 → 2 → 0 四步实测（settings.sidebarLevel + body.className），
  *     含 body.sidebar-rail（level 1）/ body.sidebar-collapsed（level 2）各自出现的步骤
- *   W ★ #sidebar 实测宽度：level 0 = 320px（本稿不改宽度）/ level 1 = 48px
+ *   W ★ #sidebar 实测宽度：level 0 = 264px（v2.16 M3-b 收窄）/ level 1 = 48px
  *   R 圆标条：.doc-dot 数量 == #list 显示集；.on 唯一且跟随 currentRel；.g 数 == 分组数；
  *     title 含「标题 · 日期 · 字数」（当前加「（当前）」）；点非当前圆标 → currentRel 切换（复用 openFile）
  *   O ★ 窄窗 + 长列表溢出：#rail-dots 自身可滚（scrollHeight>clientHeight）且不撑破侧栏（底部区仍在视口内）
@@ -143,7 +143,7 @@ function getJson(url) { return new Promise((res, rej) => { http.get(url, (r) => 
   console.log('  [diag » 点击后] ' + J(rb) + ' width=' + rbW);
   ok(rb.lv === 0 && rb.rail === false && rb.collapsed === false,
     'N11 ★ level 1 点 #btn-sb-restore → 回 level 0（完整卡片列；不再进 level 2「消失」）', 'lv=' + rb.lv + ' class=' + rb.cls);
-  ok(rbW === 320, 'N12 ★ 点 » 后 #sidebar 宽回 320px（完整卡片列）', 'w=' + rbW);
+  ok(rbW === 264, 'N12 ★ 点 » 后 #sidebar 宽回 264px（完整卡片列；v2.16 M3-b 收窄）', 'w=' + rbW);
   await setLevel(2);
   const rv = JSON.parse(await ev("JSON.stringify({hidden:document.getElementById('btn-sb-restore').classList.contains('hidden'),vis:document.getElementById('btn-sb-restore').offsetParent!==null,hotzone:getComputedStyle(document.getElementById('sidebar-hotzone')).display})"));
   ok(rv.hidden === true && rv.vis === false, 'N13 ★ level 2（整收）下 #btn-sb-restore 不可见（hidden；侧栏已移出屏）', 'hidden=' + rv.hidden);
@@ -153,7 +153,7 @@ function getJson(url) { return new Promise((res, rej) => { http.get(url, (r) => 
   // ========================================================================
   console.log('\n--- W. ★ #sidebar 实测宽度 ---');
   const w0b = await ev("Math.round(document.getElementById('sidebar').getBoundingClientRect().width)");
-  ok(w0b === 320, 'W1 ★ level 0 侧栏宽 = 320px（本稿不改宽度，--sidebar-w 仍是 320px）', 'w=' + w0b);
+  ok(w0b === 264, 'W1 ★ level 0 侧栏宽 = 264px（v2.16 M3-b：--sidebar-w 320 → 264）', 'w=' + w0b);
   await setLevel(1);
   const w1b = await ev("Math.round(document.getElementById('sidebar').getBoundingClientRect().width)");
   ok(w1b === 48, 'W2 ★ level 1 侧栏宽 = 48px（--rail）', 'w=' + w1b);

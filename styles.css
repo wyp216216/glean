@@ -547,7 +547,7 @@ body.topbar-secondary-folded #btn-topbar-fold .fold-ico { transform: scaleX(-1);
 /* ---------- 侧栏 ---------- */
 /* v2.11 R-B8：宽度提升为布局变量 --sidebar-w——AI 面板停靠左侧时以它为水平 inset
    （aiDockLeftInset() 读同一真源，JS/CSS 不双写）。折叠只收内部工具区，侧栏本身宽度恒定。 */
-:root { --sidebar-w: 320px; }
+:root { --sidebar-w: 264px; } /* v2.16 M3-b：设计稿 264px 轻卡片列（原 320px 收窄 56px） */
 #sidebar {
   width: var(--sidebar-w);
   min-width: var(--sidebar-w);
@@ -1076,8 +1076,9 @@ body.side-tools-folded #type-dock .type-dock-head { display: none; }
    level 1 = body.sidebar-rail：侧栏收成 48px 圆标条（工作台图标竖排 + 首字圆标 + 底部紧凑图标）。
    ★ 取代 v2.9 用户验证过的「列表条」——sidebar-listbar 已被圆标条取代（对应 JS 分支与
      SIDEBAR_LISTBAR_VIEWS 常量已删；本段不再有 body.sidebar-listbar 任何选择器）。
-   level 2 = body.sidebar-collapsed：沿用既有整收（margin-left:-320px + #sidebar-hotzone），一个字节不动。
-   ⚠ 本段只做中间档。卡片列宽度 320 → 264px 与「轻卡片列」重排留给 M3-b（--sidebar-w 保持 320px）。 */
+   level 2 = body.sidebar-collapsed：沿用既有整收（margin-left:-264px + #sidebar-hotzone），一个字节不动。
+   ⚠ 本段只做中间档。卡片列宽度 320 → 264px 的收窄与「轻卡片列」重排已由 M3-b 落地（见下方
+     「v2.16 M3-b」块；--sidebar-w 已改 264px）。 */
 body.sidebar-rail #sidebar { width: 48px; min-width: 48px; }
 /* 圆标条态下：库块（.sidebar-head）与三个文档窗格整块隐藏（圆标条 + 工作台图标取代之） */
 body.sidebar-rail #sidebar .sidebar-head,
@@ -1176,6 +1177,71 @@ body.sidebar-rail #sidebar .dir-hint #dir-text { display: none; }
 body.sidebar-rail #sidebar #sync-info { flex: none; justify-content: center; padding: 2px; }
 body.sidebar-rail #sidebar #btn-git { font-size: 10px; padding: 0 3px; }
 /* ===== /v2.16 M3-a ===== */
+
+/* ===== v2.16 M3-b：264px 轻卡片列 + 组头分层 + 悬停「✦ 问 AI」=====
+   设计稿依据 docs/设计稿/v2.16 视觉重构（小张）.html :1056（权威规格行）/:140-164。
+   三条「不照抄设计稿」的硬裁定（派单稿 §1）：
+     ① 卡片类名仍用 .item（设计稿 .doc-card）—— .item 被 _check_v28/v29/asar270/v27 重度钉住，改名零收益；
+     ② 卡片圆角保持 10px（设计稿 --r-m = 8px）—— 设计稿与既有惯用值冲突，以门禁为准；
+     ③ 字号只用项目档 10/11/12/13/15px（设计稿 .m=10.5 / .caret=9 / .askai=10.5 均不在档内）。
+   本段零字面色值（全走变量表）；本段位于「v2.3 动效区」之外，时长/缓动仍走 --motion-* / --ease-* Token。 */
+
+/* --- 组头分层（设计稿 .card-group :140-144）：.type-header 保留（_check_v29:1070 依赖它读组头文本），
+       叠加 .card-group 取其观感；caret/cnt/add 为 JS 追加子节点，不夺 textContent 首段（门禁读 label 前缀）--- */
+.card-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-dim);
+  padding: 11px 4px 6px;
+  letter-spacing: .4px;
+}
+.card-group .caret {
+  font-size: 10px; /* 设计稿 9px → 收上门禁字号档（最小 10px） */
+  cursor: pointer;
+  user-select: none;
+}
+.card-group .caret:hover { color: var(--accent); }
+.card-group .cnt { color: var(--text-dim); font-weight: 400; opacity: .8; }
+.card-group .add {
+  margin-left: auto;
+  cursor: pointer;
+  font-weight: 400;
+  user-select: none;
+  padding: 0 4px;
+}
+.card-group .add:hover { color: var(--accent); }
+
+/* --- 悬停右下「✦ 问 AI」（设计稿 .doc-card .askai :159-164）：默认隐藏，hover / 当前卡 / 键盘聚焦浮现 ---
+   注：设计稿只写 opacity，实测若不加 pointer-events 则「隐形按钮仍可点」——卡片右下角会误触
+   打开 AI 而非打开文档。故补 pointer-events 与 opacity 同进同出（本稿新增，回报单列）。 */
+.item .askai {
+  position: absolute;
+  right: 9px;
+  bottom: 9px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px; /* 设计稿 10.5px → 收上门禁字号档 */
+  font-weight: 600;
+  background: var(--accent);
+  color: var(--on-accent);
+  border: none;
+  border-radius: 999px;
+  padding: 3px 9px;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(3px);
+  transition: opacity var(--motion-fast) var(--ease-out),
+              transform var(--motion-fast) var(--ease-out);
+  box-shadow: 0 2px 8px var(--shadow);
+}
+.item:hover .askai,
+.item.active .askai,
+.item:focus-within .askai { opacity: 1; pointer-events: auto; transform: translateY(0); }
+/* ===== /v2.16 M3-b ===== */
 
 /* ---------- 阅读 / 编辑区 ---------- */
 #reader { flex: 1; overflow-y: auto; position: relative; }
@@ -3360,7 +3426,8 @@ body[data-reduced-motion] .todo-item:hover { transform: none; }
 #sidebar { transition: margin-left var(--motion-normal) var(--ease-inout),
                        width var(--motion-normal) var(--ease-inout),
                        min-width var(--motion-normal) var(--ease-inout); }
-body.sidebar-collapsed #sidebar { margin-left: -320px; }
+/* v2.16 M3-b：硬编码随 --sidebar-w 同步 320 → 264（该值不跟变量走，必须与 :root 一起双改） */
+body.sidebar-collapsed #sidebar { margin-left: -264px; }
 /* v2.16 M3-a 留痕：原 v2.9「列表条」两条规则（body.sidebar-listbar #sidebar { margin-left:0 … }
    与 body.sidebar-listbar #sidebar .sidebar-head / #sync-bar / .dir-hint { display:none }）
    已随中间档改为「48px 首字圆标条」一并删除——中间档不再有独立 body class 的定位/隐藏规则，

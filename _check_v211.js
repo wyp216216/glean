@@ -516,8 +516,10 @@ function mkEl(id) {
     'R-B8/CSS：分隔条 8px 宽 + 外扩 4px 骑缝（6px/-3px 抓不到，真机实锤；面板无 overflow:hidden，面板外 4px 可点）');
   ok(/\.ai-pane\.ai-docked \.ai-dock-divider \{ display: block; background: var\(--line\); \}/.test(CSS),
     'R-B8/CSS：分隔条停靠态常显 --line 提示线（可发现性；hover 仍切 --accent-soft）');
-  ok(/:root \{ --sidebar-w: 320px; \}/.test(CSS) && /#sidebar \{[\s\S]{0,200}?width: var\(--sidebar-w\);/.test(CSS),
-    'R-B8/CSS：侧栏宽提升为布局变量 --sidebar-w（JS aiDockLeftInset 读同一真源，不双写）');
+  // v2.16 M3-b 留痕：设计稿把卡片列由 320px 收窄为 264px（--sidebar-w: 264px）。本断言的语义是
+  //   「侧栏宽走变量、不双写」（JS aiDockLeftInset 读同一真源），字面值只是钉现值 → 改值不属弱化。
+  ok(/:root \{ --sidebar-w: 264px; \}/.test(CSS) && /#sidebar \{[\s\S]{0,200}?width: var\(--sidebar-w\);/.test(CSS),
+    'R-B8/CSS：侧栏宽提升为布局变量 --sidebar-w（v2.16 M3-b：264px；JS aiDockLeftInset 读同一真源，不双写）');
   {
     const b8 = sliceBetween(CSS, 'v2.11 R-B8：贴边停靠', 'body.ai-dock-right #reader-wrap');
     ok(b8.length > 800 && !/#[0-9a-fA-F]{3,8}\b/.test(b8),
