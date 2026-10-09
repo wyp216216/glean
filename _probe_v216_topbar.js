@@ -1,0 +1,212 @@
+/* ============================================================================
+ * _probe_v216_topbar.js —— v2.16 M2-b1「#topbar 三区化」真机探针
+ *
+ * 对**真实启动**的应用（真 main.js + 真 preload + 真 renderer.js + 真 index.html）走 CDP 断言。
+ * ⚠ 不是 CI 门禁（不叫 _check_*）：需活体 app、沙箱外、且要保活。零第三方依赖。
+ *
+ * 断言分组：
+ *   A 三区容器 + #cmd-trigger 存在且可见；★ A6 托盘**展开**态不挤压中区（下拉脱离文档流，不撑高顶栏）
+ *   B ★ #topbar 计算高度与改动前一致（基线 43.333335876464844px，改动前后各测一次）
+ *   C #cmd-trigger 点击 → #cmd-palette 打开
+ *   D ★ 次级钮默认不可见 → 点 #btn-topbar-fold 后可见（#topbar-tray 与 settings.topbarCompact 单一真源）；
+ *     ★ D8/D9 编辑态动作（预览/保存）不在托盘内 → 收起态仍可按编辑态显示（能力不丢）
+ *   E ★ 命令面板点「大纲」→ #toc-panel 打开（能力未丢）
+ *   F 窄窗 900px：三区不换行、#now-title 省略不撑破
+ *   G 清理：topbarCompact 磁盘态复原（settings.json）
+ *
+ * ── 运行配方（承 _probe_v216_cmdpalette.js）──────────────────────────────
+ *   1) env -u NODE_OPTIONS -u ELECTRON_RUN_AS_NODE 起 app
+ *   2) 必须带 `--remote-debugging-port=9333`
+ *   3) 后台跑 + 输出重定向到文件（勿 `| tail`）
+ * ========================================================================== */
+'use strict';
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+
+const PORT = 9333;
+const BASE_TOP_H = 43.333335876464844; // 改动前基线（见回报 §4）
+let pass = 0, fail = 0;
+const fails = [];
+function ok(c, label, extra) {
+  if (c) { pass++; console.log('  \u2713 ' + label + (extra ? '  ' + extra : '')); }
+  else { fail++; fails.push(label); console.log('  \u2717 ' + label + (extra ? '  ' + extra : '')); }
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const J = (o) => JSON.stringify(o);
+function getJson(url) { return new Promise((res, rej) => { http.get(url, (r) => { let d = ''; r.on('data', (c) => (d += c)); r.on('end', () => { try { res(JSON.parse(d)); } catch (e) { rej(e); } }); }).on('error', rej); }); }
+const SETTINGS_JSON = path.join(process.env.APPDATA || '', 'Glean', 'settings.json');
+function diskCompact() { try { return JSON.parse(fs.readFileSync(SETTINGS_JSON, 'utf8')).topbarCompact; } catch (_) { return '(unreadable)'; } }
+
+(async () => {
+  const list = await getJson('http://127.0.0.1:' + PORT + '/json/list');
+  const page = (list || []).find((t) => t.type === 'page' && /^file:/.test(String(t.url || '')));
+  if (!page) throw new Error('无 file:// page target');
+  console.log('page url =', page.url);
+  const ws = new WebSocket(page.webSocketDebuggerUrl);
+  let id = 0; const pending = new Map();
+  ws.addEventListener('message', (ev) => { let m; try { m = JSON.parse(ev.data); } catch (_) { return; } if (m.id && pending.has(m.id)) { const p = pending.get(m.id); pending.delete(m.id); p(m); } });
+  await new Promise((res, rej) => { const t = setTimeout(() => rej(new Error('WebSocket 连接超时（6s）')), 6000); ws.addEventListener('open', () => { clearTimeout(t); res(); }); ws.addEventListener('error', () => { clearTimeout(t); rej(new Error('ws error')); }); });
+  const send = (method, params) => new Promise((res, rej) => { const mid = ++id; const t = setTimeout(() => { pending.delete(mid); rej(new Error('CDP 命令超时（20s）：' + method)); }, 20000); pending.set(mid, (m) => { clearTimeout(t); res(m); }); ws.send(JSON.stringify({ id: mid, method, params: params || {} })); });
+  async function ev(expr) {
+    const r = await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true, userGesture: true });
+    if (r.result && r.result.exceptionDetails) { const d = r.result.exceptionDetails; throw new Error('JS error: ' + ((d.exception && d.exception.description) || d.text) + ' :: ' + expr.slice(0, 160)); }
+    if (!r.result) throw new Error('CDP 无 result');
+    return r.result && r.result.result ? r.result.result.value : undefined;
+  }
+  async function poll(expr, want, ms) { const t0 = Date.now(); while (Date.now() - t0 < (ms || 6000)) { let v; try { v = await ev(expr); } catch (_) { v = undefined; } if (v === want) return true; await sleep(150); } return false; }
+
+  await send('Runtime.enable', {});
+  {
+    const href0 = String(await ev('location.href'));
+    ok(/^file:/.test(href0), '前置0 ★ location.href 以 file:// 开头（防连 about:blank 假红）', href0);
+    if (!/^file:/.test(href0)) throw new Error('page 非 file:// → 中止：' + href0);
+  }
+  const ready = await poll("typeof el === 'function' && !!window.api && typeof window.api.listLibraries === 'function'", true, 30000);
+  if (!ready) throw new Error('页面未就绪');
+  if (!(await poll("typeof applyTopbarCompact === 'function' && typeof openCmdPalette === 'function' && !!document.getElementById('cmd-trigger')", true, 15000))) {
+    console.log('\n[BLOCKED] M2-b1 顶栏面未就绪。');
+    ws.close(); process.exitCode = 3; return;
+  }
+  console.log('renderer 就绪（三区化面可达）');
+  await ev("document.body.dataset.reducedMotion='on'; 1");
+  ok(await ev("document.body.dataset.reducedMotion === 'on'"), '前置：减动效总闸已开');
+
+  const origCompact = await ev('!!settings.topbarCompact');
+  const origDisk = diskCompact();
+  console.log('  [diag] 初始 topbarCompact = ' + origCompact + '（磁盘=' + origDisk + '）');
+
+  // ========================================================================
+  console.log('\n--- A. 三区容器 + #cmd-trigger ---');
+  const zones = JSON.parse(await ev("JSON.stringify({l:!!document.querySelector('#topbar > .tb-left'), m:!!document.querySelector('#topbar > .tb-mid'), r:!!document.querySelector('#topbar > .tb-right'), direct:document.getElementById('topbar').children.length})"));
+  ok(zones.l && zones.m && zones.r, 'A1 .tb-left / .tb-mid / .tb-right 三区都是 #topbar 的直接子元素');
+  ok(zones.direct === 3, 'A2 #topbar 直接子元素恰 3 个（三区化，无残留散元素）', 'n=' + zones.direct);
+  // ★ 先压到**产品默认态**（settings.topbarCompact 默认 true → 次级托盘收起），使 A 段测量可复现
+  await ev("settings.topbarCompact = true; applyTopbarCompact(); 1");
+  await sleep(150);
+  const trig = JSON.parse(await ev("(function(){var b=document.getElementById('cmd-trigger');var r=b.getBoundingClientRect();var cs=getComputedStyle(b);return JSON.stringify({tag:b.tagName,vis:b.offsetParent!==null,w:r.width,h:r.height,disp:cs.display,tbW:document.getElementById('topbar').getBoundingClientRect().width});})()"));
+  ok(trig.tag === 'BUTTON', 'A3 #cmd-trigger 是 <button>（非 input，不抢焦点 / 不触发 inInput 守卫）', trig.tag);
+  ok(trig.vis === true && trig.disp !== 'none' && trig.w > 200 && trig.h > 10,
+    'A4 ★ #cmd-trigger 可见且宽高合理（产品默认态：托盘收起）', 'w=' + trig.w.toFixed(1) + ' h=' + trig.h.toFixed(1) + ' #topbar宽=' + trig.tbW.toFixed(0));
+  ok(trig.w <= 462, 'A5 #cmd-trigger 宽 ≤ max-width:460px', 'w=' + trig.w.toFixed(1));
+  // 诊断（非断言）：托盘**展开**时中区是否被挤压 —— M2-b1 把托盘改为**绝对定位下拉**后，展开态
+  //   不再占内联宽度，中区不应被压扁（这是设计意图；下面 A6 把它升为硬断言）。
+  await ev("settings.topbarCompact = false; applyTopbarCompact(); 1");
+  await sleep(150);
+  const trigExp = JSON.parse(await ev("(function(){var b=document.getElementById('cmd-trigger');var r=b.getBoundingClientRect();var tray=document.getElementById('topbar-tray');var tr=tray.getBoundingClientRect();return JSON.stringify({w:r.width,trayVis:tray.offsetParent!==null,trayPos:getComputedStyle(tray).position,trayTop:Math.round(tr.top),topbarBottom:Math.round(document.getElementById('topbar').getBoundingClientRect().bottom)});})()"));
+  console.log('  [diag] 托盘**展开**态 #cmd-trigger 宽 = ' + trigExp.w.toFixed(1) + 'px（托盘 position=' + trigExp.trayPos + '，顶栏底=' + trigExp.topbarBottom + '，托盘顶=' + trigExp.trayTop + '）');
+  ok(trigExp.trayVis === true, 'A6a 托盘展开态：托盘可见（compact=false → 去掉 hidden）');
+  ok(trigExp.trayPos === 'absolute', 'A6b ★ 托盘是绝对定位下拉（脱离文档流）', trigExp.trayPos);
+  ok(trigExp.w > 200, 'A6c ★ 托盘**展开**时中区命令入口未被挤压（下拉不占内联宽度）', 'w=' + trigExp.w.toFixed(1));
+  ok(trigExp.trayTop >= trigExp.topbarBottom - 2, 'A6d 托盘下拉**浮在顶栏之下/底边齐平**（不撑高顶栏、不侵入顶栏）', 'trayTop=' + trigExp.trayTop + ' topbarBottom=' + trigExp.topbarBottom);
+  await ev("settings.topbarCompact = true; applyTopbarCompact(); 1");
+  await sleep(120);
+
+  // ========================================================================
+  console.log('\n--- B. ★ #topbar 计算高度与改动前一致 ---');
+  const hNow = await ev("document.getElementById('topbar').getBoundingClientRect().height");
+  console.log('  [diag] 改动前基线=' + BASE_TOP_H.toFixed(4) + 'px ｜ 改动后实测=' + hNow.toFixed(4) + 'px');
+  ok(Math.abs(hNow - BASE_TOP_H) < 0.75, 'B1 ★ #topbar 高度与改动前一致（容差 0.75px）', (hNow - BASE_TOP_H).toFixed(4) + 'px 差');
+  const padNow = await ev("getComputedStyle(document.getElementById('topbar')).paddingTop");
+  ok(padNow === '8px', 'B2 顶栏上下内边距仍 8px（未把高度转嫁到 padding）', padNow);
+
+  // ========================================================================
+  console.log('\n--- C. #cmd-trigger 点击 → 命令面板打开 ---');
+  await ev("document.getElementById('cmd-palette').classList.add('hidden'); 1");
+  await ev("document.getElementById('cmd-trigger').click(); 1");
+  await sleep(250);
+  let st = JSON.parse(await ev("JSON.stringify({open:!document.getElementById('cmd-palette').classList.contains('hidden'), focusInput:document.activeElement===document.getElementById('cmd-input')})"));
+  ok(st.open === true, 'C1 点 #cmd-trigger → #cmd-palette 打开', 'open=' + st.open);
+  ok(st.focusInput === true, 'C2 打开后焦点落在 #cmd-input（与 Ctrl+K 同路径）');
+
+  // ========================================================================
+  console.log('\n--- E. ★ 命令面板点「大纲」→ #toc-panel 打开（能力未丢） ---');
+  await ev("(function(){var i=document.getElementById('cmd-input');i.value='大纲';i.dispatchEvent(new Event('input',{bubbles:true}));return true;})()");
+  await sleep(200);
+  const filtered = JSON.parse(await ev("JSON.stringify(Array.prototype.map.call(document.querySelectorAll('#cmd-list .cmd-item .cmd-label'),function(x){return x.textContent;}))"));
+  ok(filtered.length >= 1 && filtered.some((l) => /大纲/.test(l)), 'E1 面板内搜「大纲」命中', J(filtered));
+  await ev("document.getElementById('toc-panel').classList.add('hidden'); 1");
+  await ev("(function(){var e=new KeyboardEvent('keydown',{key:'Enter',code:'Enter',bubbles:true,cancelable:true});document.getElementById('cmd-input').dispatchEvent(e);return true;})()");
+  await sleep(300);
+  const tocOpen = await ev("!document.getElementById('toc-panel').classList.contains('hidden')");
+  const palClosed = await ev("document.getElementById('cmd-palette').classList.contains('hidden')");
+  ok(tocOpen === true, 'E2 ★ 面板内执行「大纲」→ #toc-panel 打开（M2-b1 移入托盘后能力未丢）', 'tocOpen=' + tocOpen);
+  ok(palClosed === true, 'E3 命令执行后面板已自动关闭', 'closed=' + palClosed);
+  await ev("document.getElementById('toc-panel').classList.add('hidden'); 1"); // 复原
+
+  // ========================================================================
+  console.log('\n--- D. ★ 次级钮默认不可见 → 点 #btn-topbar-fold 后可见 ---');
+  const probeIds = ['btn-fs-dec', 'btn-fs-inc', 'btn-lh', 'btn-export'];
+  const visOf = "JSON.stringify((function(){var ids=" + J(probeIds) + ";return ids.map(function(id){var e=document.getElementById(id);var cs=getComputedStyle(e);return {id:id,op:e.offsetParent!==null,disp:cs.display};});})())";
+  // 压到 compact=true（只改内存，先不 persist）
+  await ev("settings.topbarCompact = true; applyTopbarCompact(); 1");
+  await sleep(150);
+  let trayHidden = await ev("document.getElementById('topbar-tray').classList.contains('hidden')");
+  let vs = JSON.parse(await ev(visOf));
+  ok(trayHidden === true, 'D1 compact=true → #topbar-tray hidden', 'hidden=' + trayHidden);
+  ok(vs.every((x) => x.op === false || x.disp === 'none'), 'D2 ★ compact=true → 次级钮不可见（offsetParent=null / display:none）', J(vs.map((x) => x.id + ':' + x.disp)));
+  // 点折叠钮 → 翻转（走真实 toggleTopbarCompact）
+  await ev("document.getElementById('btn-topbar-fold').click(); 1");
+  await sleep(300);
+  const compactAfter = await ev('!!settings.topbarCompact');
+  trayHidden = await ev("document.getElementById('topbar-tray').classList.contains('hidden')");
+  vs = JSON.parse(await ev(visOf));
+  ok(compactAfter === false && trayHidden === false, 'D3 点 #btn-topbar-fold → settings.topbarCompact=true→false 且托盘展开');
+  ok(vs.every((x) => x.op === true && x.disp !== 'none'), 'D4 ★ 展开后次级钮可见（offsetParent≠null）', J(vs.map((x) => x.id + ':' + x.disp)));
+  ok(await ev("document.body.classList.contains('topbar-secondary-folded') === false"), 'D5 body.topbar-secondary-folded 同步（折叠图标翻转）');
+  // 再点 → 收起
+  await ev("document.getElementById('btn-topbar-fold').click(); 1");
+  await sleep(300);
+  ok(await ev("document.getElementById('topbar-tray').classList.contains('hidden')") === true, 'D6 再点 → 托盘收起（可反复）');
+  ok(await ev('!!settings.topbarCompact') === true, 'D7 compact 回到 true（单一真源一致）');
+  // ★ 编辑态动作（预览 / 保存）：不在托盘内 → 收起态下仍可按编辑态显示（不受 fold 连带隐藏）
+  const psInTray = JSON.parse(await ev("JSON.stringify(['btn-preview','btn-save'].map(function(id){return document.getElementById('topbar-tray').contains(document.getElementById(id));}))"));
+  ok(psInTray.every((x) => x === false), 'D8 ★ #btn-preview / #btn-save 不在 #topbar-tray 内（不随 fold 隐藏）', J(psInTray));
+  await ev("settings.topbarCompact = true; applyTopbarCompact(); document.getElementById('btn-preview').classList.remove('hidden'); document.getElementById('btn-save').classList.remove('hidden'); 1");
+  await sleep(160);
+  const psVis = JSON.parse(await ev("JSON.stringify(['btn-preview','btn-save'].map(function(id){var e=document.getElementById(id);return {id:id,op:e.offsetParent!==null};}))"));
+  ok(psVis.every((x) => x.op === true), 'D9 ★ 收起态（compact=true）下预览/保存仍可见（模拟编辑态摘 hidden，能力不丢）', J(psVis.map((x) => x.id + ':' + x.op)));
+  await ev("document.getElementById('btn-preview').classList.add('hidden'); document.getElementById('btn-save').classList.add('hidden'); settings.topbarCompact = true; applyTopbarCompact(); 1");
+  await sleep(120);
+
+  // ========================================================================
+  console.log('\n--- F. 窄窗 900px：三区不换行 + #now-title 省略 ---');
+  const savedTitle = await ev("document.getElementById('now-title').textContent");
+  await ev("document.getElementById('now-title').textContent = '一个非常非常长的文档标题用来验证省略号不会把中区挤飞一二三四五六七八九十'; 1");
+  try {
+    await send('Emulation.setDeviceMetricsOverride', { width: 900, height: 800, deviceScaleFactor: 1, mobile: false });
+  } catch (e) { console.log('  [warn] Emulation.setDeviceMetricsOverride 不可用：' + e.message); }
+  await sleep(350);
+  const nar = JSON.parse(await ev("(function(){var t=document.getElementById('topbar');var l=t.querySelector('.tb-left'),m=t.querySelector('.tb-mid'),r=t.querySelector('.tb-right');var lb=l.getBoundingClientRect(),mb=m.getBoundingClientRect(),rb=r.getBoundingClientRect(),tb=t.getBoundingClientRect();var nt=document.getElementById('now-title');return JSON.stringify({vp:window.innerWidth,ordered:lb.left<mb.left&&mb.left<rb.left,contained:Math.max(lb.bottom,mb.bottom,rb.bottom)<=tb.bottom+0.5&&Math.min(lb.top,mb.top,rb.top)>=tb.top-0.5,topH:tb.height,tbW:tb.width,zones:[Math.round(lb.width),Math.round(mb.width),Math.round(rb.width)],ntClipped:nt.scrollWidth>nt.clientWidth,ntW:Math.round(nt.getBoundingClientRect().width),trigW:Math.round(document.getElementById('cmd-trigger').getBoundingClientRect().width)});})()"));
+  console.log('  [diag] 窄窗实测 = ' + J(nar));
+  ok(nar.ordered === true && nar.contained === true,
+    'F1 ★ 900px 下三区同一行（水平有序 + 纵向都在顶栏带内 = 未换行）',
+    'zones=' + J(nar.zones) + ' topH=' + nar.topH.toFixed(3));
+  ok(nar.ntClipped === true, 'F2 ★ 长标题被省略号截断（scrollWidth>clientWidth）而不撑破', 'ntW=' + (nar.ntW || 0).toFixed(1) + ' clipped=' + nar.ntClipped);
+  ok(Math.abs(nar.topH - BASE_TOP_H) < 0.75, 'F3 窄窗下顶栏高度不变（未换行撑高）', nar.topH.toFixed(3));
+  await send('Emulation.clearDeviceMetricsOverride', {});
+  await sleep(250);
+  await ev("document.getElementById('now-title').textContent = " + J(savedTitle) + "; 1");
+  const hBack = await ev("document.getElementById('topbar').getBoundingClientRect().height");
+  ok(Math.abs(hBack - BASE_TOP_H) < 0.75, 'F4 清除窄窗模拟后高度复原', hBack.toFixed(3));
+
+  // ========================================================================
+  console.log('\n--- G. 清理：topbarCompact 磁盘态复原 ---');
+  await ev("settings.topbarCompact = " + (origCompact ? 'true' : 'false') + "; applyTopbarCompact(); window.api.setSettings({ topbarCompact: " + (origCompact ? 'true' : 'false') + " }); 1");
+  await sleep(750);
+  const nowDisk = diskCompact();
+  ok(nowDisk === origDisk, 'G1 settings.json 的 topbarCompact 已复原为原值', J(origDisk) + ' -> ' + J(nowDisk));
+  ok(await ev('!!settings.topbarCompact') === origCompact, 'G2 内存态 topbarCompact 已复原', 'orig=' + origCompact);
+  await ev("document.getElementById('cmd-palette').classList.add('hidden'); document.getElementById('toc-panel').classList.add('hidden'); 1");
+
+  console.log('\n============================================');
+  console.log('  v2.16 M2-b1 顶栏三区化真机探针：' + pass + ' 通过 / ' + fail + ' 失败');
+  if (fail) { console.log('失败项：'); fails.forEach((f) => console.log('  - ' + f)); }
+  console.log('============================================');
+  ws.close();
+  process.exit(fail === 0 ? 0 : 1);
+})().catch((e) => {
+  console.log('\n\u2717 探针异常：' + ((e && e.message) || e));
+  console.log('  v2.16 M2-b1 真机探针：' + pass + ' 通过 / ' + fail + ' 失败（提前中断）');
+  process.exit(2);
+});
