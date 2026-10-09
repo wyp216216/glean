@@ -6212,6 +6212,311 @@ editorEl.addEventListener('keyup', () => { if (aiPaneEl.classList.contains('open
 editorEl.addEventListener('mouseup', () => { if (aiPaneEl.classList.contains('open')) renderAiScope(); });
 
 // ==================================================================
+// v2.15 M2：「我的指令」自定义 Prompt 模板（数据源 prompts:list / save / delete）
+//   UI 纪律（照 UI 规范块 B）：全部**就地展开、零弹层**；危险确认走面板内联确认条（.ai-inline-confirm）；
+//   非空输入框**不被覆盖**（替换 / 追加 / 取消，默认焦点取消）；名称 ≤30 / 正文 ≤2000 / 上限 50 前端也校验。
+// ==================================================================
+let aiPrompts = [];
+const AI_PROMPT_NAME_MAX = 30;
+const AI_PROMPT_TEXT_MAX = 2000;
+const AI_PROMPT_MAX = 50;
+/* v2.15_M2_PURE_BEGIN */
+// 前端校验（与后端 prompts/index.js 同口径；count = 新增时的现有条数，改名传 0 不触发上限）
+function v215PromptGuard(name, text, count) {
+  const n = String(name == null ? '' : name).trim();
+  const t = String(text == null ? '' : text);
+  if (!n) return { ok: false, error: '名称不能为空' };
+  if (n.length > 30) return { ok: false, error: '名称最多 30 个字' };
+  if (!t.trim()) return { ok: false, error: '内容不能为空' };
+  if (t.length > 2000) return { ok: false, error: '正文超 2000 字，请精简' };
+  if (Number(count) >= 50) return { ok: false, error: '已达上限 50 条，请先删除一条' };
+  return { ok: true, name: n, text: t };
+}
+// 选择指令时的落点：输入框非空 → 走内联确认条；空 → 直接填入
+function v215InsertDecision(curInput) {
+  return String(curInput == null ? '' : curInput).trim() ? 'confirm' : 'fill';
+}
+/* v2.15_M2_PURE_END */
+
+const aiPromptSel = el('ai-my-prompt-sel');
+const aiPromptMgrEl = el('ai-prompt-mgr');
+const aiPromptSaveBtn = el('ai-prompt-save');
+const aiPromptSaveForm = el('ai-prompt-save-form');
+const aiPromptManageBtn = el('ai-prompt-manage');
+
+async function loadPrompts() {
+  try {
+    const r = await window.api.promptsList();
+    if (r && r.ok && Array.isArray(r.prompts)) aiPrompts = r.prompts;
+    else if (r && r.ok === false) { aiPrompts = []; toast('读取指令失败：' + (r.error || '未知错误'), true); }
+    else aiPrompts = [];
+  } catch (e) {
+    aiPrompts = [];
+    toast('读取指令失败：' + ((e && e.message) || String(e)), true);
+  }
+  renderPromptSelect();
+  if (aiPromptMgrEl && !aiPromptMgrEl.classList.contains('hidden')) renderPromptMgr();
+  return aiPrompts;
+}
+function syncPromptSaveBtn() {
+  if (!aiPromptSaveBtn) return;
+  const full = aiPrompts.length >= AI_PROMPT_MAX;
+  const empty = !(aiInputEl && aiInputEl.value.trim());
+  aiPromptSaveBtn.disabled = full || empty;
+  aiPromptSaveBtn.title = full ? '最多 50 条，请先删除一条' : (empty ? '先在输入框写点内容' : '把当前输入框内容存为指令');
+}
+function renderPromptSelect() {
+  if (!aiPromptSel) return;
+  aiPromptSel.innerHTML = '';
+  if (!aiPrompts.length) {
+    const o = document.createElement('option');
+    o.textContent = '（暂无指令）';
+    o.disabled = true;
+    o.selected = true;
+    aiPromptSel.appendChild(o);
+    aiPromptSel.disabled = true;
+  } else {
+    aiPromptSel.disabled = false;
+    const ph = document.createElement('option');
+    ph.value = '';
+    ph.textContent = '选择一条指令…';
+    aiPromptSel.appendChild(ph);
+    aiPrompts.forEach((p) => {
+      const o = document.createElement('option');
+      o.value = p.id;
+      o.textContent = p.name;
+      aiPromptSel.appendChild(o);
+    });
+    aiPromptSel.value = '';
+  }
+  syncPromptSaveBtn();
+}
+function removePromptInsertBar() {
+  const b = document.getElementById('ai-prompt-insert-bar');
+  if (b) b.remove();
+}
+function placePromptInsertBar(bar) {
+  const row = el('ai-prompt-row');
+  if (row && row.parentNode) row.parentNode.insertBefore(bar, row.nextSibling);
+  else if (aiPromptSaveForm && aiPromptSaveForm.parentNode) aiPromptSaveForm.parentNode.appendChild(bar);
+}
+function insertPromptText(text) {
+  if (!aiInputEl) return;
+  aiInputEl.value = text;
+  try { aiInputEl.selectionStart = aiInputEl.selectionEnd = aiInputEl.value.length; } catch (_) { /* textarea 定位失败不阻断 */ }
+  aiInputEl.focus();
+  syncPromptSaveBtn();
+}
+// 非空输入框 → 内联确认条（替换 / 追加 / 取消），默认焦点取消（零覆盖、零弹层）
+function showPromptInsertConfirm(text) {
+  removePromptInsertBar();
+  const bar = document.createElement('div');
+  bar.className = 'ai-inline-confirm';
+  bar.id = 'ai-prompt-insert-bar';
+  const t = document.createElement('span');
+  t.className = 'confirm-text';
+  t.textContent = '输入框已有内容';
+  const bRep = document.createElement('button');
+  bRep.type = 'button'; bRep.className = 'link-btn'; bRep.textContent = '替换';
+  const bApp = document.createElement('button');
+  bApp.type = 'button'; bApp.className = 'link-btn'; bApp.textContent = '追加到末尾';
+  const bCan = document.createElement('button');
+  bCan.type = 'button'; bCan.className = 'link-btn'; bCan.textContent = '取消';
+  bRep.addEventListener('click', function () { insertPromptText(text); removePromptInsertBar(); });
+  bApp.addEventListener('click', function () {
+    if (aiInputEl) { aiInputEl.value = (aiInputEl.value || '') + '\n' + text; aiInputEl.focus(); syncPromptSaveBtn(); }
+    removePromptInsertBar();
+  });
+  bCan.addEventListener('click', removePromptInsertBar);
+  bar.appendChild(t); bar.appendChild(bRep); bar.appendChild(bApp); bar.appendChild(bCan);
+  placePromptInsertBar(bar);
+  setTimeout(function () { try { bCan.focus(); } catch (_) { /* 焦点失败不阻断 */ } }, 0);
+}
+function applyPromptPick(text) {
+  if (v215InsertDecision(aiInputEl ? aiInputEl.value : '') === 'fill') { insertPromptText(text); return; }
+  showPromptInsertConfirm(text);
+}
+function closePromptSaveForm() {
+  if (!aiPromptSaveForm) return;
+  aiPromptSaveForm.classList.add('hidden');
+  aiPromptSaveForm.innerHTML = '';
+  aiPromptSaveForm.__refresh = null;
+}
+async function savePrompt(input) {
+  try {
+    const r = await window.api.promptsSave(input);
+    if (!r || !r.ok) { toast('保存失败：' + ((r && r.error) || '未知错误'), true); return; }
+    if (Array.isArray(r.prompts)) aiPrompts = r.prompts; else await loadPrompts();
+    renderPromptSelect();
+    if (aiPromptMgrEl && !aiPromptMgrEl.classList.contains('hidden')) renderPromptMgr();
+    closePromptSaveForm();
+    toast('已保存指令「' + ((r.prompt && r.prompt.name) || input.name) + '」');
+  } catch (e) {
+    toast('保存失败：' + ((e && e.message) || String(e)), true);
+  }
+}
+// 保存入口：[＋ 存为指令] → 就地展开（零弹层）
+function openPromptSaveForm() {
+  if (!aiPromptSaveForm) return;
+  if (!aiInputEl || !aiInputEl.value.trim()) { toast('先在输入框写点内容', true); return; }
+  if (aiPrompts.length >= AI_PROMPT_MAX) { toast('最多 50 条，请先删除一条', true); return; }
+  aiPromptSaveForm.innerHTML = '';
+  aiPromptSaveForm.classList.remove('hidden');
+
+  const row1 = document.createElement('div'); row1.className = 'ai-p-form-row';
+  const name = document.createElement('input');
+  name.type = 'text'; name.maxLength = AI_PROMPT_NAME_MAX; name.placeholder = '指令名称（≤30 字）';
+  const cnt = document.createElement('span'); cnt.className = 'ai-prompt-count';
+  row1.appendChild(name); row1.appendChild(cnt);
+
+  const row2 = document.createElement('div'); row2.className = 'ai-p-form-row';
+  const bodyCnt = document.createElement('span'); bodyCnt.className = 'ai-prompt-count';
+  row2.appendChild(bodyCnt);
+
+  const row3 = document.createElement('div'); row3.className = 'ai-p-form-row';
+  const okBtn = document.createElement('button');
+  okBtn.type = 'button'; okBtn.className = 'primary'; okBtn.textContent = '保存';
+  const cancelBtn = document.createElement('button');
+  cancelBtn.type = 'button'; cancelBtn.className = 'link-btn'; cancelBtn.textContent = '取消';
+  row3.appendChild(okBtn); row3.appendChild(cancelBtn);
+
+  aiPromptSaveForm.appendChild(row1);
+  aiPromptSaveForm.appendChild(row2);
+  aiPromptSaveForm.appendChild(row3);
+
+  const refresh = function () {
+    const text = aiInputEl ? (aiInputEl.value || '') : '';
+    cnt.textContent = name.value.length + '/' + AI_PROMPT_NAME_MAX;
+    cnt.className = 'ai-prompt-count' + (name.value.length >= AI_PROMPT_NAME_MAX ? ' is-warn' : '');
+    bodyCnt.textContent = '正文取自输入框 · ' + text.length + '/' + AI_PROMPT_TEXT_MAX;
+    bodyCnt.className = 'ai-prompt-count' + (text.length > AI_PROMPT_TEXT_MAX ? ' is-error' : '');
+    const g = v215PromptGuard(name.value, text, aiPrompts.length);
+    okBtn.disabled = !g.ok;
+    okBtn.title = g.ok ? '' : g.error;
+  };
+  aiPromptSaveForm.__refresh = refresh;
+  name.addEventListener('input', refresh);
+  cancelBtn.addEventListener('click', closePromptSaveForm);
+  okBtn.addEventListener('click', async function () {
+    const text = aiInputEl ? (aiInputEl.value || '') : '';
+    const g = v215PromptGuard(name.value, text, aiPrompts.length);
+    if (!g.ok) { toast(g.error, true); return; }
+    await savePrompt({ name: g.name, text: g.text });
+  });
+  refresh();
+  name.focus();
+}
+// 管理区（不是弹层）：行内改名 / 删除（删除走内联确认）
+function renderPromptMgr() {
+  if (!aiPromptMgrEl) return;
+  aiPromptMgrEl.innerHTML = '';
+  if (!aiPrompts.length) {
+    const e = document.createElement('div');
+    e.className = 'ai-prompt-empty';
+    e.textContent = '还没有保存的指令。在输入框写好常用提示词，点「＋ 存为指令」即可。';
+    aiPromptMgrEl.appendChild(e);
+    return;
+  }
+  aiPrompts.forEach(function (p) {
+    const wrap = document.createElement('div');
+    const item = document.createElement('div');
+    item.className = 'ai-prompt-item';
+    const nm = document.createElement('span');
+    nm.className = 'ai-prompt-name';
+    nm.textContent = p.name;
+    nm.title = p.name;
+    const renameBtn = document.createElement('button');
+    renameBtn.type = 'button'; renameBtn.className = 'link-btn'; renameBtn.textContent = '改名';
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button'; delBtn.className = 'link-btn danger'; delBtn.textContent = '删除';
+    item.appendChild(nm); item.appendChild(renameBtn); item.appendChild(delBtn);
+    wrap.appendChild(item);
+    renameBtn.addEventListener('click', function () { inlineRename(item, p); });
+    delBtn.addEventListener('click', function () { inlineDelete(wrap, p); });
+    aiPromptMgrEl.appendChild(wrap);
+  });
+}
+function inlineRename(item, p) {
+  item.innerHTML = '';
+  const inp = document.createElement('input');
+  inp.type = 'text'; inp.maxLength = AI_PROMPT_NAME_MAX; inp.value = p.name;
+  const cnt = document.createElement('span'); cnt.className = 'ai-prompt-count';
+  const okB = document.createElement('button');
+  okB.type = 'button'; okB.className = 'link-btn'; okB.textContent = '确定';
+  const canB = document.createElement('button');
+  canB.type = 'button'; canB.className = 'link-btn'; canB.textContent = '取消';
+  item.appendChild(inp); item.appendChild(cnt); item.appendChild(okB); item.appendChild(canB);
+  const refresh = function () {
+    cnt.textContent = inp.value.length + '/' + AI_PROMPT_NAME_MAX;
+    const g = v215PromptGuard(inp.value, p.text, 0);
+    okB.disabled = !g.ok;
+    okB.title = g.ok ? '' : g.error;
+  };
+  inp.addEventListener('input', refresh);
+  inp.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') { e.preventDefault(); okB.click(); }
+    else if (e.key === 'Escape') { e.preventDefault(); canB.click(); }
+  });
+  okB.addEventListener('click', async function () {
+    const g = v215PromptGuard(inp.value, p.text, 0);
+    if (!g.ok) { toast(g.error, true); return; }
+    await savePrompt({ id: p.id, name: g.name, text: p.text });
+  });
+  canB.addEventListener('click', renderPromptMgr);
+  refresh();
+  inp.focus();
+}
+function inlineDelete(wrap, p) {
+  const exist = wrap.querySelector('.ai-inline-confirm');
+  if (exist) exist.remove();
+  const bar = document.createElement('div');
+  bar.className = 'ai-inline-confirm';
+  const t = document.createElement('span');
+  t.className = 'confirm-text';
+  t.textContent = '删除指令「' + p.name + '」？不可恢复。';
+  const okB = document.createElement('button');
+  okB.type = 'button'; okB.className = 'link-btn danger'; okB.textContent = '删除';
+  const canB = document.createElement('button');
+  canB.type = 'button'; canB.className = 'link-btn'; canB.textContent = '取消';
+  okB.addEventListener('click', async function () {
+    try {
+      const r = await window.api.promptsDelete({ id: p.id });
+      if (!r || !r.ok) { toast('删除失败：' + ((r && r.error) || '未知错误'), true); return; }
+      if (Array.isArray(r.prompts)) aiPrompts = r.prompts; else await loadPrompts();
+      renderPromptSelect();
+      renderPromptMgr();
+      toast('已删除指令「' + p.name + '」');
+    } catch (e) {
+      toast('删除失败：' + ((e && e.message) || String(e)), true);
+    }
+  });
+  canB.addEventListener('click', function () { bar.remove(); });
+  bar.appendChild(t); bar.appendChild(okB); bar.appendChild(canB);
+  wrap.appendChild(bar);
+  setTimeout(function () { try { canB.focus(); } catch (_) { /* 焦点失败不阻断 */ } }, 0);
+}
+function togglePromptMgr() {
+  if (!aiPromptMgrEl) return;
+  const nowHidden = aiPromptMgrEl.classList.toggle('hidden');
+  if (!nowHidden) loadPrompts();
+}
+if (aiPromptSel) aiPromptSel.addEventListener('change', function () {
+  const id = aiPromptSel.value;
+  if (!id) return;
+  const p = aiPrompts.find(function (x) { return x && x.id === id; });
+  if (p) applyPromptPick(p.text);
+  aiPromptSel.value = '';
+});
+if (aiPromptSaveBtn) aiPromptSaveBtn.addEventListener('click', openPromptSaveForm);
+if (aiPromptManageBtn) aiPromptManageBtn.addEventListener('click', togglePromptMgr);
+if (aiInputEl) aiInputEl.addEventListener('input', function () {
+  syncPromptSaveBtn();
+  if (aiPromptSaveForm && typeof aiPromptSaveForm.__refresh === 'function') aiPromptSaveForm.__refresh();
+});
+if (window.api && typeof window.api.promptsList === 'function') loadPrompts(); // 启动拉一次；失败不崩
+
+
+// ==================================================================
 // v2.10 四块（A Agent/Skill 库 · B AI 建/删文档 · C 引用注入 · D txt 纯文本）
 // 口径（docs/v2.10 需求梳理与验收标准.md）：
 //   ① UI 只长在 AI 面板内部 + 技能库弹窗 + 确认卡；不动侧栏 / 顶栏 / 悬浮球

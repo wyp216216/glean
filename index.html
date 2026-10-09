@@ -351,11 +351,22 @@
     <div id="ai-log" class="ai-log"></div>
     <div class="ai-foot">
       <div id="ai-scope" class="ai-scope">作用域：未选中（整篇）</div>
+      <!-- v2.15 M2：「我的指令」（自定义 Prompt 模板）——全部就地展开，零弹层 -->
+      <div id="ai-prompt-row" class="ai-prompt-row">
+        <label class="ai-prompt-label" for="ai-my-prompt-sel">指令</label>
+        <select id="ai-my-prompt-sel" title="选择已保存的指令：输入框为空则直接填入，非空先确认"></select>
+        <button id="ai-prompt-manage" class="link-btn" type="button" title="管理已保存的指令（改名 / 删除）">管理</button>
+      </div>
+      <div id="ai-prompt-mgr" class="ai-prompt-mgr hidden"></div>
       <div class="ai-input-row">
         <textarea id="ai-input" rows="2" placeholder="指挥 AI 操作这篇文档…（Enter 发送 / Shift+Enter 换行）"></textarea>
         <button id="ai-send" class="primary" title="发送">发送</button>
         <button id="ai-stop" class="hidden" title="中止生成">停止</button>
       </div>
+      <div class="ai-prompt-save">
+        <button id="ai-prompt-save" class="link-btn" type="button" title="把当前输入框内容存为指令">＋ 存为指令</button>
+      </div>
+      <div id="ai-prompt-save-form" class="ai-prompt-save-form hidden"></div>
     </div>
     <!-- v2.11 R-B4a：右下角缩放手把（拖它改悬浮窗尺寸；与 .ai-head 拖动配套，几何由 JS 写内联样式）
          v2.11 R-B8 真机修（2026-09-22）：补 id —— renderer.js 用 el()=getElementById 绑定，
