@@ -5,7 +5,9 @@
  * ⚠ 不是 CI 门禁（不叫 _check_*）：需活体 app、沙箱外、且要保活。零第三方依赖。
  *
  * 断言分组：
- *   A 三区容器 + #cmd-trigger 存在且可见；★ A6 托盘**展开**态不挤压中区（下拉脱离文档流，不撑高顶栏）
+ *   A 三区容器 + #cmd-trigger 存在且可见；★ A6 托盘是 abspos 下拉——浮出时**不占内联宽度、
+ *     不改变中区宽度、不撑高顶栏**（v2.16 M4-1a：A6c 由「开关展开态 ≥ 收起态」改为「只 toggle 托盘
+ *     hidden，中区宽度不变」，原断言与 applyTopbarCompact 同开关耦合，恒失败）
  *   B ★ #topbar 计算高度与改动前一致（基线 43.333335876464844px，改动前后各测一次）
  *   C #cmd-trigger 点击 → #cmd-palette 打开
  *   D ★ 次级钮默认不可见 → 点 #btn-topbar-fold 后可见（#topbar-tray 与 settings.topbarCompact 单一真源）；
@@ -113,19 +115,33 @@ function diskSidebarLevel() { try { return JSON.parse(fs.readFileSync(SETTINGS_J
     'w=' + trig.w.toFixed(1) + ' h=' + trig.h.toFixed(1) + ' #topbar宽=' + trig.tbW.toFixed(0));
   ok(trig.w <= 462, 'A5 #cmd-trigger 宽 ≤ max-width:460px', 'w=' + trig.w.toFixed(1));
   ok(trig.tbScroll <= trig.tbClient + 1, 'A14 ★ 顶栏无横向溢出（三区都在顶栏内容盒内，无脱屏）', 'scrollW=' + trig.tbScroll + ' clientW=' + trig.tbClient);
-  // 诊断（非断言）：托盘**展开**时中区是否被挤压 —— M2-b1 把托盘改为**绝对定位下拉**后，展开态
-  //   不再占内联宽度，中区不应被压扁（这是设计意图；下面 A6 把它升为硬断言）。
+  // 切到 topbarCompact=false（托盘显隐 + 次级钮 .compact-hide 同一开关），测托盘的几何：可见性 /
+  //   定位方式 / 是否浮在顶栏之下（A6a/A6b/A6d）。
   await ev("settings.topbarCompact = false; applyTopbarCompact(); 1");
   await sleep(150);
   const trigExp = JSON.parse(await ev("(function(){var b=document.getElementById('cmd-trigger');var r=b.getBoundingClientRect();var tray=document.getElementById('topbar-tray');var tr=tray.getBoundingClientRect();return JSON.stringify({w:r.width,trayVis:tray.offsetParent!==null,trayPos:getComputedStyle(tray).position,trayTop:Math.round(tr.top),topbarBottom:Math.round(document.getElementById('topbar').getBoundingClientRect().bottom)});})()"));
-  console.log('  [diag] 托盘**展开**态 #cmd-trigger 宽 = ' + trigExp.w.toFixed(1) + 'px（托盘 position=' + trigExp.trayPos + '，顶栏底=' + trigExp.topbarBottom + '，托盘顶=' + trigExp.trayTop + '）');
+  console.log('  [diag] compact=false 展开态 #cmd-trigger 宽 = ' + trigExp.w.toFixed(1) + 'px（托盘 position=' + trigExp.trayPos + '，顶栏底=' + trigExp.topbarBottom + '，托盘顶=' + trigExp.trayTop + '）');
   ok(trigExp.trayVis === true, 'A6a 托盘展开态：托盘可见（compact=false → 去掉 hidden）');
   ok(trigExp.trayPos === 'absolute', 'A6b ★ 托盘是绝对定位下拉（脱离文档流）', trigExp.trayPos);
-  ok(trigExp.w >= trig.w - 0.5, 'A6c ★ 托盘**展开**时中区命令入口未被挤压（展开态宽度 ≥ 收起态，下拉不占内联宽度）',
-    'exp=' + trigExp.w.toFixed(1) + ' collapsed=' + trig.w.toFixed(1));
+  // ★ A6c（v2.16 M4-1a 重写）：验「托盘是 abspos 下拉 → 浮出时不占内联宽度、不改变中区宽度」。
+  //   旧断言比「compact=false 展开态 ≥ compact=true 收起态」，但 applyTopbarCompact() 把「托盘显隐」
+  //   与「次级钮 .compact-hide」绑成**同一开关** —— 其中 #btn-theme 在主行（非托盘），.compact-hide
+  //   一摘即让 .tb-right 由 161→212px，中区必被挤 → 旧断言与实现天然矛盾、恒失败（真机取证：
+  //   收起 409 / 展开 358，与 M4-1a 无关）。新断言**只单独 toggle #topbar-tray.hidden**（不碰开关），
+  //   真机实测中区恒 409px —— 这才精确对应「abspos 不占内联宽度」。
+  //（原断言：ok(trigExp.w >= trig.w - 0.5, 'A6c ★ 托盘**展开**时中区命令入口未被挤压（展开态宽度 ≥ 收起态，下拉不占内联宽度）', 'exp=' + trigExp.w.toFixed(1) + ' collapsed=' + trig.w.toFixed(1));）
   ok(trigExp.trayTop >= trigExp.topbarBottom - 2, 'A6d 托盘下拉**浮在顶栏之下/底边齐平**（不撑高顶栏、不侵入顶栏）', 'trayTop=' + trigExp.trayTop + ' topbarBottom=' + trigExp.topbarBottom);
   await ev("settings.topbarCompact = true; applyTopbarCompact(); 1");
-  await sleep(120);
+  await sleep(150);
+  const w0 = await ev("Math.round(document.getElementById('cmd-trigger').getBoundingClientRect().width)");
+  await ev("document.getElementById('topbar-tray').classList.remove('hidden'); 1");
+  await sleep(150);
+  const w1 = await ev("Math.round(document.getElementById('cmd-trigger').getBoundingClientRect().width)");
+  await ev("document.getElementById('topbar-tray').classList.add('hidden'); 1");
+  await sleep(150);
+  ok(Math.abs(w1 - w0) <= 0.5,
+    'A6c ★ 托盘浮出（abspos 下拉）不占内联宽度、不改变中区宽度（只 toggle 托盘 hidden，不碰 topbarCompact 开关）',
+    '中区宽 ' + w0 + ' → ' + w1 + 'px');
 
   // ========================================================================
   console.log('\n--- B. ★ #topbar 计算高度与改动前一致 ---');
