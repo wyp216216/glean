@@ -4305,6 +4305,14 @@ let aiStreamHandler = null;
 //   收尾置 null：避免旧请求的手柄继续响应同通道事件（reqId 亦二次过滤，双保险）。
 let aiToolHandler = null;
 
+// v2.15 第 2 件：AI 会话历史（**纯内存，不落盘**——不新增 IPC；只记最终文本，
+//   不记 tool_calls/工具轨迹，否则重放历史会把工具调用一起重放）。
+//   上限 20 轮（= 40 条：每轮 user + assistant），超出从最早丢（剪枝后再拼 messages）。
+const AI_HISTORY_MAX_ROUNDS = 20;
+const AI_HISTORY_MAX_MSGS = AI_HISTORY_MAX_ROUNDS * 2;
+let aiHistory = [];
+function aiHistoryClear() { aiHistory = []; }
+
 function aiReady() { return !!(aiCfg.hasKey && aiCfg.baseUrl && aiCfg.model); }
 
 // 作用域：编辑模式且有选区 → 选中文本；否则整篇。
@@ -5778,8 +5786,12 @@ async function runAi(kind, cmd) {
   const refText = await buildAiRefsContent(v210notes);
   if (refText) userText = refText + '\n\n---\n\n' + userText;
   if (v210notes.length) aiAppendBubble('note', '提示：\n' + v210notes.join('\n'));
+  // v2.15 第 2 件：带完整会话历史（先剪枝到最近 ≤20 轮，再拼：system → 历史 → 本轮 user）。
+  //   历史只含最终文本（user 的最终 prompt + assistant 的最终回复），不含工具轨迹。
+  aiHistory = v215HistoryPrune(aiHistory, AI_HISTORY_MAX_MSGS);
   const messages = [
     { role: 'system', content: sys },
+    ...aiHistory.map((m) => ({ role: m.role, content: m.content })),
     { role: 'user', content: userText },
   ];
   try {
@@ -5801,6 +5813,10 @@ async function runAi(kind, cmd) {
     bubble.className = 'ai-msg assistant';
     bubble.textContent = text || '（AI 返回了空内容）';
     if (text) {
+      // v2.15 第 2 件：**成功才累积**历史（失败 / 中止不进历史）；只记最终文本
+      aiHistory.push({ role: 'user', content: userText });
+      aiHistory.push({ role: 'assistant', content: text });
+      aiHistory = v215HistoryPrune(aiHistory, AI_HISTORY_MAX_MSGS);
       aiAppendDiff(s.text, text, s);
       // v2.9 P4（块 A §A2）：结果落定 → 从气泡顶边上浮；**只在成功路径**（失败/中止不给庆祝性粒子）
       try {
@@ -5929,6 +5945,13 @@ if (btnAiTopbar) btnAiTopbar.addEventListener('click', (e) => {
 });
 el('ai-close').addEventListener('click', closeAiPane);
 el('ai-cfg').addEventListener('click', (e) => { e.stopPropagation(); openAiConfig(); });
+// v2.15 第 2 件：新会话 —— 清空内存会话历史 + 清空日志区（回到空态提示），不动文档
+el('ai-new-chat').addEventListener('click', (e) => {
+  e.stopPropagation();
+  aiHistoryClear();
+  aiLogEmpty();
+  toast('已开启新会话');
+});
 el('ai-quick').addEventListener('click', (e) => {
   const b = e.target && e.target.closest ? e.target.closest('button[data-act]') : null;
   if (!b) return;
