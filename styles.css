@@ -654,7 +654,9 @@ body.side-tools-folded #lib-path {
 .type-row.active .tc { color: var(--accent); }
 .type-row .tp {
   flex: none;
-  max-width: 92px;
+  /* v2.16 M1-b 修复②：已绑定时 .tp 只显示「末两段」（如 outputs/日记），此处适度放宽，
+     免得末段又被尾省略切掉（字号 10px 不动，无 RTL/direction hack）。 */
+  max-width: 118px;
   font-size: 10px;
   color: var(--text-dim);
   overflow: hidden;
@@ -748,6 +750,8 @@ body.side-tools-folded #type-dock .type-dock-head { display: none; }
 .wb-btn:hover, .wb-btn:focus-visible { border-color: var(--accent); color: var(--accent); }
 .wb-btn.ghost { border-color: transparent; color: var(--text-dim); }
 .wb-btn.ghost:hover, .wb-btn.ghost:focus-visible { color: var(--accent); }
+/* 二段式确认态（面板底部「恢复全部」首击后）：走 --danger，零新增色 */
+.wb-btn.danger, .wb-btn.danger:hover, .wb-btn.danger:focus-visible { color: var(--danger); border-color: var(--danger); }
 .wb-btn:disabled { opacity: .5; cursor: default; border-color: var(--line); color: var(--text-dim); }
 .wb-select { width: 100%; padding: 5px 8px; font-size: 12px; border: 1px solid var(--line);
   border-radius: 6px; background: var(--bg); color: var(--text); }

@@ -3577,6 +3577,13 @@ function workbenchBadgeOn(key) {
   const t = workbenchBadgeOf(key);
   return t !== null && t !== '' && t !== '0';
 }
+/** v2.16 M1-b 修复②：取绝对路径「末 n 段」（不足 n 段则全给）。用于 .tp 显示末两段，
+ *  完整绝对路径另放 title —— .tn 已显示类型名，故 .tp 只给末段会冗余、给全路径又被 92px 尾省略切没。 */
+function wbTailPath(p, n) {
+  const parts = String(p == null ? '' : p).replace(/\\/g, '/').replace(/\/+$/, '').split('/').filter(Boolean);
+  if (!parts.length) return '';
+  return parts.slice(-Math.max(1, n | 0)).join('/');
+}
 /** 把 workbenchState 就地回写到现有 4 行（不重建整列 → 不抖动） */
 function paintWorkbenchInPlace() {
   if (!typeDockEl || !workbenchState) return;
@@ -3588,7 +3595,8 @@ function paintWorkbenchInPlace() {
     if (!d || !it) continue;
     const badge = workbenchBadgeOf(key);
     const outRow = !it.fallback && !it.insideLib; // 绑定目录在所有库之外 → warning 态
-    const pathText = it.fallback ? ('跟当前库 · ' + typePathOf(key)) : (it.path || '');
+    // 修复②：已绑定 → .tp 只显示「末两段」（如 outputs/日记），完整绝对路径进 title；未绑定 → 跟库回落文案
+    const pathText = it.fallback ? ('跟当前库 · ' + typePathOf(key)) : (wbTailPath(it.path, 2) || it.path || '');
     const ct = row.querySelector('.tc');
     if (ct) {
       ct.textContent = badge === null ? '' : String(badge);
@@ -3597,10 +3605,10 @@ function paintWorkbenchInPlace() {
     const tp = row.querySelector('.tp');
     if (tp) {
       tp.textContent = pathText;
-      tp.title = it.path || '';
+      tp.title = (it.path || '') + (outRow ? '\n⚠ 库外目录：不参与索引 / 搜索 / 同步' : '');
       tp.classList.toggle('warn-out', outRow);
     }
-    row.title = d.label + ' · 进类型视图（' + pathText + '）\n点击进入视图 · ＋ 新建 · 右键改路径'
+    row.title = d.label + ' · 进类型视图（' + (it.path || pathText) + '）\n点击进入视图 · ＋ 新建 · 右键改路径'
       + (outRow ? '\n⚠ 库外目录：不参与索引 / 搜索 / 同步' : '');
   }
 }
@@ -3702,9 +3710,20 @@ function renderWorkbenchBindList(host, showList, showPicker) {
   const reset = document.createElement('button');
   reset.type = 'button';
   reset.className = 'wb-btn ghost';
-  reset.textContent = '恢复默认（跟当前库）';
-  reset.title = '将四类全部恢复为「跟当前库」回落（清除固定绑定）';
-  reset.addEventListener('click', () => resetAllWorkbench(host, showList));
+  // 修复①：面板底部作用域 = 四类全部，文案必须与「更改路径」视图的 per-key 版本区分开
+  reset.textContent = '恢复全部为「跟当前库」';
+  reset.title = '四类（日记 / 摘抄笔记 / 会议周报 / 待办事项）全部解除固定绑定';
+  // ⚠️ openModal 不可嵌套 → 此处不能走 askConfirm（会覆盖共享 #modal-box）。
+  //   改用**同钮二段式确认**：首击加确认态（写明影响 4 项），再击才真正执行。
+  reset.addEventListener('click', () => {
+    if (reset.dataset.armed !== '1') {
+      reset.dataset.armed = '1';
+      reset.classList.add('danger');
+      reset.textContent = '确认恢复全部为「跟当前库」（影响 4 项）';
+      return;
+    }
+    resetAllWorkbench(host, showList);
+  });
   foot.appendChild(reset);
   host.appendChild(foot);
 }
@@ -3859,7 +3878,8 @@ function renderWorkbenchPathPicker(host, key, showList) {
   const resetOne = document.createElement('button');
   resetOne.type = 'button';
   resetOne.className = 'wb-btn ghost';
-  resetOne.textContent = '恢复默认（跟当前库）';
+  // 修复①：本视图作用域 = 仅当前这一类，文案带上类型名与面板底部（四类全部）区分
+  resetOne.textContent = '恢复「' + (d.label || '') + '」为「跟当前库」';
   resetOne.title = '解除「' + (d.label || '') + '」的固定绑定，回落「当前库 + 相对目录」';
   resetOne.addEventListener('click', () => applyWorkbenchBind(key, null, d.label, showList));
   foot.appendChild(resetOne);
@@ -3880,7 +3900,7 @@ async function applyWorkbenchBind(key, path, label, showList) {
   else toast('「' + label + '」已恢复为「跟当前库」');
   if (typeof showList === 'function') showList();
 }
-/** 面板底部「恢复默认（跟当前库）」：四类全部解除固定绑定 */
+/** 面板底部「恢复全部为「跟当前库」」：四类全部解除固定绑定（作用域 = 全部 4 项） */
 async function resetAllWorkbench(host, showList) {
   if (!window.api || typeof window.api.workbenchSet !== 'function') {
     toast('当前环境不支持绑定', true);

@@ -116,9 +116,18 @@ function httpGetJson(url) {
     ok(keys.length === 4, '快照覆盖 4 类', keys.join('/'));
     const badgeOk = keys.every((k) => cm[k].badgeExpect === null ? true : cm[k].badgeDom === cm[k].badgeExpect);
     ok(badgeOk, '★ .tc 徽标文本 = 绑定目录口径（todo→open / meeting→week / note→total / diary→未写）', JSON.stringify(keys.map((k) => k + ':' + cm[k].badgeDom)));
-    const pathOk = keys.every((k) => cm[k].fallback ? /^跟当前库 · /.test(cm[k].pathDom) : cm[k].pathDom === cm[k].bound);
-    ok(pathOk, '★ .tp 文案：已绑定→绝对路径 / 未绑定→「跟当前库 · 相对目录」', JSON.stringify(keys.map((k) => k + ':' + (cm[k].fallback ? 'fallback' : 'bound'))));
+    const pathOk = keys.every((k) => cm[k].fallback
+      ? /^跟当前库 · /.test(cm[k].pathDom)
+      : String(cm[k].bound || '').replace(/\\/g, '/').replace(/\/+$/, '').endsWith(String(cm[k].pathDom)));
+    ok(pathOk, '★ .tp 文案：已绑定→末两段（= 绝对路径后缀）/ 未绑定→「跟当前库 · 相对目录」', JSON.stringify(keys.map((k) => k + ':' + (cm[k].fallback ? 'fallback' : 'bound'))));
   }
+  // 修复②：末两段工具函数（真机直呼内部函数验证）
+  const tail2 = await ev("wbTailPath('D:\\\\proj\\\\文本摘抄\\\\outputs\\\\日记', 2)");
+  ok(tail2 === 'outputs/日记', '★ 修复② wbTailPath(path,2) 取末两段', String(tail2));
+  const tailShort = await ev("wbTailPath('D:\\\\日记', 2)");
+  ok(tailShort === 'D:/日记', '修复② 不足两段则全给', String(tailShort));
+  const tpTitle = await ev("(function(){const t=document.querySelector('#type-dock .type-row .tp'); return t?t.title:'';})()");
+  ok(/[\\/]/.test(String(tpTitle)), '修复② .tp 的 title 保留完整绝对路径', String(tpTitle));
 
   // ========================================================================
   console.log('\n--- D. 绑定面板 + 视图切换（单弹层） ---');
@@ -131,7 +140,14 @@ function httpGetJson(url) {
   const rowN = await ev("document.querySelectorAll('#modal-body .wb-row').length");
   ok(rowN === 4, '绑定面板 4 行（图标 + 名称 + 路径 + 更改）', 'n=' + rowN);
   const footReset = await ev("(function(){const b=document.querySelector('#modal-body .wb-foot .wb-btn'); return b?b.textContent:'';})()");
-  ok(/恢复默认（跟当前库）/.test(String(footReset)), '底部「恢复默认（跟当前库）」钮存在', String(footReset));
+  ok(/恢复全部为「跟当前库」/.test(String(footReset)), '底部「恢复全部为「跟当前库」」钮（作用域=四类全部）', String(footReset));
+  // 修复①：面板底部 = 同钮二段式确认（首击只进入确认态，不落盘）
+  await ev("document.querySelector('#modal-body .wb-foot .wb-btn').click(); true");
+  await sleep(150);
+  const armedTxt = await ev("document.querySelector('#modal-body .wb-foot .wb-btn').textContent");
+  const armedCls = await ev("document.querySelector('#modal-body .wb-foot .wb-btn').classList.contains('danger')");
+  ok(/影响 4 项/.test(String(armedTxt)), '★ 面板底部首击进入二段确认（文案写明「影响 4 项」）', String(armedTxt));
+  ok(armedCls === true, '确认态加 .danger 样式（走 --danger）');
   const pathTexts = await ev("JSON.stringify(Array.prototype.map.call(document.querySelectorAll('#modal-body .wb-row .wb-path'), (p) => p.textContent))");
   ok(Array.isArray(JSON.parse(pathTexts || '[]')) && JSON.parse(pathTexts || '[]').length === 4, '4 行路径列均有文案', pathTexts);
   // 更改 → picker
@@ -141,6 +157,9 @@ function httpGetJson(url) {
   ok(/更改绑定路径/.test(String(title2)), '点「更改」→ 面板内切到「更改路径」视图（标题变更）', String(title2));
   const secN = await ev("document.querySelectorAll('#modal-body .wb-sec').length");
   ok(secN === 2, 'picker 视图两档区块（① 库内选择 / ② 任意目录）', 'n=' + secN);
+  const pickReset = await ev("(function(){const b=Array.prototype.find.call(document.querySelectorAll('#modal-body .wb-foot .wb-btn'),(x)=>/恢复/.test(x.textContent)); return b?b.textContent:'';})()");
+  ok(/恢复「日记」为「跟当前库」/.test(String(pickReset)), '★ 更改路径视图底部文案带类型名（作用域=当前这一类）', String(pickReset));
+  ok(String(pickReset) !== String(footReset) && !/全部/.test(String(pickReset)), '两处「恢复」文案不同且有/无「全部」区分（用户可预知影响几条）', '面板=' + footReset + ' / picker=' + pickReset);
   ok(await ev("!!document.querySelector('#modal-body .wb-tree')"), 'picker 有 .wb-tree（档① 目录树容器）');
   ok(await ev("!document.getElementById('modal-mask').classList.contains('hidden')"), '★ 视图切换未开第二个弹层（仍是同一 #modal-box）');
   // 返回

@@ -197,6 +197,46 @@ hasTeeth('9g 面板区单次 openModal',
   R, R.replace('renderWorkbenchPathPicker(host, key, showList);\n  }', 'renderWorkbenchPathPicker(host, key, showList); openModal({ title: "x" });\n  }'));
 
 // ============================================================================
+section('10. 修复轮：① 恢复默认文案作用域可辨 + 二段式确认；② .tp 末两段显示');
+// ============================================================================
+const LIST_REGION = sliceBetween(R, 'function renderWorkbenchBindList(host, showList, showPicker) {', '/** 「更改路径」视图');
+const PICK_REGION = sliceBetween(R, 'function renderWorkbenchPathPicker(host, key, showList) {', '/** 落绑定：');
+// ①-a 面板底部：文案写明「全部」
+ok(/reset\.textContent = '恢复全部为「跟当前库」'/.test(LIST_REGION),
+  '10a ★ 面板底部文案 = 「恢复全部为「跟当前库」」（区别于 per-key 版本）');
+ok(/reset\.title = '四类（日记 \/ 摘抄笔记 \/ 会议周报 \/ 待办事项）全部解除固定绑定'/.test(LIST_REGION),
+  '10b 面板底部 title 写明四类明细');
+// ①-a 二段式确认（因 openModal 不可嵌套，不能走 askConfirm）
+ok(/reset\.dataset\.armed !== '1'/.test(LIST_REGION) && /影响 4 项/.test(LIST_REGION),
+  '10c ★ 面板底部为**同钮二段式确认**（首击文案含「影响 4 项」，再击才执行）');
+ok(LIST_REGION.indexOf('askConfirm(') < 0 && LIST_REGION.indexOf('openModal(') < 0,
+  '10d ★ 面板底部**不调** askConfirm / openModal（共享弹层不可嵌套，此处必须就地确认）');
+// ①-b 更改路径视图底部：文案带类型名
+ok(/resetOne\.textContent = '恢复「' \+ \(d\.label \|\| ''\) \+ '」为「跟当前库」'/.test(PICK_REGION),
+  '10e ★ 更改路径视图底部文案 = 「恢复「<类型名>」为「跟当前库」」');
+// 两处文案互不相同（scope 可辨）
+ok(/恢复全部为「跟当前库」/.test(R) && /恢复「' \+ \(d\.label/.test(R),
+  '10f 两处「恢复默认」文案互不相同（用户可预知影响几条）');
+// ② .tp 末两段
+ok(/function wbTailPath\(p, n\)/.test(R), '10g 新增 wbTailPath(p, n)（取路径末 n 段）');
+ok(/it\.fallback \? \('跟当前库 · ' \+ typePathOf\(key\)\) : \(wbTailPath\(it\.path, 2\) \|\| it\.path \|\| ''\)/.test(R),
+  '10h ★ 已绑定 → .tp 显示 wbTailPath(path, 2)（末两段）；未绑定保持「跟当前库 · …」');
+ok(/tp\.title = \(it\.path \|\| ''\) \+ \(outRow \? '\\n⚠ 库外目录：不参与索引 \/ 搜索 \/ 同步' : ''\)/.test(R),
+  '10i ★ 完整绝对路径进 tp.title，且库外风险提示同时保留在 title');
+ok(!/direction:\s*rtl/.test(SEG), '10j 未用 RTL/direction hack（派单稿明确禁止）');
+ok(/\.type-row \.tp \{[\s\S]{0,400}?max-width: 118px;/.test(S) && /font-size: 10px;/.test(sliceBetween(S, '.type-row .tp {', '}')),
+  '10k .tp max-width 放宽到 118px，字号仍 10px（未动字号档）');
+ok(/\.wb-btn\.danger/.test(SEG), '10l 二段式确认态 .wb-btn.danger 样式在 v2.16 段内');
+// 有牙：把面板底部文案改回旧串 → 10a 翻红
+hasTeeth('10a 面板底部文案作用域',
+  (src) => /reset\.textContent = '恢复全部为「跟当前库」'/.test(sliceBetween(src, 'function renderWorkbenchBindList(host, showList, showPicker) {', '/** 「更改路径」视图')),
+  R, R.replace("reset.textContent = '恢复全部为「跟当前库」';", "reset.textContent = '恢复默认（跟当前库）';"));
+// 有牙：把 .tp 改回全路径 → 10h 翻红
+hasTeeth('10h .tp 末两段显示',
+  (src) => /wbTailPath\(it\.path, 2\)/.test(src),
+  R, R.replace('wbTailPath(it.path, 2) || it.path', 'it.path'));
+
+// ============================================================================
 console.log('\n============================================');
 console.log('  v2.16 M1-b #type-dock 门禁：' + pass + ' 通过 / ' + fail + ' 失败（有牙自证 ' + teeth + ' 处，skip ' + skip + '）');
 if (fail) { console.log('失败项：'); fails.forEach((f) => console.log('  - ' + f)); }
