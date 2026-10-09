@@ -27,6 +27,11 @@ const statsAgg = require('./db/stats');
 // 本模块只做「解析 + 三层合并 + 渲染」，磁盘写入 / ensureDir / 后缀保留等 IO 语义仍留在下方 handler。
 const templatesEngine = require('./templates');
 
+// ---------- v2.14 M3：文档版本快照（history/ 模块）----------
+// 模块级引用：app.whenReady() 里 register 赋值，file:write 里判空后调 autoSnapshot
+// （未挂载时保存照常工作）；4 条通道全在 history/index.js 内注册 → main.js handle 计数不变。
+let historyMod = null;
+
 // 兼容无 GPU / 远程桌面 / 受限环境，避免 GPU 或渲染进程被杀导致白屏
 app.disableHardwareAcceleration();
 app.commandLine.appendSwitch('disable-gpu');
@@ -737,6 +742,18 @@ function bootstrap() {
     return path.relative(root, abs).split(path.sep).join('/');
   }
 
+  // ---------- v2.14 M3：history 模块依赖注入 ctx（register 与 autoSnapshot 共用同一形状）----------
+  function historyCtx() {
+    return {
+      userDataDir: () => app.getPath('userData'),
+      activeLib,
+      findLib,
+      safeJoin,
+      toRel,
+      diag,
+    };
+  }
+
   // ---------- 摘抄元信息（仅 YYYY-MM-DD_篇名.md 具备） ----------
   function parseFileName(name) {
     const m = /^(\d{4}-\d{2}-\d{2})_(.+)\.md$/.exec(name);
@@ -1037,6 +1054,11 @@ function bootstrap() {
         } catch (err) { diag('读旧字数失败（按 0 计）: ' + (err && err.message)); }
       }
       fs.mkdirSync(path.dirname(abs), { recursive: true });
+      // v2.14 M3：写盘前对「旧内容」打一次自动快照（文件已存在且内容有变才打；best-effort，
+      //   任何异常都吞掉，绝不打断保存）。★ 位置卡在 writeFileSync **之前** —— 门禁断言点。
+      if (historyMod && typeof historyMod.autoSnapshot === 'function') {
+        historyMod.autoSnapshot(historyCtx(), lib, rel, text, abs);
+      }
       fs.writeFileSync(abs, text, 'utf-8');
       if (prevWords !== null) recordDaily(lib, { saved: 1, wordsAdded: docWordCount(text) - prevWords });
       scheduleIndex(lib); // v2.9 P1：写盘后立即对账（mtime 变 → 只重解析这一篇）
@@ -2225,6 +2247,16 @@ function bootstrap() {
       diag('sync 模块已挂载（12 通道）');
     } catch (err) {
       diag('sync 模块挂载失败（同步/图床功能不可用）: ' + (err && err.message));
+    }
+
+    // ---------- v2.14 M3：文档版本快照（history/ 模块，4 通道）----------
+    // 与 db/sync 同口径：挂载失败只降级（历史版本不可用），绝不阻塞窗口创建与任何文件读写。
+    // 4 条通道（history:list/read/restore/snapshot）全在本模块内 register → main.js handle 计数不变。
+    try {
+      historyMod = require('./history/index').register(ipcMain, historyCtx());
+      diag('history 模块已挂载（4 通道）');
+    } catch (err) {
+      diag('history 模块挂载失败（历史版本不可用）: ' + (err && err.message));
     }
 
     // ---------- v2.7.0 编辑器 AI（ai/ 模块，17 需求 R2） ----------

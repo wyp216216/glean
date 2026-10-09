@@ -94,6 +94,14 @@ contextBridge.exposeInMainWorld('api', {
   assetsSave: (args) => ipcRenderer.invoke('assets:save', args),
   assetsImport: (args) => ipcRenderer.invoke('assets:import', args),
 
+  // ---------- v2.14 M3：文档版本快照（history/index.js，4 通道；非 main.js → handle 计数不变） ----------
+  // history:list 倒序新→旧（≤50）；history:read 取某版文本；history:restore 回滚（回滚前先快照当前，可撤）；
+  // history:snapshot 手动对当前磁盘内容打快照。
+  historyList: (args) => ipcRenderer.invoke('history:list', args),
+  historyRead: (args) => ipcRenderer.invoke('history:read', args),
+  historyRestore: (args) => ipcRenderer.invoke('history:restore', args),
+  historySnapshot: (args) => ipcRenderer.invoke('history:snapshot', args),
+
   // ---------- v2.4（docs/v2/12 需求） ----------
   // F1 日记本：按日期确保存在（无则用模板创建），返回 { ok, rel }
   diaryEnsure: (dateISO, template) => ipcRenderer.invoke('diary:ensure', dateISO, template),

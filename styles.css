@@ -3945,3 +3945,138 @@ body[data-reduced-motion] .ai-tool[data-state='call'] .ai-tool-state-ico { anima
   border-top: 1px solid var(--line);
 }
 .md-mermaid-err[hidden] { display: none; }
+
+/* ===== v2.14 M3：历史版本面板 ===== */
+/* ============================================================
+   · 入口 = 文档右键「历史版本…」；载体 = 共享 #modal-box.modal--l（openModal, hideOk）
+   · ★ #modal-box 无 height/max-height（styles.css:3091-3093 三档只有 width）→
+     本面板自带 min/max-height + 内部滚动，绝不把弹层撑爆
+   · ★ 零硬编码色值：全部走既有令牌（--bg/--panel/--line/--text/--text-dim/
+     --accent/--accent-soft/--on-accent/--danger/--danger-bg/--warning/--warning-bg）
+   · 类名统一 .hist- 前缀；diff 行样式**复用 .ai-diff-body 的 .dl/.add/.del/.same**
+     （DOM 上直接挂 .ai-diff-body，本段只覆盖 max-height 等必要项）
+   · active 态沿用既有选择语言（.type-row.active 口径）：accent-soft 底 + accent 字 + accent 描边
+   ============================================================ */
+
+/* ---- 骨架：两列网格（左=版本列表定宽 220 / 右=diff 自适应），行 = 头 / 体 / 脚；
+   minmax(0,1fr) 保证「体」行可收缩 → 内部滚动而非撑爆弹层 ---- */
+.hist-wrap {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 10px;
+  min-height: 60vh;
+  max-height: 72vh;
+}
+
+/* ---- 顶栏：说明 + 「含未保存修改」提示 + 手动打快照 ---- */
+.hist-head {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+.hist-note { flex: 1; min-width: 0; font-size: 11px; line-height: 1.6; color: var(--text-dim); }
+.hist-dirty {
+  flex: none;
+  font-size: 11px;
+  line-height: 1.6;
+  padding: 1px 8px;
+  border: 1px solid var(--warning);
+  border-radius: 6px;
+  color: var(--warning);
+  background: var(--warning-bg);
+  white-space: nowrap;
+}
+.hist-snap { flex: none; }
+
+/* ---- 左列：版本列表（定宽 + 内部滚动） ---- */
+.hist-list {
+  grid-column: 1;
+  grid-row: 2;
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-right: 2px;
+}
+.hist-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  text-align: left;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  padding: 6px 10px;
+  cursor: pointer;
+  white-space: normal;
+}
+.hist-item:hover { border-color: var(--accent); color: var(--text); }
+.hist-item.is-active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.hist-item-top { display: flex; align-items: center; gap: 6px; }
+.hist-item-time { font-size: 12px; line-height: 1.5; font-family: var(--font-mono, monospace); }
+.hist-item.is-active .hist-item-time { color: var(--accent); }
+.hist-item-badge {
+  flex: none;
+  font-size: 10px;
+  line-height: 1.6;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.hist-item-meta { font-size: 11px; line-height: 1.5; color: var(--text-dim); }
+.hist-item.is-active .hist-item-meta { color: var(--accent); }
+
+/* ---- 右列：diff 视图（自适应 + 内部滚动） ---- */
+.hist-main {
+  grid-column: 2;
+  grid-row: 2;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.hist-diff-head { flex: none; font-size: 11px; line-height: 1.6; color: var(--text-dim); }
+/* 同时挂 .ai-diff-body（复用 .dl/.add/.del/.same 行样式）；此处只覆盖 max-height（撑满面板） */
+.hist-diff {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+/* ---- 底部：回滚按钮 / 内联确认条（同一格，互斥显隐） ---- */
+.hist-actions,
+.hist-confirm {
+  grid-column: 1 / -1;
+  grid-row: 3;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.hist-actions { justify-content: flex-end; }
+.hist-rollback { margin-left: auto; }
+.hist-confirm-text { flex: 1; min-width: 0; font-size: 12px; line-height: 1.6; color: var(--text); }
+
+/* ---- 空态 ---- */
+.hist-empty {
+  padding: 18px 10px;
+  font-size: 12px;
+  line-height: 1.8;
+  color: var(--text-dim);
+  text-align: center;
+}

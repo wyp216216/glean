@@ -38,6 +38,7 @@
       "sync/**",
       "ai/**",
       "db/**",
+      "history/**",
       "templates/**",
       "tools/**",
       "node_modules/isomorphic-git/**",

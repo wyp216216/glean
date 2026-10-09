@@ -7437,6 +7437,8 @@ function showCtxMenu(x, y, node) {
   } else if (node.rel) {
     addCtxItem('打开', () => openFile(node.rel));
     addCtxItem('重命名', () => renameEntry(node.rel, node.name));
+    // v2.14 M3：文档版本快照入口（在「重命名」之后、「导出为 HTML」之前）
+    addCtxItem('历史版本…', () => openHistoryPanel(node.rel));
     addCtxItem('导出为 HTML', () => doExport('html', node.rel));
     addCtxItem('导出为 PDF', () => doExport('pdf', node.rel));
     addCtxItem('删除（移入回收站）', () => deleteEntry(node.rel), true);
@@ -10932,6 +10934,287 @@ if (tipEl) {
   document.addEventListener('mousedown', tipHide, true);
   window.addEventListener('resize', tipHide);
   window.addEventListener('blur', tipHide);
+}
+
+// ==================================================================
+// v2.14 M3：文档版本快照 —— 历史版本面板
+//   入口：树 / 列表右键「历史版本…」（普通文档分支，见 showCtxMenu）
+//   契约（主进程 history/index.js，4 通道，统一 { ok, code, message, data }）：
+//     history:list     { libraryId, rel }        → { rel, items:[{ id, ts, bytes }] } 倒序（新→旧，≤50）
+//     history:read     { libraryId, rel, id }    → { id, text, bytes, words }
+//     history:restore  { libraryId, rel, id }    → 先快照「当前磁盘内容」再写回该版本（回滚可撤）
+//     history:snapshot { libraryId, rel }        → 手动对当前磁盘内容打快照
+//   ★ 硬约束（本项目踩过的坑）：
+//     · 本应用**只有一个共享 #modal-box**，openModal **无法嵌套**；closeModal 会清空
+//       #modal-body（renderer.js:2294）→ 本面板所有 DOM 引用**一律在 openHistoryPanel()
+//       内局部创建**，**不得在模块顶层缓存**（否则重开面板时引用指向已 detach 的旧节点）。
+//     · 回滚二次确认 = **面板内联确认条**，**禁用 openModal 二次确认**（会拆掉本面板）。
+//     · #modal-box **无 height/max-height**（styles.css:3091-3093 三档只有 width）→
+//       面板自带 min-height + 内部滚动（.hist-wrap），不把弹层撑爆。
+//     · diff 复用既有 lineDiff()（renderer.js:4818）+ .ai-diff-body 行样式，零新依赖、零新 ipc。
+// ==================================================================
+
+// 版本时间本地化：10-09 08:56:12（月-日 时:分:秒）
+function histFmtTime(ts) {
+  const d = new Date(Number(ts) || 0);
+  if (!ts || isNaN(d.getTime())) return '—';
+  const p = (n) => (n < 10 ? '0' + n : '' + n);
+  return p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' '
+    + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+}
+// 版本大小：KB（保留 1 位小数；<1KB 也按 KB 显示，与需求「大小 KB」一致）
+function histFmtKB(bytes) {
+  const n = Math.max(0, Number(bytes) || 0);
+  return (n / 1024).toFixed(1) + ' KB';
+}
+
+// 打开历史版本面板（rel = 库内相对路径）。async 但**不 await openModal**（那会阻塞到对话框关闭）。
+async function openHistoryPanel(rel) {
+  if (!activeLibId) { toast('请先在左侧选择一个文档库', true); return; }
+  const target = String(rel || '');
+  if (!target) { toast('无法定位该文档', true); return; }
+  const fileName = target.split('/').pop() || target;
+
+  // ---- 面板骨架：全部局部创建（禁顶层缓存，见上方硬约束）----
+  const wrap = document.createElement('div');
+  wrap.className = 'hist-wrap';
+
+  const head = document.createElement('div');
+  head.className = 'hist-head';
+  const note = document.createElement('div');
+  note.className = 'hist-note';
+  note.textContent = '自动快照：每次保存前存一份旧内容，每篇最多保留 50 份';
+  const dirtyChip = document.createElement('span');
+  dirtyChip.className = 'hist-dirty hidden';
+  dirtyChip.textContent = '含未保存修改';
+  const snapBtn = document.createElement('button');
+  snapBtn.type = 'button';
+  snapBtn.className = 'hist-snap';
+  snapBtn.textContent = '手动打快照';
+  head.appendChild(note);
+  head.appendChild(dirtyChip);
+  head.appendChild(snapBtn);
+
+  const listBox = document.createElement('div');
+  listBox.className = 'hist-list';
+
+  const mainEl = document.createElement('div');
+  mainEl.className = 'hist-main';
+  const diffHeadEl = document.createElement('div');
+  diffHeadEl.className = 'hist-diff-head';
+  diffHeadEl.textContent = '选择左侧任一版本查看差异';
+  const diffEl = document.createElement('div');
+  diffEl.className = 'ai-diff-body hist-diff'; // 复用 .ai-diff-body 的行样式（.dl/.add/.del/.same）
+  mainEl.appendChild(diffHeadEl);
+  mainEl.appendChild(diffEl);
+
+  const actionsEl = document.createElement('div');
+  actionsEl.className = 'hist-actions';
+  const rollbackBtn = document.createElement('button');
+  rollbackBtn.type = 'button';
+  rollbackBtn.className = 'hist-rollback btn-danger-text hidden'; // 危险色：走既有 .btn-danger-text（--danger）
+  rollbackBtn.textContent = '回滚到此版本';
+  actionsEl.appendChild(rollbackBtn);
+
+  // 内联确认条（替代「二次 openModal」——单弹层不可嵌套）
+  const confirmEl = document.createElement('div');
+  confirmEl.className = 'hist-confirm hidden';
+  const confirmText = document.createElement('span');
+  confirmText.className = 'hist-confirm-text';
+  const confirmYes = document.createElement('button');
+  confirmYes.type = 'button';
+  confirmYes.className = 'primary';
+  confirmYes.textContent = '确认回滚';
+  const confirmNo = document.createElement('button');
+  confirmNo.type = 'button';
+  confirmNo.textContent = '取消';
+  confirmEl.appendChild(confirmText);
+  confirmEl.appendChild(confirmYes);
+  confirmEl.appendChild(confirmNo);
+
+  wrap.appendChild(head);
+  wrap.appendChild(listBox);
+  wrap.appendChild(mainEl);
+  wrap.appendChild(actionsEl);
+  wrap.appendChild(confirmEl);
+
+  // ---- 局部状态（闭包内，随面板销毁）----
+  const st = { items: [], selId: null, curText: '', curUnsaved: false, busy: false };
+
+  // 「当前」侧文本：编辑态且正打开该文档 → 用编辑器内容（含未保存改动）；否则读盘
+  async function readCurrent() {
+    if (currentRel === target && mode === 'edit') {
+      st.curText = String(editorEl.value == null ? '' : editorEl.value);
+      st.curUnsaved = !!dirty;
+    } else {
+      let raw = '';
+      if (typeof window.api.readFile === 'function') {
+        const r = await window.api.readFile(target);
+        if (r && r.ok) raw = String(r.raw == null ? '' : r.raw);
+      }
+      st.curText = raw;
+      st.curUnsaved = false;
+    }
+    dirtyChip.classList.toggle('hidden', !st.curUnsaved);
+  }
+
+  function renderEmpty() {
+    listBox.innerHTML = '';
+    const em = document.createElement('div');
+    em.className = 'hist-empty';
+    em.textContent = '暂无历史版本（保存修改后会自动生成）';
+    listBox.appendChild(em);
+  }
+
+  function renderList() {
+    listBox.innerHTML = '';
+    if (!st.items.length) { renderEmpty(); return; }
+    st.items.forEach((it, i) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'hist-item' + (it.id === st.selId ? ' is-active' : '');
+      if (it.id === st.selId) btn.setAttribute('aria-current', 'true');
+      const top = document.createElement('div');
+      top.className = 'hist-item-top';
+      const tm = document.createElement('span');
+      tm.className = 'hist-item-time';
+      tm.textContent = histFmtTime(it.ts);
+      top.appendChild(tm);
+      if (i === 0) { // 倒序 → 第一条 = 最新
+        const bd = document.createElement('span');
+        bd.className = 'hist-item-badge';
+        bd.textContent = '最新';
+        top.appendChild(bd);
+      }
+      const meta = document.createElement('div');
+      meta.className = 'hist-item-meta';
+      meta.textContent = histFmtKB(it.bytes);
+      btn.appendChild(top);
+      btn.appendChild(meta);
+      btn.addEventListener('click', () => { selectVersion(it.id); });
+      listBox.appendChild(btn);
+    });
+  }
+
+  function syncFooter() {
+    confirmEl.classList.add('hidden');
+    const has = !!st.selId && st.items.some((x) => x.id === st.selId);
+    actionsEl.classList.toggle('hidden', !has);
+    rollbackBtn.classList.toggle('hidden', !has);
+  }
+
+  // 渲染 diff：lineDiff(当前, 该版本) → del=当前独有、add=该版本独有
+  async function renderDiff() {
+    const it = st.items.find((x) => x.id === st.selId);
+    if (!it) {
+      diffHeadEl.textContent = '选择左侧任一版本查看差异';
+      diffEl.innerHTML = '';
+      return;
+    }
+    if (typeof window.api.historyRead !== 'function') {
+      diffHeadEl.textContent = '历史版本功能尚未就绪';
+      diffEl.innerHTML = '';
+      return;
+    }
+    const r = await window.api.historyRead({ libraryId: activeLibId, rel: target, id: it.id });
+    if (!r || !r.ok || !r.data) {
+      diffHeadEl.textContent = '读取该版本失败' + (r && r.message ? '：' + r.message : '');
+      diffEl.innerHTML = '';
+      return;
+    }
+    const verText = String(r.data.text == null ? '' : r.data.text);
+    diffHeadEl.textContent = '对比方向：当前 → ' + histFmtTime(it.ts)
+      + '（回滚目标）　·　− 当前独有（回滚后消失）　+ 该版本独有（回滚后恢复）';
+    const rows = lineDiff(st.curText, verText); // 复用既有行级 LCS diff
+    diffEl.innerHTML = '';
+    for (const row of rows) {
+      const dl = document.createElement('div');
+      dl.className = 'dl ' + row.t;
+      dl.textContent = (row.t === 'add' ? '+ ' : row.t === 'del' ? '− ' : '  ') + row.s;
+      diffEl.appendChild(dl);
+    }
+  }
+
+  async function selectVersion(id) {
+    st.selId = id;
+    renderList();
+    await renderDiff();
+    syncFooter();
+  }
+
+  async function refreshList() {
+    if (typeof window.api.historyList !== 'function') {
+      st.items = [];
+      st.selId = null;
+      renderList();
+      await renderDiff();
+      syncFooter();
+      return;
+    }
+    const r = await window.api.historyList({ libraryId: activeLibId, rel: target });
+    st.items = (r && r.ok && r.data && Array.isArray(r.data.items)) ? r.data.items.slice() : [];
+    if (!st.items.some((x) => x.id === st.selId)) st.selId = st.items.length ? st.items[0].id : null;
+    renderList();
+    await renderDiff();
+    syncFooter();
+  }
+
+  snapBtn.addEventListener('click', async () => {
+    if (st.busy) return;
+    st.busy = true;
+    snapBtn.disabled = true;
+    try {
+      if (typeof window.api.historySnapshot !== 'function') { toast('历史版本功能尚未就绪', true); return; }
+      const r = await window.api.historySnapshot({ libraryId: activeLibId, rel: target });
+      if (!r || !r.ok) { toast((r && r.message) || '创建快照失败', true); return; }
+      toast('已创建快照');
+      await readCurrent();
+      await refreshList();
+    } finally {
+      st.busy = false;
+      snapBtn.disabled = false;
+    }
+  });
+
+  rollbackBtn.addEventListener('click', () => {
+    const it = st.items.find((x) => x.id === st.selId);
+    if (!it) return;
+    confirmText.textContent = '确认回滚到 ' + histFmtTime(it.ts)
+      + '？回滚前会先把当前内容也存一份快照，可再撤回。';
+    actionsEl.classList.add('hidden');
+    confirmEl.classList.remove('hidden');
+  });
+
+  confirmNo.addEventListener('click', () => {
+    confirmEl.classList.add('hidden');
+    actionsEl.classList.remove('hidden');
+  });
+
+  confirmYes.addEventListener('click', async () => {
+    const it = st.items.find((x) => x.id === st.selId);
+    if (!it || st.busy) return;
+    st.busy = true;
+    confirmYes.disabled = true;
+    try {
+      if (typeof window.api.historyRestore !== 'function') { toast('历史版本功能尚未就绪', true); return; }
+      const r = await window.api.historyRestore({ libraryId: activeLibId, rel: target, id: it.id });
+      if (!r || !r.ok) { toast((r && r.message) || '回滚失败', true); return; }
+      // 刷新文档视图：若回滚的正是当前文档，openFile 会因 rel 相同而短路（不重读）→ 先归位再走标准链路
+      if (currentRel === target) { currentRel = null; dirty = false; }
+      await openFile(target);
+      toast('已回滚到 ' + histFmtTime(it.ts));
+      await readCurrent();
+      await refreshList();
+    } finally {
+      st.busy = false;
+      confirmYes.disabled = false;
+    }
+  });
+
+  // 打开弹层（**不 await**：await 会一直等到对话框关闭，后面的加载永不执行）
+  openModal({ title: '历史版本 · ' + fileName, size: 'l', body: wrap, hideOk: true });
+  await readCurrent();
+  await refreshList();
 }
 
 // ===== 启动 =====
