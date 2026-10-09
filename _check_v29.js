@@ -535,9 +535,17 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
     console.log('  --- A-P4B. 块 B AI 入口强化（§B1–§B7） ---');
     const HT = stripC(H).replace(/\n/g, ' ');
-    ok(/<button id="btn-ai-topbar"[^>]*>/.test(H)
-      && H.indexOf('btn-ai-topbar') < H.indexOf('btn-theme'),
-      '★ §B1 顶栏常驻 AI 钮：#btn-ai-topbar 在 #btn-theme 之前（index.html 顺序）');
+    // v2.16 M2-b1 留痕：原断言用整文件裸子串 indexOf('btn-theme')，会被 index.html 注释里
+    //   对 #btn-theme 的“提及”误命中（M2-b1 在 :87 的注释即如此）→ 假红。改为先剥 HTML 注释
+    //   + 用带引号完整属性值 id="..." 唯一形态比较，严格更强（注释内提及不再影响；注释内伪造
+    //   button 也不再能骗过正向断言）。
+    const aiEntryBeforeTheme = (src) => {
+      const s = String(src == null ? '' : src).replace(/<!--[\s\S]*?-->/g, '');
+      const iA = s.indexOf('id="btn-ai-topbar"'), iT = s.indexOf('id="btn-theme"');
+      return /<button id="btn-ai-topbar"[^>]*>/.test(s) && iA >= 0 && iT >= 0 && iA < iT;
+    };
+    ok(aiEntryBeforeTheme(H),
+      '★ §B1 顶栏常驻 AI 钮：#btn-ai-topbar 在 #btn-theme 之前（index.html 顺序；已剔注释防误判）');
     ok(/-webkit-app-region:\s*no-drag/.test(ruleIn(CSS, '#btn-ai-topbar')),
       '★ §B1 顶栏 AI 钮挂 no-drag（顶栏是拖拽区，豁免否则点不到）');
     ok(/\.ai-unset::after/.test(CSS) && /width:\s*3px/.test(ruleIn(CSS, '#btn-ai-topbar.ai-unset::after'))
