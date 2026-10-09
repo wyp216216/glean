@@ -22,6 +22,14 @@
 //   · 去重：最新快照内容与本次要存内容逐字节相同 → 不新建，返回既有 id
 //   · 裁剪：每篇最多 SNAP_KEEP_MAX(50) 个，超出按 id（时间序）从最旧删起
 //   · 自动快照 autoSnapshot 为 **best-effort**：任何异常都吞掉，绝不打断保存
+//
+// ★ 真机探针方法学（复验必读）：起 app 与跑探针**都**加 `env -u NODE_OPTIONS`。
+//   本机 NODE_OPTIONS 挂着 WorkBuddy 的 node-language-shim（broker/safe-delete），会被 Electron 继承并
+//   **显著拖慢主进程 fs** —— 同一套量测的中位数：writeFile 614ms → 5616ms、readFile 280ms → 6207ms（约 9 倍）。
+//   ⚠ 但**它不会让删除失败**：单独实测 `fs.unlinkSync` 在「默认环境」与「-u NODE_OPTIONS」下均正常
+//   （%TEMP% 与 AppData\Roaming 两个位置都测过）。曾把一次「裁剪一个文件都没删」误判成它劫持了 unlink，
+//   真因是**去重分支提前 return 跳过了 trim**（已修，见 writeSnapshot）—— 记录在此避免后人重复误判。
+//   裁剪失败仍必须留 diag 痕迹：环境 / 文件锁 / 权限问题才不会无声无息。
 
 const fs = require('fs');
 const path = require('path');
@@ -117,11 +125,25 @@ function listSnapItems(dir) {
   return items;
 }
 
+// 模块作用域诊断钩子：register 时注入 ctx.diag；未注入时 no-op（单测/纯函数环境静默）。
+//   深层函数（trimSnapItems 等）拿不到 ctx，靠它留痕；但钩子自身异常同样被吞（best-effort）。
+let diagHook = null;
+function emitDiag(msg) {
+  try { if (diagHook) diagHook(msg); } catch {}
+}
+
 // 裁剪：仅保留最新 SNAP_KEEP_MAX 个（按 id 时间序从最旧删）
+//   ★ 删除失败**必须留痕**（emitDiag）：对外宣称「最多 50 份」，删失败却静默就是**承诺与行为
+//     不一致且不可诊断**（环境 / 文件锁 / 权限都可能让 unlink 失败）。行为仍 best-effort（不抛），
+//     但绝不静默 —— 这也是「静默失败」类缺陷的通用处置：吞异常 + 留痕。
 function trimSnapItems(dir) {
   const items = listSnapItems(dir); // 新→旧
   for (let i = SNAP_KEEP_MAX; i < items.length; i++) {
-    try { fs.unlinkSync(path.join(dir, items[i].id + '.md')); } catch {}
+    try {
+      fs.unlinkSync(path.join(dir, items[i].id + '.md'));
+    } catch (e) {
+      emitDiag('[history] 快照裁剪失败 ' + items[i].id + ' : ' + (e && e.message));
+    }
   }
 }
 
@@ -134,6 +156,9 @@ function writeSnapshot(userDataDir, libraryId, rel, text) {
   if (bytes > SNAP_MAX_BYTES) return { skipped: 'too-large', bytes };
   const dir = snapDirOf(userDataDir, libraryId, rel);
   fs.mkdirSync(dir, { recursive: true });
+  // ★ 先裁剪（自愈）：即便此前因锁/权限/杀进程残留导致超限，也先收敛回 SNAP_KEEP_MAX，
+  //   再去重判断 —— 保证「去重命中提前 return」这条路径同样让上限回到 50（不会永久卡在 >50）。
+  trimSnapItems(dir);
   const latest = listSnapItems(dir)[0];
   if (latest) {
     try {
@@ -146,7 +171,7 @@ function writeSnapshot(userDataDir, libraryId, rel, text) {
   let id = base, n = 1;
   while (fs.existsSync(path.join(dir, id + '.md'))) { n += 1; id = base + '-' + n; }
   fs.writeFileSync(path.join(dir, id + '.md'), content, 'utf-8');
-  trimSnapItems(dir);
+  trimSnapItems(dir); // 新增后可能 51 → 再裁一次
   return { id, dedup: false, bytes };
 }
 
@@ -176,6 +201,7 @@ function autoSnapshot(ctx, lib, rel, newText, absPath) {
 
 function register(ipcMain, ctx) {
   const diag = (msg) => { try { ctx.diag(redactSecrets(msg)); } catch {} };
+  diagHook = diag; // 注入模块作用域钩子：trimSnapItems 等深层函数据此留痕（裁剪失败可诊断）
   function ok(data) { return { ok: true, code: 0, message: '成功', data }; }
   function fail(code, message, data) {
     return { ok: false, code, message: message || '失败', data: data === undefined ? null : data };

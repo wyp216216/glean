@@ -186,6 +186,27 @@ ok(/catch \{\s*return null;/.test(asBody) && !/\bthrow\b/.test(asBody),
     return /catch \{\s*return null;/.test(b) && !/\bthrow\b/.test(b);
   }, HIS, HIS.replace('return null; // 兜底', "throw new Error('boom'); // 兜底"));
 }
+// E19/E20：两处「静默失败」隐患（复验抓出）—— 裁剪失败必须留痕 + 去重路径也必须裁剪
+const iTrim = HIS.indexOf('function trimSnapItems(');
+const trimBody = iTrim >= 0 ? HIS.slice(iTrim, HIS.indexOf('\nfunction ', iTrim + 10)) : '';
+ok(/catch \(e\) \{[\s\S]*?emitDiag\(/.test(trimBody),
+  'E19 ★ trimSnapItems 删除失败留痕（catch (e) 内 emitDiag，可诊断）');
+ok(!/catch \{\s*\}/.test(trimBody), 'E19b trimSnapItems 无空 catch {}（不许静默吞掉）');
+const iTrimCall = HIS.indexOf('trimSnapItems(dir);');
+const iDedupRet = HIS.indexOf('return { id: latest.id');
+ok(iTrimCall >= 0 && iDedupRet >= 0 && iTrimCall < iDedupRet,
+  'E20 ★★ trimSnapItems(dir) 调用早于去重 return { id: latest.id（上限自愈：去重命中路径同样裁剪）',
+  'trim=' + iTrimCall + ' dedupRet=' + iDedupRet);
+hasTeeth('E19 trimSnapItems 留痕（清空 catch 即翻红）', (src) => {
+  const i = src.indexOf('function trimSnapItems(');
+  const b = i >= 0 ? src.slice(i, src.indexOf('\nfunction ', i + 10)) : '';
+  return /catch \(e\) \{[\s\S]*?emitDiag\(/.test(b) && !/catch \{\s*\}/.test(b);
+}, HIS, HIS.replace("      emitDiag('[history] 快照裁剪失败 ' + items[i].id + ' : ' + (e && e.message));\n", ''));
+hasTeeth('E20 trim 早于去重 return（挪回之后即翻红）', (src) => {
+  const a = src.indexOf('trimSnapItems(dir);');
+  const b = src.indexOf('return { id: latest.id');
+  return a >= 0 && b >= 0 && a < b;
+}, HIS, HIS.replace('  trimSnapItems(dir);\n  const latest = listSnapItems(dir)[0];', '  const latest = listSnapItems(dir)[0];'));
 
 // ============================================================
 section('F. 纯函数越界拒绝真值单测（new Function 真跑）');
