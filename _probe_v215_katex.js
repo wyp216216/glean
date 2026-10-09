@@ -292,6 +292,19 @@ const MD = [
   ok(measurable === themes.length, 'E2a ★★ 四套主题的颜色/底色**全部可量化**（防「解析失败→对比度留 99→白过」的假绿）', 'measurable=' + measurable + '/' + themes.length + (notMeasured.length ? ' 未量化=' + notMeasured.join(',') : ''));
   ok(measurable === themes.length && minCR > 3, 'E2b ★ 四套主题下最低对比度 > 3（WCAG AA 大字级；实测最低 ' + (measurable ? minCR.toFixed(2) : '?') + ':1）');
 
+  // ---------- C′. 真·阅读态 UI 链路（#content）----------
+  //   目的：给 main.js:927 注释「阅读态 …（共用本 renderMarkdown）同时生效」**做实测反证**，
+  //   而不是靠读代码推断（renderPreview/applyPreview 只管**编辑态分屏预览面板**，与阅读态正文无关）。
+  console.log('\n===== C′. ★ 真·阅读态 UI 链路（setMode(\'read\') → renderCurrent → #content）=====');
+  await ev("setMode('read')");
+  await ev("currentRel = " + J(REL) + "; currentRaw = " + J(MD) + "; dirty = false; 1");
+  await ev('renderCurrent()');
+  const readK = await ev("document.querySelectorAll('#content .katex').length");
+  ok(readK === 3, 'C4 ★★ 阅读态正文 #content 内出现 3 个 .katex 根节点（注释「阅读态生效」端到端实测为真）', 'n=' + readK);
+  ok((await ev("document.querySelectorAll('#content .katex-display').length")) >= 1, 'C5 阅读态正文块级公式渲染为 .katex-display');
+  ok((await ev("(function(){ var p=document.querySelectorAll('#content pre'); for(var i=0;i<p.length;i++){ if(/\\$notmath\\$/.test(p[i].textContent)) return true; } return false; })()")) === true, 'C6 ★ 阅读态代码块内仍是原文 `$notmath$`');
+  await ev("setMode('edit')");
+
   // ---------- F. 性能闸 ----------
   console.log('\n===== F. 性能闸（mathCount > 200）=====');
   const many = Array.from({ length: 250 }, (_, i) => '$x_' + i + '$').join(' ');
