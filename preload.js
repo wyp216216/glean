@@ -111,6 +111,8 @@ contextBridge.exposeInMainWorld('api', {
   // ---------- v2.7（docs/v2/17 需求 R2：编辑器 AI） ----------
   // OpenAI 兼容自定义接入：配置三件套 + 流式对话。请求由主进程代理，key 不进渲染层。
   aiGetConfig: () => ipcRenderer.invoke('ai:config:get'),
+  // v2.15 M1：provider 预设表（一键连接下拉；ollama 免 key）
+  aiProviders: () => ipcRenderer.invoke('ai:providers'),
   aiSetConfig: (patch) => ipcRenderer.invoke('ai:config:set', patch),
   aiTest: () => ipcRenderer.invoke('ai:test'),
   aiChat: (reqId, messages, opts) => ipcRenderer.invoke('ai:chat', reqId, messages, opts),

@@ -2276,7 +2276,7 @@ function bootstrap() {
         ensureMcpShim,   // v2.13 M1.2：glean-mcp.cmd shim 生成（ai:mcp:server:ensureShim）
         mcpShimPath,     // v2.13 M1.2：shim 路径（纯函数，供 ai:mcp:server:get 只读上报）
       }).register(ipcMain);
-      diag('ai 模块已挂载（14 通道）');
+      diag('ai 模块已挂载（15 通道）');
 
       // ---------- v2.10 块 A：库内 glean-ai/ Agent/Skill 库（ai/agents.js，只读白名单 + safeJoin） ----------
       require('./ai/agents').createAgents({

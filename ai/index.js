@@ -24,6 +24,29 @@ const { createToolRegistry } = require('../tools/registry');
 
 const CONFIG_FILE = 'ai-config.json';
 
+// ---------- v2.15 M1：provider 预设表（纯常量 + 纯函数，不依赖 electron/settings，供门禁 new Function / require 直跑） ----------
+// 语义：ollama 为**本地** OpenAI 兼容端点，keyRequired=false（免 key 直连，且请求不附带 Authorization 头）；
+//       其余 provider 一律要求 key。默认 provider = 'custom'（与旧配置向后兼容：旧配置无 provider 字段 → custom）。
+// modelHint 仅作渲染层输入框 placeholder 示例，主进程不据此发请求。
+const PROVIDERS = [
+  { id: 'openai', label: 'OpenAI', baseUrl: 'https://api.openai.com', keyRequired: true, modelHint: 'gpt-4o-mini' },
+  { id: 'deepseek', label: 'DeepSeek', baseUrl: 'https://api.deepseek.com', keyRequired: true, modelHint: 'deepseek-chat' },
+  { id: 'moonshot', label: 'Kimi（Moonshot）', baseUrl: 'https://api.moonshot.cn', keyRequired: true, modelHint: 'moonshot-v1-8k' },
+  { id: 'ollama', label: 'Ollama（本地）', baseUrl: 'http://localhost:11434/v1', keyRequired: false, modelHint: 'qwen2.5:7b' },
+  { id: 'custom', label: '自定义（OpenAI 兼容）', baseUrl: '', keyRequired: true, modelHint: 'deepseek-chat' },
+];
+const PROVIDER_IDS = PROVIDERS.map((p) => p.id);
+const DEFAULT_PROVIDER = 'custom';
+// 归一 provider id：未知/缺失 → 默认 custom（绝不因脏配置把模块打崩）
+function normalizeProvider(id) {
+  return PROVIDER_IDS.indexOf(id) >= 0 ? id : DEFAULT_PROVIDER;
+}
+// 该 provider 是否必须填 key：ollama → false，其余（含未知兜底）→ true
+function keyRequiredOf(id) {
+  const p = PROVIDERS.find((x) => x.id === normalizeProvider(id));
+  return !!(p && p.keyRequired !== false);
+}
+
 // ---------- v2.13 M2.2：tool use 常量与纯函数（④ §3.1–3.5 / §7.4） ----------
 const DEFAULT_MAX_TURNS = 8;         // §3.4
 const HARD_MAX_TURNS = 24;           // §3.4 硬上限（防 front-matter 写大数打爆账单）
@@ -135,7 +158,7 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
 
   function load() {
     if (cfg) return cfg;
-    cfg = { baseUrl: '', model: '', keyEncrypted: '', keyAlgo: 'safeStorage', keyTail: '', savedAt: '' };
+    cfg = { provider: DEFAULT_PROVIDER, baseUrl: '', model: '', keyEncrypted: '', keyAlgo: 'safeStorage', keyTail: '', savedAt: '' };
     try {
       const raw = JSON.parse(fs.readFileSync(file(), 'utf-8'));
       if (raw && typeof raw === 'object') cfg = Object.assign(cfg, raw);
@@ -155,7 +178,10 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
   // 回渲染层的安全视图：只有尾 4 位与「是否已配置」，没有任何可逆信息
   function publicCfg() {
     const c = load();
+    const pid = normalizeProvider(c.provider);
     return {
+      provider: pid,
+      keyRequired: keyRequiredOf(pid),
       baseUrl: c.baseUrl || '',
       model: c.model || '',
       hasKey: !!c.keyEncrypted,
@@ -485,9 +511,12 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
   // 单轮请求 + SSE 帧循环（**帧循环结构不重写**，仅在 data: 载荷解码处扩展）
   // 返回 { ok:true, text, toolCalls, finishReason, degraded } 或 { ok:false, code, error }
   async function streamOnce(reqId, c, key, url, messages, wireTools, ac, allowDegrade) {
+    // v2.15 M1：无 key（免 key provider，如本地 ollama）时不附带 Authorization 头
+    const headers = { 'Content-Type': 'application/json' };
+    if (key) headers.Authorization = 'Bearer ' + key;
     const doFetch = (withTools) => fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
+      headers,
       body: JSON.stringify(buildBody(c.model, messages, withTools ? wireTools : [])),
       signal: ac.signal,
     });
@@ -765,9 +794,16 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
   function register(ipcMain) {
     ipcMain.handle('ai:config:get', () => publicCfg());
 
+    // v2.15 M1：provider 预设表（渲染层「一键连接」下拉用；纯只读，直接返回数组）
+    ipcMain.handle('ai:providers', () => PROVIDERS.map((p) => ({
+      id: p.id, label: p.label, baseUrl: p.baseUrl, keyRequired: p.keyRequired, modelHint: p.modelHint,
+    })));
+
     ipcMain.handle('ai:config:set', (_e, patch) => {
       const c = load();
       const p = (patch && typeof patch === 'object') ? patch : {};
+      // v2.15 M1：白名单校验 provider（非法值忽略而非抛错，与 mcp:server:set 同口径）
+      if (typeof p.provider === 'string' && PROVIDER_IDS.indexOf(p.provider) >= 0) c.provider = p.provider;
       if (typeof p.baseUrl === 'string') c.baseUrl = p.baseUrl.trim();
       if (typeof p.model === 'string') c.model = p.model.trim();
       if (p.clearKey === true) { c.keyEncrypted = ''; c.keyTail = ''; c.savedAt = ''; }
@@ -794,13 +830,19 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
       const url = endpointOf(c.baseUrl);
       if (!url) return { ok: false, code: 1001, error: '请先填写接口地址（baseURL）' };
       if (!c.model) return { ok: false, code: 1001, error: '请先填写模型名' };
+      const needKey = keyRequiredOf(c.provider); // v2.15 M1：ollama 免 key
       let key = '';
-      try { key = getKey(); } catch (err) { return { ok: false, code: err.code || 1006, error: err.message }; }
-      if (!key) return { ok: false, code: 1001, error: '请先填写 ApiKey' };
+      try { key = getKey(); } catch (err) {
+        if (needKey) return { ok: false, code: err.code || 1006, error: err.message };
+        key = ''; // 免 key provider：解密失败不阻断（本地端点本就不需要 key）
+      }
+      if (needKey && !key) return { ok: false, code: 1001, error: '请先填写 ApiKey' };
       try {
+        const headers = { 'Content-Type': 'application/json' }; // v2.15 M1：无 key 时不附带 Authorization 头
+        if (key) headers.Authorization = 'Bearer ' + key;
         const res = await fetch(url, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
+          headers,
           body: JSON.stringify({ model: c.model, messages: [{ role: 'user', content: 'ping' }], max_tokens: 1, stream: false }),
         });
         if (!res.ok) {
@@ -821,9 +863,13 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
       const url = endpointOf(c.baseUrl);
       if (!url) return { ok: false, code: 1001, error: '请先在 AI 设置里填写接口地址（baseURL）' };
       if (!c.model) return { ok: false, code: 1001, error: '请先在 AI 设置里填写模型名' };
+      const needKey = keyRequiredOf(c.provider); // v2.15 M1：ollama 免 key
       let key = '';
-      try { key = getKey(); } catch (err) { return { ok: false, code: err.code || 1006, error: err.message }; }
-      if (!key) return { ok: false, code: 1001, error: '请先在 AI 设置里填写 ApiKey' };
+      try { key = getKey(); } catch (err) {
+        if (needKey) return { ok: false, code: err.code || 1006, error: err.message };
+        key = ''; // 免 key provider：解密失败不阻断
+      }
+      if (needKey && !key) return { ok: false, code: 1001, error: '请先在 AI 设置里填写 ApiKey' };
 
       const ro = normalizeRunOpts(opts);
       const ac = new AbortController();
@@ -994,10 +1040,11 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
       return { ok: true, argsRaw: rec.args };
     });
 
-    log('已挂载（14 通道：config:get / config:set / test / chat / abort / refs:pick / refs:read / mcp:server:get / set / ensureShim / copyConfig / probe / tool:approve / tool:detail）');
+    log('已挂载（15 通道：config:get / providers / config:set / test / chat / abort / refs:pick / refs:read / mcp:server:get / set / ensureShim / copyConfig / probe / tool:approve / tool:detail）');
   }
 
   return { register, publicCfg };
 }
 
-module.exports = { createAi };
+// v2.15 M1：PROVIDERS / normalizeProvider / keyRequiredOf 一并导出，供门禁纯函数真值单测
+module.exports = { createAi, PROVIDERS, PROVIDER_IDS, DEFAULT_PROVIDER, normalizeProvider, keyRequiredOf };

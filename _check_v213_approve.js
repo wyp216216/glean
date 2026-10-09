@@ -457,7 +457,7 @@ const msgOf = (inst, n, role) => {
     const aiSrc = fs.readFileSync('ai/index.js', 'utf8');
     ok(/ipcMain\.handle\('ai:tool:approve'/.test(aiSrc), "ai/index.js 注册 ai:tool:approve");
     ok(/ipcMain\.handle\('ai:tool:detail'/.test(aiSrc), "ai/index.js 注册 ai:tool:detail");
-    ok(/已挂载（14 通道/.test(aiSrc), 'ai/index.js 挂载日志已更新为 14 通道');
+    ok(/已挂载（15 通道/.test(aiSrc), 'ai/index.js 挂载日志已更新为 15 通道（v2.15 M1 新增 ai:providers）');
     const mainSrc = fs.readFileSync('main.js', 'utf8');
     ok((mainSrc.match(/ipcMain\.handle\(/g) || []).length === 33, 'main.js ipcMain.handle 计数仍 33（新通道挂 ai 模块）');
   }
