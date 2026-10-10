@@ -4800,7 +4800,7 @@ const CMD_ITEMS = [
   { id: 'view-todo',    group: '视图', label: '待办事项',           hint: '',             alias: '待办 任务 todo',           run: () => enterTypeView('todo') },
   { id: 'zen',          group: '视图', label: '无干扰模式 开/收',   hint: 'Ctrl+Shift+Z', alias: '无干扰 禅 专注 zen',       run: () => toggleZen() },
   { id: 'ai',           group: 'AI',   label: 'AI 助手面板 开/收',  hint: 'Ctrl+Shift+A', alias: 'AI 助手 面板 ai',          run: () => toggleAiPane() },
-  // v2.16 M5-a：#fab 退役后，原 FAB_ACTIONS 中命令面板缺失的 5 项入口在此补齐（能力零丢失）。
+  // v2.16 M5-a：#fab 退役后，原悬浮球环形菜单（12 项）中命令面板缺失的 5 项入口在此补齐（能力零丢失）。
   //   ★ 命令面板平铺渲染，数组位置不影响分组显示（每行自带 group 标签）。
   { id: 'save',        group: '文件', label: '保存',         hint: 'Ctrl+S',       alias: '保存 save',                  needEdit: true, run: () => save() },
   { id: 'search',      group: '文件', label: '搜索文档',     hint: 'Ctrl+Shift+F', alias: '搜索 查找 文档 search find',   run: () => { ensureSideToolsOpen(); searchEl.focus(); searchEl.select(); } },
@@ -5174,20 +5174,18 @@ function aiAppendBubble(cls, text) {
 function setAiBusy(on) {
   if (aiSendBtn) aiSendBtn.classList.toggle('hidden', on);
   if (aiStopBtn) aiStopBtn.classList.toggle('hidden', !on);
-  // v2.9 P4-B：生成中三处联动——面板头部「生成中…」标签、顶栏钮呼吸、FAB AI 环项光圈
+  // v2.9 P4-B：生成中两处联动——面板头部「生成中…」标签、顶栏钮呼吸（原第 3 处「环项光圈」已随悬浮球退役移除）
   if (aiPaneEl) aiPaneEl.classList.toggle('generating', on);
   if (aiBusyTagEl) aiBusyTagEl.classList.toggle('hidden', !on);
   if (btnAiTopbar) btnAiTopbar.classList.toggle('generating', on);
   syncAiEntry();
 }
-// v2.9 P4-B：AI 入口状态同步——未配置 → 顶栏钮挂角标换提示语；生成中 → FAB AI 环项挂光圈
+// v2.9 P4-B：AI 入口状态同步——未配置 → 顶栏钮挂角标换提示语（生成中光环已随悬浮球退役移除）
 function syncAiEntry() {
   if (btnAiTopbar) {
     btnAiTopbar.classList.toggle('ai-unset', !aiReady());
     btnAiTopbar.title = aiReady() ? 'AI 助手（Ctrl+Shift+A）' : 'AI 未配置 · 点这里填接口地址';
   }
-  const fabAi = fabMenuEl && fabMenuEl.querySelector('[data-act="ai"]');
-  if (fabAi) fabAi.classList.toggle('ai-glow', !!aiBusyReqId);
 }
 function openAiPane() {
   if (aiPaneEl.classList.contains('open')) return;
@@ -5196,7 +5194,6 @@ function openAiPane() {
   renderAiScope();
   renderAiModel();
   if (aiReady()) setTimeout(() => { try { aiInputEl.focus(); } catch {} }, 60);
-  syncFabItems(); // v2.9 P4-B：FAB AI 项 active 跟随面板开合
 }
 // v2.8 #2：关闭面板时一并中止进行中的流式请求——现象：面板开着时点 × 关闭，浮层状态残留
 // （「停止」钮仍挂着、气泡停在「生成中…」）。根因：closeAiPane 只摘 .open 类，不管在途请求。
@@ -5205,7 +5202,6 @@ function openAiPane() {
 // code 1007 渲染成 red 气泡（否则重开面板时残留红条，违反「浮层状态清干净」验收）。
 function closeAiPane() {
   aiPaneEl.classList.remove('open');
-  syncFabItems(); // v2.9 P4-B：FAB AI 项 active 跟随面板开合
   clearAiRefs(); // v2.10 C：关闭面板清空引用列表（不跨会话泄漏，验收 15）
   if (aiBusyReqId) {
     const id = aiBusyReqId;
@@ -9097,10 +9093,6 @@ document.addEventListener('keydown', async (e) => {
       return;
     }
     if (mindmapDualOn) { setMindmapDual(false); return; } // v2.5 R7：对照 Esc 收起
-    if (fabOpen) {
-      closeFab(); // v2.4 C3：悬浮球菜单 Esc 收起
-      return;
-    }
     // 其它浮层是否开着：开着则只关它们（现有行为不变），不误退全屏
     const hadPanel = !ctxMenuEl.classList.contains('hidden')
       || !tocPanelEl.classList.contains('hidden')
@@ -11666,14 +11658,10 @@ btnSyncNow.addEventListener('click', (e) => {
 });
 
 // ==================================================================
-// v2.4 C1–C3 界面收纳：侧边栏 / 顶栏收起 + 边缘热区 + 悬浮球
+// v2.4 C1–C3 界面收纳：侧边栏 / 顶栏收起 + 边缘热区（#fab 悬浮球于 v2.16 M5-a 退役）
 // ==================================================================
 const sidebarHotEl = el('sidebar-hotzone');
 const topbarHotEl = el('topbar-hotzone');
-const fabEl = el('fab');
-const fabBallEl = el('fab-ball');
-const fabMenuEl = el('fab-menu');
-const fabMaskEl = el('fab-mask');
 
 // v2.16 M3-a：侧栏折叠档位（0 卡片列 / 1 48px 圆标条 / 2 全隐藏）—— settings.sidebarLevel 是唯一真源，
 //   settings.sidebarCollapsed 保留为**派生量**（= level === 2；名字不许删：老门禁 _check_asar* 的
@@ -11709,7 +11697,6 @@ function toggleSidebar() {
   const next = (sidebarLevelOf() + 1) % 3;
   persist({ sidebarLevel: next, sidebarCollapsed: next === 2 });
   applyCollapse();
-  syncFabItems();
 }
 // v2.16 M3-a 修（team-lead 裁定）：» 的字形语义与 v2.9 既有语义都是「恢复完整侧栏」。三档循环里
 //   它在 level 1（48px 圆标条）调 toggleSidebar() 会进 level 2（整收）→ 点「展开」反而「消失」，反直觉。
@@ -11718,7 +11705,6 @@ if (btnSbRestore) btnSbRestore.addEventListener('click', (e) => {
   e.stopPropagation();
   persist({ sidebarLevel: 0, sidebarCollapsed: false }); // 派生量必须同时写（applyCollapse 依赖）
   applyCollapse();
-  syncFabItems();
 });
 // v2.16 M2-b2：顶栏左区常驻「侧栏 三档切换」钮（设计稿 .tb-ic「☰」）——复用 toggleSidebar()，不复制逻辑。
 //   与 #btn-sb-restore 同一入口（单一真源：settings.sidebarLevel → applyCollapse → body class）。
@@ -11727,7 +11713,6 @@ if (tbSidebarToggleEl) tbSidebarToggleEl.addEventListener('click', (e) => { e.st
 function toggleTopbar() {
   persist({ topbarCollapsed: !settings.topbarCollapsed });
   applyCollapse();
-  syncFabItems();
 }
 // peek：悬停热区临时展开，滑入面板后离开面板才收（relatedTarget 在面板内则保留）
 function wirePeek(hotEl, panelEl, cls) {
@@ -12129,231 +12114,6 @@ const FX = {
   },
 };
 
-// ---------- 悬浮球：环形菜单 + 可拖动（位置记忆 localStorage） ----------
-// v2.5 R3：6 项扩 12 项环绕一圈（360° 均布）；新增动作全部复用现有 handler
-const todayISOStr = () => {
-  const t = new Date(), p = (n) => String(n).padStart(2, '0');
-  return t.getFullYear() + '-' + p(t.getMonth() + 1) + '-' + p(t.getDate());
-};
-const FAB_ACTIONS = [
-  { id: 'save', icon: '⤓', title: '保存（Ctrl+S）', run: () => save() },
-  { id: 'mode', icon: '✎', title: '阅读 / 编辑切换（Ctrl+E）', run: () => {
-    if (!currentRel) { toast('先选一篇文档再编辑'); return; }
-    requestMode(mode === 'edit' ? 'read' : 'edit');
-  } },
-  { id: 'sidebar', icon: '☰', title: '侧边栏 三档切换（Ctrl+\\）', run: toggleSidebar },
-  { id: 'topbar', icon: '▤', title: '顶部工具栏 开/收（Ctrl+Shift+\\）', run: toggleTopbar },
-  // v2.7 R1：不再代理 btn-theme.click()——合成事件继续冒泡会撞上 document 级关闭监听，
-  // 面板刚开就被关（「闪一下设置不了」）。改为直调统一入口，并把悬浮球项本身当作定位锚。
-  { id: 'theme', icon: '◐', title: '主题面板', run: () => openThemePanel(fabMenuEl.querySelector('[data-act="theme"]')) },
-  { id: 'search', icon: '⌕', title: '搜索文档', run: () => { const s = el('search'); if (s) { ensureSideToolsOpen(); s.focus(); s.select(); } } },
-  // v2.9 P4-B：FAB 12 项调整——「快捷键一览」下架（状态栏入口仍在），换入顶栏同源的 AI 助手项；
-  // 生成中该项挂 ai-glow 光圈（syncAiEntry），active 跟随面板开合（syncFabItems）。
-  { id: 'ai', icon: '✧', title: 'AI 助手（Ctrl+Shift+A）', run: toggleAiPane },
-  { id: 'diary', icon: '✦', title: '打开今天日记', run: () => diaryEnsure(todayISOStr()) },
-  { id: 'random', icon: '⚄', title: '随机打开一篇', run: () => { const b = el('btn-random'); if (b) b.click(); } },
-  { id: 'new', icon: '＋', title: '新建文档（Ctrl+N）', run: () => { const b = el('btn-new-file'); if (b) b.click(); } },
-  { id: 'zen', icon: '⛶', title: '无干扰模式（Ctrl+Shift+Z）', run: () => { zenActive() ? exitZen() : enterZen(false); } },
-  { id: 'top', icon: '↑', title: '回到顶部', run: () => { if (readerEl) readerEl.scrollTo({ top: 0, behavior: 'smooth' }); } },
-];
-let fabOpen = false;
-function syncFabItems() {
-  if (!fabMenuEl) return;
-  const items = fabMenuEl.querySelectorAll('.fab-item');
-  items.forEach((b) => {
-    const act = FAB_ACTIONS.find((a) => a.id === b.dataset.act);
-    if (!act) return;
-    let on = false;
-    if (act.id === 'sidebar') on = sidebarLevelOf() !== 2; // v2.16 M3-a：level 0/1 均视为「侧栏可见」（level 2 全隐藏才灭）
-    else if (act.id === 'topbar') on = !settings.topbarCollapsed;
-    else if (act.id === 'mode') on = mode === 'edit';
-    else if (act.id === 'diary') on = view === 'diary';      // R3 新增
-    else if (act.id === 'zen') on = zenActive();             // R3 新增
-    else if (act.id === 'ai') on = aiPaneEl.classList.contains('open'); // v2.9 P4-B：跟随 AI 面板开合
-    b.classList.toggle('active', on);
-  });
-}
-// v2.8 #6：环几何常量收拢——摆项（fabPlaceItems）与 hover 命中判定必须用同一套数字与
-// 同一个「钳制后虚拟环心」，否则判定区和实际环错位（球贴边时环心已被向视口内平移）。
-const FAB_RING_R = 96;    // 环半径（与原 fabPlaceItems 内 R 一致）
-const FAB_ITEM_R = 17;    // 环项半径（项 34×34，定位时 -17 即半径）
-const FAB_SLACK = 21;     // 余量（阴影 + 手感缓冲，与原 M = R + 21 一致）
-function fabRingCenter() {
-  const vw = document.documentElement.clientWidth, vh = document.documentElement.clientHeight;
-  const fr = fabEl.getBoundingClientRect();
-  const cx = fr.left + fr.width / 2, cy = fr.top + fr.height / 2;
-  const M = FAB_RING_R + FAB_SLACK;
-  const vcx = Math.min(Math.max(cx, M), Math.max(M, vw - M));
-  const vcy = Math.min(Math.max(cy, M), Math.max(M, vh - M));
-  return { vcx, vcy };
-}
-function fabPlaceItems() {
-  const N = FAB_ACTIONS.length;
-  // v2.6 D8：坐标系统一。CSS 里 .fab-item 是 absolute、基准是 #fab-menu（钉在球心），
-  // 所以写入的必须是「相对球心的偏移」——v2.5 误写视口坐标，实际环心变成 2×球心。
-  // 视口钳制改在「虚拟环心」上做：球贴角时环心向视口内平移（环完整、12 项不重叠），而非逐项拍扁。
-  const R = FAB_RING_R;
-  const { vcx, vcy } = fabRingCenter();
-  const fr = fabEl.getBoundingClientRect();
-  const cx = fr.left + fr.width / 2, cy = fr.top + fr.height / 2;
-  const ox = vcx - cx, oy = vcy - cy; // 虚拟环心相对球心的平移量（球在视口内时为 0）
-  FAB_ACTIONS.forEach((a, i) => {
-    const ang = (i / N) * Math.PI * 2;
-    const dx = -Math.sin(ang) * R;
-    const dy = -Math.cos(ang) * R;
-    const b = fabMenuEl.querySelector('[data-act="' + a.id + '"]');
-    if (!b) return;
-    b.style.left = (ox + dx - 17) + 'px';
-    b.style.top = (oy + dy - 17) + 'px';
-  });
-}
-// v2.7 R6：滑入即展示的状态机
-//   fabOpen           浮层是否展开
-//   fabLocked         是否被点击锁定——锁定后指针移出不自动收（触屏无 hover，靠这条兜底）
-//   fabCloseTimer     移出后的延迟收起（180ms 消抖：穿越环上 12 项之间的空隙不误收）
-//   fabHoverSuppress  拖动结束后的短暂抑制，避免「拖完球就弹菜单」
-let fabLocked = false;
-let fabCloseTimer = null;
-let fabHoverSuppressUntil = 0;
-function cancelFabClose() {
-  if (fabCloseTimer) { clearTimeout(fabCloseTimer); fabCloseTimer = null; }
-}
-function scheduleFabClose() {
-  cancelFabClose();
-  if (fabLocked || !fabOpen) return;
-  fabCloseTimer = setTimeout(() => { if (!fabLocked) closeFab(); }, 180);
-}
-function openFab(withMask) {
-  fabOpen = true;
-  fabMenuEl.hidden = false;
-  fabPlaceItems();
-  requestAnimationFrame(() => fabMenuEl.classList.add('open'));
-  // v2.7 R6：滑入展开不挂遮罩——全屏遮罩会盖住环上空隙，指针扫过即被判「离开」而误收；
-  // 只有点击锁定态才挂遮罩（用于「点外部收起」）。
-  if (fabMaskEl) fabMaskEl.classList.toggle('open', !!withMask);
-  syncFabItems();
-  // v2.7 R4 菜单拖尾：沿 12 项弹出节奏逐项洒出粒子（滑入展开同样生效；减弱动效时自身短路）
-  try {
-    const r = fabEl.getBoundingClientRect();
-    FX.trail(r.left + r.width / 2, r.top + r.height / 2);
-  } catch (_) {}
-}
-function closeFab() {
-  fabOpen = false;
-  fabLocked = false;
-  // v2.9 P4（块 D §D4）：解除锁定态视觉（球回 1.08/hover 语义），与 fabLocked 同步
-  if (fabEl && fabEl.classList) fabEl.classList.remove('fab-locked');
-  cancelFabClose();
-  fabMenuEl.classList.remove('open');
-  if (fabMaskEl) fabMaskEl.classList.remove('open');
-  setTimeout(() => { if (!fabOpen) fabMenuEl.hidden = true; }, 180);
-}
-function toggleFab() {
-  if (fabLocked) { closeFab(); return; } // 已锁定 → 收起
-  fabLocked = true;                      // 未锁定（含滑入展开中）→ 锁定，并补挂遮罩
-  // v2.9 P4（块 D §D4）：锁定态球常显 scale(1.06)，不再叠加 hover 的 1.08（CSS 侧按特异性压过）
-  if (fabEl && fabEl.classList) fabEl.classList.add('fab-locked');
-  if (fabOpen) { if (fabMaskEl) fabMaskEl.classList.add('open'); }
-  else openFab(true);
-}
-function initFab() {
-  if (!fabEl || !fabBallEl || !fabMenuEl) return;
-  FAB_ACTIONS.forEach((a) => {
-    const b = document.createElement('button');
-    b.className = 'fab-item';
-    b.dataset.act = a.id;
-    b.title = a.title;
-    b.textContent = a.icon;
-    // v2.7 R1：stopPropagation 阻断冒泡到 document 级浮层关闭监听——否则本项刚打开的面板
-    // （主题面板等）会在同一次点击里被立刻关掉。
-    b.addEventListener('click', (e) => { e.stopPropagation(); closeFab(); a.run(); });
-    fabMenuEl.appendChild(b);
-  });
-  // v2.7 R6：click 与拖动分离——拖动落位后 pointerup 会置 suppressMoveClick，同一次手势不重复开合
-  let suppressMoveClick = false;
-  fabBallEl.addEventListener('click', () => { if (suppressMoveClick) return; toggleFab(); });
-  if (fabMaskEl) fabMaskEl.addEventListener('click', closeFab);
-  // v2.7 R6：滑入即展示——统一用 document mousemove 判定指针是否落在命中区内。
-  // 不用 mouseenter/mouseleave：从球经环上 12 项之间的空隙再回到环项时，子树的 mouseenter
-  // 不会二次触发，180ms 消抖窗口无法被续命，菜单会误收。
-  // v2.8 #6：命中区修正——现象：指针从球移向环项、途经项与项之间的空隙时菜单被误收。
-  // 根因：原判定只认 fabEl 子树（球+菜单 DOM），环带空隙处 e.target 是环外元素，被判
-  // 「离开」后 180ms 消抖续不上命，菜单在用户正要点击时收掉。
-  // 修法：命中区 = 球子树 ∪ 环带几何范围（以与摆项同一套「钳制后虚拟环心」为圆心，
-  // 半径 = R96 + 项半径17 + 余量21 = 134px）；环带内不收，移出整体范围才走消抖收起。
-  // 点击锁定（fabLocked）、拖动抑制（fabHoverSuppressUntil）、消抖时长均不受影响。
-  document.addEventListener('mousemove', (e) => {
-    if (fabLocked) return;
-    if (Date.now() < fabHoverSuppressUntil) return;
-    if (fabEl.contains(e.target)) {
-      cancelFabClose();
-      if (!fabOpen) openFab(false);
-    } else if (fabOpen) {
-      const { vcx, vcy } = fabRingCenter();
-      const d = Math.hypot(e.clientX - vcx, e.clientY - vcy);
-      if (d <= FAB_RING_R + FAB_ITEM_R + FAB_SLACK) cancelFabClose(); // 环带外沿之内=没离开
-      else scheduleFabClose();
-    }
-  });
-  // 拖动：>5px 位移算拖拽（不触发菜单）；位置记忆
-  let dragging = false, moved = false, sx = 0, sy = 0, ox = 0, oy = 0;
-  fabBallEl.addEventListener('pointerdown', (e) => {
-    dragging = true; moved = false;
-    // v2.9 P4（块 D §D4）：**指针按下即**挂拖动态（不是等位移超阈值）——
-    // 按下瞬间就要给出「抓住了、不再放大」的反馈；scale(1) 也避免位移手势被 scale 叠加成「变形」。
-    // CSS 侧 #fab.fab-dragging #fab-ball 以 (2,1,0) 压过 #fab-ball:hover 的 (1,1,0)。
-    if (fabEl && fabEl.classList) fabEl.classList.add('fab-dragging');
-    sx = e.clientX; sy = e.clientY;
-    const r = fabEl.getBoundingClientRect();
-    ox = r.left; oy = r.top;
-    try { fabBallEl.setPointerCapture(e.pointerId); } catch {}
-  });
-  fabBallEl.addEventListener('pointermove', (e) => {
-    if (!dragging) return;
-    const dx = e.clientX - sx, dy = e.clientY - sy;
-    if (!moved && Math.hypot(dx, dy) < 5) return;
-    moved = true;
-    // v2.9 P4（块 D §D4）：拖动期强制 scale(1)（稳定视觉基准，位移手势不被 scale 叠加成「变形」）；
-    // 反馈改用 opacity:1 + 阴影加深。类挂 #fab 容器，与 CSS #fab.fab-dragging #fab-ball 对应。
-    if (fabEl && fabEl.classList) fabEl.classList.add('fab-dragging');
-    const vw = document.documentElement.clientWidth, vh = document.documentElement.clientHeight;
-    const x = Math.min(Math.max(ox + dx, 4), vw - 44);
-    const y = Math.min(Math.max(oy + dy, 4), vh - 44);
-    fabEl.style.left = x + 'px';
-    fabEl.style.top = y + 'px';
-    fabEl.style.right = 'auto';
-    fabEl.style.bottom = 'auto';
-  });
-  fabBallEl.addEventListener('pointerup', () => {
-    dragging = false;
-    // v2.9 P4（块 D §D4）：拖动期 = suppressMoveClick 生命周期（口径见下）。松手后球仍压在指针下
-    //   （#fab-ball:hover 生效），若此刻就摘类会被 1.08 顶出一次「落位跳变」→ 故与抑制窗口同寿，
-    //   窗口关闭时一并摘；未构成拖动（按下即抬起、无抑制窗口）则当场摘。
-    if (moved) {
-      // v2.7 R6：拖动即移动，不当作点击；顺带抑制「拖完就滑入展开」
-      suppressMoveClick = true;
-      setTimeout(() => {
-        suppressMoveClick = false;
-        if (fabEl && fabEl.classList) fabEl.classList.remove('fab-dragging');
-      }, 0);
-      fabHoverSuppressUntil = Date.now() + 400;
-      // v2.5 R9 跳跃确认：落位弹跳一次
-      fabBallEl.classList.remove('anim-bounce');
-      void fabBallEl.offsetWidth;
-      fabBallEl.classList.add('anim-bounce');
-      fabBallEl.addEventListener('animationend', () => fabBallEl.classList.remove('anim-bounce'), { once: true });
-      try { localStorage.setItem('glean.fab.pos', JSON.stringify({ x: fabEl.style.left, y: fabEl.style.top })); } catch {}
-    } else if (fabEl && fabEl.classList) {
-      fabEl.classList.remove('fab-dragging'); // 未构成拖动：无抑制窗口，当场摘
-    }
-  });
-  // 位置恢复
-  try {
-    const pos = JSON.parse(localStorage.getItem('glean.fab.pos') || 'null');
-    if (pos && pos.x && pos.y) { fabEl.style.left = pos.x; fabEl.style.top = pos.y; fabEl.style.right = 'auto'; fabEl.style.bottom = 'auto'; }
-  } catch {}
-}
-
 // ==================================================================
 // v2.4 F2 脑图预览：md 结构 → markmap（本地库，单色 accent 树）
 // ==================================================================
@@ -12593,6 +12353,13 @@ function diaryWeekday(iso) {
   const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
   return '周' + '日一二三四五六'[d.getDay()];
 }
+
+// v2.16 M5-a：本函数原定义在 FAB 段内（随 #fab 退役一并迁出）——Cmd+K「打开今天日记」项继续使用。
+// v2.5 R3：6 项扩 12 项环绕一圈（360° 均布）；新增动作全部复用现有 handler
+const todayISOStr = () => {
+  const t = new Date(), p = (n) => String(n).padStart(2, '0');
+  return t.getFullYear() + '-' + p(t.getMonth() + 1) + '-' + p(t.getDate());
+};
 function diaryEnsure(dateISO) {
   const tpl = settings.diaryTemplate || DEFAULT_DIARY_TPL;
   return window.api.diaryEnsure(dateISO, tpl).then(async (r) => {
@@ -13018,7 +12785,7 @@ function setTodoItemVisual(el, done) {
  *   §C2 互斥规则：卡身 transform 已被块 C 的双通道变量（--card-ty / --card-sc）占死，
  *   animation 会整段覆盖 transform —— 挂上去会把悬停位移 / 焦点缩放顶掉。
  *   勾选框是独立元素、不在卡身 transform 通道上，两者互不干扰。
- * 手法沿用 fabBallEl 那套「remove → 强制回流 → add → animationend 摘类 {once:true}」，同类可重放。
+ * 手法沿用旧悬浮球那套「remove → 强制回流 → add → animationend 摘类 {once:true}」，同类可重放。
  * 减弱动效：全局闸把 animation-duration 压成 0s → 弹跳自动取消（0s 动画仍会派发 animationend，
  *   摘类不漏），勾选框终态与条目行 0.55 降权照常瞬时生效（§C5「去掉动、保住变」）。
  */
@@ -13569,11 +13336,10 @@ async function openHistoryPanel(rel) {
   setInterval(updateClock, 30000);
   // 无干扰状态恢复（启动静默进入，不弹 toast）
   if (settings.zen) enterZen(true);
-  // v2.4 C1–C3：收纳状态恢复 + 悬浮球初始化
+  // v2.4 C1–C3：收纳状态恢复（悬浮球初始化已随 #fab 退役移除）
   applyCollapse();
   applySideFold(); // v2.6 R11：侧栏工具区折叠态恢复
   applyTopbarCompact(); // v2.5 R1：顶栏次级控件收纳恢复
-  initFab();
   // v2.11 R-B4a：AI 悬浮窗几何恢复（settings.aiPaneRect；无则默认 800×600 靠右落位）
   applyAiPaneRect();
   // v2.11 R-B8：AI 停靠态恢复（settings.aiPaneDock = {side,w}；null = 保持浮层）——在浮层落位之后，

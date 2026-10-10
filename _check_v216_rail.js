@@ -119,13 +119,13 @@ const TG = sliceBetween(R, 'function toggleSidebar() {', '\n}');
 ok(/const next = \(sidebarLevelOf\(\) \+ 1\) % 3;/.test(TG), 'C1 ★ 三档循环 (level + 1) % 3');
 ok(/persist\(\{ sidebarLevel: next, sidebarCollapsed: next === 2 \}\);/.test(TG),
   'C2 ★ persist 同时落 sidebarLevel 与派生 sidebarCollapsed');
-ok(/applyCollapse\(\);/.test(TG) && /syncFabItems\(\);/.test(TG), 'C3 仍走 applyCollapse + syncFabItems（收口不变）');
+ok(/applyCollapse\(\);/.test(TG), 'C3 仍走 applyCollapse（收口不变；syncFabItems 调用已随 #fab 退役）');
 // v2.16 M3-a 修（team-lead 裁定）：入口分流 —— #tb-sidebar-toggle / Ctrl+\ 走三档循环；
 //   #btn-sb-restore 的 » = 「恢复完整」，固定回 level 0（点击不得再进 level 2）
 const eTb = /if \(tbSidebarToggleEl\) tbSidebarToggleEl\.addEventListener\('click', \(e\) => \{ e\.stopPropagation\(\); toggleSidebar\(\); \}\);/.test(R);
 const eKey = /if \(e\.shiftKey\) toggleTopbar\(\);\s*else toggleSidebar\(\);/.test(R);
 // #btn-sb-restore 监听体（从 addEventListener 到 syncFabItems(); });）
-const RESTORE_BODY = (R.match(/if \(btnSbRestore\) btnSbRestore\.addEventListener\('click'[\s\S]*?syncFabItems\(\);\s*\}\);/) || [''])[0];
+const RESTORE_BODY = (R.match(/if \(btnSbRestore\) btnSbRestore\.addEventListener\('click'[\s\S]*?applyCollapse\(\);\s*\}\);/) || [''])[0];
 ok(eTb && eKey, 'C4a ★ #tb-sidebar-toggle 与 Ctrl+\\ 走三档循环（只调 toggleSidebar()）', 'tb=' + eTb + ' key=' + eKey);
 ok(RESTORE_BODY.length > 50 && /persist\(\{ sidebarLevel: 0, sidebarCollapsed: false \}\);/.test(RESTORE_BODY),
   'C4b ★ #btn-sb-restore 点击 = 回 level 0（persist sidebarLevel:0 + 派生 sidebarCollapsed:false 同时写）');
@@ -136,15 +136,15 @@ hasTeeth('C1 三档循环',
   (src) => /const next = \(sidebarLevelOf\(\) \+ 1\) % 3;/.test(src),
   R, R.replace('const next = (sidebarLevelOf() + 1) % 3;', 'const next = settings.sidebarCollapsed ? 0 : 2;'));
 hasTeeth('C4b » 回 level 0',
-  (src) => (src.match(/if \(btnSbRestore\) btnSbRestore\.addEventListener\('click'[\s\S]*?syncFabItems\(\);\s*\}\);/) || [''])[0].indexOf('sidebarLevel: 0') >= 0,
+  (src) => (src.match(/if \(btnSbRestore\) btnSbRestore\.addEventListener\('click'[\s\S]*?applyCollapse\(\);\s*\}\);/) || [''])[0].indexOf('sidebarLevel: 0') >= 0,
   R, R.replace('persist({ sidebarLevel: 0, sidebarCollapsed: false }); // 派生量必须同时写（applyCollapse 依赖）',
     'persist({ sidebarLevel: (sidebarLevelOf() + 1) % 3, sidebarCollapsed: (sidebarLevelOf() + 1) % 3 === 2 });'));
 hasTeeth('C5 » 脱离循环',
   (src) => {
-    const b = (src.match(/if \(btnSbRestore\) btnSbRestore\.addEventListener\('click'[\s\S]*?syncFabItems\(\);\s*\}\);/) || [''])[0];
+    const b = (src.match(/if \(btnSbRestore\) btnSbRestore\.addEventListener\('click'[\s\S]*?applyCollapse\(\);\s*\}\);/) || [''])[0];
     return b.length > 50 && b.indexOf('toggleSidebar()') < 0;
   },
-  R, R.replace("  syncFabItems();\n});\n// v2.16 M2-b2：顶栏左区常驻", "  syncFabItems();\n  toggleSidebar();\n});\n// v2.16 M2-b2：顶栏左区常驻"));
+  R, R.replace("  persist({ sidebarLevel: 0, sidebarCollapsed: false }); // 派生量必须同时写（applyCollapse 依赖）", "  persist({ sidebarLevel: 0, sidebarCollapsed: false }); // 派生量必须同时写（applyCollapse 依赖）\n  toggleSidebar();"));
 
 // ============================================================================
 section('D. 圆标条：#rail-dots 容器 + renderRailDots()');
@@ -233,25 +233,41 @@ hasTeeth('E5 rail-dots 可滚',
   S, S.replace('  overflow-y: auto;\n  overflow-x: hidden;\n  padding: 6px 0;\n}', '  overflow: hidden;\n  padding: 6px 0;\n}'));
 
 // ============================================================================
-section('F. 文案同步 + 宽度不动 + FAB 仍 12 项');
+section('F. 文案同步 + 宽度不动 + M5-a 反向钉（#fab 退役）');
 // ============================================================================
 ok(/label: '侧边栏 三档切换'/.test(R), 'F1 SHORTCUTS 的 Ctrl+\\ 文案 = 侧边栏 三档切换');
-ok(/title: '侧边栏 三档切换（Ctrl\+\\\\）'/.test(R), 'F2 FAB_ACTIONS 的 sidebar title 同步');
+ok(/\{ id: 'sidebar',[\s\S]{0,150}?run: \(\) => toggleSidebar\(\)/.test(R), 'F2 ★ CMD_ITEMS「侧栏」项在场且转调 toggleSidebar()（原 FAB title 已随 #fab 退役）');
 ok(/label: '侧栏 三档切换'/.test(R), 'F3 命令面板「布局」组 label 同步');
-const fabBlock = sliceBetween(R, 'const FAB_ACTIONS = [', '];');
-ok((fabBlock.match(/\{ id: '/g) || []).length === 12, 'F4 ★ FAB_ACTIONS 仍恰 12 项',
-  'n=' + (fabBlock.match(/\{ id: '/g) || []).length);
+// M5-a ★ 反向钉：原 FAB_ACTIONS「仍恰 12 项」断言随数据删除。
+ok(!/const FAB_ACTIONS/.test(R), 'F4 ★ M5-a：#fab 退役 → renderer.js 无 FAB_ACTIONS 残留');
 ok(/id="tb-sidebar-toggle" class="tb-ic" title="侧栏 三档切换（Ctrl\+\\）"/.test(H),
   'F5 #tb-sidebar-toggle title 同步（index.html）');
 ok(/id="btn-sb-restore" class="hidden" title="展开侧栏（回完整卡片列）"/.test(H),
   'F6 ★ #btn-sb-restore title = 「展开侧栏（回完整卡片列）」（不再暗示 Ctrl+\\ 循环 —— » 语义是恢复完整）');
 // v2.16 M3-b：设计稿把卡片列由 320px 收窄为 264px → 本行改钉 264px（本断言语义是「宽度在本稿落定」）
 ok(/:root \{ --sidebar-w: 264px; \}/.test(S), 'F7 ★ --sidebar-w 已按 M3-b 收窄为 264px（设计稿轻卡片列）');
-ok(/if \(act\.id === 'sidebar'\) on = sidebarLevelOf\(\) !== 2;/.test(R),
-  'F8 FAB sidebar 选中态改判 level !== 2（level 0/1 均视为可见）');
-hasTeeth('F4 恰 12 项',
-  (src) => (sliceBetween(src, 'const FAB_ACTIONS = [', '];').match(/\{ id: '/g) || []).length === 12,
-  R, R.replace("const FAB_ACTIONS = [", "const FAB_ACTIONS = [\n  { id: 'x', icon: 'x', title: 'x', run: () => {} },"));
+// M5-a：#fab 退役 → syncFabItems 的 sidebar active 判定已随函数删除（F8 原断言移除）。
+// M5-a ★ 反向钉（带牙）：#fab 已退役——DOM / CSS / JS 三处零残留；把对应字符串塞回副本必须翻红。
+ok(!/const FAB_ACTIONS/.test(R), 'M5-a R1 renderer.js 无 FAB_ACTIONS 残留');
+ok(!/function initFab|initFab\(\)/.test(R), 'M5-a R2 renderer.js 无 initFab 残留');
+ok(!/fabPlaceItems|fabRingCenter|syncFabItems|openFab|closeFab|toggleFab/.test(R), 'M5-a R3 renderer.js 无 FAB 函数残留');
+ok(!/fabEl|fabBallEl|fabMenuEl|fabMaskEl/.test(R), 'M5-a R4 renderer.js 无 FAB 句柄残留');
+ok(H.indexOf('id="fab"') < 0 && H.indexOf('fab-ball') < 0 && H.indexOf('fab-menu') < 0, 'M5-a R5 index.html 无 #fab 子树');
+ok(!/\.fab-ball|\.fab-item|#fab\b|#fab-menu|#fab-mask/.test(S), 'M5-a R6 styles.css 无 .fab-* / #fab* 残留');
+ok(H.indexOf('id="sidebar-hotzone"') >= 0 && H.indexOf('id="topbar-hotzone"') >= 0, 'M5-a R7 ★ .edge-hotzone 两条未被误删');
+ok(typeof todayISOStr !== 'undefined' || /const todayISOStr/.test(R), 'M5-a R8 ★ todayISOStr 未随 FAB 段被删');
+hasTeeth('M5-a R1 FAB_ACTIONS 无残留',
+  (src) => !/const FAB_ACTIONS/.test(src),
+  R, R + "\nconst FAB_ACTIONS = [];");
+hasTeeth('M5-a R3 FAB 函数无残留',
+  (src) => !/fabPlaceItems|fabRingCenter|syncFabItems|openFab|closeFab|toggleFab/.test(src),
+  R, R + "\nfunction fabPlaceItems() {}");
+hasTeeth('M5-a R5 index.html 无 #fab 子树',
+  (src) => src.indexOf('id="fab"') < 0 && src.indexOf('fab-ball') < 0 && src.indexOf('fab-menu') < 0,
+  H, H.replace('</body>', '<div id="fab" class="fab-ball"></div>\n</body>'));
+hasTeeth('M5-a R6 styles.css 无 .fab-* 残留',
+  (src) => !/\.fab-ball|\.fab-item|#fab\b|#fab-menu|#fab-mask/.test(src),
+  S, S + "\n.fab-ball { display: none; }");
 
 // ============================================================================
 console.log('\n============================================');

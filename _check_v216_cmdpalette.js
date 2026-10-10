@@ -141,16 +141,13 @@ hasTeeth('3g SHORTCUTS「命令面板 = Ctrl K」',
   R, R.replace("{ keys: ['Ctrl', 'K'], label: '命令面板' }", "{ keys: ['Ctrl', 'Shift', 'Q'], label: '命令面板' }"));
 
 // ============================================================================
-section('4. FAB_ACTIONS 仍恰好 12 项且无 shortcuts（回归防线）');
+section('4. M5-a 反向钉：#fab 退役（原 FAB_ACTIONS 12 项断言已随数据删除）');
 // ============================================================================
-{
-  const i = R.indexOf('const FAB_ACTIONS = [');
-  const j = R.indexOf('];', i);
-  const FA = R.slice(i, j);
-  const n = (FA.match(/\{ id: '/g) || []).length;
-  ok(n === 12, '★ FAB_ACTIONS 仍 12 项（_check_v29.js:561 硬钉）', 'n=' + n);
-  ok(!/id: 'shortcuts'/.test(FA), '★ FAB_ACTIONS 无 id: \'shortcuts\'（已下架）');
-}
+ok(!/const FAB_ACTIONS/.test(R) && !/fabPlaceItems|fabRingCenter|syncFabItems/.test(R),
+  'M5-a：renderer.js 无 FAB_ACTIONS / FAB 布局函数残留（#fab 退役）');
+ok(!/\.fab-ball|\.fab-item|#fab\b|#fab-menu|#fab-mask/.test(S), 'M5-a：styles.css 无 .fab-* / #fab* 残留');
+ok(H.indexOf('id="fab"') < 0 && H.indexOf('sidebar-hotzone') >= 0,
+  'M5-a：index.html 无 #fab 子树且 .edge-hotzone 保留');
 
 // ============================================================================
 section('5. TOPBAR_SECONDARY 7 个 id 仍全部存在（M2-a 不许动顶栏）');
@@ -184,7 +181,7 @@ const LITCOLOR_RE = /#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/;
 ok(!LITCOLOR_RE.test(SEG_NC), '7b ★ 本段零字面色值（全走变量表）',
   LITCOLOR_RE.test(SEG_NC) ? '命中: ' + (SEG_NC.match(LITCOLOR_RE) || [])[0] : 'clean');
 ok(/color-mix\(in srgb, var\(--text\)/.test(SEG_NC), '7c 遮罩半透明走既有 color-mix 口径（照抄同族）');
-ok(/\.cmd-palette \{[\s\S]{0,220}?z-index: 45;/.test(SEG_NC), '7d z-index 45（高于 fab-mask 43，低于 modal-mask 50）');
+ok(/\.cmd-palette \{[\s\S]{0,220}?z-index: 45;/.test(SEG_NC), '7d z-index 45（高于 toast 40，低于 modal-mask 50）');
 ok(/width: min\(560px, 92vw\);/.test(SEG_NC) && /max-height: min\(420px, 70vh\);/.test(SEG_NC),
   '7e 面板尺寸 width min(560px,92vw) / max-height min(420px,70vh)');
 ok(/overflow-y: auto/.test(SEG_NC), '7f 列表区内部滚动（overflow-y:auto）');

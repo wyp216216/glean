@@ -694,28 +694,8 @@ const F = (name) => sandbox[name];
   await sleep(10);
   ok(sandbox.document.body.dataset.reducedMotion === undefined, '系统回退 → 闸随系统关闭');
 
-  // ================= v2.6 补断言：D8 环形坐标系行为级 =================
-  console.log('\n--- v2.6 补断言：D8 FAB 环形坐标 ---');
-  await sleep(30); // init 微任务链跑完（initFab 建 12 项）
-  const fabElS = elById('fab');
-  // 球放视口中央：getBoundingClientRect 可观测 stub
-  fabElS.getBoundingClientRect = () => ({ left: 680, top: 430, right: 720, bottom: 470, width: 40, height: 40 });
-  sandbox.document.documentElement.clientWidth = 1400;
-  sandbox.document.documentElement.clientHeight = 900;
-  F('fabPlaceItems')();
-  const fabBtns = elById('fab-menu').children.filter((c) => c.dataset && c.dataset.act);
-  ok(fabBtns.length === 12, 'FAB 菜单 12 项已建（属性选择器 stub 生效）', 'n=' + fabBtns.length);
-  let maxAbs = 0, minL = Infinity, maxL = -Infinity, badNaN = false;
-  for (const b of fabBtns) {
-    const l = parseFloat(b.style.left), t = parseFloat(b.style.top);
-    if (Number.isNaN(l) || Number.isNaN(t)) { badNaN = true; break; }
-    maxAbs = Math.max(maxAbs, Math.abs(l), Math.abs(t));
-    minL = Math.min(minL, l); maxL = Math.max(maxL, l);
-  }
-  ok(!badNaN && maxAbs <= 113, 'D8：12 项 style.left/top 全为相对球心偏移（|值| ≤ R+项半径=113）',
-    'max|v|=' + maxAbs);
-  ok(!badNaN && maxL < 300 && minL > -300, 'D8：无视口坐标残留（球心 700 处不再出现 ±583+ 的旧值）',
-    `[${minL}, ${maxL}]`);
+  // ================= v2.6 D8 环形坐标系：已随 v2.16 M5-a #fab 退役移除 =================
+  console.log('\n--- v2.6 D8 FAB 环形坐标：已随 #fab 退役移除（反向钉见 _check_v27.js） ---');
 
   // ================= 汇总 =================
   console.log('\n' + '='.repeat(60));

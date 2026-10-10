@@ -84,39 +84,7 @@ ok(/function toggleSideFold\(\) \{[\s\S]{0,200}?persist\(\{ sidebarPanelFold/.te
   '#5 折叠状态持久化（settings.sidebarPanelFold）');
 ok(/收起侧栏内容/.test(R) && /展开侧栏内容/.test(R), '#5 折叠钮文案同步新作用域');
 
-console.log('  --- A5. #6 FAB hover 命中区 ---');
-ok(/const FAB_RING_R = 96;/.test(R) && /const FAB_ITEM_R = 17;/.test(R) && /const FAB_SLACK = 21;/.test(R),
-  '#6 环几何常量收拢（R96/项半径17/余量21，摆项与判定共用同一套数字）');
-ok(/function fabRingCenter\(\) \{[\s\S]{0,500}?const vcx = Math\.min\(Math\.max\(cx, M\), Math\.max\(M, vw - M\)\);/.test(R),
-  '#6 钳制后虚拟环心在 fabRingCenter（贴角时判定必须用平移后的环心，与摆项同坐标系）');
-ok(/fabPlaceItems\(\) \{[\s\S]{0,300}?fabRingCenter\(\)/.test(R) || /const \{ vcx, vcy \} = fabRingCenter\(\);[\s\S]{0,400}?FAB_ACTIONS\.forEach/.test(R),
-  '#6 fabPlaceItems 改用 fabRingCenter（单一数据源，不再各算各的）');
-ok(/const \{ vcx, vcy \} = fabRingCenter\(\);[\s\S]{0,200}?Math\.hypot\(e\.clientX - vcx, e\.clientY - vcy\)[\s\S]{0,100}?FAB_RING_R \+ FAB_ITEM_R \+ FAB_SLACK\) cancelFabClose\(\)/.test(R),
-  '#6 命中区=球∪环带几何（hypot ≤ R+项半径+余量 → cancelFabClose），环带空隙不再被判离开');
-ok(/fabEl\.contains\(e\.target\)/.test(R) && /if \(fabLocked\) return;/.test(R) && /fabHoverSuppressUntil\) return;/.test(R)
-  && /if \(!fabLocked\) closeFab\(\); \}, 180\)/.test(R),
-  '#6 球子树开启路径 / fabLocked 守卫 / 拖动抑制 / 180ms 消抖均保持');
-
-console.log('\n  --- A6. #7 悬浮球移入波纹（规范二） ---');
-const zone78 = S.slice(S.indexOf('v2.3 动效区 begin'), S.indexOf('v2.3 动效区 end'));
-ok(/--motion-ripple:\s*480ms/.test(zone78) && /--motion-ripple-gap:\s*90ms/.test(zone78),
-  '#7 新增 Token --motion-ripple:480ms / --motion-ripple-gap:90ms 落在 v2.3 动效区 :root');
-ok(/@keyframes fab-ripple-main \{[\s\S]*?scale\(3\);[\s\S]*?\n\}/.test(S) && /@keyframes fab-ripple-sub \{[\s\S]*?scale\(2\.2\);[\s\S]*?\n\}/.test(S),
-  '#7 主圈 keyframes 40→120px（scale 1→3）+ 次圈 40→88px（scale 1→2.2）');
-ok(/\.fab-ball:hover::after \{ animation: fab-ripple-main var\(--motion-ripple\) var\(--ease-out\); \}/.test(S)
-  && /\.fab-ball:hover::before \{ animation: fab-ripple-sub var\(--motion-ripple\) var\(--ease-out\) var\(--motion-ripple-gap\); \}/.test(S),
-  '#7 主圈 ::after / 次圈 ::before，错峰走 var(--motion-ripple-gap)');
-ok(!/fab-ripple-(main|sub)[^;]*infinite/.test(S), '#7 :hover 单次不循环（无 infinite）');
-ok(/\.fab-ball::before,\s*\n\.fab-ball::after \{[^}]*border:\s*2px solid var\(--accent\);[^}]*pointer-events:\s*none;/.test(S),
-  '#7 两圈共用描边 2px var(--accent) + pointer-events:none（不抢球/环项命中）');
-ok(!/animation-fill-mode/.test(S), '#7 不用 animation-fill-mode（基础态 opacity:0 + 终态 0，无残留静环）');
-ok(/body\[data-reduced-motion\] \.fab-ball::before,\s*\nbody\[data-reduced-motion\] \.fab-ball::after \{ display: none; \}/.test(S),
-  '#7 减弱动效·应用内闸：display:none 短路（不压 0s，避免 0.45 首帧闪一帧）');
-ok(/@media \(prefers-reduced-motion: reduce\) \{\s*\.fab-ball::before,\s*\.fab-ball::after \{ display: none; \}/.test(S),
-  '#7 减弱动效·系统闸：display:none 短路（双闸齐备，一票否决）');
-ok(/<button id="fab-ball" class="fab-ball"/.test(H),
-  '#7 #fab-ball 带 .fab-ball 类名（动效区禁 id 选择器：类似三位十六进制的 id 会被色值扫描误判）');
-
+// M5-a ★：A5「#6 FAB hover」+ A6「#7 悬浮球波纹」整组随 v2.16 M5-a #fab 退役移除（反向钉见 _check_v27.js）。
 console.log('\n  --- A7. #8 列表条目卡片化（规范三） ---');
 ok(/\.item \{[^}]*padding:\s*12px 14px;[^}]*border-radius:\s*10px;[^}]*background:\s*var\(--bg\);[^}]*border:\s*1px solid var\(--line\);/.test(S),
   '#8 .item 卡：padding 12px 14px / 圆角 10px / --bg 底 / 1px --line 描边');
@@ -138,17 +106,7 @@ ok(/body\[data-reduced-motion\] \.item:hover,[\s\S]{0,140}?transform: none; \}/.
   'P4 §C5 reduced-motion 取消位移/缩放（保留描边/阴影/焦点环——本条只动 transform）');
 ok(/\.todo-item \{[^}]*opacity var\(--motion-normal\) var\(--ease-out\);[^}]*\}/.test(S),
   'P4 §C1 .todo-item 补 opacity 过渡（勾选后 .done 的 0.55 降权不再瞬时跳变）');
-ok(/#fab-ball:hover \{ opacity: 1; transform: scale\(1\.08\); \}/.test(S),
-  'P4 §D1 主球 hover 1.06 → 1.08（时长/缓动沿用 --motion-fast + --ease-out，主球不回弹）');
-ok(/#fab-menu\.open \.fab-item:hover \{[\s\S]{0,220}?transform: scale\(1\.18\);/.test(S)
-  && /#fab-menu\.open \.fab-item:hover \{[\s\S]{0,320}?transition-duration: var\(--motion-fast\);/.test(S),
-  'P4 §D1 环项 hover 1.18（带 #fab-menu.open 前缀压过基准 1,2,0；hover 期时长 --motion-fast）');
-ok(/#fab-menu\.open \.fab-item:active \{[\s\S]{0,180}?transform: scale\(0\.95\);/.test(S)
-  && /#fab-menu\.open \.fab-item:active \{[\s\S]{0,260}?transition-duration: var\(--motion-press\);[\s\S]{0,80}?transition-timing-function: var\(--ease-out\);/.test(S),
-  'P4 §D1 环项按压 0.95（--motion-press + --ease-out）');
-ok(/#fab\.fab-dragging #fab-ball \{ transform: scale\(1\); opacity: 1;/.test(S)
-  && /#fab\.fab-locked #fab-ball \{ transform: scale\(1\.06\); opacity: 1; \}/.test(S),
-  'P4 §D4 拖动期强制 scale(1)（「抓住」用 opacity+阴影）/ 锁定态常显 1.06（不叠加 hover 1.08）');
+// M5-a：P4 §D1/§D4（主球 hover 1.08 / 环项 1.18 / 拖动 scale(1) / 锁定 1.06）断言随 #fab 退役移除。
 ok(/\.item::after \{[^}]*box-shadow:\s*0 4px 12px var\(--shadow\);[^}]*opacity:\s*0;[^}]*transition:\s*opacity var\(--motion-normal\) var\(--ease-out\);/.test(S)
   && /\.item:hover::after \{ opacity: 1; \}/.test(S),
   '#8 hover 阴影走烘焙 ::after（阴影只 var(--shadow)，动画只动 opacity）');
@@ -428,8 +386,6 @@ elById('reader').clientWidth = 900; // 预览可用（≥720）
 ['modal-mask', 'toc-panel', 'theme-panel', 'insert-panel', 'ctx-menu', 'cal-panel', 'shortcut-panel']
   .forEach((id) => elById(id).classList.add('hidden'));
 // DOM 血缘补线（stub 的 getElementById 各元素无父子关系，真实 HTML 里是嵌套的）：
-elById('fab').appendChild(elById('fab-ball'));
-elById('fab').appendChild(elById('fab-menu'));
 elById('ai-pane').appendChild(elById('ai-head'));
 elById('ai-head').appendChild(elById('ai-close'));
 elById('ai-head').appendChild(elById('ai-cfg'));
@@ -532,56 +488,7 @@ const F = (name) => sandbox[name];
   elById('btn-lib-path').click();
   ok(sandbox.document.body.classList.contains('side-tools-folded') === true, '#5 再点再折（开合可反复）');
 
-  // ---------- #6 FAB hover 命中序列 ----------
-  console.log('\n--- C4. #6 悬浮球 hover 命中序列 ---');
-  await sleep(30); // initFab 建 12 项
-  const fabS = elById('fab');
-  // 球放视口中央（1400×900），环心=球心不触发钳制
-  fabS.getBoundingClientRect = () => ({ left: 680, top: 430, right: 720, bottom: 470, width: 40, height: 40 });
-  sandbox.document.documentElement.clientWidth = 1400;
-  sandbox.document.documentElement.clientHeight = 900;
-  const menuS = elById('fab-menu');
-  const outside = elById('reader');
-  const seq = [];
-  // ① 悬停球 → 展开
-  fire('document', 'mousemove', { target: elById('fab-ball'), clientX: 700, clientY: 450 });
-  await sleep(20);
-  seq.push(menuS.classList.contains('open'));
-  // ② 球 → 环带空隙（环上，非任何元素上，d=96 ≤134）→ 不收
-  fire('document', 'mousemove', { target: outside, clientX: 796, clientY: 450 });
-  await sleep(300); // 超过 180ms 消抖窗
-  seq.push(menuS.classList.contains('open'));
-  // ③ 空隙 → 环项（fab-menu 子树）→ 不收
-  const anItem = menuS.querySelector('[data-act="save"]') || menuS.children.find((c) => c.dataset && c.dataset.act);
-  fire('document', 'mousemove', { target: anItem, clientX: 796, clientY: 450 });
-  await sleep(300);
-  seq.push(menuS.classList.contains('open'));
-  ok(seq.every(Boolean), '#6 序列 球→空隙→环项：菜单全程不收（bug 现象即 ② 被误收）', JSON.stringify(seq));
-  // ④ 移出球+环整体（d=150 >134）→ 消抖收起
-  fire('document', 'mousemove', { target: outside, clientX: 850, clientY: 450 });
-  await sleep(300);
-  ok(menuS.classList.contains('open') === false, '#6 移出球+环整体 → 180ms 消抖后收起');
-  // ⑤ 贴角钳制：球放 (0,0)，虚拟环心被钳到 (117,117)，判定必须用钳后环心
-  fabS.getBoundingClientRect = () => ({ left: 0, top: 0, right: 40, bottom: 40, width: 40, height: 40 });
-  fire('document', 'mousemove', { target: elById('fab-ball'), clientX: 20, clientY: 20 });
-  await sleep(20);
-  const openedCorner = menuS.classList.contains('open');
-  fire('document', 'mousemove', { target: outside, clientX: 213, clientY: 117 }); // d=96（钳后环心）→ 不收
-  await sleep(300);
-  const keptCorner = menuS.classList.contains('open');
-  fire('document', 'mousemove', { target: outside, clientX: 257, clientY: 117 }); // d=140 >134 → 收
-  await sleep(300);
-  ok(openedCorner && keptCorner && menuS.classList.contains('open') === false,
-    '#6 贴角钳制：判定用钳后虚拟环心（(213,117) 不收、(257,117) 收）',
-    `open=${openedCorner} keep=${keptCorner} closed=${!menuS.classList.contains('open')}`);
-  // ⑥ 点击锁定后行为不变：锁定态移出不自动收
-  fire('document', 'mousemove', { target: elById('fab-ball'), clientX: 20, clientY: 20 });
-  await sleep(20);
-  elById('fab-ball').click(); // toggleFab → 锁定
-  fire('document', 'mousemove', { target: outside, clientX: 800, clientY: 800 });
-  await sleep(300);
-  ok(menuS.classList.contains('open') === true, '#6 点击锁定后移出不自动收（锁定行为保持）');
-
+  // ---------- #6 FAB hover 命中序列：已随 v2.16 M5-a #fab 退役移除（反向钉见 _check_v27.js） ----------
   // ---------- #4 待办视图：渲染 / 筛选 / 折叠 / 键盘 / 写闸协调 ----------
   console.log('\n--- C5. #4 待办独立视图（规范五） ---');
   // v2.9 P2 修订：入口从 .view-toggle 的 #btn-view-todo 迁到 #type-dock 第四行（.type-row）。

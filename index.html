@@ -453,19 +453,9 @@
   <canvas id="fx-layer" aria-hidden="true"></canvas>
   <div id="toast" class="toast-stack"></div>
 
-  <!-- v2.4 C1–C3 界面收纳：边缘热区（仅对应区域收起时出现）+ 悬浮球 -->
+  <!-- v2.4 C1–C3 界面收纳：边缘热区（仅对应区域收起时出现） -->
   <div id="sidebar-hotzone" class="edge-hotzone" title="展开侧边栏（Ctrl+\）"></div>
   <div id="topbar-hotzone" class="edge-hotzone" title="展开顶部工具栏（Ctrl+Shift+\）"></div>
-  <div id="fab-mask"></div>
-  <div id="fab">
-    <!-- v2.7 R4 悬浮球氛围：待机呼吸光晕 + 缓慢上浮的微光粒（纯 CSS，零 JS 常驻开销） -->
-    <span class="fab-aura" aria-hidden="true"></span>
-    <span class="fab-motes" aria-hidden="true"><i></i><i></i><i></i></span>
-    <div id="fab-menu" class="fab-menu" hidden></div>
-    <!-- v2.8 #7：fab-ball 类名为动效区（v2.3 zone）专用别名——该区禁 # 开头的 id 选择器，
-         因 "#fab" 会被动效区色值扫描（#[0-9A-Fa-f]{3,8}）误判为裸色值。id 仍是 #fab-ball，行为不变。 -->
-    <button id="fab-ball" class="fab-ball" title="快捷操作（可拖动，滑入即展开）">✦</button>
-  </div>
 
   <!-- 无干扰模式：顶部 24px 热区 + 精简浮条（z-index 22，02 §3.2.3） -->
   <div id="zen-hotzone" class="hidden"></div>

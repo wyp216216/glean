@@ -1658,7 +1658,7 @@ body.sidebar-rail #sidebar #btn-git { font-size: 10px; padding: 0 3px; }
 
 /* ===== v2.16 M2-a：命令面板（Ctrl+K）===== */
 /* 自身即遮罩（#cmd-palette）；不用 openModal。遮罩半透明走既有 color-mix 口径（零字面色值）；
-   z-index 45 落位：高于 fab-mask(43)/toast(40)，低于 modal-mask(50)。 */
+   z-index 45 落位：高于 toast(40)，低于 modal-mask(50)。 */
 .cmd-palette {
   position: fixed;
   inset: 0;
@@ -2609,17 +2609,6 @@ body.ai-dock-right #reader-wrap { padding-right: var(--ai-dock-w, 460px); }
   background: var(--warning);
 }
 .ai-busy-tag { font-size: 10px; color: var(--accent); flex: none; }
-/* FAB AI 环项生成光圈：--accent 底**常亮静态高亮**（生成中是持续状态，不呼吸不闪烁——
-   与块 A 的粒子动效不同类，勿混用呼吸曲线）；仅形状在此，挂摘时机由 syncAiEntry 控制 */
-.fab-item.ai-glow::after {
-  content: '';
-  position: absolute;
-  inset: -4px;
-  border-radius: 50%;
-  background: var(--accent);
-  opacity: 0.22;
-  pointer-events: none;
-}
 .ai-model {
   font-size: 10px;
   color: var(--text-dim);
@@ -2927,20 +2916,14 @@ body.ai-dock-right #reader-wrap { padding-right: var(--ai-dock-w, 460px); }
   --motion-slow: 300ms;   /* 弹窗级 */
   --motion-theme: 400ms;  /* 主题扩散专属 */
   --motion-stagger: 20ms; /* 列表交错入场步长（delay = i × 本值，封顶 12 项） */
-  /* v2.7 R4：氛围类无限循环（悬浮球待机呼吸/微光上浮）——周期远大于交互动效，单独命名 */
+  /* v2.7 R4：氛围类无限循环——周期远大于交互动效，单独命名（v2.16 M5-a 悬浮球退役后余 AI 呼吸类复用） */
   --motion-breath: 4200ms;   /* 光晕呼吸一周期 */
-  --motion-mote: 5400ms;     /* 单粒微光上浮一周期 */
-  --motion-mote-d1: 1800ms;  /* 微光错峰延迟 ① */
-  --motion-mote-d2: 3600ms;  /* 微光错峰延迟 ② */
-  /* v2.8 #7：悬浮球移入波纹（单次不循环；与氛围循环分开命名，避免误当氛围档） */
-  --motion-ripple: 480ms;    /* 单圈波纹一周期 */
-  --motion-ripple-gap: 90ms; /* 次圈错峰延迟 */
   --ease-out: cubic-bezier(0, 0, 0.2, 1);
   --ease-in: cubic-bezier(0.4, 0, 1, 1); /* R13：出场曲线（从哪来回哪去：入场 out / 出场 in） */
   --ease-inout: cubic-bezier(0.4, 0, 0.2, 1);
-  /* v2.9 P4（块 C）：过冲回弹曲线提取为 Token —— 原为 .fab-item 里的字面量
+  /* v2.9 P4（块 C）：过冲回弹曲线提取为 Token —— 原为环项悬停里的字面量
      cubic-bezier(0.34, 1.56, 0.64, 1)（styles.css:2495），本轮提取复用，消掉一处动效区外的魔法值。
-     列表卡 hover 抬升与环项弹出共用同一条曲线，观感同族。 */
+     列表卡 hover 抬升等共用同一条曲线，观感同族。 */
   --ease-back: cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
@@ -3247,76 +3230,6 @@ body.boot-enter { animation: boot-in var(--motion-slow) var(--ease-out); }
 @keyframes fade-swap { from { opacity: 0; } }
 .fade-swap { animation: fade-swap var(--motion-fast) var(--ease-out); }
 
-/* ---- v2.7 R4 悬浮球氛围（纯 CSS，零 JS 常驻帧；reduced-motion 全局闸自动覆盖为 0s） ----
-   呼吸光晕 + 三粒缓慢上浮的微光，构成「球在待机呼吸」的氛围；事件类粒子另有 canvas 层。 */
-@keyframes fab-breath {
-  0%, 100% { transform: scale(1); opacity: 0.32; }
-  50% { transform: scale(1.18); opacity: 0.58; }
-}
-.fab-aura {
-  position: absolute;
-  inset: -7px;
-  z-index: 0;
-  border-radius: 50%;
-  background: var(--accent-soft);
-  pointer-events: none;
-  animation: fab-breath var(--motion-breath) var(--ease-inout) infinite;
-}
-@keyframes fab-mote {
-  0% { transform: translate(-50%, 0) scale(0.6); opacity: 0; }
-  22% { opacity: 0.8; }
-  100% { transform: translate(-50%, -36px) scale(0.25); opacity: 0; }
-}
-.fab-motes { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
-.fab-motes i {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 3px;
-  height: 3px;
-  border-radius: 50%;
-  background: var(--accent);
-  opacity: 0;
-  animation: fab-mote var(--motion-mote) var(--ease-out) infinite;
-}
-.fab-motes i:nth-child(2) { animation-delay: var(--motion-mote-d1); }
-.fab-motes i:nth-child(3) { animation-delay: var(--motion-mote-d2); }
-
-/* ---- v2.8 #7 悬浮球移入圆形扩散波纹（纯 CSS，:hover 触发，单次不循环） ----
-   现象：移入球体没有任何「响应你进来了」的事件感反馈（只有氛围呼吸，无事件反馈）。
-   修法：两圈错峰描边环——主圈 ::after 40→120px（探到环形菜单内侧），次圈 ::before
-   40→88px 作余响；单次播放（:hover 断开动画源即消失，重进重播，无需 JS 摘挂类）。
-   槽位说明：球的 ::before/::after 原本空置（氛围光晕走 .fab-aura 元素、微光走 .fab-motes
-   子元素），不覆盖任何既有氛围。选择器用 .fab-ball 类别名——本区禁 id 选择器：
-   三位十六进制的 fab 会被本区的色值扫描误判为裸色值（先例见 index.html 该钮注释）。 */
-@keyframes fab-ripple-main {
-  from { transform: scale(1); opacity: 0.45; }
-  to { transform: scale(3); opacity: 0; }
-}
-@keyframes fab-ripple-sub {
-  from { transform: scale(1); opacity: 0.3; }
-  to { transform: scale(2.2); opacity: 0; }
-}
-.fab-ball::before,
-.fab-ball::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  border: 2px solid var(--accent);
-  opacity: 0; /* 非 hover 基础态不可见（动画终态同 0，不用 fill-mode，无残留静环） */
-  pointer-events: none; /* 不参与命中，避免抢球与环项的点击 */
-}
-.fab-ball:hover::after { animation: fab-ripple-main var(--motion-ripple) var(--ease-out); }
-.fab-ball:hover::before { animation: fab-ripple-sub var(--motion-ripple) var(--ease-out) var(--motion-ripple-gap); }
-/* 减弱动效：显式 display:none 短路（不走「时长压 0」——0.45 首帧会闪一帧）；应用内闸 + 系统闸双写 */
-body[data-reduced-motion] .fab-ball::before,
-body[data-reduced-motion] .fab-ball::after { display: none; }
-@media (prefers-reduced-motion: reduce) {
-  .fab-ball::before,
-  .fab-ball::after { display: none; }
-}
-
 /* ---- v2.9 P4 · 块 C 收尾（§C4 / §C5） ----
    两处补漏都在本区（纯 class 选择器，区内可用）。
    ★ 区内注释纪律（三次踩坑后登记）：本区扫描器按「transition/animation 关键字 + 冒号 + 值 直到分号」
@@ -3550,11 +3463,9 @@ body.topbar-collapsed #topbar-hotzone {
 }
 #sidebar-hotzone:hover::after { opacity: 1; }
 /* 无干扰模式下收纳体系整体让位（zen 自有全套隐藏逻辑） */
-body[data-zen='on'] .edge-hotzone,
-body[data-zen='on'] #fab { display: none !important; }
-@media print { .edge-hotzone, #fab { display: none !important; } }
+body[data-zen='on'] .edge-hotzone { display: none !important; }
+@media print { .edge-hotzone { display: none !important; } }
 
-/* ---------- 悬浮球 + 环形菜单 ---------- */
 /* v2.7 R4：粒子动效层——全屏单 canvas，压在所有浮层之下（浮层 z-index 20+）、内容区之上；
    不吃点击；画布尺寸由 JS 按 devicePixelRatio 重设，保证高分屏不糊。 */
 #fx-layer {
@@ -3563,107 +3474,6 @@ body[data-zen='on'] #fab { display: none !important; }
   z-index: 15;
   pointer-events: none;
 }
-
-#fab {
-  position: fixed;
-  right: 22px;
-  bottom: 26px;
-  z-index: 44; /* toast(40) 之上、tooltip(60) 之下 */
-  width: 40px;
-  height: 40px;
-}
-#fab-ball {
-  position: relative;
-  z-index: 2; /* v2.7 R4：压在氛围光晕之上（光晕 z-index 0、微光粒 z-index 3） */
-  width: 40px;
-  height: 40px;
-  border-radius: 50%;
-  border: 1px solid var(--line);
-  background: var(--accent);
-  color: var(--on-accent);
-  font-size: 16px;
-  line-height: 1;
-  padding: 0;
-  opacity: 0.5;
-  cursor: pointer;
-  box-shadow: 0 2px 10px var(--shadow);
-  transition: opacity var(--motion-fast) var(--ease-out), transform var(--motion-fast) var(--ease-out);
-  user-select: none;
-  touch-action: none; /* 指针拖动手势 */
-}
-/* v2.9 P4（块 D §D1）：主球 hover 1.06 → 1.08 ——只是「更明确一点」，不做大幅放大：
-   主球是拖动把手与视觉锚点，放大过头会让它看起来像在抢焦点。时长/缓动沿用既有
-   --motion-fast + --ease-out（主球不宜回弹——它是基准参照物，弹起来会显得飘）。
-   ★ 本节（含下方 .fab-item 块 D 规则）刻意不进 v2.3 动效区，两条理由：
-     ① 本区禁 id 选择器（三位十六进制 `#fab` 会被区内「裸色值」扫描误判），而这两条必须
-        压过 `#fab-ball` / `#fab-menu.open .fab-item` 的 id 选择器，只能用 id 形态；
-     ② 这些规则**不含任何新 transition / animation**（复用既有 transition，只改状态值），
-        且零字面量时长/缓动/色值——「区内零字面量」的初衷由本条注释 + 全量与既有 Token 共用守住。 */
-#fab-ball:hover { opacity: 1; transform: scale(1.08); }
-/* §D4 拖动中：强制 scale(1)（拖动需要稳定视觉基准；scale 与位移手势叠加会显得「球在变形」），
-   「抓住」用 opacity:1 + 阴影加深表达（不用缩放）。box-shadow 不在 #fab-ball 的 transition
-   清单里 → 属状态值切换、非逐帧动画，不触碰「阴影只能走 ::after opacity」那条铁律的射程。
-   类挂 #fab 容器（fabEl）。★ 必须用 id 形态 (2,1,0)：拖动时指针必然悬在球上，
-   #fab-ball:hover 的 (1,1,0) 会赢过任何纯 class 选择器，例外态就失效了。 */
-#fab.fab-dragging #fab-ball { transform: scale(1); opacity: 1; box-shadow: 0 6px 18px var(--shadow); }
-/* §D4 锁定态：保持 1.06 常显（表达「已锁定、菜单受控」），不再叠加 hover 的 1.08。
-   特异性 (1,2,0) 压过 #fab-ball:hover 的 (1,1,0)，故锁定期间 hover 不会把球顶到 1.08。 */
-#fab.fab-locked #fab-ball { transform: scale(1.06); opacity: 1; }
-#fab-menu {
-  position: absolute;
-  left: 20px; /* 圆心 = 球心 */
-  top: 20px;
-  width: 0;
-  height: 0;
-}
-.fab-item {
-  position: absolute;
-  width: 34px;
-  height: 34px;
-  border-radius: 50%;
-  padding: 0;
-  font-size: 14px;
-  line-height: 1;
-  background: var(--panel);
-  color: var(--text);
-  border: 1px solid var(--line);
-  box-shadow: 0 2px 8px var(--shadow);
-  cursor: pointer;
-  opacity: 0;
-  transform: scale(0.4);
-  /* R9：transform 用 backOut 回弹曲线（过冲）；v2.9 P4 块 C 已把该曲线提取为 --ease-back Token
-     （列表卡 hover 与环项弹出共用同一条曲线，消掉一处动效区外的魔法值） */
-  transition: transform var(--motion-normal) var(--ease-back), opacity var(--motion-normal) var(--ease-out),
-    background var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
-  pointer-events: none;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-#fab-menu.open .fab-item { opacity: 1; transform: scale(1); pointer-events: auto; }
-.fab-item:hover { background: var(--accent-soft); }
-.fab-item.active { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
-/* v2.9 P4（块 D §D1）：环项移入放大 1.18（34px → 视觉 40px，与主球视觉等大）、按压 0.95。
-   必须带 #fab-menu.open 前缀：基准态 `#fab-menu.open .fab-item`（1,2,0，环项弹出终态就是
-   transform: scale(1)）会压过 `.fab-item:hover`（0,2,0）——不加前缀，放大根本不生效。
-   §D2 红线：命中区几何常量一律不动（R96 + 17 + 21 = 134px）；1.18 倍率下项半径
-   17×1.18 ≈ 20.06px < 21px 余量，放大后的外沿天然落在既有判定圆内，**不需要扩**。
-   （>1.23 才需同步改 FAB_SLACK 并重跑 v2.8 #6 的模拟 mousemove 序列断言。） */
-#fab-menu.open .fab-item:hover {
-  transform: scale(1.18);
-  /* §D1：hover 时长 --motion-fast。基准 transform 过渡是 --motion-normal（环项弹出节奏），
-     此处只改 hover 期时长、不 shorthand 覆盖——否则会把弹出动画一起压成 fast，动了 v2.7 R9 语义。
-     离场回落仍走 normal：进入快、回落稳。 */
-  transition-duration: var(--motion-fast);
-}
-#fab-menu.open .fab-item:active {
-  transform: scale(0.95);
-  transition-duration: var(--motion-press);
-  transition-timing-function: var(--ease-out);
-}
-/* 遮罩：菜单开着时盖一层透明捕获层，点空白处收菜单 */
-#fab-mask { position: fixed; inset: 0; z-index: 43; background: transparent; display: none; }
-#fab-mask.open { display: block; }
 
 /* ==================================================================
    v2.4 F2 脑图预览：与 #content 互斥，SVG 铺满阅读区

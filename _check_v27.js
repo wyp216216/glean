@@ -26,12 +26,11 @@ ok(/const anchored = !!\(r && r\.width > 0 && r\.height > 0\)/.test(R),
 ok(/--origin-x', '50%'/.test(R) && /--origin-y', '50%'/.test(R),
   '脱锚分支把扩散原点归面板中心（50%/50%）');
 ok(/function openThemePanel\(trigger\)/.test(R), 'openThemePanel(trigger) 存在（供悬浮球直调）');
-ok(/openThemePanel\(fabMenuEl\.querySelector\('\[data-act="theme"\]'\)\)/.test(R),
-  'FAB 主题项直调 openThemePanel（原根因 B：代理 el(\'btn-theme\').click()）');
+ok(/\{ id: 'theme',[\s\S]{0,220}?const b = el\('btn-theme'\); if \(b\) b\.click\(\)/.test(R),
+  "v2.16 M5-a：Ctrl+K「主题」项走 el('btn-theme') 点击（原 FAB 直调 openThemePanel 形态随 #fab 退役）");
 ok(!/el\('btn-theme'\)\.click\(\)/.test(R.replace(/\/\/[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '')),
   '已无 el(\'btn-theme\').click() 代理调用（根因 B 消除；注释里的历史说明不计）');
-ok(/b\.addEventListener\('click', \(e\) => \{ e\.stopPropagation\(\); closeFab\(\); a\.run\(\); \}\)/.test(R),
-  'FAB 项点击 stopPropagation（阻断冒泡到 document 级浮层关闭监听）');
+// v2.16 M5-a：原「FAB 项点击 stopPropagation + closeFab」断言随 #fab 退役删除（initFab 已移除）。
 {
   // 行为模拟：复刻 positionThemePanel 的两条分支
   const win = { innerWidth: 960, innerHeight: 600 };
@@ -258,11 +257,11 @@ ok(/Math\.min\(window\.devicePixelRatio \|\| 1, 2\)/.test(R), 'DPR 上限 2x（�
     '#fx-layer：fixed 全屏 + z-index 15（低于浮层 20+）+ pointer-events:none');
 }
 for (const [call, scene] of [['FX.burst(bx, by)', '主题切换迸发'], ['FX.sparkle()', '保存星屑'],
-  ['FX.shatter(fxRect)', '删除碎裂'], ['FX.trail(', '悬浮球菜单拖尾']]) {
+  ['FX.shatter(fxRect)', '删除碎裂']]) {
   ok(R.includes(call), '场景挂钩：' + scene + '（' + call.replace('(', '') + '）');
 }
-ok(/@keyframes fab-breath/.test(S) && /@keyframes fab-mote/.test(S) && /\.fab-aura/.test(S) && /\.fab-motes i \{/.test(S),
-  '悬浮球待机氛围走纯 CSS（呼吸光晕 + 三粒微光），零 JS 常驻帧');
+// v2.16 M5-a：#fab 退役 → 待机氛围断言（fab-breath / fab-mote / .fab-aura / .fab-motes）删除；
+//   粒子层本体（#fx-layer 样式 + FX.trail 方法）保留（见派单 §7.1）。
 {
   // 行为模拟：池上限
   const FX_MAX = 200, pool = [];
@@ -289,9 +288,8 @@ ok(/@keyframes fab-breath/.test(S) && /@keyframes fab-mote/.test(S) && /\.fab-au
     if (/(?:\d+(?:\.\d+)?)m?s\b/.test(v) || /\bease(?:-in|-out)?\b|\blinear\b|cubic-bezier\(/.test(v)) bad.push(m[1].trim());
   }
   ok(bad.length === 0, '动效区零字面量时长/缓动（含 R4 新增氛围层）', bad.slice(0, 3).join(' | '));
-  ok(/--motion-breath: 4200ms/.test(zone) && /--motion-mote: 5400ms/.test(zone)
-    && /--motion-mote-d1: 1800ms/.test(zone) && /--motion-mote-d2: 3600ms/.test(zone),
-    '氛围动效周期已 Token 化（--motion-breath/-mote/-mote-d1/-d2）');
+  ok(/--motion-breath: 4200ms/.test(zone),
+    '氛围动效周期已 Token 化（--motion-breath 保留；v2.16 M5-a 删 -mote/-mote-d1/-mote-d2，随 #fab 微光粒退役）');
 }
 
 /* ============================ R5 语法参考大弹窗 ============================ */
@@ -304,60 +302,16 @@ console.log('\n--- R5 语法参考弹窗加大 ---');
 }
 ok(/\.modal\.wide \{/.test(S) && /\.modal--l \{/.test(S), 'wide 本体保留（同步/图床设置共用，未被波及）');
 
-/* ============================ R6 悬浮球滑入 ============================ */
-console.log('\n--- R6 悬浮球改滑入展示 ---');
-ok(/let fabLocked = false;/.test(R) && /let fabCloseTimer = null;/.test(R) && /let fabHoverSuppressUntil = 0;/.test(R),
-  '状态机三变量齐备（fabLocked / fabCloseTimer / fabHoverSuppressUntil）');
-ok(/function scheduleFabClose\(\) \{[\s\S]{0,200}?if \(fabLocked \|\| !fabOpen\) return;/.test(R),
-  'scheduleFabClose 有 fabLocked 守卫（锁定态指针移出不收）');
-ok(/fabCloseTimer = setTimeout\(\(\) => \{ if \(!fabLocked\) closeFab\(\); \}, 180\)/.test(R),
-  '移出后 180ms 延迟收起（穿越环上 12 项空隙不误收）');
-ok(/function openFab\(withMask\)/.test(R), 'openFab(withMask) 带遮罩开关参数');
-ok(/fabMaskEl\.classList\.toggle\('open', !!withMask\)/.test(R),
-  '遮罩只在锁定态挂（滑入展开不挂——全屏遮罩会盖住环上空隙致误收）');
-ok(/document\.addEventListener\('mousemove', \(e\) => \{/.test(R) && /fabEl\.contains\(e\.target\)/.test(R),
-  '滑入判定走 document mousemove + fabEl.contains（子树判定，非 mouseenter）');
-{
-  const i = R.indexOf('function initFab()');
-  const seg = R.slice(i, i + 2200);
-  ok(!/addEventListener\('mouseenter'|addEventListener\('mouseleave'/.test(seg),
-    'initFab 零 mouseenter/mouseleave 绑定（子树不二次触发，该方案已废弃；注释里的历史说明不计）');
-}
-ok(/if \(suppressMoveClick\) return; toggleFab\(\);/.test(R), '拖动落位后同一次手势不再触发开合');
-ok(/fabHoverSuppressUntil = Date\.now\(\) \+ 400;/.test(R), '拖完 400ms 内抑制「滑入即弹菜单」');
-ok(/FAB_ACTIONS\.forEach\(\(a, i\) => \{[\s\S]{0,900}?fabPlaceItems/.test(R) || /function fabPlaceItems/.test(R),
-  '环形 12 项布局函数保留（D8 坐标口径不变）');
-{
-  // 行为模拟：滑入状态机
-  let fabOpen = false, fabLocked = false, closeTimer = null;
-  const openFab = () => { fabOpen = true; };
-  const closeFab = () => { fabOpen = false; fabLocked = false; closeTimer = null; };
-  const scheduleFabClose = () => { if (closeTimer) closeTimer = null; if (fabLocked || !fabOpen) return; closeTimer = 'pending'; };
-  const cancelFabClose = () => { closeTimer = null; };
-  const onMove = (inFab) => {
-    if (fabLocked) return;
-    if (inFab) { cancelFabClose(); if (!fabOpen) openFab(); }
-    else if (fabOpen) scheduleFabClose();
-  };
-  // ① 滑入 → 展开
-  onMove(true);
-  ok(fabOpen === true && closeTimer === null, '模拟·滑入球/环 → 立即展开且无收起定时');
-  // ② 掠过环上空隙（指针短时离开）→ 只挂定时不立即收
-  onMove(false);
-  ok(fabOpen === true && closeTimer === 'pending', '模拟·掠过环上空隙 → 仅挂 180ms 定时，菜单仍在');
-  // ③ 回到环项 → 定时取消（续命）
-  onMove(true);
-  ok(fabOpen === true && closeTimer === null, '模拟·回到环项 → 定时被取消（消抖续命成功）');
-  // ④ 真离开且超时 → 收
-  onMove(false);
-  closeFab();
-  ok(fabOpen === false, '模拟·真离开超时 → 收起');
-  // ⑤ 点击锁定 → 移出不收
-  fabLocked = true; openFab();
-  onMove(false);
-  ok(fabOpen === true && closeTimer === null, '模拟·点击锁定后移出 → 不自动收（触屏兜底）');
-  fabLocked = false; closeFab();
-}
+/* ============================ M5-a ★ 反向钉：#fab 已退役 ============================ */
+console.log('\n--- M5-a 反向钉：#fab 悬浮球退役（DOM / CSS / JS 三处零残留） ---');
+ok(!/const FAB_ACTIONS/.test(R), 'M5-a R1 renderer.js 无 FAB_ACTIONS 残留');
+ok(!/function initFab|initFab\(\)/.test(R), 'M5-a R2 renderer.js 无 initFab 残留');
+ok(!/fabPlaceItems|fabRingCenter|syncFabItems|openFab|closeFab|toggleFab/.test(R), 'M5-a R3 renderer.js 无 FAB 函数残留');
+ok(!/fabEl|fabBallEl|fabMenuEl|fabMaskEl/.test(R), 'M5-a R4 renderer.js 无 FAB 句柄残留');
+ok(H.indexOf('id="fab"') < 0 && H.indexOf('fab-ball') < 0 && H.indexOf('fab-menu') < 0, 'M5-a R5 index.html 无 #fab 子树');
+ok(!/\.fab-ball|\.fab-item|#fab\b|#fab-menu|#fab-mask/.test(S), 'M5-a R6 styles.css 无 .fab-* / #fab* 残留');
+ok(H.indexOf('id="sidebar-hotzone"') >= 0 && H.indexOf('id="topbar-hotzone"') >= 0, 'M5-a R7 ★ .edge-hotzone 两条未被误删');
+ok(typeof todayISOStr !== 'undefined' || /const todayISOStr/.test(R), 'M5-a R8 ★ todayISOStr 未随 FAB 段被删');
 
 console.log('\n==================================================================');
 console.log('断言：' + pass + ' 通过 / ' + fail + ' 失败');

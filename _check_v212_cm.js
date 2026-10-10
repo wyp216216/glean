@@ -229,7 +229,8 @@ const Hh = stripHtmlC(HTML);
     '状态栏无干扰按钮 tooltip 已改为 Ctrl+Shift+Z');
   ok(/无干扰模式（Ctrl\+Shift\+Z）/.test(Rs) && /退出无干扰模式（Esc \/ Ctrl\+Shift\+Z）/.test(Rs),
     '无干扰按钮 title 同步（syncStatusButtons 两态）');
-  ok(/\{ id: 'zen',[\s\S]{0,120}?无干扰模式（Ctrl\+Shift\+Z）/.test(Rs), 'FAB 悬浮球「无干扰」项 title 同步');
+  ok(/\{ id: 'zen',[\s\S]{0,140}?hint: 'Ctrl\+Shift\+Z'/.test(Rs),
+    'v2.16 M5-a：Ctrl+K 命令面板「无干扰」项 hint = Ctrl+Shift+Z（原 FAB 项 title 已随 #fab 退役）');
   ok(/id="zen-exit" title="退出无干扰模式（Esc \/ 再按 Ctrl\+Shift\+Z）"/.test(Hh), '无干扰退出钮 tooltip 含新键位');
 
   /* ======================= 六、查找条实现（能力全集） ======================= */

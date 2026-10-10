@@ -411,7 +411,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       && /border-color/.test(stripC(itemBase)) && !/transition:\s*all/.test(stripC(itemBase)),
       '★ §C2 抖动防线①：.item transition 清单显式列全（transform/background-color/border-color），禁 transition: all');
     ok(/--ease-back:\s*cubic-bezier\(0\.34,\s*1\.56,\s*0\.64,\s*1\)/.test(CSS),
-      '§C1 --ease-back Token = cubic-bezier(0.34,1.56,0.64,1)（自 .fab-item 字面量提取复用）');
+      '§C1 --ease-back Token = cubic-bezier(0.34,1.56,0.64,1)（自 .fab-item 字面量提取，已被卡片悬停复用）');
     ok(/transform var\(--motion-normal\) var\(--ease-back\)/.test(itemBase),
       '§C1 卡身位移走 --motion-normal + --ease-back（过冲回弹曲线已 Token 化）');
     ok(/--card-ty:\s*-3px/.test(itemHover) && !/--card-sc/.test(stripC(itemHover)),
@@ -448,31 +448,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       '§C5 保住「变」：reduce 下勾选框终态保留（accent 实底 + 对勾立即出现）');
     ok(!/will-change/.test(CSS), '§C3 不挂 will-change（列表条数多，常挂会为每条升层）');
 
-    console.log('  --- A-P4D. 块 D 悬浮球移入放大（§D1–§D5） ---');
-    ok(/const FAB_RING_R = 96;/.test(R) && /const FAB_ITEM_R = 17;/.test(R) && /const FAB_SLACK = 21;/.test(R),
-      '★ §D2 红线：命中区常量 FAB_RING_R=96 / FAB_ITEM_R=17 / FAB_SLACK=21 原样不动');
-    ok(96 + 17 + 21 === 134, '★ §D2 命中半径 = 96 + 17 + 21 = 134px（维持 v2.8 #6 判定几何）');
-    ok(17 * 1.18 < 21, '★ §D2 1.18 倍率下 17×1.18 ≈ 20.06 < 21（放大后外沿仍在既有命中区内；上限 21/17≈1.235）');
-    ok(/function fabRingCenter\(\)[\s\S]{0,400}?getBoundingClientRect\(\)/.test(R)
-      && !/function fabRingCenter\(\)[\s\S]{0,400}?offsetWidth/.test(R),
-      '★ §D2 放大不改布局盒：环心仍用 getBoundingClientRect（不混算 transform / 不用 offsetWidth）');
-    ok(/#fab-ball[^{]*\{[^}]*scale\(1\.08\)/.test(CSS),
-      '§D1 主球 #fab-ball:hover → scale(1.08)（自 1.06 提升；--ease-out 不回弹）');
-    ok(/\.fab-item[^{]*\{[^}]*scale\(1\.18\)/.test(CSS),
-      '§D1 环项 .fab-item:hover → scale(1.18)（34px→视觉 40px，与主球视觉等大）');
-    // ★ 这里必须用 ruleIn(CSS, …) 而不是 ruleOf(…)：ruleOf 已被前面收窄到「块 C 作用域」
-    //   （p4C 只覆盖 B2→B3 之间的样式），.fab-item 属块 D、在作用域之外 → ruleOf 恒取空串假失败。
-    ok(/transform var\(--motion-normal\) var\(--ease-back\)/.test(ruleIn(CSS, '.fab-item')),
-      '§D1 环项弹出/放大走 --ease-back（与卡身 hover 共用同一条曲线）');
-    ok(/\.fab-item:active[^{]*\{[^}]*scale\(0\.95\)/.test(CSS),
-      '§D1 环项 .fab-item:active → scale(0.95)（--motion-press）');
-    ok(/\.fab-dragging[^{]*\{[^}]*scale\(1\)/.test(CSS),
-      '★ §D4 拖动期 .fab-dragging → 强制 scale(1)（拖动需稳定视觉基准，不放大）');
-    ok(/\.fab-locked[^{]*\{[^}]*scale\(1\.06\)/.test(CSS),
-      '★ §D4 锁定态 .fab-locked → 常显 scale(1.06)（表达「已锁定、菜单受控」）');
-    ok(/body\[data-reduced-motion\]\s*\.fab-ball::before/.test(CSS)
-      && /@media \(prefers-reduced-motion: reduce\)[\s\S]{0,160}?\.fab-ball::(?:before|after)\s*\{\s*display:\s*none/.test(CSS),
-      '§D5 reduced-motion：波纹双闸 display:none 短路（放大保留但瞬时）');
+    // M5-a ★ 反向钉：块 D（悬浮球 #fab-ball / .fab-item 放大、FAB_RING_R 几何）随 v2.16 M5-a #fab 退役移除。
+    ok(!/FAB_RING_R|FAB_ITEM_R|FAB_SLACK|fabRingCenter|fabPlaceItems/.test(R),
+      'M5-a：renderer.js 无 FAB 几何常量/函数残留（#fab 退役）');
 
     // ---- A-P4 负向对照（证明上面的断言不是空壳：喂错值 → 谓词必须翻假）----
     //   手法：取断言用的同一「源文本」，按断言里的关键 token 做一次字符替换，跑同一条谓词，
@@ -496,12 +474,6 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       negCtrl('hover 只改位移通道 -3px', iHover, (s) => /--card-ty:\s*-3px/.test(s), '-3px', '-2px');
       negCtrl('active 双通道归位', iActive,
         (s) => /--card-ty:\s*0/.test(s) && /--card-sc:\s*0\.98/.test(s), '--card-sc: 0.98', '--card-sc: 1');
-      negCtrl('FAB 命中区常量 FAB_SLACK=21（红线）', R,
-        (s) => /const FAB_SLACK = 21;/.test(s), 'const FAB_SLACK = 21;', 'const FAB_SLACK = 24;');
-      negCtrl('环项放大 1.18 倍率', CSS,
-        (s) => /\.fab-item[^{]*\{[^}]*scale\(1\.18\)/.test(s), 'scale(1.18)', 'scale(1.00)');
-      negCtrl('锁定态常显 1.06', CSS,
-        (s) => /\.fab-locked[^{]*\{[^}]*scale\(1\.06\)/.test(s), 'scale(1.06)', 'scale(1.08)');
     }
 
     console.log('  --- A-P4A. 块 A 粒子预算与场景扩充（§A1–§A4） ---');
@@ -562,17 +534,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       '★ §B3 呼吸动画走 Token（--motion-breath + --ease-inout，波谷 0.55）');
     ok(/mod && e\.shiftKey && e\.key\.toLowerCase\(\) === 'a'/.test(R) && /toggleAiPane\(\);/.test(R),
       '★ §B4 Ctrl+Shift+A 注册（与顶栏钮 / btn-ai 同一 toggleAiPane）');
-    {
-      const faStart = stripJs(R).indexOf('const FAB_ACTIONS = [');
-      const faEnd = stripJs(R).indexOf('];', faStart);
-      const FA = stripJs(R).slice(faStart, faEnd);
-      ok((FA.match(/\{ id: '/g) || []).length === 12, '★ §B5 FAB 仍 12 项（换项不增减）');
-      ok(!/id: 'shortcuts'/.test(FA), '★ §B5 「快捷键一览」下架（状态栏入口仍在）');
-      ok(/id: 'ai'/.test(FA) && FA.indexOf("id: 'ai'") < FA.indexOf("id: 'diary'"),
-        '★ §B5 AI 项换入且插在「打开今天日记」之前');
-      ok(/act\.id === 'ai'\) on = aiPaneEl\.classList\.contains\('open'\)/.test(R),
-        '§B5 FAB AI 项 active 跟随 #ai-pane.open');
-    }
+    // M5-a ★ 反向钉：§B5 原 FAB_ACTIONS 12 项 / AI 项换入 / active 跟随断言随 v2.16 M5-a #fab 退役删除。
+    ok(!/const FAB_ACTIONS/.test(R) && !/act\.id === 'ai'\) on = aiPaneEl/.test(R),
+      'M5-a §B5：renderer.js 无 FAB_ACTIONS / FAB ai 项 active 残留（#fab 退役）');
     ok(/view === 'todo'[\s\S]{0,400}?readonly: true/.test(stripJs(R)),
       '★ §B6 作用域降级①：待办视图 → 清单文本只读（readonly:true，结果不给写入）');
     ok(/!currentRel\) return \{ text: '', selected: false, readonly: true/.test(R),
@@ -589,8 +553,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     negCtrl('no-drag 豁免', CSS, (s) => /-webkit-app-region:\s*no-drag/.test(ruleIn(s, '#btn-ai-topbar')), 'no-drag', 'drag');
     negCtrl('角标用 --warning', CSS, (s) => /var\(--warning\)/.test(ruleIn(s, '#btn-ai-topbar.ai-unset::after')), 'var(--warning)', 'var(--accent)');
     negCtrl('呼吸波谷 0.55', CSS, (s) => /@keyframes ai-breath[\s\S]{0,120}?opacity:\s*0\.55/.test(s), 'opacity: 0.55', 'opacity: 1');
-    negCtrl('FAB shortcuts 复活即红', stripJs(R).slice(stripJs(R).indexOf('const FAB_ACTIONS = ['), stripJs(R).indexOf('];', stripJs(R).indexOf('const FAB_ACTIONS = ['))),
-      (s) => !/id: 'shortcuts'/.test(s), "id: 'ai'", "id: 'shortcuts'");
+    // M5-a：negCtrl「FAB shortcuts 复活即红」随 FAB_ACTIONS 退役删除（该数据已不存在）。
     // C-13（走查清单 §1 块 C 收尾项）：入场摘类主体必须是 animationend 事件——
     // 摘点绑末位入场项的 animationend → 调 openChannels（摘 .list-enter 开放通道过渡）。
     // 换成纯 setTimeout 定时器（写死时长）必须翻假；600ms 定时仅是幂等兜底，不是摘点主体。
@@ -631,7 +594,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     ok(!/--(success|ok|good|green)\s*:/.test(stripC(CSS)),
       '★ R9 不引入「绿=好」新语义色（无 --success/--ok/--good/--green token）');
     const fxCalls = R.match(/FX\.(?:sparkle|burst|shatter|trail)\(/g) || [];
-    ok(fxCalls.length === 4, '★ R9 失败不做庆祝性粒子：FX 仅 4 个成功/中性触发点，不挂失败路径', 'n=' + fxCalls.length);
+    // v2.16 M5-a：#fab 退役 → openFab 的 FX.trail 拖尾调用点移除，触发点由 4 → 3（trail 方法本体保留，见 §7.1）。
+    ok(fxCalls.length === 3, '★ R9 失败不做庆祝性粒子：FX 仅 3 个成功/中性触发点，不挂失败路径', 'n=' + fxCalls.length);
     ok(/tip\.style\.color\s*=\s*'var\(--danger\)'/.test(R),
       '★ R9 失败走既有 --danger 口径（未用绿色语义表达失败）');
 
@@ -661,7 +625,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     {
       const sel = (stripC(CSS).match(/^[^\n{}]*\.anim-pulse[^\n{}]*(?=\s*\{)/gm) || []).join(' | ');
       const addCount = (R.match(/classList\.add\('anim-pulse'\)/g) || []).length;
-      ok(!/(?:\.item|\.todo-item|\.fab-item)\b/.test(sel) && addCount === 1,
+      ok(!/(?:\.item|\.todo-item)\b/.test(sel) && addCount === 1,
         '★ C-14 .anim-pulse 只用于保存成功/同步完成按钮，不用于列表条目', 'sel="' + sel.trim() + '" js挂点=' + addCount);
     }
 
@@ -677,9 +641,6 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       ok(bez === 1, '★ C-17 --ease-back 提取为 Token 后无魔法值残留（剥注释后仅剩 Token 定义 1 处）', 'count=' + bez);
     }
 
-    // ---- D-4 主球 opacity 口径 ----
-    ok(/#fab-ball:hover\s*\{[^}]*opacity:\s*1/.test(CSS) && /#fab\.fab-locked\s+#fab-ball\s*\{[^}]*opacity:\s*1/.test(CSS),
-      '★ D-4 主球 hover 与锁定态 opacity 均为 1（0.5→hover 1 保留、锁定维持 1）');
 
     // ---- D-6 放大连带波纹不越圈 ----
     ok(120 * 1.08 / 2 < 96 + 20,
@@ -713,10 +674,6 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       ok(rmItem.length > 0 && !/background|border-color|box-shadow/.test(rmItem),
         '★ §3 行③ 应用内闸对卡身只置 transform:none，不摘底色/描边/阴影（按压「变」仍在，不误伤静态反馈）');
     }
-    //  · §3 行⑦「主球/环项放大保留但瞬时」——任一 reduce 闸都不得把 hover 放大改写为 scale(1)/none
-    ok(!/@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]{0,600}?(?:#fab-ball|\.fab-item)[^{}]*\{[^}]*transform:\s*(?:none|scale\(1\))/.test(stripC(CSS))
-      && !/body\[data-reduced-motion\][^{}]*#fab-ball[\s\S]{0,120}?transform:\s*(?:none|scale\(1\))/.test(stripC(CSS)),
-      '★ §3 行⑦ 主球/环项放大在双闸下「保留但瞬时」：终态尺寸不被改写为 scale(1)/none（只压时长）');
   }
 
   // ==========================================================================
@@ -1020,8 +977,6 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     // DOM 血缘补线（stub 的 getElementById 各元素无父子关系，真实 HTML 里是嵌套的）
     ['modal-mask', 'toc-panel', 'theme-panel', 'insert-panel', 'ctx-menu', 'cal-panel', 'shortcut-panel']
       .forEach((id) => elById(id).classList.add('hidden'));
-    elById('fab').appendChild(elById('fab-ball'));
-    elById('fab').appendChild(elById('fab-menu'));
     elById('ai-pane').appendChild(elById('ai-head'));
 
     let loaded = true;
@@ -1184,19 +1139,6 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         await sleep(180);
         ok(listS.classList.contains('is-scrolling') === false, 'C-P4C-2 停滚 120ms 后摘除 .is-scrolling（悬停恢复）');
 
-        // C-P4D-1 拖动期挂类（§D4）：#fab 指针按下 → 挂 .fab-dragging（CSS 据此强制 scale(1) 不放大）
-        const fabS = elById('fab');
-        const ballS = elById('fab-ball');
-        fire(ballS, 'pointerdown', { clientX: 100, clientY: 100, pointerId: 7 });
-        await sleep(5);
-        ok(fabS.classList.contains('fab-dragging') === true,
-          '★ C-P4D-1 §D4 指针按下 → #fab 挂 .fab-dragging（拖动期强制 scale(1)）');
-        fire(ballS, 'pointermove', { clientX: 140, clientY: 100, pointerId: 7 });
-        fire(ballS, 'pointerup', { pointerId: 7 });
-        await sleep(5);
-        ok(fabS.classList.contains('fab-dragging') === false, 'C-P4D-1 指针抬起 → 摘除 .fab-dragging');
-        ok(ballS.classList.contains('anim-bounce') === true,
-          'C-P4D-2 拖动落位触发落位弹跳（.anim-bounce 机制在位，§D4 复用同一机制）');
 
         // C-P4C-3 勾选弹跳挂勾选框（§C1/§C2：弹跳挂 .todo-check，不挂卡身）
         fire(rowOf('待办事项'), 'click');

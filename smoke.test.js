@@ -367,9 +367,9 @@ function call(ch, ...args) {
   const srcM = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf-8');
   const idxH = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf-8');
   const cssH = fs.readFileSync(path.join(__dirname, 'styles.css'), 'utf-8');
-  const fabCount = (srcR.slice(srcR.indexOf('const FAB_ACTIONS')).match(/\{ id: '/g) || []).length;
-  ok(fabCount === 12, 'R3：FAB_ACTIONS 应为 12 项，实际 ' + fabCount);
-  ok(srcR.includes('const FAB_RING_R = 96;') && srcR.includes('Math.PI * 2'), 'R3：环形菜单 R=96 全圆均布 + 视口钳制（v2.8 #6 常量收拢后锚 FAB_RING_R）');
+  // v2.16 M5-a ★ 反向钉：#fab 悬浮球退役 → 原 FAB_ACTIONS 12 项 + FAB_RING_R 全圆均布断言随数据删除。
+  ok(!/const FAB_ACTIONS/.test(srcR) && !/FAB_RING_R/.test(srcR) && !/fabPlaceItems|fabRingCenter/.test(srcR),
+    'M5-a R1/R3：renderer.js 无 FAB_ACTIONS / FAB_RING_R / fabPlaceItems / fabRingCenter 残留');
   ok(srcR.includes('TOPBAR_SECONDARY') && idxH.includes('id="btn-more"') && idxH.includes('id="more-menu"'), 'R1：顶栏「⋯」收纳（btn-more + more-menu + 清单）');
   ok(srcR.includes('topbarCompact: true'), 'R1：settings.topbarCompact 默认 true');
   ok(idxH.includes('id="btn-lib-path"') && cssH.includes('.lib-caret'), 'R2：库路径折叠（箭头 + 收起样式）');
@@ -397,10 +397,7 @@ function call(ch, ...args) {
   ok(srcR.includes('function sanitizeMindmapOpts(') && /typeof o\.lineWidth !== 'function'/.test(srcR),
     'D10：sanitizeMindmapOpts 归一化（非函数 lineWidth 删除）');
   ok(srcR.includes("typeof mmInstance.options.lineWidth !== 'function'"), 'D10：applyMindmapStyle 污染自愈');
-  // D8 悬浮球环心=2×球心（坐标系错配）
-  ok(srcR.includes('const FAB_RING_R = 96;') && srcR.includes('const vcx = Math.min(Math.max(cx, M)'),
-    'D8：相对球心偏移 + 虚拟环心钳制（v2.8 #6 后钳制收拢在 fabRingCenter，锚 FAB_RING_R）');
-  ok(srcR.includes("b.style.left = (ox + dx - 17) + 'px';"), 'D8：写入相对偏移而非视口坐标');
+  // D8（悬浮球环心 = 2×球心 坐标系错配）：#fab 退役 → 该组断言随 fabRingCenter / fabPlaceItems 删除（覆盖见上 M5-a R1/R3 反向钉）。
   // D9 列表条目半透明残留
   ok(/@keyframes list-in[^}]*\}[\s\S]*?to\s*\{\s*opacity:\s*1/.test(cssH) || /@keyframes list-in\s*\{[^]*?to\s*\{\s*opacity:\s*1;\s*transform:\s*none;\s*\}/.test(cssH),
     'D9：list-in 补 to{opacity:1}（防 fill:both 半透明定格）');
