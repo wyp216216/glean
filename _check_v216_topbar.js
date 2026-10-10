@@ -215,6 +215,10 @@ ok(/function toggleTopbarCompact\(\) \{\s*\n\s*persist\(\{ topbarCompact: !setti
   '8h toggleTopbarCompact 经 persist 落盘（settings.topbarCompact 单一真源）');
 ok((R.match(/applyTopbarCompact\(\)/g) || []).length >= 3, '8i applyTopbarCompact 在启动路径被调用（≥2 调用点）',
   'hits=' + (R.match(/applyTopbarCompact\(\)/g) || []).length);
+// v2.16 M6 R3：⋯ 菜单项代理 src.click() 前必须 stopPropagation —— 否则同一次点击会继续冒泡到
+//   document 级的「点浮层外即关」统一收口，把刚被代理打开的浮层（主题 / 目录树…）同帧关掉。
+ok(/item\.addEventListener\('click', \(e\) => \{ e\.stopPropagation\(\); closeMoreMenu\(\); src\.click\(\); \}\)/.test(R),
+  '8j ★ M6 R3：⋯ 菜单项代理点击前先 stopPropagation（挡同一次点击穿透到 document 级点外关闭）');
 
 // ============================================================================
 section('9. 新增 CSS 段：零字面色值 + 无新增字号档 + 三区弹性 + 托盘绝对定位下拉');
@@ -342,6 +346,11 @@ hasTeeth('8 TOPBAR_SECONDARY 逐字未变',
   (src) => /const TOPBAR_SECONDARY = \['btn-fs-dec', 'btn-fs-inc', 'btn-lh', 'btn-toc', 'btn-mindmap', 'btn-export', 'btn-theme'\]/.test(src),
   R, R.replace("['btn-fs-dec', 'btn-fs-inc', 'btn-lh', 'btn-toc', 'btn-mindmap', 'btn-export', 'btn-theme']",
     "['btn-fs-dec', 'btn-fs-inc', 'btn-lh', 'btn-toc', 'btn-mindmap', 'btn-theme', 'btn-export']"));
+// v2.16 M6 R3 有牙：把 stopPropagation 退化掉（模拟修复前形态）→ 立即翻红
+hasTeeth('8j M6 R3 托盘代理先 stopPropagation',
+  (src) => /item\.addEventListener\('click', \(e\) => \{ e\.stopPropagation\(\); closeMoreMenu\(\); src\.click\(\); \}\)/.test(src),
+  R, R.replace("item.addEventListener('click', (e) => { e.stopPropagation(); closeMoreMenu(); src.click(); });",
+    "item.addEventListener('click', () => { closeMoreMenu(); src.click(); });"));
 hasTeeth('9e 左区可收缩（非 flex:none）',
   (src) => /\.tb-left \{ flex: 0 1 auto; min-width: 0; \}/.test(sliceBetween(src, START, END).replace(/\/\*[\s\S]*?\*\//g, '')),
   S, S.replace('.tb-left { flex: 0 1 auto; min-width: 0; }', '.tb-left { flex: none; }'));

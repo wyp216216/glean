@@ -11546,7 +11546,12 @@ function buildMoreMenu() {
     item.className = 'ctx-item more-item' + (gone ? ' more-gone' : '') + (src.classList.contains('active') ? ' active' : '');
     item.textContent = (src.title || id).replace(/（.*?）/, '');
     if (!gone) {
-      item.addEventListener('click', () => { closeMoreMenu(); src.click(); });
+      // v2.16 M6 R3 根因修复：本项点击后代理 src.click()，但**同一次点击事件**还会继续冒泡到
+      //   document 级的「点浮层外即关」统一收口（下方 document click）。此时 e.target = 本项
+      //   （既不在目标浮层内、也不是该浮层的触发钮）→ 目标浮层（如目录树）刚被代理打开，
+      //   就被同一次点击同帧关掉，表现为「点 ⋯ 里的项闪一下就退」。
+      //   故代理前先 stopPropagation()：把这次点击的语义完全交给 src 自身 handler（handler 零复制）。
+      item.addEventListener('click', (e) => { e.stopPropagation(); closeMoreMenu(); src.click(); });
     }
     moreMenuEl.appendChild(item);
   });
