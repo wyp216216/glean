@@ -2554,6 +2554,8 @@ body.ai-narrow #ai-pane { width: var(--rail); }
 }
 .ai-dock-divider::after { content: ""; position: absolute; left: 3px; top: 0; bottom: 0; width: 1px; background: var(--line); }
 body[data-ai-state='expanded'] #ai-pane .ai-dock-divider { display: block; }
+/* v2.16 M5-b1 修复：窄窗降级态面板只有 48px，分隔条照常可拖会静默改写 settings.aiPaneW（用户不可见）→ 隐藏禁拖 */
+body.ai-narrow #ai-pane .ai-dock-divider { display: none; }
 .ai-dock-divider:hover::after { width: 3px; background: var(--accent); }
 
 /* ---------- 头部（一等栏标题栏；高 44px，不再作拖拽把手）---------- */

@@ -214,8 +214,8 @@ function mkEl(id) {
       parts.map((p) => p.length).join('/'));
     let B = null;
     try {
-      B = new Function('settings', 'document', 'aiPaneEl', 'persist', 'openAiPane', 'closeAiPane',
-        parts.join('\n') + '\n;return { of: aiPaneStateOf, paint: paintAiPaneState, set: setAiPaneState, apply: applyAiPaneState };');
+      B = new Function('settings', 'document', 'aiPaneEl', 'persist', 'openAiPane', 'closeAiPane', 'applyAiNarrow',
+        'let aiPaneStateApplying = false;\n' + parts.join('\n') + '\n;return { of: aiPaneStateOf, paint: paintAiPaneState, set: setAiPaneState, apply: applyAiPaneState };');
     } catch (e) {
       ok(false, 'M5-b1/行为：三态函数拼装失败: ' + e.message);
     }
@@ -226,7 +226,7 @@ function mkEl(id) {
       const stPane = mkEl('ai-pane');
       const persists = [];
       let openN = 0, closeN = 0;
-      const box = B(stSettings, stDoc, stPane, (p) => persists.push(p), () => openN++, () => closeN++);
+      const box = B(stSettings, stDoc, stPane, (p) => persists.push(p), () => openN++, () => closeN++, () => {});
       ok(box.of() === 'expanded', 'M5-b1/行为：settings 空 → 缺省回落 expanded', box.of());
       box.apply();
       ok(stBody.getAttribute('data-ai-state') === 'expanded' && stPane.classList.contains('open') === true,
@@ -479,6 +479,73 @@ function mkEl(id) {
   hasTeeth('有牙⑥：拖宽钳制（clamp 300–560）',
     (s) => /Math\.min\(AI_W_MAX, Math\.max\(AI_W_MIN, Math\.round\(n\)\)\);/.test(s),
     Rs, Rs.replace('Math.min(AI_W_MAX, Math.max(AI_W_MIN, Math.round(n)));', 'Math.round(n);'));
+
+  // ==========================================================================
+  section('L. M5-b1 补修：openAiPane 拉回三态真源 / 窄窗分隔条禁拖 / 切态状态卫生');
+  // 缺陷根因：.open 自 M5-b1 起已无任何 CSS 效果（可见性真源 = body[data-ai-state]），
+  //   但 5 处业务入口（askAiAboutDoc / 顶栏未配置分支 / /img / 右键 AI / 选区浮条）直接调
+  //   openAiPane()（非 setAiPaneState）→ rail/hidden 态点了没反应。修法＝本体收口拉回真源，调用点不动。
+  ok(/function openAiPane\(\) \{[\s\S]{0,600}?if \(!aiPaneStateApplying && aiPaneStateOf\(\) !== 'expanded'\) setAiPaneState\('expanded'\);/.test(Rs),
+    'L/修复：openAiPane 本体拉回三态真源（rail/hidden → expanded；aiPaneStateApplying 守卫防误拉刻意折叠）');
+  ok(/function setAiPaneState\(state\) \{[\s\S]{0,400}?aiPaneStateApplying = true;[\s\S]{0,200}?aiPaneStateApplying = prevApplying;/.test(Rs),
+    'L/修复：setAiPaneState 在 openAiPane 调用期置守卫（保 #ai-collapse 的 rail 折叠落得住）');
+  ok(/function setAiPaneState\(state\) \{[\s\S]{0,600}?applyAiNarrow\(\);/.test(Rs),
+    'L/修复：setAiPaneState 落 DOM 后重判窄窗（切 hidden 时摘掉 body.ai-narrow，状态不残留）');
+  ok(/body\.ai-narrow #ai-pane \.ai-dock-divider \{ display: none; \}/.test(Cs),
+    'L/修复：窄窗降级态隐藏 .ai-dock-divider（48px 下禁拖，防静默改写 settings.aiPaneW）');
+  {
+    const fnOpen = extractFn(R, 'openAiPane');
+    const stDecl2 = (R.match(/const AI_STATE_SET = \[[^\]]*\];/) || [''])[0];
+    let O = null;
+    try {
+      O = new Function('settings', 'document', 'aiPaneEl', 'persist', 'closeAiPane', 'applyAiNarrow',
+        'aiLogEl', 'aiLogEmpty', 'renderAiScope', 'renderAiModel', 'aiReady', 'aiInputEl', 'setTimeout',
+        stDecl2 + '\nlet aiPaneStateApplying = false;\n' + extractFn(R, 'aiPaneStateOf') + '\n' + extractFn(R, 'paintAiPaneState')
+        + '\n' + extractFn(R, 'setAiPaneState') + '\n' + fnOpen
+        + '\nreturn { open: openAiPane, set: setAiPaneState, of: aiPaneStateOf };');
+    } catch (e) { ok(false, 'L/行为：openAiPane 拼装失败: ' + e.message); }
+    if (O) {
+      const mkPane = (state) => {
+        const body = mkEl('body'), pane = mkEl('ai-pane');
+        const st = { aiPaneState: state };
+        const api = O(st, { body }, pane, () => {}, () => {}, () => {},
+          mkEl('ai-log'), () => {}, () => {}, () => {}, () => false, { focus() {} }, () => {});
+        api.body = body; api.pane = pane; api.st = st;
+        return api;
+      };
+      const h = mkPane('hidden'); h.open();
+      ok(h.body.getAttribute('data-ai-state') === 'expanded' && h.pane.classList.contains('open') === true
+        && h.st.aiPaneState === 'expanded',
+        'L/行为 ★ hidden → openAiPane() → expanded（body 镜像 + .open + 真源 三同步）',
+        'state=' + h.body.getAttribute('data-ai-state'));
+      const rn = mkPane('rail'); rn.open();
+      ok(rn.body.getAttribute('data-ai-state') === 'expanded' && rn.pane.classList.contains('open') === true,
+        'L/行为 ★ rail → openAiPane() → expanded（5 处业务入口收口生效）');
+      const ex = mkPane('expanded');
+      ex.body.setAttribute('data-ai-state', 'expanded'); // 模拟启动链 paintAiPaneState 后的稳态
+      ex.open();
+      ok(ex.body.getAttribute('data-ai-state') === 'expanded' && ex.pane.classList.contains('open') === true
+        && ex.st.aiPaneState === 'expanded',
+        'L/行为：expanded 稳态 → openAiPane() 幂等（不翻态、不递归、.open 保持）');
+      const rr = mkPane('expanded'); rr.set('rail');
+      ok(rr.st.aiPaneState === 'rail' && rr.body.getAttribute('data-ai-state') === 'rail',
+        'L/行为 ★ setAiPaneState(rail) 落得住（守卫生效：#ai-collapse 折叠不被 openAiPane 拉回）',
+        'state=' + rr.body.getAttribute('data-ai-state'));
+      const hh = mkPane('expanded'); hh.set('hidden');
+      ok(hh.st.aiPaneState === 'hidden' && hh.body.getAttribute('data-ai-state') === 'hidden',
+        'L/行为：setAiPaneState(hidden) 落得住（闭合三态互不干扰）');
+    }
+  }
+  hasTeeth('有牙⑦：openAiPane 拉回三态真源',
+    (s) => /function openAiPane\(\) \{[\s\S]{0,600}?if \(!aiPaneStateApplying && aiPaneStateOf\(\) !== 'expanded'\) setAiPaneState\('expanded'\);/.test(s),
+    Rs, Rs.replace("if (!aiPaneStateApplying && aiPaneStateOf() !== 'expanded') setAiPaneState('expanded');", ''));
+  hasTeeth('有牙⑧：setAiPaneState 尾补 applyAiNarrow（切态状态卫生）',
+    (s) => /function setAiPaneState\(state\) \{[\s\S]{0,600}?applyAiNarrow\(\);/.test(s),
+    Rs, Rs.replace('  paintAiPaneState();\n  applyAiNarrow();', '  paintAiPaneState();'));
+  hasTeeth('有牙⑨：窄窗降级隐藏分隔条（禁拖）',
+    (s) => /body\.ai-narrow #ai-pane \.ai-dock-divider \{ display: none; \}/.test(s),
+    Cs, Cs.replace('body.ai-narrow #ai-pane .ai-dock-divider { display: none; }',
+      'body.ai-narrow #ai-pane .ai-dock-divider { display: block; }'));
 
   console.log('\n========== RESULT ==========');
   console.log('PASS=' + pass + ' FAIL=' + fail);

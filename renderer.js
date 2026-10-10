@@ -5190,6 +5190,14 @@ function syncAiEntry() {
   }
 }
 function openAiPane() {
+  // v2.16 M5-b1 修复：本函数是 5 处业务入口（askAiAboutDoc / 顶栏未配置分支 / /img / 右键 AI / 选区浮条）
+  // 的收口，处于 rail/hidden 时必须把三态真源一并拉回 expanded —— 否则 .open 变了但
+  // body[data-ai-state] 未变、面板仍不可见（.open 自 M5-b1 起已无任何 CSS 效果）。
+  // 调用点一律保持 openAiPane() 不动（_check_v216_doccard D6 牙锚）。
+  // ★ aiPaneStateApplying 守卫：setAiPaneState('rail'/'hidden') 内部也回调本函数，
+  //   那种情形下 rail 是**刻意的折叠态**，不得被拉回 expanded（否则 #ai-collapse 失灵，_check_v28）。
+  // 递归安全：setAiPaneState('expanded') 会回调本函数，二次进入时 aiPaneStateOf() 已是 expanded → 不递归。
+  if (!aiPaneStateApplying && aiPaneStateOf() !== 'expanded') setAiPaneState('expanded');
   if (aiPaneEl.classList.contains('open')) return;
   aiPaneEl.classList.add('open');
   if (!aiLogEl.childElementCount) aiLogEmpty();
@@ -5227,6 +5235,9 @@ function toggleAiPane() {
 // 设计规范：docs/v2.16 M5-b AI 一等栏设计规范（小张）.md §1 / §6。
 // ==================================================================
 const AI_STATE_SET = ['expanded', 'rail', 'hidden']; // 三态取值闭集
+// v2.16 M5-b1 修复：setAiPaneState 内部会调 openAiPane()（rail/hidden 都要经此挂 .open + 初始化），
+// 置位后 openAiPane 不再把「刻意的 rail 折叠」误拉回 expanded（否则 #ai-collapse › 失效）。
+let aiPaneStateApplying = false;
 /** 读三态真源；缺省 / 非法值一律回落 'expanded'（旧浮层几何两键直接丢弃，不迁移）。 */
 function aiPaneStateOf() {
   const s = settings && settings.aiPaneState;
@@ -5246,9 +5257,14 @@ function paintAiPaneState() {
 function setAiPaneState(state) {
   const st = AI_STATE_SET.indexOf(state) >= 0 ? state : 'expanded';
   if (settings) settings.aiPaneState = st;
+  // 置位守卫：下面 openAiPane() 不得把刻意的 rail/hidden 折叠拉回 expanded（见 openAiPane 注释）
+  const prevApplying = aiPaneStateApplying;
+  aiPaneStateApplying = true;
   if (st === 'hidden') closeAiPane();
   else openAiPane();
+  aiPaneStateApplying = prevApplying;
   paintAiPaneState();
+  applyAiNarrow(); // v2.16 M5-b1 修复：切态后重判窄窗 —— hidden 态应摘掉 body.ai-narrow（防状态残留）
   persist({ aiPaneState: st });
 }
 /** 启动恢复：把 settings.aiPaneState 落到 DOM（缺省回落 'expanded'）。 */
