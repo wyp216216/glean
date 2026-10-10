@@ -116,7 +116,7 @@ function loadSettings(userDataDir) {
     zen: false, panelSections: { theme: true, font: true, reader: true, bg: true }, tagSelection: {},
     readingBg: { path: null, enabled: false, opacity: 12, blur: 0 }, previewOn: false, fullscreenHintShown: false,
     reducedMotion: false, syncDialogTab: 'github', sidebarCollapsed: false, topbarCollapsed: false,
-    sidebarPanelFold: false, topbarCompact: true, mindmapStyle: 'mono', diaryTemplate: null,
+    topbarCompact: true, mindmapStyle: 'mono', diaryTemplate: null,
     typePaths: { diary: '日记', note: '笔记', meeting: '会议', todo: '待办' },
     todoFilter: 'all', todoCollapsedRels: [], fxLevel: 'standard', aiPaneState: 'expanded', aiPaneW: 380,
     mcpServer: {
