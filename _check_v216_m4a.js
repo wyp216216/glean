@@ -133,6 +133,12 @@ ok(/#zen-title \{/.test(SNC), 'E2 正向：#zen-title 样式段仍在（省略�
 hasTeeth('E1 无 #now-title',
   (src) => cssNC(src).indexOf('#now-title') < 0,
   S, S + '\n#now-title { overflow: hidden; }\n');
+// v2.16 M6 R1：#zen-bar 系统窗口控制钮让位（与 #topbar 同范式；防右端 #zen-next/#zen-edit 被 − □ × 盖）
+ok(/#zen-bar \{[\s\S]{0,700}?padding-right:\s*max\(14px, calc\(100vw - env\(titlebar-area-width, 100vw\) - env\(titlebar-area-x, 0px\)\)\)/.test(SNC),
+  'E3 ★ M6 R1：#zen-bar 具系统窗口钮让位 padding-right（与 #topbar :893 同范式）');
+hasTeeth('E3 #zen-bar 窗口钮让位',
+  (s) => /#zen-bar \{[\s\S]{0,700}?padding-right:\s*max\(14px, calc\(100vw - env\(titlebar-area-width, 100vw\) - env\(titlebar-area-x, 0px\)\)\)/.test(cssNC(s)),
+  S, S.replace(/(#zen-bar \{[\s\S]{0,700}?)padding-right: max\(14px, calc\(100vw - env\(titlebar-area-width, 100vw\) - env\(titlebar-area-x, 0px\)\)\);/, '$1'));
 
 // ============================================================================
 console.log('\n============================================');

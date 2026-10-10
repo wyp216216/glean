@@ -1956,6 +1956,9 @@ body[data-zen] #toast { bottom: 32px; } /* v2.3 B5：zen 态堆叠容器整体�
   align-items: center;
   gap: 10px;
   padding: 8px 14px;
+  /* v2.16 M6 R1：右上角给系统窗口控制钮（− □ ×）让位，与 #topbar 同范式（见本文件 :893 写法）——
+     否则浮条右端的 #zen-next（下一篇 ›）/ #zen-edit（阅读态切回编辑态的唯一鼠标出口）被系统钮盖住。 */
+  padding-right: max(14px, calc(100vw - env(titlebar-area-width, 100vw) - env(titlebar-area-x, 0px)));
   background: var(--panel); /* 实色面板（软件渲染不用 blur，02 §3.5） */
   border-bottom: 1px solid var(--line);
   box-shadow: 0 2px 12px var(--shadow);
