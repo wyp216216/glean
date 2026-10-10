@@ -385,7 +385,7 @@ sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
 
 elById('reader').clientWidth = 900; // 预览可用（≥720）
-['modal-mask', 'toc-panel', 'theme-panel', 'insert-panel', 'ctx-menu', 'cal-panel', 'shortcut-panel']
+['modal-mask', 'toc-panel', 'insert-panel', 'ctx-menu', 'cal-panel', 'shortcut-panel']
   .forEach((id) => elById(id).classList.add('hidden'));
 // DOM 血缘补线（stub 的 getElementById 各元素无父子关系，真实 HTML 里是嵌套的）：
 elById('ai-pane').appendChild(elById('ai-head'));

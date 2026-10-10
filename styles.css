@@ -961,7 +961,7 @@ body.side-tools-folded #type-dock .type-dock-head { display: none; }
   position: absolute;
   top: 100%;
   right: 0;
-  z-index: 31; /* 顶栏衍生层：与 .topbar-stash(31) 同层，高于 #ctx-menu(30)，低于 .ai-pane/.theme-panel(32) */
+  z-index: 31; /* 顶栏衍生层：与 .topbar-stash(31) 同层，高于 #ctx-menu(30)，低于 .ai-pane(32) */
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -1405,7 +1405,7 @@ body.sidebar-rail #sidebar #btn-git { font-size: 10px; padding: 0 3px; }
    定位沿用本项目浮层惯例（position:fixed + getBoundingClientRect 写在 renderer.js）。 */
 .cm-find {
   position: fixed;
-  z-index: 34; /* 高于 .ai-pane/.theme-panel(32) 与 #ctx-menu(30)，低于 toast(40) / modal(50) */
+  z-index: 34; /* 高于 .ai-pane(32) 与 #ctx-menu(30)，低于 toast(40) / modal(50) */
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -1561,19 +1561,13 @@ body.sidebar-rail #sidebar #btn-git { font-size: 10px; padding: 0 3px; }
 .modal.wide { width: 560px; max-width: 90vw; }
 .modal.wide .modal-body { max-height: 70vh; overflow-y: auto; }
 
-/* ---------- 主题面板 ---------- */
-.theme-panel {
-  position: fixed;
-  min-width: 268px;
-  max-width: 340px;
-  max-height: calc(100vh - 120px);
+/* ---------- 主题与外观（v2.16 M6 R3：浮层 → 共享大弹窗 #modal-box.modal--l 的内容区） ----------
+   原主题浮层的 fixed/定位/自绘边框阴影随形态退役：居中、遮罩、边框、阴影、关闭动效
+   一律由共享弹层 .modal 提供（零重复造）。此处只留「内容区」一件事：定高 + 内部滚动，
+   不把弹层撑爆（与 .hist-wrap / .res-panel 同范式；宽度由 #modal-box.modal--l 定死）。 */
+.theme-wrap {
+  max-height: 72vh;
   overflow-y: auto;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: 10px;
-  z-index: 25;
-  box-shadow: 0 12px 30px var(--shadow);
 }
 .theme-title {
   font-size: 10.5px;
@@ -1589,7 +1583,7 @@ body.sidebar-rail #sidebar #btn-git { font-size: 10px; padding: 0 3px; }
   margin-top: 10px;
   border-top: 1px dashed var(--line);
 }
-.theme-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+.theme-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 6px; }
 .theme-card {
   display: flex;
   align-items: center;
@@ -1930,11 +1924,12 @@ body[data-zen] #sidebar,
 body[data-zen] #topbar,
 body[data-zen] #statusbar,
 body[data-zen] #toc-panel,
-body[data-zen] #theme-panel,
 body[data-zen] #cal-panel,
 body[data-zen] #shortcut-panel,
 body[data-zen] #ai-pane,
 body[data-zen] #insert-panel { display: none !important; }
+/* v2.16 M6 R3：主题面板浮层退役（改共享大弹窗承载）→ 本清单里对应那一行一并删除；
+   共享弹层 #modal-mask 不在此清单内（主题弹窗在禅模式下仍可用，语义不变）。 */
 body[data-zen] #toast { bottom: 32px; } /* v2.3 B5：zen 态堆叠容器整体上移（沿用既有适配） */
 
 #zen-hotzone {
@@ -2423,7 +2418,7 @@ body[data-preview='on'] #editor {
 .status-clock:hover { color: var(--accent); }
 .status-clock.active { color: var(--accent); }
 
-/* ---------- 日历面板（§14.4）：theme-panel 骨架，268px，z-index 26 ---------- */
+/* ---------- 日历面板（§14.4）：沿用主题浮层骨架，268px，z-index 26 ---------- */
 .cal-panel {
   position: fixed;
   width: 268px;
@@ -3035,7 +3030,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 }
 .anim-tada { animation: anim-tada-kf var(--motion-slow) var(--ease-inout); }
 @keyframes mask-out { to { opacity: 0; } }
-.ctx-menu, .theme-panel, #insert-panel, .cal-panel, .shortcut-panel {
+.ctx-menu, #insert-panel, .cal-panel, .shortcut-panel {
   transform-origin: var(--origin-x, 50%) var(--origin-y, 100%);
 }
 

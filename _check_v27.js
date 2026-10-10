@@ -11,6 +11,15 @@ const ok = (cond, label, extra) => {
   else { fail++; console.log('  ✗ ' + label + (extra ? '  ' + extra : '')); }
 };
 
+let teeth = 0;
+function hasTeeth(name, pred, pristine, mutated) {
+  teeth++;
+  let a = false, b = true;
+  try { a = pred(pristine); } catch (_) { a = false; }
+  try { b = pred(mutated); } catch (_) { b = false; }
+  ok(a && !b, '有牙自证：' + name + '（原样 PASS / 变异 FAIL）', 'pristine=' + a + ' mutated=' + b);
+}
+
 const R = fs.readFileSync(path.join(__dirname, 'renderer.js'), 'utf8');
 const S = fs.readFileSync(path.join(__dirname, 'styles.css'), 'utf8');
 const H = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
@@ -18,45 +27,46 @@ const M = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
 const P = fs.readFileSync(path.join(__dirname, 'preload.js'), 'utf8');
 const AI = fs.readFileSync(path.join(__dirname, 'ai', 'index.js'), 'utf8');
 
-/* ============================ R1 悬浮球主题面板 ============================ */
-console.log('\n--- R1 主题面板（定位脱锚兜底 + 代理点击根治） ---');
-ok(/function positionThemePanel\(trigger\)/.test(R), 'positionThemePanel(trigger) 抽函数存在');
-ok(/const anchored = !!\(r && r\.width > 0 && r\.height > 0\)/.test(R),
-  '锚点有效性判定 = 宽高均 > 0（收纳态 display:none / 收起态 max-height:0 判无效）');
-ok(/--origin-x', '50%'/.test(R) && /--origin-y', '50%'/.test(R),
-  '脱锚分支把扩散原点归面板中心（50%/50%）');
-ok(/function openThemePanel\(trigger\)/.test(R), 'openThemePanel(trigger) 存在（供悬浮球直调）');
+/* ============================ R1 主题面板（v2.16 M6 R3：浮层 → 共享大弹窗） ============================ */
+console.log('\n--- R1 主题面板（浮层形态退役 → 共享大弹窗承载 + 点击不再自关） ---');
+// ① 浮层形态三处零残留（DOM / CSS / JS）
+ok(H.indexOf('id="theme-panel"') < 0, 'R1a index.html 无 #theme-panel 浮层节点（改共享大弹窗承载）');
+ok(S.indexOf('.theme-panel') < 0 && S.indexOf('#theme-panel') < 0,
+  'R1b styles.css 无 .theme-panel / #theme-panel 残留（.theme-wrap 承接内容区）');
+ok(R.indexOf('positionThemePanel') < 0, 'R1c renderer.js 无 positionThemePanel（浮层定位/脱锚兜底逻辑随形态退役）');
+ok(R.indexOf('themePanelEl') < 0, 'R1d renderer.js 无 themePanelEl 顶层句柄（面板引用随开关生灭）');
+// ② 弹窗形态要件：openModal + 局部宿主 + 单一 open 判据 + 内容区内部滚动
+ok(/function openThemePanel\(\)/.test(R), 'R1e openThemePanel() 存在（无参：弹窗自带居中/遮罩，不再需要锚点）');
+ok(/openModal\(\{ title: '主题与外观', size: 'l'[\s\S]{0,200}?body: host/.test(R),
+  "R1f openThemePanel 走共享弹层 openModal({ size: 'l', body: host })（800px 大档）");
+ok(/let themePanelHost = null;/.test(R)
+  && /function themePanelOpen\(\) \{ return !!\(themePanelHost && themePanelHost\.isConnected\); \}/.test(R),
+  'R1g themePanelHost + themePanelOpen() 为唯一「面板是否开着」判据（宿主被 detach 也算关）');
+ok(/const host = document\.createElement\('div'\);[\s\S]{0,140}?host\.className = 'theme-wrap';/.test(R),
+  'R1h 内容宿主在打开函数内**局部创建**（closeModal 清空 #modal-body，禁模块顶层缓存）');
+ok(/function closeThemePanel\(\)/.test(R) && /if \(themePanelOpen\(\)\) closeModal\(null\);/.test(R),
+  'R1i closeThemePanel() = 关承载弹窗（收口单一，Esc/遮罩/「关闭」三路同源）');
+ok(/\.theme-wrap \{[\s\S]{0,200}?max-height:[\s\S]{0,120}?overflow-y: auto;/.test(S),
+  'R1j styles.css .theme-wrap 定高 + 内部滚动（不把共享弹层撑爆）');
+ok(/openModal\(\{ title: '主题与外观', size: 'l', body: host, hideOk: true, cancelText: '关闭' \}\)\s*\n\s*\.then\(\(\) => \{ themePanelHost = null; \}\);/.test(R),
+  'R1k 弹层 promise 结算 → 释放宿主引用（themePanelHost = null）');
+// ③ 行为模拟：宿主 isConnected 判据（防「别的弹窗占用共享 #modal-box 时误判面板还开着」）
+{
+  const host = { isConnected: true };
+  const open = () => !!(host && host.isConnected);
+  ok(open() === true, 'R1l 模拟·宿主挂在文档上 → 面板算开着');
+  host.isConnected = false; // closeModal 清空 #modal-body / 别的弹窗接管
+  ok(open() === false, 'R1m 模拟·宿主被 detach → 立刻算关闭（不误判、不再对它渲染）');
+}
+// ④ 有牙自证：宿主判据退化 → 立刻翻红
+hasTeeth('R1 themePanelHost 局部创建 + isConnected 单一判据',
+  (src) => /let themePanelHost = null;/.test(src) && /themePanelHost\.isConnected/.test(src),
+  R, R.replace('let themePanelHost = null;', 'let themePanelLegacyEl = null;'));
+// ⑤ Ctrl+K「主题」入口不变（仍走 btn-theme 点击；形态变了，入口没变）
 ok(/\{ id: 'theme',[\s\S]{0,220}?const b = el\('btn-theme'\); if \(b\) b\.click\(\)/.test(R),
-  "v2.16 M5-a：Ctrl+K「主题」项走 el('btn-theme') 点击（原 FAB 直调 openThemePanel 形态随 #fab 退役）");
+  "v2.16 M5-a 保留：Ctrl+K「主题」项走 el('btn-theme') 点击");
 ok(!/el\('btn-theme'\)\.click\(\)/.test(R.replace(/\/\/[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '')),
   '已无 el(\'btn-theme\').click() 代理调用（根因 B 消除；注释里的历史说明不计）');
-// v2.16 M5-a：原「FAB 项点击 stopPropagation + closeFab」断言随 #fab 退役删除（initFab 已移除）。
-{
-  // 行为模拟：复刻 positionThemePanel 的两条分支
-  const win = { innerWidth: 960, innerHeight: 600 };
-  const panel = { w: 268, h: 320 }; // offsetWidth/offsetHeight 兜底值
-  const place = (rect, innerOrigin) => {
-    const pw = panel.w, ph = panel.h;
-    const maxX = win.innerWidth - pw - 10, maxY = win.innerHeight - ph - 10;
-    const r = rect;
-    const anchored = !!(r && r.width > 0 && r.height > 0);
-    if (anchored) {
-      return { left: Math.max(10, Math.min(r.right - pw, maxX)), top: Math.max(10, Math.min(r.bottom + 6, maxY)), ox: 'anchor' };
-    }
-    return {
-      left: Math.max(10, Math.round((win.innerWidth - pw) / 2)),
-      top: Math.max(10, Math.round((win.innerHeight - ph) / 2)),
-      ox: '50%',
-    };
-  };
-  // 收纳态：display:none → rect 全 0
-  const hid = place({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 });
-  ok(hid.left === 346 && hid.top === 140 && hid.ox === '50%',
-    '模拟·收纳态几何=0 → 面板视口居中（不再被 Math.max(10,…) 钉到左上角）', JSON.stringify(hid));
-  // 全显态：按钮在左栏
-  const vis = place({ left: 236, top: 120, right: 268, bottom: 146, width: 32, height: 26 });
-  ok(vis.left === 10 && vis.ox === 'anchor', '模拟·几何有效 → 走锚点定位（right-pw 夹到 ≥10）', JSON.stringify(vis));
-}
 
 /* ============================ D1 列表指示条口径 ============================ */
 console.log('\n--- D1 列表高亮错位（测量口径改布局值） ---');

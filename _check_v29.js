@@ -975,7 +975,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     sb.globalThis = sb;
     vm.createContext(sb);
     // DOM 血缘补线（stub 的 getElementById 各元素无父子关系，真实 HTML 里是嵌套的）
-    ['modal-mask', 'toc-panel', 'theme-panel', 'insert-panel', 'ctx-menu', 'cal-panel', 'shortcut-panel']
+    ['modal-mask', 'toc-panel', 'insert-panel', 'ctx-menu', 'cal-panel', 'shortcut-panel']
       .forEach((id) => elById(id).classList.add('hidden'));
     elById('ai-pane').appendChild(elById('ai-head'));
 

@@ -9,6 +9,7 @@
  *   C ★ CMD_ITEMS 之后确有 N 条来自 MD_SYNTAX 的「插入」条目（真跑 m44InsertItems() 取 N 实测值）；
  *     CMD_ITEMS 文字区不命中表格字面值（防抄录）
  *   D styles.css：无 #syntax-bar（去注释后）；★ 正向钉 body[data-zen] 隐藏清单其余项仍在
+ *     （v2.16 M6 R3：主题浮层退役 → 清单去掉其一项，其余项保持）
  *   E main.js：settings.syntaxHelp 默认值仍在（反向钉：不许顺手删键）
  *   F ipcMain.handle( 计数 === 33
  *   G 有牙自证 ≥ 6 处（原样 PASS / 变异 FAIL）
@@ -136,11 +137,12 @@ ok(!/\|\s*列1\s*\|/.test(CMD_LIT), 'C4 ★ 反向钉：CMD_ITEMS 文字区不�
 section('D. styles.css：无 #syntax-bar（去注释）+ zen 清单其余项仍在');
 // ============================================================================
 ok(SNC.indexOf('#syntax-bar') < 0, 'D1 ★ styles.css 无 #syntax-bar（整段删除，含 .hint/code/.sep 子件）');
-const ZEN_KEEP = ['#sidebar', '#topbar', '#statusbar', '#toc-panel', '#theme-panel', '#cal-panel', '#shortcut-panel', '#ai-pane', '#insert-panel'];
+// v2.16 M6 R3：主题浮层退役（改共享大弹窗承载）→ 本清单对应项一并删除（只删该项，其余仍在）
+const ZEN_KEEP = ['#sidebar', '#topbar', '#statusbar', '#toc-panel', '#cal-panel', '#shortcut-panel', '#ai-pane', '#insert-panel'];
 let zenOk = 0;
 for (const id of ZEN_KEEP) if (SNC.indexOf('body[data-zen] ' + id) >= 0) zenOk++;
 ok(zenOk === ZEN_KEEP.length,
-  'D2 ★ 正向钉：body[data-zen] 隐藏清单其余项仍在（只删了 #syntax-bar 一项）', zenOk + '/' + ZEN_KEEP.length);
+  'D2 ★ 正向钉：body[data-zen] 隐藏清单其余项仍在（#syntax-bar + v2.16 M6 R3 主题浮层各删一项，其余不变）', zenOk + '/' + ZEN_KEEP.length);
 ok(SNC.indexOf('#syntax-img-hint') >= 0, 'D3 #syntax-img-hint 样式仍在（宿主迁移后自带 code 基础样式）');
 
 // ============================================================================

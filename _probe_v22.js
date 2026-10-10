@@ -178,7 +178,7 @@ elById('ctx-menu').offsetWidth = 180;
 elById('ctx-menu').offsetHeight = 100;
 elById('btn-new-file').getBoundingClientRect = () => ({ left: 1000, top: 20, right: 1040, bottom: 40, width: 40, height: 20 });
 // 还原 index.html 的初始 hidden（探针元素默认无类）：Esc 优先级判定会读这些浮层的可见性
-['modal-mask', 'toc-panel', 'theme-panel', 'insert-panel', 'ctx-menu', 'cal-panel', 'shortcut-panel', 'toast']
+['modal-mask', 'toc-panel', 'insert-panel', 'ctx-menu', 'cal-panel', 'shortcut-panel', 'toast']
   .forEach((id) => elById(id).classList.add('hidden'));
 
 const code = fs.readFileSync(path.join(__dirname, 'renderer.js'), 'utf8');

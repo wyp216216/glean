@@ -355,7 +355,7 @@ vm.createContext(sandbox);
 elById('reader').clientWidth = 900;
 elById('ctx-menu').offsetWidth = 180;
 elById('ctx-menu').offsetHeight = 100;
-['modal-mask', 'toc-panel', 'theme-panel', 'insert-panel', 'ctx-menu', 'cal-panel', 'shortcut-panel']
+['modal-mask', 'toc-panel', 'insert-panel', 'ctx-menu', 'cal-panel', 'shortcut-panel']
   .forEach((id) => elById(id).classList.add('hidden'));
 
 const code = fs.readFileSync(path.join(__dirname, 'renderer.js'), 'utf8');

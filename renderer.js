@@ -83,7 +83,12 @@ let overviewSeq = 0;        // 请求序号，防乱序回填
 let overviewLoading = false;
 const ovRangeSel = {};      // 图 key → 当前时间档 n（记住用户选择，§E5）
 const tocPanelEl = el('toc-panel');
-const themePanelEl = el('theme-panel');
+// v2.16 M6 R3：主题面板改「共享大弹窗」承载 → 原独立浮层节点退役。
+//   themePanelHost = 弹窗内容宿主（仅弹窗打开期间非空；closeModal 会清空 #modal-body → 引用随面板销毁）。
+//   themePanelOpen() = 唯一「面板是否开着」判据（既查引用存在，也查它是否还挂在文档上——
+//   别的弹窗占用共享 #modal-box 时宿主会被 detach，此时不得再当面板开着）。
+let themePanelHost = null;
+function themePanelOpen() { return !!(themePanelHost && themePanelHost.isConnected); }
 const insertPanelEl = el('insert-panel');
 // v2.16 M4-2：选区浮动工具条容器（编辑态；按钮由 buildSelbar() 动态生成，见文件后段 M4-2 区段）
 const selbarEl = el('selbar');
@@ -856,7 +861,7 @@ function setReducedMotion(on) {
   persist({ reducedMotion: !!on });
   applyReducedMotion();
   toast(on ? '减弱动效已开启' : '减弱动效已关闭（跟随系统）');
-  if (!themePanelEl.classList.contains('hidden')) renderThemePanel();
+  if (themePanelOpen()) renderThemePanel();
 }
 
 function themeCard(t) {
@@ -1043,7 +1048,9 @@ function resetRow(text, onClick) {
 }
 
 function renderThemePanel() {
-  themePanelEl.innerHTML = '';
+  const host = themePanelHost;
+  if (!host) return; // v2.16 M6 R3：面板未打开（或已被别的弹窗占用 #modal-box）→ 不渲染
+  host.innerHTML = '';
 
   // ── 分区一：主题（v2.3 A1：按 group 三组渲染，06 §15.1.3）──
   const secTheme = sectionHead('主题 · 共 ' + THEMES.length + ' 套配色', 'theme');
@@ -1135,8 +1142,8 @@ function renderThemePanel() {
     }
     secTheme.body.appendChild(row);
   }
-  themePanelEl.appendChild(secTheme.head);
-  themePanelEl.appendChild(secTheme.body);
+  host.appendChild(secTheme.head);
+  host.appendChild(secTheme.body);
 
   // ── 分区二：正文字体（3 卡；界面字体槽不开放切换）──
   const secFont = sectionHead('正文字体', 'font');
@@ -1155,8 +1162,8 @@ function renderThemePanel() {
   if (settings.fontBody) {
     secFont.body.appendChild(resetRow('恢复跟随主题', () => resetThemeTypography('font')));
   }
-  themePanelEl.appendChild(secFont.head);
-  themePanelEl.appendChild(secFont.body);
+  host.appendChild(secFont.head);
+  host.appendChild(secFont.body);
 
   // ── 分区三：阅读（02 §3.1 控件选型）──
   const secReader = sectionHead('阅读', 'reader');
@@ -1213,8 +1220,8 @@ function renderThemePanel() {
   if (settings.contentWidth !== null || settings.paperCenter !== null) {
     secReader.body.appendChild(resetRow('恢复跟随主题', () => resetThemeTypography('reader')));
   }
-  themePanelEl.appendChild(secReader.head);
-  themePanelEl.appendChild(secReader.body);
+  host.appendChild(secReader.head);
+  host.appendChild(secReader.body);
 
   // ── 分区四：阅读背景（§14.2）──
   const secBg = sectionHead('阅读背景', 'bg');
@@ -1247,8 +1254,8 @@ function renderThemePanel() {
   bgNote.style.margin = '6px 0 0';
   bgNote.textContent = '不透明度上限随主题明暗分档（浅色 ' + BG_OPACITY.light.max + '% / 深色 ' + BG_OPACITY.dark.max + '%）';
   secBg.body.appendChild(bgNote);
-  themePanelEl.appendChild(secBg.head);
-  themePanelEl.appendChild(secBg.body);
+  host.appendChild(secBg.head);
+  host.appendChild(secBg.body);
 }
 
 function pickTheme(id, e) {
@@ -1298,55 +1305,38 @@ function pickTheme(id, e) {
   after();
 }
 
-// v2.7 R1：主题面板统一入口（顶栏按钮 / 悬浮球共用），本次一并消掉两个根因——
-//   根因 A 定位锚失效：btnTheme 在收纳态（.compact-hide → display:none，topbarCompact 默认开）
-//     与顶栏收起态（#topbar max-height:0）几何全为 0，旧逻辑 Math.max(10, …) 把面板钉死在
-//     左上角 (10,10)。现改为「几何有效走锚点定位，几何无效（宽高为 0）则视口居中 + origin 回中心」。
-//   根因 B 代理点击被立刻关闭：悬浮球原用 el('btn-theme').click() 代理，合成事件继续冒泡到
-//     document 级浮层关闭监听（见下方 document click）——FAB 项既不在面板内也不是 btnTheme，
-//     面板刚打开就被同一次点击关掉，表现为「闪一下但设置不了」。现改为直调 openThemePanel，
-//     并在悬浮球项点击处 stopPropagation。
-function positionThemePanel(trigger) {
-  const pw = themePanelEl.offsetWidth || 268;
-  const ph = themePanelEl.offsetHeight || 320;
-  const maxX = window.innerWidth - pw - 10;
-  const maxY = window.innerHeight - ph - 10;
-  const r = (trigger && typeof trigger.getBoundingClientRect === 'function')
-    ? trigger.getBoundingClientRect() : null;
-  const anchored = !!(r && r.width > 0 && r.height > 0); // 收起态/收纳态几何为 0 → 视为无效锚点
-  if (anchored) {
-    themePanelEl.style.left = Math.max(10, Math.min(r.right - pw, maxX)) + 'px';
-    themePanelEl.style.top = Math.max(10, Math.min(r.bottom + 6, maxY)) + 'px';
-    setOrigin(themePanelEl, trigger);
-  } else {
-    // 脱锚兜底：视口居中（origin 归中心，视觉从面板中心展开）
-    themePanelEl.style.left = Math.max(10, Math.round((window.innerWidth - pw) / 2)) + 'px';
-    themePanelEl.style.top = Math.max(10, Math.round((window.innerHeight - ph) / 2)) + 'px';
-    themePanelEl.style.setProperty('--origin-x', '50%');
-    themePanelEl.style.setProperty('--origin-y', '50%');
-  }
-}
-function openThemePanel(trigger) {
+// v2.16 M6 R3：主题面板统一入口（顶栏「⋯」托盘的「主题」项 / Ctrl+K / 顶栏按钮共用）。
+//   形态 = **共享大弹窗**（openModal）承载原面板内容，彻底消掉浮层形态的三类历史根因——
+//     ① 定位锚失效（收纳态 btnTheme display:none → 几何 0）：弹窗自带居中/遮罩，不需要锚点；
+//     ② 同一次点击穿透到 document 级「点浮层外即关」把刚开的面板关掉（⋯ 代理 / chip 重绘两种触发）；
+//     ③ 面板内点 chip → renderThemePanel() 重建卡片 → 被点的 e.target 从文档 detach →
+//        document 监听里的 contains(e.target) 翻假 → 面板被自己关掉（用户反馈的「点主题闪退」）。
+//   ★ 红线（沿用本项目 openHistoryPanel 的既有约定）：openModal 不可嵌套；closeModal 会清空
+//     #modal-body → 面板内 DOM 引用一律**不缓存于模块顶层**，改由 themePanelHost 随开关生灭；
+//     弹层定宽（size:'l'）+ 内容区自带 max-height 内部滚动（.theme-wrap）。
+function openThemePanel() {
+  if (themePanelOpen()) return; // 已开着：不重复 openModal（共享单例弹层不可嵌套）
   tocPanelEl.classList.add('hidden');
   hideInsertPanel();
-  renderThemePanel();
-  themePanelEl.classList.remove('hidden');
-  positionThemePanel(trigger || btnTheme);
-  playOpen(themePanelEl); // B4：浮层级淡入 + origin 对准触发钮
+  const host = document.createElement('div');
+  host.className = 'theme-wrap';
+  themePanelHost = host;
+  renderThemePanel(); // 先把内容灌进宿主，再交给 openModal appendChild（避免首帧空壳）
+  openModal({ title: '主题与外观', size: 'l', body: host, hideOk: true, cancelText: '关闭' })
+    .then(() => { themePanelHost = null; }); // 弹层结算 → 释放宿主引用（#modal-body 已被清空）
 }
-function toggleThemePanel(trigger) {
-  if (themePanelEl.classList.contains('hidden')) openThemePanel(trigger);
-  else hideThemePanel();
+function closeThemePanel() {
+  if (themePanelOpen()) closeModal(null);
 }
 btnTheme.addEventListener('click', (e) => {
   e.stopPropagation();
-  toggleThemePanel(btnTheme);
+  openThemePanel();
 });
 
 mqDark.addEventListener('change', () => {
   if (settings.theme === 'auto') {
     applyTheme();
-    if (!themePanelEl.classList.contains('hidden')) renderThemePanel();
+    if (themePanelOpen()) renderThemePanel();
   }
 });
 
@@ -1626,7 +1616,7 @@ async function pickReadingBg() {
   clampBgOpacity();
   persistBg();
   applyBackground();
-  if (!themePanelEl.classList.contains('hidden')) renderThemePanel();
+  if (themePanelOpen()) renderThemePanel();
 }
 function toggleReadingBg(v) {
   const b = bgSettings();
@@ -1634,7 +1624,7 @@ function toggleReadingBg(v) {
   b.enabled = !!v;
   persistBg();
   applyBackground();
-  if (!themePanelEl.classList.contains('hidden')) renderThemePanel();
+  if (themePanelOpen()) renderThemePanel();
 }
 function clearReadingBg() {
   const b = bgSettings();
@@ -1642,7 +1632,7 @@ function clearReadingBg() {
   bgDataUrl = ''; bgMeta = null; bgInvalidToasted = false;
   persistBg();
   applyBackground();
-  if (!themePanelEl.classList.contains('hidden')) renderThemePanel();
+  if (themePanelOpen()) renderThemePanel();
 }
 function setBgOpacity(v) {
   const b = bgSettings();
@@ -4552,7 +4542,7 @@ async function setMode(m) {
   updatePageIndicator();
   updateZenBar();
   applyPreview(); // 编辑同步预览：切阅读自动收起，回编辑按记忆恢复（§14.3 生命周期）
-  if (themePanelEl && !themePanelEl.classList.contains('hidden')) renderThemePanel(); // 打字机禁用态随模式刷新
+  if (themePanelOpen()) renderThemePanel(); // 打字机禁用态随模式刷新
   // B8 内容切换：与滑块并行淡入（§15.4.2 实现取「并行」；fast=120ms 与 Tab 切换同档）
   if (readerEl) {
     readerEl.classList.remove('mode-fade');
@@ -8127,10 +8117,6 @@ el('ai-agent-sel').addEventListener('change', (e) => {
 });
 loadAiAgents(); // 启动即扫（无 glean-ai/ 时不报错不弹窗）
 
-function hideThemePanel() {
-  closeFloat(themePanelEl); // B4：关闭动效统一收口
-}
-
 function markDirty() {
   dirty = true;
   statusDirtyEl.classList.remove('hidden');
@@ -8314,7 +8300,7 @@ function enterZen(silent) {
   document.body.dataset.zen = 'on';
   settings.zen = true;
   persist({ zen: true });
-  hideThemePanel();
+  closeThemePanel(); // v2.16 M6 R3：进禅模式先收主题弹窗（浮层形态退役，语义不变）
   tocPanelEl.classList.add('hidden');
   hideInsertPanel();
   hideCtxMenu();
@@ -8410,7 +8396,7 @@ window.addEventListener('resize', () => {
     persist({ columns: 1 });
     applyColumns();
     toast('窗口变窄，已自动切回单栏');
-    if (!themePanelEl.classList.contains('hidden')) renderThemePanel();
+    if (themePanelOpen()) renderThemePanel();
     return;
   }
   syncStatusButtons();
@@ -8795,9 +8781,6 @@ document.addEventListener('click', (e) => {
   if (!tocPanelEl.classList.contains('hidden') && !tocPanelEl.contains(e.target) && e.target !== btnToc) {
     tocPanelEl.classList.add('hidden');
   }
-  if (!themePanelEl.classList.contains('hidden') && !themePanelEl.contains(e.target) && e.target !== btnTheme) {
-    hideThemePanel();
-  }
   if (!insertPanelEl.classList.contains('hidden') && !insertPanelEl.contains(e.target) && e.target !== el('btn-insert')) {
     hideInsertPanel();
   }
@@ -8877,14 +8860,13 @@ document.addEventListener('keydown', async (e) => {
     // 其它浮层是否开着：开着则只关它们（现有行为不变），不误退全屏
     const hadPanel = !ctxMenuEl.classList.contains('hidden')
       || !tocPanelEl.classList.contains('hidden')
-      || !themePanelEl.classList.contains('hidden')
       || !insertPanelEl.classList.contains('hidden')
       || !cmdPaletteEl.classList.contains('hidden') // v2.16 M2-a：命令面板并入统一收口
       || !slashEl.classList.contains('hidden')      // v2.16 M4-3：/ 斜杠菜单（主动弹出面板，与 #selbar 的「附属态」语义不同）
-      || !el('modal-mask').classList.contains('hidden');
+      || !el('modal-mask').classList.contains('hidden'); // v2.16 M6 R3：主题面板已并入共享弹层（#modal-mask 一并覆盖）
     hideCtxMenu();
     tocPanelEl.classList.add('hidden');
-    hideThemePanel();
+    closeThemePanel();
     hideInsertPanel();
     closeCmdPalette(); // v2.16 M2-a：Esc 关命令面板（焦点从输入框收回 body）
     closeSlash();      // v2.16 M4-3：Esc 关 / 斜杠菜单

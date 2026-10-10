@@ -221,7 +221,8 @@
   </main>
 
   <div id="toc-panel" class="hidden"></div>
-  <div id="theme-panel" class="theme-panel hidden"></div>
+  <!-- v2.16 M6 R3：主题面板浮层退役 → 改由共享大弹窗 openModal 承载（renderer.js openThemePanel）。
+       弹层容器复用 #modal-box（.modal--l），内容宿主 .theme-wrap 在打开函数内局部创建。 -->
   <div id="insert-panel" class="hidden"></div>
   <!-- v2.16 M2-a：命令面板（Ctrl+K，全局）。**不用 openModal**（共享单例弹层不可嵌套），自身即遮罩：
        点 .cmd-box 以外关闭；列表由 renderer.js 的 renderCmdList 填充；Esc 走既有统一收口。 -->
