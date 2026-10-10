@@ -90,15 +90,14 @@ ok(cssNC(S).indexOf('sidebar-listbar') < 0 && htmlNC(H).indexOf('sidebar-listbar
   'B4 ★ styles.css / index.html 零 sidebar-listbar 声明/属性残留（注释留痕不算）');
 ok(/document\.body\.classList\.toggle\('topbar-collapsed', !!settings\.topbarCollapsed\);/.test(AC),
   'B5 topbar-collapsed 分支保留（不受侧栏改档影响）');
-ok(AC.indexOf('if (aiDock && aiDock.side === \'left\') { paintAiDockRect(); ovResizeCharts(); }') >= 0,
-  'B6 ★ AI 停靠尾行逐字保留（_check_v211:499 钉住 —— paintAiDockRect() + ovResizeCharts()）');
+// v2.16 M5-b1：原 B6「AI 停靠尾行」随 AI 停靠态退役删除（锚点 paintAiDockRect/aiDock 已不存在）；
+//   原 B8/B9（aiDockLeftInset / body.sidebar-collapsed.ai-dock-left）同批删除。新三态门禁见 _check_v211.js（整文件重写）。
+ok(!/aiDock|aiDockLeftInset|paintAiDockRect/.test(jsNC(R)),
+  'M5-b1 ★ renderer.js 无 AI 停靠残留（原 B6 锚点消失；#ai-pane 改 flex 一等栏）');
+ok(!/\.ai-dock-left|\.ai-dock-right|\.ai-dock-preview/.test(cssNC(S)),
+  'M5-b1 ★ styles.css 无 AI 停靠残留（原 B9 锚点消失）');
 ok(/if \(btnSbRestore\) btnSbRestore\.classList\.toggle\('hidden', level !== 1\);/.test(AC),
   'B7 ★ #btn-sb-restore 仅 level 1 显示（设计稿「保留为图标条态 » 钮」）');
-// 逐字硬约束（老门禁原文，本稿不许碰）
-ok(/if \(document\.body\.classList && document\.body\.classList\.contains\('sidebar-collapsed'\)\) return 0;/.test(R),
-  'B8 ★ _check_v211:495 逐字行仍在（aiDockLeftInset 侧栏整收回落 0）');
-ok(!/body\.sidebar-collapsed\.ai-dock-left #reader-wrap/.test(S),
-  'B9 ★ _check_v211:497 仍无 body.sidebar-collapsed.ai-dock-left #reader-wrap');
 hasTeeth('B1 rail ⇔ level 1',
   (src) => /document\.body\.classList\.toggle\('sidebar-rail', level === 1\);/.test(src),
   R, R.replace("document.body.classList.toggle('sidebar-rail', level === 1);", "document.body.classList.toggle('sidebar-listbar', level === 1);"));
@@ -108,9 +107,9 @@ hasTeeth('B3 列表条删净',
     return !/SIDEBAR_LISTBAR_VIEWS/.test(nc) && nc.indexOf('sidebar-listbar') < 0;
   },
   R, R.replace('function sidebarLevelOf() {', "const SIDEBAR_LISTBAR_VIEWS = ['list'];\nfunction sidebarLevelOf() {"));
-hasTeeth('B6 AI 停靠尾行',
-  (src) => src.indexOf("if (aiDock && aiDock.side === 'left') { paintAiDockRect(); ovResizeCharts(); }") >= 0,
-  R, R.replace("if (aiDock && aiDock.side === 'left') { paintAiDockRect(); ovResizeCharts(); }", '/* removed */'));
+hasTeeth('M5-b1 无 AI 停靠残留',
+  (src) => !/aiDock|aiDockLeftInset|paintAiDockRect/.test(jsNC(src)),
+  R, R + "\nconst aiDock = null;");
 
 // ============================================================================
 section('C. toggleSidebar：三档循环 + persist 两键');

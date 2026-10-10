@@ -396,7 +396,7 @@
       <span class="flex-sp"></span>
       <button id="ai-new-chat" class="icon-btn" title="新会话（清空对话历史与日志）">＋</button>
       <button id="ai-cfg" class="icon-btn" title="AI 设置（接口地址 / 模型名 / ApiKey）">⚙</button>
-      <button id="ai-close" class="icon-btn" title="关闭 AI 面板">×</button>
+      <button id="ai-collapse" class="icon-btn" title="折叠成图标条">»</button>
     </div>
     <!-- v2.10 块 A/B/C：专家选择器 + 技能库 + 引用文件 + AI 新建/删除文档（全部只长在 AI 面板内） -->
     <div id="ai-agent-row" class="ai-agent-row">
@@ -438,12 +438,18 @@
       </div>
       <div id="ai-prompt-save-form" class="ai-prompt-save-form hidden"></div>
     </div>
-    <!-- v2.11 R-B4a：右下角缩放手把（拖它改悬浮窗尺寸；与 .ai-head 拖动配套，几何由 JS 写内联样式）
-         v2.11 R-B8 真机修（2026-09-22）：补 id —— renderer.js 用 el()=getElementById 绑定，
-         此前只有 class 没有 id → 绑定拿到 null，浮层缩放在真机上从未生效。 -->
-    <div class="ai-resize-handle" id="ai-resize-handle" title="拖动调整大小" aria-hidden="true"></div>
-    <!-- v2.11 R-B8：内缘分隔条（仅停靠态显示；拖它调停靠宽度 320–800，宽度持久化） -->
-    <div class="ai-dock-divider" title="拖动调整停靠宽度" aria-hidden="true"></div>
+    <!-- v2.16 M5-b1：左缘分隔条（仅展开态显示；拖它调宽 300–560，宽度持久化 settings.aiPaneW） -->
+    <div class="ai-dock-divider" id="ai-dock-divider" title="拖动调整宽度（300–560）" aria-hidden="true"></div>
+    <!-- v2.16 M5-b1：48px 图标条（rail 态）——设计规范 §5.1；仅 body[data-ai-state='rail'] / body.ai-narrow 显示 -->
+    <div class="ai-rail">
+      <div id="ai-rail-ai" class="ri on" title="展开 AI 栏" aria-label="AI 助手">✦</div>
+      <span class="rail-tip">AI</span>
+      <div class="sep"></div>
+      <div id="ai-rail-qa" class="ri" title="文档问答" aria-label="文档问答">💬</div>
+      <div id="ai-rail-quick" class="ri" title="快捷指令" aria-label="快捷指令">⚡</div>
+      <div class="sp"></div>
+      <div id="ai-expand" class="ri" title="展开 AI 栏（»）" aria-label="展开 AI 栏">»</div>
+    </div>
   </aside>
   <div id="ctx-menu" class="ctx-menu hidden"></div>
   <!-- v2.5 R1：顶栏次级控件收纳菜单 -->

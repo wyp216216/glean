@@ -5,7 +5,7 @@
       （r4 教训：不能只验构建目录，必须验最终分发包。默认找 build-tmp/app-2.8.0.asar，
         其次 dist/Glean-便携版-2.8.0.zip；可用 argv 传入任意 asar / zip 路径）
    C. 行为级（node:vm + DOM stub，手法沿用 _probe_v23.js）：
-      #2 openAiPane → 点 #ai-close → 面板收起（含在途请求中止）
+      #2 openAiPane → 点顶栏 ✦（全隐藏）→ 面板收起（含在途请求中止）；#ai-close 已退役、槽位让给 #ai-collapse »
       #3 编辑+预览双栏：启动空帧后 openFile → 预览重渲非空 + 编辑器滚动位置恢复
       #5 折叠钮 → side-tools-folded 作用域覆盖 + 持久化 + ensureSideToolsOpen
       #6 mousemove 序列：球→环带空隙→环项→范围外（含贴角钳制环心情形）
@@ -45,15 +45,17 @@ let icoMagic = '';
 try { icoMagic = fs.readFileSync(icoPath).slice(0, 4).toString('hex'); } catch (_) {}
 ok(icoMagic === '00000100', '#1 build/icon.ico 存在且为 ICO 魔数（00 00 01 00）', 'magic=' + icoMagic);
 
-console.log('  --- A2. #2 AI 面板关闭钮 ---');
-ok(H.includes('id="ai-close"') && H.includes('id="ai-cfg"'), '#2 #ai-close/#ai-cfg 结构在 HTML（本来就写了）');
-ok(/\.ai-pane \{[\s\S]{0,500}?top: env\(titlebar-area-height, 0px\);/.test(S),
-  '#2 .ai-pane top 让位 titleBarOverlay 系统窗控钮（env 可用取标题区高，不可用回落 0px）');
-ok(/\.ai-pane \{[\s\S]{0,500}?visibility: hidden;/.test(S) && S.includes('.ai-pane.open {'),
-  '#2 收起/展开仍走 visibility + transform（v2.7 护栏语义保持）');
+console.log('  --- A2. #2 AI 一等栏三态 ---');
+ok(H.includes('id="ai-collapse"') && H.includes('id="ai-cfg"'), '#2 #ai-collapse/#ai-cfg 结构在 HTML（× 退役、槽位让给 »）');
+ok(/\.ai-pane \{[\s\S]{0,400}?position: relative;/.test(S) && /\.ai-pane \{[\s\S]{0,400}?flex: none;/.test(S),
+  '#2 .ai-pane 改 flex 第三栏（position:relative 作分隔条锚 + flex:none；原 position:fixed 浮层退役）');
+ok(/body\[data-ai-state='hidden'\] #ai-pane \{ display: none; \}/.test(S)
+  && /body\[data-ai-state='rail'\] #ai-pane \{ width: var\(--rail\); \}/.test(S),
+  '#2 三态载体 body[data-ai-state]（hidden→display:none / rail→48px；原浮层 visibility+transform 退役）');
 ok(/function closeAiPane\(\) \{[\s\S]{0,400}?aiAbort/.test(R),
   '#2 closeAiPane 关面板时中止在途请求（浮层状态清干净：reqId/按钮态由 runAi finally 复位）');
-ok(/el\('ai-close'\)\.addEventListener\('click', closeAiPane\)/.test(R), '#2 #ai-close 绑定接回 closeAiPane');
+ok(/el\('ai-collapse'\)\.addEventListener\('click', \(\) => setAiPaneState\('rail'\)\)/.test(R),
+  '#2 #ai-collapse 绑定折叠成图标条（全隐藏入口改走顶栏 ✦ / Ctrl+Shift+A / 命令面板）');
 
 console.log('  --- A3. #3 预览恢复 ---');
 // v2.9 S3 修订：原窗口 {0,900} 因「滚动恢复改 rAF + 注释」变长而失真——改为
@@ -387,7 +389,7 @@ elById('reader').clientWidth = 900; // 预览可用（≥720）
   .forEach((id) => elById(id).classList.add('hidden'));
 // DOM 血缘补线（stub 的 getElementById 各元素无父子关系，真实 HTML 里是嵌套的）：
 elById('ai-pane').appendChild(elById('ai-head'));
-elById('ai-head').appendChild(elById('ai-close'));
+elById('ai-head').appendChild(elById('ai-collapse')); // v2.16 M5-b1：× 退役 → 折叠成图标条钮 »（在 #ai-head 内）
 elById('ai-head').appendChild(elById('ai-cfg'));
 
 const code = fs.readFileSync(path.join(__dirname, 'renderer.js'), 'utf8');
@@ -424,24 +426,33 @@ const F = (name) => sandbox[name];
   ok(editorS.scrollTop === 500, '#3 编辑器滚动位置按记忆恢复（0.5 × maxScroll=1000 → 500）',
     'scrollTop=' + editorS.scrollTop);
 
-  // ---------- #2 AI 关闭钮 ----------
-  console.log('\n--- C2. #2 AI 面板关闭钮可见可点 ---');
-  elById('btn-ai-topbar').click();
+  // ---------- #2 AI 一等栏三态（M5-b1：expanded / rail / hidden） ----------
+  console.log('\n--- C2. #2 AI 一等栏三态（真源 + DOM 载体 + .open 镜像） ---');
+  const aiState = () => sandbox.document.body.getAttribute('data-ai-state');
+  ok(aiState() === 'expanded', '#2 启动即镜像态 expanded（body[data-ai-state]）', 'state=' + aiState());
+  ok(elById('ai-pane').classList.contains('open') === true && elById('ai-pane').getAttribute('aria-hidden') === 'false',
+    '#2 expanded 态 #ai-pane 携 .open 镜像 + aria-hidden=false');
+  ok(elById('ai-pane').contains(elById('ai-collapse')) === true, '#2 折叠钮 #ai-collapse 在面板子树内（结构性可见前提）');
+  ok(elById('ai-collapse').disabled === false, '#2 折叠钮未禁用');
+  elById('ai-collapse').click();
   await sleep(5);
-  ok(elById('ai-pane').classList.contains('open') === true, '#2 openAiPane → 面板展开');
-  ok(elById('ai-pane').contains(elById('ai-close')) === true, '#2 关闭钮在面板子树内（结构性可见前提）');
-  ok(elById('ai-close').disabled === false, '#2 关闭钮未禁用');
-  elById('ai-close').click();
+  ok(aiState() === 'rail', '#2 点 #ai-collapse → 态切 rail（折叠成图标条）', 'state=' + aiState());
+  ok(elById('ai-pane').classList.contains('open') === true, '#2 rail 仍算已开（.open 镜像保持，仅 hidden 才摘）');
+  elById('ai-expand').click();
   await sleep(5);
-  ok(elById('ai-pane').classList.contains('open') === false, '#2 程序化点 × → 面板收起');
-  // 关闭中止在途请求
-  elById('btn-ai-topbar').click(); await sleep(5);
-  elById('ai-close').click(); await sleep(5);
-  ok(elById('ai-pane').classList.contains('open') === false, '#2 再次打开→关闭正常（可反复）');
+  ok(aiState() === 'expanded', '#2 点 #ai-expand → 态回 expanded', 'state=' + aiState());
+  F('toggleAiPane')();
+  await sleep(5);
+  ok(aiState() === 'hidden' && elById('ai-pane').classList.contains('open') === false,
+    '#2 toggleAiPane：expanded → hidden（真源 hidden + .open 摘除）', 'state=' + aiState());
+  F('toggleAiPane')();
+  await sleep(5);
+  ok(aiState() === 'expanded' && elById('ai-pane').classList.contains('open') === true,
+    '#2 toggleAiPane：hidden → expanded（开合可反复）', 'state=' + aiState());
 
   // ---------- C2b. #2（S2 复审）主动关面板中止 → 收尾不得残留 error 气泡 ----------
   // 复核意见指出：A2/C2 只覆盖面板 DOM 开合，未覆盖「中止结果怎么呈现」。
-  // 这里走真行为：runAi 挂住 → 点 × 关面板（触发 aiAbort + 记 aiAbortedReqId）
+  // 这里走真行为：runAi 挂住 → 关面板（走顶栏 ✦ → toggleAiPane，触发 aiAbort + 记 aiAbortedReqId）
   // → aiChat 以 code 1007（'已中止生成'）返回 → 断言无 .ai-msg.error、气泡为中性收尾。
   console.log('\n--- C2b. #2/S2 关面板中止的收尾气泡（不残留红条） ---');
   apiStub.aiGetConfig = () => Promise.resolve({ baseUrl: 'http://127.0.0.1:9/v1', model: 'test-model', hasKey: true, keyTail: '1234' });
@@ -449,16 +460,18 @@ const F = (name) => sandbox[name];
   let releaseChat = null;
   apiStub.aiChat = () => new Promise((res) => { releaseChat = res; });
   // 注意：不覆盖 aiAbort——保留默认记录器（它会往 apiCalls 里记一笔，用于断言「确实发了中止」）
-  elById('btn-ai-topbar').click();
+  F('setAiPaneState')('expanded'); // v2.16 M5-b1：关面板前先确保 opened 态（不依赖上一段尾态）
   await sleep(5);
+  ok(elById('ai-pane').classList.contains('open') === true, '#2/S2 前置：面板处于 opened 态');
   elById('editor').value = '一段用于 AI 的文本'; // aiScope() 默认取整篇（mode=edit）
   ok(sandbox.aiReady() === true, '#2/S2 前置：AI 已配置（aiReady）');
   const aiRun = sandbox.runAi('', '测试指令'); // 在途请求（aiChat 挂住不返回）
   await sleep(10);
   const abortBefore = aiAbortCalls.length;
-  elById('ai-close').click(); // 主动关面板 → aiAbortedReqId 记录 + aiAbort
+  elById('btn-ai-topbar').click(); // v2.16 M5-b1：顶栏 ✦ → 态转 hidden → closeAiPane：aiAbortedReqId 记录 + aiAbort
   await sleep(5);
   ok(aiAbortCalls.length > abortBefore, '#2/S2 关面板确实向主进程发了 aiAbort', 'before=' + abortBefore + ' after=' + aiAbortCalls.length);
+  ok(elById('ai-pane').classList.contains('open') === false, '#2/S2 关面板后 .open 已摘（hidden 态）');
   releaseChat({ ok: false, code: 1007, error: '已中止生成' }); // 中止结果回流
   await aiRun;
   const aiLog = elById('ai-log');

@@ -118,7 +118,7 @@ function loadSettings(userDataDir) {
     reducedMotion: false, syncDialogTab: 'github', sidebarCollapsed: false, topbarCollapsed: false,
     sidebarPanelFold: false, topbarCompact: true, mindmapStyle: 'mono', diaryTemplate: null,
     typePaths: { diary: '日记', note: '笔记', meeting: '会议', todo: '待办' },
-    todoFilter: 'all', todoCollapsedRels: [], fxLevel: 'standard', aiPaneRect: null, aiPaneDock: null,
+    todoFilter: 'all', todoCollapsedRels: [], fxLevel: 'standard', aiPaneState: 'expanded', aiPaneW: 380,
     mcpServer: {
       exposed: true, autoShim: true,
       toolAllow: ['list_docs', 'search_notes', 'read_note', 'recent_notes', 'list_diary', 'append_diary'],

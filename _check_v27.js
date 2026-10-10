@@ -169,8 +169,9 @@ ok(/editorEl\.dispatchEvent\(new Event\('input', \{ bubbles: true \}\)\)/.test(R
   'aiWriteEditor 写入后补发 input 事件（脏标记/字数/预览走同一路径）');
 ok(!/<aside id="ai-pane" class="ai-pane hidden"/.test(H) && /<aside id="ai-pane" class="ai-pane"/.test(H),
   '#ai-pane 初始无 hidden 类（收起靠 CSS transform+visibility，避免语义冲突）');
-ok(/\.ai-pane \{[\s\S]{0,500}?visibility: hidden;/.test(S) && /\.ai-pane\.open \{/.test(S),
-  '.ai-pane 收起/展开走 visibility + transform（浮层级滑出）');
+ok(/body\[data-ai-state='hidden'\] #ai-pane \{ display: none; \}/.test(S)
+  && /body\[data-ai-state='rail'\] #ai-pane \{ width: var\(--rail\); \}/.test(S),
+  'v2.16 M5-b1：.ai-pane 三态载体改 body[data-ai-state]（hidden→display:none / rail→48px；原浮层 visibility+transform 退役）');
 {
   // 行为模拟：endpointOf 三分支
   const endpointOf = (b) => {

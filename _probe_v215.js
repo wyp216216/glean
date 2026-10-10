@@ -436,35 +436,37 @@ const sleep0 = sleep;
       var m = document.getElementById('ai-model');
       return JSON.stringify({ headW: Math.round(h.getBoundingClientRect().width), headSW: h.scrollWidth, headCW: h.clientWidth, modelW: Math.round(m.getBoundingClientRect().width), modelMinW: getComputedStyle(m).minWidth }); })()`));
   }
-  // 产品真实下限：停靠 min 320（AI_DOCK_W_MIN）、浮层 min 360（AI_PANE_MIN_W）→ 窄态按 320 取最坏值
-  const floors = JSON.parse(await ev("JSON.stringify({ dockMin: AI_DOCK_W_MIN, floatMin: AI_PANE_MIN_W })"));
-  console.log('  [diag] 面板宽度下限 = ' + JSON.stringify(floors));
-  ok(floors.dockMin === 320 && floors.floatMin === 360, 'D0b ★ 产品真实宽度下限：停靠 320px / 浮层 360px（窄态须按 320px 取最坏值）', JSON.stringify(floors));
+  // v2.16 M5-b1：产品真实下限改为一等栏 --aiw-min（300px）；旧 AI_DOCK_W_MIN(320) / AI_PANE_MIN_W(360)
+  //   两常量随浮层/停靠退役删除 → 原按名读退役常量会 ReferenceError 整支崩（硬挂），改读 CSS 变量真源。
+  //   窄态按 300px 取最坏值。
+  const floors = JSON.parse(await ev("(function(){ var cs = getComputedStyle(document.documentElement); return JSON.stringify({ aiwMin: cs.getPropertyValue('--aiw-min').trim(), railW: cs.getPropertyValue('--rail').trim() }); })()"));
+  console.log('  [diag] 一等栏宽度下限 / 图标条宽 = ' + JSON.stringify(floors));
+  ok(floors.aiwMin === '300px' && floors.railW === '48px', 'D0b ★ 一等栏宽度下限 300px / 图标条 48px（窄态按 300px 取最坏值）', JSON.stringify(floors));
 
-  const d320 = await measureHead(320);
-  console.log('  [diag] 320px（产品最窄）→ ' + JSON.stringify(d320));
-  ok(d320.headSW <= d320.headCW + 1, 'D1 ★ 面板宽 320px（产品最窄态）时 .ai-head 不溢出（scrollWidth ≤ clientWidth+1）', 'sw=' + d320.headSW + ' cw=' + d320.headCW);
-  ok(d320.modelMinW === '0px', 'D2 ★ .ai-model 计算 min-width = 0px（声明进入级联且胜出）', d320.modelMinW);
-  ok(d320.modelW <= 120, 'D3 .ai-model 实际宽 ≤ 120px（max-width 生效，未撑破头部）', 'w=' + d320.modelW);
+  const d300 = await measureHead(300);
+  console.log('  [diag] 300px（产品最窄）→ ' + JSON.stringify(d300));
+  ok(d300.headSW <= d300.headCW + 1, 'D1 ★ 面板宽 300px（产品最窄态）时 .ai-head 不溢出（scrollWidth ≤ clientWidth+1）', 'sw=' + d300.headSW + ' cw=' + d300.headCW);
+  ok(d300.modelMinW === '0px', 'D2 ★ .ai-model 计算 min-width = 0px（声明进入级联且胜出）', d300.modelMinW);
+  ok(d300.modelW <= 120, 'D3 .ai-model 实际宽 ≤ 120px（max-width 生效，未撑破头部）', 'w=' + d300.modelW);
   const d360 = await measureHead(360);
-  ok(d360.headSW <= d360.headCW + 1, 'D3b 面板宽 360px（浮层下限）时 .ai-head 不溢出', 'diff=' + (d360.headSW - d360.headCW));
+  ok(d360.headSW <= d360.headCW + 1, 'D3b 面板宽 360px（展开态常见宽）时 .ai-head 不溢出', 'diff=' + (d360.headSW - d360.headCW));
   const d230 = await measureHead(230);
   const d150 = await measureHead(150);
   console.log('  [diag] 230px（低于产品下限，仅参考）→ ' + JSON.stringify(d230));
   console.log('  [diag] 150px（极端，不可达）→ ' + JSON.stringify(d150));
-  // 反证：临时把 min-width 改回 auto（模拟修复前），看 320px 档是否真溢出 → 判 min-width:0 是否有牙
+  // 反证：临时把 min-width 改回 auto（模拟修复前），看 300px 档是否真溢出 → 判 min-width:0 是否有牙
   await ev("(function(){ var s=document.createElement('style'); s.id='__v215_override'; s.textContent='.ai-model{min-width:auto !important}'; document.head.appendChild(s); return 1; })()");
-  const dPre = await measureHead(320);
+  const dPre = await measureHead(300);
   await ev("(function(){ var s=document.getElementById('__v215_override'); if (s) s.remove(); return 1; })()");
-  const dPost = await measureHead(320);
-  console.log('  [diag] 320px 反证：min-width:auto → ' + JSON.stringify(dPre) + ' ; 还原 min-width:0 → ' + JSON.stringify(dPost));
+  const dPost = await measureHead(300);
+  console.log('  [diag] 300px 反证：min-width:auto → ' + JSON.stringify(dPre) + ' ; 还原 min-width:0 → ' + JSON.stringify(dPost));
   ok((await ev("!document.getElementById('__v215_override')")) === true, 'D4 反证用覆盖样式已移除（不留痕）');
-  ok(dPost.headSW <= dPost.headCW + 1, 'D5 ★ 还原后 320px 仍不溢出（与 D1 一致，未受反证过程影响）', 'sw=' + dPost.headSW + ' cw=' + dPost.headCW);
-  console.log('  [diag] 【诚实记录 · 溢出量 scrollWidth-clientWidth】320px=' + (d320.headSW - d320.headCW)
+  ok(dPost.headSW <= dPost.headCW + 1, 'D5 ★ 还原后 300px 仍不溢出（与 D1 一致，未受反证过程影响）', 'sw=' + dPost.headSW + ' cw=' + dPost.headCW);
+  console.log('  [diag] 【诚实记录 · 溢出量 scrollWidth-clientWidth】300px=' + (d300.headSW - d300.headCW)
     + ' / 360px=' + (d360.headSW - d360.headCW)
     + ' / 230px=' + (d230.headSW - d230.headCW)
     + ' / 150px=' + (d150.headSW - d150.headCW)
-    + ' ; 320px 下把 min-width 改回 auto 的增量 = ' + (dPre.headSW - dPre.headCW - (d320.headSW - d320.headCW)) + 'px');
+    + ' ; 300px 下把 min-width 改回 auto 的增量 = ' + (dPre.headSW - dPre.headCW - (d300.headSW - d300.headCW)) + 'px');
   await ev("document.getElementById('ai-pane').style.width = ''; 1");
 
   // ================= E. 接线真机 =================

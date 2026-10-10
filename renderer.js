@@ -5210,413 +5210,49 @@ function closeAiPane() {
   }
 }
 function toggleAiPane() {
-  if (aiPaneEl.classList.contains('open')) closeAiPane();
-  else openAiPane();
+  // v2.16 M5-b1：三态语义 —— expanded / rail 都算「已开」，再次触发即全隐藏（设计规范 §1.3 T1–T5）。
+  // 顶栏 ✦ AI / Ctrl+Shift+A / 命令面板 'ai' 项三条入口同走本函数。
+  if (aiPaneStateOf() === 'hidden') setAiPaneState('expanded');
+  else setAiPaneState('hidden');
 }
 
 // ==================================================================
-// v2.11 R-B4a：AI 悬浮窗几何（可拖动 / 可缩放 / 尺寸持久化）
-// 规格（docs/v2.11 需求台账与澄清.md §五）：
-//   · 默认 800×600；尺寸范围 360–1400（宽）/ 420–1200（高）；四周留 24px 边距，不超视口
-//   · 拖 .ai-head 移位置（cursor grab / 拖动中 grabbing）；右下角 .ai-resize-handle 改尺寸
-//   · 窗口 resize 或拖出屏 → clamp 夹回可视区（不允许拖出屏幕找不回来）
-//   · 松手才 persist({ aiPaneRect })（400ms 防抖走既有 persist）；重启保留；首次用默认
-//   · 拖动 / 缩放进行中挂 .ai-dragging / .ai-resizing → CSS 里 transition:none（跟手不迟滞）
-// ★ 常量与 styles.css 的 .ai-pane 默认 width/height 是同一对数字，改一处必须同步另一处。
+// v2.16 M5-b1：AI 一等栏三态（'expanded' | 'rail' | 'hidden'）
+// 用户拍板「按设计稿：三态一等栏」——原 v2.11 R-B4a/R-B8 的 position:fixed 800×600 浮层 +
+// 吸左/吸右停靠 + 自由落位 + 右下角缩放手把整套退役，改为 body flex 的第三栏（#ai-pane）。
+// 单一真源：settings.aiPaneState；DOM 载体：body[data-ai-state]；#ai-pane 在非 hidden 态携带
+// .open 镜像类（保住 renderer 三处 aiPaneEl.classList.contains('open') 运行时守卫零改）。
+// 设计规范：docs/v2.16 M5-b AI 一等栏设计规范（小张）.md §1 / §6。
 // ==================================================================
-const AI_PANE_DEFAULT_W = 800;
-const AI_PANE_DEFAULT_H = 600;
-const AI_PANE_MIN_W = 360;
-const AI_PANE_MIN_H = 420;
-const AI_PANE_MAX_W = 1400;
-const AI_PANE_MAX_H = 1200;
-const AI_PANE_MARGIN = 24;
-
-// ---- v2.11 R-B8：贴边停靠（左/右）——阈值与宽度约束（规格 docs/v2.11 需求台账与澄清.md §七）----
-const AI_DOCK_EDGE = 48;        // 松手时面板边缘距视口左/右边缘 ≤48px → 停靠该侧（24+24：边距+把手余量）。
-                                // v2.11 R-B8 真机修（2026-09-22）：判定从指针位置改为面板边缘——抓点在头部左侧，
-                                // 拖右缘时指针 x 永远小于面板右缘，指针判定右停靠永不可达（真机实锤）；面板边缘
-                                // 判定左右对称可达，且「面板贴边」才是停靠的物理本义。
-const AI_DOCK_UNDOCK_DX = 60;   // 停靠态拖头部水平离开 >60px → 恢复浮层
-const AI_DOCK_W_DEFAULT = 460;  // 停靠宽度默认（与浮层尺寸分开记忆）
-const AI_DOCK_W_MIN = 320;      // 停靠宽度下限（分隔条拖更小被挡）
-const AI_DOCK_W_MAX = 800;      // 停靠宽度上限
-// 停靠态单一真源：side 'left'|'right'|null；w 停靠宽度。aiPaneRect 始终是浮层记忆，两者互不覆盖。
-let aiDock = { side: null, w: AI_DOCK_W_DEFAULT };
-
-// 当前几何（单一真源）：内联样式由它派生；启动前为 null，由 applyAiPaneRect() 落位。
-let aiPaneRect = null;
-// 进行中的手势会话：{ kind:'move'|'resize', sx, sy, rect }（null = 空闲）
-let aiGesture = null;
-
-/**
- * v2.11 R-B4a 改（team-lead 裁决 1）：顶部下界 = max(AI_PANE_MARGIN, 标题栏高度)。
- * 面板整体永不进入 titleBarOverlay 标题栏区——硬保 v2.8 #2 护栏（头部就是拖拽把手，
- * 还带 ⚙/×，落进系统窗控钮区就等于把老 bug 请回来）。
- * 单一真源在 CSS（.ai-pane 的 --ai-pane-titlebar）；本函数只负责「读 + 回落」：
- *   ① 主源  getComputedStyle(--ai-pane-titlebar)（env() 于计算值期替换为具体 px）
- *   ② 兜底源 首次落位前 .ai-pane 的 top 仍是 CSS env(...) 的已算值（万一某内核不在自定义属性上替换 env()）
- *   两者都取不到（无头桩 / 解析失败 / ≤0）→ 回落 AI_PANE_MARGIN=24，故桩环境不因此翻红。
- * 注意：只读这一个标量；几何真源仍是模块内 aiPaneRect，不切回 DOM 测量。
- */
-function aiPaneTopMin() {
-  let h = 0;
-  try {
-    if (aiPaneEl && typeof getComputedStyle === 'function') {
-      const cs = getComputedStyle(aiPaneEl);
-      let n = parseFloat(cs.getPropertyValue('--ai-pane-titlebar'));
-      if (!(isFinite(n) && n > 0) && !aiPaneEl.style.top) n = parseFloat(cs.top);
-      if (isFinite(n) && n > 0) h = n;
-    }
-  } catch (_) { h = 0; }
-  return Math.max(AI_PANE_MARGIN, h);
+const AI_STATE_SET = ['expanded', 'rail', 'hidden']; // 三态取值闭集
+/** 读三态真源；缺省 / 非法值一律回落 'expanded'（旧浮层几何两键直接丢弃，不迁移）。 */
+function aiPaneStateOf() {
+  const s = settings && settings.aiPaneState;
+  return AI_STATE_SET.indexOf(s) >= 0 ? s : 'expanded';
 }
-
-/**
- * 把矩形夹回合法域（纯函数，便于断言）：
- *   ① 尺寸先夹到 [MIN, MAX]；② 再让位视口（极端窄窗时视口优先，不低于 1px 防负宽）；
- *   ③ 位置夹到 [topMin, vw-w-MARGIN] × [topMin, vh-h-MARGIN]（视口装不下时贴左上 topMin）。
- *   topMin 由调用方注入（= max(24, 标题栏高度)），本函数保持零 DOM / CSS 依赖。
- */
-function clampAiPaneRect(rect, vw, vh, topMin) {
-  const M = AI_PANE_MARGIN;
-  const T = (typeof topMin === 'number' && topMin > 0) ? topMin : M;
-  const vwS = vw > 0 ? vw : AI_PANE_DEFAULT_W + M * 2;
-  const vhS = vh > 0 ? vh : AI_PANE_DEFAULT_H + M * 2;
-  let w = Math.min(AI_PANE_MAX_W, Math.max(AI_PANE_MIN_W, rect.w || AI_PANE_DEFAULT_W));
-  let h = Math.min(AI_PANE_MAX_H, Math.max(AI_PANE_MIN_H, rect.h || AI_PANE_DEFAULT_H));
-  w = Math.min(w, Math.max(1, vwS - M * 2));
-  h = Math.min(h, Math.max(1, vhS - M * 2));
-  const x = Math.min(Math.max(M, vwS - w - M), Math.max(M, rect.x || 0));
-  const y = Math.min(Math.max(T, vhS - h - M), Math.max(T, rect.y || 0));
-  return { x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h) };
-}
-
-/**
- * v2.11 R-B4a 改（team-lead 裁决 2）：缩放专用 clamp —— **只夹尺寸、一律不动位置**。
- *   maxW = min(AI_PANE_MAX_W, vw - x - M)；maxH = min(AI_PANE_MAX_H, vh - y - M)；下限仍 MIN_W / MIN_H。
- * 旧实现把缩放也过 clampAiPaneRect（连位置一起夹），触到视口边时面板会「整体左上收」——自己跳位置，
- * 手感像 bug。位置夹取只在拖动路径做（见 onAiGestureMove 的 move 分支）。
- * 由位置夹取保证的 x+w ≤ vw-M 不变量，使 roomW ≥ w 恒成立 → 往外拉只会变大到顶，绝不会反被缩小。
- */
-function clampAiPaneSize(rect, vw, vh) {
-  const M = AI_PANE_MARGIN;
-  const vwS = vw > 0 ? vw : AI_PANE_DEFAULT_W + M * 2;
-  const vhS = vh > 0 ? vh : AI_PANE_DEFAULT_H + M * 2;
-  const x = Math.round(rect.x || 0);
-  const y = Math.round(rect.y || 0);
-  const roomW = Math.max(1, vwS - x - M);
-  const roomH = Math.max(1, vhS - y - M);
-  const maxW = Math.min(AI_PANE_MAX_W, roomW);
-  const maxH = Math.min(AI_PANE_MAX_H, roomH);
-  const w = Math.min(maxW, Math.max(AI_PANE_MIN_W, rect.w || AI_PANE_DEFAULT_W));
-  const h = Math.min(maxH, Math.max(AI_PANE_MIN_H, rect.h || AI_PANE_DEFAULT_H));
-  return { x, y, w: Math.round(w), h: Math.round(h) };
-}
-
-/** 默认落位：右侧留 MARGIN、顶部留 topMin，尺寸 800×600（再过一遍 clamp 兜底）。 */
-function aiPaneDefaultRect(vw, vh, topMin) {
-  const T = (typeof topMin === 'number' && topMin > 0) ? topMin : AI_PANE_MARGIN;
-  return clampAiPaneRect(
-    { x: (vw || 0) - AI_PANE_DEFAULT_W - AI_PANE_MARGIN, y: T, w: AI_PANE_DEFAULT_W, h: AI_PANE_DEFAULT_H },
-    vw, vh, T);
-}
-
-/** 取当前几何：优先内存真源 → 退回实测矩形 → 最后默认值。 */
-function readAiPaneRect() {
-  if (aiPaneRect) return aiPaneRect;
-  const vw = window.innerWidth || 0, vh = window.innerHeight || 0;
-  const r = (aiPaneEl && aiPaneEl.getBoundingClientRect) ? aiPaneEl.getBoundingClientRect() : null;
-  if (r && (r.width || r.height)) return clampAiPaneRect({ x: r.left, y: r.top, w: r.width, h: r.height }, vw, vh, aiPaneTopMin());
-  return aiPaneDefaultRect(vw, vh, aiPaneTopMin());
-}
-
-/** 把几何写进内联样式，并清掉 CSS 兜底的 right/bottom（避免与 left/top 冲突）。
- *  v2.11 R-B8 拆分：本函数只管「写内联」，不碰内存真源——吸附预览 / 停靠落位用它，
- *  避免拖动/停靠过程把浮层记忆 aiPaneRect 污染掉（拖出时还要按记忆值恢复尺寸）。 */
-function paintAiPaneInline(rect) {
-  if (!aiPaneEl) return;
-  const st = aiPaneEl.style;
-  st.left = rect.x + 'px';
-  st.top = rect.y + 'px';
-  st.width = rect.w + 'px';
-  st.height = rect.h + 'px';
-  st.right = 'auto';
-  st.bottom = 'auto';
-}
-
-/** 把几何写进内联样式并同步内存真源（浮层态专用；R-B8 起浮层几何写入的唯一入口）。 */
-function paintAiPaneRect(rect) {
-  aiPaneRect = rect;
-  paintAiPaneInline(rect);
-}
-
-/** 启动恢复：settings.aiPaneRect 有值即用（并 clamp），无值用默认 800×600 靠右落位。 */
-function applyAiPaneRect() {
-  const vw = window.innerWidth || 0, vh = window.innerHeight || 0;
-  const topMin = aiPaneTopMin();
-  const saved = settings && settings.aiPaneRect;
-  const rect = (saved && typeof saved.w === 'number' && typeof saved.h === 'number')
-    ? clampAiPaneRect({ x: saved.x, y: saved.y, w: saved.w, h: saved.h }, vw, vh, topMin)
-    : aiPaneDefaultRect(vw, vh, topMin);
-  paintAiPaneRect(rect);
-}
-
-// ==================================================================
-// v2.11 R-B8：贴边停靠 ⇄ 拖出浮层（规格 docs/v2.11 需求台账与澄清.md §七）
-//   · 浮层拖近左/右边缘（指针 ≤ AI_DOCK_EDGE）松手 → 停靠为该侧侧边栏；松手前正文布局不变
-//   · 停靠态拖头部水平离开 > AI_DOCK_UNDOCK_DX → 恢复浮层，尺寸恢复浮层记忆 aiPaneRect
-//   · 停靠宽度默认 AI_DOCK_W_DEFAULT，内缘分隔条可调 [AI_DOCK_W_MIN, AI_DOCK_W_MAX]，与浮层尺寸分开记忆
-//   · 持久化 settings.aiPaneDock = { side, w }；aiPaneRect 照旧（浮层记忆）
-//   · 几何分工：left/width 由 JS 写内联（本段函数）；top/height 交 CSS 类
-//     （.ai-pane.ai-docked 的 top=--ai-pane-titlebar、height=calc(100%-…)），与浮层 paint 互不踩
-//   · 停靠/拖出/调宽改正文宽度 → 显式调 ovResizeCharts() 补触发 ECharts 重排（window resize 挂不住）
-// ==================================================================
-
-/** 停靠宽度夹取 [MIN, MAX]（纯函数）。 */
-function clampDockW(w) {
-  return Math.min(AI_DOCK_W_MAX, Math.max(AI_DOCK_W_MIN, Math.round(w || AI_DOCK_W_DEFAULT)));
-}
-
-/**
- * 左停靠的水平 inset = 侧栏宽。单一真源在 CSS（--sidebar-w）；桩环境读不到 → 回落 0（贴屏左）。
- * v2.11 R-B8 真机修（2026-09-22）：侧栏整收（body.sidebar-collapsed，margin-left:-320 移出屏）时
- * inset 必须回落 0，否则停靠面板从 x=320 起摆、左边留一条 320px 空白。
- * 与 styles.css 折叠规则联动：collapsed 只在整收时挂（列表条 listbar 形态不挂——侧栏仍在屏不受影响；
- * sidebar-peek 是临时悬浮展开、几何随 peek 回弹，这里不 Care）。
- */
-function aiDockLeftInset() {
-  let n = 0;
-  try {
-    if (typeof getComputedStyle === 'function' && document && document.body) {
-      if (document.body.classList && document.body.classList.contains('sidebar-collapsed')) return 0;
-      const v = parseFloat(getComputedStyle(document.body).getPropertyValue('--sidebar-w'));
-      if (isFinite(v) && v > 0) n = v;
-    }
-  } catch (_) { n = 0; }
-  return n;
-}
-
-/**
- * 停靠几何（纯函数）：贴左/右边缘、宽度夹取；y/h 也一并给出（吸附预览 paint 全套内联用），
- * 但「真停靠落位」只取 x/w（top/height 由 CSS 类接管，见 paintAiDockRect）。
- * 极窄窗保护：宽度再压到 vw - AI_DOCK_W_MIN（正文至少留 AI_DOCK_W_MIN）。
- */
-function aiDockGeom(side, w, vw, vh) {
-  const effW = Math.min(clampDockW(w), Math.max(AI_DOCK_W_MIN, (vw > 0 ? vw : AI_DOCK_W_MIN * 2) - AI_DOCK_W_MIN));
-  const y = aiPaneTopMin();
-  const x = side === 'left'
-    ? Math.min(aiDockLeftInset(), Math.max(0, (vw || 0) - effW))
-    : Math.max(0, (vw || 0) - effW);
-  return { x, y, w: effW, h: Math.max(1, (vh || 0) - y) };
-}
-
-/** 停靠落位：只写 left/width 内联；top/height/right/bottom 清空交 CSS 类（.ai-pane.ai-docked）。 */
-function paintAiDockRect() {
-  if (!aiDock.side || !aiPaneEl) return;
-  const g = aiDockGeom(aiDock.side, aiDock.w, window.innerWidth || 0, window.innerHeight || 0);
-  const st = aiPaneEl.style;
-  st.left = g.x + 'px';
-  st.width = g.w + 'px';
-  st.top = '';
-  st.height = '';
-  st.right = 'auto';
-  st.bottom = 'auto';
-}
-
-/** 进入停靠：body 挂侧别类（正文 padding 挤压）+ 面板挂 .ai-docked + CSS 变量喂宽度。
- *  不碰 aiPaneRect（浮层记忆原样保留，供拖出恢复）；正文宽度变了 → 补触发 ECharts 重排。 */
-function dockAiPane(side) {
-  aiDock.side = side;
-  document.body.classList.toggle('ai-dock-left', side === 'left');
-  document.body.classList.toggle('ai-dock-right', side === 'right');
-  document.body.style.setProperty('--ai-dock-w', aiDock.w + 'px');
-  if (aiPaneEl) aiPaneEl.classList.add('ai-docked');
-  paintAiDockRect();
-  ovResizeCharts(); // R-B8：容器宽度变了，window resize 监听挂不住 → 显式补触发
-}
-
-/** 退出停靠回浮层：摘 body/面板停靠类，恢复浮层记忆几何；同样补触发 ECharts 重排。 */
-function undockAiPane() {
-  aiDock.side = null;
-  document.body.classList.remove('ai-dock-left');
-  document.body.classList.remove('ai-dock-right');
-  if (aiPaneEl) aiPaneEl.classList.remove('ai-docked');
-  const vw = window.innerWidth || 0, vh = window.innerHeight || 0;
-  paintAiPaneRect(clampAiPaneRect(aiPaneRect || aiPaneDefaultRect(vw, vh, aiPaneTopMin()), vw, vh, aiPaneTopMin()));
-  ovResizeCharts(); // R-B8：正文宽度还原，同上补触发
-}
-
-/** 启动恢复：settings.aiPaneDock 有合法 side → 直接进停靠（宽度夹取）；否则确保为浮层。
- *  在 applyAiPaneRect() 之后调用（先落浮层几何，停靠若成立再覆盖 left/width）。 */
-function applyAiPaneDock() {
-  const d = settings && settings.aiPaneDock;
-  if (d && (d.side === 'left' || d.side === 'right')) {
-    aiDock.w = clampDockW(d.w);
-    dockAiPane(d.side);
-  } else {
-    aiDock.side = null;
-    document.body.classList.remove('ai-dock-left');
-    document.body.classList.remove('ai-dock-right');
-    if (aiPaneEl) aiPaneEl.classList.remove('ai-docked');
-  }
-}
-
-function onAiGestureStart(kind, e) {
-  if (!aiPaneEl || !e) return;
-  const vw = window.innerWidth || 0, vh = window.innerHeight || 0;
-  const g = { kind: kind, sx: e.clientX, sy: e.clientY, rect: clampAiPaneRect(readAiPaneRect(), vw, vh, aiPaneTopMin()) };
-  // v2.11 R-B8：停靠态起拖 → 基准矩形是当前停靠几何（不是浮层记忆），并快照浮层记忆供拖出恢复
-  if (kind === 'move' && aiDock.side) {
-    g.fromDock = true;
-    g.rect = aiDockGeom(aiDock.side, aiDock.w, vw, vh);
-  }
-  g.float0 = clampAiPaneRect(aiPaneRect || g.rect, vw, vh, aiPaneTopMin());
-  aiGesture = g;
-  aiPaneEl.classList.toggle('ai-dragging', kind === 'move');
-  aiPaneEl.classList.toggle('ai-resizing', kind === 'resize');
-  if (kind === 'dock-w') {
-    g.aiW0 = aiDock.w; // 分隔条调宽的起点宽度
-    aiPaneEl.classList.add('ai-resizing'); // 复用拖拽期禁过渡态（.ai-resizing { transition:none }）
-  }
-  try { if (e.target && e.target.setPointerCapture && e.pointerId != null) e.target.setPointerCapture(e.pointerId); } catch (_) {}
-  if (e.preventDefault) e.preventDefault();
-}
-
-function onAiGestureMove(e) {
-  if (!aiGesture || !e) return;
-  const vw = window.innerWidth || 0, vh = window.innerHeight || 0;
-  const dx = (e.clientX || 0) - aiGesture.sx;
-  const dy = (e.clientY || 0) - aiGesture.sy;
-  const s = aiGesture.rect;
-  // v2.11 R-B8：停靠宽度调整（拖内缘分隔条，只改宽度不改位置）
-  if (aiGesture.kind === 'dock-w') {
-    if (!aiDock.side) return;
-    // 左停靠分隔条在右缘：向右拖 dx>0 → 右缘右移 → 变宽（raw = w0 + dx）；
-    // 右停靠分隔条在左缘：向右拖 dx>0 → 左缘右移 → 变窄（raw = w0 - dx）
-    const raw = aiGesture.aiW0 + (aiDock.side === 'left' ? dx : -dx);
-    aiDock.w = clampDockW(Math.min(raw, vw - AI_DOCK_W_MIN)); // 极窄窗：正文至少留 320
-    document.body.style.setProperty('--ai-dock-w', aiDock.w + 'px');
-    paintAiDockRect();
-    if (e.preventDefault) e.preventDefault();
-    return;
-  }
-  // v2.11 R-B8：停靠态拖头部 —— 未超阈值跟手拖（不写浮层记忆）；超 AI_DOCK_UNDOCK_DX 摘停靠恢复浮层
-  if (aiGesture.kind === 'move' && aiGesture.fromDock && !aiGesture.undocked) {
-    if (Math.abs(dx) > AI_DOCK_UNDOCK_DX) {
-      aiGesture.undocked = true; // 同一次手势内不再吸附（先松手再拖一次才停靠，防手滑来回跳）
-      aiGesture.sx = e.clientX;
-      aiGesture.sy = e.clientY;
-      aiGesture.rect = aiGesture.float0; // 恢复浮层记忆尺寸
-      aiGesture.lastFree = aiGesture.float0;
-      undockAiPane();
-      if (e.preventDefault) e.preventDefault();
-      return;
-    }
-    paintAiPaneInline(clampAiPaneRect({ x: s.x + dx, y: s.y + dy, w: s.w, h: s.h }, vw, vh, aiPaneTopMin()));
-    if (e.preventDefault) e.preventDefault();
-    return;
-  }
-  // v2.11 R-B4a 改：拖动 → 夹位置（clampAiPaneRect）；缩放 → **只夹尺寸**（clampAiPaneSize，位置一律不动）
-  const next = aiGesture.kind === 'move'
-    ? clampAiPaneRect({ x: s.x + dx, y: s.y + dy, w: s.w, h: s.h }, vw, vh, aiPaneTopMin())
-    : clampAiPaneSize({ x: s.x, y: s.y, w: s.w + dx, h: s.h + dy }, vw, vh);
-  if (aiGesture.kind !== 'move') {
-    paintAiPaneRect(next);
-    if (e.preventDefault) e.preventDefault();
-    return;
-  }
-  // v2.11 R-B8 吸附预览（仅纯浮层拖动；同手势内已拖出者不吸附）：指针近左/右边缘 → 面板即时
-  // 摆出停靠形状（内联全套）+ 挂 .ai-dock-preview 半透明轮廓；此时 body 停靠类不挂 → 正文布局不变
-  // v2.11 R-B8 真机修：吸附判定用面板边缘（move 分支已算出的 clamp 结果 next），不用指针 x——
-  // 抓点在头部左侧，拖右缘时指针 x 永远够不到 vw-48，右停靠于是失效（2026-09-22 实锤）。
-  // 面板被 clamp 贴边时 x 最小 24 / 右缘最大 vw-24，两端都在 48px 阈内 → 左右对称可达。
-  const near = (!aiGesture.undocked && next.x <= AI_DOCK_EDGE) ? 'left'
-    : (!aiGesture.undocked && next.x + next.w >= vw - AI_DOCK_EDGE) ? 'right' : null;
-  aiGesture.lastFree = next; // 最近自由位（吸附松手时作为浮层记忆保留）
-  if (near) {
-    document.body.style.setProperty('--ai-dock-w', aiDock.w + 'px');
-    paintAiPaneInline(aiDockGeom(near, aiDock.w, vw, vh));
-    if (aiPaneEl) aiPaneEl.classList.add('ai-dock-preview');
-    aiGesture.near = near;
-  } else {
-    if (aiPaneEl) aiPaneEl.classList.remove('ai-dock-preview');
-    aiGesture.near = null;
-    paintAiPaneRect(next);
-  }
-  if (e.preventDefault) e.preventDefault();
-}
-
-// 松手才落盘（几何走内联值，不逐帧写 settings）；同时摘掉拖拽 / 缩放 / 吸附预览态类。
-// v2.11 R-B8：松手结算——吸附 → 停靠；停靠未拖出 → 弹回停靠位；其余浮层落定；dock-w 落停靠宽度。
-function onAiGestureEnd() {
-  if (!aiGesture) return;
-  const g = aiGesture;
-  aiGesture = null;
+/** 把三态真源落到 DOM：body[data-ai-state] + #ai-pane 的 .open 镜像 + hidden 态 aria-hidden。 */
+function paintAiPaneState() {
+  const st = aiPaneStateOf();
+  if (document && document.body && document.body.setAttribute) document.body.setAttribute('data-ai-state', st);
   if (aiPaneEl) {
-    aiPaneEl.classList.remove('ai-dragging');
-    aiPaneEl.classList.remove('ai-resizing');
-    aiPaneEl.classList.remove('ai-dock-preview');
-  }
-  let dockChanged = false; // 本次松手是否改变了正文可用宽度（变了就要补触发 ECharts 重排）
-  if (g.kind === 'move') {
-    if (g.near) {
-      // R-B8：吸附松手 → 停靠该侧；浮层记忆 = 最后自由位（拖出时按它恢复尺寸），两键一次落盘
-      aiPaneRect = g.lastFree || aiPaneRect;
-      dockAiPane(g.near);
-      persist({
-        aiPaneRect: { x: aiPaneRect.x, y: aiPaneRect.y, w: aiPaneRect.w, h: aiPaneRect.h },
-        aiPaneDock: { side: g.near, w: aiDock.w },
-      });
-      dockChanged = true;
-    } else if (g.fromDock && !g.undocked) {
-      paintAiDockRect(); // R-B8：停靠态拖动未超阈值 → 弹回停靠位（浮层记忆未被污染，无需落盘）
-    } else if (aiPaneRect) {
-      persist({ aiPaneRect: { x: aiPaneRect.x, y: aiPaneRect.y, w: aiPaneRect.w, h: aiPaneRect.h } });
-      if (g.undocked) dockChanged = true; // 拖出停靠也改正文宽度
-    }
-  } else if (g.kind === 'dock-w') {
-    persist({ aiPaneDock: { side: aiDock.side, w: aiDock.w } }); // R-B8：停靠宽度落盘（与浮层尺寸分开记忆）
-    dockChanged = true;
-  } else if (aiPaneRect) {
-    persist({ aiPaneRect: { x: aiPaneRect.x, y: aiPaneRect.y, w: aiPaneRect.w, h: aiPaneRect.h } });
-  }
-  if (dockChanged) ovResizeCharts();
-}
-
-// 窗口尺寸变化 → 把面板夹回可视区（拖到屏边后再缩小窗口，也不允许找不回来）
-// v2.11 R-B8：停靠态不走浮层 clamp——位置/高度由 CSS 类随视口自适应，这里只按新视口重算 left/width
-function onWindowResizeClampAiPane() {
-  if (!aiPaneEl) return;
-  if (aiDock.side) { paintAiDockRect(); return; }
-  if (!aiPaneRect) return;
-  const vw = window.innerWidth || 0, vh = window.innerHeight || 0;
-  const c = clampAiPaneRect(aiPaneRect, vw, vh, aiPaneTopMin());
-  if (c.x !== aiPaneRect.x || c.y !== aiPaneRect.y || c.w !== aiPaneRect.w || c.h !== aiPaneRect.h) {
-    paintAiPaneRect(c);
+    aiPaneEl.classList.toggle('open', st !== 'hidden');
+    if (aiPaneEl.setAttribute) aiPaneEl.setAttribute('aria-hidden', st === 'hidden' ? 'true' : 'false');
   }
 }
-
-// 绑定一次即常驻：头部拖动（点头部空白处才拖，⚙ / × 按钮豁免）+ 右下角手把缩放。
-// pointermove/up/cancel 挂 window（指针移出面板也不丢），靠 aiGesture 状态短路空闲期。
-(function initAiPaneGeometry() {
-  const headEl = aiPaneEl ? aiPaneEl.querySelector('.ai-head') : null;
-  if (headEl) {
-    headEl.addEventListener('pointerdown', (e) => {
-      if (e.target && e.target.closest && e.target.closest('button')) return;
-      onAiGestureStart('move', e);
-    });
-  }
-  const handleEl = el('ai-resize-handle');
-  if (handleEl) handleEl.addEventListener('pointerdown', (e) => onAiGestureStart('resize', e));
-  // v2.11 R-B8：内缘分隔条 → dock-w 手势（调停靠宽度，仅停靠态显示可点）
-  const dividerEl = aiPaneEl.querySelector('.ai-dock-divider');
-  if (dividerEl) dividerEl.addEventListener('pointerdown', (e) => onAiGestureStart('dock-w', e));
-  window.addEventListener('pointermove', onAiGestureMove);
-  window.addEventListener('pointerup', onAiGestureEnd);
-  window.addEventListener('pointercancel', onAiGestureEnd);
-  window.addEventListener('resize', onWindowResizeClampAiPane);
-})();
+/** 设三态真源 → 落 DOM → 落盘。.open 副作用链复用 openAiPane()/closeAiPane() 原子操作
+ *  （hidden → closeAiPane：摘 .open + clearAiRefs + 中止在途；非 hidden → openAiPane：挂 .open + 初始化）。 */
+function setAiPaneState(state) {
+  const st = AI_STATE_SET.indexOf(state) >= 0 ? state : 'expanded';
+  if (settings) settings.aiPaneState = st;
+  if (st === 'hidden') closeAiPane();
+  else openAiPane();
+  paintAiPaneState();
+  persist({ aiPaneState: st });
+}
+/** 启动恢复：把 settings.aiPaneState 落到 DOM（缺省回落 'expanded'）。 */
+function applyAiPaneState() {
+  paintAiPaneState();
+}
 
 // 行级 LCS diff（够用即止）：单侧 > 400 行退化为「整段替换」视图，避免 O(n·m) 卡顿
 function lineDiff(a, b) {
@@ -6911,7 +6547,21 @@ if (btnAiTopbar) btnAiTopbar.addEventListener('click', (e) => {
   if (!aiReady()) { openAiPane(); openAiConfig(); return; }
   toggleAiPane();
 });
-el('ai-close').addEventListener('click', closeAiPane);
+// v2.16 M5-b1：头部第三钮 ×（#ai-close）退役 → 「折叠成图标条」（设计规范 §3.1/§3.2）。
+//   全隐藏入口 = 顶栏 ✦ AI（#btn-ai-topbar）/ Ctrl+Shift+A / 命令面板 'ai' 项，头部不再放 ×。
+el('ai-collapse').addEventListener('click', () => setAiPaneState('rail'));
+// v2.16 M5-b1：48px 图标条（rail 态）入口——主图标 / 展开钮回 expanded；
+//   💬 / ⚡ 先回 expanded（对应页签选择属 M5-b2 四页签，本批不做）。
+{
+  const railAi = el('ai-rail-ai');
+  if (railAi) railAi.addEventListener('click', () => setAiPaneState('expanded'));
+  const railExpand = el('ai-expand');
+  if (railExpand) railExpand.addEventListener('click', () => setAiPaneState('expanded'));
+  const railQa = el('ai-rail-qa');
+  if (railQa) railQa.addEventListener('click', () => setAiPaneState('expanded'));
+  const railQuick = el('ai-rail-quick');
+  if (railQuick) railQuick.addEventListener('click', () => setAiPaneState('expanded'));
+}
 el('ai-cfg').addEventListener('click', (e) => { e.stopPropagation(); openAiConfig(); });
 // v2.15 第 2 件：新会话 —— 清空内存会话历史 + 清空日志区（回到空态提示），不动文档
 el('ai-new-chat').addEventListener('click', (e) => {
@@ -11683,9 +11333,8 @@ function applyCollapse() {
   document.body.classList.remove('sidebar-peek', 'topbar-peek');
   // #btn-sb-restore：设计稿「保留为图标条态 » 钮」→ 仅 level 1 显示
   if (btnSbRestore) btnSbRestore.classList.toggle('hidden', level !== 1);
-  // v2.11 R-B8 真机修（2026-09-22）：侧栏折叠联动——整收时左停靠 inset 归 0，面板重摆贴屏左；
-  // 正文可用宽度变了（整收/展开改变 flex 兄弟占位，见 styles.css 正文让位规则）→ 补触发 ECharts 重排（window resize 挂不住容器变化）。
-  if (aiDock && aiDock.side === 'left') { paintAiDockRect(); ovResizeCharts(); }
+  // v2.16 M5-b1：原「左停靠 inset 归 0 + 补触发 ECharts 重排」随停靠态退役删除；
+  //   新几何下 AI 栏是 body flex 兄弟，栏宽变化点的 ovResizeCharts() 补触发见拖宽/窄窗逻辑（M5-b1 C3）。
   renderRailDots(); // v2.16 M3-a：形态切换时按需重算圆标条（.on 跟随 currentRel / 显示集）
 }
 // v2.16 M3-a：48px 圆标条容器（index.html #sidebar 内，#type-dock 之后）
@@ -13340,11 +12989,8 @@ async function openHistoryPanel(rel) {
   applyCollapse();
   applySideFold(); // v2.6 R11：侧栏工具区折叠态恢复
   applyTopbarCompact(); // v2.5 R1：顶栏次级控件收纳恢复
-  // v2.11 R-B4a：AI 悬浮窗几何恢复（settings.aiPaneRect；无则默认 800×600 靠右落位）
-  applyAiPaneRect();
-  // v2.11 R-B8：AI 停靠态恢复（settings.aiPaneDock = {side,w}；null = 保持浮层）——在浮层落位之后，
-  // 停靠若成立则覆盖 left/width 内联（top/height 由 CSS 类接管）
-  applyAiPaneDock();
+  // v2.16 M5-b1：AI 一等栏三态恢复（settings.aiPaneState；缺省回落 'expanded'）
+  applyAiPaneState();
 
   try {
     templates = (await window.api.listTemplates()) || [];
