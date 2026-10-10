@@ -547,6 +547,14 @@ function mkEl(id) {
     Cs, Cs.replace('body.ai-narrow #ai-pane .ai-dock-divider { display: none; }',
       'body.ai-narrow #ai-pane .ai-dock-divider { display: block; }'));
 
+  // ==========================================================================
+  section('M6 R0：setAiPaneState 守卫 try/finally 收口（异常时守卫不得永久卡 true）');
+  ok(sliceBetween(R, 'aiPaneStateApplying = true;', 'aiPaneStateApplying = prevApplying;').indexOf('} finally {') >= 0,
+    'R0/收口：setAiPaneState 的守卫用 try/finally 复位（openAiPane/closeAiPane 抛异常也会复位）');
+  hasTeeth('有牙⑩：守卫 try/finally（finally 退化为顺序执行立即翻红）',
+    (s) => sliceBetween(s, 'aiPaneStateApplying = true;', 'aiPaneStateApplying = prevApplying;').indexOf('} finally {') >= 0,
+    R, R.replace('} finally { aiPaneStateApplying = prevApplying; }', '} aiPaneStateApplying = prevApplying; }'));
+
   console.log('\n========== RESULT ==========');
   console.log('PASS=' + pass + ' FAIL=' + fail);
   if (fails.length) { console.log('FAILED:'); fails.forEach((f) => console.log('  - ' + f)); }

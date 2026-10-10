@@ -5258,11 +5258,14 @@ function setAiPaneState(state) {
   const st = AI_STATE_SET.indexOf(state) >= 0 ? state : 'expanded';
   if (settings) settings.aiPaneState = st;
   // 置位守卫：下面 openAiPane() 不得把刻意的 rail/hidden 折叠拉回 expanded（见 openAiPane 注释）
+  // try/finally：openAiPane 内 aiLogEmpty()/renderAiScope()/renderAiModel() 任一步抛异常时，
+  //   守卫都必须在 finally 里复位 —— 否则会永久卡 true，把后续所有 setAiPaneState 静默劫持成「不拉回」。
   const prevApplying = aiPaneStateApplying;
   aiPaneStateApplying = true;
-  if (st === 'hidden') closeAiPane();
-  else openAiPane();
-  aiPaneStateApplying = prevApplying;
+  try {
+    if (st === 'hidden') closeAiPane();
+    else openAiPane();
+  } finally { aiPaneStateApplying = prevApplying; }
   paintAiPaneState();
   applyAiNarrow(); // v2.16 M5-b1 修复：切态后重判窄窗 —— hidden 态应摘掉 body.ai-narrow（防状态残留）
   persist({ aiPaneState: st });
