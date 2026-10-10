@@ -7,7 +7,8 @@
  *   C 历史累积挂在**请求成功之后**（失败 / 中止不进历史）；只记最终文本
  *   D 剪枝：先剪到最近 ≤20 轮再拼（纯函数实跑 + 上限常量核对）
  *   E 「新会话」按钮：index.html 在 .ai-head 内 + renderer.js 有绑定（清历史 + 清日志 + toast）
- *   F 纯内存不落盘：aiChat 契约未变（messages 仍为第 2 参），历史不进任何 IPC / 存储
+ *   F 契约：aiChat messages 仍为第 2 参；会话历史**只落 localStorage**（v2.17 契约变更：
+ *     原「纯内存不落盘」按用户需求改为「本地留档可回看」，仍不走 IPC、不写文件）
  *   G 只读作用域（通用问答）同样保留历史：累积语句不在 readonly 守卫内
  *   H 有牙自证
  *
@@ -114,11 +115,16 @@ ok(R.includes("el('ai-new-chat').addEventListener('click'"), 'renderer.js：绑�
 }
 
 // ---------- F ----------
-section('F. 纯内存不落盘（契约不变）');
+// v2.17 契约变更：会话历史由「纯内存不落盘」改为「落 localStorage（可回看）」。
+// 仍然守住的两条硬红线：① aiChat 契约不变（messages 仍为第 2 参、单点调用）；
+//   ② 历史不流入任何 IPC、不写文件（只走 localStorage）。
+section('F. 契约：aiChat 不变 + 历史只落 localStorage（v2.17 改）');
 ok(runAiBody.includes('window.api.aiChat(aiBusyReqId, messages)'), 'aiChat 契约未变（messages 仍为第 2 参）', '');
 ok((runAiBody.match(/window\.api\.aiChat\(/g) || []).length === 1, 'runAi 内 aiChat 调用唯一（未新开旁路）', '');
-ok(!/aiHistory[^\n]{0,40}(localStorage|sessionStorage|writeFile|window\.api\.)/.test(R), '历史未流入任何 IPC / 本地存储', '');
-ok(!/localStorage\.\w+\([^)]*aiHistory/.test(R) && !new RegExp('writeFile\\([^)]*aiHistory').test(R), '无「历史落盘」写法', '');
+ok(R.includes("const AI_CHAT_LOG_KEY = 'glean-ai-chat-log-v1';"), 'v2.17：会话历史键 = glean-ai-chat-log-v1', '');
+ok(/localStorage\.setItem\(AI_CHAT_LOG_KEY/.test(R), '唯一落盘 = aiChatLogSave → localStorage', '');
+ok(!/window\.api\.[a-zA-Z]+\([^)]*(aiHistory|aiChatSession)/.test(R), '历史不流入任何 IPC', '');
+ok(!/writeFile\([^)]*(aiHistory|aiChatSession)/.test(R), '历史不写文件', '');
 
 // ---------- G ----------
 section('G. 只读作用域（通用问答）同样保留历史');
@@ -149,6 +155,9 @@ hasTeeth('新会话清空历史', (s) => {
   const hb = sliceBetween(s, "el('ai-new-chat').addEventListener('click'", "el('ai-quick').addEventListener('click'");
   return hb.includes('aiHistoryClear();') && hb.includes('aiLogEmpty();');
 }, R, R.replace("  aiHistoryClear();\n  aiLogEmpty();\n  toast('已开启新会话');", "  toast('已开启新会话');"));
+
+hasTeeth('会话历史落 localStorage（v2.17 契约）', (s) => /localStorage\.setItem\(AI_CHAT_LOG_KEY/.test(s),
+  R, R.replace('localStorage.setItem(AI_CHAT_LOG_KEY, JSON.stringify(list));', 'void 0;'));
 
 // ---------- 收口 ----------
 console.log('\n===== 结果：' + pass + ' pass / ' + fail + ' fail =====');

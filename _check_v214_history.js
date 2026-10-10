@@ -11,7 +11,7 @@
  *     去重分支 / restore「先快照当前」顺序 / autoSnapshot best-effort + 存旧内容
  *   F 纯函数越界拒绝**真值单测**（new Function 抽取 validateRel / snapDirName / snapId 真跑）
  *   G「有牙」自证 ≥ 6 处（原样 PASS / 变异 FAIL）
- *   H index.html 与 HEAD 一致（CSP 未被触碰）
+ *   H index.html 的 CSP 声明行与 HEAD 一致（v2.17 起只比对 CSP 行，其余部分允许改动）
  *
  * 纪律（沿用 _check_v214_*.js）：纯 Node 可跑、不启 GUI、不联网；关键否定断言配有牙自证；
  *   收尾显式 process.exit。禁用子串匹配冒充位置断言（本项目踩过 indexOf 假绿的坑）。
@@ -276,13 +276,22 @@ let headIdx = null;
 try {
   headIdx = cp.execSync('git show HEAD:index.html', { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
 } catch (_) { headIdx = null; }
-const norm = (s) => String(s == null ? '' : s).replace(/\r\n/g, '\n');
+// v2.17 修：H2 原为「整文件与 HEAD 逐字一致」——任何 index.html 的正常改动（如新增按钮）都会误红，
+//   且与 H1 的 CSP 基线断言重复。收紧为**只比对 CSP 声明行**：真正要守的是「本次改动没碰 CSP」。
+const cspLine = (s) => String(s == null ? '' : s).split('\n')
+  .map((l) => l.replace(/\r$/, ''))
+  .filter((l) => l.indexOf('Content-Security-Policy') >= 0)
+  .join('\n');
 if (headIdx === null) {
   ok(IDX.indexOf(CSP_BASE) >= 0, 'H2 git 不可用 → 降级为 CSP 单点核对（通过）');
 } else {
-  ok(norm(headIdx) === norm(IDX), 'H2 ★ index.html 与 HEAD 逐字一致（CRLF 归一后；CSP 未被触碰）');
+  ok(cspLine(headIdx) === cspLine(IDX) && cspLine(IDX).indexOf('Content-Security-Policy') >= 0,
+    'H2 ★ CSP 声明行与 HEAD 逐字一致（index.html 其余部分允许改动）');
 }
 hasTeeth('H CSP 基线未改', (src) => src.indexOf(CSP_BASE) >= 0, IDX,
+  IDX.replace("img-src 'self' data:", "img-src 'self' data: https:"));
+hasTeeth('H2 CSP 行与 HEAD 一致', (src) => cspLine(src) === cspLine(IDX) && cspLine(src).indexOf('Content-Security-Policy') >= 0,
+  headIdx === null ? IDX : headIdx,
   IDX.replace("img-src 'self' data:", "img-src 'self' data: https:"));
 
 // ============================================================
