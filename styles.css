@@ -2506,9 +2506,18 @@ body[data-ai-state='rail'] #ai-pane #ai-quick,
 body[data-ai-state='rail'] #ai-pane #ai-log,
 body[data-ai-state='rail'] #ai-pane .ai-foot,
 body[data-ai-state='rail'] #ai-pane .ai-tabs,
-body[data-ai-state='rail'] #ai-pane .ai-tabview { display: none; }
+body[data-ai-state='rail'] #ai-pane .ai-tabview,
+/* v2.16 M5-b1 C3：窄窗保护临时降级（表现等同 rail；body 仍记 expanded，仅靠 ai-narrow 覆盖表现） */
+body.ai-narrow #ai-pane .ai-head,
+body.ai-narrow #ai-pane #ai-agent-row,
+body.ai-narrow #ai-pane #ai-refs-row,
+body.ai-narrow #ai-pane #ai-quick,
+body.ai-narrow #ai-pane #ai-log,
+body.ai-narrow #ai-pane .ai-foot,
+body.ai-narrow #ai-pane .ai-tabs,
+body.ai-narrow #ai-pane .ai-tabview { display: none; }
 
-/* 图标条容器（仅 rail 态显示）——设计规范 §5.1 / §6.2 */
+/* 图标条容器（仅 rail 态 / 窄窗降级显示）——设计规范 §5.1 / §6.2 */
 .ai-rail {
   display: none;
   flex: 1;
@@ -2517,7 +2526,10 @@ body[data-ai-state='rail'] #ai-pane .ai-tabview { display: none; }
   padding: 10px 0;
   gap: 4px;
 }
-body[data-ai-state='rail'] #ai-pane .ai-rail { display: flex; }
+body[data-ai-state='rail'] #ai-pane .ai-rail,
+body.ai-narrow #ai-pane .ai-rail { display: flex; }
+/* v2.16 M5-b1 C3：窄窗降级宽度（只改表现，不改 data-ai-state 真源）——设计规范 §7 */
+body.ai-narrow #ai-pane { width: var(--rail); }
 .ai-rail .ri {
   width: 34px; height: 34px; border-radius: 8px;
   display: flex; align-items: center; justify-content: center;

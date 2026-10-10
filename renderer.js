@@ -1714,6 +1714,7 @@ function applyPreview() {
     : '窗口过窄，预览不可用（需阅读区 ≥720px）';
   if (want) schedulePreviewRender(100);
   applyMindmapDual(); // v2.5 R7：模式变化联动脑图对照（阅读态自动收起）
+  applyAiNarrow();    // v2.16 M5-b1 C3：预览分栏开关改变正文栏宽 → 重判窄窗
 }
 function schedulePreviewRender(delay) {
   clearTimeout(previewTimer);
@@ -4565,6 +4566,7 @@ async function setMode(m) {
   syncReaderChrome(); // v2.16 M4-1b：模式切换收口「阅读态零 chrome」（唯一真源 = mode）
   syncSelbar();       // v2.16 M4-2：模式切换收口选区浮条（非编辑态 / 无选区自然隐藏）
   syncSlash();        // v2.16 M4-3：模式切换收口 / 斜杠菜单（非编辑态自然关闭）
+  applyAiNarrow();    // v2.16 M5-b1 C3：模式切换改变「单栏判定量」（#content ↔ #editor）→ 重判窄窗
 }
 btnModeRead.addEventListener('click', (e) => { e.stopPropagation(); requestMode('read'); });
 btnModeEdit.addEventListener('click', (e) => { e.stopPropagation(); requestMode('edit'); });
@@ -5252,6 +5254,103 @@ function setAiPaneState(state) {
 /** 启动恢复：把 settings.aiPaneState 落到 DOM（缺省回落 'expanded'）。 */
 function applyAiPaneState() {
   paintAiPaneState();
+}
+
+// ==================================================================
+// v2.16 M5-b1 C3(a)：左缘分隔条拖宽（展开态 300–560，设计规范 §6.3）
+//   · 跟手期只写 #ai-pane 内联 --aiw（不落盘、挂 .ai-dragging 禁过渡）
+//   · 松手才钳制到 [AI_W_MIN, AI_W_MAX] 并 persist({ aiPaneW })
+//   · 宽度走**内联 --aiw**（而非内联 width）：CSS 的三态选择器（rail / hidden / ai-narrow）
+//     仍能在 width 属性上胜出，rail 态不会被内联宽压死。
+// ==================================================================
+const AI_W_MIN = 300;   // 与 :root --aiw-min 同源（超窄挡住）
+const AI_W_MAX = 560;   // 与 :root --aiw-max 同源（超宽挡住）
+const AI_W_DEFAULT = 380; // 与 :root --aiw 同源
+/** 展开态宽度夹取（纯函数）：非法入参回落默认 380。 */
+function clampAiPaneW(w) {
+  const n = (typeof w === 'number' && isFinite(w)) ? w : AI_W_DEFAULT;
+  return Math.min(AI_W_MAX, Math.max(AI_W_MIN, Math.round(n)));
+}
+/** 把宽度写成 #ai-pane 的内联 --aiw（跟手写入，不落盘）。返回夹取后的值。 */
+function paintAiPaneW(w) {
+  const v = clampAiPaneW(w);
+  if (aiPaneEl && aiPaneEl.style && aiPaneEl.style.setProperty) aiPaneEl.style.setProperty('--aiw', v + 'px');
+  return v;
+}
+/** 启动恢复：读 settings.aiPaneW（缺省 380）→ 夹取 → 写内联 --aiw。 */
+function applyAiPaneW() {
+  const saved = settings && settings.aiPaneW;
+  paintAiPaneW(typeof saved === 'number' ? saved : AI_W_DEFAULT);
+}
+let aiDividerDrag = null; // 拖宽会话：{ startX, startW, last } | null（空闲 = null）
+function onAiDividerDown(e) {
+  if (!e) return;
+  const w0 = clampAiPaneW(settings && settings.aiPaneW);
+  aiDividerDrag = { startX: e.clientX || 0, startW: w0, last: w0 };
+  if (aiPaneEl) aiPaneEl.classList.add('ai-dragging');
+  try { if (e.target && e.target.setPointerCapture && e.pointerId != null) e.target.setPointerCapture(e.pointerId); } catch (_) {}
+  if (e.preventDefault) e.preventDefault();
+}
+function onAiDividerMove(e) {
+  if (!aiDividerDrag || !e) return;
+  const dx = (e.clientX || 0) - aiDividerDrag.startX;
+  // 分隔条贴 #ai-pane 左缘：向左拖（dx<0）→ 面板变宽（净宽 = 起点 - dx）
+  aiDividerDrag.last = paintAiPaneW(aiDividerDrag.startW - dx);
+  if (e.preventDefault) e.preventDefault();
+}
+function onAiDividerUp() {
+  if (!aiDividerDrag) return;
+  const w = clampAiPaneW(aiDividerDrag.last);
+  aiDividerDrag = null;
+  if (aiPaneEl) aiPaneEl.classList.remove('ai-dragging');
+  if (settings) settings.aiPaneW = w;
+  persist({ aiPaneW: w }); // 松手才落盘（拖动期不逐帧写 settings）
+  ovResizeCharts();        // 栏宽已定 → 补触发图表重排（容器宽变了 window resize 挂不住）
+}
+
+// ==================================================================
+// v2.16 M5-b1 C3(b)：窄窗保护（设计规范 §7）
+//   判定量 = #reader 内单个可见正文栏 clientWidth：阅读态 #content；编辑态（含预览分栏）#editor。
+//   <480 降级 / ≥512 恢复（回滞 32px）；只挂/摘 body.ai-narrow（表现等同 rail）。
+//   ★ 降级只改表现，**绝不写 settings.aiPaneState**（用户意图不被自动策略覆写）；rail/hidden 不参与。
+// ==================================================================
+const AI_NARROW_DOWN = 480; // 单栏 <480 → 降级
+const AI_NARROW_UP = 512;   // 单栏 ≥512 → 恢复（回滞 32px）
+/** 量「单个可见正文栏」宽（编辑态取 #editor，阅读态取 #content）。 */
+function aiNarrowWidth() {
+  const node = (mode === 'edit') ? editorEl : contentEl;
+  return (node && node.clientWidth) || 0;
+}
+/** 判定用宽度：把「当前单栏宽」折算回**展开态**再比阈值。
+ *  why：#ai-pane 是 body flex 兄弟，降级会把 AI 栏收到 48px → 反过来把正文撑宽（+Δ）。
+ *  若直接按当前值判，会在 [降级→变宽→够宽→恢复→变窄→又降级] 自反馈抖动（每次 resize 事件翻一次）。
+ *  折算：单栏占比 ratio = 单栏宽 / reader 宽；展开态 reader 宽 = 当前 reader 宽 - (展开态栏宽 - 当前栏宽)。
+ *  与设计规范 §7.4 表逐行一致（1440 预览分栏展开→398 降级；降级后 564 仍判 398<512 → 保持）。 */
+function aiNarrowEvalWidth() {
+  const colW = aiNarrowWidth();
+  if (!document.body.classList.contains('ai-narrow')) return colW; // 已是展开态几何，直接就是判定值
+  const wrapW = (readerEl && readerEl.clientWidth) || 0;
+  if (!(wrapW > 0)) return colW;
+  const expandedW = clampAiPaneW(settings && settings.aiPaneW);
+  const curW = (aiPaneEl && aiPaneEl.clientWidth) || 0;
+  const delta = Math.max(0, expandedW - curW); // 回到展开态会从 reader 再吃掉这么多
+  return Math.max(0, (wrapW - delta) * (colW / wrapW));
+}
+/** 窄窗降级/恢复：只改 body.ai-narrow 表现，不动三态真源。 */
+function applyAiNarrow() {
+  if (!document || !document.body || !document.body.classList) return;
+  const on = document.body.classList.contains('ai-narrow');
+  if (aiPaneStateOf() !== 'expanded') { // rail / hidden 不参与保护（已是最省宽 / 不可见）
+    if (on) { document.body.classList.remove('ai-narrow'); ovResizeCharts(); }
+    return;
+  }
+  const w = aiNarrowEvalWidth();
+  if (!(w > 0)) return; // 量不到（隐藏 / 未布局）→ 不动，避免误降级
+  const next = on ? (w < AI_NARROW_UP) : (w < AI_NARROW_DOWN); // 回滞
+  if (next !== on) {
+    document.body.classList.toggle('ai-narrow', next);
+    ovResizeCharts(); // 正文可用宽度变了 → 补触发图表重排
+  }
 }
 
 // 行级 LCS diff（够用即止）：单侧 > 400 行退化为「整段替换」视图，避免 O(n·m) 卡顿
@@ -6561,6 +6660,19 @@ el('ai-collapse').addEventListener('click', () => setAiPaneState('rail'));
   if (railQa) railQa.addEventListener('click', () => setAiPaneState('expanded'));
   const railQuick = el('ai-rail-quick');
   if (railQuick) railQuick.addEventListener('click', () => setAiPaneState('expanded'));
+}
+// v2.16 M5-b1 C3：左缘分隔条拖宽 + 窄窗保护触发链
+//   · pointerdown/move/up 挂 window（指针移出分隔条不丢手势；drag 会话状态短路空闲期）
+//   · resize 触发窄窗重判（applyAiNarrow 自身在「实际变化」时才补触发图表重排）
+{
+  const divider = el('ai-dock-divider');
+  if (divider) {
+    divider.addEventListener('pointerdown', onAiDividerDown);
+    window.addEventListener('pointermove', onAiDividerMove);
+    window.addEventListener('pointerup', onAiDividerUp);
+    window.addEventListener('pointercancel', onAiDividerUp);
+  }
+  window.addEventListener('resize', applyAiNarrow);
 }
 el('ai-cfg').addEventListener('click', (e) => { e.stopPropagation(); openAiConfig(); });
 // v2.15 第 2 件：新会话 —— 清空内存会话历史 + 清空日志区（回到空态提示），不动文档
@@ -12991,6 +13103,9 @@ async function openHistoryPanel(rel) {
   applyTopbarCompact(); // v2.5 R1：顶栏次级控件收纳恢复
   // v2.16 M5-b1：AI 一等栏三态恢复（settings.aiPaneState；缺省回落 'expanded'）
   applyAiPaneState();
+  // v2.16 M5-b1 C3：展开宽恢复（settings.aiPaneW）+ 窄窗保护首判
+  applyAiPaneW();
+  applyAiNarrow();
 
   try {
     templates = (await window.api.listTemplates()) || [];

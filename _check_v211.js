@@ -172,8 +172,8 @@ function mkEl(id) {
   // ==========================================================================
   section('D. 图标条 .ai-rail（容器 / 入口 / 绑定）与左缘分隔条');
   ok(/\.ai-rail \{[\s\S]{0,300}?display: none;/.test(Cs)
-    && /body\[data-ai-state='rail'\] #ai-pane \.ai-rail \{ display: flex; \}/.test(Cs),
-    'M5-b1/rail：.ai-rail 默认隐藏、仅 rail 态 display:flex');
+    && /body\[data-ai-state='rail'\] #ai-pane \.ai-rail,[\s\S]{0,160}?display: flex; \}/.test(Cs),
+    'M5-b1/rail：.ai-rail 默认隐藏、仅 rail 态（/窄窗降级）display:flex');
   ok(/body\[data-ai-state='rail'\] #ai-pane \.ai-head,/.test(Cs)
     && /body\[data-ai-state='rail'\] #ai-pane #ai-log,/.test(Cs),
     'M5-b1/rail：rail 态隐藏头部/会话行/引用行/快捷行/日志/底栏（只留图标条）');
@@ -351,6 +351,134 @@ function mkEl(id) {
     (s) => !/aiPaneRect|aiPaneDock|aiDock|aiGesture|AI_PANE_|AI_DOCK_/.test(s),
     R,
     R + '\nconst aiDock = null;\n');
+
+  // ==========================================================================
+  section('K. C3：左缘拖宽（300–560）与窄窗保护（480/512 回滞；只改表现不写真源）');
+  ok(/const AI_W_MIN = 300;/.test(Rs) && /const AI_W_MAX = 560;/.test(Rs) && /const AI_W_DEFAULT = 380;/.test(Rs),
+    'C3/常量：拖宽上下限 / 缺省与 :root 令牌同源（300 / 560 / 380）');
+  ok(/function clampAiPaneW\(w\) \{/.test(Rs) && /Math\.min\(AI_W_MAX, Math\.max\(AI_W_MIN, Math\.round\(n\)\)\);/.test(Rs),
+    'C3/拖宽：clampAiPaneW 夹取 [300, 560]');
+  ok(/function paintAiPaneW\(w\) \{/.test(Rs) && /setProperty\('--aiw', v \+ 'px'\)/.test(Rs),
+    'C3/写法：宽度写 #ai-pane 内联 --aiw（CSS 三态选择器仍能在 width 上胜出，rail/hidden 不被内联压死）');
+  ok(/function applyAiPaneW\(\) \{/.test(Rs), 'C3/启动：applyAiPaneW 读 settings.aiPaneW 恢复展开宽');
+  ok(/el\('ai-dock-divider'\)/.test(Rs) && /divider\.addEventListener\('pointerdown', onAiDividerDown\)/.test(Rs),
+    'C3/绑定：#ai-dock-divider pointerdown → 拖宽手势');
+  ok(/window\.addEventListener\('pointermove', onAiDividerMove\)/.test(Rs)
+    && /window\.addEventListener\('pointerup', onAiDividerUp\)/.test(Rs)
+    && /window\.addEventListener\('pointercancel', onAiDividerUp\)/.test(Rs),
+    'C3/绑定：pointermove/up/cancel 挂 window（指针移出分隔条不丢手势）');
+  ok(/function onAiDividerMove\(e\) \{[\s\S]{0,300}?paintAiPaneW\(/.test(Rs),
+    'C3/跟手：拖动期只写内联宽（不落盘）');
+  ok(/aiPaneEl\.classList\.add\('ai-dragging'\)/.test(Rs) && /aiPaneEl\.classList\.remove\('ai-dragging'\)/.test(Rs),
+    'C3/跟手：拖动期挂/摘 #ai-pane.ai-dragging（transition:none）');
+  ok(/function onAiDividerUp\(\) \{[\s\S]{0,400}?persist\(\{ aiPaneW: w \}\)/.test(Rs),
+    'C3/落盘：只在 pointerup 时 persist({ aiPaneW })（拖动期不逐帧写 settings）');
+  ok(/function onAiDividerUp\(\) \{[\s\S]{0,500}?ovResizeCharts\(\)/.test(Rs),
+    'C3/重排：拖宽落定后补触发 ovResizeCharts（容器宽变了 window resize 挂不住）');
+  ok(/const AI_NARROW_DOWN = 480;/.test(Rs) && /const AI_NARROW_UP = 512;/.test(Rs),
+    'C3/窄窗：阈值 480 降级 / 512 恢复（回滞 32px）');
+  ok(/function aiNarrowWidth\(\) \{/.test(Rs) && /\(mode === 'edit'\) \? editorEl : contentEl;/.test(Rs),
+    'C3/窄窗：判定量 = 单个可见正文栏（编辑态 #editor / 阅读态 #content）');
+  ok(/function aiNarrowEvalWidth\(\) \{/.test(Rs) && /\(wrapW - delta\) \* \(colW \/ wrapW\)/.test(Rs),
+    'C3/窄窗：判定值折算回展开态（防「降级撑宽→恢复」自反馈抖动；与设计规范 §7.4 逐行一致）');
+  ok(/const w = aiNarrowEvalWidth\(\);/.test(Rs),
+    'C3/窄窗：applyAiNarrow 用折算值比阈值（不用原始单栏宽）');
+  ok(/function applyAiNarrow\(\) \{/.test(Rs) && /document\.body\.classList\.toggle\('ai-narrow', next\)/.test(Rs),
+    'C3/窄窗：只挂/摘 body.ai-narrow（表现等同 rail）');
+  ok(/if \(aiPaneStateOf\(\) !== 'expanded'\)/.test(Rs),
+    'C3/窄窗：只对 expanded 生效（rail / hidden 不参与保护）');
+  ok(/const next = on \? \(w < AI_NARROW_UP\) : \(w < AI_NARROW_DOWN\);/.test(Rs),
+    'C3/窄窗：回滞实现（已降级看 512；未降级看 480）');
+  ok(/window\.addEventListener\('resize', applyAiNarrow\)/.test(Rs),
+    'C3/窄窗：window resize 触发重判');
+  ok(/applyMindmapDual\(\);\s*\n\s*applyAiNarrow\(\);/.test(Rs),
+    'C3/窄窗：预览分栏开关（applyPreview 尾）后重判');
+  ok(/syncSlash\(\);[\s\S]{0,200}?applyAiNarrow\(\);/.test(Rs),
+    'C3/窄窗：setMode 尾重判（阅读/编辑判定量切换）');
+  ok(/function applyAiNarrow\(\) \{[\s\S]{0,700}?ovResizeCharts\(\)/.test(Rs),
+    'C3/窄窗：降级/恢复实际变化时补触发 ovResizeCharts');
+  ok(/^  applyAiPaneW\(\);/m.test(Rs) && /^  applyAiNarrow\(\);/m.test(Rs),
+    'C3/启动链：applyAiPaneW / applyAiNarrow 在启动恢复链调用');
+  ok(/body\.ai-narrow #ai-pane \{ width: var\(--rail\); \}/.test(Cs),
+    'C3/CSS：body.ai-narrow #ai-pane 收成图标条宽（临时覆盖，不改真源）');
+  ok(/body\.ai-narrow #ai-pane \.ai-rail \{ display: flex; \}/.test(Cs),
+    'C3/CSS：body.ai-narrow 下图标条容器显示（表现等同 rail）');
+  {
+    const fnClamp = extractFn(R, 'clampAiPaneW');
+    const fnWidth = extractFn(R, 'aiNarrowWidth');
+    const fnEval = extractFn(R, 'aiNarrowEvalWidth');
+    const fnNarrow = extractFn(R, 'applyAiNarrow');
+    ok(fnClamp.length > 60 && fnWidth.length > 40 && fnEval.length > 150 && fnNarrow.length > 120,
+      'C3/行为：clampAiPaneW / aiNarrowWidth / aiNarrowEvalWidth / applyAiNarrow 切片非空壳',
+      [fnClamp.length, fnWidth.length, fnEval.length, fnNarrow.length].join('/'));
+    let W = null;
+    try {
+      W = new Function('aiPaneStateOf', 'document', 'contentEl', 'editorEl', 'readerEl', 'aiPaneEl', 'settings', 'ovResizeCharts',
+        'let mode = "read";\nconst AI_W_MIN = 300, AI_W_MAX = 560, AI_W_DEFAULT = 380,'
+        + ' AI_NARROW_DOWN = 480, AI_NARROW_UP = 512;\n'
+        + fnClamp + '\n' + fnWidth + '\n' + fnEval + '\n' + fnNarrow
+        + '\nreturn { clamp: clampAiPaneW, evalW: aiNarrowEvalWidth, narrow: applyAiNarrow, setMode: (m) => { mode = m; } };');
+    } catch (e) {
+      ok(false, 'C3/行为：拖宽/窄窗函数拼装失败: ' + e.message);
+    }
+    if (W) {
+      const mkScene = (o) => {
+        const body = mkEl('body');
+        if (o.narrow) body.classList.add('ai-narrow');
+        const content = { clientWidth: o.col };
+        const editor = { clientWidth: o.col };
+        const reader = { clientWidth: o.wrap };
+        const pane = { clientWidth: o.pane };
+        const st = { aiPaneW: o.aiw };
+        let resizeN = 0;
+        const api = W(o.state || (() => 'expanded'), { body }, content, editor, reader, pane, st, () => resizeN++);
+        api.body = body; api.resize = () => resizeN; api.content = content; api.reader = reader; api.pane = pane; api.st = st;
+        return api;
+      };
+      const s1 = mkScene({ col: 600, wrap: 600, pane: 380, aiw: 380, narrow: false });
+      ok(s1.clamp(100) === 300 && s1.clamp(9999) === 560 && s1.clamp(420) === 420
+        && s1.clamp('x') === 380 && s1.clamp(300.4) === 300,
+        'C3/行为：clampAiPaneW —— 100→300 / 9999→560 / 420→420 / 非法→380 / 300.4→300');
+      s1.narrow();
+      ok(s1.body.classList.contains('ai-narrow') === false, 'C3/行为：阅读态单栏 600 → 不降级');
+      const s2 = mkScene({ col: 470, wrap: 470, pane: 380, aiw: 380, narrow: false });
+      s2.narrow();
+      ok(s2.body.classList.contains('ai-narrow') === true && s2.resize() === 1,
+        'C3/行为：展开态单栏 470 (<480) → 挂 body.ai-narrow + 补触发重排');
+      const s3 = mkScene({ col: 588, wrap: 588, pane: 48, aiw: 380, narrow: true });
+      ok(s3.evalW() === 256, 'C3/行为：降级态折算回展开态 = 588-(380-48) = 256', 'evalW=' + s3.evalW());
+      s3.narrow();
+      ok(s3.body.classList.contains('ai-narrow') === true && s3.resize() === 0,
+        'C3/行为 ★ 防抖：降级后 reader 撑到 588 仍判 256 (<512) → 保持降级，不反复翻');
+      const s4 = mkScene({ col: 1128, wrap: 1128, pane: 48, aiw: 380, narrow: true });
+      s4.narrow();
+      ok(s4.body.classList.contains('ai-narrow') === false && s4.resize() === 1,
+        'C3/行为：降级态折算 796 (≥512) → 撤销降级（可恢复）');
+      const s5 = mkScene({ col: 564, wrap: 1128, pane: 48, aiw: 380, narrow: true });
+      ok(s5.evalW() === 398, 'C3/行为：预览分栏降级态折算 = (1128-332)*0.5 = 398', 'evalW=' + s5.evalW());
+      s5.narrow();
+      ok(s5.body.classList.contains('ai-narrow') === true,
+        'C3/行为：预览分栏降级态折算 398 (<512) → 保持降级（与设计规范 §7.4 行 3 一致）');
+      const s6 = mkScene({ col: 300, wrap: 300, pane: 380, aiw: 380, narrow: false });
+      s6.setMode('edit'); s6.content.clientWidth = 600; s6.narrow();
+      ok(s6.body.classList.contains('ai-narrow') === true,
+        'C3/行为：编辑态判定量取 #editor（300 <480）→ 降级');
+      const s7 = mkScene({ col: 300, wrap: 300, pane: 380, aiw: 380, narrow: false, state: () => 'rail' });
+      s7.narrow();
+      ok(s7.body.classList.contains('ai-narrow') === false, 'C3/行为：rail 态不参与窄窗保护（已是最省宽）');
+      const s8 = mkScene({ col: 0, wrap: 0, pane: 380, aiw: 380, narrow: false });
+      s8.narrow();
+      ok(s8.body.classList.contains('ai-narrow') === false, 'C3/行为：量不到宽度（0）→ 不误降级');
+    }
+  }
+  ok(!/\baiPaneState\b\s*=/.test(extractFn(R, 'applyAiNarrow')),
+    'C3/窄窗 ★ 函数体零 aiPaneState 赋值（降级绝不写三态真源）');
+  hasTeeth('有牙⑤：窄窗阈值（480/512 回滞）',
+    (s) => /const AI_NARROW_DOWN = 480;/.test(s) && /const AI_NARROW_UP = 512;/.test(s),
+    Rs, Rs.replace('const AI_NARROW_DOWN = 480;', 'const AI_NARROW_DOWN = 0;'));
+  hasTeeth('有牙⑥：拖宽钳制（clamp 300–560）',
+    (s) => /Math\.min\(AI_W_MAX, Math\.max\(AI_W_MIN, Math\.round\(n\)\)\);/.test(s),
+    Rs, Rs.replace('Math.min(AI_W_MAX, Math.max(AI_W_MIN, Math.round(n)));', 'Math.round(n);'));
 
   console.log('\n========== RESULT ==========');
   console.log('PASS=' + pass + ' FAIL=' + fail);
