@@ -436,10 +436,10 @@ function bootstrap() {
       todoCollapsedRels: [], // 待办视图折叠态组（按来源文档 rel 记忆，[] = 全展开）
       // ---- v2.9.0 新增（P4 块 A 粒子预算）：Object.assign 兜底即兼容旧配置，无需迁移 ----
       fxLevel: 'standard', // 粒子强度（off/standard/rich）；reducedMotion 优先级更高（渲染层 fxAllowed 裁决）
-      // ---- v2.11.0 新增（R-B4a AI 悬浮窗几何）：Object.assign 兜底即兼容旧配置，无需迁移 ----
-      aiPaneRect: null, // AI 悬浮窗几何 {x,y,w,h}；null = 首次用渲染层默认 800×600 靠右落位
-      // ---- v2.11.0 新增（R-B8 贴边停靠）：null = 浮层；{side:'left'|'right', w} = 停靠态（与浮层尺寸分开记忆） ----
-      aiPaneDock: null,
+      // ---- v2.16 M5-b1 新增（AI 一等栏三态）：Object.assign 兜底即兼容旧配置，无需迁移 ----
+      //   （原 v2.11 的悬浮窗几何 + 贴边停靠两键随 #ai-pane 改一等栏整体退役，旧值直接丢弃）
+      aiPaneState: 'expanded', // AI 一等栏态：'expanded'|'rail'|'hidden'（三态单一真源）
+      aiPaneW: 380, // AI 一等栏展开态宽（px，钳制 [300,560]）
       // ---- v2.13 M1.2 新增（④ §6.1，Glean 作为 MCP 服务端）：Object.assign 浅合并会整体接管该对象 → 合并后单独归一（见下方 normalizeMcpServer） ----
       mcpServer: {
         exposed: true,     // ★ 真·总闸：false → --glean-mcp 无头分支拒绝服务（§6.1.1）

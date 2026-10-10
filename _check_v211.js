@@ -123,8 +123,8 @@ function mkEl(id) {
     'R-B4a/clamp：窗口 resize 触发夹回可视区（拖到屏边再缩小也不丢）');
   ok(/applyAiPaneRect\(\);/.test(Rs), 'R-B4a/持久化：启动调 applyAiPaneRect 恢复几何');
   ok(/settings\.aiPaneRect/.test(Rs), 'R-B4a/持久化：读 settings.aiPaneRect');
-  ok(/aiPaneRect: null,/.test(Ms), 'R-B4a/持久化：main.js 默认值表加 aiPaneRect（Object.assign 兜底兼容旧配置）');
-  ok(/aiPaneRect: null,\s*\n\s*aiPaneDock: null \};/.test(Rs), 'R-B4a/持久化：renderer.js init 前默认值兜底（aiPaneRect + R-B8 aiPaneDock）');
+  ok(/aiPaneState: 'expanded',/.test(Ms), 'v2.16 M5-b1：main.js 默认值表加 aiPaneState（Object.assign 兜底兼容旧配置）');
+  ok(/aiPaneState: 'expanded',\s*\n\s*aiPaneW: 380 \};/.test(Rs), 'v2.16 M5-b1：renderer.js init 前默认值兜底（aiPaneState + aiPaneW）');
 
   // ==========================================================================
   section('C. 样式：拖动期禁过渡（带长度下限）· 手把/光标 · 零硬编码 · 不新增字号');
@@ -471,8 +471,8 @@ function mkEl(id) {
   ok(/let aiDock = \{ side: null, w: AI_DOCK_W_DEFAULT \};/.test(Rs),
     'R-B8/真源：aiDock 模块内单一真源（aiPaneRect 始终是浮层记忆，互不覆盖）');
   // ---- 持久化 ----
-  ok(/aiPaneDock: null \};/.test(R), 'R-B8/持久化：renderer settings 默认 aiPaneDock=null');
-  ok(/aiPaneDock: null,/.test(M), 'R-B8/持久化：main.js 默认值表 aiPaneDock=null（Object.assign 兜底兼容旧配置）');
+  ok(/aiPaneW: 380 \};/.test(R), 'v2.16 M5-b1：renderer settings 默认 aiPaneW=380');
+  ok(/aiPaneState: 'expanded',/.test(M), 'v2.16 M5-b1：main.js 默认值表加 aiPaneState');
   ok(/persist\(\{\s*\n\s*aiPaneRect: \{ x: aiPaneRect\.x, y: aiPaneRect\.y, w: aiPaneRect\.w, h: aiPaneRect\.h \},\s*\n\s*aiPaneDock: \{ side: g\.near, w: aiDock\.w \},\s*\n\s*\}\);/.test(Rs),
     'R-B8/持久化：吸附松手两键一次落盘（aiPaneRect + aiPaneDock）');
   ok(/persist\(\{ aiPaneDock: \{ side: aiDock\.side, w: aiDock\.w \} \}\);/.test(Rs),

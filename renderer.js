@@ -570,8 +570,8 @@ let settings = { theme: 'auto', fontSize: 16, lineHeight: 2, mode: 'read', sideb
   readingBg: { path: null, enabled: false, opacity: 12, blur: 0 }, // 阅读背景（§14.2）
   previewOn: false,                                             // 编辑同步预览开关（§14.3）
   fullscreenHintShown: false,                                   // v2.2 #11：首次进全屏提示只弹一次
-  aiPaneRect: null,                                              // v2.11 R-B4a：AI 悬浮窗几何 {x,y,w,h}（null = 首次用 800×600 默认）
-  aiPaneDock: null };                                            // v2.11 R-B8：AI 停靠态 {side:'left'|'right', w}（null = 浮层；与浮层尺寸分开记忆）
+  aiPaneState: 'expanded',                                      // v2.16 M5-b1：AI 一等栏三态真源（'expanded'|'rail'|'hidden'）
+  aiPaneW: 380 };                                                // v2.16 M5-b1：一等栏展开态宽（px，钳制 [300,560]）
 let libraries = [];
 let activeLibId = null;
 let tree = [];
