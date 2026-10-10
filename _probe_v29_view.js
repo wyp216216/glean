@@ -71,8 +71,8 @@ ok(/document\.body\.dataset\.preview !== 'on'\) return;[\s\S]{0,200}const seq = 
 console.log('  --- A4. #5 折叠作用域 ---');
 // v2.9 终版口径（2026-09-22 两轮拍板）：折叠作用域 = 路径行/工具区/类型工具列；
 // 文档窗格 .pane（#tree/#list/#todo-pane）常驻不收——与 _check_v28 否定断言同源，勿再改回
-for (const sel of ['body.side-tools-folded #side-tools', 'body.side-tools-folded #lib-path',
-  'body.side-tools-folded #type-dock']) {
+// v2.16 M2-b2b：#lib-path 已撤下侧栏 → 从折叠作用域清单删除该条（保留 #side-tools / #type-dock）。
+for (const sel of ['body.side-tools-folded #side-tools', 'body.side-tools-folded #type-dock']) {
   ok(S.includes(sel + ' {') || S.includes(sel + '{'), '#5 折叠选择器覆盖：' + sel);
 }
 ok(!/body\.side-tools-folded \.pane/.test(S),

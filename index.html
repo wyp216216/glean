@@ -22,19 +22,13 @@
 <body>
   <aside id="sidebar">
     <div class="sidebar-head">
-      <!-- v2.16 M2-b2：库切换 #lib-select 已迁入顶栏左区（.tb-left）；本 .lib-row 语义收敛为「库管理」
-           （＋库 / 移除 / 折叠工具区）。#btn-add-lib / #btn-remove-lib / #btn-lib-path / #lib-path
-           本稿原地不动；「彻底拆除侧栏库块、收进顶栏库切换面板」留到下一批 M2-b2b（要带留痕改 3 处老门禁）。 -->
+      <!-- v2.16 M2-b2b：侧栏库块已彻底拆除 —— 库切换 #lib-select 与「＋库 / 移除」两钮均在顶栏左区（.tb-left）；
+           库完整路径改由 #lib-select 的 title 悬停承载（v2.7 D3 的 #lib-path 常显行删除）。
+           本行只剩「侧栏内容折叠钮」#btn-lib-path（搜索 / 视图 / 分类 / 类型 整块收放）。 -->
       <div class="lib-row">
-        <button id="btn-add-lib" title="添加文档库（选择文件夹）">＋库</button>
-        <button id="btn-remove-lib" title="从列表移除当前库（不删磁盘文件）">移除</button>
-        <!-- v2.6 R11：原 ▾ 升级为工具区整块折叠钮（面板折叠图标，fold-ico 同族） -->
-        <button id="btn-lib-path" class="lib-caret" title="收起工具区（库路径 / 搜索 / 视图 / 分类）"><span class="fold-ico" aria-hidden="true"></span></button>
+        <!-- v2.6 R11：原 ▾ 升级为侧栏内容整块折叠钮（面板折叠图标，fold-ico 同族） -->
+        <button id="btn-lib-path" class="lib-caret" title="收起侧栏内容（搜索 / 视图 / 分类 / 类型）"><span class="fold-ico" aria-hidden="true"></span></button>
       </div>
-      <!-- v2.7 D3：库路径行移出折叠区 → 常显一行截断（过长省略号、悬浮看全、点击复制）。
-           v2.6 R11 把原 ▾ 升格为工具区折叠钮后，路径行随整块一起收起，用户失去手动入口，
-           感知为「文档路径不展示了」。方案 A：零交互成本，永久可见。 -->
-      <div id="lib-path" class="lib-path"></div>
       <!-- v2.6 R11：侧栏工具区整块折叠（搜索 / 视图切换 / 搜正文 / 分类胶囊 / 日期过滤） -->
       <div id="side-tools">
         <input id="search" type="search" placeholder="搜索文档…" autocomplete="off" />
@@ -109,6 +103,12 @@
         <!-- v2.16 M2-b2：库切换自侧栏 .lib-row 迁入（只搬 DOM）——renderer 侧
              libSelect(renderer.js:4) / loadLibraries 填充(:2544-2551) / change 处理(:2585-2591) / activeLibId 一字未改。 -->
         <select id="lib-select" title="切换文档库"></select>
+        <!-- v2.16 M2-b2b：库管理两钮自侧栏 .lib-row 迁入（紧贴 #lib-select，构成「库切换」簇）。
+             id 一字未动 → renderer.js:2569-2598 的 btnAddLib / btnRemoveLib handler 零改动；
+             ⚠ 插入位置受 _check_v216_topbar.js 的 leftFirstGroupContiguous 约束 → 该判据的 want 数组
+             已同步扩为 8 项（见 §2），不得插到别处。 -->
+        <button id="btn-add-lib" class="tb-lib-btn" title="添加文档库（选择文件夹）">＋库</button>
+        <button id="btn-remove-lib" class="tb-lib-btn" title="从列表移除当前库（不删磁盘文件）">移除</button>
         <!-- v2.16 M2-b2：列表开关（设计稿 .tb-ic「☰」）→ 点击复用 toggleSidebar()（renderer.js:11243），不复制逻辑 -->
         <button id="tb-sidebar-toggle" class="tb-ic" title="侧栏 三档切换（Ctrl+\）" aria-label="侧栏 三档切换">☰</button>
         <!-- v2.16 M2-b2：mode-seg 整块自 .tb-right 迁入左区第一组（设计稿 :1059「位置移入顶栏左区」），内部一字未动 -->

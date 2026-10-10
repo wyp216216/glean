@@ -78,14 +78,16 @@ const LEFT_SEG = REGION.slice(REGION.indexOf('<div class="tb-left">'), REGION.in
 const LIBROW_SEG = sliceBetween(H, '<div class="lib-row">', '</div>');
 // ---- v2.16 M2-b2 具名判据（供 §1 断言 + §10 有牙自证共用同一真源）----
 const tbLeftSlice = (src) => { const reg = topbarRegion(src); return reg.slice(reg.indexOf('<div class="tb-left">'), reg.indexOf('<div class="tb-mid">')); };
-// 左区第一组「品牌→npin→竖线→库切换→列表开关→mode-seg」**连续相邻**（跨度内不得插入其它具名元素）
+// 左区第一组「品牌→npin→竖线→库切换→＋库→移除→列表开关→mode-seg」**连续相邻**（跨度内不得插入其它具名元素）
+//   v2.16 M2-b2b：＋库/移除 自侧栏迁入（紧贴 #lib-select）后，本组由 6 项扩为 8 项。
 function leftFirstGroupContiguous(src) {
   const L = tbLeftSlice(src);
   const iB = L.indexOf('id="brand"'), iM = L.indexOf('id="mode-seg"');
   if (iB < 0 || iM < 0 || iM < iB) return false;
   const span = L.slice(iB, iM + 'id="mode-seg"'.length);
   const marks = span.match(/id="[^"]+"|class="tb-sep"/g) || [];
-  const want = ['id="brand"', 'id="npin"', 'class="tb-sep"', 'id="lib-select"', 'id="tb-sidebar-toggle"', 'id="mode-seg"'];
+  // v2.16 M2-b2b：＋库/移除 自侧栏迁入（紧贴 #lib-select）→ 由 6 项扩为 8 项。
+  const want = ['id="brand"', 'id="npin"', 'class="tb-sep"', 'id="lib-select"', 'id="btn-add-lib"', 'id="btn-remove-lib"', 'id="tb-sidebar-toggle"', 'id="mode-seg"'];
   return marks.length === want.length && want.every((w, i) => marks[i] === w);
 }
 function modeSegNotInRight(src) {
@@ -303,7 +305,9 @@ const moveLibSelectBackToRow = (src) => {
   if (i < 0) return src;
   const ls = src.lastIndexOf('\n', i) + 1, le = src.indexOf('\n', i) + 1;
   const without = src.slice(0, ls) + src.slice(le);
-  const anchor = without.indexOf('<button id="btn-add-lib"');
+  // v2.16 M2-b2b：锚点从 `#btn-add-lib`（已迁顶栏）改为 `.lib-row` 内唯一钮 `#btn-lib-path`——
+  //   否则变异会把 select 插回顶栏而非侧栏 `.lib-row` → libSelectInLeftNotRow(mutated) 仍 true → 该牙假绿。
+  const anchor = without.indexOf('<button id="btn-lib-path"');
   const rs = without.lastIndexOf('\n', anchor) + 1;
   return without.slice(0, rs) + '        ' + SEL + '\n' + without.slice(rs);
 };

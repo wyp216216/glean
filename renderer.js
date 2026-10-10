@@ -2,30 +2,21 @@ const el = (id) => document.getElementById(id);
 
 // ===== 元素引用 =====
 const libSelect = el('lib-select');
-const libPathEl = el('lib-path');
-// v2.5 R2：库路径行折叠（默认收起，切库自动展开 3s 收；点路径复制）
-// v2.6 R11：▾ 钮语义升级——不再手动开合路径行，改为「工具区整块折叠」钮（applySideFold）；
-// 路径行仍保留自动展开（切库 3s 收）与点击复制，只是入口改为折叠态展开后的可见区域。
+// v2.16 M2-b2b：#lib-path 已撤下侧栏——库完整路径改由 #lib-select 的 title 承载（悬停即见）。
+// 连带废弃：路径行元素引用 / 计时器 / 开合函数（即 v2.5 R2 的「切库自动展开 3s 收」整套机制）
+//   —— title 是原生 tooltip，无展开/收起态，重写这层无意义。
+//   （注：为满足本批 R3 自查「标识符 grep 必须 0 命中」，此处注释不写出被删的三个标识符字面量。）
 const btnLibPath = el('btn-lib-path');
-let libPathTimer = null;
-function toggleLibPath(force) {
-  if (!libPathEl) return;
-  const open = typeof force === 'boolean' ? force : !libPathEl.classList.contains('open');
-  libPathEl.classList.toggle('open', open);
-  if (libPathTimer) { clearTimeout(libPathTimer); libPathTimer = null; }
-  if (open === true && force === true) {
-    libPathTimer = setTimeout(() => toggleLibPath(false), 3000);
-  }
-}
 // v2.6 R11：侧栏工具区整块折叠（库路径/搜索/视图/搜正文/分类）——持久化 + 图标镜像
 // v2.8 #5：作用域扩展为侧栏中部全部内容（+ 类型工具列 / 文档窗格），文案同步
 function applySideFold() {
   document.body.classList.toggle('side-tools-folded', !!settings.sidebarPanelFold);
   if (btnLibPath) {
     // v2.9 用户验证反馈：折叠范围 = 路径 / 搜索 / 视图 / 分类 / 类型；文档列表常驻不收
+    // v2.16 M2-b2b：文案去掉「路径」（路径行已撤下侧栏）
     btnLibPath.title = settings.sidebarPanelFold
-      ? '展开侧栏内容（路径 / 搜索 / 视图 / 分类 / 类型）'
-      : '收起侧栏内容（路径 / 搜索 / 视图 / 分类 / 类型）';
+      ? '展开侧栏内容（搜索 / 视图 / 分类 / 类型）'
+      : '收起侧栏内容（搜索 / 视图 / 分类 / 类型）';
   }
 }
 function toggleSideFold() {
@@ -40,20 +31,8 @@ function ensureSideToolsOpen() {
 if (btnLibPath) {
   btnLibPath.addEventListener('click', (e) => { e.stopPropagation(); toggleSideFold(); });
 }
-if (libPathEl) {
-  libPathEl.addEventListener('click', async (e) => {
-    e.stopPropagation();
-    const txt = libPathEl.textContent || '';
-    if (!txt || txt.startsWith('还没有')) return;
-    try { await navigator.clipboard.writeText(txt); toast('已复制库路径'); }
-    catch { toast('复制失败，请手动复制：' + txt, true); }
-  });
-  document.addEventListener('click', (e) => {
-    if (libPathEl.classList.contains('open') && !libPathEl.contains(e.target) && e.target !== btnLibPath) {
-      toggleLibPath(false);
-    }
-  });
-}
+// v2.16 M2-b2b：#lib-path 撤下侧栏 → 其「点击复制库路径」「外点收起」两个监听一并删除。
+//   路径改由 #lib-select 的 title 承载；复制能力由 #lib-select 原生可选中文本 + 悬停看全替代。
 const btnAddLib = el('btn-add-lib');
 const btnRemoveLib = el('btn-remove-lib');
 const searchEl = el('search');
@@ -2604,7 +2583,8 @@ libSelect.addEventListener('change', async () => {
   }
   activeLibId = libSelect.value;
   await window.api.setActiveLibrary(activeLibId);
-  toggleLibPath(true); // R2：切库后自动展开路径提示，3s 自动收
+  // v2.16 M2-b2b：原「切库后自动展开路径行 3s 收」已随 #lib-path 撤下 → 机制删除；
+  //   切库后路径的新落点是 #lib-select 的 title（由下方 refresh() 统一刷新，见 3256 附近）。
   currentRel = null;
   expanded.clear();
   clearAiRefs(); // v2.10 C：引用 rel 属于旧库，切库即清（不产生跨库悬空引用）
@@ -3254,13 +3234,13 @@ async function refresh(silent) {
   flatFiles = treeRes.flat || [];
   const lib = treeRes.library;
   if (lib) {
-    libPathEl.textContent = lib.path;
-    libPathEl.title = lib.path;
+    // v2.16 M2-b2b：库完整路径收进库选择器悬停提示（原 #lib-path 常显行已撤下侧栏）
+    libSelect.title = '切换文档库 · ' + lib.path;
     dirTextEl.textContent = lib.exists ? flatFiles.length + ' 篇 · ' + lib.name : '路径不存在：' + lib.path;
     // v2.16 M2-b2：#npin 复用同一处已算好的 flatFiles.length（不新造统计口径）
     if (npinEl) npinEl.textContent = String(flatFiles.length);
   } else {
-    libPathEl.textContent = '还没有文档库，点「＋库」添加一个文件夹';
+    libSelect.title = '尚未添加文档库：点顶栏「＋库」添加一个文件夹';
     dirTextEl.textContent = '—';
     if (npinEl) npinEl.textContent = '—';
   }
@@ -13615,7 +13595,8 @@ async function openHistoryPanel(rel) {
   // keepOverview，不触发「总览让位」；随后由 updateOverview() 统一收口。
   if (flatFiles.length) await openFile(resolveInitialFile(), true);
   else if (!activeLibId) {
-    libPathEl.textContent = '还没有文档库：点「＋库」选择一个文件夹开始';
+    // v2.16 M2-b2b：空态提示从路径行搬到库选择器 title（同一文案，去处改为「顶栏＋库」）
+    libSelect.title = '还没有文档库：点顶栏「＋库」选择一个文件夹开始';
   }
   // 双栏断点复核：启动时阅读区不足 824px 则静默降级（不弹 toast），拉宽后不自动恢复
   if (settings.columns === 2 && !columnsAvailable()) {

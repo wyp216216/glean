@@ -557,26 +557,15 @@ body.topbar-secondary-folded #btn-topbar-fold .fold-ico { transform: scaleX(-1);
   border-right: 1px solid var(--line);
 }
 
-.sidebar-head { padding: 14px 14px 8px; border-bottom: 1px solid var(--line); }
+/* v2.16 M2-b2b：库块（＋库 / 移除 / 路径行）整体迁出 → 侧栏头部只剩「内容折叠钮」一行，
+   纵向 padding 由 14px 收到 8px（不留空档）。 */
+.sidebar-head { padding: 8px 14px 8px; border-bottom: 1px solid var(--line); }
 
-.lib-row { display: flex; gap: 6px; align-items: center; }
-/* v2.16 M2-b2：#lib-select 已迁入顶栏左区（见 .tb-left 与文末 M2-b2 样式段）。
-   原 `.lib-row select { flex:1; min-width:0; font-size:13px }` 随元素迁出失效 → 删除（不留死选择器）。
-   侧栏 .lib-row 收敛为「库管理」3 钮（＋库 / 移除 / 折叠）：合计 ≈136px < 侧栏内容宽 264px，无横向溢出；
-   「＋库」拉满剩余宽度，视觉均齐。 */
-.lib-row #btn-add-lib { flex: 1; }
-/* v2.7 D3：路径行常显一行截断（原 word-break + max-height 的两行截断已废）——
-   完整路径走 title 悬浮查看，点击仍可复制（renderer 侧复制逻辑未动）。 */
-.lib-path {
-  font-size: 10px;
-  color: var(--text-dim);
-  margin: 6px 2px 8px;
-  line-height: 1.4;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  cursor: pointer;
-}
+/* v2.16 M2-b2b：.lib-row 收敛为「侧栏内容折叠钮」单钮容器（靠右对齐，紧贴下方 #side-tools 右上角）。
+   原 `.lib-row #btn-add-lib { flex: 1; }` 随元素迁出失效 → 删除（不留死选择器）。 */
+.lib-row { display: flex; gap: 6px; align-items: center; justify-content: flex-end; }
+/* v2.16 M2-b2b：#lib-path 撤下侧栏（v2.7 D3 的「常显一行截断」作废）——
+   完整库路径改由 #lib-select 的 title 悬停承载；原 .lib-path 单行截断三件套随之删除。 */
 
 /* ---------- v2.6 R11：侧栏工具区整块折叠 ----------
    库路径 / 搜索 / 视图切换 / 搜正文 / 分类胶囊 / 日期过滤整块收放，折叠钮复用
@@ -597,25 +586,15 @@ body.side-tools-folded #side-tools {
 body.side-tools-folded #btn-lib-path .fold-ico { transform: scaleX(-1); }
 /* v2.8 #5：折叠作用域扩展——现象：折叠钮收不进日记本（类型工具列）等栏目。
    根因：v2.6 R11 的折叠作用域只有 #side-tools，v2.7 新增的 #type-dock 与文档窗格
-   （#tree/#list）都不在其内。修法：折叠态扩展为侧栏中部全部内容（路径行 / 工具区 /
+   （#tree/#list）都不在其内。修法：折叠态扩展为侧栏中部全部内容（工具区 /
    类型工具列 / 文档窗格），只保留库切换行（.lib-row）与底部（#sync-bar / .dir-hint）；
    过渡沿用 R13 口径（max-height/flex-grow + opacity + visibility，visibility 收尾脱离焦点序）。 */
-#lib-path {
-  transition: max-height var(--motion-normal) var(--ease-inout),
-              opacity var(--motion-normal) var(--ease-inout),
-              visibility var(--motion-normal),
-              margin var(--motion-normal) var(--ease-inout);
-}
-body.side-tools-folded #lib-path {
-  max-height: 0;
-  opacity: 0;
-  visibility: hidden;
-  margin-top: 0;
-  margin-bottom: 0;
-}
-/* v2.9 用户验证反馈（2026-09-22 两轮拍板）：折叠作用域 = 路径行 / 工具区（搜索/视图/分类）
+/* v2.16 M2-b2b：#lib-path 已不存在 → 其折叠过渡与 body.side-tools-folded #lib-path 一并删除。
+   （折叠作用域现为 #side-tools / #type-dock 两条，见上/下。） */
+/* v2.9 用户验证反馈（2026-09-22 两轮拍板）：折叠作用域 = 工具区（搜索/视图/分类）
    / 类型工具列（#type-dock）——**文档窗格（#tree / #list 卡片列表）不随折叠收起**（撤销
-   v2.8 #5 对 .pane 的扩展；用户口径「点收起不要把文档列表收走，列表卡片必须常驻可点」） */
+   v2.8 #5 对 .pane 的扩展；用户口径「点收起不要把文档列表收走，列表卡片必须常驻可点」）；
+   v2.16 M2-b2b：原首项「路径行」已随 #lib-path 撤下，从本作用域清单去掉。 */
 #type-dock {
   transition: max-height var(--motion-normal) var(--ease-inout),
               opacity var(--motion-normal) var(--ease-inout),
@@ -822,7 +801,7 @@ body.side-tools-folded #type-dock .type-dock-head { display: none; }
 
 .empty-tip { padding: 16px 10px; font-size: 12px; color: var(--text-dim); line-height: 1.6; }
 
-/* ---------- v2.5 R2：库路径行默认收起，箭头临时展开 ---------- */
+/* ---------- v2.5 R2：折叠钮箭头（v2.16 M2-b2b：语义＝侧栏内容整块折叠，非路径行） ---------- */
 .lib-caret {
   flex: none;
   width: 22px;
@@ -831,15 +810,9 @@ body.side-tools-folded #type-dock .type-dock-head { display: none; }
   color: var(--text-dim);
   transition: transform var(--motion-fast) var(--ease-out);
 }
-.lib-caret.open { transform: rotate(180deg); }
-#lib-path {
-  max-height: 0;
-  overflow: hidden;
-  opacity: 0;
-  transition: max-height var(--motion-fast) var(--ease-out), opacity var(--motion-fast) var(--ease-out);
-  cursor: pointer;
-}
-#lib-path.open { max-height: 48px; opacity: 1; }
+/* v2.16 M2-b2b：原 .lib-caret.open（v2.5 R2 路径行展开箭头旋转）与 #lib-path / #lib-path.open
+   （id 第二套：默认收起 + 展开态）整体删除 —— 路径行与它的展开态都不存在了。
+   #btn-lib-path 的「折叠指示」改由 body.side-tools-folded #btn-lib-path .fold-ico（见上）承担。 */
 
 .type-header {
   font-size: 12px;
@@ -1061,6 +1034,23 @@ body.side-tools-folded #type-dock .type-dock-head { display: none; }
   color: var(--text-dim);
 }
 #topbar .tb-ic:hover { color: var(--accent); }
+
+/* ④ v2.16 M2-b2b：#btn-add-lib / #btn-remove-lib（自侧栏迁入）——与 #lib-select 同族的胶囊小钮 */
+#topbar .tb-left > #btn-add-lib,
+#topbar .tb-left > #btn-remove-lib {
+  flex: none;
+  height: 24px;
+  padding: 0 8px;
+  font-size: 12px;
+  line-height: 22px;
+  color: var(--text-dim);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  cursor: pointer;
+}
+#topbar .tb-left > #btn-add-lib:hover,
+#topbar .tb-left > #btn-remove-lib:hover { color: var(--accent); border-color: var(--accent); }
 /* ===== /v2.16 M2-b2 ===== */
 
 /* ===== v2.16 M3-a：侧栏三档折叠（卡片列 → 48px 首字圆标条 → 全隐藏）=====

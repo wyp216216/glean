@@ -373,7 +373,8 @@ function call(ch, ...args) {
   ok(srcR.includes('TOPBAR_SECONDARY') && idxH.includes('id="btn-more"') && idxH.includes('id="more-menu"'), 'R1：顶栏「⋯」收纳（btn-more + more-menu + 清单）');
   ok(srcR.includes('topbarCompact: true'), 'R1：settings.topbarCompact 默认 true');
   ok(idxH.includes('id="btn-lib-path"') && cssH.includes('.lib-caret'), 'R2：库路径折叠（箭头 + 收起样式）');
-  ok(srcR.includes('toggleLibPath(true); // R2'), 'R2：切库自动展开路径');
+  // v2.16 M2-b2b：切库自动展开路径机制已删（#lib-path 撤下）→ 反向钉机制不存在 + #btn-lib-path 引用仍在。
+  ok(!srcR.includes('toggleLibPath') && srcR.includes("el('btn-lib-path')"), 'R2：折叠机制已删（无 toggleLibPath）+ #btn-lib-path 引用仍在');
   ok(srcM.includes("require('highlight.js/lib/common')"), 'R10：主进程集成 highlight.js');
   // 断言本意是「亮/深两套 --hl-keyword 都存在」，不该钉死某个色值（合规调值即会打红）
   const kwVals = (cssH.match(/--hl-keyword\s*:\s*([^;]+);/g) || []).map((s) => s.replace(/.*:\s*|\s*;\s*$/g, '').trim());

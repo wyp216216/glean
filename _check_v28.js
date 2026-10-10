@@ -87,8 +87,8 @@ ok(/document\.body\.dataset\.preview !== 'on'\) return;[\s\S]{0,200}const seq = 
 console.log('  --- A4. #5 折叠作用域 ---');
 // v2.9 用户验证反馈（2026-09-22 两轮拍板）：折叠作用域收窄——路径行/工具区/类型工具列收，
 // 文档窗格（.pane = #tree/#list/#todo-pane）**不再随折叠收**（撤销 v2.8 #5 对 .pane 的扩展）
-for (const sel of ['body.side-tools-folded #side-tools', 'body.side-tools-folded #lib-path',
-  'body.side-tools-folded #type-dock']) {
+// v2.16 M2-b2b：#lib-path 已撤下侧栏 → 从折叠作用域清单删除该条（保留 #side-tools / #type-dock）。
+for (const sel of ['body.side-tools-folded #side-tools', 'body.side-tools-folded #type-dock']) {
   ok(S.includes(sel + ' {') || S.includes(sel + '{'), '#5 折叠选择器覆盖：' + sel);
 }
 ok(!/body\.side-tools-folded \.pane/.test(S), '#5 文档窗格不随折叠收（side-tools-folded 不触碰 .pane）');

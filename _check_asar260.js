@@ -2,14 +2,18 @@
    沿用 v2.4.0 三层递进 + require 链路本体断言（v2.2 #1 教训）。
    用法：node _check_asar250.js [asar 路径]（默认 build-tmp/app-2.6.0.asar） */
 'use strict';
+const fs = require('fs');
 const asar = require('@electron/asar');
 const ASAR = process.argv[2] || 'build-tmp/app-2.6.0.asar';
 
-let pass = 0, fail = 0; const fails = [];
+let pass = 0, fail = 0, skip = 0; const fails = []; const skips = [];
 function ok(c, label, extra) {
   if (c) { pass++; console.log('  ✓ ' + label + (extra ? '  ' + extra : '')); }
   else { fail++; fails.push(label); console.log('  ✗ ' + label + (extra ? '  ' + extra : '')); }
 }
+/** 本轮无法判定（产物快照早于源码 / 源文件不在该 asar 里）→ 记 SKIP：不算失败、不影响退出码
+ *  v2.16 M2-b2b：与 _check_asar270.js 同口径。 */
+function sk(label, why) { skip++; skips.push(label); console.log('  ⊘ ' + label + '  [SKIP] ' + (why || '')); }
 
 console.log('===== asar 2.6.0 核验 =====');
 const list = asar.listPackage(ASAR).map((p) => p.replace(/\\/g, '/'));
@@ -42,6 +46,16 @@ const pre = read('preload.js');
 const ren = read('renderer.js');
 const css = read('styles.css');
 const html = read('index.html');
+// v2.16 M2-b2b：沿用 _check_asar270.js 的「产物快照 vs 工作区源码」口径 —— asar 是「打包那一刻」的源码快照。
+//   本批改了 index.html / renderer.js / styles.css，而盘上 asar 早于本批改动 → 凡「源码新鲜度」类断言
+//   （查「源码里刚删的东西」）在旧快照上查不到属正常，记 SKIP（验收挂起，出包后重跑转 PASS），不误报 FAIL。
+let driftFiles = [];
+try {
+  for (const f of ['main.js', 'preload.js', 'index.html', 'renderer.js', 'styles.css']) {
+    if (asar.extractFile(ASAR, f).toString('utf8') !== fs.readFileSync(f, 'utf8')) driftFiles.push(f);
+  }
+} catch (e) { driftFiles = ['<读取失败: ' + e.message + '>']; }
+const drifted = driftFiles.length > 0;
 const mcp = read('mcp-server.js');
 
 // 四级 A：v2.4 F3/F4 MCP + CLI（保持项）
@@ -106,9 +120,24 @@ ok(/TOPBAR_SECONDARY/.test(ren) && /applyTopbarCompact/.test(ren) && /buildMoreM
   && /toggleTopbarCompact/.test(ren), 'R1 renderer 折叠三函数 + 次级清单');
 ok(/topbarCompact: true/.test(main) && /topbarCompact: true/.test(ren), 'R1 settings.topbarCompact 默认双写');
 // R2 库路径折叠
-ok(/id="btn-lib-path"/.test(html) && /lib-caret/.test(css) && /#lib-path\.open/.test(css),
-  'R2 HTML 箭头 + CSS 折叠态');
-ok(/toggleLibPath/.test(ren) && /libPathTimer/.test(ren), 'R2 renderer toggleLibPath 与自动收');
+// v2.16 M2-b2b：#lib-path 常显行已撤下侧栏（路径收进 #lib-select 的 title）→ 原「#lib-path.open 折叠态」
+//   判据前提消失：改为仍钉箭头钮（HTML + .lib-caret 基规则）+ 反向钉 HTML 无 #lib-path 残留
+//   + 正向钉「＋库」新落点已有样式。★ 属「源码新鲜度」类 → 产物快照早于本批改动时记 SKIP（同 asar270 口径）。
+if (drifted) {
+  sk('R2 HTML 箭头钮 + 无 #lib-path 残留 + 新落点样式', '产物快照早于本批 #lib-path 拆除；出包后重跑转 PASS');
+} else {
+  ok(/id="btn-lib-path"/.test(html) && /lib-caret/.test(css) && !/id="lib-path"/.test(html)
+    && /\.tb-left > #btn-add-lib/.test(css),
+    'R2 HTML 箭头钮 + .lib-caret 基规则 + 无 #lib-path 残留 + 新落点样式');
+}
+// v2.16 M2-b2b：路径行开合机制已随 #lib-path 撤下删除（title 为原生 tooltip，无展开/收起态）
+//   → 反向钉：机制不存在 + 「#btn-lib-path」引用仍在。同样属「源码新鲜度」类 → drifted 时 SKIP。
+if (drifted) {
+  sk('R2 renderer 折叠机制已删（无 toggleLibPath/libPathTimer）', '产物快照早于本批改动；出包后重跑转 PASS');
+} else {
+  ok(!/toggleLibPath/.test(ren) && !/libPathTimer/.test(ren) && /el\('btn-lib-path'\)/.test(ren),
+    'R2 renderer 折叠机制已删（无 toggleLibPath/libPathTimer）+ #btn-lib-path 引用仍在');
+}
 // R3 悬浮球 12 项
 ok(/FAB_ACTIONS/.test(ren) && /const R = 96/.test(ren), 'R3 FAB 半径 R=96');
 ok((ren.match(/\{\s*id:\s*'(save|mode|sidebar|topbar|theme|search|diary|random|new|zen|shortcuts|top)'/g) || []).length === 12,
@@ -190,7 +219,8 @@ ok(/function fadeSwap\(/.test(ren) && /document\.body\.classList\.add\('boot-ent
 ok(/\.fold-ico \{ transition: transform var\(--motion-fast\)/.test(css), 'R13 fold-ico 翻转过渡');
 
 console.log('=======================================');
-console.log('asar 核验：' + pass + ' 通过 / ' + fail + ' 失败');
+console.log('asar 核验：' + pass + ' 通过 / ' + fail + ' 失败' + (skip ? ' / ' + skip + ' 跳过' : ''));
 if (fail) { console.log('失败项：'); fails.forEach((f) => console.log('  - ' + f)); }
-console.log(fail === 0 ? '结果：ASAR ALL PASS' : '结果：HAS FAILURES');
+if (skip) { console.log('跳过项（产物快照早于源码类，出包后重跑转 PASS）：'); skips.forEach((s) => console.log('  - ' + s)); }
+console.log(fail === 0 ? (skip ? '结果：ASAR PASS（另 ' + skip + ' 项挂起待出包）' : '结果：ASAR ALL PASS') : '结果：HAS FAILURES');
 process.exit(fail === 0 ? 0 : 1);

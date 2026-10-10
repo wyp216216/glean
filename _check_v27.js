@@ -129,16 +129,18 @@ ok(/if \(top < 8\) top = 8;/.test(R), '上方空间不足 → 贴顶（超高交
 
 /* ============================ D3 文档路径常显 ============================ */
 console.log('\n--- D3 文档路径不展示 ---');
+// v2.16 M2-b2b：#lib-path 已撤下侧栏 → 原「#lib-path 在 #side-tools 之前」判据前提消失；
+//   改为「#lib-path 已不在 index.html」+「＋库 已在新落点（#lib-select 之后）」。
 {
-  const libAt = H.indexOf('id="lib-path"');
-  const toolsAt = H.indexOf('id="side-tools"');
-  ok(libAt >= 0 && toolsAt > libAt, '#lib-path 已移出 #side-tools（在工具区之前，常显不受折叠影响）');
+  const libSelAt = H.indexOf('id="lib-select"'), addAt = H.indexOf('id="btn-add-lib"');
+  ok(H.indexOf('id="lib-path"') < 0, '#lib-path 已不在 index.html（整行删除）');
+  ok(libSelAt >= 0 && addAt > libSelAt, '#btn-add-lib 在新落点（#lib-select 之后，顶栏左区）');
 }
-ok(/\.lib-path \{[\s\S]{0,300}?white-space: nowrap;[\s\S]{0,120}?overflow: hidden;[\s\S]{0,120}?text-overflow: ellipsis;/.test(S),
-  '.lib-path 单行截断三件套（nowrap + hidden + ellipsis）');
-ok(/\.lib-path \{[\s\S]{0,300}?cursor: pointer;/.test(S), '.lib-path 可点击（title 悬浮看全路径）');
-ok(!/\.lib-path \{[\s\S]{0,300}?word-break: break-all;/.test(S), '.lib-path 已去掉 word-break: break-all（不再折行）');
-ok(!/\.lib-path \{[\s\S]{0,300}?max-height: 28px;/.test(S), '.lib-path 已去掉 max-height: 28px（不再被裁半行）');
+// v2.16 M2-b2b：.lib-path 规则整段已删 → 原 137「三件套」/139「cursor:pointer」两条正向判据前提消失，
+//   合并为一条反向钉（防死选择器回流）；140/141 两条否定式天然仍绿，保留为防御性断言。
+ok(!/\.lib-path \{/.test(S), '.lib-path 规则已删（原 nowrap/hidden/ellipsis 三件套 + cursor 前提消失，改反向钉）');
+ok(!/\.lib-path \{[\s\S]{0,300}?word-break: break-all;/.test(S), '.lib-path 已去掉 word-break: break-all（前提消失，保留为防御性断言）');
+ok(!/\.lib-path \{[\s\S]{0,300}?max-height: 28px;/.test(S), '.lib-path 已去掉 max-height: 28px（前提消失，保留为防御性断言）');
 
 /* ============================ R2 编辑器 AI ============================ */
 console.log('\n--- R2 编辑器 AI（凭据 / 流式 / diff 落盘） ---');
