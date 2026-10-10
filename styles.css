@@ -466,11 +466,20 @@ body[data-theme='mo']       { --chart-1: #D8D2C4; --chart-2: #8FB0D0; --chart-3:
 
 body {
   display: flex;
+  flex-direction: column; /* v2.16 M6 R2：顶栏改全宽首行 → body 由「横排」改「竖排」（首行 #topbar + 次行 #shell-row） */
   height: 100vh;
   background: var(--bg);
   color: var(--text);
   font-family: var(--font-ui);
   overflow: hidden;
+}
+/* v2.16 M6 R2：三栏行容器（承载原先 body 的横排语义：#sidebar | #reader-wrap | #ai-pane）。
+   顶栏（全宽首行）之下即是本行；min-height:0 防内容把行撑高（让 #reader 内部滚动生效）。 */
+#shell-row {
+  flex: 1;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
 }
 
 button {
@@ -2481,7 +2490,7 @@ body[data-preview='on'] #editor {
   position: relative;           /* 左缘分隔条绝对定位的锚；仍是 flex 流内元素 */
   flex: none;
   width: var(--aiw);            /* 展开态默认宽；JS 以内联 width 覆盖为 settings.aiPaneW */
-  height: 100%;                 /* 吃满 #reader-wrap 同高（body 高 100vh） */
+  height: 100%;                 /* 吃满 #shell-row 同高（v2.16 M6 R2：#shell-row = 顶栏之下的三栏行） */
   min-width: 0;
   display: flex;
   flex-direction: column;

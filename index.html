@@ -20,205 +20,275 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <aside id="sidebar">
-    <div class="sidebar-head">
-      <!-- v2.16 M2-b2b：侧栏库块已彻底拆除 —— 库切换 #lib-select 与「＋库 / 移除」两钮均在顶栏左区（.tb-left）；
-           库完整路径改由 #lib-select 的 title 悬停承载（v2.7 D3 的 #lib-path 常显行删除）。
-           本行只剩「侧栏内容折叠钮」#btn-lib-path（搜索 / 视图 / 分类 / 类型 整块收放）。 -->
-      <div class="lib-row">
-        <!-- v2.6 R11：原 ▾ 升级为侧栏内容整块折叠钮（面板折叠图标，fold-ico 同族） -->
-        <button id="btn-lib-path" class="lib-caret" title="收起侧栏内容（搜索 / 视图 / 分类 / 类型）"><span class="fold-ico" aria-hidden="true"></span></button>
+  <!-- v2.16 M6 R2：顶栏提升为 body 直属的**全宽首行**（原先关在 #reader-wrap 内 → 左被侧栏顶、右被 AI 一等栏挡，横贯不满）。
+       其下 #shell-row 才是原来的三栏 flex 行（#sidebar | #reader-wrap | #ai-pane）。
+       ★ 本注释与 #topbar 之间、以及 #topbar 与其后的 #shell-row 开标签之间，不得出现任何 id 属性——
+         _check_v216_topbar.js 的 region 头尾判据依赖这两个串的最近邻关系。 -->
+  <!-- v2.16 M4-4：#syntax-bar（插入 ▾ / 光标语法提示 / AI / 语法参考 / ×）整条取消（设计稿 :1053）。
+       能力拆入：① #selbar 选区浮动工具条（M4-2）② #slash 斜杠命令（M4-3）③ Ctrl+K 命令面板「插入」组（本批）。
+       /img 行内提示迁宿主到 AI 面板 #ai-input 上方；AI 入口走 #btn-ai-topbar；语法参考只留 Ctrl+/（showSyntaxHelp 函数保留）。
+       （本注置于 #topbar 之前，避免污染 _check_v216_topbar.js topbarRegion 区间尾部的闭合判据。） -->
+  <!-- v2.16 M2-b1：顶栏三区化（.tb-left 品牌+导航 / .tb-mid 命令入口 / .tb-right 动作区）。
+       ★ 元素只归位、id 一个不删；次级 6 钮（TOPBAR_SECONDARY 中除 #btn-theme 外的 6 个）搬进
+         #topbar-tray（默认 hidden，由 #btn-topbar-fold 经 settings.topbarCompact 统一驱动）；
+         编辑态动作 #btn-preview / #btn-save 留主行（不随 topbarCompact 隐藏，见右区注释）。
+         #btn-ai-topbar 仍排在 #btn-theme 之前（文件字符串顺序钉住）。 -->
+  <div id="topbar">
+    <div class="tb-left">
+      <span id="brand" class="brand" title="Glean · 拾穗">Glean<span class="brand-sub">拾穗</span></span>
+      <!-- v2.16 M2-b2：品牌右侧「当前库文档总数」徽标（设计稿 :667 的「8」）。数据来源＝
+           refresh() 里已算好的 flatFiles.length（与 #dir-text 同源，纯复用、不新造统计逻辑）。 -->
+      <span id="npin" class="tb-npin" title="当前库文档总数">0</span>
+      <span class="tb-sep" aria-hidden="true"></span>
+      <!-- v2.16 M2-b2：库切换自侧栏 .lib-row 迁入（只搬 DOM）——renderer 侧
+           libSelect(renderer.js:4) / loadLibraries 填充(:2544-2551) / change 处理(:2585-2591) / activeLibId 一字未改。 -->
+      <select id="lib-select" title="切换文档库"></select>
+      <!-- v2.16 M2-b2b：库管理两钮自侧栏 .lib-row 迁入（紧贴 #lib-select，构成「库切换」簇）。
+           id 一字未动 → renderer.js:2569-2598 的 btnAddLib / btnRemoveLib handler 零改动；
+           ⚠ 插入位置受 _check_v216_topbar.js 的 leftFirstGroupContiguous 约束 → 该判据的 want 数组
+           已同步扩为 8 项（见 §2），不得插到别处。 -->
+      <button id="btn-add-lib" class="tb-lib-btn" title="添加文档库（选择文件夹）">＋库</button>
+      <button id="btn-remove-lib" class="tb-lib-btn" title="从列表移除当前库（不删磁盘文件）">移除</button>
+      <!-- v2.16 M2-b2：列表开关（设计稿 .tb-ic「☰」）→ 点击复用 toggleSidebar()（renderer.js:11243），不复制逻辑 -->
+      <button id="tb-sidebar-toggle" class="tb-ic" title="侧栏 三档切换（Ctrl+\）" aria-label="侧栏 三档切换">☰</button>
+      <!-- v2.16 M2-b2：mode-seg 整块自 .tb-right 迁入左区第一组（设计稿 :1059「位置移入顶栏左区」），内部一字未动 -->
+      <div id="mode-seg" class="mode-seg" data-mode="read" role="group" aria-label="阅读 / 编辑模式切换">
+        <span class="mode-thumb"></span>
+        <button id="btn-mode-read" class="mode-opt active" title="阅读模式">阅读</button>
+        <button id="btn-mode-edit" class="mode-opt" title="编辑模式（Ctrl+E）">编辑</button>
       </div>
-      <!-- v2.6 R11：侧栏工具区整块折叠（搜索 / 视图切换 / 搜正文 / 分类胶囊 / 日期过滤） -->
-      <div id="side-tools">
-        <input id="search" type="search" placeholder="搜索文档…" autocomplete="off" />
-        <div class="view-row">
-          <div class="view-toggle">
-            <button id="btn-view-tree" class="active" title="目录树视图">目录树</button>
-            <button id="btn-view-list" title="列表视图（含类型分组）">列表</button>
-            <!-- v2.9 P2（UI 规范块 E §E1）：待办入口从 .view-toggle 第四段迁到 #type-dock 第四行。
-                 原因：六档塞进这一排必然溢出（侧栏内容宽 292px，单段 ≈44px，六段 ≈333px > 292px）；
-                 且四个内容类型视图的入口形态统一后不再出现「日记在 A 处、待办在 B 处」的不一致。 -->
-            <!-- v2.9 P2（同批，UI 规范块 E §E1）：日记入口一并从本排删除，改挂 #type-dock 第一行。
-                 .view-toggle 从此只留「结构视图」两档（目录树 / 列表）——这两档换的是「排列（全库）」；
-                 四个内容类型视图（日记 / 摘抄 / 会议 / 待办）的入口一律归 #type-dock，形态统一。
-                 view 值 'diary' 与 renderDiary() 渲染逻辑一字未动，只挪入口坐标。
-                 同批连带：renderer.js 的 btnViewDiary 三处 / _check_asar270.js / _check_v29.js。 -->
-          </div>
-          <label class="chk" title="在正文内容中搜索"><input type="checkbox" id="fulltext" /> 搜正文</label>
-        </div>
-        <div id="type-chips" class="type-chips"></div>
-        <div id="date-filter" class="date-filter hidden"></div>
+      <!-- v2.16 M4-1a：#btn-prev/#btn-next/#now-title 与第二个 .tb-sep 已整体迁出——导航/标题职责由
+           #zen-bar 既有镜像三件套 #zen-prev/#zen-next/#zen-title 承接（早接线；M4-1a 起为唯一真源）。 -->
+    </div>
+    <div class="tb-mid">
+      <button id="cmd-trigger" class="tb-cmd" type="button" aria-label="命令面板（Ctrl+K）">
+        <span class="tb-cmd-ico" aria-hidden="true">⌕</span>
+        <span class="tb-cmd-text">搜索或输入命令…</span>
+        <kbd class="tb-cmd-kbd">Ctrl K</kbd>
+      </button>
+    </div>
+    <div class="tb-right">
+      <button id="btn-new-file" title="新建文档（Ctrl+N）">新建</button>
+      <!-- v2.16 M2-b2：原 B8 分段滑块 #mode-seg 已**整块**迁入顶栏左区第一组（设计稿 :1059），内部一字未动。 -->
+      <!-- v2.16 M2-b1：编辑态动作（预览 / 保存）**留在 .tb-right 主行、不进托盘**。
+           理由：二者可见性由编辑态驱动（class="hidden" + setMode/applyMode 逻辑），且**不属于**
+           TOPBAR_SECONDARY —— M2-b1 前「收起顶栏」（topbarCompact）从不隐藏它们。若放进托盘，
+           会被托盘开合连带隐藏 → 默认（topbarCompact 默认 true）编辑态看不到「保存 / 预览」= 能力回退，
+           且命令面板 CMD_ITEMS 并未覆盖这两个动作（无处兜底）。保持主行 = 与 M2-b1 前语义逐字一致。 -->
+      <button id="btn-preview" class="hidden" title="编辑同步预览（Ctrl+Shift+P）">预览</button>
+      <button id="btn-save" class="hidden primary" title="保存（Ctrl+S）">保存</button>
+      <!-- v2.9 P4-B：顶栏常驻 AI 入口（编辑态 btn-ai 之外的常驻入口；未配置角标由 renderer.js syncAiEntry 摘挂） -->
+      <button id="btn-ai-topbar" title="AI 助手（Ctrl+Shift+A）">✦ AI</button>
+      <button id="btn-theme" title="切换主题（多套配色）">◐ 主题</button>
+      <button id="btn-more" title="更多功能（字号 / 行距 / 大纲 / 脑图 / 导出 / 主题）">⋯</button>
+      <!-- v2.6 R12：常驻布局开关（面板折叠图标，CSS 绘制）——收回入口不再依赖「⋯」菜单，任何宽度下不被挤压 -->
+      <button id="btn-topbar-fold" title="收起功能按钮"><span class="fold-ico" aria-hidden="true"></span></button>
+      <!-- v2.16 M2-b1：次级工具托盘（默认 hidden；由 #btn-topbar-fold → applyTopbarCompact 统一开合）。
+           只承载「受 topbarCompact 管辖」的 6 个次级动作（TOPBAR_SECONDARY 里除 #btn-theme 外的 6 个）；
+           #btn-theme 仍留主行（M2-b1 前就如此）。 -->
+      <div id="topbar-tray" class="topbar-tray hidden" aria-label="次级工具">
+        <button id="btn-fs-dec" title="减小字号">A－</button>
+        <button id="btn-fs-inc" title="增大字号">A＋</button>
+        <button id="btn-lh" title="切换行距">行距</button>
+        <button id="btn-toc" class="hidden" title="文档大纲">大纲</button>
+        <button id="btn-mindmap" class="hidden" title="脑图预览（md 结构转思维导图，Esc 返回）">脑图</button>
+        <button id="btn-export" title="导出为 HTML / PDF">导出</button>
       </div>
     </div>
-    <!-- v2.7 R3：类型工具列（日记 / 摘抄笔记 / 会议周报）——常显，不随工具区折叠一起消失。
-         每类：点击筛选该类型；右侧 ＋ 用该类模板新建并归档到配置路径；右键改归档路径（相对当前库）。 -->
-    <div id="type-dock" class="type-dock"></div>
-    <!-- v2.16 M3-a：48px 首字圆标条（三档折叠的中间档）——空容器，内容由 renderRailDots() 填充；
-         仅在 body.sidebar-rail 下可见（卡片列 / 全隐藏两档 display:none，侧栏宽度与卡片列不受影响）。 -->
-    <div id="rail-dots" class="rail-dots"></div>
-    <!-- v2.9 用户验证反馈；v2.16 M3-a：中间档由「列表条」改为「48px 首字圆标条」，
-         本钮保留为**图标条态**（body.sidebar-rail）的 » 入口，仅该档可见；
-         M3-a 修：» 语义 = 「恢复完整」（点它直接回完整卡片列 level 0），不是三档循环的下一档 -->
-    <button id="btn-sb-restore" class="hidden" title="展开侧栏（回完整卡片列）">»</button>
-    <div id="tree" class="pane"></div>
-    <div id="list" class="pane hidden"></div>
-    <!-- v2.8 #4：待办聚合视图（规范五）——与 #tree/#list 同级的主数据面板；
-         阅读区不接管（currentRel 不动），条目勾选只回写状态位，内容改动回源文档。
-         结构：筛选行 + 分组容器（渲染层填充，见 renderTodo）。
-         v2.9 P2：入口由 .view-toggle 第四段迁到 #type-dock 第四行「待办事项」，本容器不变。 -->
-    <div id="todo-pane" class="pane hidden"></div>
-    <div id="sync-bar" class="sync-bar">
-      <div id="sync-info" class="sync-info" title="云同步与图床设置">
-        <span id="sync-icon">☁</span>
-        <span id="sync-text" class="txt">云同步未配置</span>
-      </div>
-      <button id="btn-sync-now" title="立即同步">⟳</button>
-      <!-- v2.15 M3：库内 Git 提交 / 推送入口（浮层 #git-panel） -->
-      <button id="btn-git" title="库内 Git 提交 / 推送">Git</button>
-    </div>
-    <div class="dir-hint">
-      <span id="dir-text">—</span>
-      <button id="btn-random" title="随机打开一篇">随机</button>
-    </div>
-  </aside>
+  </div>
 
-  <main id="reader-wrap">
-    <!-- v2.16 M4-4：#syntax-bar（插入 ▾ / 光标语法提示 / AI / 语法参考 / ×）整条取消（设计稿 :1053）。
-         能力拆入：① #selbar 选区浮动工具条（M4-2）② #slash 斜杠命令（M4-3）③ Ctrl+K 命令面板「插入」组（本批）。
-         /img 行内提示迁宿主到 AI 面板 #ai-input 上方；AI 入口走 #btn-ai-topbar；语法参考只留 Ctrl+/（showSyntaxHelp 函数保留）。
-         （本注置于 #topbar 之前，避免污染 _check_v216_topbar.js topbarRegion 区间尾部的闭合判据。） -->
-    <!-- v2.16 M2-b1：顶栏三区化（.tb-left 品牌+导航 / .tb-mid 命令入口 / .tb-right 动作区）。
-         ★ 元素只归位、id 一个不删；次级 6 钮（TOPBAR_SECONDARY 中除 #btn-theme 外的 6 个）搬进
-           #topbar-tray（默认 hidden，由 #btn-topbar-fold 经 settings.topbarCompact 统一驱动）；
-           编辑态动作 #btn-preview / #btn-save 留主行（不随 topbarCompact 隐藏，见右区注释）。
-           #btn-ai-topbar 仍排在 #btn-theme 之前（文件字符串顺序钉住）。 -->
-    <div id="topbar">
-      <div class="tb-left">
-        <span id="brand" class="brand" title="Glean · 拾穗">Glean<span class="brand-sub">拾穗</span></span>
-        <!-- v2.16 M2-b2：品牌右侧「当前库文档总数」徽标（设计稿 :667 的「8」）。数据来源＝
-             refresh() 里已算好的 flatFiles.length（与 #dir-text 同源，纯复用、不新造统计逻辑）。 -->
-        <span id="npin" class="tb-npin" title="当前库文档总数">0</span>
-        <span class="tb-sep" aria-hidden="true"></span>
-        <!-- v2.16 M2-b2：库切换自侧栏 .lib-row 迁入（只搬 DOM）——renderer 侧
-             libSelect(renderer.js:4) / loadLibraries 填充(:2544-2551) / change 处理(:2585-2591) / activeLibId 一字未改。 -->
-        <select id="lib-select" title="切换文档库"></select>
-        <!-- v2.16 M2-b2b：库管理两钮自侧栏 .lib-row 迁入（紧贴 #lib-select，构成「库切换」簇）。
-             id 一字未动 → renderer.js:2569-2598 的 btnAddLib / btnRemoveLib handler 零改动；
-             ⚠ 插入位置受 _check_v216_topbar.js 的 leftFirstGroupContiguous 约束 → 该判据的 want 数组
-             已同步扩为 8 项（见 §2），不得插到别处。 -->
-        <button id="btn-add-lib" class="tb-lib-btn" title="添加文档库（选择文件夹）">＋库</button>
-        <button id="btn-remove-lib" class="tb-lib-btn" title="从列表移除当前库（不删磁盘文件）">移除</button>
-        <!-- v2.16 M2-b2：列表开关（设计稿 .tb-ic「☰」）→ 点击复用 toggleSidebar()（renderer.js:11243），不复制逻辑 -->
-        <button id="tb-sidebar-toggle" class="tb-ic" title="侧栏 三档切换（Ctrl+\）" aria-label="侧栏 三档切换">☰</button>
-        <!-- v2.16 M2-b2：mode-seg 整块自 .tb-right 迁入左区第一组（设计稿 :1059「位置移入顶栏左区」），内部一字未动 -->
-        <div id="mode-seg" class="mode-seg" data-mode="read" role="group" aria-label="阅读 / 编辑模式切换">
-          <span class="mode-thumb"></span>
-          <button id="btn-mode-read" class="mode-opt active" title="阅读模式">阅读</button>
-          <button id="btn-mode-edit" class="mode-opt" title="编辑模式（Ctrl+E）">编辑</button>
+  <div id="shell-row">
+    <aside id="sidebar">
+      <div class="sidebar-head">
+        <!-- v2.16 M2-b2b：侧栏库块已彻底拆除 —— 库切换 #lib-select 与「＋库 / 移除」两钮均在顶栏左区（.tb-left）；
+             库完整路径改由 #lib-select 的 title 悬停承载（v2.7 D3 的 #lib-path 常显行删除）。
+             本行只剩「侧栏内容折叠钮」#btn-lib-path（搜索 / 视图 / 分类 / 类型 整块收放）。 -->
+        <div class="lib-row">
+          <!-- v2.6 R11：原 ▾ 升级为侧栏内容整块折叠钮（面板折叠图标，fold-ico 同族） -->
+          <button id="btn-lib-path" class="lib-caret" title="收起侧栏内容（搜索 / 视图 / 分类 / 类型）"><span class="fold-ico" aria-hidden="true"></span></button>
         </div>
-        <!-- v2.16 M4-1a：#btn-prev/#btn-next/#now-title 与第二个 .tb-sep 已整体迁出——导航/标题职责由
-             #zen-bar 既有镜像三件套 #zen-prev/#zen-next/#zen-title 承接（早接线；M4-1a 起为唯一真源）。 -->
-      </div>
-      <div class="tb-mid">
-        <button id="cmd-trigger" class="tb-cmd" type="button" aria-label="命令面板（Ctrl+K）">
-          <span class="tb-cmd-ico" aria-hidden="true">⌕</span>
-          <span class="tb-cmd-text">搜索或输入命令…</span>
-          <kbd class="tb-cmd-kbd">Ctrl K</kbd>
-        </button>
-      </div>
-      <div class="tb-right">
-        <button id="btn-new-file" title="新建文档（Ctrl+N）">新建</button>
-        <!-- v2.16 M2-b2：原 B8 分段滑块 #mode-seg 已**整块**迁入顶栏左区第一组（设计稿 :1059），内部一字未动。 -->
-        <!-- v2.16 M2-b1：编辑态动作（预览 / 保存）**留在 .tb-right 主行、不进托盘**。
-             理由：二者可见性由编辑态驱动（class="hidden" + setMode/applyMode 逻辑），且**不属于**
-             TOPBAR_SECONDARY —— M2-b1 前「收起顶栏」（topbarCompact）从不隐藏它们。若放进托盘，
-             会被托盘开合连带隐藏 → 默认（topbarCompact 默认 true）编辑态看不到「保存 / 预览」= 能力回退，
-             且命令面板 CMD_ITEMS 并未覆盖这两个动作（无处兜底）。保持主行 = 与 M2-b1 前语义逐字一致。 -->
-        <button id="btn-preview" class="hidden" title="编辑同步预览（Ctrl+Shift+P）">预览</button>
-        <button id="btn-save" class="hidden primary" title="保存（Ctrl+S）">保存</button>
-        <!-- v2.9 P4-B：顶栏常驻 AI 入口（编辑态 btn-ai 之外的常驻入口；未配置角标由 renderer.js syncAiEntry 摘挂） -->
-        <button id="btn-ai-topbar" title="AI 助手（Ctrl+Shift+A）">✦ AI</button>
-        <button id="btn-theme" title="切换主题（多套配色）">◐ 主题</button>
-        <button id="btn-more" title="更多功能（字号 / 行距 / 大纲 / 脑图 / 导出 / 主题）">⋯</button>
-        <!-- v2.6 R12：常驻布局开关（面板折叠图标，CSS 绘制）——收回入口不再依赖「⋯」菜单，任何宽度下不被挤压 -->
-        <button id="btn-topbar-fold" title="收起功能按钮"><span class="fold-ico" aria-hidden="true"></span></button>
-        <!-- v2.16 M2-b1：次级工具托盘（默认 hidden；由 #btn-topbar-fold → applyTopbarCompact 统一开合）。
-             只承载「受 topbarCompact 管辖」的 6 个次级动作（TOPBAR_SECONDARY 里除 #btn-theme 外的 6 个）；
-             #btn-theme 仍留主行（M2-b1 前就如此）。 -->
-        <div id="topbar-tray" class="topbar-tray hidden" aria-label="次级工具">
-          <button id="btn-fs-dec" title="减小字号">A－</button>
-          <button id="btn-fs-inc" title="增大字号">A＋</button>
-          <button id="btn-lh" title="切换行距">行距</button>
-          <button id="btn-toc" class="hidden" title="文档大纲">大纲</button>
-          <button id="btn-mindmap" class="hidden" title="脑图预览（md 结构转思维导图，Esc 返回）">脑图</button>
-          <button id="btn-export" title="导出为 HTML / PDF">导出</button>
+        <!-- v2.6 R11：侧栏工具区整块折叠（搜索 / 视图切换 / 搜正文 / 分类胶囊 / 日期过滤） -->
+        <div id="side-tools">
+          <input id="search" type="search" placeholder="搜索文档…" autocomplete="off" />
+          <div class="view-row">
+            <div class="view-toggle">
+              <button id="btn-view-tree" class="active" title="目录树视图">目录树</button>
+              <button id="btn-view-list" title="列表视图（含类型分组）">列表</button>
+              <!-- v2.9 P2（UI 规范块 E §E1）：待办入口从 .view-toggle 第四段迁到 #type-dock 第四行。
+                   原因：六档塞进这一排必然溢出（侧栏内容宽 292px，单段 ≈44px，六段 ≈333px > 292px）；
+                   且四个内容类型视图的入口形态统一后不再出现「日记在 A 处、待办在 B 处」的不一致。 -->
+              <!-- v2.9 P2（同批，UI 规范块 E §E1）：日记入口一并从本排删除，改挂 #type-dock 第一行。
+                   .view-toggle 从此只留「结构视图」两档（目录树 / 列表）——这两档换的是「排列（全库）」；
+                   四个内容类型视图（日记 / 摘抄 / 会议 / 待办）的入口一律归 #type-dock，形态统一。
+                   view 值 'diary' 与 renderDiary() 渲染逻辑一字未动，只挪入口坐标。
+                   同批连带：renderer.js 的 btnViewDiary 三处 / _check_asar270.js / _check_v29.js。 -->
+            </div>
+            <label class="chk" title="在正文内容中搜索"><input type="checkbox" id="fulltext" /> 搜正文</label>
+          </div>
+          <div id="type-chips" class="type-chips"></div>
+          <div id="date-filter" class="date-filter hidden"></div>
         </div>
       </div>
-    </div>
-    <main id="reader">
-      <!-- v2.16 M4-1b：阅读态零 chrome 的品牌兜底（顶栏收起时左上角幽灵字标；悬停浮现条时由
-           #zen-bar 的品牌接管并置 opacity:0，避免重影）。#reader 是 position:relative，作绝对定位锚。 -->
-      <div id="ghost-brand" title="把鼠标移到顶缘或按 Alt 唤出工具栏">• Glean 拾穗</div>
-      <!-- 阅读背景层（§14.2）：最底层，z-index 0，恒在内容层之下；关闭时整体移除渲染 -->
-      <div id="bg-layer" class="bg-layer hidden"></div>
-      <div id="empty-state">从左侧选择一篇文档开始阅读</div>
-      <!-- v2.9 P3（UI 规范块 E §E3/E4）：类型视图（日记/摘抄/会议；待办为增量）的右侧总览页。
-           接管边界（E3 五条）：仅在「进入类型视图且用户未主动打开文档」时显示；点条目 / Ctrl+E
-           进编辑立即让位给 #content；不写 settings.lastFile；zen 态不渲染；退出类型视图即隐藏。
-           内部结构由 renderOverview() 填充（摘要条 + 图表卡网格）。 -->
-      <div id="overview" class="overview hidden"></div>
-      <article id="content" class="hidden"></article>
-      <!-- v2.12：编辑器内核由 textarea 换为 CodeMirror 5（单文件随包 lib/codemirror/）。
-           本节点降级为 CM 的挂载容器，**保留原 id="editor" 与 class="hidden"**（结构变更最小化：
-           renderer.js 里 const editorEl = el('editor') 及全链路引用一字不动，CM 实例挂进本容器）。
-           隐藏/显隐、绝对铺满 #reader、预览分栏等既有 CSS 规则继续生效（见 styles.css #editor 段）。 -->
-      <div id="editor" class="hidden"></div>
-      <!-- v2.16 M4-2：选区浮动工具条（仅编辑态）。目的 = 为 M4-4「删 #syntax-bar」补替代品
-           （M4-4 已完成，#syntax-bar 已删）。9 个动作全部复用 v215 既有编辑函数（不另造写回口）；
-           按钮由 renderer.js 的 buildSelbar() 动态生成（照 showInsertPanel() 范式）。
-           定位走 position:fixed + cm.charCoords(pos,'window')（#reader 是 overflow-y:auto 滚动
-           容器、编辑态实际滚动在 CM 内层，absolute 锚点会漂）。空壳仅占位；显示/隐藏/定位的
-           唯一真源 = syncSelbar()。 -->
-      <div id="selbar" class="hidden"></div>
-      <!-- v2.16 M4-3：/ 斜杠命令菜单（仅编辑态）。为 M4-4「删 #syntax-bar」补齐另一半替代品
-           （M4-4 已完成，已删）。行首独占 '/' 触发；条目由 renderer.js 生成（照 showInsertPanel
-           范式 + mdSyntaxItem）；键盘由 #editor 捕获阶段 keydown 接管（ArrowUp/Down/Enter/Tab/Esc）；
-           定位 position:fixed + cm.charCoords(光标,'window')；显隐/过滤唯一真源 = syncSlash()。 -->
-      <div id="slash" class="hidden"></div>
-      <!-- 脑图预览（v2.4 F2）：与 #content 互斥；markmap 本地库渲染 -->
-      <div id="mindmap" class="hidden">
-        <svg id="mindmap-svg"></svg>
-        <!-- v2.5 R5/R6：脑图工具条（风格切换 + 导出），全屏/对照两态共用 -->
-        <div id="mindmap-toolbar">
-          <select id="mindmap-style" title="脑图风格">
-            <option value="mono">极简单色</option>
-            <option value="level">层级渐进</option>
-            <option value="branch">分支着色</option>
-            <option value="board">黑板手绘</option>
-          </select>
-          <button id="mindmap-export-png" title="导出为 PNG 图片（2x 高清）">PNG</button>
-          <button id="mindmap-export-svg" title="导出为 SVG 矢量图">SVG</button>
+      <!-- v2.7 R3：类型工具列（日记 / 摘抄笔记 / 会议周报）——常显，不随工具区折叠一起消失。
+           每类：点击筛选该类型；右侧 ＋ 用该类模板新建并归档到配置路径；右键改归档路径（相对当前库）。 -->
+      <div id="type-dock" class="type-dock"></div>
+      <!-- v2.16 M3-a：48px 首字圆标条（三档折叠的中间档）——空容器，内容由 renderRailDots() 填充；
+           仅在 body.sidebar-rail 下可见（卡片列 / 全隐藏两档 display:none，侧栏宽度与卡片列不受影响）。 -->
+      <div id="rail-dots" class="rail-dots"></div>
+      <!-- v2.9 用户验证反馈；v2.16 M3-a：中间档由「列表条」改为「48px 首字圆标条」，
+           本钮保留为**图标条态**（body.sidebar-rail）的 » 入口，仅该档可见；
+           M3-a 修：» 语义 = 「恢复完整」（点它直接回完整卡片列 level 0），不是三档循环的下一档 -->
+      <button id="btn-sb-restore" class="hidden" title="展开侧栏（回完整卡片列）">»</button>
+      <div id="tree" class="pane"></div>
+      <div id="list" class="pane hidden"></div>
+      <!-- v2.8 #4：待办聚合视图（规范五）——与 #tree/#list 同级的主数据面板；
+           阅读区不接管（currentRel 不动），条目勾选只回写状态位，内容改动回源文档。
+           结构：筛选行 + 分组容器（渲染层填充，见 renderTodo）。
+           v2.9 P2：入口由 .view-toggle 第四段迁到 #type-dock 第四行「待办事项」，本容器不变。 -->
+      <div id="todo-pane" class="pane hidden"></div>
+      <div id="sync-bar" class="sync-bar">
+        <div id="sync-info" class="sync-info" title="云同步与图床设置">
+          <span id="sync-icon">☁</span>
+          <span id="sync-text" class="txt">云同步未配置</span>
         </div>
+        <button id="btn-sync-now" title="立即同步">⟳</button>
+        <!-- v2.15 M3：库内 Git 提交 / 推送入口（浮层 #git-panel） -->
+        <button id="btn-git" title="库内 Git 提交 / 推送">Git</button>
       </div>
-      <!-- 编辑同步预览（§14.3）：仅编辑模式且开关开启时显示，右栏 50% -->
-      <div id="preview-pane" class="preview-pane hidden"></div>
+      <div class="dir-hint">
+        <span id="dir-text">—</span>
+        <button id="btn-random" title="随机打开一篇">随机</button>
+      </div>
+    </aside>
+
+    <main id="reader-wrap">
+      <main id="reader">
+        <!-- v2.16 M4-1b：阅读态零 chrome 的品牌兜底（顶栏收起时左上角幽灵字标；悬停浮现条时由
+             #zen-bar 的品牌接管并置 opacity:0，避免重影）。#reader 是 position:relative，作绝对定位锚。 -->
+        <div id="ghost-brand" title="把鼠标移到顶缘或按 Alt 唤出工具栏">• Glean 拾穗</div>
+        <!-- 阅读背景层（§14.2）：最底层，z-index 0，恒在内容层之下；关闭时整体移除渲染 -->
+        <div id="bg-layer" class="bg-layer hidden"></div>
+        <div id="empty-state">从左侧选择一篇文档开始阅读</div>
+        <!-- v2.9 P3（UI 规范块 E §E3/E4）：类型视图（日记/摘抄/会议；待办为增量）的右侧总览页。
+             接管边界（E3 五条）：仅在「进入类型视图且用户未主动打开文档」时显示；点条目 / Ctrl+E
+             进编辑立即让位给 #content；不写 settings.lastFile；zen 态不渲染；退出类型视图即隐藏。
+             内部结构由 renderOverview() 填充（摘要条 + 图表卡网格）。 -->
+        <div id="overview" class="overview hidden"></div>
+        <article id="content" class="hidden"></article>
+        <!-- v2.12：编辑器内核由 textarea 换为 CodeMirror 5（单文件随包 lib/codemirror/）。
+             本节点降级为 CM 的挂载容器，**保留原 id="editor" 与 class="hidden"**（结构变更最小化：
+             renderer.js 里 const editorEl = el('editor') 及全链路引用一字不动，CM 实例挂进本容器）。
+             隐藏/显隐、绝对铺满 #reader、预览分栏等既有 CSS 规则继续生效（见 styles.css #editor 段）。 -->
+        <div id="editor" class="hidden"></div>
+        <!-- v2.16 M4-2：选区浮动工具条（仅编辑态）。目的 = 为 M4-4「删 #syntax-bar」补替代品
+             （M4-4 已完成，#syntax-bar 已删）。9 个动作全部复用 v215 既有编辑函数（不另造写回口）；
+             按钮由 renderer.js 的 buildSelbar() 动态生成（照 showInsertPanel() 范式）。
+             定位走 position:fixed + cm.charCoords(pos,'window')（#reader 是 overflow-y:auto 滚动
+             容器、编辑态实际滚动在 CM 内层，absolute 锚点会漂）。空壳仅占位；显示/隐藏/定位的
+             唯一真源 = syncSelbar()。 -->
+        <div id="selbar" class="hidden"></div>
+        <!-- v2.16 M4-3：/ 斜杠命令菜单（仅编辑态）。为 M4-4「删 #syntax-bar」补齐另一半替代品
+             （M4-4 已完成，已删）。行首独占 '/' 触发；条目由 renderer.js 生成（照 showInsertPanel
+             范式 + mdSyntaxItem）；键盘由 #editor 捕获阶段 keydown 接管（ArrowUp/Down/Enter/Tab/Esc）；
+             定位 position:fixed + cm.charCoords(光标,'window')；显隐/过滤唯一真源 = syncSlash()。 -->
+        <div id="slash" class="hidden"></div>
+        <!-- 脑图预览（v2.4 F2）：与 #content 互斥；markmap 本地库渲染 -->
+        <div id="mindmap" class="hidden">
+          <svg id="mindmap-svg"></svg>
+          <!-- v2.5 R5/R6：脑图工具条（风格切换 + 导出），全屏/对照两态共用 -->
+          <div id="mindmap-toolbar">
+            <select id="mindmap-style" title="脑图风格">
+              <option value="mono">极简单色</option>
+              <option value="level">层级渐进</option>
+              <option value="branch">分支着色</option>
+              <option value="board">黑板手绘</option>
+            </select>
+            <button id="mindmap-export-png" title="导出为 PNG 图片（2x 高清）">PNG</button>
+            <button id="mindmap-export-svg" title="导出为 SVG 矢量图">SVG</button>
+          </div>
+        </div>
+        <!-- 编辑同步预览（§14.3）：仅编辑模式且开关开启时显示，右栏 50% -->
+        <div id="preview-pane" class="preview-pane hidden"></div>
+      </main>
+      <div id="statusbar">
+        <span id="status-file">—</span>
+        <span class="flex-sp"></span>
+        <span id="status-count"></span>
+        <span id="status-page" class="hidden"></span>
+        <span id="status-dirty" class="dirty hidden">● 未保存</span>
+        <button id="status-cols" class="icon-btn" title="切换双栏">Ⅰ</button>
+        <button id="status-mmdual" class="icon-btn" title="脑图对照（编辑模式，与预览互斥）">❐</button>
+        <!-- v2.12 键位改向：无干扰（禅）模式从 Ctrl+Shift+F 挪到 Ctrl+Shift+Z -->
+        <button id="status-zen" class="icon-btn" title="无干扰模式（Ctrl+Shift+Z）">⛶</button>
+        <button id="status-fullscreen" class="icon-btn" title="沉浸全屏（F11）">⤢</button>
+        <button id="status-shortcuts" class="icon-btn" title="快捷键一览">⌨</button>
+        <button id="status-clock" class="status-clock" title="摘抄日历 · 点击查看"></button>
+      </div>
     </main>
-    <div id="statusbar">
-      <span id="status-file">—</span>
-      <span class="flex-sp"></span>
-      <span id="status-count"></span>
-      <span id="status-page" class="hidden"></span>
-      <span id="status-dirty" class="dirty hidden">● 未保存</span>
-      <button id="status-cols" class="icon-btn" title="切换双栏">Ⅰ</button>
-      <button id="status-mmdual" class="icon-btn" title="脑图对照（编辑模式，与预览互斥）">❐</button>
-      <!-- v2.12 键位改向：无干扰（禅）模式从 Ctrl+Shift+F 挪到 Ctrl+Shift+Z -->
-      <button id="status-zen" class="icon-btn" title="无干扰模式（Ctrl+Shift+Z）">⛶</button>
-      <button id="status-fullscreen" class="icon-btn" title="沉浸全屏（F11）">⤢</button>
-      <button id="status-shortcuts" class="icon-btn" title="快捷键一览">⌨</button>
-      <button id="status-clock" class="status-clock" title="摘抄日历 · 点击查看"></button>
-    </div>
-  </main>
+    <aside id="ai-pane" class="ai-pane" aria-label="AI 助手">
+      <div class="ai-head">
+        <span class="ai-title">AI 助手</span>
+        <span id="ai-busy-tag" class="ai-busy-tag hidden">生成中…</span>
+        <span id="ai-model" class="ai-model"></span>
+        <span class="flex-sp"></span>
+        <button id="ai-new-chat" class="icon-btn" title="新会话（清空对话历史与日志）">＋</button>
+        <button id="ai-cfg" class="icon-btn" title="AI 设置（接口地址 / 模型名 / ApiKey）">⚙</button>
+        <button id="ai-collapse" class="icon-btn" title="折叠成图标条">»</button>
+      </div>
+      <!-- v2.10 块 A/B/C：专家选择器 + 技能库 + 引用文件 + AI 新建/删除文档（全部只长在 AI 面板内） -->
+      <div id="ai-agent-row" class="ai-agent-row">
+        <label class="ai-agent-label" for="ai-agent-sel">专家</label>
+        <select id="ai-agent-sel" title="选择专家：人设提示词来自 glean-ai/agents&#47;*.md"></select>
+        <button id="ai-lib-btn" type="button" title="管理技能库（专家 / 技能 / 参考资料；双击条目可编辑）">技能库</button>
+        <button id="ai-refs-btn" type="button" title="引用库内或本地 md 文档进本次对话">引用文件</button>
+        <button id="ai-new-doc" type="button" title="AI 生成一篇新文档（确认后才落盘）">新建文档</button>
+        <button id="ai-del-doc" type="button" title="把当前文档移入系统回收站（可恢复）">删除文档</button>
+      </div>
+      <div id="ai-refs-row" class="ai-refs-row hidden"></div>
+      <div id="ai-quick" class="ai-quick">
+        <button data-act="continue" title="接着写下去">续写</button>
+        <button data-act="rewrite" title="保留原意、语言更顺">改写</button>
+        <button data-act="summarize" title="提炼要点">总结</button>
+        <button data-act="translate" title="中英互译">翻译</button>
+      </div>
+      <div id="ai-log" class="ai-log"></div>
+      <div class="ai-foot">
+        <div id="ai-scope" class="ai-scope">作用域：未选中（整篇）</div>
+        <!-- v2.15 M2：「我的指令」（自定义 Prompt 模板）——全部就地展开，零弹层 -->
+        <div id="ai-prompt-row" class="ai-prompt-row">
+          <label class="ai-prompt-label" for="ai-my-prompt-sel">指令</label>
+          <select id="ai-my-prompt-sel" title="选择已保存的指令：输入框为空则直接填入，非空先确认"></select>
+          <button id="ai-prompt-manage" class="link-btn" type="button" title="管理已保存的指令（改名 / 删除）">管理</button>
+        </div>
+        <div id="ai-prompt-mgr" class="ai-prompt-mgr hidden"></div>
+        <!-- v2.16 M4-4：`/img` 行内提示自 #syntax-bar 迁入 AI 面板，作 .ai-input-row 的前一兄弟。
+             语义 = AI 输入框旁的 `/img` 指令行内提示（仍由 updateImgSyntaxHint() 依 #ai-input 内容显隐）。
+             TODO(v2.16 M5)：随 #ai-pane 改 flex 一等栏，本条随之迁入对应页签。 -->
+        <span id="syntax-img-hint" class="hidden"></span>
+        <div class="ai-input-row">
+          <textarea id="ai-input" rows="2" placeholder="指挥 AI 操作这篇文档…（Enter 发送 / Shift+Enter 换行）"></textarea>
+          <button id="ai-send" class="primary" title="发送">发送</button>
+          <button id="ai-stop" class="hidden" title="中止生成">停止</button>
+        </div>
+        <div class="ai-prompt-save">
+          <button id="ai-prompt-save" class="link-btn" type="button" title="把当前输入框内容存为指令">＋ 存为指令</button>
+        </div>
+        <div id="ai-prompt-save-form" class="ai-prompt-save-form hidden"></div>
+      </div>
+      <!-- v2.16 M5-b1：左缘分隔条（仅展开态显示；拖它调宽 300–560，宽度持久化 settings.aiPaneW） -->
+      <div class="ai-dock-divider" id="ai-dock-divider" title="拖动调整宽度（300–560）" aria-hidden="true"></div>
+      <!-- v2.16 M5-b1：48px 图标条（rail 态）——设计规范 §5.1；仅 body[data-ai-state='rail'] / body.ai-narrow 显示 -->
+      <div class="ai-rail">
+        <div id="ai-rail-ai" class="ri on" title="展开 AI 栏" aria-label="AI 助手">✦</div>
+        <span class="rail-tip">AI</span>
+        <div class="sep"></div>
+        <div id="ai-rail-qa" class="ri" title="文档问答" aria-label="文档问答">💬</div>
+        <div id="ai-rail-quick" class="ri" title="快捷指令" aria-label="快捷指令">⚡</div>
+        <div class="sp"></div>
+        <div id="ai-expand" class="ri" title="展开 AI 栏（»）" aria-label="展开 AI 栏">»</div>
+      </div>
+    </aside>
+  </div>
 
   <div id="toc-panel" class="hidden"></div>
   <!-- v2.16 M6 R3：主题面板浮层退役 → 改由共享大弹窗 openModal 承载（renderer.js openThemePanel）。
@@ -389,69 +459,6 @@
   </div>
   </div><!-- /#res-panel -->
   <!-- v2.7 R2：编辑器 AI 侧边对话框（OpenAI 兼容自定义接入；请求走主进程代理，key 不进渲染层） -->
-  <aside id="ai-pane" class="ai-pane" aria-label="AI 助手">
-    <div class="ai-head">
-      <span class="ai-title">AI 助手</span>
-      <span id="ai-busy-tag" class="ai-busy-tag hidden">生成中…</span>
-      <span id="ai-model" class="ai-model"></span>
-      <span class="flex-sp"></span>
-      <button id="ai-new-chat" class="icon-btn" title="新会话（清空对话历史与日志）">＋</button>
-      <button id="ai-cfg" class="icon-btn" title="AI 设置（接口地址 / 模型名 / ApiKey）">⚙</button>
-      <button id="ai-collapse" class="icon-btn" title="折叠成图标条">»</button>
-    </div>
-    <!-- v2.10 块 A/B/C：专家选择器 + 技能库 + 引用文件 + AI 新建/删除文档（全部只长在 AI 面板内） -->
-    <div id="ai-agent-row" class="ai-agent-row">
-      <label class="ai-agent-label" for="ai-agent-sel">专家</label>
-      <select id="ai-agent-sel" title="选择专家：人设提示词来自 glean-ai/agents&#47;*.md"></select>
-      <button id="ai-lib-btn" type="button" title="管理技能库（专家 / 技能 / 参考资料；双击条目可编辑）">技能库</button>
-      <button id="ai-refs-btn" type="button" title="引用库内或本地 md 文档进本次对话">引用文件</button>
-      <button id="ai-new-doc" type="button" title="AI 生成一篇新文档（确认后才落盘）">新建文档</button>
-      <button id="ai-del-doc" type="button" title="把当前文档移入系统回收站（可恢复）">删除文档</button>
-    </div>
-    <div id="ai-refs-row" class="ai-refs-row hidden"></div>
-    <div id="ai-quick" class="ai-quick">
-      <button data-act="continue" title="接着写下去">续写</button>
-      <button data-act="rewrite" title="保留原意、语言更顺">改写</button>
-      <button data-act="summarize" title="提炼要点">总结</button>
-      <button data-act="translate" title="中英互译">翻译</button>
-    </div>
-    <div id="ai-log" class="ai-log"></div>
-    <div class="ai-foot">
-      <div id="ai-scope" class="ai-scope">作用域：未选中（整篇）</div>
-      <!-- v2.15 M2：「我的指令」（自定义 Prompt 模板）——全部就地展开，零弹层 -->
-      <div id="ai-prompt-row" class="ai-prompt-row">
-        <label class="ai-prompt-label" for="ai-my-prompt-sel">指令</label>
-        <select id="ai-my-prompt-sel" title="选择已保存的指令：输入框为空则直接填入，非空先确认"></select>
-        <button id="ai-prompt-manage" class="link-btn" type="button" title="管理已保存的指令（改名 / 删除）">管理</button>
-      </div>
-      <div id="ai-prompt-mgr" class="ai-prompt-mgr hidden"></div>
-      <!-- v2.16 M4-4：`/img` 行内提示自 #syntax-bar 迁入 AI 面板，作 .ai-input-row 的前一兄弟。
-           语义 = AI 输入框旁的 `/img` 指令行内提示（仍由 updateImgSyntaxHint() 依 #ai-input 内容显隐）。
-           TODO(v2.16 M5)：随 #ai-pane 改 flex 一等栏，本条随之迁入对应页签。 -->
-      <span id="syntax-img-hint" class="hidden"></span>
-      <div class="ai-input-row">
-        <textarea id="ai-input" rows="2" placeholder="指挥 AI 操作这篇文档…（Enter 发送 / Shift+Enter 换行）"></textarea>
-        <button id="ai-send" class="primary" title="发送">发送</button>
-        <button id="ai-stop" class="hidden" title="中止生成">停止</button>
-      </div>
-      <div class="ai-prompt-save">
-        <button id="ai-prompt-save" class="link-btn" type="button" title="把当前输入框内容存为指令">＋ 存为指令</button>
-      </div>
-      <div id="ai-prompt-save-form" class="ai-prompt-save-form hidden"></div>
-    </div>
-    <!-- v2.16 M5-b1：左缘分隔条（仅展开态显示；拖它调宽 300–560，宽度持久化 settings.aiPaneW） -->
-    <div class="ai-dock-divider" id="ai-dock-divider" title="拖动调整宽度（300–560）" aria-hidden="true"></div>
-    <!-- v2.16 M5-b1：48px 图标条（rail 态）——设计规范 §5.1；仅 body[data-ai-state='rail'] / body.ai-narrow 显示 -->
-    <div class="ai-rail">
-      <div id="ai-rail-ai" class="ri on" title="展开 AI 栏" aria-label="AI 助手">✦</div>
-      <span class="rail-tip">AI</span>
-      <div class="sep"></div>
-      <div id="ai-rail-qa" class="ri" title="文档问答" aria-label="文档问答">💬</div>
-      <div id="ai-rail-quick" class="ri" title="快捷指令" aria-label="快捷指令">⚡</div>
-      <div class="sp"></div>
-      <div id="ai-expand" class="ri" title="展开 AI 栏（»）" aria-label="展开 AI 栏">»</div>
-    </div>
-  </aside>
   <div id="ctx-menu" class="ctx-menu hidden"></div>
   <!-- v2.5 R1：顶栏次级控件收纳菜单 -->
   <div id="more-menu" class="ctx-menu hidden"></div>

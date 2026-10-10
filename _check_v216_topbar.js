@@ -57,13 +57,16 @@ function inOrder(src, arr) {
   return true;
 }
 const cnt = (s, m) => s.split(m).length - 1;
-// #topbar 区间：开标签 → 下一个兄弟 <main id="reader">（嵌套 </div> 无法正则配对，用确定的兄弟边界）
+// #topbar 区间：开标签 → 下一个兄弟（v2.16 M6 R2 起 = `<div id="shell-row">`）
 // v2.16 M4-4：#syntax-bar 已删 → 右边界哨兵由 '<div id="syntax-bar"' 改锚为 '<main id="reader">'
 //   （带尾部 '>' 才能与 '<main id="reader-wrap">' 区分，二者不互为子串）。region 内容一字不变。
+// v2.16 M6 R2：#topbar 已提升为 body 直属全宽首行（不再位于 #reader-wrap 内）→ 右边界再改锚为
+//   紧随其后的兄弟 `<div id="shell-row">`（三栏行容器）。改锚后 region 仍**恰好=顶栏块**，
+//   1i 尾部三闭合 / 1c 无 .flex-sp / 1e 三区各一 / 3b #more-menu 在区间外 等断言语义不变。
 function topbarRegion(src) {
   const i = src.indexOf('<div id="topbar">');
   if (i < 0) return '';
-  const j = src.indexOf('<main id="reader">', i);
+  const j = src.indexOf('<div id="shell-row">', i);
   return src.slice(i, j < 0 ? src.length : j);
 }
 const trayCss = (seg) => { const i = seg.indexOf('#topbar .topbar-tray {'); return i < 0 ? '' : seg.slice(i, seg.indexOf('}', i)); };
@@ -195,6 +198,31 @@ section('7. ★ 次级 6 钮真搬进托盘 + 编辑态动作留主行');
 }
 
 // ============================================================================
+section('7f. ★ M6 R2：#topbar 全宽首行（body 直属）+ #shell-row 三栏行');
+// ============================================================================
+{
+  const iTop = H.indexOf('<div id="topbar">');
+  const iRow = H.indexOf('<div id="shell-row">');
+  const iSide = H.indexOf('<aside id="sidebar"');
+  const iRW = H.indexOf('<main id="reader-wrap">');
+  const iAI = H.indexOf('<aside id="ai-pane"');
+  ok(iTop > 0 && iRow > iTop, '7f1 ★ #topbar 在 #shell-row **之前**（全宽首行，不再是三栏行的成员）');
+  ok(iTop > 0 && iRW > 0 && iTop < iRW,
+    '7f2 ★ #topbar 已移出 #reader-wrap（#topbar 开标签下标 < #reader-wrap 开标签下标 → 不可能是其后代）');
+  ok(iSide > iRow && iRW > iSide && iAI > iRW,
+    '7f3 ★ #shell-row 包住三栏且次序 = #sidebar → #reader-wrap → #ai-pane');
+  const closeIdx = H.indexOf('</div>', H.indexOf('</aside>', iAI));
+  ok(closeIdx > iAI && H.indexOf('<div id="toc-panel"') > closeIdx,
+    '7f4 ★ #shell-row 在 #ai-pane 之后闭合，且浮层容器（#toc-panel…）在 #shell-row **之外**');
+}
+// 锚定**行首**的顶层 body 规则（`\nbody {`）：styles.css 里还有若干 `*-body {`（.todo-group-body /
+//   .ai-*-body…）也含 flex-direction: column;，若只用 `body {` 会被它们影子命中 → 判据恒真、变异不翻。
+ok(/\nbody \{[\s\S]{0,220}?flex-direction: column;/.test(S), '7f5 ★ CSS body 改竖排（flex-direction: column）');
+ok(/#shell-row \{\s*flex: 1;\s*display: flex;\s*min-width: 0;\s*min-height: 0;\s*\}/.test(S),
+  '7f6 ★ CSS #shell-row 承接三栏横排（flex:1 + display:flex + min-width/min-height:0）');
+ok(/\.ai-pane \{[\s\S]{0,300}?height: 100%;/.test(S), '7f7 .ai-pane 仍吃满 #shell-row 同高（height:100%）');
+
+// ============================================================================
 section('8. renderer.js：TOPBAR_SECONDARY 逐字未变 + applyTopbarCompact 仍在 + 托盘同源同步 + 接线');
 // ============================================================================
 ok(/const TOPBAR_SECONDARY = \['btn-fs-dec', 'btn-fs-inc', 'btn-lh', 'btn-toc', 'btn-mindmap', 'btn-export', 'btn-theme'\]/.test(R),
@@ -285,23 +313,29 @@ ok(/#topbar \.tb-ic \{/.test(SEG2_NC), '9z #tb-sidebar-toggle 走 .tb-ic 方形�
 // ============================================================================
 section('10. ★ 有牙自证（原样 PASS / 变异 FAIL）');
 // ============================================================================
+// v2.16 M6 R2：#topbar 提升为 body 直属首行 → 块缩进由 8 空格改 6 空格。变异锚改成**缩进无关**正则，
+//   否则旧字面（8 空格）不再命中 → 变异 no-op → 该牙假绿（原样真、变异也真）。
 const swapOrder = (src) => src.replace(
-  '        <button id="btn-ai-topbar" title="AI 助手（Ctrl+Shift+A）">✦ AI</button>\n        <button id="btn-theme" title="切换主题（多套配色）">◐ 主题</button>',
-  '        <button id="btn-theme" title="切换主题（多套配色）">◐ 主题</button>\n        <button id="btn-ai-topbar" title="AI 助手（Ctrl+Shift+A）">✦ AI</button>');
+  /([ \t]*)<button id="btn-ai-topbar"([^\n]*)\n([ \t]*)<button id="btn-theme"([^\n]*)/,
+  '$3<button id="btn-theme"$4\n$1<button id="btn-ai-topbar"$2');
 const delTray = (src) => src.replace(/\s*<div id="topbar-tray"[\s\S]*?<\/div>\n/, '\n');
 // ---- v2.16 M2-b2 变异构造（全部在内存字符串上做，不动磁盘 index.html）----
 const injectExtraInFirstGroup = (src) => src.replace('<span id="npin"', '<button id="zzz-injected" title="x">z</button><span id="npin"');
 const delNpin = (src) => src.replace(/ *<span id="npin"[\s\S]*?<\/span>\n/, '\n');
 const delTbToggle = (src) => src.replace(/ *<button id="tb-sidebar-toggle"[\s\S]*?<\/button>\n/, '\n');
+// v2.16 M6 R2：#topbar 缩进 8→6 空格 → 本变异锚改成**缩进无关**（用 lastIndexOf('\n') 退到行首，
+//   不写死前导空格），否则 mode-seg 锚失配 → 变异 no-op → 1h2 牙假绿。
 const moveModeSegToRight = (src) => {
-  const sStart = src.indexOf('        <div id="mode-seg"');
+  let sStart = src.indexOf('<div id="mode-seg"');
   const editBtn = src.indexOf('<button id="btn-mode-edit"');
   if (sStart < 0 || editBtn < 0) return src;
+  sStart = src.lastIndexOf('\n', sStart) + 1;                       // 退到 mode-seg 所在行首（含缩进）
   const sEnd = src.indexOf('</div>', editBtn) + '</div>\n'.length;
   const block = src.slice(sStart, sEnd);
   const without = src.slice(0, sStart) + src.slice(sEnd);
-  const anchor = without.indexOf('        <button id="btn-preview"');
-  return without.slice(0, anchor) + block + without.slice(anchor);
+  const aAnchor = without.indexOf('<button id="btn-preview"');
+  const aStart = without.lastIndexOf('\n', aAnchor) + 1;            // 插到 btn-preview 所在行首（含缩进）
+  return without.slice(0, aStart) + block + without.slice(aStart);
 };
 const moveLibSelectBackToRow = (src) => {
   const SEL = '<select id="lib-select" title="切换文档库"></select>';
@@ -330,9 +364,10 @@ hasTeeth('7 托盘 6 钮在托盘之后',
   H, delTray(H));
 hasTeeth('7d 预览/保存留主行（不进托盘）',
   (src) => { const r = topbarRegion(src); const iT = r.indexOf('id="topbar-tray"'); return iT >= 0 && MAINROW_PS.every((id) => r.indexOf('id="' + id + '"') > 0 && r.indexOf('id="' + id + '"') < iT); },
-  H, H.replace('        <button id="btn-preview" class="hidden" title="编辑同步预览（Ctrl+Shift+P）">预览</button>\n', '')
+  // v2.16 M6 R2：#topbar 缩进 8→6 空格 → 删除锚改缩进无关正则（去掉整行），否则 no-op → 该牙假绿。
+  H, H.replace(/[ \t]*<button id="btn-preview"[^\n]*\n/, '')
     .replace('<div id="topbar-tray" class="topbar-tray hidden" aria-label="次级工具">',
-      '<div id="topbar-tray" class="topbar-tray hidden" aria-label="次级工具">\n          <button id="btn-preview" class="hidden" title="编辑同步预览（Ctrl+Shift+P）">预览</button>'));
+      '<div id="topbar-tray" class="topbar-tray hidden" aria-label="次级工具">\n      <button id="btn-preview" class="hidden" title="编辑同步预览（Ctrl+Shift+P）">预览</button>'));
 hasTeeth('9b 零字面色值',
   (src) => !/#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/.test(sliceBetween(src, START, END).replace(/\/\*[\s\S]*?\*\//g, '')),
   S, S.replace('#topbar .tb-cmd {', '#topbar .tb-cmd { background: #abcdef;'));
@@ -373,6 +408,21 @@ hasTeeth('1f5 #npin 在 .tb-left 内',
 hasTeeth('9v M2-b2 零字面色值',
   (src) => !/#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/.test(sliceBetween(src, START2, END2).replace(/\/\*[\s\S]*?\*\//g, '')),
   S, S.replace('#topbar .tb-npin {', '#topbar .tb-npin { color: #abcdef;'));
+
+// ---- v2.16 M6 R2 有牙（3 条：#topbar 首行 / body 竖排 / #shell-row 容器）----
+hasTeeth('7f2 R2 #topbar 已移出 #reader-wrap',
+  (src) => { const iT = src.indexOf('<div id="topbar">'); const iRW = src.indexOf('<main id="reader-wrap">'); return iT > 0 && iRW > 0 && iT < iRW; },
+  H,
+  // 变异体 = 还原 R2 之前的旧形态：首行 #topbar 的 id 改名退位 + 在 #reader-wrap 开标签**之内**注入一个 #topbar
+  //   → indexOf 首个 '<div id="topbar">' 落到 reader-wrap 之内（iT > iRW）→ 判据翻假（真带牙）。
+  H.replace('<div id="topbar">', '<div id="topbar-old">')
+   .replace('<main id="reader-wrap">', '<main id="reader-wrap">\n    <div id="topbar">'));
+hasTeeth('7f5 R2 body 竖排',
+  (src) => /\nbody \{[\s\S]{0,220}?flex-direction: column;/.test(src),
+  S, S.replace('\n  flex-direction: column; /* v2.16 M6 R2', '\n  /* removed */ /* v2.16 M6 R2'));
+hasTeeth('7f6 R2 #shell-row 三栏横排容器',
+  (src) => /#shell-row \{\s*flex: 1;\s*display: flex;\s*min-width: 0;\s*min-height: 0;\s*\}/.test(src),
+  S, S.replace('#shell-row {\n  flex: 1;\n  display: flex;', '#shell-row {\n  flex: 0;\n  display: block;'));
 
 // ============================================================================
 console.log('\n============================================');
