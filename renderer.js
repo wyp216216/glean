@@ -4996,7 +4996,13 @@ const AI_ACTIONS = {
   translate: '请把下面这段内容翻译成中文；如果它已经是中文，则翻译成英文。只输出译文：',
 };
 const AI_ACTION_LABEL = { continue: '续写', rewrite: '改写', summarize: '总结', translate: '翻译' };
-const AI_SYSTEM = '你是 Markdown 文档编辑助手。直接输出处理后的 Markdown 正文，不要解释、不要客套、不要包裹代码围栏。';
+// v2.17：无联网能力纪律（用户反馈「让它查新闻，它把我写的文本当结果插进文档」的根因之一：
+//   模型只拿到文档原文上下文、又没有任何联网说明，于是把原文原样复述当答案）
+const AI_NO_NET = '你没有联网能力，不能查询新闻 / 天气 / 股价 / 赛事等实时信息：'
+  + '遇到这类要求，直接说明你无法联网获取，绝不编造，也绝不把用户文档的原文当成结果返回；'
+  + '如果用户只是想把这类信息记进文档，就给出待填写的结构并注明需要用户自己补充。';
+const AI_SYSTEM = '你是 Markdown 文档编辑助手。' + AI_NO_NET
+  + '直接输出处理后的 Markdown 正文，不要解释、不要客套、不要包裹代码围栏。';
 
 let aiCfg = { provider: '', keyRequired: false, baseUrl: '', model: '', hasKey: false, keyTail: '' };
 let aiBusyReqId = '';    // 当前进行中的请求 id（'' = 空闲）
@@ -5019,10 +5025,58 @@ const AI_HISTORY_MAX_ROUNDS = 20;
 const AI_HISTORY_MAX_MSGS = AI_HISTORY_MAX_ROUNDS * 2;
 let aiHistory = [];
 function aiHistoryClear() { aiHistory = []; }
+// 纯函数：AI 结果与原文是否「实质无差异」（v2.17；供 aiAppendDiff 与门禁直跑）
+function aiDiffIsSame(before, after) {
+  return String(before == null ? '' : before).trim() === String(after == null ? '' : after).trim();
+}
+
+// ==================================================================
+// v2.17：AI 会话历史本地留存 + 回看（用户反馈「历史 AI 聊天记录没有看的地方」）
+//   ★ 契约变更：v2.15 曾定「历史纯内存不落盘」；本次按用户需求改为落 localStorage
+//     （只存纯文本消息；上限 30 个会话 / 单会话 40 条），仍**不走 IPC、不写文件**。
+//   ★ 纯逻辑区（无 DOM 依赖）—— 门禁 _check_v217_aiux.js 按标记抽取后 new Function 直跑，
+//     故区内不得增删标记行、不得引用 DOM。
+/* v2.17_CHATLOG_BEGIN */
+const AI_CHAT_LOG_KEY = 'glean-ai-chat-log-v1';
+const AI_CHAT_LOG_MAX = 30;          // 最多留 30 个会话（超出丢最旧）
+let aiChatSession = null;            // 当前会话记录 { id, t0, t1, doc, msgs: [] }
+function aiChatLogLoad() {
+  try {
+    const raw = localStorage.getItem(AI_CHAT_LOG_KEY);
+    const arr = raw ? JSON.parse(raw) : [];
+    return Array.isArray(arr) ? arr.filter((s) => s && typeof s === 'object' && Array.isArray(s.msgs)) : [];
+  } catch (_) { return []; }
+}
+function aiChatLogSave(list) {
+  try { localStorage.setItem(AI_CHAT_LOG_KEY, JSON.stringify(list)); } catch (_) { /* 配额满 / 存储不可用 → 静默降级为不落盘，不影响对话 */ }
+}
+function aiChatLogTouch(history, docRel, maxMsgs) {
+  if (!history || !history.length) return;
+  const now = Date.now();
+  if (!aiChatSession) {
+    // id 加随机后缀：纯 Date.now() 在同一毫秒内建两个会话会撞号（门禁实跑抓到）
+    aiChatSession = { id: 's' + now + '-' + Math.random().toString(36).slice(2, 7), t0: now, t1: now, doc: docRel || '', msgs: [] };
+  }
+  aiChatSession.t1 = now;
+  aiChatSession.doc = aiChatSession.doc || docRel || '';
+  aiChatSession.msgs = history.slice(-maxMsgs).map((m) => ({ role: m.role, content: m.content }));
+  const list = aiChatLogLoad().filter((s) => s.id !== aiChatSession.id);
+  list.unshift(aiChatSession);
+  aiChatLogSave(list.slice(0, AI_CHAT_LOG_MAX));
+}
+function aiChatLogNewSession() { aiChatSession = null; }
+function aiChatLogDelete(id) {
+  aiChatLogSave(aiChatLogLoad().filter((s) => s.id !== id));
+  if (aiChatSession && aiChatSession.id === id) aiChatSession = null;
+}
+function aiChatLogClearAll() { aiChatLogSave([]); aiChatSession = null; }
+/* v2.17_CHATLOG_END */
 
 // v2.15 M1：消费后端 keyRequired —— 本地免 key 端点（如 Ollama）无 hasKey 也应视为就绪，
 //   否则用户配好本地模型仍永远显示「未配置」，P3-1 等于白做。keyRequired 缺省（老主进程）→ 仍要求 hasKey。
 function aiReady() { return !!((!aiCfg.keyRequired || aiCfg.hasKey) && aiCfg.baseUrl && aiCfg.model); }
+// v2.17：直接写入开关（settings.aiDirectWrite；默认关 = 仍走变更预览确认）
+function aiDirectWriteOn() { return settings.aiDirectWrite === true; }
 
 // 作用域：编辑模式且有选区 → 选中文本；否则整篇。
 // v2.9 P4-B 作用域降级：待办视图 → 当前清单文本（**只读**，结果只给复制不给写入）；
@@ -5389,7 +5443,9 @@ function aiWriteEditor(text, how, wasSelected) {
 function aiAppendDiff(before, after, scope) {
   // v2.9 P4-B：只读作用域（待办清单 / 通用问答）——结果只给复制，不出「替换 / 插入」写入按钮
   const ro = !!(scope && scope.readonly);
-  const rows = lineDiff(before, after);
+  // v2.17：与原文逐字相同（模型把原文复述回来）→ 不出任何写入钮，否则「点了插入 = 又把原文插一遍」
+  const same = aiDiffIsSame(before, after);
+  const rows = same ? [] : lineDiff(before, after);
   const adds = rows.filter((r) => r.t === 'add').length;
   const dels = rows.filter((r) => r.t === 'del').length;
   const card = document.createElement('div');
@@ -5398,9 +5454,17 @@ function aiAppendDiff(before, after, scope) {
   head.className = 'ai-diff-head';
   head.textContent = ro
     ? 'AI 结果（只读）· 可复制，不提供写入操作'
-    : '变更预览 · +' + adds + ' 行 / −' + dels + ' 行（确认后再写入）';
+    : (same
+      ? 'AI 未产生新内容 · 与原文完全相同（不提供写入）'
+      : '变更预览 · +' + adds + ' 行 / −' + dels + ' 行（确认后再写入）');
   const body = document.createElement('div');
   body.className = 'ai-diff-body';
+  if (same) {
+    const note = document.createElement('div');
+    note.className = 'dl same';
+    note.textContent = '（返回内容与原文逐字相同，未列差异）';
+    body.appendChild(note);
+  }
   for (const r of rows) {
     const dl = document.createElement('div');
     dl.className = 'dl ' + r.t;
@@ -5418,10 +5482,14 @@ function aiAppendDiff(before, after, scope) {
     acts.appendChild(b);
   };
   const canWrite = () => {
-    if (mode !== 'edit') { toast('先切到编辑模式（Ctrl+E）再写入', true); return false; }
+    if (mode !== 'edit') {
+      // v2.17：阅读态不再直接拒绝（用户反馈「为啥不能直接在 md 文档里改」）→ 自动切编辑态再写
+      setMode('edit');
+      if (mode !== 'edit') { toast('请先打开一篇文档再写入', true); return false; }
+    }
     return true;
   };
-  if (ro) {
+  if (ro || same) {
     mk('复制结果', '复制 AI 结果到剪贴板', async () => {
       try { await navigator.clipboard.writeText(after); toast('已复制'); }
       catch (_) { toast('复制失败', true); }
@@ -5440,6 +5508,106 @@ function aiAppendDiff(before, after, scope) {
   card.appendChild(acts);
   aiLogEl.appendChild(card);
   aiLogEl.scrollTop = aiLogEl.scrollHeight;
+}
+// ==================================================================
+// v2.17：历史会话弹层（复用共享大弹窗；列表 → 查看全文 / 继续此会话 / 删除）
+//   数据源 = localStorage（见上方 v2.17_CHATLOG 区）；不新增 IPC、不写文件。
+function aiHistTime(ts) {
+  try {
+    return new Date(ts).toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+  } catch (_) { return ''; }
+}
+function aiHistPreview(sess) {
+  const first = (sess.msgs || []).find((m) => m.role === 'user');
+  const one = String(first ? (first.content || '') : '').replace(/\s+/g, ' ').trim();
+  return one.length > 90 ? one.slice(0, 90) + '…' : one;
+}
+function openAiChatHistory() {
+  const wrap = document.createElement('div');
+  wrap.className = 'ai-hist';
+  function render() {
+    wrap.innerHTML = '';
+    const list = aiChatLogLoad();
+    if (!list.length) {
+      const e = document.createElement('div');
+      e.className = 'ai-hist-empty';
+      e.textContent = '还没有历史会话。每次对话都会自动留档（最多 30 个），可在这里回看全文或接着继续。';
+      wrap.appendChild(e);
+      return;
+    }
+    const bar = document.createElement('div');
+    bar.className = 'ai-hist-bar';
+    const clr = document.createElement('button');
+    clr.type = 'button';
+    clr.className = 'link-btn';
+    clr.textContent = '清空全部历史';
+    clr.addEventListener('click', () => { aiChatLogClearAll(); toast('已清空历史会话'); render(); });
+    bar.appendChild(clr);
+    wrap.appendChild(bar);
+    list.forEach((sess) => {
+      const item = document.createElement('div');
+      item.className = 'ai-hist-item';
+      const head = document.createElement('div');
+      head.className = 'ai-hist-head';
+      const tm = document.createElement('span');
+      tm.className = 'ai-hist-time';
+      tm.textContent = aiHistTime(sess.t1 || sess.t0);
+      const dc = document.createElement('span');
+      dc.className = 'ai-hist-doc';
+      dc.textContent = sess.doc || '（未绑定文档）';
+      const ct = document.createElement('span');
+      ct.className = 'ai-hist-count';
+      ct.textContent = (sess.msgs || []).length + ' 条';
+      head.appendChild(tm);
+      head.appendChild(dc);
+      head.appendChild(ct);
+      const pv = document.createElement('div');
+      pv.className = 'ai-hist-prev';
+      pv.textContent = aiHistPreview(sess) || '（无用户消息）';
+      const acts = document.createElement('div');
+      acts.className = 'ai-hist-acts';
+      const body = document.createElement('div');
+      body.className = 'ai-hist-body hidden';
+      const mkBtn = (label, title, fn) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'link-btn';
+        b.textContent = label;
+        b.title = title || '';
+        b.addEventListener('click', fn);
+        acts.appendChild(b);
+      };
+      mkBtn('查看全文', '展开这段会话的全部消息', () => {
+        const open = !body.classList.contains('hidden');
+        if (open) { body.classList.add('hidden'); return; }
+        body.innerHTML = '';
+        (sess.msgs || []).forEach((m) => {
+          const d = document.createElement('div');
+          d.className = 'ai-hist-msg ' + (m.role === 'user' ? 'user' : 'assistant');
+          d.textContent = (m.role === 'user' ? '你：' : 'AI：') + (m.content || '');
+          body.appendChild(d);
+        });
+        body.classList.remove('hidden');
+      });
+      mkBtn('继续此会话', '把这段历史载入当前会话，后续提问接着它继续', () => {
+        const msgs = (sess.msgs || []).slice(-AI_HISTORY_MAX_MSGS).map((m) => ({ role: m.role, content: m.content }));
+        aiHistory = msgs;
+        aiChatSession = { id: sess.id, t0: sess.t0, t1: sess.t1, doc: sess.doc || '', msgs: msgs.map((m) => ({ role: m.role, content: m.content })) };
+        aiLogEmpty();
+        aiAppendBubble('note', '已载入历史会话（' + msgs.length + ' 条 · ' + aiHistTime(sess.t1 || sess.t0) + '）。后续提问会接着这段继续。');
+        closeModal();
+        toast('已载入历史会话');
+      });
+      mkBtn('删除', '仅删除这条历史记录，不影响文档内容', () => { aiChatLogDelete(sess.id); render(); toast('已删除该条历史'); });
+      item.appendChild(head);
+      item.appendChild(pv);
+      item.appendChild(acts);
+      item.appendChild(body);
+      wrap.appendChild(item);
+    });
+  }
+  render();
+  openModal({ title: 'AI 历史会话', body: wrap, hideOk: true, cancelText: '关闭', size: 'l' });
 }
 // ==================================================================
 // v2.13 M2.3b：AI 工具调用卡片（UI 规范块 B）+ 工具执行审批弹层（块 C）
@@ -6287,7 +6455,7 @@ async function runAi(kind, cmd) {
   // v2.10 块 A/C：选中专家 → system 换专家人设（四种作用域下选择器都可用）；
   //   引用文档拼进本次请求（单文件 8K 字主进程截断、总量 24K 字渲染层截断）；ai:chat 契约不变（纯文本）。
   let sys = (s.readonly && !s.text)
-    ? '你是通用问答助手，直接回答用户的问题，不要客套、不要包裹代码围栏。'
+    ? '你是通用问答助手，直接回答用户的问题，不要客套、不要包裹代码围栏。' + AI_NO_NET
     : AI_SYSTEM;
   let userText = s.text ? (instr + '\n\n---\n\n' + s.text) : instr;
   const v210notes = [];
@@ -6327,7 +6495,14 @@ async function runAi(kind, cmd) {
       aiHistory.push({ role: 'user', content: userText });
       aiHistory.push({ role: 'assistant', content: text });
       aiHistory = v215HistoryPrune(aiHistory, AI_HISTORY_MAX_MSGS);
-      aiAppendDiff(s.text, text, s);
+      aiChatLogTouch(aiHistory, currentRel, AI_HISTORY_MAX_MSGS);   // v2.17：本轮落本地历史（可回看）
+      // v2.17：开启「直接写入」且非只读作用域 → 免确认直接落文档（与原文无差异时仍出卡片，不出写入钮）
+      if (!s.readonly && aiDirectWriteOn() && !aiDiffIsSame(s.text, text)) {
+        aiWriteEditor(text, 'replace', s.selected);
+        aiAppendBubble('note', '已按「直接写入（免确认）」落文档：' + (s.selected ? '替换选区' : '替换全文'));
+      } else {
+        aiAppendDiff(s.text, text, s);
+      }
       // v2.9 P4（块 A §A2）：结果落定 → 从气泡顶边上浮；**只在成功路径**（失败/中止不给庆祝性粒子）
       try {
         const br = bubble.getBoundingClientRect();
@@ -6656,12 +6831,26 @@ el('ai-collapse').addEventListener('click', () => setAiPaneState('rail'));
 }
 el('ai-cfg').addEventListener('click', (e) => { e.stopPropagation(); openAiConfig(); });
 // v2.15 第 2 件：新会话 —— 清空内存会话历史 + 清空日志区（回到空态提示），不动文档
+// v2.17：先把当前会话结档（本轮起已逐轮落本地历史，此处只切新会话），历史仍可在「⟲ 历史会话」回看
 el('ai-new-chat').addEventListener('click', (e) => {
   e.stopPropagation();
+  aiChatLogNewSession();
   aiHistoryClear();
   aiLogEmpty();
   toast('已开启新会话');
 });
+// v2.17：历史会话回看（列表 → 查看全文 / 继续此会话 / 删除；最多 30 个）
+const aiHistoryBtnEl = el('ai-history');
+if (aiHistoryBtnEl) aiHistoryBtnEl.addEventListener('click', (e) => { e.stopPropagation(); openAiChatHistory(); });
+// v2.17：直接写入开关（默认关；勾选即持久化到 settings.aiDirectWrite）
+const aiDirectCb = el('ai-direct-write');
+if (aiDirectCb) {
+  aiDirectCb.checked = aiDirectWriteOn();
+  aiDirectCb.addEventListener('change', () => {
+    persist({ aiDirectWrite: aiDirectCb.checked === true });
+    toast(aiDirectCb.checked ? '已开启「直接写入」：AI 结果免确认落文档' : '已关闭「直接写入」：AI 结果先出变更预览');
+  });
+}
 el('ai-quick').addEventListener('click', (e) => {
   const b = e.target && e.target.closest ? e.target.closest('button[data-act]') : null;
   if (!b) return;

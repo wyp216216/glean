@@ -225,6 +225,7 @@
         <span id="ai-busy-tag" class="ai-busy-tag hidden">生成中…</span>
         <span id="ai-model" class="ai-model"></span>
         <span class="flex-sp"></span>
+        <button id="ai-history" class="icon-btn" title="历史会话（回看过去的 AI 对话记录）">⟲</button>
         <button id="ai-new-chat" class="icon-btn" title="新会话（清空对话历史与日志）">＋</button>
         <button id="ai-cfg" class="icon-btn" title="AI 设置（接口地址 / 模型名 / ApiKey）">⚙</button>
         <button id="ai-collapse" class="icon-btn" title="折叠成图标条">»</button>
@@ -248,6 +249,11 @@
       <div id="ai-log" class="ai-log"></div>
       <div class="ai-foot">
         <div id="ai-scope" class="ai-scope">作用域：未选中（整篇）</div>
+        <!-- v2.17：直接写入开关（默认关）——开启后 AI 结果免确认直接落到文档；只读作用域仍不写入 -->
+        <label id="ai-direct-row" class="ai-direct-row" title="开启后 AI 结果直接写入文档，不再逐次出变更预览（只读作用域仍不写入；阅读态会自动切到编辑态）">
+          <input type="checkbox" id="ai-direct-write" />
+          <span>直接写入（免确认）</span>
+        </label>
         <!-- v2.15 M2：「我的指令」（自定义 Prompt 模板）——全部就地展开，零弹层 -->
         <div id="ai-prompt-row" class="ai-prompt-row">
           <label class="ai-prompt-label" for="ai-my-prompt-sel">指令</label>
