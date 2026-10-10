@@ -372,9 +372,9 @@ function call(ch, ...args) {
     'M5-a R1/R3：renderer.js 无 FAB_ACTIONS / FAB_RING_R / fabPlaceItems / fabRingCenter 残留');
   ok(srcR.includes('TOPBAR_SECONDARY') && idxH.includes('id="btn-more"') && idxH.includes('id="more-menu"'), 'R1：顶栏「⋯」收纳（btn-more + more-menu + 清单）');
   ok(srcR.includes('topbarCompact: true'), 'R1：settings.topbarCompact 默认 true');
-  ok(idxH.includes('id="btn-lib-path"') && cssH.includes('.lib-caret'), 'R2：库路径折叠（箭头 + 收起样式）');
-  // v2.16 M2-b2b：切库自动展开路径机制已删（#lib-path 撤下）→ 反向钉机制不存在 + #btn-lib-path 引用仍在。
-  ok(!srcR.includes('toggleLibPath') && srcR.includes("el('btn-lib-path')"), 'R2：折叠机制已删（无 toggleLibPath）+ #btn-lib-path 引用仍在');
+  // v2.16 M6 R4：侧栏内容折叠钮已删（用户拍板「没用」）→ R2/R11 折叠正向断言改反向钉。
+  ok(!idxH.includes('btn-lib-path') && !cssH.includes('.lib-caret'), 'R4：侧栏折叠钮 + 箭头样式已删（反向钉）');
+  ok(!srcR.includes('toggleLibPath') && !srcR.includes('btn-lib-path'), 'R4：折叠机制与 #btn-lib-path 引用已删（反向钉）');
   ok(srcM.includes("require('highlight.js/lib/common')"), 'R10：主进程集成 highlight.js');
   // 断言本意是「亮/深两套 --hl-keyword 都存在」，不该钉死某个色值（合规调值即会打红）
   const kwVals = (cssH.match(/--hl-keyword\s*:\s*([^;]+);/g) || []).map((s) => s.replace(/.*:\s*|\s*;\s*$/g, '').trim());
@@ -404,11 +404,11 @@ function call(ch, ...args) {
   ok(srcR.includes('applyListStagger._t') && srcR.includes('applyListStagger(silent !== true)'),
     'D9：重挂前摘类 + 600ms 保险 + 静默刷新不重播');
   ok(srcR.includes('await refresh(true)'), 'D9：外部变更静默刷新');
-  // R11 侧栏工具区整块折叠
-  ok(idxH.includes('id="side-tools"') && idxH.includes('btn-lib-path'), 'R11：工具区折叠容器 + 复用 ▾ 位');
-  ok(cssH.includes('body.side-tools-folded #side-tools') && cssH.includes('#side-tools'), 'R11：折叠样式（max-height+visibility 过渡）');
-  ok(srcR.includes('sidebarPanelFold') && srcR.includes('function applySideFold(') && srcR.includes('function ensureSideToolsOpen('),
-    'R11：持久化 + Ctrl+F/悬浮球先展开再聚焦');
+  // R11 侧栏工具区折叠（v2.16 M6 R4：折叠钮删除 → 机制整套退役，改反向钉）
+  ok(idxH.includes('id="side-tools"'), 'R11：工具区容器 #side-tools 仍在（M6 R4 起常显）');
+  ok(!cssH.includes('body.side-tools-folded') && !cssH.includes('.lib-caret'), 'R4：折叠样式已全删（反向钉）');
+  ok(!srcR.includes('sidebarPanelFold') && !srcR.includes('applySideFold') && !srcR.includes('ensureSideToolsOpen'),
+    'R4：折叠持久化键与函数已全删（反向钉）');
   // R12 顶栏常驻折叠钮
   ok(idxH.includes('id="btn-topbar-fold"') && idxH.includes('fold-ico'), 'R12：btn-topbar-fold + fold-ico 图标');
   ok(cssH.includes('body.topbar-secondary-folded #btn-topbar-fold .fold-ico') && cssH.includes('#btn-more, #btn-topbar-fold { flex-shrink: 0; }'),

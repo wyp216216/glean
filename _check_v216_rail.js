@@ -10,7 +10,7 @@
  *     #btn-sb-restore 的 » = 「恢复完整」→ 固定回 level 0（不调 toggleSidebar）；仅 level 1 显示
  *   D 圆标条：#rail-dots 空容器在 #type-dock 之后；renderRailDots()：.doc-dot / .on / .g /
  *     railDotTitle 三件套 / 点击复用 openFile；容器 overflow-y:auto
- *   E CSS 段：zero 字面色值 / 只用既有字号档 / #type-dock DOM 结构未动 / body.side-tools-folded #type-dock 仍在
+ *   E CSS 段：zero 字面色值 / 只用既有字号档 / #type-dock DOM 结构未动 / M6 R4 起 body.side-tools-folded 折叠机制已全删（反向钉）
  *   F 文案同步：SHORTCUTS + FAB_ACTIONS（仍 12 项）+ 两处 title；--sidebar-w 已按 M3-b 收窄为 264px
  *   G ★ 有牙自证（多处，原样 PASS / 变异 FAIL）
  *
@@ -220,7 +220,11 @@ ok((R.match(/key: '(diary|note|meeting|todo)'/g) || []).length === 4,
   'E12 #type-dock 仍恰 4 行（TYPE_DEFS 四条）');
 ok(/<div id="type-dock" class="type-dock"><\/div>/.test(H),
   'E13 ★ index.html #type-dock 仍是精确空容器串（未往 HTML 写内容）');
-ok(S.includes('body.side-tools-folded #type-dock {'), 'E14 ★ body.side-tools-folded #type-dock 选择器仍在（_check_v28:90-93 钉住）');
+// v2.16 M6 R4：侧栏内容折叠钮删除 → body.side-tools-folded 整套折叠机制退役 → 反向钉（防死选择器回流）。
+ok(!/body\.side-tools-folded/.test(S), 'E14 ★ M6 R4：body.side-tools-folded 折叠机制已全删（无残留选择器）');
+hasTeeth('E14 R4 body.side-tools-folded 已全删',
+  (s) => !/body\.side-tools-folded/.test(s),
+  S, S.replace('.sidebar-head {', 'body.side-tools-folded #type-dock { display: none; }\n.sidebar-head {'));
 hasTeeth('E2 零字面色值',
   (src) => {
     const nc = sliceBetween(src, START, END).replace(/\/\*[\s\S]*?\*\//g, '');

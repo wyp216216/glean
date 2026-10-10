@@ -420,7 +420,6 @@ function bootstrap() {
       //   （true → 2 / false → 0）。Object.assign 兜底即兼容旧配置，无需主进程迁移代码。
       sidebarLevel: 0, // v2.16 M3-a 侧栏三档折叠（0/1/2）
       topbarCollapsed: false, // C2 顶栏收起
-      sidebarPanelFold: false, // v2.6 R11 侧栏工具区整块折叠（false=展开）
       topbarCompact: true, // v2.5 R1 顶栏次级控件收进「⋯」（默认极简）
       mindmapStyle: 'mono', // v2.5 R6 脑图风格（mono/level/branch/board）
       diaryTemplate: null, // F1 日记模板；null → 渲染层 DEFAULT_DIARY_TPL 兜底

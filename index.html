@@ -40,10 +40,10 @@
            refresh() 里已算好的 flatFiles.length（与 #dir-text 同源，纯复用、不新造统计逻辑）。 -->
       <span id="npin" class="tb-npin" title="当前库文档总数">0</span>
       <span class="tb-sep" aria-hidden="true"></span>
-      <!-- v2.16 M2-b2：库切换自侧栏 .lib-row 迁入（只搬 DOM）——renderer 侧
+      <!-- v2.16 M2-b2：库切换自侧栏迁入顶栏左区（只搬 DOM）——renderer 侧
            libSelect(renderer.js:4) / loadLibraries 填充(:2544-2551) / change 处理(:2585-2591) / activeLibId 一字未改。 -->
       <select id="lib-select" title="切换文档库"></select>
-      <!-- v2.16 M2-b2b：库管理两钮自侧栏 .lib-row 迁入（紧贴 #lib-select，构成「库切换」簇）。
+      <!-- v2.16 M2-b2b：库管理两钮自侧栏迁入顶栏左区（紧贴 #lib-select，构成「库切换」簇）。
            id 一字未动 → renderer.js:2569-2598 的 btnAddLib / btnRemoveLib handler 零改动；
            ⚠ 插入位置受 _check_v216_topbar.js 的 leftFirstGroupContiguous 约束 → 该判据的 want 数组
            已同步扩为 8 项（见 §2），不得插到别处。 -->
@@ -100,14 +100,8 @@
   <div id="shell-row">
     <aside id="sidebar">
       <div class="sidebar-head">
-        <!-- v2.16 M2-b2b：侧栏库块已彻底拆除 —— 库切换 #lib-select 与「＋库 / 移除」两钮均在顶栏左区（.tb-left）；
-             库完整路径改由 #lib-select 的 title 悬停承载（v2.7 D3 的 #lib-path 常显行删除）。
-             本行只剩「侧栏内容折叠钮」#btn-lib-path（搜索 / 视图 / 分类 / 类型 整块收放）。 -->
-        <div class="lib-row">
-          <!-- v2.6 R11：原 ▾ 升级为侧栏内容整块折叠钮（面板折叠图标，fold-ico 同族） -->
-          <button id="btn-lib-path" class="lib-caret" title="收起侧栏内容（搜索 / 视图 / 分类 / 类型）"><span class="fold-ico" aria-hidden="true"></span></button>
-        </div>
-        <!-- v2.6 R11：侧栏工具区整块折叠（搜索 / 视图切换 / 搜正文 / 分类胶囊 / 日期过滤） -->
+        <!-- v2.16 M6 R4：侧栏内容折叠钮已删（用户拍板「没用」）→ 其单钮容器一并移除；
+             #side-tools（搜索 / 视图 / 分类 / 类型）常显，不再可折叠。 -->
         <div id="side-tools">
           <input id="search" type="search" placeholder="搜索文档…" autocomplete="off" />
           <div class="view-row">

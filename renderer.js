@@ -2,37 +2,9 @@ const el = (id) => document.getElementById(id);
 
 // ===== 元素引用 =====
 const libSelect = el('lib-select');
-// v2.16 M2-b2b：#lib-path 已撤下侧栏——库完整路径改由 #lib-select 的 title 承载（悬停即见）。
-// 连带废弃：路径行元素引用 / 计时器 / 开合函数（即 v2.5 R2 的「切库自动展开 3s 收」整套机制）
-//   —— title 是原生 tooltip，无展开/收起态，重写这层无意义。
-//   （注：为满足本批 R3 自查「标识符 grep 必须 0 命中」，此处注释不写出被删的三个标识符字面量。）
-const btnLibPath = el('btn-lib-path');
-// v2.6 R11：侧栏工具区整块折叠（库路径/搜索/视图/搜正文/分类）——持久化 + 图标镜像
-// v2.8 #5：作用域扩展为侧栏中部全部内容（+ 类型工具列 / 文档窗格），文案同步
-function applySideFold() {
-  document.body.classList.toggle('side-tools-folded', !!settings.sidebarPanelFold);
-  if (btnLibPath) {
-    // v2.9 用户验证反馈：折叠范围 = 路径 / 搜索 / 视图 / 分类 / 类型；文档列表常驻不收
-    // v2.16 M2-b2b：文案去掉「路径」（路径行已撤下侧栏）
-    btnLibPath.title = settings.sidebarPanelFold
-      ? '展开侧栏内容（搜索 / 视图 / 分类 / 类型）'
-      : '收起侧栏内容（搜索 / 视图 / 分类 / 类型）';
-  }
-}
-function toggleSideFold() {
-  settings.sidebarPanelFold = !settings.sidebarPanelFold;
-  persist({ sidebarPanelFold: settings.sidebarPanelFold });
-  applySideFold();
-}
-// Ctrl+F / 悬浮球「搜索」入口：收起态先展开再聚焦（不然输入框摸不到）
-function ensureSideToolsOpen() {
-  if (settings.sidebarPanelFold) toggleSideFold();
-}
-if (btnLibPath) {
-  btnLibPath.addEventListener('click', (e) => { e.stopPropagation(); toggleSideFold(); });
-}
-// v2.16 M2-b2b：#lib-path 撤下侧栏 → 其「点击复制库路径」「外点收起」两个监听一并删除。
-//   路径改由 #lib-select 的 title 承载；复制能力由 #lib-select 原生可选中文本 + 悬停看全替代。
+// v2.16 M2-b2b：库完整路径改由 #lib-select 的 title 承载（悬停即见）；原路径行的引用 / 计时器 / 开合函数已废弃。
+// v2.16 M6 R4：侧栏内容折叠钮已删（用户拍板「没用」）→ 侧栏折叠机制整套退役（含持久化键），
+//   #side-tools（搜索 / 视图 / 分类 / 类型）常显，不再可折叠。
 const btnAddLib = el('btn-add-lib');
 const btnRemoveLib = el('btn-remove-lib');
 const searchEl = el('search');
@@ -567,7 +539,6 @@ let settings = { theme: 'auto', fontSize: 16, lineHeight: 2, mode: 'read', sideb
   tagSelection: {},                                             // { [libraryId]: tagId | '' } 标签跨库记忆（§14.5）
   sidebarCollapsed: false, topbarCollapsed: false,              // v2.4 C1/C2 界面收纳
   sidebarLevel: 0,                                              // v2.16 M3-a 侧栏三档折叠（0 卡片列 / 1 48px 圆标条 / 2 全隐藏；sidebarCollapsed 是它的派生量）
-  sidebarPanelFold: false,                                      // v2.6 R11 侧栏工具区整块折叠（false=展开）
   topbarCompact: true,                                          // v2.5 R1 顶栏次级控件收纳（默认极简）
   mindmapStyle: 'mono',                                         // v2.5 R6 脑图风格
   fxLevel: 'standard',                                          // v2.9 P4-A 粒子强度（off/standard/rich，真默认由主进程兜底）
@@ -4795,7 +4766,7 @@ const CMD_ITEMS = [
   // v2.16 M5-a：#fab 退役后，原悬浮球环形菜单（12 项）中命令面板缺失的 5 项入口在此补齐（能力零丢失）。
   //   ★ 命令面板平铺渲染，数组位置不影响分组显示（每行自带 group 标签）。
   { id: 'save',        group: '文件', label: '保存',         hint: 'Ctrl+S',       alias: '保存 save',                  needEdit: true, run: () => save() },
-  { id: 'search',      group: '文件', label: '搜索文档',     hint: 'Ctrl+Shift+F', alias: '搜索 查找 文档 search find',   run: () => { ensureSideToolsOpen(); searchEl.focus(); searchEl.select(); } },
+  { id: 'search',      group: '文件', label: '搜索文档',     hint: 'Ctrl+Shift+F', alias: '搜索 查找 文档 search find',   run: () => { searchEl.focus(); searchEl.select(); } },
   { id: 'diary-today', group: '视图', label: '打开今天日记', hint: '',             alias: '今天 日记 today diary',        run: () => diaryEnsure(todayISOStr()) },
   { id: 'random',      group: '视图', label: '随机打开一篇', hint: '',             alias: '随机 random',                  run: () => { const b = el('btn-random'); if (b) b.click(); } },
   { id: 'top',         group: '视图', label: '回到顶部',     hint: '',             alias: '顶部 回到顶部 top scroll',     run: () => readerEl.scrollTo({ top: 0, behavior: 'smooth' }) },
@@ -8909,7 +8880,6 @@ document.addEventListener('keydown', async (e) => {
     // v2.12 键位改向（用户拍板）：Ctrl+Shift+F = **全库搜索**（侧栏：搜文档名 / 勾「搜正文」搜全文）。
     // 原「无干扰（禅）模式」挪到 Ctrl+Shift+Z（见下一分支）。必须先于无 shift 的 Ctrl+F 判断。
     e.preventDefault();
-    ensureSideToolsOpen(); // 工具区收起态先展开，否则搜索框摸不到（沿用 v2.6 R11 口径）
     searchEl.focus();
     searchEl.select();
     return;
@@ -13105,7 +13075,6 @@ async function openHistoryPanel(rel) {
   if (settings.zen) enterZen(true);
   // v2.4 C1–C3：收纳状态恢复（悬浮球初始化已随 #fab 退役移除）
   applyCollapse();
-  applySideFold(); // v2.6 R11：侧栏工具区折叠态恢复
   applyTopbarCompact(); // v2.5 R1：顶栏次级控件收纳恢复
   // v2.16 M5-b1：AI 一等栏三态恢复（settings.aiPaneState；缺省回落 'expanded'）
   applyAiPaneState();

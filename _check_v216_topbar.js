@@ -76,9 +76,9 @@ const H = readSrc('index.html');
 const S = readSrc('styles.css');
 const REGION = topbarRegion(H);
 const RIGHT_SEG = REGION.slice(REGION.indexOf('<div class="tb-right">'));
-// v2.16 M2-b2：#.tb-left 区间（开标签 → .tb-mid 之前，含嵌套的 #mode-seg 块）+ 侧栏 .lib-row 区间
+// v2.16 M2-b2：#.tb-left 区间（开标签 → .tb-mid 之前，含嵌套的 #mode-seg 块）
+// v2.16 M6 R4：侧栏 .lib-row 容器已删 → 原 LIBROW_SEG 随之删除（#lib-select 的迁位判据改锚 #sidebar）。
 const LEFT_SEG = REGION.slice(REGION.indexOf('<div class="tb-left">'), REGION.indexOf('<div class="tb-mid">'));
-const LIBROW_SEG = sliceBetween(H, '<div class="lib-row">', '</div>');
 // ---- v2.16 M2-b2 具名判据（供 §1 断言 + §10 有牙自证共用同一真源）----
 const tbLeftSlice = (src) => { const reg = topbarRegion(src); return reg.slice(reg.indexOf('<div class="tb-left">'), reg.indexOf('<div class="tb-mid">')); };
 // 左区第一组「品牌→npin→竖线→库切换→＋库→移除→列表开关→mode-seg」**连续相邻**（跨度内不得插入其它具名元素）
@@ -97,8 +97,9 @@ function modeSegNotInRight(src) {
   const reg = topbarRegion(src);
   return reg.slice(reg.indexOf('<div class="tb-right">')).indexOf('id="mode-seg"') < 0;
 }
-function libSelectInLeftNotRow(src) {
-  return tbLeftSlice(src).indexOf('id="lib-select"') >= 0 && sliceBetween(src, '<div class="lib-row">', '</div>').indexOf('id="lib-select"') < 0;
+function libSelectInLeftNotSidebar(src) {
+  return tbLeftSlice(src).indexOf('id="lib-select"') >= 0
+    && sliceBetween(src, '<aside id="sidebar"', '</aside>').indexOf('id="lib-select"') < 0;
 }
 const tbToggleInLeft = (src) => tbLeftSlice(src).indexOf('id="tb-sidebar-toggle"') >= 0;
 const npinInLeft = (src) => tbLeftSlice(src).indexOf('id="npin"') >= 0;
@@ -130,7 +131,7 @@ ok(inOrder(LEFT_SEG, ['id="brand"', 'id="npin"', 'class="tb-sep"', 'id="lib-sele
 //（原断言：ok(LEFT_SEG.indexOf('id="mode-seg"') < LEFT_SEG.lastIndexOf('class="tb-sep"'), '1f1 第二组 .tb-sep 在 #mode-seg 之后（两组之间的分隔）');）
 ok(leftFirstGroupContiguous(H),
   '★ 1f2 左区第一组连续相邻：brand→npin→tb-sep→lib-select→tb-sidebar-toggle→mode-seg（跨度内无其它具名元素插入）');
-ok(libSelectInLeftNotRow(H), '★ 1f3 #lib-select 已在 .tb-left 内、且不在侧栏 .lib-row 内（真迁位）');
+ok(libSelectInLeftNotSidebar(H), '★ 1f3 #lib-select 已在 .tb-left 内、且不在侧栏 #sidebar 内（真迁位）');
 ok(tbToggleInLeft(H), '1f4 #tb-sidebar-toggle 在 .tb-left 内');
 ok(npinInLeft(H), '1f5 #npin 在 .tb-left 内（品牌右侧计数徽标）');
 {
@@ -337,15 +338,15 @@ const moveModeSegToRight = (src) => {
   const aStart = without.lastIndexOf('\n', aAnchor) + 1;            // 插到 btn-preview 所在行首（含缩进）
   return without.slice(0, aStart) + block + without.slice(aStart);
 };
-const moveLibSelectBackToRow = (src) => {
+const moveLibSelectToSidebar = (src) => {
   const SEL = '<select id="lib-select" title="切换文档库"></select>';
   const i = src.indexOf(SEL);
   if (i < 0) return src;
   const ls = src.lastIndexOf('\n', i) + 1, le = src.indexOf('\n', i) + 1;
   const without = src.slice(0, ls) + src.slice(le);
-  // v2.16 M2-b2b：锚点从 `#btn-add-lib`（已迁顶栏）改为 `.lib-row` 内唯一钮 `#btn-lib-path`——
-  //   否则变异会把 select 插回顶栏而非侧栏 `.lib-row` → libSelectInLeftNotRow(mutated) 仍 true → 该牙假绿。
-  const anchor = without.indexOf('<button id="btn-lib-path"');
+  // v2.16 M6 R4：侧栏折叠钮/容器已删 → 变异锚由「插回侧栏旧单钮容器」改为「插回 #sidebar 内」，
+  //   使 libSelectInLeftNotSidebar(mutated) 翻假（#lib-select 落回侧栏 → 判据不成立）。
+  const anchor = without.indexOf('<div id="side-tools">');
   const rs = without.lastIndexOf('\n', anchor) + 1;
   return without.slice(0, rs) + '        ' + SEL + '\n' + without.slice(rs);
 };
@@ -396,9 +397,9 @@ hasTeeth('1f2 左区第一组连续相邻',
 hasTeeth('1h2 #mode-seg 不在 .tb-right 内',
   (src) => modeSegNotInRight(src),
   H, moveModeSegToRight(H));
-hasTeeth('1f3 #lib-select 在 .tb-left 且不在 .lib-row',
-  (src) => libSelectInLeftNotRow(src),
-  H, moveLibSelectBackToRow(H));
+hasTeeth('1f3 #lib-select 在 .tb-left 且不在侧栏',
+  (src) => libSelectInLeftNotSidebar(src),
+  H, moveLibSelectToSidebar(H));
 hasTeeth('1f4 #tb-sidebar-toggle 在 .tb-left 内',
   (src) => tbToggleInLeft(src),
   H, delTbToggle(H));

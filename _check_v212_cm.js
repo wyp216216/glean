@@ -201,8 +201,10 @@ const Hh = stripHtmlC(HTML);
   const bSF = kdBranch(Rs, "if (mod && e.shiftKey && e.key.toLowerCase() === 'f')");
   const bZ = kdBranch(Rs, "if (mod && e.shiftKey && e.key.toLowerCase() === 'z')");
   const bF = kdBranch(Rs, "if (mod && e.key.toLowerCase() === 'f')");
-  ok(bSF.length > 0 && /ensureSideToolsOpen\(\)/.test(bSF) && /searchEl\.focus\(\)/.test(bSF) && /searchEl\.select\(\)/.test(bSF),
-    'Ctrl+Shift+F → 展开工具区 + 聚焦/全选侧栏搜索框（全库搜索）');
+  // v2.16 M6 R4：侧栏折叠钮删除 → Ctrl+Shift+F 不再需要「先展开工具区」（#side-tools 恒常显）
+  //   → 分支简化为「聚焦/全选侧栏搜索框」。
+  ok(bSF.length > 0 && /searchEl\.focus\(\)/.test(bSF) && /searchEl\.select\(\)/.test(bSF),
+    'Ctrl+Shift+F → 聚焦/全选侧栏搜索框（全库搜索；M6 R4 起无需展开工具区）');
   ok(bSF.length > 0 && !/toggleZen/.test(bSF), 'Ctrl+Shift+F 分支已不再触发无干扰（旧绑定移除）');
   ok(bZ.length > 0 && /toggleZen\(\)/.test(bZ), 'Ctrl+Shift+Z → toggleZen（无干扰新键位）');
   ok(bZ.length > 0 && !/ensureSideToolsOpen/.test(bZ), 'Ctrl+Shift+Z 不兼做全库搜索（职责单一）');
@@ -301,9 +303,9 @@ const Hh = stripHtmlC(HTML);
   hasTeeth('build.files 含 lib/codemirror/**', (o) => (o.build.files || []).includes('lib/codemirror/**'),
     PKG, { build: { files: PKG.build.files.filter((x) => x !== 'lib/codemirror/**') } });
   hasTeeth('Ctrl+Shift+F → 全库搜索',
-    (s) => /ensureSideToolsOpen\(\)/.test(kdBranch(s, "if (mod && e.shiftKey && e.key.toLowerCase() === 'f')")),
+    (s) => /searchEl\.focus\(\)/.test(kdBranch(s, "if (mod && e.shiftKey && e.key.toLowerCase() === 'f')")),
     Rs, Rs.replace(kdBranch(Rs, "if (mod && e.shiftKey && e.key.toLowerCase() === 'f')"),
-      kdBranch(Rs, "if (mod && e.shiftKey && e.key.toLowerCase() === 'f')").replace('ensureSideToolsOpen()', 'toggleZen()')));
+      kdBranch(Rs, "if (mod && e.shiftKey && e.key.toLowerCase() === 'f')").replace('searchEl.focus()', 'toggleZen()')));
   hasTeeth('Ctrl+Shift+Z → 无干扰',
     (s) => /toggleZen\(\)/.test(kdBranch(s, "if (mod && e.shiftKey && e.key.toLowerCase() === 'z')")),
     Rs, Rs.replace(kdBranch(Rs, "if (mod && e.shiftKey && e.key.toLowerCase() === 'z')"),

@@ -151,6 +151,30 @@ ok(!/\.lib-path \{/.test(S), '.lib-path 规则已删（原 nowrap/hidden/ellipsi
 ok(!/\.lib-path \{[\s\S]{0,300}?word-break: break-all;/.test(S), '.lib-path 已去掉 word-break: break-all（前提消失，保留为防御性断言）');
 ok(!/\.lib-path \{[\s\S]{0,300}?max-height: 28px;/.test(S), '.lib-path 已去掉 max-height: 28px（前提消失，保留为防御性断言）');
 
+/* ============================ R4 侧栏内容折叠钮删除（v2.16 M6） ============================ */
+console.log('\n--- R4 侧栏内容折叠钮删除 ---');
+// 反向钉：折叠钮 + 其整套机制（容器 / class / 持久化键 / 三个函数）已从活源码消失。
+//   ★ 含注释一并 0 命中（本批纪律：被删标识符在源码任何位置——含注释——都不得残留字面串）。
+const R4_GONE = ['btn-lib-path', 'lib-caret', 'lib-row', 'side-tools-folded', 'sidebarPanelFold', 'toggleSideFold', 'applySideFold', 'ensureSideToolsOpen'];
+ok(R4_GONE.every((t) => H.indexOf(t) < 0 && R.indexOf(t) < 0 && S.indexOf(t) < 0 && M.indexOf(t) < 0),
+  '★ R4 ' + R4_GONE.length + ' 个折叠标识符在 index.html/renderer.js/styles.css/main.js 全 0 命中');
+ok(H.indexOf('id="side-tools"') >= 0, '★ R4 #side-tools 仍在（改常显，#btn-lib-path 移除后仍承载搜索/视图/分类）');
+ok(H.indexOf('id="lib-select"') >= 0 && H.indexOf('id="btn-add-lib"') >= 0,
+  '★ R4 库切换 #lib-select / #btn-add-lib 仍在（只删折叠钮，不误删库切换簇）');
+ok(!/body\.side-tools-folded/.test(S), '★ R4 styles.css 无 body.side-tools-folded 选择器（折叠机制全删）');
+ok(!/function applySideFold\(/.test(R) && !/function ensureSideToolsOpen\(/.test(R),
+  '★ R4 renderer.js 已无折叠三个函数（applySideFold / ensureSideToolsOpen）');
+
+hasTeeth('R4 折叠钮 id 已从 index.html 删除',
+  (s) => s.indexOf('btn-lib-path') < 0,
+  H, H.replace('<div id="side-tools">', '<button id="btn-lib-path"></button>\n        <div id="side-tools">'));
+hasTeeth('R4 styles.css 折叠态选择器已全删',
+  (s) => !/body\.side-tools-folded/.test(s),
+  S, S.replace('.sidebar-head {', 'body.side-tools-folded #side-tools { display: none; }\n.sidebar-head {'));
+hasTeeth('R4 renderer.js 折叠持久化键已删',
+  (s) => s.indexOf('sidebarPanelFold') < 0,
+  R, R.replace("const libSelect = el('lib-select');", "const libSelect = el('lib-select');\nsettings.sidebarPanelFold = false;"));
+
 /* ============================ R2 编辑器 AI ============================ */
 console.log('\n--- R2 编辑器 AI（凭据 / 流式 / diff 落盘） ---');
 for (const m of ['aiGetConfig', 'aiSetConfig', 'aiTest', 'aiChat', 'aiAbort', 'onAiStream']) {

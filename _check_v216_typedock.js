@@ -119,14 +119,15 @@ ok(!LITCOLOR_RE.test(SEG_NC), '6b ★ 本段零字面色值（全走变量表）
   LITCOLOR_RE.test(SEG_NC) ? '命中: ' + (SEG_NC.match(LITCOLOR_RE) || [])[0] : 'clean');
 ok(/\.type-row \.ti-ico \{ width: 18px; height: 18px;/.test(SEG_NC),
   '6c 图标尺寸按派单稿 .type-row .ti-ico { width:18px; height:18px }');
-ok(/body\.side-tools-folded #type-dock \{/.test(SEG_NC),
-  '6d ★ 折叠态选择器 body.side-tools-folded #type-dock 存在（v28:91 逐字钉住 —— 删掉即红）');
+// v2.16 M6 R4：侧栏内容折叠钮删除 → 折叠态选择器已随之删除 → 反向钉（防死选择器回流）。
+ok(!/body\.side-tools-folded/.test(SEG_NC),
+  '6d ★ M6 R4：body.side-tools-folded 折叠态选择器已从本段全删（反向钉）');
 hasTeeth('6b 零字面色值',
   (src) => {
     const nc = sliceBetween(src, START, END).replace(/\/\*[\s\S]*?\*\//g, '');
     return !/#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/.test(nc);
   },
-  S, S.replace('body.side-tools-folded #type-dock {', 'body.side-tools-folded #type-dock { background: #123456;'));
+  S, S.replace('.type-dock-head { display: flex;', '.type-dock-head { display: flex; color: #123456;'));
 
 // ============================================================================
 section('7. A11/A12 口径复检：renderer.js 代码行零 ipcRenderer / 零 require(');

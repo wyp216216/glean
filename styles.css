@@ -571,54 +571,12 @@ body.topbar-secondary-folded #btn-topbar-fold .fold-ico { transform: scaleX(-1);
   border-right: 1px solid var(--line);
 }
 
-/* v2.16 M2-b2b：库块（＋库 / 移除 / 路径行）整体迁出 → 侧栏头部只剩「内容折叠钮」一行，
-   纵向 padding 由 14px 收到 8px（不留空档）。 */
+/* v2.16 M6 R4：侧栏头部现只承 #side-tools（搜索 / 视图 / 分类 / 类型）——库块与折叠钮均已迁出/删除。 */
 .sidebar-head { padding: 8px 14px 8px; border-bottom: 1px solid var(--line); }
 
-/* v2.16 M2-b2b：.lib-row 收敛为「侧栏内容折叠钮」单钮容器（靠右对齐，紧贴下方 #side-tools 右上角）。
-   原 `.lib-row #btn-add-lib { flex: 1; }` 随元素迁出失效 → 删除（不留死选择器）。 */
-.lib-row { display: flex; gap: 6px; align-items: center; justify-content: flex-end; }
-/* v2.16 M2-b2b：#lib-path 撤下侧栏（v2.7 D3 的「常显一行截断」作废）——
-   完整库路径改由 #lib-select 的 title 悬停承载；原 .lib-path 单行截断三件套随之删除。 */
+/* v2.16 M6 R4：侧栏折叠机制已删（折叠钮移除）→ #side-tools 恒常显。原 #side-tools 的
+   max-height/overflow 收放与全部折叠态（body class 驱动）规则（含 #type-dock 折叠态图标竖排）一并删除。 */
 
-/* ---------- v2.6 R11：侧栏工具区整块折叠 ----------
-   库路径 / 搜索 / 视图切换 / 搜正文 / 分类胶囊 / 日期过滤整块收放，折叠钮复用
-   原 ▾ 位（fold-ico 面板折叠图标）。过渡遵循 R13：max-height+opacity+visibility，
-   visibility 收尾脱离焦点序；收起态图标镜像指示方向。 */
-#side-tools {
-  max-height: 360px;
-  overflow: hidden;
-  transition: max-height var(--motion-normal) var(--ease-inout),
-              opacity var(--motion-normal) var(--ease-inout),
-              visibility var(--motion-normal);
-}
-body.side-tools-folded #side-tools {
-  max-height: 0;
-  opacity: 0;
-  visibility: hidden;
-}
-body.side-tools-folded #btn-lib-path .fold-ico { transform: scaleX(-1); }
-/* v2.8 #5：折叠作用域扩展——现象：折叠钮收不进日记本（类型工具列）等栏目。
-   根因：v2.6 R11 的折叠作用域只有 #side-tools，v2.7 新增的 #type-dock 与文档窗格
-   （#tree/#list）都不在其内。修法：折叠态扩展为侧栏中部全部内容（工具区 /
-   类型工具列 / 文档窗格），只保留库切换行（.lib-row）与底部（#sync-bar / .dir-hint）；
-   过渡沿用 R13 口径（max-height/flex-grow + opacity + visibility，visibility 收尾脱离焦点序）。 */
-/* v2.16 M2-b2b：#lib-path 已不存在 → 其折叠过渡与 body.side-tools-folded #lib-path 一并删除。
-   （折叠作用域现为 #side-tools / #type-dock 两条，见上/下。） */
-/* v2.9 用户验证反馈（2026-09-22 两轮拍板）：折叠作用域 = 工具区（搜索/视图/分类）
-   / 类型工具列（#type-dock）——**文档窗格（#tree / #list 卡片列表）不随折叠收起**（撤销
-   v2.8 #5 对 .pane 的扩展；用户口径「点收起不要把文档列表收走，列表卡片必须常驻可点」）；
-   v2.16 M2-b2b：原首项「路径行」已随 #lib-path 撤下，从本作用域清单去掉。 */
-#type-dock {
-  transition: max-height var(--motion-normal) var(--ease-inout),
-              opacity var(--motion-normal) var(--ease-inout),
-              visibility var(--motion-normal),
-              padding var(--motion-normal) var(--ease-inout);
-}
-/* v2.16 M1-b：「三不」语义 —— 固定工作台入口区不随左栏折叠消失，原「折叠态整块收起
-   #type-dock」的三条规则（max-height:0 / opacity:0 / visibility:hidden）已删除；
-   新的折叠态样式（图标竖排 + 徽标缩为小圆点）集中在下方
-   「v2.16 M1-b：固定工作台入口区（#type-dock 升级）」块内（含 body.side-tools-folded #type-dock）。 */
 
 /* ---------- v2.7 R3：类型工具列 ----------
    常显在侧栏（不随 #side-tools 折叠一起消失）——「类型 → 归档路径」的直达入口。
@@ -688,33 +646,6 @@ body.side-tools-folded #btn-lib-path .fold-ico { transform: scaleX(-1); }
 /* 绑定目录在所有库之外（insideLib === null）→ 路径列 warning 前景（设计稿点名要提示） */
 .type-row .tp.warn-out { color: var(--warning); }
 
-body.side-tools-folded #type-dock {
-  padding-top: 4px;
-  padding-bottom: 4px;
-}
-body.side-tools-folded #type-dock .type-row {
-  position: relative;
-  justify-content: center;
-  gap: 0;
-  padding: 6px 0;
-}
-body.side-tools-folded #type-dock .type-row .tn,
-body.side-tools-folded #type-dock .type-row .tp,
-body.side-tools-folded #type-dock .type-row .tadd { display: none; }
-body.side-tools-folded #type-dock .type-row .tc { display: none; }
-/* count > 0 → 小圆点（font-size:0 让数字不占位；背景走 --accent，无新增色） */
-body.side-tools-folded #type-dock .type-row .tc.wb-has {
-  display: block;
-  position: absolute;
-  top: 4px;
-  left: 50%;
-  margin-left: 5px;
-  width: 7px;
-  height: 7px;
-  font-size: 0;
-  border-radius: 50%;
-  background: var(--accent);
-}
 /* 顶部小标题行：⚲ 固定工作台 · 绑定路径 + 「绑定」钮（M1-b2，JS 生成） */
 .type-dock-head { display: flex; align-items: center; gap: 6px; padding: 2px 2px 4px; }
 .type-dock-head .tdh-cap { flex: 1; min-width: 0; font-size: 10px; letter-spacing: .3px; color: var(--text-dim);
@@ -722,8 +653,6 @@ body.side-tools-folded #type-dock .type-row .tc.wb-has {
 .type-dock-head .tdh-bind { flex: none; padding: 1px 8px; font-size: 10px; border: 1px solid var(--line);
   background: transparent; color: var(--text-dim); border-radius: 999px; }
 .type-dock-head .tdh-bind:hover, .type-dock-head .tdh-bind:focus-visible { color: var(--accent); border-color: var(--accent); }
-/* 折叠态：图标竖排置顶时隐藏标题行（4 图标仍常驻，落实「不随折叠消失」） */
-body.side-tools-folded #type-dock .type-dock-head { display: none; }
 
 /* 绑定面板 / 「更改路径」视图（同一 #modal-body 内切换） */
 .wb-panel { display: flex; flex-direction: column; gap: 8px; }
@@ -814,19 +743,6 @@ body.side-tools-folded #type-dock .type-dock-head { display: none; }
 .node.drop-target { outline: 1px dashed var(--accent); background: var(--accent-soft); }
 
 .empty-tip { padding: 16px 10px; font-size: 12px; color: var(--text-dim); line-height: 1.6; }
-
-/* ---------- v2.5 R2：折叠钮箭头（v2.16 M2-b2b：语义＝侧栏内容整块折叠，非路径行） ---------- */
-.lib-caret {
-  flex: none;
-  width: 22px;
-  padding: 4px 0;
-  font-size: 10px;
-  color: var(--text-dim);
-  transition: transform var(--motion-fast) var(--ease-out);
-}
-/* v2.16 M2-b2b：原 .lib-caret.open（v2.5 R2 路径行展开箭头旋转）与 #lib-path / #lib-path.open
-   （id 第二套：默认收起 + 展开态）整体删除 —— 路径行与它的展开态都不存在了。
-   #btn-lib-path 的「折叠指示」改由 body.side-tools-folded #btn-lib-path .fold-ico（见上）承担。 */
 
 .type-header {
   font-size: 12px;
@@ -1094,7 +1010,7 @@ body.sidebar-rail #type-dock .type-row {
 body.sidebar-rail #type-dock .type-row .tn,
 body.sidebar-rail #type-dock .type-row .tp,
 body.sidebar-rail #type-dock .type-row .tadd { display: none; }
-/* 计数徽标（.tc）缩成小圆点：有值才显示（与 side-tools-folded 折叠态同款手法，零新增色） */
+/* 计数徽标（.tc）缩成小圆点：有值才显示（与圆标条态同款手法，零新增色） */
 body.sidebar-rail #type-dock .type-row .tc { display: none; }
 body.sidebar-rail #type-dock .type-row .tc.wb-has {
   display: block;

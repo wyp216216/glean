@@ -139,7 +139,7 @@ if (P) {
 section('E. 既有组合键未被改坏');
 for (const [name, needle] of [
   ['Ctrl+Shift+P 预览', 'togglePreview()'],
-  ['Ctrl+Shift+F 全库搜索', 'ensureSideToolsOpen()'],
+  ['Ctrl+Shift+F 全库搜索', 'searchEl.focus()'],
   ['Ctrl+Shift+Z 无干扰', 'toggleZen()'],
   ['Ctrl+Shift+A AI 面板', 'toggleAiPane()'],
   ['Ctrl+B 加粗', "wrapSelection('**')"],

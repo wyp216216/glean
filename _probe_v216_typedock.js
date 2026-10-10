@@ -12,7 +12,7 @@
  *   C 计数/路径口径：refreshWorkbench() 后 .tc/.tp 与 workbench:get 快照一致
  *   D 绑定面板 + 视图切换（单弹层）：绑定钮开面板 → 4 行 → 「更改」进 picker → 「‹ 返回」回列表
  *   E 右键某行 → 直开 picker（editTypePath 新实现）
- *   F 折叠态：body.side-tools-folded 下 .tn/.tp/.type-dock-head 隐藏、徽标 wb-has 缩为圆点
+ *   F 折叠机制已删（M6 R4）：手动挂折叠态 class 不再改变 #type-dock 外观（反向钉）
  *   G 三不：不随列表滚动（不在 #tree/#list 内）/ 不随左栏折叠消失（display 不为 none）
  *   H 档① 真 browse：picker 内 .wb-dir ≥1（workbench:browse 真调用）；档② 钮存在且 API 就位
  *   I 清理：body class / 弹层复原
@@ -179,13 +179,13 @@ function httpGetJson(url) {
   ok(/更改绑定路径/.test(String(title3)), '★ 右键直达该行「更改路径」视图（editTypePath 打开面板）', String(title3));
 
   // ========================================================================
-  console.log('\n--- F. 折叠态（图标竖排 + 徽标圆点） ---');
-  const fold = await ev("(function(){document.body.classList.add('side-tools-folded'); const cs=(sel)=>{const e=document.querySelector(sel); return e?getComputedStyle(e).display:'NONE';}; const dot=document.querySelector('#type-dock .type-row .tc.wb-has')||document.querySelector('#type-dock .type-row .tc'); return JSON.stringify({tn:cs('#type-dock .type-row .tn'), tp:cs('#type-dock .type-row .tp'), head:cs('#type-dock .type-dock-head'), ti:cs('#type-dock .type-row .ti'), tcHas:(document.querySelector('#type-dock .type-row .tc.wb-has')?'yes':'no'), radius:dot?getComputedStyle(dot).borderRadius:''});})()");
-  const fd = JSON.parse(fold || '{}');
-  ok(fd.tn === 'none', '折叠态 .tn 隐藏', fd.tn);
-  ok(fd.tp === 'none', '折叠态 .tp 隐藏', fd.tp);
-  ok(fd.head === 'none', '折叠态 .type-dock-head 隐藏（只留 4 图标）', fd.head);
-  ok(fd.ti === 'flex', '折叠态 .ti 仍在（图标竖排保留）', fd.ti);
+  // v2.16 M6 R4：侧栏内容折叠钮已删 → #type-dock 折叠态（图标竖排）不可达，原折叠外观检查退役。
+  console.log('\n--- F. 折叠机制已删（v2.16 M6 R4 反向钉） ---');
+  const foldGone = await ev("(function(){document.body.classList.add('side-tools-folded'); const cs=(sel)=>{const e=document.querySelector(sel); return e?getComputedStyle(e).display:'NONE';}; return JSON.stringify({tn:cs('#type-dock .type-row .tn'), head:cs('#type-dock .type-dock-head')});})()");
+  const fg = JSON.parse(foldGone || '{}');
+  // 折叠态选择器已从 styles.css 全删 → 手动挂 class 也不再改变外观（.tn / .type-dock-head 保持常显）
+  ok(fg.tn !== 'none' && fg.head !== 'none',
+    '★ M6 R4：手动挂折叠态 class 不改变 #type-dock 外观（折叠样式已删）', JSON.stringify(fg));
   await ev("document.body.classList.remove('side-tools-folded'); true");
 
   // ========================================================================
@@ -214,7 +214,7 @@ function httpGetJson(url) {
   console.log('\n--- I. 清理 ---');
   await ev("document.getElementById('modal-cancel').click(); true");
   await sleep(400);
-  const clean = await ev("JSON.stringify({maskHidden:document.getElementById('modal-mask').classList.contains('hidden'), st:document.body.classList.contains('side-tools-folded')||document.body.classList.contains('sidebar-rail'), rows:document.querySelectorAll('#type-dock .type-row').length})");
+  const clean = await ev("JSON.stringify({maskHidden:document.getElementById('modal-mask').classList.contains('hidden'), st:document.body.classList.contains('sidebar-rail'), rows:document.querySelectorAll('#type-dock .type-row').length})");
   const cj = JSON.parse(clean || '{}');
   ok(cj.maskHidden === true, '弹层已收起');
   ok(cj.st === false, '探针临时 body class 已复原');

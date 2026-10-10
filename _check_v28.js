@@ -7,7 +7,7 @@
    C. 行为级（node:vm + DOM stub，手法沿用 _probe_v23.js）：
       #2 openAiPane → 点顶栏 ✦（全隐藏）→ 面板收起（含在途请求中止）；#ai-close 已退役、槽位让给 #ai-collapse »
       #3 编辑+预览双栏：启动空帧后 openFile → 预览重渲非空 + 编辑器滚动位置恢复
-      #5 折叠钮 → side-tools-folded 作用域覆盖 + 持久化 + ensureSideToolsOpen
+      #5 折叠钮（M6 R4 已删）→ 折叠机制整套退役反向钉（DOM 无钮 / body 不挂折叠态 class）
       #6 mousemove 序列：球→环带空隙→环项→范围外（含贴角钳制环心情形）
    用法：node _check_v28.js [asar|zip 路径]
    A-META（注释毒化元检查，与既有负向断言并列）：扫描本脚本自身的否定断言（`!/pat/.test(` 形态），
@@ -86,20 +86,16 @@ ok(/document\.body\.dataset\.preview !== 'on'\) return;[\s\S]{0,200}const seq = 
   || R.includes('if (seq !== previewSeq) return;'),
   '#3 renderPreview 保留 previewSeq 最新帧守卫（补渲覆盖启动空帧的前提）');
 
-console.log('  --- A4. #5 折叠作用域 ---');
-// v2.9 用户验证反馈（2026-09-22 两轮拍板）：折叠作用域收窄——路径行/工具区/类型工具列收，
-// 文档窗格（.pane = #tree/#list/#todo-pane）**不再随折叠收**（撤销 v2.8 #5 对 .pane 的扩展）
-// v2.16 M2-b2b：#lib-path 已撤下侧栏 → 从折叠作用域清单删除该条（保留 #side-tools / #type-dock）。
-for (const sel of ['body.side-tools-folded #side-tools', 'body.side-tools-folded #type-dock']) {
-  ok(S.includes(sel + ' {') || S.includes(sel + '{'), '#5 折叠选择器覆盖：' + sel);
+console.log('  --- A4. #5 折叠作用域（v2.16 M6 R4：折叠钮删除 → 机制整套退役）---');
+// v2.16 M6 R4：侧栏内容折叠钮（用户拍板「没用」）已删 → 整套折叠机制（容器 / class / 持久化键 / 三条函数）退役。
+//   原「折叠作用域 / 过渡走 Token / 持久化 / 文案」四条正向判据前提消失，改反向钉：机制 0 残留（含注释）。
+{
+  const GONE = ['btn-lib-path', 'lib-caret', 'lib-row', 'side-tools-folded', 'sidebarPanelFold', 'toggleSideFold', 'applySideFold', 'ensureSideToolsOpen'];
+  ok(GONE.every((t) => H.indexOf(t) < 0 && R.indexOf(t) < 0 && S.indexOf(t) < 0),
+    '#5 ★ M6 R4 折叠机制 ' + GONE.length + ' 标识符在 index.html/renderer.js/styles.css 全 0 命中（含注释）');
+  ok(H.indexOf('id="side-tools"') >= 0 && !/body\.side-tools-folded/.test(S),
+    '#5 ★ M6 R4 #side-tools 常显仍在、折叠态选择器已全删');
 }
-ok(!/body\.side-tools-folded \.pane/.test(S), '#5 文档窗格不随折叠收（side-tools-folded 不触碰 .pane）');
-ok(/#side-tools \{[\s\S]{0,300}?transition:[\s\S]{0,200}?var\(--motion-normal\)/.test(S)
-  && /#type-dock \{[\s\S]{0,600}?transition:[\s\S]{0,300}?var\(--motion-normal\)/.test(S),
-  '#5 折叠过渡走 Token（--motion-normal/--ease-inout），无字面量时长/缓动');
-ok(/function toggleSideFold\(\) \{[\s\S]{0,200}?persist\(\{ sidebarPanelFold/.test(R),
-  '#5 折叠状态持久化（settings.sidebarPanelFold）');
-ok(/收起侧栏内容/.test(R) && /展开侧栏内容/.test(R), '#5 折叠钮文案同步新作用域');
 
 // M5-a ★：A5「#6 FAB hover 命中区」+ A6「#7 悬浮球移入波纹」整组随 v2.16 M5-a #fab 退役移除
 //   （FAB_RING_R / fabRingCenter / fabPlaceItems / .fab-ball / .fab-* 已全部从 styles.css / renderer.js 清零）。
@@ -583,20 +579,14 @@ const F = (name) => sandbox[name];
   ok(!releasedBubble || !releasedBubble.classList.contains('pending'),
     '#2/S2 中止后气泡不再停在「生成中…」（pending 态已收尾）');
 
-  // ---------- #5 折叠作用域 ----------
-  console.log('\n--- C3. #5 侧栏折叠作用域 ---');
-  ok(sandbox.document.body.classList.contains('side-tools-folded') === false, '#5 初始未折叠');
-  elById('btn-lib-path').click();
-  ok(sandbox.document.body.classList.contains('side-tools-folded') === true, '#5 折叠钮一次收起（body 挂 side-tools-folded）');
-  ok(elById('btn-lib-path').title.includes('类型') && !elById('btn-lib-path').title.includes('文档列表'),
-    '#5 钮文案声明新作用域（含类型工具列、不含文档列表）');
-  await sleep(500); // persist 400ms 防抖
-  ok(apiCalls.some((c) => c.name === 'setSettings' && c.args[0] && c.args[0].sidebarPanelFold === true),
-    '#5 折叠态持久化（setSettings sidebarPanelFold=true）');
-  F('ensureSideToolsOpen')(); // Ctrl+F / 悬浮球搜索入口依赖的展开语义
-  ok(sandbox.document.body.classList.contains('side-tools-folded') === false, '#5 ensureSideToolsOpen 在折叠态自动展开');
-  elById('btn-lib-path').click();
-  ok(sandbox.document.body.classList.contains('side-tools-folded') === true, '#5 再点再折（开合可反复）');
+  // ---------- #5 折叠作用域（v2.16 M6 R4：折叠钮删除 → 机制退役，改行为级反向钉） ----------
+  console.log('\n--- C3. #5 侧栏折叠机制退役（M6 R4） ---');
+  // 注：本 harness 的 elById 对任意 id 自动造节点 → 「钮不存在」以源/结构层判据为准（见 A4）；
+  //   行为层只验证启动后 body 不挂折叠态 class（无任何代码路径再触发折叠）。
+  ok(H.indexOf('btn-lib-path') < 0 && H.indexOf('id="side-tools"') >= 0,
+    '#5 ★ M6 R4 index.html 无折叠钮、#side-tools 仍在（源层反向钉）');
+  ok(sandbox.document.body.classList.contains('side-tools-folded') === false,
+    '#5 ★ M6 R4 启动后 body 不挂折叠态 class（机制已删）');
 
   // ---------- #6 FAB hover 命中序列：已随 v2.16 M5-a #fab 退役移除（反向钉见 _check_v27.js） ----------
   // ---------- #4 待办视图：渲染 / 筛选 / 折叠 / 键盘 / 写闸协调 ----------
