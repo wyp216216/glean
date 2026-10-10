@@ -119,7 +119,9 @@ ok(R.includes("el('ai-new-chat').addEventListener('click'"), 'renderer.js：绑�
 // 仍然守住的两条硬红线：① aiChat 契约不变（messages 仍为第 2 参、单点调用）；
 //   ② 历史不流入任何 IPC、不写文件（只走 localStorage）。
 section('F. 契约：aiChat 不变 + 历史只落 localStorage（v2.17 改）');
-ok(runAiBody.includes('window.api.aiChat(aiBusyReqId, messages)'), 'aiChat 契约未变（messages 仍为第 2 参）', '');
+// v2.17：第 3 参（工具开关）加入后，messages 仍是第 2 参 → 契约是**扩参不是改参**；
+//   且此时必须由渲染层决定下发（开关关着传 undefined → 主进程 normalizeRunOpts 关工具）。
+ok(runAiBody.includes('window.api.aiChat(aiBusyReqId, messages, aiChatOpts())'), 'aiChat 契约：messages 仍为第 2 参，第 3 参 = 工具开关', '');
 ok((runAiBody.match(/window\.api\.aiChat\(/g) || []).length === 1, 'runAi 内 aiChat 调用唯一（未新开旁路）', '');
 ok(R.includes("const AI_CHAT_LOG_KEY = 'glean-ai-chat-log-v1';"), 'v2.17：会话历史键 = glean-ai-chat-log-v1', '');
 ok(/localStorage\.setItem\(AI_CHAT_LOG_KEY/.test(R), '唯一落盘 = aiChatLogSave → localStorage', '');
@@ -158,6 +160,10 @@ hasTeeth('新会话清空历史', (s) => {
 
 hasTeeth('会话历史落 localStorage（v2.17 契约）', (s) => /localStorage\.setItem\(AI_CHAT_LOG_KEY/.test(s),
   R, R.replace('localStorage.setItem(AI_CHAT_LOG_KEY, JSON.stringify(list));', 'void 0;'));
+// ★ 必须用全局替换：该调用在 renderer 里有**两处**（runAi / runAiNewDoc），
+//   只用字符串参数的 String.replace 会漏掉第二处 → 变异后谓词仍真 → 牙齿是死的。
+hasTeeth('aiChat 第 3 参 = 工具开关（v2.17 扩参）', (s) => s.includes('window.api.aiChat(aiBusyReqId, messages, aiChatOpts())'),
+  R, R.replace(/window\.api\.aiChat\(aiBusyReqId, messages, aiChatOpts\(\)\)/g, 'window.api.aiChat(aiBusyReqId, messages)'));
 
 // ---------- 收口 ----------
 console.log('\n===== 结果：' + pass + ' pass / ' + fail + ' fail =====');

@@ -147,7 +147,7 @@ section('E. 阅读态不再拒绝写入（问题 3）');
 section('F. 问题 4：不复述原文 / 不编造实时信息');
 ok(/const AI_NO_NET = /.test(R) && /你没有联网能力/.test(R), 'AI_NO_NET 常量存在', '');
 ok(/const AI_SYSTEM = '你是 Markdown 文档编辑助手。' \+ AI_NO_NET/.test(R), 'AI_SYSTEM 拼入无联网纪律（文档作用域）', '');
-ok(/'你是通用问答助手，直接回答用户的问题，不要客套、不要包裹代码围栏。' \+ AI_NO_NET/.test(R), '通用问答作用域同样拼入', '');
+ok(/'你是通用问答助手，直接回答用户的问题，不要客套、不要包裹代码围栏。' \+ \(aiNetToolsOn\(\) \? AI_NO_NET_ONLINE : AI_NO_NET\)/.test(R), '通用问答作用域同样拼入（v2.17 起按联网开关分流）', '');
 ok(/绝不把用户文档的原文当成结果返回/.test(R), '明写「不得把文档原文当结果返回」', '');
 {
   // 纯函数 aiDiffIsSame 实跑
