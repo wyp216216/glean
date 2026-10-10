@@ -886,7 +886,10 @@ body.topbar-secondary-folded #btn-topbar-fold .fold-ico { transform: scaleX(-1);
   position: absolute;
   top: 100%;
   right: 0;
-  z-index: 31; /* 顶栏衍生层：与 .topbar-stash(31) 同层，高于 #ctx-menu(30)，低于 .ai-pane(32) */
+  z-index: 31; /* 顶栏衍生层：与 .topbar-stash(31) 同层，高于 #ctx-menu(30)。
+                  v2.16 M6 R5 订正：原注释「低于 .ai-pane(32)」已失效 —— M5-b1 起 .ai-pane 为 in-flow
+                  一等栏（position:relative，无 z-index）→ 本托盘(31)实际浮于 AI 栏**之上**（真机
+                  elementFromPoint 实测：托盘中心命中其自身，未被 AI 栏遮挡）。 */
   display: flex;
   flex-direction: column;
   align-items: stretch;
