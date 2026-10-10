@@ -19,6 +19,9 @@ const path = require('path');
 const { spawn, execFile } = require('child_process'); // v2.13 M1.4：自检以子进程拉起被测 MCP server
 // v2.13 M1.2：MCP 工具真源（工具集 6 项；toolDefs() 为纯函数，不依赖 settings/electron）
 const { createGleanTools } = require('../tools/glean-tools');
+// v2.17：联网工具（热搜 / 抓网页）。主进程执行、渲染层零网络权限的边界不变；
+//   sideEffect='network' → 审批闸门**必须**放行（用户逐次/会话/长期授权），绝不静默联网。
+const { createNetTools } = require('../tools/net-tools');
 // v2.13 M2.2：工具注册表（单一真源，M2.1 交付；命名空间/冲突裁决/execute 超时）
 const { createToolRegistry } = require('../tools/registry');
 
@@ -107,6 +110,8 @@ const TOOL_DETAIL_MAX = 64;           // ai:tool:detail 在途原文条数上限
 // §7.4 单次工具执行默认超时。与 tools/registry.js 的 DEFAULT_TIMEOUT_MS 同值 30000；
 // 本地声明而非从 registry 取：M2.1 文件已冻结发布（68 条门禁），不为本地复用新增导出
 const TOOL_TIMEOUT_MS = 30000;
+// v2.17 联网工具：单跳 10s ×（最多 3 跳重定向）+ 两榜串行 → 留 20s 余量（仍低于 registry 默认 30s 的上限语义）
+const NET_TOOL_TIMEOUT_MS = 20000;
 
 /**
  * §7.2 安全硬规则：danger 级禁 always / 禁 session → 强制回退 once（双保险，防前端被绕过）。
@@ -474,6 +479,28 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
         handler: async (args) => {
           const out = gt.callTool('append_diary', args || {});
           if (out == null) return { content: [{ type: 'text', text: '工具未实现：append_diary' }] };
+          return { content: out.content };
+        },
+      });
+    }
+    // v2.17：联网工具（net.hot_news / net.fetch_url）。sideEffect='network' →
+    //   registry.execute 的审批闸门只对 'read' 免审批，故这两只**每次都要用户点头**
+    //   （可用既有「本次会话允许 / 总是允许」授权粒度）。默认不下发（select 缺省只给 read 内建）。
+    const netTitles = { hot_news: '读取热搜榜', fetch_url: '抓取网页' };
+    const nt = createNetTools({ diag });
+    for (const d of nt.toolDefs()) {
+      toolRegistry.register({
+        id: 'net.' + d.name,
+        title: netTitles[d.name] || d.name,
+        description: d.description,
+        inputSchema: d.inputSchema,
+        source: 'builtin',
+        serverId: null,
+        sideEffect: 'network',
+        timeoutMs: NET_TOOL_TIMEOUT_MS,
+        handler: async (args) => {
+          const out = await nt.callTool(d.name, args || {});
+          if (out == null) return { content: [{ type: 'text', text: '工具未实现：' + d.name }] };
           return { content: out.content };
         },
       });

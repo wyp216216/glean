@@ -5001,7 +5001,13 @@ const AI_ACTION_LABEL = { continue: '续写', rewrite: '改写', summarize: '总
 const AI_NO_NET = '你没有联网能力，不能查询新闻 / 天气 / 股价 / 赛事等实时信息：'
   + '遇到这类要求，直接说明你无法联网获取，绝不编造，也绝不把用户文档的原文当成结果返回；'
   + '如果用户只是想把这类信息记进文档，就给出待填写的结构并注明需要用户自己补充。';
+// v2.17：开了「联网查资料」开关时的口径 —— 这时模型手里确实有 net.hot_news / net.fetch_url，
+//   必须鼓励它先取真实数据（并保留「取不到就说取不到」的纪律），否则又会退回凭记忆编造。
+const AI_NO_NET_ONLINE = '你已开启联网工具（读取热搜榜 / 抓取网页）：用户要新闻、热搜、实时信息或你给出的链接时，'
+  + '必须先调用工具取回真实数据，再据实整理；工具返回什么就写什么，取不到就明说取不到，绝不凭记忆编造。';
 const AI_SYSTEM = '你是 Markdown 文档编辑助手。' + AI_NO_NET
+  + '直接输出处理后的 Markdown 正文，不要解释、不要客套、不要包裹代码围栏。';
+const AI_SYSTEM_NET = '你是 Markdown 文档编辑助手。' + AI_NO_NET_ONLINE
   + '直接输出处理后的 Markdown 正文，不要解释、不要客套、不要包裹代码围栏。';
 
 let aiCfg = { provider: '', keyRequired: false, baseUrl: '', model: '', hasKey: false, keyTail: '' };
@@ -5077,6 +5083,17 @@ function aiChatLogClearAll() { aiChatLogSave([]); aiChatSession = null; }
 function aiReady() { return !!((!aiCfg.keyRequired || aiCfg.hasKey) && aiCfg.baseUrl && aiCfg.model); }
 // v2.17：直接写入开关（settings.aiDirectWrite；默认关 = 仍走变更预览确认）
 function aiDirectWriteOn() { return settings.aiDirectWrite === true; }
+// v2.17：联网查资料开关（settings.aiNetTools；默认关）
+function aiNetToolsOn() { return settings.aiNetTools === true; }
+// 下发给主进程的工具清单（只在开关打开时下发；id 见 ai/index.js 的注册名）
+const AI_CHAT_TOOL_IDS = [
+  'glean.list_docs', 'glean.search_notes', 'glean.read_note', 'glean.recent_notes', 'glean.list_diary',
+  'net.hot_news', 'net.fetch_url',
+];
+// 关着 → 返回 undefined：ai:chat 第 3 参缺省 → 主进程 normalizeRunOpts 关工具 → 与 v2.16 逐字节等价
+function aiChatOpts() {
+  return aiNetToolsOn() ? { enableTools: true, tools: AI_CHAT_TOOL_IDS.slice() } : undefined;
+}
 
 // 作用域：编辑模式且有选区 → 选中文本；否则整篇。
 // v2.9 P4-B 作用域降级：待办视图 → 当前清单文本（**只读**，结果只给复制不给写入）；
@@ -5728,11 +5745,17 @@ function aiToolRiskMeta(sideEffect, args) {
     return { level: 'write', tone: 'warn', icon: '⚠', badge: '写入操作 · 将修改 ' + nTxt + ' 个文件', impact: '将修改 ' + nTxt + ' 个文件' };
   }
   if (lv === 'network') {
+    // v2.17：network 档此前一律按「写入 + 联网」措辞 → 对**纯联网**工具（net.hot_news /
+    //   net.fetch_url，不碰任何文件）会谎报「写入操作 · 将修改 未知数量 个文件」。
+    //   改为：只有参数里真有文件影响数时才提文件；纯联网明说「不修改本地文件」。
     const dom = aiToolDomainOf(args);
+    const n = aiToolImpactFiles(args);
+    const writes = (n !== null && n > 0);
+    const head = writes ? ('写入操作 · 将修改 ' + nTxt + ' 个文件 · 会联网') : '联网读取 · 会发出网络请求，不修改本地文件';
     return {
       level: 'network', tone: 'warn', icon: '⚠🌐',
-      badge: '写入操作 · 将修改 ' + nTxt + ' 个文件 · 会联网' + (dom ? ('（外发至 ' + dom + '）') : ''),
-      impact: '将修改 ' + nTxt + ' 个文件 · 外发至 ' + (dom || '未知域名'),
+      badge: head + (dom ? ('（外发至 ' + dom + '）') : ''),
+      impact: (writes ? ('将修改 ' + nTxt + ' 个文件 · ') : '') + '外发至 ' + (dom || '未知域名'),
     };
   }
   return {
@@ -6455,8 +6478,8 @@ async function runAi(kind, cmd) {
   // v2.10 块 A/C：选中专家 → system 换专家人设（四种作用域下选择器都可用）；
   //   引用文档拼进本次请求（单文件 8K 字主进程截断、总量 24K 字渲染层截断）；ai:chat 契约不变（纯文本）。
   let sys = (s.readonly && !s.text)
-    ? '你是通用问答助手，直接回答用户的问题，不要客套、不要包裹代码围栏。' + AI_NO_NET
-    : AI_SYSTEM;
+    ? ('你是通用问答助手，直接回答用户的问题，不要客套、不要包裹代码围栏。' + (aiNetToolsOn() ? AI_NO_NET_ONLINE : AI_NO_NET))
+    : (aiNetToolsOn() ? AI_SYSTEM_NET : AI_SYSTEM);
   let userText = s.text ? (instr + '\n\n---\n\n' + s.text) : instr;
   const v210notes = [];
   const agentSys = await buildAiAgentContent(v210notes);
@@ -6473,7 +6496,8 @@ async function runAi(kind, cmd) {
     { role: 'user', content: userText },
   ];
   try {
-    const res = await window.api.aiChat(aiBusyReqId, messages);
+    // v2.17：第 3 参 = 工具开关（「联网查资料」开着才下发；关着传 undefined → 与旧行为逐字节等价）
+    const res = await window.api.aiChat(aiBusyReqId, messages, aiChatOpts());
     aiStreamHandler = null;
     if (!res || !res.ok) {
       // v2.8 S2：主动中止（关面板 / 点停止 → code 1007「已中止生成」）静默收尾为中性气泡，
@@ -6849,6 +6873,17 @@ if (aiDirectCb) {
   aiDirectCb.addEventListener('change', () => {
     persist({ aiDirectWrite: aiDirectCb.checked === true });
     toast(aiDirectCb.checked ? '已开启「直接写入」：AI 结果免确认落文档' : '已关闭「直接写入」：AI 结果先出变更预览');
+  });
+}
+// v2.17：联网查资料开关（默认关；开启后每轮对话下发热搜 / 抓网页工具，联网动作仍需逐次审批）
+const aiNetCb = el('ai-net-tools');
+if (aiNetCb) {
+  aiNetCb.checked = aiNetToolsOn();
+  aiNetCb.addEventListener('change', () => {
+    persist({ aiNetTools: aiNetCb.checked === true });
+    toast(aiNetCb.checked
+      ? '已开启「联网查资料」：AI 可调用热搜 / 抓网页工具（每次联网会先让你确认）'
+      : '已关闭「联网查资料」：AI 回到纯文档编辑');
   });
 }
 el('ai-quick').addEventListener('click', (e) => {
@@ -8232,7 +8267,8 @@ async function runAiNewDoc() {
     { role: 'user', content: '请围绕以下主题 / 要求写一篇 Markdown 文档：\n\n' + topic },
   ];
   try {
-    const res = await window.api.aiChat(aiBusyReqId, messages);
+    // v2.17：第 3 参 = 工具开关（「联网查资料」开着才下发；关着传 undefined → 与旧行为逐字节等价）
+    const res = await window.api.aiChat(aiBusyReqId, messages, aiChatOpts());
     aiStreamHandler = null;
     if (!res || !res.ok) {
       if (aiBusyReqId === aiAbortedReqId || (res && res.code === 1007)) {

@@ -254,6 +254,11 @@
           <input type="checkbox" id="ai-direct-write" />
           <span>直接写入（免确认）</span>
         </label>
+        <!-- v2.17：联网查资料开关（默认关）——开启后本轮对话可调用热搜 / 抓网页工具（每次联网仍需你点头） -->
+        <label id="ai-net-row" class="ai-direct-row" title="开启后 AI 可调用「读取热搜榜 / 抓取网页」工具查实时资料；每次联网都会先弹审批卡，由你决定放行还是拒绝">
+          <input type="checkbox" id="ai-net-tools" />
+          <span>联网查资料（查新闻 / 打开链接）</span>
+        </label>
         <!-- v2.15 M2：「我的指令」（自定义 Prompt 模板）——全部就地展开，零弹层 -->
         <div id="ai-prompt-row" class="ai-prompt-row">
           <label class="ai-prompt-label" for="ai-my-prompt-sel">指令</label>
