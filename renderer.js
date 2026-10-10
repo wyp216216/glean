@@ -4800,6 +4800,13 @@ const CMD_ITEMS = [
   { id: 'view-todo',    group: '视图', label: '待办事项',           hint: '',             alias: '待办 任务 todo',           run: () => enterTypeView('todo') },
   { id: 'zen',          group: '视图', label: '无干扰模式 开/收',   hint: 'Ctrl+Shift+Z', alias: '无干扰 禅 专注 zen',       run: () => toggleZen() },
   { id: 'ai',           group: 'AI',   label: 'AI 助手面板 开/收',  hint: 'Ctrl+Shift+A', alias: 'AI 助手 面板 ai',          run: () => toggleAiPane() },
+  // v2.16 M5-a：#fab 退役后，原 FAB_ACTIONS 中命令面板缺失的 5 项入口在此补齐（能力零丢失）。
+  //   ★ 命令面板平铺渲染，数组位置不影响分组显示（每行自带 group 标签）。
+  { id: 'save',        group: '文件', label: '保存',         hint: 'Ctrl+S',       alias: '保存 save',                  needEdit: true, run: () => save() },
+  { id: 'search',      group: '文件', label: '搜索文档',     hint: 'Ctrl+Shift+F', alias: '搜索 查找 文档 search find',   run: () => { ensureSideToolsOpen(); searchEl.focus(); searchEl.select(); } },
+  { id: 'diary-today', group: '视图', label: '打开今天日记', hint: '',             alias: '今天 日记 today diary',        run: () => diaryEnsure(todayISOStr()) },
+  { id: 'random',      group: '视图', label: '随机打开一篇', hint: '',             alias: '随机 random',                  run: () => { const b = el('btn-random'); if (b) b.click(); } },
+  { id: 'top',         group: '视图', label: '回到顶部',     hint: '',             alias: '顶部 回到顶部 top scroll',     run: () => readerEl.scrollTo({ top: 0, behavior: 'smooth' }) },
 ];
 
 // v2.16 M4-4：承接被删的「插入 ▾」——把 MD_SYNTAX 全部项生成为命令面板「插入」分组条目。
