@@ -2584,7 +2584,7 @@ libSelect.addEventListener('change', async () => {
   activeLibId = libSelect.value;
   await window.api.setActiveLibrary(activeLibId);
   // v2.16 M2-b2b：原「切库后自动展开路径行 3s 收」已随 #lib-path 撤下 → 机制删除；
-  //   切库后路径的新落点是 #lib-select 的 title（由下方 refresh() 统一刷新，见 3256 附近）。
+  //   切库后路径的新落点是 #lib-select 的 title（由下方 refresh() 统一刷新，见 3238 附近）。
   currentRel = null;
   expanded.clear();
   clearAiRefs(); // v2.10 C：引用 rel 属于旧库，切库即清（不产生跨库悬空引用）

@@ -190,24 +190,9 @@ ok(/TOPBAR_SECONDARY/.test(ren) && /applyTopbarCompact/.test(ren) && /buildMoreM
   && /toggleTopbarCompact/.test(ren), 'R1 renderer 折叠三函数 + 次级清单');
 ok(/topbarCompact: true/.test(main) && /topbarCompact: true/.test(ren), 'R1 settings.topbarCompact 默认双写');
 // R2 库路径折叠
-// v2.16 M2-b2b：#lib-path 常显行已撤下侧栏（路径收进 #lib-select 的 title）→ 原「#lib-path.open 折叠态」
-//   判据前提消失：改为仍钉箭头钮（HTML + .lib-caret 基规则）+ 反向钉 HTML 无 #lib-path 残留
-//   + 正向钉「＋库」新落点已有样式。★ 属「源码新鲜度」类 → drifted 时记 SKIP（本文件既有口径）。
-if (drifted) {
-  sk('R2 HTML 箭头钮 + 无 #lib-path 残留 + 新落点样式', '产物快照早于本批 #lib-path 拆除；出包后重跑转 PASS');
-} else {
-  ok(/id="btn-lib-path"/.test(html) && /lib-caret/.test(css) && !/id="lib-path"/.test(html)
-    && /\.tb-left > #btn-add-lib/.test(css),
-    'R2 HTML 箭头钮 + .lib-caret 基规则 + 无 #lib-path 残留 + 新落点样式');
-}
-// v2.16 M2-b2b：路径行开合机制已随 #lib-path 撤下删除（title 为原生 tooltip，无展开/收起态）
-//   → 反向钉：机制不存在 + 「#btn-lib-path」引用仍在。同样属「源码新鲜度」类 → drifted 时 SKIP。
-if (drifted) {
-  sk('R2 renderer 折叠机制已删（无 toggleLibPath/libPathTimer）', '产物快照早于本批改动；出包后重跑转 PASS');
-} else {
-  ok(!/toggleLibPath/.test(ren) && !/libPathTimer/.test(ren) && /el\('btn-lib-path'\)/.test(ren),
-    'R2 renderer 折叠机制已删（无 toggleLibPath/libPathTimer）+ #btn-lib-path 引用仍在');
-}
+ok(/id="btn-lib-path"/.test(html) && /lib-caret/.test(css) && /#lib-path\.open/.test(css),
+  'R2 HTML 箭头 + CSS 折叠态');
+ok(/toggleLibPath/.test(ren) && /libPathTimer/.test(ren), 'R2 renderer toggleLibPath 与自动收');
 // R3 悬浮球 12 项
 ok(/FAB_ACTIONS/.test(ren) && /const R = 96/.test(ren), 'R3 FAB 半径 R=96');
 // v2.9 P4-B：FAB 换项——「快捷键一览」(shortcuts) 下架换入 AI (ai)，仍 12 项
@@ -320,22 +305,11 @@ ok(/\.list-enter \.item\.active \{\s*animation: none;\s*\}/.test(css), 'D1 activ
 ok(/max-height: calc\(100vh - 56px\);/.test(css) && /const maxH = Math\.max\(160, window\.innerHeight - 56\)/.test(ren),
   'D2 快捷键面板限高（CSS + JS 双钳制）');
 // D3
-// v2.16 M2-b2b：.lib-path 规则整段已删 → 反向钉 CSS 无死选择器残留。★ 源码新鲜度类 → drifted 时 SKIP。
-if (drifted) {
-  sk('D3 .lib-path 规则已删（无死选择器残留）', '产物快照早于本批 styles.css 改动；出包后重跑转 PASS');
-} else {
-  ok(!/\.lib-path \{/.test(css), 'D3 .lib-path 规则已删（无死选择器残留）');
-}
+ok(/\.lib-path \{[\s\S]{0,300}?text-overflow: ellipsis;/.test(css) && !/\.lib-path \{[\s\S]{0,300}?word-break: break-all;/.test(css),
+  'D3 路径行常显单行截断（去 word-break）');
 {
-  // v2.16 M2-b2b：#lib-path 已不存在 → 原「#lib-path 在 #side-tools 之前」判据前提消失；
-  //   改为「#lib-path 已不在 index.html」+「＋库 已在新落点（#lib-select 之后）」。源码新鲜度类 → drifted 时 SKIP。
-  if (drifted) {
-    sk('D3 #lib-path 已不在 index.html + #btn-add-lib 在新落点', '产物快照早于本批 index.html 改动；出包后重跑转 PASS');
-  } else {
-    const libSelAt = html.indexOf('id="lib-select"'), addAt = html.indexOf('id="btn-add-lib"');
-    ok(html.indexOf('id="lib-path"') < 0, 'D3 #lib-path 已不在 index.html（整行删除）');
-    ok(libSelAt >= 0 && addAt > libSelAt, 'D3 #btn-add-lib 在新落点（#lib-select 之后，顶栏左区）');
-  }
+  const libAt = html.indexOf('id="lib-path"'), toolsAt = html.indexOf('id="side-tools"');
+  ok(libAt >= 0 && toolsAt > libAt, 'D3 #lib-path 移出 #side-tools（不再随工具区折叠被藏）');
 }
 // R2 AI
 ok(/aiGetConfig:/.test(pre) && /aiSetConfig:/.test(pre) && /aiTest:/.test(pre)
