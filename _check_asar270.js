@@ -3,7 +3,24 @@
    v2.9 P2：默认目标改为「自动选 build-tmp 下最新的 app-2.*.asar」——
    原默认 app-2.7.0.asar 已落后两个版本，而本脚本断言组早已扩到 v2.9（db/ + 33 IPC），
    写死旧版只会一路红，还会在 read('db/db.js') 处直接抛。
-   用法：node _check_asar270.js [asar 路径]（缺省自动选最新；显式传路径可跑历史版本） */
+   用法：node _check_asar270.js [asar 路径]（缺省自动选最新；显式传路径可跑历史版本）
+
+   ★ v2.17 重基线（本文件是全家族里唯一「自动选最新 asar」的门 → 每次出包都必须跟一次）：
+     本批出包目标 = build-tmp/app-2.17.0.asar，而本脚本 26 条断言仍是 v2.9 口径，
+     断的全是 **v2.16/v2.17 主动退役** 的东西 → 26 条真红。逐条核实源码现状后按下面原则重基线：
+       ① 退役项 → 改**反向钉**（「零残留」断言，形态照抄 _check_v27.js:343-349，保证两处口径一致）；
+       ② 迁移项 → 断言**随实现搬家**（MCP 工具集 → tools/glean-tools.js；库路径 → #lib-select.title）；
+       ③ 口径变化项 → **收紧计数口径**（woff2 从「全包 3」收到「fonts/ 下 3」）；
+       ④ 一律**不删断言**：每条都必须仍有牙，且补一条「能力替身」正向钉（防止退役时把邻居一起删掉）。
+     已核实（本轮 grep 实测，源码与 asar 快照一致）：
+       - FAB 全家 0 残留（源码侧仅 4 处注释提到「已退役」——正是本项目「自我说明注释被 grep 误判」的老坑，
+         故反向钉一律用 _check_v27.js 同族正则，不用裸词）；替身 = #cmd-palette / #cmd-trigger / Ctrl+K
+       - #lib-path 折叠退役（btn-lib-path / lib-caret / toggleLibPath / libPathTimer 全 0 残留）；
+         库完整路径改由 #lib-select 的 title 承载；#lib-path 这个 id 只剩 mcp-lib-path 一处（index.html:434）
+       - 工具区整块折叠退役（sidebarPanelFold / side-tools-folded / ensureSideToolsOpen 全 0 残留）；
+         #side-tools 恒常显；侧栏改 settings.sidebarLevel 三档（0 卡片列 / 1 圆标条 / 2 全隐）
+       - ai/index.js 5 条 IPC → 15 条
+       - MCP 工具集自 mcp-server.js 抽到 tools/glean-tools.js（v2.13 M1.5），越库守卫随迁（唯一真源） */
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -126,9 +143,20 @@ ok(/glean-mcp\.cmd/.test(main) && /glean\.cmd/.test(main), 'CLI shim 生成逻�
 ok(/diary:ensure/.test(main), 'main.js diary:ensure 通道');
 ok(/ELECTRON_RUN_AS_NODE/.test(main), 'shim 设置 ELECTRON_RUN_AS_NODE');
 ok(/initialize[\s\S]{0,400}2024-11-05/.test(mcp), 'MCP initialize 握手');
-ok(/append_diary/.test(mcp) && /list_docs/.test(mcp) && /search_notes/.test(mcp)
-  && /read_note/.test(mcp) && /recent_notes/.test(mcp) && /list_diary/.test(mcp), 'MCP 6 工具齐备');
-ok(/startsWith\(root \+ path\.sep\)/.test(mcp), '越库防护（路径前缀校验）');
+// v2.17 重基线：v2.13 M1.5 把工具定义从 mcp-server.js 抽到 tools/glean-tools.js，
+// mcp-server.js 只留协议层 + `require('./tools/glean-tools')` 注入。
+// 断言随实现搬家，并从「mcp-server 源码里出现工具名」**升级为三段式**：
+//   本体在包内（v2.2 #1 教训：只进 build.files 列表不算数）+ 被 require 引入（链路闭合）+ 六 tool 定义齐备。
+// 原断言在 mcp-server.js 里 grep 工具名之所以能过，是因为那时定义就在那儿；现在再这么写会一路假红。
+const gtOk = list.includes('/tools/glean-tools.js');
+const gt = gtOk ? read('tools/glean-tools.js') : '';
+ok(gtOk && /require\('\.\/tools\/glean-tools'\)/.test(mcp),
+  '★ MCP 工具集本体 tools/glean-tools.js 在包内，且被 mcp-server.js require 引入（链路闭合）');
+ok(['list_docs', 'search_notes', 'read_note', 'recent_notes', 'list_diary', 'append_diary']
+  .every((n) => new RegExp("name: '" + n + "'").test(gt)), 'MCP 6 工具齐备（name 字面量定义在 glean-tools.js）');
+// 越库守卫是**唯一真源**：只许在 glean-tools.js 里存在，mcp-server.js 侧不得留第二份（否则两处口径会漂）。
+ok(/startsWith\(root \+ path\.sep\)/.test(gt) && !/startsWith\(root \+ path\.sep\)/.test(mcp),
+  '越库防护（路径前缀校验）—— 单一定义点，随工具集搬入 glean-tools.js');
 ok(/diaryEnsure/.test(pre) && /onOpenRel/.test(pre), 'preload v2.4 两通道');
 // v2.9 P1 校正：v2.7 的 27 条 → v2.8 加 todo:scan/todo:toggle（2）→ 29；v2.9 P1 加 stats:*（4）→ 33。
 // （v2.8 那两条当时没同步到这个脚本，因为本轮「先不出包」没跑打包链；此处一次性校正到位。）
@@ -141,9 +169,19 @@ ok(/sidebarCollapsed/.test(main) && /topbarCollapsed/.test(main) && /diaryTempla
 ok(/sidebar-collapsed/.test(css) && /topbar-collapsed/.test(css), 'CSS 收纳态');
 ok(/edge-hotzone/.test(css) && /-webkit-app-region: drag/.test(css.split('edge-hotzone')[1] || ''),
   '热区接管拖拽区');
-ok(/fab-ball/.test(css) && /fab-item/.test(css) && /#fab-menu/.test(css), '悬浮球样式');
-ok(/glean\.fab\.pos/.test(ren), '悬浮球位置记忆');
-ok(/id="fab"/.test(html) && /fab-ball/.test(html) && /sidebar-hotzone/.test(html), 'HTML 骨架');
+// v2.17 重基线：v2.16 M5-a 主动退役 #fab 悬浮球（DOM/CSS/JS 三处全拆，12 项入口迁 Ctrl+K 命令面板）。
+// 三条正向断 → 改「零残留」**反向钉**，正则形态逐字照抄 _check_v27.js:343-349（同族门禁口径必须一致，
+// 否则两处一松一紧，退役项会在两边的结论里打架）。
+// 再加两条**能力替身**正向钉：退役必须补位，且不得误伤邻居（sidebar/topbar 热区是独立能力）。
+ok(!/\.fab-ball|\.fab-item|#fab\b|#fab-menu|#fab-mask/.test(css), 'C1 悬浮球样式已退役（v2.16 M5-a 反向钉）');
+ok(ren.indexOf('glean.fab.pos') < 0, 'C1 悬浮球位置记忆已退役（v2.16 M5-a 反向钉）');
+ok(html.indexOf('id="fab"') < 0 && html.indexOf('fab-ball') < 0 && html.indexOf('fab-menu') < 0,
+  'C1 HTML #fab 子树已退役（v2.16 M5-a 反向钉）');
+ok(/id="sidebar-hotzone"/.test(html) && /id="topbar-hotzone"/.test(html),
+  '★ 边缘热区两条未被误删（FAB 退役不得误伤邻居；v2.4 C1-C3 能力仍在）');
+ok(/id="cmd-palette"/.test(html) && /id="cmd-trigger"/.test(html) && /\.cmd-palette \{/.test(css)
+  && /cmdPaletteEl = el\('cmd-palette'\)/.test(ren),
+  '★ FAB 能力替身：Ctrl+K 命令面板（#cmd-trigger / #cmd-palette）三处齐备，12 项入口零丢失');
 
 // 四级 C：v2.4 F1 日记 + wiki + F2 脑图（保持项）
 // v2.9 P2：日记入口从 .view-toggle 迁到 #type-dock 第一行（UI 规范块 E §E1），此锚随之内翻——
@@ -190,15 +228,41 @@ ok(/TOPBAR_SECONDARY/.test(ren) && /applyTopbarCompact/.test(ren) && /buildMoreM
   && /toggleTopbarCompact/.test(ren), 'R1 renderer 折叠三函数 + 次级清单');
 ok(/topbarCompact: true/.test(main) && /topbarCompact: true/.test(ren), 'R1 settings.topbarCompact 默认双写');
 // R2 库路径折叠
-ok(/id="btn-lib-path"/.test(html) && /lib-caret/.test(css) && /#lib-path\.open/.test(css),
-  'R2 HTML 箭头 + CSS 折叠态');
-ok(/toggleLibPath/.test(ren) && /libPathTimer/.test(ren), 'R2 renderer toggleLibPath 与自动收');
+// v2.17 重基线：v2.16 M2-b2b 把「库完整路径常显行」撤下侧栏 —— #btn-lib-path 箭头 / lib-caret /
+// #lib-path.open 折叠态 / toggleLibPath + libPathTimer（切库后自动展开 3s 收）**整组退役**，
+// 改由顶栏 #lib-select 胶囊的 title（悬停即见完整路径）承载。断言：反向钉 + 替身正向钉。
+// 注意别拿裸词 `lib-path` 做锚：源码注释里有多处「原 #lib-path 已撤下」的自我说明，
+// 裸词会被注释救活 → 反向钉恒假（本项目已踩过的「自我说明注释被 grep 误判」坑）。
+// 故锚到唯一形态：id="btn-lib-path" / lib-caret / #lib-path.open / toggleLibPath / libPathTimer（实测全 0 残留）。
+ok(html.indexOf('id="btn-lib-path"') < 0 && css.indexOf('lib-caret') < 0 && css.indexOf('#lib-path.open') < 0,
+  'R2 #lib-path 折叠族已退役（箭头/折叠态，v2.16 M2-b2b 反向钉）');
+ok(ren.indexOf('toggleLibPath') < 0 && ren.indexOf('libPathTimer') < 0,
+  'R2 renderer toggleLibPath 与自动收已退役（v2.16 M2-b2b 反向钉）');
+ok(/id="lib-select"/.test(html) && /#topbar \.tb-left > #lib-select \{/.test(css)
+  && /libSelect\.title = '切换文档库 · ' \+ lib\.path/.test(ren),
+  '★ R2 能力替身：库完整路径改由 #lib-select 胶囊 title 承载（顶栏，悬停即见）');
+ok(/id="mcp-lib-path"/.test(html), '★ R2 相邻能力未被误删：#mcp-lib-path（MCP 配置块内的库路径）仍在');
 // R3 悬浮球 12 项
-ok(/FAB_ACTIONS/.test(ren) && /const R = 96/.test(ren), 'R3 FAB 半径 R=96');
-// v2.9 P4-B：FAB 换项——「快捷键一览」(shortcuts) 下架换入 AI (ai)，仍 12 项
-ok((ren.match(/\{\s*id:\s*'(save|mode|sidebar|topbar|theme|search|ai|diary|random|new|zen|top)'/g) || []).length === 12,
-  'R3 FAB 动作 12 项', String((ren.match(/\{\s*id:\s*'(save|mode|sidebar|topbar|theme|search|ai|diary|random|new|zen|top)'/g) || []).length));
-ok(/syncFabItems/.test(ren) && /fabPlaceItems/.test(ren), 'R3 状态同步 + 环形布局');
+// v2.17 重基线：FAB 于 v2.16 M5-a 整族退役（FAB_ACTIONS / 环形布局 / const R = 96 全 0 残留）。
+// 三条正向断改反向钉 + 一条**能力零丢失**正向钉（原本 12 项动作必须在命令面板里条条有入口）。
+// ★ 锚点教训（本轮实际踩到，第一次跑就报了这条）：反向钉**不能**用 `const R = 96` ——
+//   FX.trail() 里还有一处 `const R = 96, n = 12;`（粒子拖尾几何），拿它做反向钉会恒红。
+//   与 D8 那条注释是同一个坑，属实「同一个裸值在两个能力里各有一份」。改锚 FAB 专属形态。
+ok(ren.indexOf('FAB_ACTIONS') < 0 && ren.indexOf('const R = FAB_RING_R') < 0,
+  'R3 FAB 半径 R=96 与动作表已退役（v2.16 M5-a 反向钉）');
+ok(ren.indexOf('syncFabItems') < 0 && ren.indexOf('fabPlaceItems') < 0,
+  'R3 状态同步 + 环形布局已退役（v2.16 M5-a 反向钉）');
+{
+  // 块切片取 CMD_ITEMS（不用无锚正则跨块匹配 —— 本项目已踩过「无锚正则跨块匹配到别处同名」的坑）。
+  const cmdBlock = (ren.match(/const CMD_ITEMS = \[[\s\S]*?\n\];/) || [''])[0];
+  // 原 FAB 12 项动作 → 命令面板里的接替 id（逐条可核，不是「有面板就算数」）。
+  const fabCaps = ['save', 'mode-read', 'sidebar', 'theme', 'search', 'ai', 'diary-today',
+    'random', 'new-file', 'zen', 'top', 'topbar-fold'];
+  const miss = fabCaps.filter((id) => cmdBlock.indexOf("id: '" + id + "'") < 0);
+  ok(cmdBlock.length > 0 && miss.length === 0,
+    '★ R3 能力替身：原 FAB 12 项动作在命令面板 CMD_ITEMS 条条有入口（能力零丢失）',
+    miss.length ? '缺: ' + miss.join(',') : '12/12');
+}
 // R5 脑图导出
 ok(/id="mindmap-export-png"/.test(html) && /id="mindmap-export-svg"/.test(html), 'R5 HTML 导出双钮');
 ok(/export:mindmap/.test(main) && /exportMindmap/.test(pre), 'R5 IPC export:mindmap + preload');
@@ -247,8 +311,17 @@ ok(/sync-settings/.test(css) && /58vh/.test(css), 'D5 弹窗定高修复');
 ok(/color-mix\(in srgb, var\(--line\) 55%/.test(css), 'D6 按钮边框柔和化');
 
 // 五级：字体
-ok(list.filter((p) => /\.woff2$/.test(p)).length === 3, '3 个 woff2 随包',
-  String(list.filter((p) => /\.woff2$/.test(p)).length));
+// v2.17 重基线：口径从「全包计 3 个 woff2」**收紧到「fonts/ 下逐名 3 个」**。
+// 原口径是 v2.9 写死的 —— 那时包里只有项目自带字体；如今 KaTeX 随包（node_modules/katex/dist/**）
+// 也带 woff2，全包计数变 23，写死 3 会假红，还会掩盖真正要守的事：
+// 「项目自带的 3 款中文字体必须随包」。改成「限定 fonts/ + 逐名精确相等」——
+// 少一个、换名、被 KaTeX 的计数冲淡，三种情况都会当场报出来。
+{
+  const fontWoff2 = list.filter((p) => /^\/fonts\/.*\.woff2$/.test(p)).map((p) => p.replace('/fonts/', '')).sort();
+  const wantFonts = ['LXGWWenKaiGBScreen.woff2', 'SourceHanSansCN-VF.otf.woff2', 'SourceHanSerifCN-Regular.woff2'].sort();
+  ok(fontWoff2.length === 3 && fontWoff2.join('|') === wantFonts.join('|'),
+    'fonts/ 下 3 个 woff2 随包（霞鹜文楷 GB / 思源黑 VF / 思源宋 Regular，逐名精确核对）', fontWoff2.join(', '));
+}
 // 六：无裸调试残留
 ok(!/console\.log\('DEBUG/.test(ren), '渲染层无 DEBUG 残留');
 
@@ -256,18 +329,37 @@ ok(!/console\.log\('DEBUG/.test(ren), '渲染层无 DEBUG 残留');
 // ---- v2.6 断言组（D8/D9/D10/R11/R12/R13） ----
 ok(/lineWidth: \(\) => 1/.test(ren) && /sanitizeMindmapOpts/.test(ren), 'D10 lineWidth 函数化 + 归一化');
 ok(/typeof mmInstance.options.lineWidth !== 'function'/.test(ren), 'D10 污染自愈');
-// v2.9 P2：环半径在 v2.8 #7（悬浮球入波纹）时已提炼为具名常量 FAB_RING_R，
-// 原锚 `const R = 96;` 因同一行多了 `, n = 12` 而失配（字面量本身没变）。
-// 改锚「具名常量 + 取值 96」，比裸字面量更结实：改名或改值都会立刻报出来。
-ok(/const FAB_RING_R = 96;/.test(ren) && /const R = FAB_RING_R;/.test(ren)
-  && /const vcx = Math.min\(Math.max\(cx, M\)/.test(ren)
-  && /b.style.left = \(ox \+ dx - 17\)/.test(ren), 'D8 相对球心偏移 + 虚拟环心钳制（环半径 = FAB_RING_R = 96）');
+// v2.17 重基线：D8 那套「相对球心偏移 + 虚拟环心钳制」是**悬浮球环形菜单专属**几何，
+// 随 v2.16 M5-a FAB 退役一并消失（FAB_RING_R / vcx / `ox + dx - 17` 实测全 0 残留）。
+// 改反向钉。★ 锚点若用 FAB_RING_R 会与 D1 的既有断言（`--motion-*` / `--motion-breath`）无关，
+//   但**不能**用裸 `const R = 96`：FX.trail() 内部仍有一处 `const R = 96, n = 12;`（粒子拖尾几何），
+//   拿它做反向钉会恒红 —— 这就是本项目「裸值/裸词不可做锚」的老坑，故锚到三条 FAB 专属形态。
+ok(ren.indexOf('FAB_RING_R') < 0 && ren.indexOf('const vcx') < 0 && ren.indexOf('ox + dx - 17') < 0,
+  'D8 相对球心偏移 + 虚拟环心钳制已退役（悬浮球专属几何，v2.16 M5-a 反向钉）');
 ok(/list-in var\(--motion-normal\)[^]*?to\s*\{\s*opacity: 1; transform: none; \}/.test(css)
   || /@keyframes list-in \{ from \{ opacity: 0; transform: translateY\(8px\); \} to \{ opacity: 1; transform: none; \} \}/.test(css), 'D9 list-in to 补齐');
 ok(/applyListStagger._t/.test(ren) && /await refresh\(true\)/.test(ren), 'D9 保险定时 + 静默刷新');
-ok(/id="side-tools"/.test(html) && /body\.side-tools-folded #side-tools/.test(css), 'R11 工具区整块折叠');
-ok(/sidebarPanelFold/.test(ren) && /sidebarPanelFold: false/.test(main), 'R11 持久化（渲染层+主进程默认值）');
-ok(/ensureSideToolsOpen/.test(ren), 'R11 Ctrl+F/悬浮球先展开再聚焦');
+// v2.17 重基线：v2.16 M6 R4 把「工具区整块折叠」机制删掉 —— 侧栏头部现只承 #side-tools
+// （搜索 / 视图 / 分类 / 类型）且**恒常显**；原「整块折叠 + 持久化 + Ctrl+F 先展开再聚焦」
+// 三条链路整体退役，侧栏折叠改由 settings.sidebarLevel 三档承担
+// （0 卡片列 / 1 48px 圆标条 / 2 全隐藏；sidebarCollapsed 降级为派生量 = level===2）。
+// 三条断各改成：反向钉（机制零残留）+ 正向钉（本体没被误删）+ 替身正向钉（新真源三处齐备）。
+ok(html.indexOf('id="side-tools"') >= 0 && css.indexOf('side-tools-folded') < 0
+  && ren.indexOf('sidebarPanelFold') < 0 && main.indexOf('sidebarPanelFold') < 0,
+  'R11 工具区整块折叠机制已退役、#side-tools 本体保留（v2.16 M6 R4 反向钉）');
+ok(/sidebarLevel: 0,/.test(ren) && /sidebarLevel: 0,/.test(main) && /function sidebarLevelOf\(\)/.test(ren)
+  && /function applyCollapse\(\)/.test(ren)
+  && /raw\.sidebarLevel !== 0 && raw\.sidebarLevel !== 1 && raw\.sidebarLevel !== 2/.test(main),
+  'R11 替身：侧栏三档折叠 sidebarLevel（渲染层/主进程默认值 + 老配置迁移 + applyCollapse 单一真源）');
+{
+  // 块切片取 openFindBar 本体（不用无锚跨块正则）。
+  const findBarBody = (ren.match(/function openFindBar\(\) \{[\s\S]*?\n\}/) || [''])[0];
+  // v2.12 键位改向：Ctrl+F = **文档内查找**（CM 查找条 #cm-find），全库搜索挪 Ctrl+Shift+F。
+  // 「先展开工具区再聚焦」这段前置动作随工具区常显而消失 → 现在直接 openFindBar() 落焦点（内部 focus+select）。
+  ok(ren.indexOf('ensureSideToolsOpen') < 0 && /openFindBar\(\);/.test(ren)
+    && findBarBody.indexOf('findInputEl.focus();') >= 0 && findBarBody.indexOf('findInputEl.select();') >= 0,
+    'R11 Ctrl+F 不再需要「先展开工具区」（工具区恒常显）→ 直接 openFindBar() 并落焦点（反向钉 + 替身）');
+}
 ok(/id="btn-topbar-fold"/.test(html) && /fold-ico/.test(css) && /topbar-secondary-folded/.test(css), 'R12 顶栏常驻折叠钮');
 ok(!/btnMore\.classList\.toggle\('hidden', !compact\)/.test(ren) && /btnTopbarFold\.addEventListener\('click'/.test(ren), 'R12 「⋯」不再被藏 + 折叠钮绑定');
 ok(/--ease-in: cubic-bezier/.test(css) && /body\.boot-enter \{ animation: boot-in/.test(css)
@@ -285,17 +377,45 @@ ok(list.includes('/ai/index.js'), '★ ai/index.js 本体在包内（v2.2 #1 教
 ok(/require\('\.\/ai\/index'\)\.createAi\(/.test(main), '★ main.js 挂载 ai 模块（require 链路闭合）');
 ok((main.match(/ipcMain\.handle\(/g) || []).length === 33, 'main.js IPC 33 条（27 + v2.8 的 2 + v2.9 P1 的 4；ai 的 5 条在模块内自治）',
   String((main.match(/ipcMain\.handle\(/g) || []).length));
-ok((aiMod.match(/ipcMain\.handle\(/g) || []).length === 5, 'ai/index.js 注册 5 条 IPC（config:get/set · test · chat · abort）',
-  String((aiMod.match(/ipcMain\.handle\(/g) || []).length));
+// v2.17 重基线：v2.9 时 5 条 → 现 **15 条**（v2.15 加 ai:providers / refs:* / mcp:server:*；
+// v2.17 加 ai:tool:approve / ai:tool:detail —— 联网工具的审批闸门）。
+// 只报个数不够（换掉一条也能凑够 15）→ **逐通道点名精确相等**（顺序无关，集合相等）。
+// ★ 与 _check_v213_approve.js:460 的「已挂载（15 通道」是同一口径：加通道必须两处同步改。
+{
+  const aiChans = (aiMod.match(/ipcMain\.handle\('([^']+)'/g) || [])
+    .map((s) => s.replace(/^ipcMain\.handle\('/, '').replace(/'$/, ''))
+    .sort();
+  const wantAiChans = ['ai:abort', 'ai:chat', 'ai:config:get', 'ai:config:set',
+    'ai:mcp:server:copyConfig', 'ai:mcp:server:ensureShim', 'ai:mcp:server:get', 'ai:mcp:server:probe',
+    'ai:mcp:server:set', 'ai:providers', 'ai:refs:pick', 'ai:refs:read', 'ai:test',
+    'ai:tool:approve', 'ai:tool:detail'].sort();
+  ok(aiChans.length === 15 && aiChans.join('|') === wantAiChans.join('|'),
+    'ai/index.js 注册 15 条 IPC（逐通道精确核对）', String(aiChans.length) + ' 条');
+}
 // 依赖闭包（v2.7 新增防线：白名单漏掉传递依赖 = 构建/测试/结构核验全绿、真跑到才炸）
 ok(['abort-controller', 'event-target-shim', 'base64-js', 'ieee754'].every((p) => list.includes('/node_modules/' + p + '/package.json')),
   '★ 补齐的 4 个传递依赖在包内（abort-controller/event-target-shim/base64-js/ieee754）');
 // R1 主题面板
-ok(/function positionThemePanel\(trigger\)/.test(ren) && /const anchored = !!\(r && r\.width > 0 && r\.height > 0\)/.test(ren),
-  'R1 定位脱锚判定（几何为 0 → 视口居中兜底）');
-ok(/function openThemePanel\(trigger\)/.test(ren) && /openThemePanel\(fabMenuEl\.querySelector\('\[data-act="theme"\]'\)\)/.test(ren),
-  'R1 悬浮球直调 openThemePanel（不再代理 btn-theme.click）');
-ok(/e\.stopPropagation\(\); closeFab\(\); a\.run\(\);/.test(ren), 'R1 FAB 项点击 stopPropagation（根因 B 消除）');
+// v2.17 重基线：R1 三条原断的是「主题面板**浮层**形态的三类历史根因」（定位脱锚 / FAB 代理点击 /
+// 面板被自己关掉）。v2.16 把面板改成**共享大弹窗**（openModal）后，这三类根因在形态上被整体消掉：
+//   · positionThemePanel + `const anchored = !!(r && r.width > 0 && ...)`（几何 0 → 视口居中兜底）已删
+//     —— 弹窗自带居中/遮罩，不需要锚点；
+//   · FAB 代理（openThemePanel(fabMenuEl.querySelector(...))）随 #fab 退役消失；
+//   · FAB 项 `e.stopPropagation(); closeFab(); a.run();` 无依附对象。
+// 改：两条反向钉 + 一条替身正向钉（改钉新形态，并守住「openModal 不可嵌套」这条既有红线）。
+ok(ren.indexOf('positionThemePanel') < 0 && ren.indexOf('const anchored') < 0,
+  'R1 定位脱锚判定已退役（面板改共享弹窗后无需定位锚，v2.16 反向钉）');
+ok(/function openThemePanel\(\) \{/.test(ren)
+  && /e\.stopPropagation\(\);\s*\n\s*openThemePanel\(\);/.test(ren)
+  && ren.indexOf('openThemePanel(fabMenuEl') < 0,
+  'R1 触发钮直调 openThemePanel()（无参、不再经 #fab 代理，v2.16 反向钉）');
+{
+  // 块切片取 openThemePanel 本体 —— 只在该函数里找 openModal，避免被别处的 openModal 调用假绿。
+  const themeBody = (ren.match(/function openThemePanel\(\) \{[\s\S]*?\n\}/) || [''])[0];
+  ok(themeBody.indexOf("openModal({ title: '主题与外观', size: 'l'") >= 0
+    && themeBody.indexOf('themePanelOpen()') >= 0 && ren.indexOf('closeFab') < 0,
+    '★ R1 替身：主题面板改共享大弹窗 openModal（size:l + 单例防嵌套）；FAB 项 stopPropagation 已无可依附（反向钉）');
+}
 // D1
 ok(/bar\.style\.height = active\.offsetHeight \+ 'px'/.test(ren)
   && /Math\.round\(active\.offsetTop\)/.test(ren), 'D1 指示条改用 offsetTop/offsetHeight（布局值免疫 transform）');
@@ -305,12 +425,17 @@ ok(/\.list-enter \.item\.active \{\s*animation: none;\s*\}/.test(css), 'D1 activ
 ok(/max-height: calc\(100vh - 56px\);/.test(css) && /const maxH = Math\.max\(160, window\.innerHeight - 56\)/.test(ren),
   'D2 快捷键面板限高（CSS + JS 双钳制）');
 // D3
-ok(/\.lib-path \{[\s\S]{0,300}?text-overflow: ellipsis;/.test(css) && !/\.lib-path \{[\s\S]{0,300}?word-break: break-all;/.test(css),
-  'D3 路径行常显单行截断（去 word-break）');
-{
-  const libAt = html.indexOf('id="lib-path"'), toolsAt = html.indexOf('id="side-tools"');
-  ok(libAt >= 0 && toolsAt > libAt, 'D3 #lib-path 移出 #side-tools（不再随工具区折叠被藏）');
-}
+// v2.17 重基线：v2.16 M2-b2b 把「库路径常显行」整条撤下侧栏 —— `.lib-path` 选择器已删（0 残留），
+// `id="lib-path"` 在 index.html 里只剩 `id="mcp-lib-path"`（index.html:434），那是 MCP 配置块里的**另一回事**，
+// 与本条无关（别被同名字串骗到）。
+// 原两条守「路径行常显 + 单行截断 + 不随工具区折叠被藏」；形态消失后改为：
+//   ① 反向钉：不给 `.lib-path` 留半截残骸（选择器 + 原带的 word-break 一起走）；
+//   ② 替身正向钉：完整路径改由 #lib-select.title 承载（悬停即见），且 #mcp-lib-path 未被误删。
+ok(css.indexOf('.lib-path {') < 0 && html.indexOf('id="lib-path"') < 0,
+  'D3 路径行常显（.lib-path / #lib-path）已整条撤下侧栏（v2.16 M2-b2b 反向钉）');
+ok(/libSelect\.title = '切换文档库 · ' \+ lib\.path;/.test(ren)
+  && /id="mcp-lib-path"/.test(html) && /const pathEl = el\('mcp-lib-path'\)/.test(ren),
+  '★ D3 替身：完整路径由 #lib-select.title 悬停承载；#mcp-lib-path（MCP 块内）仍在且被引用（未被误删）');
 // R2 AI
 ok(/aiGetConfig:/.test(pre) && /aiSetConfig:/.test(pre) && /aiTest:/.test(pre)
   && /aiChat:/.test(pre) && /aiAbort:/.test(pre) && /onAiStream:/.test(pre), 'R2 preload 六通道齐备');
@@ -337,18 +462,41 @@ ok(/const FX_MAX = 200;/.test(ren), 'R4 粒子预算 FX_MAX=200');
 // v2.9 P4-A：fxAllowed 追加粒子强度档（fxLevelOf() !== 'off'），改钉语义——reduced-motion 仍一票否决
 ok(/function fxAllowed\(\) \{[^}]*motionReduce\(\)/.test(ren), 'R4 reduced-motion 一票否决粒子');
 ok(/id="fx-layer"/.test(html) && /#fx-layer \{[\s\S]{0,160}?z-index: 15;/.test(css), 'R4 全屏粒子层（z-index 15 低于浮层）');
-ok(/FX\.burst\(bx, by\)/.test(ren) && /FX\.sparkle\(\)/.test(ren) && /FX\.shatter\(fxRect\)/.test(ren) && /FX\.trail\(/.test(ren),
-  'R4 四场景挂钩齐备（切换迸发/保存星屑/删除碎裂/菜单拖尾）');
-ok(/@keyframes fab-breath/.test(css) && /\.fab-aura \{/.test(css) && /\.fab-motes i \{/.test(css),
-  'R4 悬浮球待机氛围（纯 CSS 零 JS 常驻）');
-ok(/--motion-breath: 4200ms/.test(css) && /--motion-mote: 5400ms/.test(css), 'R4 氛围动效周期 Token 化');
+// v2.17 重基线：
+//   · 场景挂钩：原第 4 处「菜单拖尾」的调用点随 #fab 环形菜单退役而消失（`FX.trail(` 实测 0 处调用），
+//     但 FX 原语本体 `trail(cx, cy) {` 仍在（renderer.js:11953，保留待复用）→ 据实改钉：
+//     「3 处实调用齐备」+「trail 原语在、调用点已无」。不把「四场景」凑成假的。
+//   · 待机氛围：fab-breath / fab-aura / fab-motes 三条 CSS 随 FAB 一起退役（0 残留）→ 反向钉。
+//   · 周期 Token：--motion-breath 保留（注释已注明「FAB 退役后余 AI 呼吸类复用」），
+//     --motion-mote 已删 → 一正一反（别把整个 Token 组一起判死）。
+ok(/FX\.burst\(bx, by\)/.test(ren) && /FX\.sparkle\(\)/.test(ren) && /FX\.shatter\(fxRect\)/.test(ren)
+  && ren.indexOf('trail(cx, cy) {') >= 0 && ren.indexOf('FX.trail(') < 0,
+  'R4 场景挂钩：3 处实调用齐备（切换迸发 / 保存星屑 / 删除碎裂）；trail 原语保留、调用点已随 FAB 退役');
+ok(css.indexOf('@keyframes fab-breath') < 0 && css.indexOf('.fab-aura {') < 0 && css.indexOf('.fab-motes i {') < 0,
+  'R4 悬浮球待机氛围（fab-breath / fab-aura / fab-motes）已随 #fab 退役（v2.16 M5-a 反向钉）');
+ok(/--motion-breath: 4200ms/.test(css) && css.indexOf('--motion-mote') < 0,
+  'R4 氛围动效周期 Token：--motion-breath 保留（现役 AI 呼吸类复用）、--motion-mote 已随 FAB 退役');
 // R5
 ok(/function showSyntaxHelp\(\)[\s\S]{0,1400}?size: 'l',/.test(ren), 'R5 语法参考改大档 size: l（800px）');
-// R6
-ok(/let fabLocked = false;/.test(ren) && /function scheduleFabClose\(\)/.test(ren)
-  && /document\.addEventListener\('mousemove', \(e\) => \{/.test(ren) && /fabEl\.contains\(e\.target\)/.test(ren),
-  'R6 滑入即展示状态机（mousemove 子树判定 + 180ms 消抖）');
-ok(/fabMaskEl\.classList\.toggle\('open', !!withMask\)/.test(ren), 'R6 遮罩仅锁定态（滑入展开不挂）');
+// R6 悬浮球「滑入即展示」状态机
+// v2.17 重基线：v2.16 M5-a FAB 退役 → fabLocked / scheduleFabClose() / document 级 mousemove 子树判定 /
+// fabMaskEl「遮罩仅锁定态」四条全 0 残留。
+// 但**语义没丢**：悬停临时展开、滑入面板后不收、离开才收 —— 迁到了侧栏/顶栏边缘热区的 wirePeek，
+// 用 mouseenter/mouseleave + `panelEl.contains(e.relatedTarget)` 做同一件事的子树判定
+// （比 document 级 mousemove 更省更准）。
+// 两条断 → 一条反向钉 + 一条替身正向钉（守住迁走后的语义本体与两条调用，而不只是「函数名还在」）。
+ok(ren.indexOf('fabLocked') < 0 && ren.indexOf('scheduleFabClose') < 0
+  && ren.indexOf('fabEl.contains') < 0 && ren.indexOf('fabMaskEl') < 0,
+  'R6 悬浮球滑入/锁定状态机已退役（fabLocked / scheduleFabClose / fabEl / fabMaskEl 全 0，v2.16 M5-a 反向钉）');
+{
+  // 块切片取 wirePeek 本体 —— 断言「子树判定」这条语义真在，不只看函数名。
+  const peekBody = (ren.match(/function wirePeek\(hotEl, panelEl, cls\) \{[\s\S]*?\n\}/) || [''])[0];
+  ok(peekBody.indexOf("hotEl.addEventListener('mouseenter'") >= 0
+    && peekBody.indexOf('panelEl.contains(e.relatedTarget)') >= 0
+    && /wirePeek\(sidebarHotEl, el\('sidebar'\), 'sidebar-peek'\);/.test(ren)
+    && /wirePeek\(topbarHotEl, el\('topbar'\), 'topbar-peek'\);/.test(ren),
+    '★ R6 替身：语义迁到 wirePeek（mouseenter/mouseleave + panelEl.contains(relatedTarget) 子树判定），侧栏/顶栏两条都在');
+}
 
 // ========== v2.9 P1 断言组（SQLite 数据层 · 纯 wasm 随包） ==========
 console.log('  --- v2.9 P1 新增（db/ + node-sqlite3-wasm 随包）---');

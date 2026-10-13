@@ -17,7 +17,9 @@ const path = require('path');
 const Module = require('module');
 const os = require('os');
 
-const ASAR = process.argv[2] || 'build-tmp/app-2.7.0.asar';
+// v2.17.0 出包重基线：默认目标由 app-2.7.0.asar 前移到本次成品（原默认已落后 10 个版本，
+// 而探针本身是「改源码不会红」的冻结产物门，不跟版本就会一直验旧包）。
+const ASAR = process.argv[2] || 'build-tmp/app-2.17.0.asar';
 const TMP = path.join(os.tmpdir(), 'glean-asar-require-probe');
 
 console.log('===== asar require 链闭合探针 =====');
@@ -38,7 +40,10 @@ const jsFiles = [];
 
 // Electron 运行时注入的模块（不在包内，由 Electron 提供）
 const RUNTIME_PROVIDED = new Set(['electron']);
-const isBuiltin = (s) => Module.builtinModules.includes(s.replace(/\/$/, ''));
+// 内置模块判据：Module.builtinModules 列的是 'crypto' / 'path' 这种不带前缀的形态，
+// 而 Node 14.18+ 允许 `require('node:crypto')`。v2.10.0 出包重基线时 node-sqlite3-wasm
+// 用 node: 前缀引用 crypto/path → 原判据误报为「运行时缺口」。这里剥掉 node: 前缀再判。
+const isBuiltin = (s) => Module.builtinModules.includes(s.replace(/\/$/, '').replace(/^node:/, ''));
 // 测试残留判据：文件自身位于 test 目录，或文件名形如 test.js / *.test.js / *.spec.js
 const isTestFile = (f) => {
   const rel = path.relative(TMP, f).replace(/\\/g, '/');
