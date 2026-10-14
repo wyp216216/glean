@@ -219,7 +219,7 @@ section('D. ★ v2.18 M1：rail 骨架（#shell-row 首子项）+ 圆标条退�
 // 小沈 T3（rail 容器 role="toolbar" / aria-orientation="vertical" + 键盘导航模型）→ **v2.18 M2 已落地**：
 //   容器补 role="toolbar" + aria-orientation="vertical"（**垂直 toolbar，按 APG 方向键用 ↑/↓**，
 //   非 M1 误写的 ←/→）；键盘模型 onRailKeydown（roving tabindex / Home·End / Enter·Space 激活；
-//   焦点移动与 .on 选中态分离）已实现。对应断言见 D 段新增组。
+//   焦点移动与 .on 选中态分离）已实现。对应断言见 **H 段**（H8~H10b）。
 // D2 ★ 退役项反向钉（#rail-dots / #btn-sb-restore 源码侧零残留）+ 替身（#doc-peek 就位并由 open/closeDocPeek 控显隐）
 //   小沈 T1：index.html 侧判据改走 HNC（剥注释），否则留痕注释里出现 `id="rail-dots"` 字样会误判红。
 ok(HNC.indexOf('id="rail-dots"') < 0 && HNC.indexOf('id="btn-sb-restore"') < 0
@@ -484,8 +484,33 @@ const AST = sliceBetween(R, 'function applySideTab() {', '\n}\n');
   hasTeeth('H6 库入口新 id/新 class',
     (src) => /libBtn\.id = 'rail-lib'/.test(src) && /libBtn\.className = 'rail-lib'/.test(src),
     R, repAll(R, "libBtn.className = 'rail-lib';", "libBtn.className = 'rail-tab';"));
+  // H6c：反向钉扩到**全 renderer.js**（原 H6 的 `/'lib-select'/.test(RAILF)` 只扫 rail 切片）——
+  //   且配「libBtn.id → 'lib-select'」的**配对有牙自证**（H6 的牙只变异了 className，未覆盖 id 回归）。
+  //   注：全文件不能禁 'lib-select' 字样（renderer.js 合法地用 getElementById('lib-select') 取顶栏下拉），
+  //       故反向钉精确锚到 **libBtn 这个入口节点**的 id/class 赋值。
+  ok(!/libBtn\.id = 'lib-select'/.test(R) && !/libBtn\.className = '[^']*lib-select/.test(R),
+    'H6c ★ M2-b 反向钉：#rail-lib 入口（libBtn）不得复用 id/class "lib-select"（**全 renderer.js** 扫描，非仅 rail 切片）');
+  hasTeeth('H6c libBtn 未复用 lib-select（id 变异须翻红）',
+    (src) => !/libBtn\.id = 'lib-select'/.test(src),
+    R, repAll(R, "libBtn.id = 'rail-lib';", "libBtn.id = 'lib-select';"));
+  // H6d：HTML 层 id 唯一性计数钉（清单 §3.1 原①条要求**保留**）——钉「顶栏那一个」，防 #rail-lib 复用 id="lib-select"。
+  {
+    const nSel = (HNC.match(/id="lib-select"/g) || []).length;
+    ok(nSel === 1,
+      'H6d ★ M2-b：index.html 中 id="lib-select" 恰 1 处（钉「顶栏那一个」；#rail-lib 不得复用该 id）', 'n=' + nSel);
+    hasTeeth('H6d id="lib-select" 唯一（重复 id 须翻红）',
+      (src) => (htmlNC(src).match(/id="lib-select"/g) || []).length === 1,
+      H, repAll(H, '</body>', '<div id="lib-select"></div>\n</body>'));
+  }
   ok(/id="rail-lib-peek"/.test(HNC) && /\.rail-lib-peek \{[\s\S]{0,160}?position: fixed;/.test(cssNC(S)),
     'H6b ★ M2-b：库列表浮层 #rail-lib-peek 就位（同 #doc-peek 族：position:fixed；不新增浮层族）');
+  // H6b 配对有牙自证（原 H6b 只有 ok()，无牙）：HTML 就位 + CSS fixed 各一条（跨两文件，各钉一处）。
+  hasTeeth('H6b #rail-lib-peek 就位（HTML 侧）',
+    (src) => htmlNC(src).indexOf('id="rail-lib-peek"') >= 0,
+    H, repAll(H, 'id="rail-lib-peek"', 'id="rail-lib-peekX"'));
+  hasTeeth('H6b #rail-lib-peek 就位（CSS fixed 侧）',
+    (src) => /\.rail-lib-peek \{[\s\S]{0,160}?position: fixed;/.test(cssNC(src)),
+    S, repAll(S, '.rail-lib-peek {\n  position: fixed;', '.rail-lib-peek {\n  position: absolute;'));
 }
 {
   ok(/async function switchLibrary\(id\) \{/.test(R)
@@ -515,6 +540,30 @@ const AST = sliceBetween(R, 'function applySideTab() {', '\n}\n');
   hasTeeth('H9 M1 留痕已撤',
     (src) => src.indexOf(OLD_A) < 0 && src.indexOf(OLD_B) < 0,
     SELF, SELF + '\n// ' + OLD_A + '：' + OLD_B + '\n');
+  // H9b：注释引用的段名必须 == a11y 断言**实际所在段** —— H9 原判据只判「留痕已撤」，
+  //   不判「注释引用的段名对不对」，故「注释说 D 段、断言在 H 段」这类漂移正落在门禁盲区（主理人复核指出）。
+  //   ★ 自指防护：锚点串用拼接构造（本断言源码自身即含该锚）+ 只在注释块切片内取 ref，
+  //     否则 indexOf/match 会命中本断言源码自身（H9 同类坑，已踩过）。
+  const REF_ANCHOR = '小沈 T' + '3（rail 容器';
+  const ci = SELF.indexOf(REF_ANCHOR);
+  const cblk = ci >= 0 ? SELF.slice(ci, ci + 600) : '';
+  const refM = cblk.match(/对应断言见\s*\*{0,2}([A-Z])\s*段/);
+  const refLetter = refM ? refM[1] : '';
+  const iH8 = SELF.indexOf("'H8 ★ M2-c①");
+  const pre = iH8 >= 0 ? SELF.slice(0, iH8) : '';
+  const secs = pre.match(/section\('([A-Z])\./g) || [];
+  const actualLetter = (secs[secs.length - 1] || '').replace(/^section\('/, '').charAt(0);
+  ok(refLetter === actualLetter && actualLetter === 'H',
+    'H9b ★ M2-c②：注释引用的段名 == a11y 断言**实际所在段**（H 段；防「注释说 X 段、断言在 Y 段」漂移）',
+    'ref=' + refLetter + ' actual=' + actualLetter);
+  hasTeeth('H9b 注释段名与实际段一致（改指须翻红）',
+    (src) => {
+      const a = src.indexOf(REF_ANCHOR);
+      const blk = a >= 0 ? src.slice(a, a + 600) : '';
+      const m2 = blk.match(/对应断言见\s*\*{0,2}([A-Z])\s*段/);
+      return (m2 ? m2[1] : '') === actualLetter;
+    },
+    SELF, repAll(SELF, '对应断言见 **H 段**', '对应断言见 **D 段**'));
 }
 {
   const KDFN = sliceBetween(R, 'function onRailKeydown(e) {', '\n}\n');
@@ -533,7 +582,7 @@ const AST = sliceBetween(R, 'function applySideTab() {', '\n}\n');
       const k = sliceBetween(src, 'function onRailKeydown(e) {', '\n}\n');
       return /'ArrowUp'/.test(k) && !/ArrowLeft|ArrowRight/.test(k);
     },
-    R, R.replace("case 'ArrowUp': e.preventDefault();", "case 'ArrowLeft': e.preventDefault();"));
+    R, repAll(R, "case 'ArrowUp': e.preventDefault();", "case 'ArrowLeft': e.preventDefault();"));
 }
 
 // ============================================================================
