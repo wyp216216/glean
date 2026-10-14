@@ -102,8 +102,8 @@
          三态（复用 settings.sidebarLevel，档位值不变、语义升级）：
            态③（默认，0）rail + 面板同显；态①（1，body.sidebar-rail）仅 rail，面板 display:none 让出 264px；
            态②（2，body.sidebar-collapsed）rail 与面板同隐。
-         标签由 renderActivityRail() 渲染；v2.18 M1 首批 T1「文档」，v2.18 M2 增 T2「搜索」
-         （T3 类型速记 属 M3；T4 最近 属**独立批次**，不随 M3）。
+         标签由 renderActivityRail() 渲染；v2.18 M1 首批 T1「文档」，v2.18 M2 增 T2「搜索」，
+         v2.18 M3 增 T3「类型速记」（#type-pane，由 #type-dock 原地拆出；T4 最近 属**独立批次**，不在本批）。
          v2.18 M2：rail 顶部「库切换」入口（#rail-lib）+ 键盘可达性 —— 容器 role="toolbar" +
          aria-orientation="vertical"（垂直 toolbar，按 APG 方向键用 ↑/↓；aria-label 补 role 后才生效）。
          键盘模型见 renderer.js onRailKeydown（roving tabindex / Home·End / Enter·Space 激活；焦点≠选中）。 -->
