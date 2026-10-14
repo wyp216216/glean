@@ -1000,7 +1000,7 @@ body.sidebar-rail #sidebar { display: none; }
 
 /* ===== v2.18 M1：常驻功能标签栏（rail）+ 折叠三态语义升级 =====
    rail = #shell-row 首子项（恒宽 --rail 48px），竖排功能标签：点标签切右侧面板；再点已选中标签 = 面板收起（态①）。
-   首批仅 T1「文档」——T2 搜索 / T3 类型速记 / T4 最近 属 M2/M3，不在本批。
+   首批仅 T1「文档」——T2 搜索 属 M2、T3 类型速记 属 M3、T4 最近 属**独立批次**，不在本批。
    三态（复用 settings.sidebarLevel，档位值不变、语义升级）：
      态③ 0 = rail + 面板同显（默认）；
      态① 1 = body.sidebar-rail：仅 rail，面板 display:none（让出 264px，**非 width:0**——避免内层 #side-tools 撑破）；

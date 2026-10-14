@@ -11682,7 +11682,7 @@ let railKbdRestoreFocus = false;
 // rail 恒为 #shell-row 首子项（48px，见 styles.css --rail / .activity-rail）；
 // 点击标签 = 右侧面板整体切到该面板（态③）；再点已选中标签 = 面板收起（态①，仅剩 rail）。
 // 首批 T1「文档」；v2.18 M2 增 T2「搜索」（全库搜索面板化，见 index.html #search-pane 语义分工注释）；
-// T3 类型速记 / T4 最近 属 M3（本批不动）。白名单归一（init 的 RAIL_TABS.some 判定）自动纳入新增项，无需改。
+// T3 类型速记 属 M3；T4 最近 属**独立批次**（本批不动）。白名单归一（init 的 RAIL_TABS.some 判定）自动纳入新增项，无需改。
 const RAIL_TABS = [
   { id: 'docs', glyph: '\u25A4', title: '文档（点击展开 / 收起侧栏）' },
   { id: 'search', glyph: '\u2315', title: '全库搜索（点击展开 / 收起侧栏）' },
