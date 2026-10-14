@@ -98,6 +98,13 @@
   </div>
 
   <div id="shell-row">
+    <!-- v2.18 M1：常驻功能标签栏（rail，activity-bar 形态）——#shell-row 首子项，恒宽 48px（--rail）。
+         三态（复用 settings.sidebarLevel，档位值不变、语义升级）：
+           态③（默认，0）rail + 面板同显；态①（1，body.sidebar-rail）仅 rail，面板 display:none 让出 264px；
+           态②（2，body.sidebar-collapsed）rail 与面板同隐。
+         标签由 renderActivityRail() 渲染；首批仅 T1「文档」（T2 搜索 / T3 类型速记 / T4 最近 属 M2/M3）。
+         rail 顶部「库切换」入口按 v2.18 拍板 #5 归入 M2（本批纯结构，不动功能）。 -->
+    <div id="activity-rail" class="activity-rail" aria-label="功能标签栏"></div>
     <aside id="sidebar">
       <div class="sidebar-head">
         <!-- v2.16 M6 R4：侧栏内容折叠钮已删（用户拍板「没用」）→ 其单钮容器一并移除；

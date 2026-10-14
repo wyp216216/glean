@@ -539,6 +539,7 @@ let settings = { theme: 'auto', fontSize: 16, lineHeight: 2, mode: 'read', sideb
   tagSelection: {},                                             // { [libraryId]: tagId | '' } 标签跨库记忆（§14.5）
   sidebarCollapsed: false, topbarCollapsed: false,              // v2.4 C1/C2 界面收纳
   sidebarLevel: 0,                                              // v2.16 M3-a 侧栏三档折叠（0 卡片列 / 1 48px 圆标条 / 2 全隐藏；sidebarCollapsed 是它的派生量）
+  sideTab: 'docs',                                             // v2.18 M1 rail 当前功能标签（首批仅 'docs'；T2–T4 属 M2/M3）
   topbarCompact: true,                                          // v2.5 R1 顶栏次级控件收纳（默认极简）
   mindmapStyle: 'mono',                                         // v2.5 R6 脑图风格
   fxLevel: 'standard',                                          // v2.9 P4-A 粒子强度（off/standard/rich，真默认由主进程兜底）
@@ -11630,10 +11631,11 @@ function sidebarLevelOf() {
 }
 function applyCollapse() {
   // v2.16 M3-a：两级 → 三级折叠。
-  //   level 1 = 48px 首字圆标条（body.sidebar-rail，取代 v2.9 的「列表条」）；
-  //   level 2 = 全隐藏（body.sidebar-collapsed，语义与现状一致：margin-left:-320px + #sidebar-hotzone 热区不动）。
-  //   ★ sidebar-listbar 已被圆标条取代 → 旧分支与 SIDEBAR_LISTBAR_VIEWS 常量一并删除；中间档现在与
-  //     视图无关（任何视图下都收成同一条圆标条，不再有「仅列表类视图才列表条」的条件）。
+  // v2.18 M1：三级**语义升级**——档位值（sidebarLevel 0/1/2）不变，1 档由「面板自身收成 48px 圆标条」
+  //   改为「**面板整体隐藏**（body.sidebar-rail → #sidebar display:none，让出 264px），48px 由常驻
+  //   rail（#shell-row 首子项 #activity-rail）承担」；2 档 = 全隐藏（body.sidebar-collapsed，语义与现状一致：
+  //   margin-left:-264px + #sidebar-hotzone 热区不动）。
+  //   ★ sidebar-listbar 已被圆标条取代（v2.16）；圆标条本身于 v2.18 M1 退役，能力迁「文档」标签悬停浮层。
   const level = sidebarLevelOf();
   document.body.classList.toggle('sidebar-rail', level === 1);
   document.body.classList.toggle('sidebar-collapsed', level === 2);
@@ -11644,10 +11646,48 @@ function applyCollapse() {
   // v2.16 M5-b1：原「左停靠 inset 归 0 + 补触发 ECharts 重排」随停靠态退役删除；
   //   新几何下 AI 栏是 body flex 兄弟，栏宽变化点的 ovResizeCharts() 补触发见拖宽/窄窗逻辑（M5-b1 C3）。
   renderRailDots(); // v2.16 M3-a：形态切换时按需重算圆标条（.on 跟随 currentRel / 显示集）
+  renderActivityRail(); // v2.18 M1：形态切换时同步 rail 标签选中态（settings.sideTab）
 }
 // v2.16 M3-a：48px 圆标条容器（index.html #sidebar 内，#type-dock 之后）
 const railDotsEl = el('rail-dots');
 const btnSbRestore = el('btn-sb-restore');
+
+// ===== v2.18 M1：常驻功能标签栏（rail）标签渲染与交互 =====
+// rail 恒为 #shell-row 首子项（48px，见 styles.css --rail / .activity-rail）；
+// 点击标签 = 右侧面板整体切到该面板（态③）；再点已选中标签 = 面板收起（态①，仅剩 rail）。
+// 首批仅 T1「文档」；T2 搜索 / T3 类型速记 / T4 最近 属 M2/M3（本批不动面板内容）。
+const railEl = el('activity-rail');
+const RAIL_TABS = [
+  { id: 'docs', glyph: '\u25A4', title: '文档（点击展开 / 收起侧栏）' },
+];
+function renderActivityRail() {
+  if (!railEl) return; // index.html 未挂载 / vm stub 缺容器 → 静默（不抛）
+  const active = (typeof settings.sideTab === 'string' && settings.sideTab) ? settings.sideTab : 'docs';
+  railEl.innerHTML = '';
+  for (const t of RAIL_TABS) {
+    // 用 <button> 而非 <div@click>（前端红线：有语义标签就不得用 div 承接点击）
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'rail-tab' + (t.id === active ? ' on' : '');
+    b.dataset.tab = t.id;
+    b.title = t.title;
+    b.setAttribute('aria-label', t.title);
+    b.appendChild(document.createTextNode(t.glyph));
+    b.addEventListener('click', (e) => { e.stopPropagation(); onRailTabClick(t.id); });
+    railEl.appendChild(b);
+  }
+}
+function onRailTabClick(id) {
+  // 点当前标签且面板可见（态③）→ 收起面板（态①）；否则 → 选中该标签并确保面板可见（态③）。
+  // 唯一真源仍是 settings.sidebarLevel（sidebarCollapsed 派生量同步双写）。
+  if (settings.sideTab === id && sidebarLevelOf() === 0) {
+    persist({ sidebarLevel: 1, sidebarCollapsed: false });
+  } else {
+    persist({ sideTab: id, sidebarLevel: 0, sidebarCollapsed: false });
+  }
+  applyCollapse();
+}
+
 function toggleSidebar() {
   // v2.16 M3-a：三档循环 0 → 1 → 2 → 0（取代原「开/收」两态）。
   //   三档循环的两个入口 = #tb-sidebar-toggle 与 Ctrl+\；#btn-sb-restore 是「恢复完整」钮，不在此列（见下）。
@@ -13273,6 +13313,8 @@ async function openHistoryPanel(rel) {
     settings.sidebarLevel = settings.sidebarCollapsed ? 2 : 0;
   }
   settings.sidebarCollapsed = settings.sidebarLevel === 2;
+  // v2.18 M1：rail 当前功能标签归一（缺失/非法 → 'docs'；首批仅文档标签，旧数据无需迁移）
+  if (typeof settings.sideTab !== 'string' || !settings.sideTab) settings.sideTab = 'docs';
   // v2.2 主进程通知（userData 迁移回退等）→ toast
   try { window.api.onAppNotice((msg) => toast(msg, true)); } catch (_) {}
   applyTheme();

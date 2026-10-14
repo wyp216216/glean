@@ -1092,6 +1092,55 @@ body.sidebar-rail #sidebar #sync-info { flex: none; justify-content: center; pad
 body.sidebar-rail #sidebar #btn-git { font-size: 10px; padding: 0 3px; }
 /* ===== /v2.16 M3-a ===== */
 
+/* ===== v2.18 M1：常驻功能标签栏（rail）+ 折叠三态语义升级 =====
+   rail = #shell-row 首子项（恒宽 --rail 48px），竖排功能标签：点标签切右侧面板；再点已选中标签 = 面板收起（态①）。
+   首批仅 T1「文档」——T2 搜索 / T3 类型速记 / T4 最近 属 M2/M3，不在本批。
+   三态（复用 settings.sidebarLevel，档位值不变、语义升级）：
+     态③ 0 = rail + 面板同显（默认）；
+     态① 1 = body.sidebar-rail：仅 rail，面板 display:none（让出 264px，**非 width:0**——避免内层 #side-tools 撑破）；
+     态② 2 = body.sidebar-collapsed：rail 与面板同隐（面板沿用既有 margin-left:-264px 整收 + #sidebar-hotzone 唤出）。
+   宽度真源：rail 48px = --rail token（与 .ai-pane 的 rail 态同源；v2.16 M3-a 写在 #sidebar 上的 48px 字面随本批迁移至此）；
+             面板 264px = --sidebar-w / body.sidebar-collapsed 的 -264px（styles.css:3273 不动）。
+   本段零字面色值（全走变量表）；过渡只用现役 token（--motion-fast 120ms，≤200ms）。 */
+body.sidebar-rail #sidebar { display: none; }
+.activity-rail {
+  flex: none;
+  width: var(--rail);
+  min-width: var(--rail);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 0;
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+}
+/* 态②（全隐藏）：rail 与面板同批隐去；peek 悬停临时还原（含 rail，避免「面板出现而 rail 缺席」的错位观感） */
+body.sidebar-collapsed .activity-rail { display: none; }
+body.sidebar-collapsed.sidebar-peek .activity-rail { display: flex; }
+.rail-tab {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: var(--text-dim);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--ease-out),
+              color var(--motion-fast) var(--ease-out),
+              border-color var(--motion-fast) var(--ease-out);
+}
+.rail-tab:hover { border-color: var(--accent); color: var(--accent); }
+.rail-tab.on,
+.rail-tab.on:hover { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+/* ===== /v2.18 M1 ===== */
+
 /* ===== v2.16 M3-b：264px 轻卡片列 + 组头分层 + 悬停「✦ 问 AI」=====
    设计稿依据 docs/设计稿/v2.16 视觉重构（小张）.html :1056（权威规格行）/:140-164。
    三条「不照抄设计稿」的硬裁定（派单稿 §1）：

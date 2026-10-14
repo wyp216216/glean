@@ -419,6 +419,9 @@ function bootstrap() {
       //   sidebarLevel 是唯一真源；老配置只有布尔 sidebarCollapsed（无此键）→ 渲染层 init() 归一迁移
       //   （true → 2 / false → 0）。Object.assign 兜底即兼容旧配置，无需主进程迁移代码。
       sidebarLevel: 0, // v2.16 M3-a 侧栏三档折叠（0/1/2）
+      // ---- v2.18 M1 新增（常驻功能标签栏 rail）：当前功能标签 id（首批仅 'docs'）----
+      //   与 settings.sidebarLevel 同源持久化；缺失/非法由渲染层归一为 'docs'，旧数据无需迁移。
+      sideTab: 'docs',
       topbarCollapsed: false, // C2 顶栏收起
       topbarCompact: true, // v2.5 R1 顶栏次级控件收进「⋯」（默认极简）
       mindmapStyle: 'mono', // v2.5 R6 脑图风格（mono/level/branch/board）
