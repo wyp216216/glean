@@ -464,15 +464,22 @@ const AST = sliceBetween(R, 'function applySideTab() {', '\n}\n');
     R, repAll(R, '() => gotoSearchTab()', '() => void 0'));
 }
 {
-  // H5 完整清单判据抽成具名谓词 → ok() 与 H5b 的牙共用同一表达式（删任一节点行即 FAIL）。
+  // H5 完整清单判据抽成具名谓词 → ok() 与 H5a/H5b 的牙共用同一表达式（删任一节点行即 FAIL）。
+  //   微批（审查岗发现）：每个选择器谓词**必须加词边界** `(?![\w-])`；
+  //   否则 `#tree,`→`#treeX,` 这类「加后缀」变异下，无边界子串仍命中 → 正面断言偏松、只靠逗号配对牙兜住，
+  //   一旦该牙失效就静默失去判别力。加边界后，此变异由 ok() 自身抓到（见 H5a 自证）。
   const H5_OK = (cssSrc) => {
     const c = cssNC(cssSrc);
-    return /body\.side-tab-search \.sidebar-head/.test(c) && /body\.side-tab-search #side-tools/.test(c)
-      && /body\.side-tab-search #type-dock/.test(c) && /body\.side-tab-search #tree/.test(c)
-      && /body\.side-tab-search #list/.test(c) && /body\.side-tab-search #todo-pane/.test(c);
+    return /body\.side-tab-search \.sidebar-head(?![\w-])/.test(c) && /body\.side-tab-search #side-tools(?![\w-])/.test(c)
+      && /body\.side-tab-search #type-dock(?![\w-])/.test(c) && /body\.side-tab-search #tree(?![\w-])/.test(c)
+      && /body\.side-tab-search #list(?![\w-])/.test(c) && /body\.side-tab-search #todo-pane(?![\w-])/.test(c);
   };
   ok(H5_OK(S),
     'H5 ★ M2-a 互斥：T2 档下 T1 内容（.sidebar-head/#side-tools/#type-dock/#tree/#list/#todo-pane）整体隐藏（body.side-tab-search；非叠加）');
+  // H5a（微批）：正面断言**自身**带词边界 —— 变异 `#tree,`→`#treeX,` 须由 H5_OK 抓到（不再只靠逗号配对牙）。
+  hasTeeth('H5a 正面断言词边界（#tree→#treeX，ok() 自抓）',
+    H5_OK,
+    S, repAll(S, 'body.side-tab-search #tree,', 'body.side-tab-search #treeX,'));
   hasTeeth('H5 搜索档隐藏 T1 内容（#tree 行变异）',
     (src) => /body\.side-tab-search #tree,/.test(cssNC(src)),
     S, repAll(S, 'body.side-tab-search #tree,', 'body.side-tab-search #treeX,'));
