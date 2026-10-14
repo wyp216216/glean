@@ -464,14 +464,25 @@ const AST = sliceBetween(R, 'function applySideTab() {', '\n}\n');
     R, repAll(R, '() => gotoSearchTab()', '() => void 0'));
 }
 {
-  const SNCx = cssNC(S);
-  ok(/body\.side-tab-search \.sidebar-head/.test(SNCx) && /body\.side-tab-search #type-dock/.test(SNCx)
-    && /body\.side-tab-search #tree/.test(SNCx) && /body\.side-tab-search #list/.test(SNCx)
-    && /body\.side-tab-search #todo-pane/.test(SNCx),
-    'H5 ★ M2-a 互斥：T2 档下 T1 内容（.sidebar-head/#type-dock/#tree/#list/#todo-pane）整体隐藏（body.side-tab-search；非叠加）');
-  hasTeeth('H5 搜索档隐藏 T1 内容',
+  // H5 完整清单判据抽成具名谓词 → ok() 与 H5b 的牙共用同一表达式（删任一节点行即 FAIL）。
+  const H5_OK = (cssSrc) => {
+    const c = cssNC(cssSrc);
+    return /body\.side-tab-search \.sidebar-head/.test(c) && /body\.side-tab-search #side-tools/.test(c)
+      && /body\.side-tab-search #type-dock/.test(c) && /body\.side-tab-search #tree/.test(c)
+      && /body\.side-tab-search #list/.test(c) && /body\.side-tab-search #todo-pane/.test(c);
+  };
+  ok(H5_OK(S),
+    'H5 ★ M2-a 互斥：T2 档下 T1 内容（.sidebar-head/#side-tools/#type-dock/#tree/#list/#todo-pane）整体隐藏（body.side-tab-search；非叠加）');
+  hasTeeth('H5 搜索档隐藏 T1 内容（#tree 行变异）',
     (src) => /body\.side-tab-search #tree,/.test(cssNC(src)),
     S, repAll(S, 'body.side-tab-search #tree,', 'body.side-tab-search #treeX,'));
+  // H5b（第 11 项）：per-node 钉 #side-tools **自身** —— 上面那条牙的变异锚是 #tree 行，删 #side-tools 行它不会响；
+  //   故新增一条**独立**牙：删掉 `body.side-tab-search #side-tools,` 须使 H5 完整清单判据 FAIL。
+  //   判据说明：这是【既有弱点】（实现本身正确 —— #side-tools 在 .sidebar-head 内，祖先隐藏后本已不渲染），
+  //   补的是**静态守护**：per-node 钉住该节点，防「误删此行使互斥退化到只靠祖先」的回流。
+  hasTeeth('H5b #side-tools per-node 钉（删该行须翻红）',
+    H5_OK,
+    S, repAll(S, 'body.side-tab-search #side-tools,', ''));
 }
 // ② M2-b：rail 顶部库切换入口（清单 §4.2 + §3.2 红线）
 {

@@ -1115,6 +1115,8 @@ body.sidebar-collapsed.sidebar-peek .activity-rail { display: flex; }
    结果项复用 .item / .item .t / .item .d / .item .snippet / .type-header / .empty-tip 既有卡片族（不新造）。
    本段零字面色值（全走变量表）；只用既有字号档（10/11/12/13/15）。 */
 body.side-tab-search .sidebar-head,
+/* per-node 配套（语义冗余）：#side-tools 在 .sidebar-head 内部，祖先隐藏后本已不渲染；
+   显式命中该节点自身，是给 H5「互斥」静态判据一个可直接锚定的节点（不再只靠祖先），配 H5b 有牙自证。 */
 body.side-tab-search #side-tools,
 body.side-tab-search #type-dock,
 body.side-tab-search #tree,
