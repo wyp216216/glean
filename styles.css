@@ -1108,11 +1108,14 @@ body.sidebar-collapsed.sidebar-peek .activity-rail { display: flex; }
 
 /* ===== v2.18 M2：T2 全库搜索面板（#search-pane）=====
    T2 面板与 T1 内容**互斥显隐**（body.side-tab-search；非叠加，提案 §R3 L5）：
-     搜索档下 T1 内容（.sidebar-head 内 #side-tools + #type-dock + #tree/#list/#todo-pane）整体隐藏；
+     搜索档下 T1 内容（#side-tools + #type-dock + #tree/#list/#todo-pane）整体隐藏；
+     ★ #side-tools 本身也须 display:none（不只隐其祖先 .sidebar-head）：display 不继承，元素自身
+       计算值仍为 block —— 若只隐祖先，getComputedStyle(#side-tools).display 仍是 block（探针 X3b 判据）。
      #search-pane 由 applySideTab() 摘 hidden 显示（.hidden 是 !important → 显隐交 JS 收口，不用 CSS 压 .hidden）。
    结果项复用 .item / .item .t / .item .d / .item .snippet / .type-header / .empty-tip 既有卡片族（不新造）。
    本段零字面色值（全走变量表）；只用既有字号档（10/11/12/13/15）。 */
 body.side-tab-search .sidebar-head,
+body.side-tab-search #side-tools,
 body.side-tab-search #type-dock,
 body.side-tab-search #tree,
 body.side-tab-search #list,
