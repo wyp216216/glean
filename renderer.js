@@ -2549,6 +2549,10 @@ async function switchLibrary(id) {
   if (!id) return false;
   if (!(await guardDirty())) return false;
   activeLibId = id;
+  // v2.18 M2：切库后回写顶栏 #lib-select.value —— 原先只有 change 事件路径（用户下拉已改 value）无需回写；
+  //   但 rail 库入口 #rail-lib 走同一 switchLibrary，若不回写则顶栏显示滞留旧库（两入口状态不一致）。
+  //   回写此处即「单一真源」收口：调用方无需各自同步（change 路径下为幂等 no-op）。
+  if (libSelect.value !== activeLibId) libSelect.value = activeLibId;
   await window.api.setActiveLibrary(activeLibId);
   // v2.16 M2-b2b：原「切库后自动展开路径行 3s 收」已随 #lib-path 撤下 → 机制删除；
   //   切库后路径的新落点是 #lib-select 的 title（由下方 refresh() 统一刷新，见 3238 附近）。
