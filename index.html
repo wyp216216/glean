@@ -110,6 +110,11 @@
          （首字圆标 / 分组标记 / 当前项 .on / tooltip 三件套 / 点击切文档）；态③面板可见时不弹（避免重复）。
          position:fixed，由 openDocPeek() 定位；内容由 renderDocPeek() 填充。 -->
     <div id="doc-peek" class="doc-peek hidden"></div>
+    <!-- v2.18 M2：rail 顶部「库切换」入口（#rail-lib）弹出的库列表浮层——承接拍板 #5「放」。
+         ★ 与 #doc-peek 同族：position:fixed + z-index:30，显隐/定位唯一真源 = openLibPeek/closeLibPeek；
+           刻意不碰 closeFloat（既有重入缺陷）。鼠标移出浮层即收（子树判定，见 renderLibPeek 接线）。
+         条目由 renderer.js 的 renderLibPeek() 填充（读同一份 libraries，与顶栏 #lib-select 同源；不复用其 DOM）。 -->
+    <div id="rail-lib-peek" class="rail-lib-peek hidden"></div>
     <aside id="sidebar">
       <div class="sidebar-head">
         <!-- v2.16 M6 R4：侧栏内容折叠钮已删（用户拍板「没用」）→ 其单钮容器一并移除；

@@ -1136,6 +1136,58 @@ body.side-tab-search #todo-pane { display: none; }
 }
 .search-pane-input:focus { outline: none; border-color: var(--accent); }
 .search-pane-results { padding: 0 2px; }
+
+/* rail 顶部「库切换」入口（#rail-lib）——独立 .rail-lib 类（**不复用 .rail-tab**：避免污染「标签数」语义
+   与该类断言面，清单 §3.1 E6）。形态 = 当前库首字（无库回落 ≡），与标签同尺寸族、下留 6px 与标签区分。 */
+.rail-lib {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  margin-bottom: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: var(--text-dim);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--ease-out),
+              color var(--motion-fast) var(--ease-out),
+              border-color var(--motion-fast) var(--ease-out);
+}
+.rail-lib:hover { border-color: var(--accent); color: var(--accent); }
+/* 库列表浮层（#rail-lib-peek）：与 #doc-peek 同族（fixed + z-index:30 + 可滚 + --shadow，对齐浮层族口径） */
+.rail-lib-peek {
+  position: fixed;
+  z-index: 30;
+  width: 200px;
+  max-height: 60vh;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 6px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 6px 20px var(--shadow);
+}
+.lib-peek-item {
+  display: block;
+  width: 100%;
+  padding: 6px 8px;
+  text-align: left;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.lib-peek-item:hover { border-color: var(--accent); color: var(--accent); }
+.lib-peek-item.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 /* ===== /v2.18 M2 ===== */
 
 /* ===== v2.16 M3-b：264px 轻卡片列 + 组头分层 + 悬停「✦ 问 AI」=====

@@ -262,11 +262,18 @@ ok(/function renderActivityRail\(/.test(R) && /railEl\.innerHTML = ''/.test(R)
 ok(/if \(sidebarLevelOf\(\) === 0\) return; \/\/ 态③/.test(R),
   'D16 ★ 浮层守卫：仅面板不可见（态①/态②）时弹；态③面板已含同一份列表 → 不弹（避免重复）');
 // 小沈 S3：rail 标签此前只钉「渲染 + 绑定」，未钉「用语义 <button>」（红线 02 §5.6）→ D15 切片内补 + 有牙
+// v2.18 M2（迁移/扩面）：renderActivityRail 内新增 #rail-lib（库入口）也用 <button> → 泛锚
+//   `document.createElement('button')` 不再是「标签按钮特有的形态」（libBtn 也命中，致原变异失效）。
+//   故把本组锚点**收紧到标签按钮专属形态**（`const b = document.createElement('button')` + .rail-tab），
+//   既保留「标签是语义 button」的判据，又与库入口解耦（判据更硬，非放宽）。
 const RAILFN = sliceBetween(R, 'function renderActivityRail() {', '\n}\n');
-ok(/document\.createElement\('button'\)/.test(RAILFN) && /b\.type = 'button';/.test(RAILFN),
+ok(/const b = document\.createElement\('button'\);/.test(RAILFN) && /b\.className = 'rail-tab'/.test(RAILFN),
   'D15b ★ rail 标签用语义 <button>（非 div@click）——红线 02 §5.6「有语义标签就不得用 div 承接点击」');
 hasTeeth('D15b rail 标签语义 button',
-  (src) => /document\.createElement\('button'\)/.test(sliceBetween(src, 'function renderActivityRail() {', '\n}\n')),
+  (src) => {
+    const fn = sliceBetween(src, 'function renderActivityRail() {', '\n}\n');
+    return /const b = document\.createElement\('button'\);/.test(fn) && /b\.className = 'rail-tab'/.test(fn);
+  },
   R, repAll(R, "    const b = document.createElement('button');\n    b.type = 'button';\n    b.className = 'rail-tab'",
     "    const b = document.createElement('div');\n    b.type = 'button';\n    b.className = 'rail-tab'"));
 // 小沈 S1：浮层落位（style.left/top）此前无断言，删掉「不移位」也不翻红 → 补定位锚 + 有牙

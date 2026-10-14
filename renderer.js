@@ -2506,6 +2506,9 @@ async function loadLibraries() {
     libSelect.appendChild(opt);
   }
   if (activeLibId) libSelect.value = activeLibId;
+  // v2.18 M2：库列表变化（启动 / 加库 / 移库）后同步 rail 顶部库入口首字（#rail-lib，与 #lib-select 同源）。
+  //   renderActivityRail 内 `if (!railEl) return` 自守；此处调用时 railEl 已初始化（模块级 const）。
+  renderActivityRail();
 }
 
 btnAddLib.addEventListener('click', async () => {
@@ -2539,12 +2542,13 @@ btnRemoveLib.addEventListener('click', async () => {
   if (flatFiles.length) await openFile(resolveInitialFile(), true);
 });
 
-libSelect.addEventListener('change', async () => {
-  if (!(await guardDirty())) {
-    libSelect.value = activeLibId;
-    return;
-  }
-  activeLibId = libSelect.value;
+// v2.18 M2：切库**唯一入口**（单一真源）——顶栏 #lib-select 的 change 与 rail 库入口 #rail-lib 共用本函数。
+//   行为与 v2.16 M2-b2 前的 #lib-select change 内联体逐条一致（只把内联体搬成具名函数，不新写切库逻辑）。
+//   返回 true = 切库已执行；false = 用户在 guardDirty 取消（调用方据此回弹下拉值）。
+async function switchLibrary(id) {
+  if (!id) return false;
+  if (!(await guardDirty())) return false;
+  activeLibId = id;
   await window.api.setActiveLibrary(activeLibId);
   // v2.16 M2-b2b：原「切库后自动展开路径行 3s 收」已随 #lib-path 撤下 → 机制删除；
   //   切库后路径的新落点是 #lib-select 的 title（由下方 refresh() 统一刷新，见 3238 附近）。
@@ -2560,6 +2564,11 @@ libSelect.addEventListener('change', async () => {
   renderTree();
   // v2.9 P3：切库补开不是「用户主动打开文档」→ 传 keepOverview，类型视图下总览继续接管（§E3 边界 1）
   if (flatFiles.length) await openFile(resolveInitialFile(), true);
+  return true;
+}
+libSelect.addEventListener('change', async () => {
+  const done = await switchLibrary(libSelect.value);
+  if (!done) libSelect.value = activeLibId; // 放弃切库（guardDirty 取消）→ 下拉回弹到当前库
 });
 
 // ===== 视图切换 =====
@@ -11643,6 +11652,8 @@ function applyCollapse() {
   document.body.classList.remove('sidebar-peek', 'topbar-peek');
   // v2.18 M1：档位切换时收起「文档」悬停浮层（防浮层跨档残留可见）
   closeDocPeek();
+  // v2.18 M2：档位切换时一并收起 rail 库入口浮层（防跨档残留；与 #doc-peek 同口径）
+  closeLibPeek();
   // v2.16 M5-b1：原「左停靠 inset 归 0 + 补触发 ECharts 重排」随停靠态退役删除；
   //   新几何下 AI 栏是 body flex 兄弟，栏宽变化点的 ovResizeCharts() 补触发见拖宽/窄窗逻辑（M5-b1 C3）。
   renderDocPeek(); // v2.18 M1：形态切换时按需重算浮层圆标（.on 跟随 currentRel / 显示集）
@@ -11656,6 +11667,8 @@ const docPeekEl = el('doc-peek');
 //   显隐唯一真源 = applySideTab()（按 settings.sideTab 互斥，非叠加）。
 const searchPaneEl = el('search-pane');
 let searchPaneShown = false; // 进入搜索档的边沿判定（仅在 T1→T2 切换时重渲结果，避免每次 applyCollapse 重跑）
+// v2.18 M2：rail 顶部库切换入口的库列表浮层（#rail-lib 点击弹出；与 #doc-peek 同族）
+const libPeekEl = el('rail-lib-peek');
 
 // ===== v2.18 M1：常驻功能标签栏（rail）标签渲染与交互 =====
 // rail 恒为 #shell-row 首子项（48px，见 styles.css --rail / .activity-rail）；
@@ -11670,6 +11683,23 @@ function renderActivityRail() {
   if (!railEl) return; // index.html 未挂载 / vm stub 缺容器 → 静默（不抛）
   const active = (typeof settings.sideTab === 'string' && settings.sideTab) ? settings.sideTab : 'docs';
   railEl.innerHTML = '';
+  // v2.18 M2：rail 顶部「库切换」入口（拍板 #5「放」）——#activity-rail **第一个子项**（在标签之上）。
+  //   ★ 位置硬约束：只能放 #activity-rail 内 —— rail 既不在 #topbar 也不在 #sidebar 的 DOM 切片里，
+  //     故 _check_v216_topbar.js 的 1f2（左区连续性）/ 1f3（#lib-select 不在侧栏）天然安全（清单 §3.2）。
+  //   ★ 新 id #rail-lib（绝不复用 id="lib-select"：重复 id = HTML 非法 + 污染 getElementById 语义）；
+  //     ★ 新 class .rail-lib（不复用 .rail-tab：避免污染「标签数」语义与该类断言面，清单 §3.1 E6）。
+  //   ★ 只复用「数据源（libraries / activeLibId）与切库行为（switchLibrary 单一真源）」，不复用 #lib-select 的 DOM。
+  const libBtn = document.createElement('button');
+  libBtn.type = 'button';
+  libBtn.id = 'rail-lib';
+  libBtn.className = 'rail-lib';
+  libBtn.title = '切换文档库';
+  libBtn.setAttribute('aria-label', '切换文档库');
+  libBtn.setAttribute('aria-haspopup', 'true');
+  const curLib = libraries.find((l) => l.id === activeLibId);
+  libBtn.appendChild(document.createTextNode(curLib && curLib.name ? Array.from(curLib.name)[0] : '\u2261'));
+  libBtn.addEventListener('click', (e) => { e.stopPropagation(); toggleLibPeek(libBtn); });
+  railEl.appendChild(libBtn);
   for (const t of RAIL_TABS) {
     // 用 <button> 而非 <div@click>（前端红线：有语义标签就不得用 div 承接点击）
     const b = document.createElement('button');
@@ -11705,6 +11735,46 @@ function openDocPeek(tabBtn) {
 }
 function closeDocPeek() { if (docPeekEl) docPeekEl.classList.add('hidden'); }
 if (docPeekEl) docPeekEl.addEventListener('mouseleave', closeDocPeek); // 子树判定：移出浮层即收
+
+// ===== v2.18 M2：rail 顶部「库切换」入口 + 库列表浮层（#rail-lib / #rail-lib-peek）=====
+//   行为等价于 #lib-select 的切库效果（走 switchLibrary 单一真源，不新写切库逻辑）；
+//   形态：显示当前库首字/图标 → 点击弹出库列表（浮层复用 #doc-peek 同族：position:fixed + z-index:30，
+//   刻意避开 closeFloat 的既有重入缺陷；不新增浮层族）。
+function toggleLibPeek(anchor) {
+  if (!libPeekEl) return;
+  if (!libPeekEl.classList.contains('hidden')) { closeLibPeek(); return; } // 再点 → 收起
+  openLibPeek(anchor);
+}
+function openLibPeek(anchor) {
+  if (!libPeekEl || zenActive()) return;
+  renderLibPeek();
+  if (!libPeekEl.children.length) return; // 无库 → 不弹空框
+  const r = anchor.getBoundingClientRect();
+  libPeekEl.style.left = Math.round(r.right + 6) + 'px';
+  libPeekEl.style.top = Math.round(r.top) + 'px';
+  libPeekEl.classList.remove('hidden');
+}
+function closeLibPeek() { if (libPeekEl) libPeekEl.classList.add('hidden'); }
+if (libPeekEl) libPeekEl.addEventListener('mouseleave', closeLibPeek); // 子树判定：移出浮层即收
+function renderLibPeek() {
+  if (!libPeekEl) return;
+  libPeekEl.innerHTML = '';
+  for (const lib of libraries) {
+    const b = document.createElement('button'); // 语义 <button>（非 div@click，红线 02 §5.6）
+    b.type = 'button';
+    b.className = 'lib-peek-item' + (lib.id === activeLibId ? ' on' : '');
+    b.textContent = lib.exists ? lib.name : lib.name + '（路径不存在）';
+    b.title = lib.name;
+    b.addEventListener('click', async (ev) => {
+      ev.stopPropagation();
+      closeLibPeek();
+      if (lib.id === activeLibId) return; // 已是当前库 → 无操作（防误触 guardDirty 弹窗）
+      await switchLibrary(lib.id); // 单一真源：走既有切库入口函数
+      renderActivityRail(); // 切库后刷新 rail 库入口首字（与顶栏 #lib-select 状态一致）
+    });
+    libPeekEl.appendChild(b);
+  }
+}
 function onRailTabClick(id) {
   // 点当前标签且面板可见（态③）→ 收起面板（态①）；否则 → 选中该标签并确保面板可见（态③）。
   // 唯一真源仍是 settings.sidebarLevel（sidebarCollapsed 派生量同步双写）。
