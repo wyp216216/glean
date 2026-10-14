@@ -105,6 +105,11 @@
          标签由 renderActivityRail() 渲染；首批仅 T1「文档」（T2 搜索 / T3 类型速记 / T4 最近 属 M2/M3）。
          rail 顶部「库切换」入口按 v2.18 拍板 #5 归入 M2（本批纯结构，不动功能）。 -->
     <div id="activity-rail" class="activity-rail" aria-label="功能标签栏"></div>
+    <!-- v2.18 M1：「文档」标签的悬停浮层（承接 v2.16 M3-a 的 #rail-dots 圆标条能力；后者已退役）。
+         鼠标悬停 rail 的「文档」标签、且面板不可见（态①/态②）时弹出，内含同一份文档圆标列表
+         （首字圆标 / 分组标记 / 当前项 .on / tooltip 三件套 / 点击切文档）；态③面板可见时不弹（避免重复）。
+         position:fixed，由 openDocPeek() 定位；内容由 renderDocPeek() 填充。 -->
+    <div id="doc-peek" class="doc-peek hidden"></div>
     <aside id="sidebar">
       <div class="sidebar-head">
         <!-- v2.16 M6 R4：侧栏内容折叠钮已删（用户拍板「没用」）→ 其单钮容器一并移除；
@@ -133,13 +138,9 @@
       <!-- v2.7 R3：类型工具列（日记 / 摘抄笔记 / 会议周报）——常显，不随工具区折叠一起消失。
            每类：点击筛选该类型；右侧 ＋ 用该类模板新建并归档到配置路径；右键改归档路径（相对当前库）。 -->
       <div id="type-dock" class="type-dock"></div>
-      <!-- v2.16 M3-a：48px 首字圆标条（三档折叠的中间档）——空容器，内容由 renderRailDots() 填充；
-           仅在 body.sidebar-rail 下可见（卡片列 / 全隐藏两档 display:none，侧栏宽度与卡片列不受影响）。 -->
-      <div id="rail-dots" class="rail-dots"></div>
-      <!-- v2.9 用户验证反馈；v2.16 M3-a：中间档由「列表条」改为「48px 首字圆标条」，
-           本钮保留为**图标条态**（body.sidebar-rail）的 » 入口，仅该档可见；
-           M3-a 修：» 语义 = 「恢复完整」（点它直接回完整卡片列 level 0），不是三档循环的下一档 -->
-      <button id="btn-sb-restore" class="hidden" title="展开侧栏（回完整卡片列）">»</button>
+      <!-- v2.18 M1：v2.16 M3-a 的 #rail-dots 圆标条容器已退役（能力迁「文档」标签悬停浮层 #doc-peek，
+           见 #shell-row 顶部）；#btn-sb-restore » 恢复钮一并退役——「恢复完整侧栏」能力改由
+           rail 选中标签 / Ctrl+\ / #sidebar-hotzone / 顶栏 ☰ 四入口承接（逐条可测，见丢能力清单）。 -->
       <div id="tree" class="pane"></div>
       <div id="list" class="pane hidden"></div>
       <!-- v2.8 #4：待办聚合视图（规范五）——与 #tree/#list 同级的主数据面板；

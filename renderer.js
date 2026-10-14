@@ -3218,7 +3218,7 @@ async function refresh(silent) {
   // v2.9 P3：类型视图下数据源变化（切库 / 外部文件变更 / 新建 / 删除）→ 总览页图表随侧栏同步重取。
   // 只在「已渲染过一次」时动作（overviewData 非空），避免启动时与 setView 的首次取数重复一遍。
   if (ovVisible() && overviewData && isTypeView(view)) ovRender(view);
-  renderRailDots(); // v2.16 M3-a：数据/视图变化后同步圆标条（覆盖 tree / diary / todo 等不调 renderList 的档）
+  renderDocPeek(); // v2.18 M1：数据/视图变化后同步「文档」悬停浮层（覆盖 tree / diary / todo 等不调 renderList 的档）
 }
 
 function resolveInitialFile() {
@@ -3985,9 +3985,9 @@ function askAiAboutDoc(it) {
 function renderList(silent) {
   const kw = currentKw();
   listEl.innerHTML = '';
-  // v2.16 M3-a：#rail-dots 与 #list 同一显示集（items + matchesFilters 口径）→ 列表每次重渲都同步圆标条，
-  //   保证搜索 / 类型胶囊 / 日期过滤等直接调 renderList 的入口也把圆标条一起收口（含下方两条 early return 分支）。
-  renderRailDots();
+  // v2.18 M1：#doc-peek 浮层与 #list 同一显示集（items + matchesFilters 口径）→ 列表每次重渲都同步浮层，
+  //   保证搜索 / 类型胶囊 / 日期过滤等直接调 renderList 的入口也把浮层一起收口（含下方两条 early return 分支）。
+  renderDocPeek();
   if (fulltextEl.checked && kw) {
     renderFulltext(kw, silent);
     return;
@@ -4029,7 +4029,7 @@ function renderList(silent) {
     if (it.author) bits.push(it.author);
     if (it.date) bits.push(it.date);
     // v2.16 M3-b：设计稿元信息行要「日期 · 字数」——M3-a 起 excerpts:list 已顺带下发 words（3b770f7），
-    //   补进 bits（有字数才显示；零/缺失不伪造，与圆标条 railDotTitle 同口径）
+    //   补进 bits（有字数才显示；零/缺失不伪造，与悬停浮层 docDotTitle 同口径）
     const w = Number(it.words);
     if (w > 0) bits.push(w + ' 字');
     d.textContent = bits.join(' · ') || it.name;
@@ -4167,10 +4167,9 @@ function isoWeekNo(iso) {
   return 1 + Math.round(((thu - firstThu) / 86400000 - 3 + fday) / 7);
 }
 
-// ===== v2.16 M3-a：48px 首字圆标条（#rail-dots）=====
-// 侧栏三档折叠的中间档：卡片列 → 48px 圆标条 → 全隐藏。
-// ★ 取代 v2.9 用户验证过的「列表条」（body.sidebar-listbar / SIDEBAR_LISTBAR_VIEWS）——
-//   逐字说明：sidebar-listbar 已被圆标条取代（旧分支与常量一并删除，见 applyCollapse）。
+// ===== v2.18 M1：「文档」标签悬停浮层（#doc-peek）的圆标列表 =====
+// 原 v2.16 M3-a 的 48px 首字圆标条（#rail-dots + renderRailDots）已退役，能力迁至本浮层：
+//   鼠标悬停 rail「文档」标签、且面板不可见（态①/态②）时弹出，内含**同一份**文档圆标列表。
 // 每个「#list 显示集」内的文档一个 .doc-dot（同一 items + matchesFilters 口径，含搜索 / 类型 / 日期过滤）。
 //   · 首字 = 标题首个非空白字符（CJK / 英文 / 数字都取首个字符；空标题回落 •）
 //   · .on   = 当前文档（currentRel）
@@ -4178,8 +4177,8 @@ function isoWeekNo(iso) {
 //   · .g    = 分组指示：每组**最后一条**加 <span class="g">▾</span>（分组口径与 renderList 的
 //             listGroupOf 同源，组序含 sink 沉底同款）
 //   · 点击 → openFile()（与 #list 卡片点击同一条打开路径，不新写打开逻辑）
-//   容器 `.rail-dots` 仅在 body.sidebar-rail 下 display:flex，自身 overflow-y:auto —— rail 总高不撑破侧栏。
-function railDotTitle(it) {
+//   容器 .doc-peek 自身 overflow-y:auto（长列表不撑破浮层）；显隐/定位唯一真源 = openDocPeek / closeDocPeek。
+function docDotTitle(it) {
   const bits = [];
   bits.push(String(it.title || it.name || '').trim() || '（无标题）');
   if (it.date) bits.push(it.date);
@@ -4189,13 +4188,13 @@ function railDotTitle(it) {
   if (it.file === currentRel) s += '（当前）';
   return s;
 }
-function renderRailDots() {
-  if (!railDotsEl) return; // index.html 未挂载 / vm stub 缺容器 → 静默（不抛）
-  railDotsEl.innerHTML = '';
+function renderDocPeek() {
+  if (!docPeekEl) return; // index.html 未挂载 / vm stub 缺容器 → 静默（不抛）
+  docPeekEl.innerHTML = '';
   const kw = currentKw();
   const shown = items.filter((it) => matchesFilters(it, kw));
   if (!shown.length) return;
-  // 分组：先见即建桶 + sink 沉底（与 renderList 完全同款，保证圆标条与卡片列组序一致）
+  // 分组：先见即建桶 + sink 沉底（与 renderList 完全同款，保证浮层与卡片列组序一致）
   const buckets = new Map();
   const order = [];
   for (const it of shown) {
@@ -4208,22 +4207,22 @@ function renderRailDots() {
     const g = buckets.get(gk);
     for (let i = 0; i < g.items.length; i++) {
       const it = g.items[i];
-      // v2.16 M3-a：用 <button> 而非 <div @click>（前端红线：有语义标签就不得用 div 承接点击；
+      // 用 <button> 而非 <div @click>（前端红线：有语义标签就不得用 div 承接点击；
       //   原生 button 自带 Enter/Space 激活 + :focus-visible，视觉由 .doc-dot 重置为 32px 圆）。
       const dot = document.createElement('button');
       dot.type = 'button';
       dot.className = 'doc-dot' + (it.file === currentRel ? ' on' : '');
-      dot.title = railDotTitle(it);
+      dot.title = docDotTitle(it);
       const t = String(it.title || it.name || '').trim();
       dot.appendChild(document.createTextNode(t ? Array.from(t)[0] : '•'));
-      if (i === g.items.length - 1) { // 每组最后一条 = 组末（设计稿 :849）
+      if (i === g.items.length - 1) { // 每组最后一条 = 组末
         const gm = document.createElement('span');
         gm.className = 'g';
         gm.textContent = '▾';
         dot.appendChild(gm);
       }
       dot.addEventListener('click', () => openFile(it.file));
-      railDotsEl.appendChild(dot);
+      docPeekEl.appendChild(dot);
     }
   }
 }
@@ -4347,7 +4346,7 @@ async function openFile(rel, keepOverview) {
   persist({ lastFile: { libraryId: activeLibId, rel } }); // §E3 边界 5：只记文档，不因总览写 lastFile
   renderTree();
   if (inListPaneView()) renderList(); // v2.9 P2：note / meeting 复用 #list，打开文档后 active 高亮要跟上
-  renderRailDots(); // v2.16 M3-a：当前文档变化 → 圆标条 .on 跟随（tree / diary / todo 等非列表档也覆盖）
+  renderDocPeek(); // v2.18 M1：当前文档变化 → 浮层 .on 跟随（tree / diary / todo 等非列表档也覆盖）
   updateOverview(); // 统一收口：总览 / 文档区 / #empty-state 归属（keepOverview 时补回接管）
   // v2.11 R-B5：切文档同步刷新 AI 作用域（原先只能等开面板 / 编辑操作时才刷，切文档后标签陈旧）
   if (aiPaneEl && aiPaneEl.classList.contains('open')) renderAiScope();
@@ -11641,22 +11640,21 @@ function applyCollapse() {
   document.body.classList.toggle('sidebar-collapsed', level === 2);
   document.body.classList.toggle('topbar-collapsed', !!settings.topbarCollapsed);
   document.body.classList.remove('sidebar-peek', 'topbar-peek');
-  // #btn-sb-restore：设计稿「保留为图标条态 » 钮」→ 仅 level 1 显示
-  if (btnSbRestore) btnSbRestore.classList.toggle('hidden', level !== 1);
+  // v2.18 M1：档位切换时收起「文档」悬停浮层（防浮层跨档残留可见）
+  closeDocPeek();
   // v2.16 M5-b1：原「左停靠 inset 归 0 + 补触发 ECharts 重排」随停靠态退役删除；
   //   新几何下 AI 栏是 body flex 兄弟，栏宽变化点的 ovResizeCharts() 补触发见拖宽/窄窗逻辑（M5-b1 C3）。
-  renderRailDots(); // v2.16 M3-a：形态切换时按需重算圆标条（.on 跟随 currentRel / 显示集）
+  renderDocPeek(); // v2.18 M1：形态切换时按需重算浮层圆标（.on 跟随 currentRel / 显示集）
   renderActivityRail(); // v2.18 M1：形态切换时同步 rail 标签选中态（settings.sideTab）
 }
-// v2.16 M3-a：48px 圆标条容器（index.html #sidebar 内，#type-dock 之后）
-const railDotsEl = el('rail-dots');
-const btnSbRestore = el('btn-sb-restore');
+// v2.18 M1：rail 容器 + 「文档」标签悬停浮层容器（原 v2.16 M3-a 的 #rail-dots / #btn-sb-restore 已退役）
+const railEl = el('activity-rail');
+const docPeekEl = el('doc-peek');
 
 // ===== v2.18 M1：常驻功能标签栏（rail）标签渲染与交互 =====
 // rail 恒为 #shell-row 首子项（48px，见 styles.css --rail / .activity-rail）；
 // 点击标签 = 右侧面板整体切到该面板（态③）；再点已选中标签 = 面板收起（态①，仅剩 rail）。
 // 首批仅 T1「文档」；T2 搜索 / T3 类型速记 / T4 最近 属 M2/M3（本批不动面板内容）。
-const railEl = el('activity-rail');
 const RAIL_TABS = [
   { id: 'docs', glyph: '\u25A4', title: '文档（点击展开 / 收起侧栏）' },
 ];
@@ -11674,9 +11672,31 @@ function renderActivityRail() {
     b.setAttribute('aria-label', t.title);
     b.appendChild(document.createTextNode(t.glyph));
     b.addEventListener('click', (e) => { e.stopPropagation(); onRailTabClick(t.id); });
+    if (t.id === 'docs') {
+      // v2.18 M1：悬停「文档」标签弹浮层（承接原圆标条能力）。复用 wirePeek 同族
+      //   （mouseenter / mouseleave + panelEl.contains(e.relatedTarget) 子树判定）——不新增浮层族，
+      //   也刻意避开 closeFloat 的既有重入缺陷；仅面板不可见（态①/态②）时弹，见 openDocPeek 守卫。
+      b.addEventListener('mouseenter', () => openDocPeek(b));
+      b.addEventListener('mouseleave', (e) => {
+        if (e.relatedTarget && docPeekEl && docPeekEl.contains(e.relatedTarget)) return;
+        closeDocPeek();
+      });
+    }
     railEl.appendChild(b);
   }
 }
+function openDocPeek(tabBtn) {
+  if (!docPeekEl || zenActive()) return;
+  if (sidebarLevelOf() === 0) return; // 态③ 面板里已是同一份列表 → 不弹（避免重复）
+  renderDocPeek();
+  if (!docPeekEl.children.length) return; // 无文档 → 不弹空框
+  const r = tabBtn.getBoundingClientRect();
+  docPeekEl.style.left = Math.round(r.right + 6) + 'px';
+  docPeekEl.style.top = Math.round(r.top) + 'px';
+  docPeekEl.classList.remove('hidden');
+}
+function closeDocPeek() { if (docPeekEl) docPeekEl.classList.add('hidden'); }
+if (docPeekEl) docPeekEl.addEventListener('mouseleave', closeDocPeek); // 子树判定：移出浮层即收
 function onRailTabClick(id) {
   // 点当前标签且面板可见（态③）→ 收起面板（态①）；否则 → 选中该标签并确保面板可见（态③）。
   // 唯一真源仍是 settings.sidebarLevel（sidebarCollapsed 派生量同步双写）。
@@ -11690,21 +11710,15 @@ function onRailTabClick(id) {
 
 function toggleSidebar() {
   // v2.16 M3-a：三档循环 0 → 1 → 2 → 0（取代原「开/收」两态）。
-  //   三档循环的两个入口 = #tb-sidebar-toggle 与 Ctrl+\；#btn-sb-restore 是「恢复完整」钮，不在此列（见下）。
+  //   三档循环的两个入口 = #tb-sidebar-toggle 与 Ctrl+\（v2.18 M1：#btn-sb-restore » 钮已退役）。
   const next = (sidebarLevelOf() + 1) % 3;
   persist({ sidebarLevel: next, sidebarCollapsed: next === 2 });
   applyCollapse();
 }
-// v2.16 M3-a 修（team-lead 裁定）：» 的字形语义与 v2.9 既有语义都是「恢复完整侧栏」。三档循环里
-//   它在 level 1（48px 圆标条）调 toggleSidebar() 会进 level 2（整收）→ 点「展开」反而「消失」，反直觉。
-//   故本钮固定 = 回 level 0（完整卡片列）；三档循环只由 #tb-sidebar-toggle 与 Ctrl+\ 承担。
-if (btnSbRestore) btnSbRestore.addEventListener('click', (e) => {
-  e.stopPropagation();
-  persist({ sidebarLevel: 0, sidebarCollapsed: false }); // 派生量必须同时写（applyCollapse 依赖）
-  applyCollapse();
-});
+// v2.18 M1：#btn-sb-restore » 恢复钮已退役（原「图标条态 » 钮」在新模型下失效）——其「恢复完整侧栏」
+//   能力改由四入口承接：rail 选中标签 / Ctrl+\ / #sidebar-hotzone / 顶栏 ☰（逐条可测，见丢能力清单）。
 // v2.16 M2-b2：顶栏左区常驻「侧栏 三档切换」钮（设计稿 .tb-ic「☰」）——复用 toggleSidebar()，不复制逻辑。
-//   与 #btn-sb-restore 同一入口（单一真源：settings.sidebarLevel → applyCollapse → body class）。
+//   与 rail 选中标签同为回入口（单一真源：settings.sidebarLevel → applyCollapse → body class）。
 const tbSidebarToggleEl = el('tb-sidebar-toggle');
 if (tbSidebarToggleEl) tbSidebarToggleEl.addEventListener('click', (e) => { e.stopPropagation(); toggleSidebar(); });
 function toggleTopbar() {

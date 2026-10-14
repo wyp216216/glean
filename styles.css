@@ -986,110 +986,15 @@ body.topbar-secondary-folded #btn-topbar-fold .fold-ico { transform: scaleX(-1);
 #topbar .tb-left > #btn-remove-lib:hover { color: var(--accent); border-color: var(--accent); }
 /* ===== /v2.16 M2-b2 ===== */
 
-/* ===== v2.16 M3-a：侧栏三档折叠（卡片列 → 48px 首字圆标条 → 全隐藏）=====
-   level 1 = body.sidebar-rail：侧栏收成 48px 圆标条（工作台图标竖排 + 首字圆标 + 底部紧凑图标）。
-   ★ 取代 v2.9 用户验证过的「列表条」——sidebar-listbar 已被圆标条取代（对应 JS 分支与
-     SIDEBAR_LISTBAR_VIEWS 常量已删；本段不再有 body.sidebar-listbar 任何选择器）。
+/* ===== v2.16 M3-a：侧栏三档折叠（语义经 v2.18 M1 升级）=====
+   ★ v2.18 M1 语义升级：1 档由「面板自身收成 48px 圆标条」改为「**面板整体隐藏**（让出 264px），
+     48px 由常驻 rail（#shell-row 首子项 #activity-rail）承担」。随之退役（零残留反向钉见 v2.18 M1 段）：
+       · 1 档的 48px 侧栏宽字面（原 body.sidebar-rail #sidebar{width:48px}）→ 48px 真源迁 #activity-rail（--rail）；
+       · 圆标条（#rail-dots 容器 / .rail-dots / renderRailDots / railDotTitle）→ 能力迁「文档」悬停浮层（#doc-peek）；
+       · 1 档的 #type-dock 紧凑化 / 底部区竖排 / » 恢复钮（#btn-sb-restore）→ 宿主随面板隐藏，一并退役。
    level 2 = body.sidebar-collapsed：沿用既有整收（margin-left:-264px + #sidebar-hotzone），一个字节不动。
-   ⚠ 本段只做中间档。卡片列宽度 320 → 264px 的收窄与「轻卡片列」重排已由 M3-b 落地（见下方
-     「v2.16 M3-b」块；--sidebar-w 已改 264px）。 */
-body.sidebar-rail #sidebar { width: 48px; min-width: 48px; }
-/* 圆标条态下：库块（.sidebar-head）与三个文档窗格整块隐藏（圆标条 + 工作台图标取代之） */
-body.sidebar-rail #sidebar .sidebar-head,
-body.sidebar-rail #sidebar #tree,
-body.sidebar-rail #sidebar #list,
-body.sidebar-rail #sidebar #todo-pane { display: none; }
-/* #type-dock 变形为竖排图标条（只改 CSS，DOM 结构与「恰 4 个 .type-row」一个字不动） */
-body.sidebar-rail #type-dock { padding: 8px 0 4px; align-items: center; }
-body.sidebar-rail #type-dock .type-dock-head { display: none; }
-body.sidebar-rail #type-dock .type-row {
-  position: relative;
-  width: 34px;
-  height: 34px;
-  padding: 0;
-  gap: 0;
-  justify-content: center;
-}
-body.sidebar-rail #type-dock .type-row .tn,
-body.sidebar-rail #type-dock .type-row .tp,
-body.sidebar-rail #type-dock .type-row .tadd { display: none; }
-/* 计数徽标（.tc）缩成小圆点：有值才显示（与圆标条态同款手法，零新增色） */
-body.sidebar-rail #type-dock .type-row .tc { display: none; }
-body.sidebar-rail #type-dock .type-row .tc.wb-has {
-  display: block;
-  position: absolute;
-  top: 2px;
-  right: 2px;
-  width: 7px;
-  height: 7px;
-  font-size: 0;
-  border-radius: 50%;
-  background: var(--accent);
-}
-/* 中部首字圆标条：自身滚动（flex:1 + min-height:0 + overflow-y:auto），rail 总高不撑破侧栏 */
-.rail-dots { display: none; }
-body.sidebar-rail .rail-dots {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 5px;
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-  padding: 6px 0;
-}
-.doc-dot {
-  position: relative;
-  flex: none;
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--bg);
-  border: 1px solid var(--line);
-  color: var(--text);
-  font-family: inherit;
-  font-size: 13px;
-  line-height: 1;
-  cursor: pointer;
-  user-select: none;
-}
-.doc-dot:hover { border-color: var(--accent); color: var(--accent); }
-.doc-dot.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
-.doc-dot .g {
-  position: absolute;
-  right: -3px;
-  bottom: -3px;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  color: var(--text-dim);
-  font-size: 10px;
-  line-height: 1;
-}
-/* #btn-sb-restore：图标条态（level 1）的 » 入口——脱离绝对定位，落成静态窄钮，不去压首个工作台图标 */
-body.sidebar-rail #btn-sb-restore { position: static; padding: 1px 0; font-size: 12px; }
-/* 底部区（#sync-bar / .dir-hint）：保持可见（不 display:none，能力仍可触达），收成竖排紧凑图标 */
-body.sidebar-rail #sidebar #sync-bar,
-body.sidebar-rail #sidebar .dir-hint {
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  padding: 6px 0;
-}
-body.sidebar-rail #sidebar #sync-bar .sync-info .txt,
-body.sidebar-rail #sidebar .dir-hint #dir-text { display: none; }
-body.sidebar-rail #sidebar #sync-info { flex: none; justify-content: center; padding: 2px; }
-body.sidebar-rail #sidebar #btn-git { font-size: 10px; padding: 0 3px; }
+   ⚠ 卡片列宽度 320 → 264px 的收窄与「轻卡片列」重排已由 M3-b 落地（--sidebar-w 已改 264px）。 */
+body.sidebar-rail #sidebar { display: none; }
 /* ===== /v2.16 M3-a ===== */
 
 /* ===== v2.18 M1：常驻功能标签栏（rail）+ 折叠三态语义升级 =====
@@ -1101,8 +1006,8 @@ body.sidebar-rail #sidebar #btn-git { font-size: 10px; padding: 0 3px; }
      态② 2 = body.sidebar-collapsed：rail 与面板同隐（面板沿用既有 margin-left:-264px 整收 + #sidebar-hotzone 唤出）。
    宽度真源：rail 48px = --rail token（与 .ai-pane 的 rail 态同源；v2.16 M3-a 写在 #sidebar 上的 48px 字面随本批迁移至此）；
              面板 264px = --sidebar-w / body.sidebar-collapsed 的 -264px（styles.css:3273 不动）。
-   本段零字面色值（全走变量表）；过渡只用现役 token（--motion-fast 120ms，≤200ms）。 */
-body.sidebar-rail #sidebar { display: none; }
+   本段零字面色值（全走变量表）；过渡只用现役 token（--motion-fast 120ms，≤200ms）。
+   态① 的面板隐藏规则（body.sidebar-rail #sidebar{display:none}）落在上方「v2.16 M3-a」段。 */
 .activity-rail {
   flex: none;
   width: var(--rail);
@@ -1139,6 +1044,65 @@ body.sidebar-collapsed.sidebar-peek .activity-rail { display: flex; }
 .rail-tab:hover { border-color: var(--accent); color: var(--accent); }
 .rail-tab.on,
 .rail-tab.on:hover { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+/* 承载原圆标条能力的「文档」标签悬停浮层：位置由 openDocPeek() 用 position:fixed 落位
+   （对齐既有浮层族 #ctx-menu / #selbar 的 z-index:30 口径）；圆标按网格流排布（非单列竖排）；
+   长列表自身可滚（max-height + overflow-y:auto），不撑破浮层。零字面色值 / 现役 token。 */
+.doc-peek {
+  position: fixed;
+  z-index: 30;
+  width: 228px;
+  max-height: 70vh;
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 8px;
+  padding: 8px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 6px 20px var(--shadow);
+}
+.doc-dot {
+  position: relative;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  user-select: none;
+  transition: border-color var(--motion-fast) var(--ease-out),
+              color var(--motion-fast) var(--ease-out);
+}
+.doc-dot:hover { border-color: var(--accent); color: var(--accent); }
+.doc-dot.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.doc-dot .g {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  color: var(--text-dim);
+  font-size: 10px;
+  line-height: 1;
+}
 /* ===== /v2.18 M1 ===== */
 
 /* ===== v2.16 M3-b：264px 轻卡片列 + 组头分层 + 悬停「✦ 问 AI」=====
@@ -3313,31 +3277,18 @@ body[data-reduced-motion] .todo-item:hover { transform: none; }
    - 顶栏兼标题栏拖拽区：收起后由 #topbar-hotzone 接管 -webkit-app-region
    - peek：悬停热区临时展开，离开即收；FAB/快捷键做永久开关
    ================================================================== */
-/* v2.16 M3-a：width/min-width 也纳入过渡——三档折叠改的是侧栏自身宽度（320 ↔ 48px），
-   只过渡 margin-left 会让圆标条态的宽度瞬跳。 */
+/* v2.18 M1：width/min-width 过渡保留（态② 面板仍以 margin-left 整收）；#sidebar 宽度真源 = --sidebar-w 264px。
+   v2.16 M3-a 原「三档改侧栏自身宽度（320 ↔ 48px）」已随 v2.18 M1 语义升级作废——
+   1 档不再是「侧栏变 48px」，而是「面板整体 display:none」（见上「v2.16 M3-a」段）。 */
 #sidebar { transition: margin-left var(--motion-normal) var(--ease-inout),
                        width var(--motion-normal) var(--ease-inout),
                        min-width var(--motion-normal) var(--ease-inout); }
 /* v2.16 M3-b：硬编码随 --sidebar-w 同步 320 → 264（该值不跟变量走，必须与 :root 一起双改） */
 body.sidebar-collapsed #sidebar { margin-left: -264px; }
-/* v2.16 M3-a 留痕：原 v2.9「列表条」两条规则（body.sidebar-listbar #sidebar { margin-left:0 … }
-   与 body.sidebar-listbar #sidebar .sidebar-head / #sync-bar / .dir-hint { display:none }）
-   已随中间档改为「48px 首字圆标条」一并删除——中间档不再有独立 body class 的定位/隐藏规则，
-   改由 body.sidebar-rail 段（见上「v2.16 M3-a：侧栏三档折叠」块）用侧栏 48px + 图标化承担。
-   （当年旧注：#type-dock 已因「三不」语义从该 display:none 列表移除，v2.16 M1-b 记录。） */
-#btn-sb-restore {
-  position: absolute;
-  top: 6px;
-  right: 8px;
-  z-index: 3;
-  font-size: 14px;
-  padding: 2px 8px;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  cursor: pointer;
-}
-#btn-sb-restore:hover { border-color: var(--accent); }
+/* v2.18 M1 留痕：#btn-sb-restore » 恢复钮已退役（原「图标条态 » 钮」在新模型下失效），
+   其两条规则（position:absolute 定位 + 静态窄钮）一并删除——「恢复完整侧栏」能力改由
+   rail 选中标签 / Ctrl+\ / #sidebar-hotzone / 顶栏 ☰ 四入口承接。原 v2.9「列表条」两条规则
+   亦早已随中间档改圆标条删除（v2.16 M3-a）；v2.18 M1 圆标条本身再退役 → 迁「文档」悬停浮层。 */
 body.sidebar-collapsed.sidebar-peek #sidebar {
   margin-left: 0;
   box-shadow: 6px 0 24px var(--shadow);
