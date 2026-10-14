@@ -506,6 +506,11 @@ const AST = sliceBetween(R, 'function applySideTab() {', '\n}\n');
   hasTeeth('H5b #side-tools per-node 钉（删该行须翻红）',
     H5_OK,
     S, repAll(S, 'body.side-tab-search #side-tools,', ''));
+  // H5d（M3）：契约 §3.2(a) —— T2 档 #type-dock **自身**显式 display:none。这是 X3b 的静态前置：
+  //   computed style 不从隐藏祖先继承 none，若只隐包容器 #type-pane，探针断 typeDock==='none' 会红。
+  hasTeeth('H5d T2 档 #type-dock 自身显式 display:none（契约 §3.2a）',
+    (src) => /body\.side-tab-search #type-dock(?![\w-])/.test(cssNC(src)),
+    S, repAll(S, 'body.side-tab-search #type-dock { display: none; }', ''));
 }
 // H5c（M3 新增面）：T3 档互斥 —— body.side-tab-types 下 T1 内容 + #search-pane 整体隐藏。
 //   新增能力须有静态守护（T3 是本批新档；#type-dock 的独立显式规则同批钉住，契约 §3.2a）。
@@ -520,9 +525,11 @@ const AST = sliceBetween(R, 'function applySideTab() {', '\n}\n');
     'H5c ★ M3 互斥：T3 档下 T1 内容（.sidebar-head/#side-tools/#tree/#list/#todo-pane）+ #search-pane 整体隐藏（body.side-tab-types；非叠加）');
   hasTeeth('H5c 正面断言词边界（#tree→#treeX，ok() 自抓）',
     H5C_OK, S, repAll(S, 'body.side-tab-types #tree,', 'body.side-tab-types #treeX,'));
-  hasTeeth('H5c-a T3 档 #type-dock 自身显式 display:none（契约 §3.2a）',
-    (src) => /body\.side-tab-types #type-dock(?![\w-])/.test(cssNC(src)),
-    S, repAll(S, 'body.side-tab-types #type-dock { display: none; }', ''));
+  // H5c-b（M3 反向钉）：T3 档**不得**隐 #type-dock —— 它是 T3 面板的**可见内容**（只隐包容器 #type-pane）。
+  //   若误加 `body.side-tab-types #type-dock{display:none}` → T3 面板空白（功能失效）。注入该规则须翻红。
+  hasTeeth('H5c-b T3 档不得隐 #type-dock（它是 T3 可见内容；注入该规则须翻红）',
+    (src) => !/body\.side-tab-types #type-dock(?![\w-])/.test(cssNC(src)),
+    S, repAll(S, 'body.side-tab-types #tree,', 'body.side-tab-types #type-dock, body.side-tab-types #tree,'));
 }
 // ② M2-b：rail 顶部库切换入口（清单 §4.2 + §3.2 红线）
 {

@@ -1124,12 +1124,13 @@ body.side-tab-search #todo-pane,
 /* v2.18 M3：T3 面板包容器 —— 与其余 T1 内容同为「搜索档下隐藏」集合（口径搬迁：#type-dock 的语义
    归属改由 #type-pane 承担，见下方独立规则）。 */
 body.side-tab-search #type-pane { display: none; }
-/* v2.18 M3（★ 契约清单 §3.2(a)）：#type-dock **自身**显式 display:none（T2 / T3 档）——
-   computed style 不从 display:none 祖先继承出 none：若只隐包容器 #type-pane，
-   getComputedStyle(#type-dock).display 仍返回自身计算值（block），探针 X3b 断 typeDock==='none' 会红。
+/* v2.18 M3（★ 契约清单 §3.2(a)）：#type-dock **自身**显式 display:none（**仅 T2 档**）——
+   computed style 不从 display:none 祖先继承出 none：T2 档若只隐包容器 #type-pane，
+   getComputedStyle(#type-dock).display 仍返回自身计算值（flex），探针 X3b 断 typeDock==='none' 会红。
+   ⚠ T3 档**刻意不隐** #type-dock —— 它是 T3 面板的**可见内容**（只隐包容器，dock 随 #type-pane 可见）；
+     误加 `body.side-tab-types #type-dock{display:none}` → T3 面板空白（功能失效），rail 门禁 H5c-b 反向钉住。
    故此处显式命中 #type-dock 节点自身（与 M2 段同源前科 1b56061：computed ≠ used）。 */
-body.side-tab-search #type-dock,
-body.side-tab-types #type-dock { display: none; }
+body.side-tab-search #type-dock { display: none; }
 
 /* ===== v2.18 M3：T3 类型速记面板（#type-pane）=====
    T3 面板与 T1 内容**互斥显隐**（body.side-tab-types；非叠加，提案 §R3 L5）：
