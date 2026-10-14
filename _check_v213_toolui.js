@@ -1,7 +1,7 @@
 /* ============================================================================
  * _check_v213_toolui.js —— v2.13 M2.3b 渲染层「工具调用卡片 + 审批弹层」专项门禁
  *
- * 覆盖（docs/v2.13 UI 规范要点.md 块 B / 块 C；配套裁定 docs/v2.13 需求梳理与方案.md §8.2 #9/#10、§8.3 K2/K3/K4/K6）：
+ * 覆盖（docs/v2.13/v2.13 UI 规范要点.md 块 B / 块 C；配套裁定 docs/v2.13/v2.13 需求梳理与方案.md §8.2 #9/#10、§8.3 K2/K3/K4/K6）：
  *   A 事件接线：aiToolHandler 模块级单变量 / onAiTool 注册 / 两条 ai:chat 流程（runAi + runAiNewDoc）
  *     / finally 收尾 / 零新增 IPC 通道 / openModal·closeModal 零改动
  *   B 五态派生：由 (phase, ok) 唯一真源（§B2），标签 + 图标逐字（三通道之「文 + 形」）

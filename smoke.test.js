@@ -144,7 +144,7 @@ function call(ch, ...args) {
   for (const need of ['blank', 'excerpt', 'reading', 'diary', 'meeting', 'tech', 'todo']) {
     ok(ids.includes(need), `缺少模板 ${need}`);
   }
-  // v2.12 新增 8 套 AI 文档模板（docs/v2.12 需求 2）
+  // v2.12 新增 8 套 AI 文档模板（docs/v2.12/需求 2）
   for (const need of ['ai-skill', 'ai-agent', 'ai-prompt', 'ai-system-prompt', 'ai-prd', 'ai-research', 'ai-readme', 'ai-changelog']) {
     ok(ids.includes(need), `缺少 AI 文档模板 ${need}`);
   }

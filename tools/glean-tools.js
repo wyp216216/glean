@@ -1,7 +1,7 @@
 'use strict';
 /* ==================================================================
    v2.13 M1.1：Glean 工具实现（tools/glean-tools.js）
-   由 mcp-server.js L12-198 抽取而来（方案见 docs/v2.13 主进程方案 §5.4 / §5.4.1）。
+   由 mcp-server.js L12-198 抽取而来（方案见 docs/v2.13/主进程方案 §5.4 / §5.4.1）。
    本步「只搬不改」：逻辑、文案、错误码、数字与原实现逐字一致。
    - 显式依赖注入：createGleanTools({ activeLib, settings, diag })
    - 不接受整个 payload；仅取真正用到的三项

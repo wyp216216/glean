@@ -1,7 +1,7 @@
 'use strict';
 // ai/agents.js —— v2.10 块 A：库内 glean-ai/ Agent/Skill 库扫描与 frontmatter 轻量解析
 //
-// 拍板口径（docs/v2.10 需求梳理与验收标准.md §一）：
+// 拍板口径（docs/v2.10/v2.10 需求梳理与验收标准.md §一）：
 //   - 目录约定 <库目录>/glean-ai/，结构兼容 WorkBuddy 专家包：
 //       glean-ai/agents/*.md            专家（frontmatter + 人设正文）
 //       glean-ai/skills/<名>/SKILL.md   技能（全量注入）

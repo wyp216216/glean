@@ -2,12 +2,12 @@
  * v2.16 M5-b1 专项核验 —— #ai-pane 浮层 → flex 一等栏（三态骨架）
  *
  * v2.16 M5-b1 留痕：本文件原为 v2.11 R-B4a/R-B8「AI 悬浮窗几何 + 贴边停靠」专项门禁。
- *   用户已拍板 #ai-pane 改「三态一等栏」（设计规范 docs/v2.16 M5-b AI 一等栏设计规范（小张）.md），
+ *   用户已拍板 #ai-pane 改「三态一等栏」（设计规范 docs/v2.16/v2.16 M5-b AI 一等栏设计规范（小张）.md），
  *   浮层/停靠/自由落位/右下角手把整套退役 → 原几何断言整组删除，本文件改为保护新三态。
  *   仍成立的部分（#ai-pane 子树完整性 / closeAiPane 中止 / 零新依赖）原样保留。
  *   原静态 ok() 调用点 143（本版 121、运行时 133，含 M5-b1 补修 L 段）；删除项不得以「恒真」形式留桩。
  *
- * 权威规格：docs/v2.16 M5-b AI 一等栏设计规范（小张）.md §1 / §3 / §5 / §6
+ * 权威规格：docs/v2.16/v2.16 M5-b AI 一等栏设计规范（小张）.md §1 / §3 / §5 / §6
  *   单一真源 settings.aiPaneState ∈ {'expanded','rail','hidden'}；DOM 载体 body[data-ai-state]；
  *   #ai-pane 非 hidden 态携带 .open 镜像类；.ai-rail 48px 图标条；.ai-dock-divider 拖宽 300–560。
  *

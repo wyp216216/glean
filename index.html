@@ -6,7 +6,7 @@
        真机实证（2026-10-08，CDP + securitypolicyviolation 采集器）：改动前 https 外链图被 img-src 拦死，
        即「粘贴图 → 上传图床 → md 落外链」这条**既有链路**产出的图在预览里全是裂的（1×1 dataURL 基线通过，排除 harness 问题）。
        图床外链形态见 sync/rest-github.js:24（https://raw.githubusercontent.com/…）与 sync/rest-gitee.js:30（https://gitee.com/…/raw/…）。
-       自定义图床（imageRepo.customDomain / cdnPrefix）不在白名单内 → 需另行追加，见 docs/v2.14 提案 §五.2。
+       自定义图床（imageRepo.customDomain / cdnPrefix）不在白名单内 → 需另行追加，见 docs/v2.14/提案 §五.2。
        断言钉死在 _check_v214_csp.js（白名单集合逐项相等，放宽即翻红）。 -->
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://*.githubusercontent.com https://gitee.com" />
   <title>Glean · 拾穗</title>
@@ -316,8 +316,8 @@
   <div id="git-panel" class="git-panel hidden" role="dialog" aria-label="Git 提交与推送"></div>
   <!-- ============================================================
        v2.13 M1.3 · AI 资源管理面板容器（三页签：Agent / Skill / MCP，承 v2.11 R-B3）
-       来源：docs/v2.13 UI 规范要点.md §D1 / §D5；
-             docs/v2.13 主进程方案（tool use 与 MCP）.md §6.4
+       来源：docs/v2.13/v2.13 UI 规范要点.md §D1 / §D5；
+             docs/v2.13/v2.13 主进程方案（tool use 与 MCP）.md §6.4
        静态骨架，默认 hidden；运行期由 renderer.js 整体挂进「技能库」弹窗的 body 并去 hidden。
        · Agent 页签：占位（属 v2.11 R-B3 剩余部分，本批 M1.3 未交付）
        · Skill 页签：占位（既有「技能库」能力迁入，属 v2.11 R-B3 剩余部分；内容由 renderer.js 注入）

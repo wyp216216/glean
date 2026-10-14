@@ -4,7 +4,7 @@
  * 命名说明：同目录已有 `_check_v212.js`，属**主进程**工作流（三层文件式模板 + AI 文档模板，
  *   实施人：后端老陈）。本前端工作流（编辑器内核 / 键位改向）另起一名，避免覆盖他人门禁。
  *
- * 覆盖（docs/v2.12 需求差距分析与方案.md 需求 1 / 4）：
+ * 覆盖（docs/v2.12/v2.12 需求差距分析与方案.md 需求 1 / 4）：
  *   ① CodeMirror 5 单文件**随包**（禁 CDN）：文件在场 + index.html 里全部走 lib/codemirror/ 相对路径
  *   ② 编辑器内核替换：`<textarea id="editor">` 下线，#editor 降级为 div + CM 挂载容器；
  *      且 textarea 同形代理接口（value / selectionStart / selectionEnd / scrollTop / clientHeight / focus）在场

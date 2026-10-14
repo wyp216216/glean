@@ -51,7 +51,7 @@ contextBridge.exposeInMainWorld('api', {
   todoScan: (args) => ipcRenderer.invoke('todo:scan', args),
   todoToggle: (args) => ipcRenderer.invoke('todo:toggle', args),
 
-  // ---------- v2.9 P1（SQLite 索引 + 统计聚合，契约冻结于 docs/v2.9 SQLite 落地方案.md §3.6）----------
+  // ---------- v2.9 P1（SQLite 索引 + 统计聚合，契约冻结于 docs/v2.9/v2.9 SQLite 落地方案.md §3.6）----------
   // 渲染层不做任何聚合：主进程用 SQL 算完、直接返回 ECharts 能吃到的结构（xAxis + series）。
   // 统一失败口径：{ ok:false, error:'INDEX_UNAVAILABLE' | 'BAD_RANGE' } → 前端画空图 + 提示。
   statsWordsSeries: (args) => ipcRenderer.invoke('stats:words-series', args),   // { libraryId, dim, from, to, docType }

@@ -2,7 +2,7 @@
  * v2.10 专项核验（四块：A Agent/Skill 库 · B AI 建/删文档 · C 附件/文件引用 · D .txt 阅读）
  *
  * 用法：node _check_v210.js
- * 门槛（docs/v2.10 需求梳理与验收标准.md §四第 21 条）：
+ * 门槛（docs/v2.10/v2.10 需求梳理与验收标准.md §四第 21 条）：
  *   glean-ai 扫描 / frontmatter 五字段 / 选择器在场 / 注入链路含 skills /
  *   宿主工具标注 / 删前走 trashItem + safeJoin / 建文档确认卡门控 /
  *   引用注入带上限 / .txt 在 scanTree / txt 走纯文本分支 / 渲染层零 fs

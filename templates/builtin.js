@@ -5,7 +5,7 @@
 // 靠这里保证「零配置可用」，并与 main.js 的 TEMPLATES（内容摘抄类 7 套）一起构成
 // 「内嵌兜底」全集。库内（.glean-templates/）与用户级（userData/templates/）同名可覆盖本层。
 //
-// 约定（与 docs/v2.12 需求差距分析与方案.md 需求 2 一致）：
+// 约定（与 docs/v2.12/v2.12 需求差距分析与方案.md 需求 2 一致）：
 //   - 模板 = Markdown + front-matter；本文件里的内置模板直接用对象表达（无 front-matter 解析开销）
 //   - body 占位符沿用 `{{var}}` 风格：
 //       · 自动变量：{{title}} {{date}} {{time}}（由主进程在创建时填）

@@ -438,7 +438,7 @@ body[data-theme='green']  { --chart-1: #467655; --chart-2: #3b6a86; --chart-3: #
 body[data-theme='celadon']{ --chart-1: #2d777f; --chart-2: #3f5f8a; --chart-3: #86682c; --chart-4: #8c4f57; }
 body[data-theme='sujuan'] { --chart-1: #146A96; --chart-2: #6E8757; --chart-3: #7E552F; --chart-4: #9C5064; }
 body[data-theme='yuguo']  { --chart-1: #1F6F68; --chart-2: #456084; --chart-3: #7A662F; --chart-4: #86535D; }
-/* v2.9 P3 两处色值修订（依据规范 docs/v2.9 UI 规范要点.md §E7 规则 5 / 6 的**实测门槛**，属就地调值）：
+/* v2.9 P3 两处色值修订（依据规范 docs/v2.9/v2.9 UI 规范要点.md §E7 规则 5 / 6 的**实测门槛**，属就地调值）：
    ★ songci --chart-3：#5F8390 → **#247d8f**（vs --panel 2.81:1 ✗ → 3.28:1 ✓）。
      三候选实算对比：#5F8390 对比度不过；#567682 过对比度（3.35:1）但斜对 1-3 的 ΔE2000
      只有 10.8（贴阈值、余量近零）；#516f7a 对比度最好（3.70:1）却把 chart-3 贴住被规则 1
@@ -2404,7 +2404,7 @@ body[data-preview='on'] #editor {
    用户拍板「按设计稿：三态一等栏」——原 v2.7 R2 右侧 fixed 滑出浮层 + v2.11 R-B4a 可拖动/可缩放悬浮窗
    + R-B8 吸边停靠 + 右下角手把，整套退役；#ai-pane 改为 body（display:flex）的第三栏。
    单一真源：settings.aiPaneState；DOM 载体：body[data-ai-state]；#ai-pane 在非 hidden 态携带 .open 镜像类。
-   设计规范：docs/v2.16 M5-b AI 一等栏设计规范（小张）.md §1 / §6。 */
+   设计规范：docs/v2.16/v2.16 M5-b AI 一等栏设计规范（小张）.md §1 / §6。 */
 .ai-pane {
   position: relative;           /* 左缘分隔条绝对定位的锚；仍是 flex 流内元素 */
   flex: none;
@@ -3908,7 +3908,7 @@ body[data-theme='mo'] {
 
 /* ============================================================
    v2.13 M1.3 · AI 资源面板容器（三页签 Agent / Skill / MCP）+ MCP 页签（静态骨架）
-   · 容器承 v2.11 R-B3（docs/v2.13 UI 规范要点.md §D1；主进程方案 §6.4）
+   · 容器承 v2.11 R-B3（docs/v2.13/v2.13 UI 规范要点.md §D1；主进程方案 §6.4）
    · MCP 页签（块Ⅰ 服务端 = 本期实现 / 块Ⅱ 外部 MCP 服务器 = 本期占位）
      来源：§D5；主进程方案 §6.1 / §6.2 / §6.4
    ★ 零硬编码色值：全部走既有令牌，兼容全部 18 套主题（不含任何字面量色值）。
@@ -4054,7 +4054,7 @@ body[data-theme='mo'] {
 
 /* ============================================================
    v2.13 M2.3b · AI 工具调用卡片（UI 规范块 B）+ 工具执行审批弹层（块 C）
-   权威：docs/v2.13 UI 规范要点.md §B0–B6 / §C0–C8
+   权威：docs/v2.13/v2.13 UI 规范要点.md §B0–B6 / §C0–C8
    ★ 零硬编码色值：全部走既有令牌（--panel/--bg/--line/--text/--text-dim/--accent/
      --warning/--warning-bg/--danger/--danger-bg/--font-mono/--motion-*），兼容全部 18 套主题。
    ★ 减动效：全局闸（styles.css:2411 的 body[data-reduced-motion] 通配符 + :1807 的

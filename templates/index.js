@@ -1,7 +1,7 @@
 'use strict';
 // templates/index.js —— v2.12 三层文件式模板引擎（主进程侧）
 //
-// 需求来源：docs/v2.12 需求差距分析与方案.md 需求 2（md 编辑要有 skills / agent 等 AI 文档模板）。
+// 需求来源：docs/v2.12/v2.12 需求差距分析与方案.md 需求 2（md 编辑要有 skills / agent 等 AI 文档模板）。
 //
 // 三层来源与优先级（同名覆盖，高优先级层覆盖低优先级层）：
 //   ① 项目级（库内）  <库>/.glean-templates 目录下的 md  —— 随文档库走，用户可自己丢模板文件进去（最高）

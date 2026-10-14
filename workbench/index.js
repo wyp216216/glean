@@ -65,7 +65,7 @@ function caseFold(p) {
  * ★ 与 main.js safeJoin 的关键差别：**比较前对两边做大小写归一**（Windows 缺口修复）。
  *   主判据：折叠后 `fa === fb || fa.startsWith(fb + path.sep)`（去折叠 → 大小写用例必翻红，见门禁 §7.6）；
  *   双保险：再用 `path.relative(fb, fa)` 复核（OS 原生语义，天然规避大小写与 `..`）。
- *   不解析软链接（与既有 safeJoin 同口径，docs/v2.10 代码审查报告.md:97 O3 已登记，本批不扩）。
+ *   不解析软链接（与既有 safeJoin 同口径，docs/v2.10/v2.10 代码审查报告.md:97 O3 已登记，本批不扩）。
  */
 function isInside(base, abs) {
   const b = path.resolve(String(base == null ? '' : base));

@@ -2639,7 +2639,7 @@ btnViewList.addEventListener('click', () => setView('list'));
 // ==================================================================
 // v2.9 P3 · 类型视图右侧「总览页」（日记 / 摘抄 / 会议 / 待办）
 //
-// 规范依据：docs/v2.9 UI 规范要点.md 块 E —— §E2（落点 / 启动恢复）、§E3（接管边界五条）、
+// 规范依据：docs/v2.9/v2.9 UI 规范要点.md 块 E —— §E2（落点 / 启动恢复）、§E3（接管边界五条）、
 //   §E4（信息架构）、§E5（图表卡规格）、§E6（每张图类型与口径，共 12 张）、§E7（配色 / 主题注入）、
 //   §E8（ECharts 接入规格）。
 // 项目工厂已查：无对应能力（既无 ECharts 图表块，也无「类型视图总览页」模板）→ 回退标准体系手工实现。
@@ -5264,7 +5264,7 @@ function toggleAiPane() {
 // 吸左/吸右停靠 + 自由落位 + 右下角缩放手把整套退役，改为 body flex 的第三栏（#ai-pane）。
 // 单一真源：settings.aiPaneState；DOM 载体：body[data-ai-state]；#ai-pane 在非 hidden 态携带
 // .open 镜像类（保住 renderer 三处 aiPaneEl.classList.contains('open') 运行时守卫零改）。
-// 设计规范：docs/v2.16 M5-b AI 一等栏设计规范（小张）.md §1 / §6。
+// 设计规范：docs/v2.16/v2.16 M5-b AI 一等栏设计规范（小张）.md §1 / §6。
 // ==================================================================
 const AI_STATE_SET = ['expanded', 'rail', 'hidden']; // 三态取值闭集
 // v2.16 M5-b1 修复：setAiPaneState 内部会调 openAiPane()（rail/hidden 都要经此挂 .open + 初始化），
@@ -5628,7 +5628,7 @@ function openAiChatHistory() {
 }
 // ==================================================================
 // v2.13 M2.3b：AI 工具调用卡片（UI 规范块 B）+ 工具执行审批弹层（块 C）
-//   权威：docs/v2.13 UI 规范要点.md §B0–B6 / §C0–C8；配套裁定 docs/v2.13 需求梳理与方案.md §8.2 #9/#10、§8.3 K2/K3/K4/K6
+//   权威：docs/v2.13/v2.13 UI 规范要点.md §B0–B6 / §C0–C8；配套裁定 docs/v2.13/v2.13 需求梳理与方案.md §8.2 #9/#10、§8.3 K2/K3/K4/K6
 //   硬约束：
 //     · 五态一律由后端 (phase, ok) 派生（§B2 写死唯一真源），前端不另立枚举
 //     · 参数永不截断；截断只作用于「结果」（§B4 / 铁律 7）
@@ -7379,7 +7379,7 @@ function updateImgSyntaxHint() {
 
 // ==================================================================
 // v2.10 四块（A Agent/Skill 库 · B AI 建/删文档 · C 引用注入 · D txt 纯文本）
-// 口径（docs/v2.10 需求梳理与验收标准.md）：
+// 口径（docs/v2.10/v2.10 需求梳理与验收标准.md）：
 //   ① UI 只长在 AI 面板内部 + 技能库弹窗 + 确认卡；不动侧栏 / 顶栏 / 悬浮球
 //   ② 渲染层零 fs：一切读盘走 IPC（aiAgentsGet / aiRefsRead）
 //   ③ ai:chat 契约不变：专家 / 技能 / 引用全部拼成纯文本进 messages
@@ -7700,7 +7700,7 @@ function buildAiLibBody(box) {
 }
 // ==================================================================
 // v2.13 M1.3 · AI 资源面板：三页签容器（Agent / Skill / MCP）
-// 契约：docs/v2.13 主进程方案（tool use 与 MCP）.md §6.3；UI 规范要点 §D1 / §D5
+// 契约：docs/v2.13/v2.13 主进程方案（tool use 与 MCP）.md §6.3；UI 规范要点 §D1 / §D5
 // 纪律：① 渲染层零 fs（一切 IO 走 window.api.* IPC）
 //       ② 不新增 IPC 通道（main.js 有 ipcMain.handle 计数门禁 === 33）
 //       ③ DOM 只用既有 id/class；不加第三方库；不新增硬编码色值

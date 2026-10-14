@@ -2,7 +2,7 @@
 /**
  * ============================================================================
  * v2.9 P1 —— SQLite 数据层「单点封装」
- * 依据：docs/v2.9 SQLite 落地方案.md（下称《方案》）
+ * 依据：docs/v2.9/v2.9 SQLite 落地方案.md（下称《方案》）
  *   · 选型结论 @§1.7：node-sqlite3-wasm（纯 wasm / 0 依赖 / 自带文件 VFS /
  *     纯 Node 下可跑 → 不进 asarUnpack、不碰 electron-rebuild、smoke 体系续用）
  *   · 连接级 PRAGMA @§3.1 / §1.6
