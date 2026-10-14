@@ -48,7 +48,18 @@ function ok(c, label, extra) {
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const J = (o) => JSON.stringify(o);
-function getJson(url) { return new Promise((res, rej) => { http.get(url, { agent: false }, (r) => { let d = ''; r.on('data', (c) => (d += c)); r.on('end', () => { try { res(JSON.parse(d)); } catch (e) { rej(e); } }); }).on('error', rej); }); }
+function getJson(url) {
+  // 加超时：调试端口未就绪时 TCP SYN 可能被丢弃（非 RST）→ 无超时会永久挂住（实测踩过）
+  return new Promise((res, rej) => {
+    const req = http.get(url, { agent: false, timeout: 5000 }, (r) => {
+      let d = '';
+      r.on('data', (c) => (d += c));
+      r.on('end', () => { try { res(JSON.parse(d)); } catch (e) { rej(e); } });
+    });
+    req.on('timeout', () => { req.destroy(new Error('连接 ' + url + ' 超时（5s）——调试端口未就绪？')); });
+    req.on('error', rej);
+  });
+}
 function diskSettings() { try { return JSON.parse(fs.readFileSync(path.join(USERDATA, 'settings.json'), 'utf8')); } catch (_) { return null; } }
 // Ctrl+\ 的 key 值是单个反斜杠；在「被求值源码」里必须写成 '\\'（两个字符），故此处拼两个 BS
 const BS = String.fromCharCode(92);
