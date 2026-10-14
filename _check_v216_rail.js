@@ -508,12 +508,20 @@ const AST = sliceBetween(R, 'function applySideTab() {', '\n}\n');
     S, repAll(S, 'body.side-tab-search #side-tools,', ''));
   // H5d（M3）：契约 §3.2(a) —— T2 档 #type-dock **自身**显式 display:none。这是 X3b 的静态前置：
   //   computed style 不从隐藏祖先继承 none，若只隐包容器 #type-pane，探针断 typeDock==='none' 会红。
+  //   ★ ok() 镜像（M3-d 加固）：给行为本身一条正脸断言 —— 牙失败只报「有牙自证：…」易被 triage 误读成
+  //     「仪器坏了」而非「行为错了」。
+  //   ★ 变异锚改**前缀形态**（不再锚 ` { display: none; }` 整串）：实现改格式（如并入选择器列表）时锚仍命中，
+  //     不再 HITS=0 → no-op → 牙自失败。
+  const H5D_OK = (src) => /body\.side-tab-search #type-dock(?![\w-])/.test(cssNC(src));
+  ok(H5D_OK(S), 'H5d ★ M3：T2 档 #type-dock 自身显式 display:none（契约 §3.2a；探针 X3b 的静态前置）');
   hasTeeth('H5d T2 档 #type-dock 自身显式 display:none（契约 §3.2a）',
-    (src) => /body\.side-tab-search #type-dock(?![\w-])/.test(cssNC(src)),
-    S, repAll(S, 'body.side-tab-search #type-dock { display: none; }', ''));
+    H5D_OK, S, repAll(S, 'body.side-tab-search #type-dock', 'body.side-tab-search #type-dockX'));
 }
 // H5c（M3 新增面）：T3 档互斥 —— body.side-tab-types 下 T1 内容 + #search-pane 整体隐藏。
-//   新增能力须有静态守护（T3 是本批新档；#type-dock 的独立显式规则同批钉住，契约 §3.2a）。
+//   新增能力须有静态守护（T3 是本批新档）。
+//   ★★ 共锚纪律（M3-d 加固）：本段三条牙的变异锚**两两不同行** —— 共锚时电池施加其中一条的变异会把
+//     另一条的锚一起抹掉 → 后者 repAll 变 no-op → pristine===mutated → hasTeeth 自失败（红噪）。
+//     锚分配：H5c = `#tree,` 行；H5c-b = `#search-pane { … }` 收尾行；H5c-c = `#todo-pane,` 行。
 {
   const H5C_OK = (cssSrc) => {
     const c = cssNC(cssSrc);
@@ -526,10 +534,22 @@ const AST = sliceBetween(R, 'function applySideTab() {', '\n}\n');
   hasTeeth('H5c 正面断言词边界（#tree→#treeX，ok() 自抓）',
     H5C_OK, S, repAll(S, 'body.side-tab-types #tree,', 'body.side-tab-types #treeX,'));
   // H5c-b（M3 反向钉）：T3 档**不得**隐 #type-dock —— 它是 T3 面板的**可见内容**（只隐包容器 #type-pane）。
-  //   若误加 `body.side-tab-types #type-dock{display:none}` → T3 面板空白（功能失效）。注入该规则须翻红。
-  hasTeeth('H5c-b T3 档不得隐 #type-dock（它是 T3 可见内容；注入该规则须翻红）',
-    (src) => !/body\.side-tab-types #type-dock(?![\w-])/.test(cssNC(src)),
-    S, repAll(S, 'body.side-tab-types #tree,', 'body.side-tab-types #type-dock, body.side-tab-types #tree,'));
+  //   若误加 `body.side-tab-types #type-dock{display:none}` → T3 面板空白（功能失效）。
+  //   ★ 谓词同时覆盖 **id 与类** 两种形态（`.type-dock` 类选择器隐坞同样致命，不能只锚 id —— M3-d 加固）。
+  //   ★ ok() 镜像 + 独立锚（锚 = `#search-pane { … }` 收尾行，与 H5c 的 `#tree,` 行错开）。
+  const H5CB_OK = (src) => !/body\.side-tab-types (#type-dock|\.type-dock)(?![\w-])/.test(cssNC(src));
+  ok(H5CB_OK(S), 'H5c-b ★ M3：T3 档不得隐 #type-dock（id 与 .type-dock 类形态均覆盖；它是 T3 面板可见内容）');
+  hasTeeth('H5c-b T3 档不得隐 #type-dock（注入该规则须翻红；锚与 H5c/H5c-c 错开）',
+    H5CB_OK, S, repAll(S, 'body.side-tab-types #search-pane { display: none; }',
+      'body.side-tab-types #type-dock, body.side-tab-types #search-pane { display: none; }'));
+  // H5c-c（M3 对称守卫，M3-d 新增）：与 H5c-b 对称 —— T3 档**不得**显式隐 #type-pane（它是 T3 面板本体）。
+  //   若有人加 `body.side-tab-types #type-pane{display:none}` → T3 档整面板空白（比隐 #type-dock 更彻底）。
+  //   静态侧此前零覆盖（只有探针 X18b/X3c 兜）。锚 = `#todo-pane,` 行（与 H5c/H5c-b 三向错开）。
+  const H5CC_OK = (src) => !/body\.side-tab-types #type-pane(?![\w-])/.test(cssNC(src));
+  ok(H5CC_OK(S), 'H5c-c ★ M3：T3 档不得隐 #type-pane（T3 面板本体；静态对称守卫，探针侧 X18b/X3c 兜）');
+  hasTeeth('H5c-c T3 档不得隐 #type-pane（注入该规则须翻红；锚与 H5c/H5c-b 错开）',
+    H5CC_OK, S, repAll(S, 'body.side-tab-types #todo-pane,',
+      'body.side-tab-types #type-pane { display: none; }\nbody.side-tab-types #todo-pane,'));
 }
 // ② M2-b：rail 顶部库切换入口（清单 §4.2 + §3.2 红线）
 {
