@@ -228,15 +228,21 @@ const CTRL_BACKSLASH = "document.dispatchEvent(new KeyboardEvent('keydown',{key:
   await hoverDocsTab(); await sleep(260);
   ok(await isFloatOpen() === true, 'R0 ★ 态① 悬停 rail「文档」标签 → #doc-peek 弹出（承接圆标条能力）');
   const rj = JSON.parse(await ev("(function(){var kw=currentKw();var shown=items.filter(function(it){return matchesFilters(it,kw);});var keys={};var n=0;shown.forEach(function(it){var k=listGroupOf(it).key;if(!keys[k]){keys[k]=1;n++;}});var p=document.getElementById('doc-peek');var dots=p.querySelectorAll('.doc-dot');var on=p.querySelectorAll('.doc-dot.on');var first=dots[0];" +
-    "var expected=shown.map(function(it){var b=[];b.push(String(it.title||it.name||'').trim()||'（无标题）');if(it.date)b.push(it.date);var w=Number(it.words);if(w>0)b.push(w+' 字');var s=b.join(' · ');if(it.file===currentRel)s+='（当前）';return s;});" +
+    "function titleOf(it){var b=[];b.push(String(it.title||it.name||'').trim()||'（无标题）');if(it.date)b.push(it.date);var w=Number(it.words);if(w>0)b.push(w+' 字');var s=b.join(' · ');if(it.file===currentRel)s+='（当前）';return s;}" +
+    // ★ 期望序 = renderDocPeek 的**渲染序**（按 listGroupOf 分组：先见即建桶 + sink 沉底，与 #list 卡片组序同源），
+    //   而非 items 原始序 —— 浮层按组渲染，逐条对齐必须用渲染序，否则 per-index 比较无意义（口径修正）。
+    "var buckets={},order=[];shown.forEach(function(it){var g=listGroupOf(it);if(!buckets[g.key]){buckets[g.key]={sink:!!g.sink,items:[]};order.push(g.key);}buckets[g.key].items.push(it);});" +
+    "var gkeys=order.filter(function(k){return !buckets[k].sink;}).concat(order.filter(function(k){return buckets[k].sink;}));var ordered=[];gkeys.forEach(function(k){buckets[k].items.forEach(function(it){ordered.push(it);});});" +
+    "var expected=ordered.map(titleOf);var rawExpected=shown.map(titleOf);" +
     "var mismatch=0;for(var i=0;i<dots.length;i++){if(dots[i].title!==expected[i])mismatch++;}" +
+    "var rawMismatch=0;for(var i=0;i<dots.length;i++){if(dots[i].title!==rawExpected[i])rawMismatch++;}" +
     "var tri=shown.filter(function(it){return it.date&&Number(it.words)>0;}).length;var withSep=0,withWord=0;for(var j=0;j<dots.length;j++){if(dots[j].title.indexOf(' · ')>=0)withSep++;if(dots[j].title.indexOf('字')>=0)withWord++;}" +
-    "return JSON.stringify({docs:shown.length,groups:n,dots:dots.length,gs:p.querySelectorAll('.doc-dot .g').length,onN:on.length,onTitle:on[0]?on[0].title:'',cur:currentRel,firstDot:first?(first.childNodes[0]&&first.childNodes[0].nodeValue):'',firstTitle:shown[0]?String(shown[0].title||'').trim():'',mismatch:mismatch,tri:tri,withSep:withSep,withWord:withWord});})()"));
+    "return JSON.stringify({docs:shown.length,groups:n,dots:dots.length,gs:p.querySelectorAll('.doc-dot .g').length,onN:on.length,onTitle:on[0]?on[0].title:'',cur:currentRel,firstDot:first?(first.childNodes[0]&&first.childNodes[0].nodeValue):'',firstTitle:ordered[0]?String(ordered[0].title||ordered[0].name||'').trim():'',mismatch:mismatch,rawMismatch:rawMismatch,tri:tri,withSep:withSep,withWord:withWord});})()"));
   console.log('  [diag] ' + J(rj));
   ok(rj.dots === rj.docs, 'R1 ★ .doc-dot 数 == 显示集条数（同一 items+matchesFilters 口径）', 'dots=' + rj.dots + ' docs=' + rj.docs);
   ok(rj.gs === rj.groups, 'R2 ★ .g 组标记数 == 分组数（每组末条一个）', 'gs=' + rj.gs + ' groups=' + rj.groups);
   ok(rj.onN === 1 && rj.onTitle.indexOf('（当前）') >= 0, 'R3 ★ .on 唯一且 title 末尾带「（当前）」（= currentRel）', 'onN=' + rj.onN + ' title=' + rj.onTitle);
-  ok(rj.mismatch === 0, 'R4 ★ 每条 tooltip == 「标题 · 日期 · 字数」（当前项补「（当前）」）——逐条对齐 docDotTitle 口径', 'mismatch=' + rj.mismatch + '/' + rj.dots + ' sample=' + rj.onTitle);
+  ok(rj.mismatch === 0, 'R4 ★ 每条 tooltip == 「标题 · 日期 · 字数」（当前项补「（当前）」）——逐条对齐 docDotTitle 口径（渲染序）', 'mismatch=' + rj.mismatch + '/' + rj.dots + ' rawMismatch=' + rj.rawMismatch + ' sample=' + rj.onTitle);
   ok(rj.withSep >= 1 && rj.withWord >= 1 && (rj.tri === 0 || (rj.withSep >= rj.tri && rj.withWord >= rj.tri)),
     'R4b ★ 三件套格式被真实覆盖（含日期+字数的条目都带「 · 」分隔与「字」）', 'tri=' + rj.tri + ' withSep=' + rj.withSep + ' withWord=' + rj.withWord);
   ok(rj.firstDot === (rj.firstTitle ? Array.from(rj.firstTitle)[0] : '•') || rj.firstTitle === '',
@@ -322,6 +328,102 @@ const CTRL_BACKSLASH = "document.dispatchEvent(new KeyboardEvent('keydown',{key:
   await leaveFloat(); await sleep(200);
 
   // ========================================================================
+  console.log('\n--- X. ★ v2.18 M2：T2 搜索面板互斥切换 + rail 库入口 + 键盘模型 ---');
+  await send('Page.bringToFront', {});
+  const sideTabNow = () => ev('settings.sideTab');
+  const disp = (sel) => ev("(function(){var e=document.querySelector(" + JSON.stringify(sel) + ");return e?getComputedStyle(e).display:'NOEL';})()");
+  const clickTab = (id) => ev("(function(){var b=document.querySelector('#activity-rail .rail-tab[data-tab=" + JSON.stringify(id) + "]');if(!b)return 'NOBTN';b.click();return 1;})()");
+  const clickSel = (sel) => ev("(function(){var e=document.querySelector(" + JSON.stringify(sel) + ");if(!e)return 'NOEL';e.click();return 1;})()");
+  // 建立基准态：确定性置 sideTab + 态③（不用 click，避免点「已选中标签」触发收起）
+  const setSideTab = (id) => ev("(function(){persist({sideTab:" + JSON.stringify(id) + ",sidebarLevel:0,sidebarCollapsed:false});applyCollapse();return 1;})()");
+  // 在目标元素上派发 keydown（焦点先落到该元素；返回聚焦后 activeElement 的 data-tab）
+  const fireKey = (sel, k) => ev("(function(){var e=document.querySelector(" + JSON.stringify(sel) + ");if(!e)return 'NOEL';e.focus();e.dispatchEvent(new KeyboardEvent('keydown',{key:" + JSON.stringify(k) + ",bubbles:true,cancelable:true}));var a=document.activeElement;return (a&&a.dataset&&a.dataset.tab)?a.dataset.tab:(a===e?'SELF':(a?a.tagName:'NULL'));})()");
+  const paneState = () => ev("(function(){return JSON.stringify({tab:settings.sideTab,sideTools:getComputedStyle(document.getElementById('side-tools')).display,typeDock:getComputedStyle(document.getElementById('type-dock')).display,sp:getComputedStyle(document.getElementById('search-pane')).display,tree:getComputedStyle(document.getElementById('tree')).display,body:document.body.classList.contains('side-tab-search')});})()");
+
+  // X-A：面板互斥切换（验收判据 = 旧面板 display:none，切回原样恢复、无叠加/无丢失）
+  await setSideTab('docs'); await sleep(250);
+  const A0 = JSON.parse(await paneState());
+  ok(A0.tab === 'docs' && A0.sp === 'none' && A0.sideTools !== 'none' && A0.body === false,
+    'X1 ★ T1（docs）档：T1 内容可见 + #search-pane display:none（互斥非叠加）', 'sideTools=' + A0.sideTools + ' searchPane=' + A0.sp);
+  await clickTab('search'); await sleep(350);
+  const A1 = JSON.parse(await paneState());
+  ok(A1.tab === 'search' && A1.body === true, 'X2 ★ 点 rail「搜索」标签 → settings.sideTab=search + body.side-tab-search', 'tab=' + A1.tab);
+  ok(A1.sp !== 'none', 'X3 ★ T2 档：#search-pane 可见', 'display=' + A1.sp);
+  ok(A1.sideTools === 'none' && A1.typeDock === 'none' && A1.tree === 'none',
+    'X3b ★ T2 档：旧面板（#side-tools / #type-dock / #tree）display:none —— **互斥而非叠加**（M2 验收判据）',
+    'sideTools=' + A1.sideTools + ' typeDock=' + A1.typeDock + ' tree=' + A1.tree);
+  // 搜索面板内容：输入 → 结果（文档名搜索，无新 IPC）
+  const sx = await ev("(function(){var i=document.querySelector('#search-pane .search-pane-input');if(!i)return 'NOIN';i.value='a';i.dispatchEvent(new Event('input'));return 1;})()");
+  await sleep(450);
+  const sr = JSON.parse(await ev("(function(){var r=document.getElementById('search-pane-results');return JSON.stringify({n:r?r.querySelectorAll('.item').length:-1,head:r&&r.querySelector('.type-header')?r.querySelector('.type-header').textContent:'',empty:r&&r.querySelector('.empty-tip')?r.querySelector('.empty-tip').textContent:''});})()"));
+  console.log('  [diag] 搜索面板结果 ' + J(sr));
+  ok(sx === 1 && sr.n >= 0 && (sr.n > 0 || sr.empty !== ''),
+    'X4 ★ T2 搜索面板输入触发渲染（结果 .item 或空态，不抛）', 'items=' + sr.n + ' head=' + sr.head + ' empty=' + sr.empty);
+  await clickTab('docs'); await sleep(350);
+  const A2 = JSON.parse(await paneState());
+  ok(A2.tab === 'docs' && A2.sp === 'none' && A2.sideTools !== 'none' && A2.body === false,
+    'X5 ★ 切回 T1：T1 内容原样恢复 + #search-pane 复隐（无叠加 / 无丢失）', 'sideTools=' + A2.sideTools + ' searchPane=' + A2.sp);
+  // 命令入口：CMD_ITEMS.search.run() → 切 search + 聚焦面板输入框
+  await ev("(function(){var it=(typeof CMD_ITEMS!=='undefined'?CMD_ITEMS:[]).filter(function(x){return x.id==='search';})[0];if(it)it.run();return 1;})()");
+  await sleep(450);
+  const X6 = JSON.parse(await ev("(function(){var i=document.querySelector('#search-pane .search-pane-input');return JSON.stringify({tab:settings.sideTab,focusInPane:document.activeElement===i});})()"));
+  ok(X6.tab === 'search' && X6.focusInPane === true, 'X6 ★ CMD_ITEMS.search → 切 search 标签 + 焦点落 #search-pane 输入框', J(X6));
+  await setSideTab('docs'); await sleep(250);
+
+  // X-B：rail 库入口（#rail-lib）
+  const libInfo = JSON.parse(await ev("(function(){var r=document.getElementById('activity-rail');var b=document.getElementById('rail-lib');var topbar=document.querySelector('#topbar');var sidebar=document.getElementById('sidebar');return JSON.stringify({exist:!!b,firstChild:r.firstElementChild?r.firstElementChild.id:'',inRail:!!(r&&b&&r.contains(b)),notInTopbar:!(topbar&&b&&topbar.contains(b)),notInSidebar:!(sidebar&&b&&sidebar.contains(b)),cls:b?b.className:'',tag:b?b.tagName:''});})()"));
+  console.log('  [diag] #rail-lib ' + J(libInfo));
+  ok(libInfo.exist && libInfo.inRail && libInfo.firstChild === 'rail-lib' && libInfo.tag === 'BUTTON',
+    'X7 ★ #rail-lib 在 #activity-rail 内且为首子项（位置硬约束 → 顶栏 1f2/1f3 天然安全）', J(libInfo));
+  ok(libInfo.notInTopbar && libInfo.notInSidebar, 'X7b ★ #rail-lib 不在 #topbar / #sidebar 内（不破 1f2/1f3）', J(libInfo));
+  ok(libInfo.cls.split(' ').indexOf('rail-tab') < 0 && /rail-lib/.test(libInfo.cls),
+    'X8 ★ #rail-lib 用新 class .rail-lib（不复用 .rail-tab，不污染「标签数」语义）', 'cls=' + libInfo.cls);
+  const noDup = await ev("document.querySelectorAll('#rail-lib').length");
+  const libSelStill = await ev("!!document.getElementById('lib-select')");
+  ok(noDup === 1 && libSelStill === true, 'X9 ★ 未复用 id="lib-select"（#rail-lib 唯一 + 顶栏 #lib-select 仍在）', 'railLibN=' + noDup + ' libSelect=' + libSelStill);
+  await clickSel('#rail-lib'); await sleep(300);
+  const pk = JSON.parse(await ev("(function(){var p=document.getElementById('rail-lib-peek');return JSON.stringify({open:!!p&&!p.classList.contains('hidden')&&getComputedStyle(p).display!=='none',pos:p?getComputedStyle(p).position:'',z:p?parseInt(getComputedStyle(p).zIndex||'0',10):0,items:p?p.querySelectorAll('.lib-peek-item').length:-1,on:p?p.querySelectorAll('.lib-peek-item.on').length:-1,opts:document.getElementById('lib-select').options.length});})()"));
+  console.log('  [diag] 库浮层 ' + J(pk));
+  ok(pk.open === true && pk.pos === 'fixed' && pk.z >= 30, 'X10 ★ 点 #rail-lib → 库列表浮层弹出（fixed + z≥30，同 #doc-peek 族）', J(pk));
+  ok(pk.items === pk.opts && pk.on === 1, 'X11 ★ 浮层条目数 == #lib-select 选项数；.on 唯一（与当前库同源）', 'items=' + pk.items + '/' + pk.opts + ' on=' + pk.on);
+  const curLib = await ev("document.getElementById('lib-select').value");
+  const switched = await ev("(function(){var p=document.getElementById('rail-lib-peek');if(!p)return 'NOP';var items=p.querySelectorAll('.lib-peek-item');for(var i=0;i<items.length;i++){if(!items[i].classList.contains('on')){items[i].click();return 'clicked';}}return 'onlyone';})()");
+  await sleep(900);
+  const afterLib = await ev("document.getElementById('lib-select').value");
+  const activeLibNow = await ev("typeof activeLibId!=='undefined'?activeLibId:''");
+  ok(switched === 'onlyone' || (switched === 'clicked' && afterLib === activeLibNow && afterLib !== curLib),
+    'X12 ★ rail 库入口切库 → 与顶栏 #lib-select 状态一致（同一 switchLibrary 单一真源）',
+    'switch=' + switched + ' ' + curLib + ' -> ' + afterLib + ' active=' + activeLibNow);
+  await ev("(function(){if(typeof closeLibPeek==='function')closeLibPeek();return 1;})()"); await sleep(150);
+  await ev("(function(){var s=document.getElementById('lib-select');s.value=" + JSON.stringify(origLib) + ";s.dispatchEvent(new Event('change'));return 1;})()"); await sleep(900);
+
+  // X-C：键盘模型（role + ↑/↓ + Home/End + Enter；焦点≠选中）
+  const roleInfo = JSON.parse(await ev("(function(){var r=document.getElementById('activity-rail');return JSON.stringify({role:r.getAttribute('role'),ori:r.getAttribute('aria-orientation'),lbl:r.getAttribute('aria-label')});})()"));
+  ok(roleInfo.role === 'toolbar' && roleInfo.ori === 'vertical' && !!roleInfo.lbl,
+    'X13 ★ #activity-rail role="toolbar" + aria-orientation="vertical" + aria-label 保留', J(roleInfo));
+  await setSideTab('docs'); await sleep(250);
+  const roving = JSON.parse(await ev("(function(){var ts=document.querySelectorAll('#activity-rail .rail-tab');var out=[];for(var i=0;i<ts.length;i++)out.push({tab:ts[i].dataset.tab,ti:ts[i].tabIndex,on:ts[i].classList.contains('on')});return JSON.stringify(out);})()"));
+  console.log('  [diag] rail tabs ' + J(roving));
+  ok(roving.filter(function(x){return x.ti===0;}).length === 1 && roving.filter(function(x){return x.on && x.ti===0;}).length === 1,
+    'X14 ★ roving tabindex：选中项 tabindex=0（唯一）、其余 -1', J(roving));
+  const beforeArrow = await sideTabNow();
+  const kd = await fireKey('#activity-rail .rail-tab[data-tab="docs"]', 'ArrowDown');
+  const afterArrow = await sideTabNow();
+  ok(kd === 'search', 'X15 ★ ↓ 焦点从「文档」移到「搜索」标签（垂直 toolbar 用 ↑/↓，APG 口径）', 'focused=' + kd);
+  ok(afterArrow === beforeArrow, 'X15b ★ 焦点移动**不改变选中态**（焦点≠选中）', beforeArrow + ' -> ' + afterArrow);
+  const ku = await fireKey('#activity-rail .rail-tab[data-tab="search"]', 'ArrowUp');
+  ok(ku === 'docs', 'X15c ★ ↑ 焦点回到「文档」标签', 'focused=' + ku);
+  const khome = await fireKey('#activity-rail .rail-tab[data-tab="search"]', 'Home');
+  const kend = await fireKey('#activity-rail .rail-tab[data-tab="docs"]', 'End');
+  ok(khome === 'docs' && kend === 'search', 'X16 ★ Home 跳首 / End 跳尾', 'home=' + khome + ' end=' + kend);
+  const beforeEnter = await sideTabNow();
+  await fireKey('#activity-rail .rail-tab[data-tab="search"]', 'Enter');
+  await sleep(400);
+  const afterEnter = await sideTabNow();
+  ok(afterEnter === 'search', 'X17 ★ Enter 激活焦点所在标签（切到 search）', beforeEnter + ' -> ' + afterEnter);
+  await setSideTab('docs'); await sleep(300);
+
+  // ========================================================================
   console.log('\n--- G. 清理：库 / 视图 / 文档 / 档位复原 + 磁盘态复核 ---');
   await ev("(function(){var s=document.getElementById('lib-select');s.value=" + JSON.stringify(origLib) + ";s.dispatchEvent(new Event('change'));return 1;})()");
   await sleep(700);
@@ -343,7 +445,7 @@ const CTRL_BACKSLASH = "document.dispatchEvent(new KeyboardEvent('keydown',{key:
     disk ? ('lv=' + disk.sidebarLevel + '/' + origLevel + ' sideTab=' + J(disk.sideTab) + '/' + J(origSideTab)) : '(磁盘不可读)');
 
   console.log('\n============================================');
-  console.log('  v2.18 M1 rail + 文档悬停浮层真机探针：' + pass + ' 通过 / ' + fail + ' 失败');
+  console.log('  v2.18 M1/M2 rail + 文档悬停浮层 + T2 搜索面板 + 库入口 + 键盘模型真机探针：' + pass + ' 通过 / ' + fail + ' 失败');
   if (fail) { console.log('失败项：'); fails.forEach((f) => console.log('  - ' + f)); }
   console.log('============================================');
   ws.close();

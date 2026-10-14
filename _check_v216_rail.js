@@ -24,6 +24,9 @@
  *   E CSS：zero 字面色值 / 既有字号档 / rail 宽 48px（--rail）/ 浮层可滚 / 1 档紧凑化退役（反向钉）/ #type-dock DOM 未动
  *   F 文案同步 + --sidebar-w 264px + M5-a 反向钉（#fab 退役）
  *   G ★ 有牙自证（多处，原样 PASS / 变异 FAIL，变异全局替换 + 缩进无关）
+ *   H ★ v2.18 M2 新增面：T2 搜索面板化（#search-pane 同级 / applySideTab 互斥 / RAIL_TABS 含 search /
+ *     Ctrl+Shift+F 与命令改指 gotoSearchTab）+ rail 库入口（新 id/class、切库单一真源）+ a11y
+ *     （role/aria + 键盘模型 + M1 留痕撤除）——每条配反向钉/有牙自证
  *
  * 纪律：纯 Node 可跑、不启 GUI、不联网；关键否定断言配有牙自证；收尾显式 process.exit。
  * ========================================================================== */
@@ -415,8 +418,127 @@ hasTeeth('M5-a R6 styles.css 无 .fab-* 残留',
   S, repAll(S, 'body.sidebar-rail #sidebar { display: none; }', 'body.sidebar-rail #sidebar { display: none; }\n.fab-ball { display: none; }'));
 
 // ============================================================================
+section('H. ★ v2.18 M2 新增面：T2 搜索面板化 + rail 库入口 + 键盘可达性');
+// ============================================================================
+// 说明：本条按重基线四原则新增（一律不删断言）。每条否定/关键断言配一条有牙自证。
+// ① M2-a：T2 全库搜索面板化（清单 §3.1「新增四条」）
+{
+  const SIDEBAR_SEG = sliceBetween(H, '<aside id="sidebar"', '</aside>');
+  ok(SIDEBAR_SEG.indexOf('id="search-pane"') >= 0 && SIDEBAR_SEG.indexOf('id="tree"') >= 0
+    && SIDEBAR_SEG.indexOf('id="list"') >= 0 && SIDEBAR_SEG.indexOf('id="todo-pane"') >= 0
+    && /<div id="search-pane" class="pane hidden">/.test(H),
+    'H1 ★ M2-a①：#search-pane 在 #sidebar 内、与 #tree/#list/#todo-pane **同级**（复用 .pane 显隐族，精确串含 hidden 初值）');
+  hasTeeth('H1 #search-pane 同级就位',
+    (src) => {
+      const seg = sliceBetween(src, '<aside id="sidebar"', '</aside>');
+      return seg.indexOf('id="search-pane"') >= 0 && /<div id="search-pane" class="pane hidden">/.test(src);
+    },
+    H, repAll(H, '<div id="search-pane" class="pane hidden">', '<div id="search-pane" class="pane">'));
+}
+const AST = sliceBetween(R, 'function applySideTab() {', '\n}\n');
+{
+  const ACSEG = sliceBetween(R, 'function applyCollapse() {', '\n}\n');
+  ok(/settings\.sideTab === 'search'/.test(AST) && /searchPaneEl\.classList\.toggle\('hidden', !isSearch\)/.test(AST)
+    && /document\.body\.classList\.toggle\('side-tab-search'/.test(AST) && /applySideTab\(\);/.test(ACSEG),
+    'H2 ★ M2-a②：applySideTab() 按 settings.sideTab 互斥显隐（body.side-tab-search + #search-pane.hidden）；applyCollapse 收口调用');
+  hasTeeth('H2 applySideTab 收口调用',
+    (src) => /settings\.sideTab === 'search'/.test(sliceBetween(src, 'function applySideTab() {', '\n}\n'))
+      && /applySideTab\(\);/.test(sliceBetween(src, 'function applyCollapse() {', '\n}\n')),
+    R, repAll(R, '  applySideTab(); // v2.18 M2', '  void 0; // v2.18 M2'));
+}
+{
+  const RAILB = sliceBetween(R, 'const RAIL_TABS = [', '];');
+  ok(/id: 'docs'/.test(RAILB) && /id: 'search'/.test(RAILB) && (RAILB.match(/\{ id: '/g) || []).length === 2,
+    'H3 ★ M2-a③：RAIL_TABS = docs + search 两项（侧栏折叠白名单归一自动纳入新 tab）');
+  hasTeeth('H3 RAIL_TABS 含 search',
+    (src) => /id: 'search'/.test(sliceBetween(src, 'const RAIL_TABS = [', '];')),
+    R, repAll(R, "{ id: 'search', glyph:", "{ id: 'search2', glyph:"));
+}
+{
+  const CMDB = sliceBetween(R, 'const CMD_ITEMS = [', '\n];');
+  ok(/if \(mod && e\.shiftKey && e\.key\.toLowerCase\(\) === 'f'\) \{[\s\S]{0,500}?gotoSearchTab\(\)/.test(R)
+    && /id: 'search'[\s\S]{0,140}?run: \(\) => gotoSearchTab\(\)/.test(CMDB),
+    'H4 ★ M2-a④：Ctrl+Shift+F 与 CMD_ITEMS.search 均指向 gotoSearchTab()（切标签 + 聚焦面板；命令 id 不变）');
+  hasTeeth('H4 命令入口指向切标签',
+    (src) => /id: 'search'[\s\S]{0,140}?run: \(\) => gotoSearchTab\(\)/.test(sliceBetween(src, 'const CMD_ITEMS = [', '\n];')),
+    R, repAll(R, '() => gotoSearchTab()', '() => void 0'));
+}
+{
+  const SNCx = cssNC(S);
+  ok(/body\.side-tab-search \.sidebar-head/.test(SNCx) && /body\.side-tab-search #type-dock/.test(SNCx)
+    && /body\.side-tab-search #tree/.test(SNCx) && /body\.side-tab-search #list/.test(SNCx)
+    && /body\.side-tab-search #todo-pane/.test(SNCx),
+    'H5 ★ M2-a 互斥：T2 档下 T1 内容（.sidebar-head/#type-dock/#tree/#list/#todo-pane）整体隐藏（body.side-tab-search；非叠加）');
+  hasTeeth('H5 搜索档隐藏 T1 内容',
+    (src) => /body\.side-tab-search #tree,/.test(cssNC(src)),
+    S, repAll(S, 'body.side-tab-search #tree,', 'body.side-tab-search #treeX,'));
+}
+// ② M2-b：rail 顶部库切换入口（清单 §4.2 + §3.2 红线）
+{
+  const RAILF = sliceBetween(R, 'function renderActivityRail() {', '\n}\n');
+  const iLib = RAILF.indexOf('railEl.appendChild(libBtn)');
+  const iLoop = RAILF.indexOf('for (const t of RAIL_TABS)');
+  ok(/libBtn\.id = 'rail-lib'/.test(R) && /libBtn\.className = 'rail-lib'/.test(R)
+    && !/'lib-select'/.test(RAILF) && iLib >= 0 && iLoop > iLib,
+    'H6 ★ M2-b：库入口 = 新 id #rail-lib + 新 class .rail-lib（不复用 .rail-tab / 不复用 id="lib-select"），且为 rail 首子项（先于标签循环）');
+  hasTeeth('H6 库入口新 id/新 class',
+    (src) => /libBtn\.id = 'rail-lib'/.test(src) && /libBtn\.className = 'rail-lib'/.test(src),
+    R, repAll(R, "libBtn.className = 'rail-lib';", "libBtn.className = 'rail-tab';"));
+  ok(/id="rail-lib-peek"/.test(HNC) && /\.rail-lib-peek \{[\s\S]{0,160}?position: fixed;/.test(cssNC(S)),
+    'H6b ★ M2-b：库列表浮层 #rail-lib-peek 就位（同 #doc-peek 族：position:fixed；不新增浮层族）');
+}
+{
+  ok(/async function switchLibrary\(id\) \{/.test(R)
+    && /const done = await switchLibrary\(libSelect\.value\)/.test(R)
+    && /await switchLibrary\(lib\.id\)/.test(R) && R.indexOf('function switchLibrary') === R.lastIndexOf('function switchLibrary'),
+    'H7 ★ M2-b：切库**单一真源** switchLibrary()——顶栏 #lib-select 与 rail 库入口共用（唯一实现，不新写切库逻辑）');
+  hasTeeth('H7 切库单一真源',
+    (src) => /await switchLibrary\(lib\.id\)/.test(src),
+    R, repAll(R, 'await switchLibrary(lib.id)', 'await void 0'));
+}
+// ③ M2-c：rail 键盘可达性（清单 §3.1「补三条」+ §4.3 口径纠正）
+{
+  ok(/<div id="activity-rail" class="activity-rail" role="toolbar" aria-orientation="vertical" aria-label="功能标签栏">/.test(HNC),
+    'H8 ★ M2-c①：#activity-rail role="toolbar" + aria-orientation="vertical" + aria-label 保留（精确串钉）');
+  hasTeeth('H8 容器 role/aria 就位',
+    (src) => /role="toolbar" aria-orientation="vertical"/.test(src),
+    H, repAll(H, ' role="toolbar" aria-orientation="vertical"', ''));
+}
+{
+  // 自检：M1 旧留痕注释必须已撤（改为「v2.18 M2 已落地」口径），否则声明与实现漂移。
+  //   注：判据串用**字符串拼接**构造——若直接写字面串，本条断言的源码自身就会命中，成恒红自指（本轮实测踩到）。
+  const SELF = readSrc('_check_v216_rail.js');
+  const OLD_A = '经团队' + '裁决';
+  const OLD_B = '半成品' + ' a11y';
+  ok(SELF.indexOf(OLD_A) < 0 && SELF.indexOf(OLD_B) < 0 && SELF.indexOf('v2.18 M2 已落地') >= 0,
+    'H9 ★ M2-c②：M1 旧留痕注释已撤（改为「M2 已落地」口径，消除声明/实现漂移）');
+  hasTeeth('H9 M1 留痕已撤',
+    (src) => src.indexOf(OLD_A) < 0 && src.indexOf(OLD_B) < 0,
+    SELF, SELF + '\n// ' + OLD_A + '：' + OLD_B + '\n');
+}
+{
+  const KDFN = sliceBetween(R, 'function onRailKeydown(e) {', '\n}\n');
+  ok(KDFN.length > 100 && /'ArrowDown'/.test(KDFN) && /'ArrowUp'/.test(KDFN)
+    && /'Home'/.test(KDFN) && /'End'/.test(KDFN) && /'Enter'/.test(KDFN)
+    && !/ArrowLeft|ArrowRight/.test(KDFN)
+    && /railEl\.addEventListener\('keydown', onRailKeydown\)/.test(R)
+    && /b\.tabIndex = \(t\.id === active\) \? 0 : -1;/.test(R),
+    'H10 ★ M2-c③：onRailKeydown 就位（↑/↓ + Home/End + Enter/Space 激活 + keydown 绑定 + roving tabindex）；'
+      + '垂直 toolbar **不用 ←/→**（APG，纠正 M1 口径）');
+  hasTeeth('H10 键盘模型 + 绑定存在',
+    (src) => /railEl\.addEventListener\('keydown', onRailKeydown\)/.test(src),
+    R, repAll(R, "railEl.addEventListener('keydown', onRailKeydown);", 'void 0;'));
+  hasTeeth('H10b 方向键口径（垂直 → ↑/↓，禁 ←/→）',
+    (src) => {
+      const k = sliceBetween(src, 'function onRailKeydown(e) {', '\n}\n');
+      return /'ArrowUp'/.test(k) && !/ArrowLeft|ArrowRight/.test(k);
+    },
+    R, R.replace("case 'ArrowUp': e.preventDefault();", "case 'ArrowLeft': e.preventDefault();"));
+}
+
+// ============================================================================
 console.log('\n============================================');
-console.log('  侧栏折叠门禁（v2.16 M3-a + v2.18 M1 重基线）：' + pass + ' 通过 / ' + fail + ' 失败（有牙自证 ' + teeth + ' 处，skip ' + skip + '）');
+console.log('  侧栏折叠门禁（v2.16 M3-a + v2.18 M1/M2 重基线）：' + pass + ' 通过 / ' + fail + ' 失败（有牙自证 ' + teeth + ' 处，skip ' + skip + '）');
 if (fail) { console.log('失败项：'); fails.forEach((f) => console.log('  - ' + f)); }
 console.log('============================================');
 process.exit(fail === 0 ? 0 : 1);
