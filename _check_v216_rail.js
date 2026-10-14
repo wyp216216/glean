@@ -66,6 +66,9 @@ const M = readSrc('main.js');
 const jsNC = (s) => String(s == null ? '' : s).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
 const cssNC = (s) => String(s == null ? '' : s).replace(/\/\*[\s\S]*?\*\//g, '');
 const htmlNC = (s) => String(s == null ? '' : s).replace(/<!--[\s\S]*?-->/g, '');
+// 剥注释单例（小沈 T1：正/反向钉判据一律走剥注释串，避免留痕注释里出现退役名时误判）
+const HNC = htmlNC(H);
+const SNC = cssNC(S);
 
 // ============================================================================
 section('A. 状态模型：sidebarLevel 三档 + sidebarCollapsed 派生 + 老配置迁移');
@@ -117,14 +120,21 @@ ok(jsNC(R).indexOf('btnSbRestore') < 0 && jsNC(R).indexOf('btn-sb-restore') < 0,
   'B7 ★ v2.18 M1：#btn-sb-restore 句柄与监听已从 renderer.js 删净（反向钉）');
 ok(cssNC(S).indexOf('#btn-sb-restore') < 0 && htmlNC(H).indexOf('btn-sb-restore') < 0,
   'B7 ★ v2.18 M1：#btn-sb-restore 选择器与 DOM 零残留（styles.css / index.html 反向钉）');
-// ★ 替身正向钉：» 钮退役后「恢复完整侧栏」能力由四入口承接（逐个点名，缺一即红）
+// ★ 替身正向钉：» 钮退役后「恢复完整侧栏」能力由「3 个持久入口 + 1 个热区临时预览」承接（逐个点名，缺一即红）。
+//   小沈 S4：原 ENTRY_HOT 只判 `id="sidebar-hotzone"` 存在 → 补成语义断言（走 wirePeek 加 body.sidebar-peek；
+//   该入口只做**临时预览**、不持久置 sidebarLevel=0，能持久回态③的是其余 3 个入口）。
 const ENTRY_RAIL = /function onRailTabClick\(/.test(R) && /settings\.sideTab/.test(R);
 const ENTRY_KEY = /if \(e\.shiftKey\) toggleTopbar\(\);\s*else toggleSidebar\(\);/.test(R);
-const ENTRY_HOT = /id="sidebar-hotzone"/.test(H);
-const ENTRY_TOP = /id="tb-sidebar-toggle"/.test(H) && /function toggleSidebar\(/.test(R);
+const ENTRY_HOT = HNC.indexOf('id="sidebar-hotzone"') >= 0
+  && /wirePeek\(sidebarHotEl, el\('sidebar'\), 'sidebar-peek'\);/.test(R)
+  && /body\.sidebar-collapsed #sidebar-hotzone \{ display: block;/.test(S);
+const ENTRY_TOP = HNC.indexOf('id="tb-sidebar-toggle"') >= 0 && /function toggleSidebar\(/.test(R);
 ok(ENTRY_RAIL && ENTRY_KEY && ENTRY_HOT && ENTRY_TOP,
-  'B7 替身 ★ 「恢复完整侧栏」四入口齐备：rail 选中标签 / Ctrl+\\ / #sidebar-hotzone / 顶栏 ☰',
+  'B7 替身 ★ 「恢复完整侧栏」入口齐备：3 持久入口（rail 选中标签 / Ctrl+\\ / 顶栏 ☰）+ 1 热区临时预览（#sidebar-hotzone → sidebar-peek）',
   'rail=' + ENTRY_RAIL + ' key=' + ENTRY_KEY + ' hot=' + ENTRY_HOT + ' top=' + ENTRY_TOP);
+hasTeeth('B7 替身 热区语义（wirePeek → sidebar-peek）',
+  (src) => /wirePeek\(sidebarHotEl, el\('sidebar'\), 'sidebar-peek'\);/.test(src),
+  R, repAll(R, "wirePeek(sidebarHotEl, el('sidebar'), 'sidebar-peek');", "// hotzone wiring removed"));
 hasTeeth('B1 rail ⇔ level 1',
   (src) => /document\.body\.classList\.toggle\('sidebar-rail', level === 1\);/.test(src),
   R, repAll(R, "document.body.classList.toggle('sidebar-rail', level === 1);", "document.body.classList.toggle('sidebar-listbar', level === 1);"));
@@ -194,7 +204,8 @@ section('D. ★ v2.18 M1：rail 骨架（#shell-row 首子项）+ 圆标条退�
     'row=' + iRow + ' rail=' + iRail + ' side=' + iSide + ' rw=' + iRW + ' ai=' + iAI);
 }
 // D2 ★ 退役项反向钉（#rail-dots / #btn-sb-restore 源码侧零残留）+ 替身（#doc-peek 就位并由 open/closeDocPeek 控显隐）
-ok(H.indexOf('id="rail-dots"') < 0 && H.indexOf('id="btn-sb-restore"') < 0
+//   小沈 T1：index.html 侧判据改走 HNC（剥注释），否则留痕注释里出现 `id="rail-dots"` 字样会误判红。
+ok(HNC.indexOf('id="rail-dots"') < 0 && HNC.indexOf('id="btn-sb-restore"') < 0
   && jsNC(R).indexOf('rail-dots') < 0 && jsNC(R).indexOf('railDotsEl') < 0
   && jsNC(R).indexOf('renderRailDots') < 0 && jsNC(R).indexOf('railDotTitle') < 0
   && cssNC(S).indexOf('rail-dots') < 0,
@@ -202,6 +213,12 @@ ok(H.indexOf('id="rail-dots"') < 0 && H.indexOf('id="btn-sb-restore"') < 0
 ok(/id="doc-peek"/.test(H) && /function openDocPeek\(/.test(R) && /function closeDocPeek\(/.test(R)
   && /docPeekEl\.classList\.remove\('hidden'\)/.test(R) && /docPeekEl\.classList\.add\('hidden'\)/.test(R),
   'D2 替身 ★ 「文档」悬停浮层 #doc-peek 就位，显隐由 openDocPeek / closeDocPeek 控制');
+// 小沈 S2：浮层空容器「含 hidden 初值」此前无断言（删掉仍 FAIL=0）→ 照 E13 口径补精确串钉（剥注释）+ 有牙
+ok(HNC.indexOf('<div id="doc-peek" class="doc-peek hidden"></div>') >= 0,
+  'D18 ★ index.html #doc-peek 是精确空容器串（含 hidden 初值，防「默认可见」回归；照 E13 口径）');
+hasTeeth('D18 #doc-peek 初值 hidden（精确串钉）',
+  (src) => htmlNC(src).indexOf('<div id="doc-peek" class="doc-peek hidden"></div>') >= 0,
+  H, repAll(H, '<div id="doc-peek" class="doc-peek hidden"></div>', '<div id="doc-peek" class="doc-peek"></div>'));
 const RR = sliceBetween(R, 'function renderDocPeek() {', '\n}\n');
 ok(/function renderDocPeek\(\) \{/.test(R), 'D3 ★ renderDocPeek() 已实现（承接 renderRailDots 能力）');
 ok(/if \(!docPeekEl\) return;/.test(RR), 'D4 ★ 空容器守卫（index.html 未挂载 / vm stub 缺容器 → 静默不抛）');
@@ -231,6 +248,23 @@ ok(/function renderActivityRail\(/.test(R) && /railEl\.innerHTML = ''/.test(R)
   'D15 ★ rail 标签渲染齐备：renderActivityRail 重建标签 + 「文档」标签 mouseenter → openDocPeek');
 ok(/if \(sidebarLevelOf\(\) === 0\) return; \/\/ 态③/.test(R),
   'D16 ★ 浮层守卫：仅面板不可见（态①/态②）时弹；态③面板已含同一份列表 → 不弹（避免重复）');
+// 小沈 S3：rail 标签此前只钉「渲染 + 绑定」，未钉「用语义 <button>」（红线 02 §5.6）→ D15 切片内补 + 有牙
+const RAILFN = sliceBetween(R, 'function renderActivityRail() {', '\n}\n');
+ok(/document\.createElement\('button'\)/.test(RAILFN) && /b\.type = 'button';/.test(RAILFN),
+  'D15b ★ rail 标签用语义 <button>（非 div@click）——红线 02 §5.6「有语义标签就不得用 div 承接点击」');
+hasTeeth('D15b rail 标签语义 button',
+  (src) => /document\.createElement\('button'\)/.test(sliceBetween(src, 'function renderActivityRail() {', '\n}\n')),
+  R, repAll(R, "    const b = document.createElement('button');\n    b.type = 'button';\n    b.className = 'rail-tab'",
+    "    const b = document.createElement('div');\n    b.type = 'button';\n    b.className = 'rail-tab'"));
+// 小沈 S1：浮层落位（style.left/top）此前无断言，删掉「不移位」也不翻红 → 补定位锚 + 有牙
+const OPFN = sliceBetween(R, 'function openDocPeek(tabBtn) {', '\n}\n');
+ok(/docPeekEl\.style\.left = Math\.round\(r\.right \+ 6\) \+ 'px';/.test(OPFN)
+  && /docPeekEl\.style\.top = Math\.round\(r\.top\) \+ 'px';/.test(OPFN),
+  'D17 ★ 浮层落位：left = 「文档」标签右缘 + 6、top = 标签顶缘（position:fixed 脱离流后靠 inline style 定位，删了就不贴标签）');
+hasTeeth('D17 浮层落位锚',
+  (src) => /docPeekEl\.style\.left = Math\.round\(r\.right \+ 6\) \+ 'px';/.test(src)
+    && /docPeekEl\.style\.top = Math\.round\(r\.top\) \+ 'px';/.test(src),
+  R, repAll(R, "docPeekEl.style.left = Math.round(r.right + 6) + 'px';", "void 0;"));
 hasTeeth('D5 显示集口径（搬家）',
   (src) => /const shown = items\.filter\(\(it\) => matchesFilters\(it, kw\)\);/.test(sliceBetween(src, 'function renderDocPeek() {', '\n}\n')),
   R, repAll(R, "  docPeekEl.innerHTML = '';\n  const kw = currentKw();\n  const shown = items.filter((it) => matchesFilters(it, kw));",
@@ -284,10 +318,11 @@ ok(/body\.sidebar-collapsed \.activity-rail \{ display: none; \}/.test(M1SEG_NC)
   && /body\.sidebar-collapsed\.sidebar-peek \.activity-rail \{ display: flex; \}/.test(M1SEG_NC),
   'E5c ★ 态② rail 与面板同隐（body.sidebar-collapsed .activity-rail{display:none}；peek 临时还原）');
 // ★ v2.18 M1：1 档 #type-dock 紧凑化 / 底部区竖排 随面板隐藏一并退役 → 反向钉（源码零残留）
-ok(!/body\.sidebar-rail #type-dock/.test(SEG_NC),
-  'E6 ★ v2.18 M1：1 档 #type-dock 紧凑化已退役（styles.css 零残留反向钉；宿主随面板隐藏）');
-ok(!/body\.sidebar-rail #sidebar #sync-bar/.test(SEG_NC) && !/body\.sidebar-rail #sidebar \.dir-hint/.test(SEG_NC),
-  'E10 ★ v2.18 M1：1 档底部区竖排已退役（styles.css 零残留反向钉）');
+//   小沈 T2：原只扫 M3-a 段（SEG_NC）会漏「别处回流」→ 改扫**全文件** cssNC(S)，判据更硬。
+ok(!/body\.sidebar-rail #type-dock/.test(SNC),
+  'E6 ★ v2.18 M1：1 档 #type-dock 紧凑化已退役（styles.css **全文件**零残留反向钉；宿主随面板隐藏）');
+ok(!/body\.sidebar-rail #sidebar #sync-bar/.test(SNC) && !/body\.sidebar-rail #sidebar \.dir-hint/.test(SNC),
+  'E10 ★ v2.18 M1：1 档底部区竖排已退役（styles.css **全文件**零残留反向钉）');
 // 替身：rail 与标签样式在场（防退役时把 rail 本体一起删）
 ok(/\.activity-rail \{/.test(M1SEG_NC) && /\.rail-tab \{/.test(M1SEG_NC) && /\.rail-tab\.on/.test(M1SEG_NC),
   'E6 替身 ★ rail 本体样式齐备（.activity-rail / .rail-tab / .rail-tab.on 选中态）');
@@ -318,8 +353,8 @@ hasTeeth('E2c v2.18 M1 段零字面色值',
 hasTeeth('E5 浮层可滚（搬家）',
   (src) => /\.doc-peek \{[\s\S]{0,300}?max-height: 70vh;[\s\S]{0,80}?overflow-y: auto;/.test(sliceBetween(src, M1START, M1END).replace(/\/\*[\s\S]*?\*\//g, '')),
   S, repAll(S, '  max-height: 70vh;\n  overflow-y: auto;', '  max-height: 70vh;\n  overflow: hidden;'));
-hasTeeth('E6 1 档 #type-dock 紧凑化零残留（反向钉）',
-  (src) => !/body\.sidebar-rail #type-dock/.test(sliceBetween(src, START, END).replace(/\/\*[\s\S]*?\*\//g, '')),
+hasTeeth('E6 1 档 #type-dock 紧凑化零残留（反向钉·全文件）',
+  (src) => !/body\.sidebar-rail #type-dock/.test(cssNC(src)),
   S, repAll(S, 'body.sidebar-rail #sidebar { display: none; }', 'body.sidebar-rail #sidebar { display: none; }\nbody.sidebar-rail #type-dock { padding: 8px 0 4px; }'));
 
 // ============================================================================
