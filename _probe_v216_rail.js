@@ -524,6 +524,39 @@ const CTRL_BACKSLASH = "document.dispatchEvent(new KeyboardEvent('keydown',{key:
   await setSideTab('docs'); await sleep(300);
 
   // ========================================================================
+  console.log('\n--- X-E. ★ v2.18 M3：T3 类型速记面板（#type-pane）三路互斥 + 类型行点击回切标签 ---');
+  const t3state = () => ev("(function(){var g=function(id){var e=document.getElementById(id);return e?getComputedStyle(e).display:'NOEL';};return JSON.stringify({tab:settings.sideTab,typePane:g('type-pane'),typeDock:g('type-dock'),sideTools:g('side-tools'),sp:g('search-pane'),tree:g('tree'),todo:g('todo-pane'),list:g('list'),bodyTypes:document.body.classList.contains('side-tab-types'),bodySearch:document.body.classList.contains('side-tab-search'),rows:document.querySelectorAll('#type-dock .type-row').length});})()");
+  await send('Page.bringToFront', {});
+  await setSideTab('types'); await sleep(320);
+  const T3 = JSON.parse(await t3state());
+  console.log('  [diag T3] ' + J(T3));
+  ok(T3.tab === 'types' && T3.bodyTypes === true && T3.bodySearch === false,
+    'X18 ★ 切 T3 类型速记档：settings.sideTab=types + body.side-tab-types（且无 side-tab-search 残留）', J(T3));
+  ok(T3.typePane !== 'none' && T3.rows === 4,
+    'X18b ★ T3 档：#type-pane 可见 + #type-dock 恰 4 行（搬迁后容器仍 4 行）', 'typePane=' + T3.typePane + ' rows=' + T3.rows);
+  ok(T3.typeDock !== 'none' && T3.sideTools === 'none' && T3.sp === 'none' && T3.tree === 'none',
+    'X18c ★ T3 档互斥：T1 内容（#side-tools/#tree）+ #search-pane 隐藏；#type-dock **可见**（T3 面板内容，只隐包容器）',
+    'typeDock=' + T3.typeDock + ' sideTools=' + T3.sideTools + ' searchPane=' + T3.sp + ' tree=' + T3.tree);
+  await setSideTab('docs'); await sleep(320);
+  const T1b = JSON.parse(await t3state());
+  ok(T1b.tab === 'docs' && T1b.typePane === 'none' && T1b.sideTools !== 'none' && T1b.bodyTypes === false,
+    'X18d ★ 切回 T1：T1 内容恢复 + #type-pane 复隐（无叠加 / 无 body class 残留）',
+    'typePane=' + T1b.typePane + ' sideTools=' + T1b.sideTools);
+  // ★ 核心契约（清单 §3.3）：T3 档下点类型行 → 标签自动回切 docs
+  //   （#list/#todo-pane 属 T1 内容，T3 档下被互斥隐藏 ⇒ 不回切则用户点类型行「面板看着没反应」）
+  await setSideTab('types'); await sleep(320);
+  const rowClick = await ev("(function(){var r=document.querySelector('#type-dock .type-row');if(!r)return 'NOROW';r.click();return 1;})()");
+  await sleep(600);
+  const T3c = JSON.parse(await t3state());
+  console.log('  [diag T3 回切] ' + J(T3c));
+  ok(rowClick === 1 && T3c.tab === 'docs' && T3c.bodyTypes === false,
+    'X19 ★ v2.18 M3 核心契约：T3 档下点类型行 → settings.sideTab 自动回切 docs（body.side-tab-types 清）', J(T3c));
+  ok(T3c.list !== 'none',
+    'X19b ★ 回切后目标面板实际可见（首行「日记」→ #list；不回切则 T1 内容被互斥隐藏 → 点行「没反应」）',
+    'list=' + T3c.list + ' todo=' + T3c.todo + ' tree=' + T3c.tree);
+  await setSideTab('docs'); await sleep(300);
+
+  // ========================================================================
   console.log('\n--- G. 清理：库 / 视图 / 文档 / 档位复原 + 磁盘态复核 ---');
   await ev("(function(){var s=document.getElementById('lib-select');s.value=" + JSON.stringify(origLib) + ";s.dispatchEvent(new Event('change'));return 1;})()");
   await sleep(700);

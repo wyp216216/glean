@@ -2635,6 +2635,16 @@ function setView(v) {
 function enterTypeView(key) {
   const d = typeDef(key);
   if (!d) return;
+  // v2.18 M3（§3.3 核心契约）：类型视图的渲染面板（#tree / #list / #todo-pane）属 **T1 内容** ——
+  //   若当前 rail 处于 T2(search) / T3(types) 档，这些面板被互斥隐藏 ⇒ 用户点类型行「面板看着没反应」。
+  //   故入口先**把标签切回 docs**（persist + applyCollapse 重渲，范式照抄 gotoSearchTab），**再** setView。
+  //   ★ 回切会重渲 rail（renderActivityRail 内 innerHTML='' 摧毁焦点节点）：若本次激活来源是键盘，
+  //     焦点还原由 onRailKeydown 的**显式来源标志** railKbdRestoreFocus 承接 —— **不得**从 activeElement 反推
+  //     （鼠标点 #rail-lib 时 activeElement 亦在 rail 内，反推会把鼠标流程误判为键盘）。
+  if (settings.sideTab !== 'docs') {
+    persist({ sideTab: 'docs' });
+    applyCollapse();
+  }
   if (key !== 'todo') { currentType = d.label; setTagMemory(currentType); }
   setView(key);
 }

@@ -89,6 +89,18 @@ function httpGetJson(url) {
   await sleep(200);
 
   // ========================================================================
+  // ★ v2.18 M3 前置：T3「类型速记」= #type-dock 原地拆出为 rail 第 3 标签 →
+  //   docs 档下 #type-pane 被互斥隐藏 ⇒ #type-dock 不再渲染（getBoundingClientRect 归零）。
+  //   故本探针先把 rail 切到 **T3 档** 让坞可见再量图标几何；收尾（I 段）复原原档。
+  const origSideTabP = await ev("settings.sideTab");
+  await ev("(function(){persist({sideTab:'types',sidebarLevel:0,sidebarCollapsed:false});applyCollapse();return 1;})()");
+  await sleep(350);
+  const t3pre = JSON.parse(await ev("JSON.stringify({tab:settings.sideTab,pane:getComputedStyle(document.getElementById('type-pane')).display,dock:getComputedStyle(document.getElementById('type-dock')).display,body:document.body.classList.contains('side-tab-types')})"));
+  ok(t3pre.tab === 'types' && t3pre.body === true && t3pre.pane !== 'none' && t3pre.dock !== 'none',
+    '★ v2.18 M3 前置：rail 切 T3 档后 #type-dock 可见（docs 档被 #type-pane 互斥隐藏，本探针先切 T3 再量）',
+    JSON.stringify(t3pre));
+
+  // ========================================================================
   console.log('\n--- A. 图标统一（4 行 + 24×24 线性 SVG） ---');
   const rowCount = await ev("document.querySelectorAll('#type-dock .type-row').length");
   ok(rowCount === 4, '#type-dock 渲染 4 行 .type-row', 'n=' + rowCount);
@@ -235,6 +247,10 @@ function httpGetJson(url) {
   ok(cj.maskHidden === true, '弹层已收起');
   ok(cj.st === false, '探针临时 body class 已复原');
   ok(cj.rows === 4, '#type-dock 仍 4 行（无副作用）');
+  // ★ v2.18 M3：复原探针前置改动的 rail 档（探针会持久化 → 收尾必须还原）
+  await ev("(function(){persist({sideTab:" + JSON.stringify(origSideTabP || 'docs') + "});applyCollapse();return 1;})()");
+  await sleep(350);
+  ok((await ev("settings.sideTab")) === origSideTabP, 'rail 档已复原为探针前值', origSideTabP + ' -> ' + (await ev("settings.sideTab")));
 
   console.log('\n============================================');
   console.log('  v2.16 M1-b #type-dock 真机探针：' + pass + ' 通过 / ' + fail + ' 失败');

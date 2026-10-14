@@ -992,6 +992,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       const rows = () => elById('type-dock').querySelectorAll('.type-row');
       const rowOf = (label) => rows().find((r) => r.querySelector('.tn') && r.querySelector('.tn').textContent === label);
       const labels = () => rows().map((r) => (r.querySelector('.tn') || {}).textContent).join(' / ');
+      // v2.18 M3：rail 标签取用 —— 「点类型行自动回切 docs」契约的复现 / 复核用（T3 档 = body.side-tab-types）。
+      const railTab = (id) => elById('activity-rail').querySelectorAll('.rail-tab').find((b) => b.dataset.tab === id);
 
       ok(loaded, 'renderer.js 在 vm 环境完整加载（真 renderer，不是静态锚）');
       ok(rows().length === 4, '#type-dock 渲染四行', 'n=' + rows().length + ' → ' + labels());
@@ -999,8 +1001,17 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       ok(paneHidden('type-chips') === true, '目录树态下筛选胶囊隐藏（胶囊只属于列表视图）');
 
       // ① 入口迁移：点 dock「待办事项」行 = 进待办视图（v2.8 的第四段按钮已不存在）
+      // ★ v2.18 M3（断言先于修复）：先切到 T3「类型速记」档复现缺口 —— #todo-pane 属 T1 内容，
+      //   T3 档下被互斥隐藏 ⇒ 若不回切 settings.sideTab，用户点类型行「面板看着没反应」。
+      fire(railTab('types'), 'click');
+      await sleep(30);
+      ok(sb.document.body.classList.contains('side-tab-types') === true,
+        '前置（M3）：rail 已切到 T3 类型速记档（body.side-tab-types）');
       fire(rowOf('待办事项'), 'click');
       await sleep(60);
+      ok(sb.document.body.classList.contains('side-tab-types') === false
+        && sb.document.body.classList.contains('side-tab-search') === false,
+        '★ v2.18 M3：点 type-dock「待办事项」行 → 标签自动回切 docs（body 无 side-tab-* 档位残留）');
       ok(paneHidden('todo-pane') === false && paneHidden('list') === true && paneHidden('tree') === true,
         '★ 点 type-dock「待办事项」行 → 进待办视图（#todo-pane 显示，另两个面板收起）',
         'todo=' + !paneHidden('todo-pane') + ' list=' + !paneHidden('list'));
@@ -1044,8 +1055,15 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       // v2.9 P2：日记入口已从 .view-toggle 迁到 #type-dock 第一行 → 触发器改用 rowOf('日记')。
       // 原先借 elById('btn-view-diary') 当触发器，删按钮后会 fire(null) 直接抛，自查必挂。
       // （「按钮确已删除」由 A 段静态锚判——本段 stub DOM 的 getElementById 永不返回 null，判不了缺席。）
+      // ★ v2.18 M3：同 ① —— 先切 T3 档复现缺口，再点日记行验证**同一回切路径**（#list 亦属 T1 内容）。
+      fire(railTab('types'), 'click');
+      await sleep(30);
+      ok(sb.document.body.classList.contains('side-tab-types') === true,
+        '前置（M3）：再次切到 T3 档（验证「日记」行同路径回切）');
       fire(rowOf('日记'), 'click');
       await sleep(30);
+      ok(sb.document.body.classList.contains('side-tab-types') === false,
+        '★ v2.18 M3：点 type-dock「日记」行 → 标签同样自动回切 docs（body 无 side-tab-types）');
       ok(paneHidden('list') === false,
         '★ 回归闸：日记视图的渲染目标是 #list（renderDiary 写 listEl），面板必须可见——判据漏 diary 即空白');
       ok(rowOf('日记').classList.contains('active') === true
