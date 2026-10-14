@@ -11794,6 +11794,12 @@ function renderLibPeek() {
       ev.stopPropagation();
       closeLibPeek();
       if (lib.id === activeLibId) return; // 已是当前库 → 无操作（防误触 guardDirty 弹窗）
+      // ★ 已知且正当的不对称（M2 遗留项，勿当缺陷误改；提案微批裁定）：
+      //   switchLibrary 返回 boolean（guardDirty 取消切库时为 false）。姊妹路径 #lib-select change
+      //   （renderer.js L2573）据返回值校验并回弹下拉：`if (!done) libSelect.value = activeLibId;`；
+      //   本 rail 路径**不校验返回值**，而靠下一行 renderActivityRail() 从 activeLibId 重算首字 ——
+      //   取消切库时 activeLibId 未变 → rail 自动重绘回正确库首字，**自纠正**，故此处无需回弹。
+      //   （真正「同形」需另包 try/catch 并弹 toast，属新增用户可见反馈 = 功能范围，不在 M2 结构批次内。）
       await switchLibrary(lib.id); // 单一真源：走既有切库入口函数
       renderActivityRail(); // 切库后刷新 rail 库入口首字（与顶栏 #lib-select 状态一致）
     });
