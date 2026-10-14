@@ -245,6 +245,29 @@ const CTRL_BACKSLASH = "document.dispatchEvent(new KeyboardEvent('keydown',{key:
   ok(rj.mismatch === 0, 'R4 ★ 每条 tooltip == 「标题 · 日期 · 字数」（当前项补「（当前）」）——逐条对齐 docDotTitle 口径（渲染序）', 'mismatch=' + rj.mismatch + '/' + rj.dots + ' rawMismatch=' + rj.rawMismatch + ' sample=' + rj.onTitle);
   ok(rj.withSep >= 1 && rj.withWord >= 1 && (rj.tri === 0 || (rj.withSep >= rj.tri && rj.withWord >= rj.tri)),
     'R4b ★ 三件套格式被真实覆盖（含日期+字数的条目都带「 · 」分隔与「字」）', 'tri=' + rj.tri + ' withSep=' + rj.withSep + ' withWord=' + rj.withWord);
+  // R4c/R4d：R4 的 expected 是**复刻** listGroupOf 分组算法构造的（与实现同源 → 存在**同源假绿**：
+  //   若 renderDocPeek 分组有缺陷、复刻同样有缺陷 → 恒绿）。故补两条**不依赖复刻**的独立第二源断言：
+  //   以 #list 的**真实卡片**为准（renderList 是分组参考实现，与 renderDocPeek 是两段独立代码）。
+  const rj2 = JSON.parse(await ev("(function(){var p=document.getElementById('doc-peek');var dots=Array.prototype.slice.call(p.querySelectorAll('.doc-dot'));" +
+    "var dseq=dots.map(function(d){return (d.childNodes[0]&&d.childNodes[0].nodeValue)||'';});" +
+    "var dtitles=dots.map(function(d){return d.title||'';});" +
+    "var l=document.getElementById('list');var kids=Array.prototype.slice.call(l.children);var iseq=[],sizes=[],cur=-1;" +
+    "kids.forEach(function(k){if(k.classList.contains('type-header')){if(cur>=0)sizes.push(cur);cur=0;}else if(k.classList.contains('item')){var t=k.querySelector('.t');iseq.push(t?String(t.textContent||'').trim():'');if(cur<0)cur=0;cur++;}});" +
+    "if(cur>0)sizes.push(cur);" +
+    "var ends=[],acc=0;sizes.forEach(function(s){acc+=s;ends.push(acc);});" +
+    "var dotEnds=[];dots.forEach(function(d,i){if(d.querySelector('.g'))dotEnds.push(i+1);});" +
+    "function fc(s){return s?Array.from(s)[0]:'\\u2022';}" +
+    "var N=Math.max(dseq.length,iseq.length);var fcEq=(dseq.length===iseq.length);for(var i=0;i<N&&fcEq;i++){if(fc(dseq[i])!==fc(iseq[i]))fcEq=false;}" +
+    "var prefEq=(dseq.length===iseq.length);for(var j=0;j<iseq.length&&prefEq;j++){if(dtitles[j].indexOf(iseq[j])!==0)prefEq=false;}" +
+    "var endsEq=(dotEnds.length===ends.length);for(var m=0;m<ends.length&&endsEq;m++){if(dotEnds[m]!==ends[m])endsEq=false;}" +
+    "return JSON.stringify({dN:dseq.length,iN:iseq.length,fcEq:fcEq,prefEq:prefEq,endsEq:endsEq,dotEnds:dotEnds,listEnds:ends,sizes:sizes});})()"));
+  console.log('  [diag] 交叉源(#list) ' + J(rj2));
+  ok(rj2.dN === rj2.iN && rj2.fcEq === true && rj2.prefEq === true,
+    'R4c ★ 浮层 dot 序列 == #list 真实卡片序列（独立第二源：首字序 + 标题前缀，不依赖 listGroupOf 复刻）',
+    'dotN=' + rj2.dN + ' listN=' + rj2.iN + ' fcEq=' + rj2.fcEq + ' prefEq=' + rj2.prefEq);
+  ok(rj2.endsEq === true && rj2.dotEnds.length === rj2.sizes.length,
+    'R4d ★ 组边界独立源：.g 组末标记位置 == #list 各组累计条数（证组内连续 + 组序=首见序，不依赖复刻）',
+    'dotEnds=' + J(rj2.dotEnds) + ' listEnds=' + J(rj2.listEnds) + ' sizes=' + J(rj2.sizes));
   ok(rj.firstDot === (rj.firstTitle ? Array.from(rj.firstTitle)[0] : '•') || rj.firstTitle === '',
     'R5 ★ 首个圆标首字 == 首个文档标题首字（空标题回退 •）', 'dot=' + rj.firstDot + ' title0=' + rj.firstTitle);
   const beforeCur = await ev('currentRel');
