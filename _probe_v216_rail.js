@@ -11,10 +11,10 @@
  *   48px 真源由 #sidebar 迁到 #activity-rail（--rail）；面板 264px = --sidebar-w 不变。
  *   退役（本探针改为「不存在」反向钉 + 能力替身正向钉）：
  *     · #rail-dots / .rail-dots / renderRailDots（圆标条容器）→ 能力迁「文档」标签**悬停浮层** #doc-peek
- *     · #btn-sb-restore（» 恢复完整侧栏钮）→ 四入口替身（rail 选中标签 / Ctrl+\ / #sidebar-hotzone / 顶栏 ☰）
+ *     · #btn-sb-restore（» 恢复完整侧栏钮）→ 入口替身（3 持久：rail 选中标签 / Ctrl+\ / 顶栏 ☰；1 热区临时预览：#sidebar-hotzone → sidebar-peek）
  *
  * 断言分组：
- *   N ★ 三档循环 + 退役反向钉（#rail-dots / #btn-sb-restore 零残留）+ 四入口替身逐个可测
+ *   N ★ 三档循环 + 退役反向钉（#rail-dots / #btn-sb-restore 零残留）+ 入口替身（3 持久 + 1 热区临时预览）逐个可测
  *   W ★ 宽度：W1 #sidebar（态③）264px；W2 #activity-rail 48px（--rail）
  *   R ★ 「文档」悬停浮层 #doc-peek（承原圆标条 R1–R8 逐条语义）+ 几何（fixed/z-index）+ 收放 + 焦点
  *   O ★ 长列表 + 短窗：浮层自身可滚（max-height 约束）、rail 与浮层不撑破视口
@@ -129,7 +129,7 @@ const CTRL_BACKSLASH = "document.dispatchEvent(new KeyboardEvent('keydown',{key:
   }
 
   // ========================================================================
-  console.log('\n--- N. ★ 三档循环 + 退役反向钉 + 四入口替身 ---');
+  console.log('\n--- N. ★ 三档循环 + 退役反向钉 + 入口替身（3 持久 + 1 热区临时预览）---');
   const n0 = await setLevel(0);
   const railShell = JSON.parse(await ev("(function(){var sr=document.getElementById('shell-row');var fc=sr.firstElementChild;var rail=document.getElementById('activity-rail');return JSON.stringify({fc:fc?fc.id:'',railFirst:fc===rail,railVis:rail.offsetParent!==null,sidebarDisp:getComputedStyle(document.getElementById('sidebar')).display});})()"));
   console.log('  [step0 态③] ' + J(n0) + ' ' + J(railShell));
@@ -144,7 +144,7 @@ const CTRL_BACKSLASH = "document.dispatchEvent(new KeyboardEvent('keydown',{key:
   ok(s1.sc === false, 'N3 ★ 态① 派生量 settings.sidebarCollapsed 仍为 false（只有态②才是 true）', 'sc=' + s1.sc);
   ok(s1.railVis === true && s1.railDisp === 'flex' && s1.sbDisp === 'none', 'N5 ★ 态①：rail 常驻可见，面板 display:none（让出 264px，非 width:0）', 'rail=' + s1.railDisp + ' sidebar=' + s1.sbDisp);
   const retired = JSON.parse(await ev("JSON.stringify({dots:!!document.getElementById('rail-dots'),restore:!!document.getElementById('btn-sb-restore')})"));
-  ok(retired.dots === false && retired.restore === false, 'N4 ★ 退役反向钉：#rail-dots 与 #btn-sb-restore 在 DOM 中不存在（能力已迁浮层 / 四入口）', J(retired));
+  ok(retired.dots === false && retired.restore === false, 'N4 ★ 退役反向钉：#rail-dots 与 #btn-sb-restore 在 DOM 中不存在（能力已迁浮层 / 入口）', J(retired));
   await ev("document.getElementById('tb-sidebar-toggle').click(); 1"); await sleep(300);
   const n2 = JSON.parse(await clsOf());
   const s2 = JSON.parse(await ev("(function(){var rail=document.getElementById('activity-rail');var sb=document.getElementById('sidebar');return JSON.stringify({railDisp:getComputedStyle(rail).display,sbMl:getComputedStyle(sb).marginLeft,hot:getComputedStyle(document.getElementById('sidebar-hotzone')).display});})()"));
@@ -160,7 +160,7 @@ const CTRL_BACKSLASH = "document.dispatchEvent(new KeyboardEvent('keydown',{key:
   ok(n3.lv === 0 && n3.rail === false && n3.collapsed === false, 'N9 ★ 第三次 → 回到 level 0（三档可循环）', 'class=' + n3.cls);
   ok((await ev("document.body.classList.contains('sidebar-listbar')")) === false, 'N10 全程无 sidebar-listbar 残留');
 
-  // ---- 四入口替身（承 #btn-sb-restore 退役的「恢复完整侧栏」能力）----
+  // ---- 入口替身（承 #btn-sb-restore 退役的「恢复完整侧栏」能力）----
   // 替身①：rail 选中标签（态① 点选中的「文档」标签 → 回态③）
   await setLevel(1); await sleep(150);
   const tabClick = await ev("(function(){var b=document.querySelector('#activity-rail .rail-tab');if(!b)return 'NOBTN';b.click();return 1;})()");

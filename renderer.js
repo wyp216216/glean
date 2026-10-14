@@ -11716,7 +11716,8 @@ function toggleSidebar() {
   applyCollapse();
 }
 // v2.18 M1：#btn-sb-restore » 恢复钮已退役（原「图标条态 » 钮」在新模型下失效）——其「恢复完整侧栏」
-//   能力改由四入口承接：rail 选中标签 / Ctrl+\ / #sidebar-hotzone / 顶栏 ☰（逐条可测，见丢能力清单）。
+//   能力改由「3 个持久入口（rail 选中标签 / Ctrl+\ / 顶栏 ☰）+ 1 个热区临时预览（#sidebar-hotzone 悬停
+//   peek，只加 body.sidebar-peek、不持久改 sidebarLevel）」承接（逐条可测，见丢能力清单）。
 // v2.16 M2-b2：顶栏左区常驻「侧栏 三档切换」钮（设计稿 .tb-ic「☰」）——复用 toggleSidebar()，不复制逻辑。
 //   与 rail 选中标签同为回入口（单一真源：settings.sidebarLevel → applyCollapse → body class）。
 const tbSidebarToggleEl = el('tb-sidebar-toggle');
@@ -13327,8 +13328,9 @@ async function openHistoryPanel(rel) {
     settings.sidebarLevel = settings.sidebarCollapsed ? 2 : 0;
   }
   settings.sidebarCollapsed = settings.sidebarLevel === 2;
-  // v2.18 M1：rail 当前功能标签归一（缺失/非法 → 'docs'；首批仅文档标签，旧数据无需迁移）
-  if (typeof settings.sideTab !== 'string' || !settings.sideTab) settings.sideTab = 'docs';
+  // v2.18 M1：rail 当前功能标签归一（缺失/空/非空非法值 → 'docs'）——白名单取自 RAIL_TABS（本文件 rail 段，
+  //   模块级 const，init() 在其后执行故已初始化）；M2 新增 tab 后自动纳入，无需改此处。旧数据无需迁移。
+  if (!RAIL_TABS.some((t) => t.id === settings.sideTab)) settings.sideTab = 'docs';
   // v2.2 主进程通知（userData 迁移回退等）→ toast
   try { window.api.onAppNotice((msg) => toast(msg, true)); } catch (_) {}
   applyTheme();

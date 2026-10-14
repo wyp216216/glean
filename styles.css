@@ -3287,7 +3287,8 @@ body[data-reduced-motion] .todo-item:hover { transform: none; }
 body.sidebar-collapsed #sidebar { margin-left: -264px; }
 /* v2.18 M1 留痕：#btn-sb-restore » 恢复钮已退役（原「图标条态 » 钮」在新模型下失效），
    其两条规则（position:absolute 定位 + 静态窄钮）一并删除——「恢复完整侧栏」能力改由
-   rail 选中标签 / Ctrl+\ / #sidebar-hotzone / 顶栏 ☰ 四入口承接。原 v2.9「列表条」两条规则
+   3 个持久入口（rail 选中标签 / Ctrl+\ / 顶栏 ☰）+ 1 个热区临时预览（#sidebar-hotzone → sidebar-peek）承接。
+   原 v2.9「列表条」两条规则
    亦早已随中间档改圆标条删除（v2.16 M3-a）；v2.18 M1 圆标条本身再退役 → 迁「文档」悬停浮层。 */
 body.sidebar-collapsed.sidebar-peek #sidebar {
   margin-left: 0;

@@ -16,7 +16,7 @@
  * 覆盖分组：
  *   A 状态模型：sidebarLevel ∈ 0|1|2 + sidebarCollapsed 派生（名字仍在）；老配置迁移；sidebarLevelOf 兜底；sideTab 双端默认
  *   B applyCollapse：sidebar-rail ⇔ level 1 / sidebar-collapsed ⇔ level 2；旧「列表条」删净；
- *     ★ v2.18 M1：#btn-sb-restore 退役（反向钉 + 四入口替身）
+ *     ★ v2.18 M1：#btn-sb-restore 退役（反向钉 + 入口替身：3 持久入口 + 1 热区临时预览）
  *   C toggleSidebar：三档循环 (level+1)%3 + persist 两键（入口 = #tb-sidebar-toggle / Ctrl+\）；
  *     ★ v2.18 M1：#btn-sb-restore 监听退役（反向钉）+ rail 标签点击替身（脱离三档循环）
  *   D ★ v2.18 M1：rail 骨架（#activity-rail 为 #shell-row 首子项）+ 圆标条退役（反向钉）+
@@ -87,7 +87,17 @@ ok(MAIN_MIG.test(M), 'A7 ★ main.js loadSettings 老配置迁移（defaults 遮
 ok(/raw\.sidebarCollapsed = raw\.sidebarLevel === 2;/.test(M), 'A8 main.js 回填派生量 sidebarCollapsed = (level === 2)');
 // v2.18 M1：rail 当前功能标签 sideTab 双端默认
 ok(/sideTab: 'docs',/.test(R) && /sideTab: 'docs',/.test(M),
-  'A9 ★ v2.18 M1：settings.sideTab 双端默认（renderer + main.js defaults 各一条，缺一即红）');
+  'A9 ★ v2.18 M1：settings.sideTab 双端默认（renderer 声明 + main.js defaults 各一条，缺一即红）');
+// v2.18 M1（审查 S5）：sideTab 归一必须是**白名单判定**（非「非空字符串」兜底）——非法值(含非空串)也回落 'docs'；
+//   白名单取自 RAIL_TABS（renderer rail 段模块级 const），M2 新增 tab 自动纳入，归一逻辑无需再改。
+const S5_NORM = /if \(!RAIL_TABS\.some\(\(t\) => t\.id === settings\.sideTab\)\) settings\.sideTab = 'docs';/;
+ok(R.indexOf('const RAIL_TABS = [') >= 0 && S5_NORM.test(R),
+  'A9b ★ v2.18 M1：settings.sideTab 归一走白名单（RAIL_TABS.some），非法值(含非空串)回落 docs（声明与实现一致，S5）');
+hasTeeth('A9b sideTab 白名单归一（删归一语句须翻红）',
+  (src) => src.indexOf('const RAIL_TABS = [') >= 0
+    && /if \(!RAIL_TABS\.some\(\(t\) => t\.id === settings\.sideTab\)\) settings\.sideTab = 'docs';/.test(src),
+  R, repAll(R, "if (!RAIL_TABS.some((t) => t.id === settings.sideTab)) settings.sideTab = 'docs';",
+    "if (!settings.sideTab) settings.sideTab = 'docs';"));
 hasTeeth('A7 main.js 迁移',
   (src) => MAIN_MIG.test(src),
   M, repAll(M, 'raw.sidebarLevel = raw.sidebarCollapsed ? 2 : 0;', 'raw.sidebarLevel = 0;'));
@@ -203,6 +213,9 @@ section('D. ★ v2.18 M1：rail 骨架（#shell-row 首子项）+ 圆标条退�
     'D1 ★ #activity-rail 恒为 #shell-row 首子项（次序 rail → #sidebar → #reader-wrap → #ai-pane）',
     'row=' + iRow + ' rail=' + iRail + ' side=' + iSide + ' rw=' + iRW + ' ai=' + iAI);
 }
+// 小沈 T3（rail 容器 role="toolbar" / aria-orientation="vertical"）经团队裁决**本批不加**：
+//   role="toolbar" 的语义须配 ←/→ 键盘导航模型才完整，M2 引入该模型时一并补；本批 rail 容器保持无 role
+//   （不落「有 role 无键盘模型」的半成品 a11y）。已记《审查意见处置表》M2 待办。
 // D2 ★ 退役项反向钉（#rail-dots / #btn-sb-restore 源码侧零残留）+ 替身（#doc-peek 就位并由 open/closeDocPeek 控显隐）
 //   小沈 T1：index.html 侧判据改走 HNC（剥注释），否则留痕注释里出现 `id="rail-dots"` 字样会误判红。
 ok(HNC.indexOf('id="rail-dots"') < 0 && HNC.indexOf('id="btn-sb-restore"') < 0
