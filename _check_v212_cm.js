@@ -201,10 +201,11 @@ const Hh = stripHtmlC(HTML);
   const bSF = kdBranch(Rs, "if (mod && e.shiftKey && e.key.toLowerCase() === 'f')");
   const bZ = kdBranch(Rs, "if (mod && e.shiftKey && e.key.toLowerCase() === 'z')");
   const bF = kdBranch(Rs, "if (mod && e.key.toLowerCase() === 'f')");
-  // v2.16 M6 R4：侧栏折叠钮删除 → Ctrl+Shift+F 不再需要「先展开工具区」（#side-tools 恒常显）
-  //   → 分支简化为「聚焦/全选侧栏搜索框」。
-  ok(bSF.length > 0 && /searchEl\.focus\(\)/.test(bSF) && /searchEl\.select\(\)/.test(bSF),
-    'Ctrl+Shift+F → 聚焦/全选侧栏搜索框（全库搜索；M6 R4 起无需展开工具区）');
+  // v2.18 M2（迁移项）：Ctrl+Shift+F 全库搜索**面板化** —— 分支落点由「聚焦/全选侧栏搜索框 #search」
+  //   改「gotoSearchTab()：切到 search 标签 + 聚焦 #search-pane 输入框」。断言随实现搬家（重基线原则②）。
+  //   ★ #search 的 DOM 位置/id 未动（_probe_v216_cmdpalette.js:150-152 焦点锚仍成立），仅行为指向迁移。
+  ok(bSF.length > 0 && /gotoSearchTab\(\)/.test(bSF),
+    'Ctrl+Shift+F → gotoSearchTab（切到搜索标签 + 聚焦 #search-pane；v2.18 M2 面板化迁移）');
   ok(bSF.length > 0 && !/toggleZen/.test(bSF), 'Ctrl+Shift+F 分支已不再触发无干扰（旧绑定移除）');
   ok(bZ.length > 0 && /toggleZen\(\)/.test(bZ), 'Ctrl+Shift+Z → toggleZen（无干扰新键位）');
   ok(bZ.length > 0 && !/ensureSideToolsOpen/.test(bZ), 'Ctrl+Shift+Z 不兼做全库搜索（职责单一）');
@@ -302,10 +303,10 @@ const Hh = stripHtmlC(HTML);
     HTML, HTML.replace('<div id="editor" class="hidden"></div>', '<textarea id="editor" class="hidden"></textarea>'));
   hasTeeth('build.files 含 lib/codemirror/**', (o) => (o.build.files || []).includes('lib/codemirror/**'),
     PKG, { build: { files: PKG.build.files.filter((x) => x !== 'lib/codemirror/**') } });
-  hasTeeth('Ctrl+Shift+F → 全库搜索',
-    (s) => /searchEl\.focus\(\)/.test(kdBranch(s, "if (mod && e.shiftKey && e.key.toLowerCase() === 'f')")),
+  hasTeeth('Ctrl+Shift+F → 全库搜索（面板化落点）',
+    (s) => /gotoSearchTab\(\)/.test(kdBranch(s, "if (mod && e.shiftKey && e.key.toLowerCase() === 'f')")),
     Rs, Rs.replace(kdBranch(Rs, "if (mod && e.shiftKey && e.key.toLowerCase() === 'f')"),
-      kdBranch(Rs, "if (mod && e.shiftKey && e.key.toLowerCase() === 'f')").replace('searchEl.focus()', 'toggleZen()')));
+      kdBranch(Rs, "if (mod && e.shiftKey && e.key.toLowerCase() === 'f')").replace('gotoSearchTab()', 'toggleZen()')));
   hasTeeth('Ctrl+Shift+Z → 无干扰',
     (s) => /toggleZen\(\)/.test(kdBranch(s, "if (mod && e.shiftKey && e.key.toLowerCase() === 'z')")),
     Rs, Rs.replace(kdBranch(Rs, "if (mod && e.shiftKey && e.key.toLowerCase() === 'z')"),

@@ -4766,7 +4766,7 @@ const CMD_ITEMS = [
   // v2.16 M5-a：#fab 退役后，原悬浮球环形菜单（12 项）中命令面板缺失的 5 项入口在此补齐（能力零丢失）。
   //   ★ 命令面板平铺渲染，数组位置不影响分组显示（每行自带 group 标签）。
   { id: 'save',        group: '文件', label: '保存',         hint: 'Ctrl+S',       alias: '保存 save',                  needEdit: true, run: () => save() },
-  { id: 'search',      group: '文件', label: '搜索文档',     hint: 'Ctrl+Shift+F', alias: '搜索 查找 文档 search find',   run: () => { searchEl.focus(); searchEl.select(); } },
+  { id: 'search',      group: '文件', label: '搜索文档',     hint: 'Ctrl+Shift+F', alias: '搜索 查找 文档 search find',   run: () => gotoSearchTab() },
   { id: 'diary-today', group: '视图', label: '打开今天日记', hint: '',             alias: '今天 日记 today diary',        run: () => diaryEnsure(todayISOStr()) },
   { id: 'random',      group: '视图', label: '随机打开一篇', hint: '',             alias: '随机 random',                  run: () => { const b = el('btn-random'); if (b) b.click(); } },
   { id: 'top',         group: '视图', label: '回到顶部',     hint: '',             alias: '顶部 回到顶部 top scroll',     run: () => readerEl.scrollTo({ top: 0, behavior: 'smooth' }) },
@@ -9102,11 +9102,12 @@ document.addEventListener('keydown', async (e) => {
     return;
   }
   if (mod && e.shiftKey && e.key.toLowerCase() === 'f') {
-    // v2.12 键位改向（用户拍板）：Ctrl+Shift+F = **全库搜索**（侧栏：搜文档名 / 勾「搜正文」搜全文）。
+    // v2.12 键位改向（用户拍板）：Ctrl+Shift+F = **全库搜索**。
+    // v2.18 M2：全库搜索**面板化** → 改指向「切到 search 标签 + 聚焦搜索面板输入框」（gotoSearchTab）。
+    //   原「聚焦 T1 的 #search」是 M1 前行为；迁移项见清单 §3.1 新增④（#search 的 DOM/id 一字未动）。
     // 原「无干扰（禅）模式」挪到 Ctrl+Shift+Z（见下一分支）。必须先于无 shift 的 Ctrl+F 判断。
     e.preventDefault();
-    searchEl.focus();
-    searchEl.select();
+    gotoSearchTab();
     return;
   }
   if (mod && e.shiftKey && e.key.toLowerCase() === 'z') {
@@ -11646,17 +11647,24 @@ function applyCollapse() {
   //   新几何下 AI 栏是 body flex 兄弟，栏宽变化点的 ovResizeCharts() 补触发见拖宽/窄窗逻辑（M5-b1 C3）。
   renderDocPeek(); // v2.18 M1：形态切换时按需重算浮层圆标（.on 跟随 currentRel / 显示集）
   renderActivityRail(); // v2.18 M1：形态切换时同步 rail 标签选中态（settings.sideTab）
+  applySideTab(); // v2.18 M2：按 settings.sideTab 互斥显隐功能面板（T1 内容 ↔ #search-pane，非叠加）
 }
 // v2.18 M1：rail 容器 + 「文档」标签悬停浮层容器（原 v2.16 M3-a 的 #rail-dots / #btn-sb-restore 已退役）
 const railEl = el('activity-rail');
 const docPeekEl = el('doc-peek');
+// v2.18 M2：T2 全库搜索面板容器（与 #tree/#list/#todo-pane 同级，见 index.html 语义分工注释）。
+//   显隐唯一真源 = applySideTab()（按 settings.sideTab 互斥，非叠加）。
+const searchPaneEl = el('search-pane');
+let searchPaneShown = false; // 进入搜索档的边沿判定（仅在 T1→T2 切换时重渲结果，避免每次 applyCollapse 重跑）
 
 // ===== v2.18 M1：常驻功能标签栏（rail）标签渲染与交互 =====
 // rail 恒为 #shell-row 首子项（48px，见 styles.css --rail / .activity-rail）；
 // 点击标签 = 右侧面板整体切到该面板（态③）；再点已选中标签 = 面板收起（态①，仅剩 rail）。
-// 首批仅 T1「文档」；T2 搜索 / T3 类型速记 / T4 最近 属 M2/M3（本批不动面板内容）。
+// 首批 T1「文档」；v2.18 M2 增 T2「搜索」（全库搜索面板化，见 index.html #search-pane 语义分工注释）；
+// T3 类型速记 / T4 最近 属 M3（本批不动）。白名单归一（init 的 RAIL_TABS.some 判定）自动纳入新增项，无需改。
 const RAIL_TABS = [
   { id: 'docs', glyph: '\u25A4', title: '文档（点击展开 / 收起侧栏）' },
+  { id: 'search', glyph: '\u2315', title: '全库搜索（点击展开 / 收起侧栏）' },
 ];
 function renderActivityRail() {
   if (!railEl) return; // index.html 未挂载 / vm stub 缺容器 → 静默（不抛）
@@ -11738,6 +11746,117 @@ function wirePeek(hotEl, panelEl, cls) {
 }
 wirePeek(sidebarHotEl, el('sidebar'), 'sidebar-peek');
 wirePeek(topbarHotEl, el('topbar'), 'topbar-peek');
+
+// ===== v2.18 M2：功能面板按 settings.sideTab 互斥显隐（T1 内容 ↔ #search-pane）=====
+// 任一时刻至多一个功能面板可见（提案 §R3 L5）——互斥而非叠加：
+//   docs  : T1 内容（.sidebar-head 内 #side-tools + #type-dock + #tree/#list/#todo-pane）可见；
+//   search: #search-pane 可见，T1 内容整体隐藏（CSS body.side-tab-search 规则覆盖，见 styles.css v2.18 M2 段）。
+// 唯一真源 = settings.sideTab（applyCollapse / onRailTabClick 收口调用本函数）。
+// ★ 只切显隐，不改各面板的 .hidden 记忆（setView 留的 #tree/#list/#todo-pane 态原样保留）→
+//   切回 T1「原样恢复、无叠加/无丢失」（M2 验收判据）。
+function applySideTab() {
+  const isSearch = settings.sideTab === 'search';
+  document.body.classList.toggle('side-tab-search', isSearch);
+  if (searchPaneEl) searchPaneEl.classList.toggle('hidden', !isSearch);
+  // 仅在「进入搜索档」的边沿重渲结果（切库 / 数据变化后重新进入时取新数据；切回 T1 不重跑）
+  if (isSearch && !searchPaneShown) renderSearchPane();
+  searchPaneShown = isSearch;
+}
+
+// v2.18 M2：Ctrl+Shift+F / CMD_ITEMS.search 的统一落点——切到「搜索」标签 + 聚焦搜索面板输入框。
+//   ★ 命令 id 不改（_check_asar270.js fabCaps 含 'search'），只改行为指向（迁移项，清单 §3.1 新增④）。
+//   ★ 不碰 T1 的 #search（_probe_v216_cmdpalette.js:150-152 的焦点锚，DOM 位置/id 均不动）。
+function gotoSearchTab() {
+  if (settings.sideTab !== 'search' || sidebarLevelOf() !== 0) {
+    persist({ sideTab: 'search', sidebarLevel: 0, sidebarCollapsed: false });
+    applyCollapse();
+  }
+  const inp = searchPaneEl ? searchPaneEl.querySelector('.search-pane-input') : null;
+  if (inp) { inp.focus(); inp.select(); }
+}
+
+// ===== v2.18 M2：T2 全库搜索面板渲染 =====
+let searchPaneTimer = null;
+let searchPaneReq = 0; // 正文搜索竞态序号（仅最后一次请求可写结果，防旧响应覆盖新）
+function renderSearchPane() {
+  if (!searchPaneEl) return;
+  const inp = searchPaneEl.querySelector('.search-pane-input');
+  const ftEl = searchPaneEl.querySelector('.search-pane-ft');
+  const out = searchPaneEl.querySelector('.search-pane-results');
+  if (!inp || !out) return;
+  const kw = String(inp.value || '').trim();
+  out.innerHTML = '';
+  if (!kw) {
+    const tip = document.createElement('div');
+    tip.className = 'empty-tip';
+    tip.textContent = '输入关键词，在全库文档中搜索';
+    out.appendChild(tip);
+    return;
+  }
+  if (ftEl && ftEl.checked) { searchPaneBody(kw, out); return; } // 全库正文搜索（复用 excerpts:search 单源）
+  // 文档名 / 路径搜索（轻量、即时；全库范围 = 当前库 flatFiles）
+  const k = kw.toLowerCase();
+  const hits = flatFiles.filter((f) => String(f.title || '').toLowerCase().indexOf(k) >= 0
+    || String(f.rel || '').toLowerCase().indexOf(k) >= 0);
+  renderSearchHits(out, hits.map((f) => ({ file: f.rel, title: f.title, snippet: '' })), 'name');
+}
+async function searchPaneBody(kw, out) {
+  const token = ++searchPaneReq;
+  let hits = [];
+  try { hits = (await window.api.searchFulltext(kw)) || []; } catch (_) { hits = []; }
+  if (token !== searchPaneReq) return; // 竞态守卫：已被更新的请求取代 → 丢弃本次
+  if (!out || !out.isConnected) return; // 面板已卸载/已切档 → 不写
+  renderSearchHits(out, hits, 'body');
+}
+function renderSearchHits(out, hits, kind) {
+  out.innerHTML = '';
+  if (!hits.length) {
+    const tip = document.createElement('div');
+    tip.className = 'empty-tip';
+    tip.textContent = kind === 'body' ? '正文中没有匹配内容' : '没有匹配的文档';
+    out.appendChild(tip);
+    return;
+  }
+  const label = document.createElement('div');
+  label.className = 'type-header';
+  label.textContent = (kind === 'body' ? '正文命中 ' : '文档名命中 ') + hits.length + ' 篇';
+  out.appendChild(label);
+  for (const h of hits) {
+    const div = document.createElement('div');
+    div.className = 'item' + (h.file === currentRel ? ' active' : '');
+    // 语义补 role=button（点击即打开文档）——红线 02 §5.6「有语义标签就不得用 div 承接点击」
+    div.setAttribute('role', 'button');
+    div.setAttribute('tabindex', '0');
+    const t = document.createElement('div');
+    t.className = 't';
+    t.textContent = h.title || h.file;
+    div.appendChild(t);
+    if (h.snippet) {
+      const s = document.createElement('div');
+      s.className = 'snippet';
+      s.textContent = '…' + h.snippet + '…';
+      div.appendChild(s);
+    }
+    const d = document.createElement('div');
+    d.className = 'd';
+    d.textContent = h.file; // 路径（可跳转的定位信息）
+    div.appendChild(d);
+    div.addEventListener('click', () => openFile(h.file)); // 复用既有打开路径（与 #list 卡片 / 浮层圆标同源）
+    out.appendChild(div);
+  }
+}
+// 面板输入 / 搜正文开关接线（唯一真源 = renderSearchPane；正文搜索走 350ms 去抖，同 T1 #search 口径）
+if (searchPaneEl) {
+  const inp = searchPaneEl.querySelector('.search-pane-input');
+  const ftEl = searchPaneEl.querySelector('.search-pane-ft');
+  if (inp) {
+    inp.addEventListener('input', () => {
+      clearTimeout(searchPaneTimer);
+      searchPaneTimer = setTimeout(renderSearchPane, (ftEl && ftEl.checked) ? 350 : 0);
+    });
+  }
+  if (ftEl) ftEl.addEventListener('change', () => { searchPaneReq++; renderSearchPane(); });
+}
 
 // ---------- v2.5 R1：顶栏次级控件收进「⋯」更多菜单 ----------
 const btnMore = el('btn-more');

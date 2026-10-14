@@ -139,7 +139,9 @@ if (P) {
 section('E. 既有组合键未被改坏');
 for (const [name, needle] of [
   ['Ctrl+Shift+P 预览', 'togglePreview()'],
-  ['Ctrl+Shift+F 全库搜索', 'searchEl.focus()'],
+  // v2.18 M2（迁移项）：Ctrl+Shift+F 全库搜索**面板化** → 分支落点由 searchEl.focus() 改 gotoSearchTab()
+  //   （切到 search 标签 + 聚焦 #search-pane 输入框）；#search 的 DOM/id 一字未动，仅行为指向迁移。
+  ['Ctrl+Shift+F 全库搜索（面板化）', 'gotoSearchTab()'],
   ['Ctrl+Shift+Z 无干扰', 'toggleZen()'],
   ['Ctrl+Shift+A AI 面板', 'toggleAiPane()'],
   ['Ctrl+B 加粗', "wrapSelection('**')"],

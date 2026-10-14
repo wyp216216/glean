@@ -148,6 +148,21 @@
            结构：筛选行 + 分组容器（渲染层填充，见 renderTodo）。
            v2.9 P2：入口由 .view-toggle 第四段迁到 #type-dock 第四行「待办事项」，本容器不变。 -->
       <div id="todo-pane" class="pane hidden"></div>
+      <!-- v2.18 M2：T2「搜索」标签的**全库搜索面板**——与 #tree/#list/#todo-pane **同级**（同一父容器
+           #sidebar），复用 .pane 显隐族。显隐唯一真源 = applySideTab()（按 settings.sideTab 互斥：
+           搜索档显本面板、隐 T1 内容；互斥而非叠加，提案 §R3 L5）。
+           ★ 语义分工（防后人误判为与 T1 的 #search 重复，提案 §R1 + 清单 §4.1）：
+             · T1 的 #search（#side-tools 内）= 在**当前库列表 / 目录树内**快速定位（实时、轻）；
+             · T2 的 #search-pane = **全库搜索**（勾「搜正文」走主进程 excerpts:search 扫正文，
+               结果带路径与匹配摘要，点击跳转）——后者不抽走前者，也不改 #search 的 DOM 位置/id。
+           初始带 hidden（防 FOUC）；结果区由 renderSearchPane() 填充（照 #list 卡片范式复用 .item / .snippet）。 -->
+      <div id="search-pane" class="pane hidden">
+        <div class="search-pane-bar">
+          <input id="search-pane-input" class="search-pane-input" type="search" placeholder="全库搜索文档…" autocomplete="off" />
+          <label class="chk" title="勾选后在正文中搜索（全库扫正文，复用主进程 excerpts:search）"><input type="checkbox" id="search-pane-fulltext" class="search-pane-ft" /> 搜正文</label>
+        </div>
+        <div id="search-pane-results" class="search-pane-results"></div>
+      </div>
       <div id="sync-bar" class="sync-bar">
         <div id="sync-info" class="sync-info" title="云同步与图床设置">
           <span id="sync-icon">☁</span>

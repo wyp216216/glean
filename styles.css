@@ -1106,6 +1106,38 @@ body.sidebar-collapsed.sidebar-peek .activity-rail { display: flex; }
 }
 /* ===== /v2.18 M1 ===== */
 
+/* ===== v2.18 M2：T2 全库搜索面板（#search-pane）=====
+   T2 面板与 T1 内容**互斥显隐**（body.side-tab-search；非叠加，提案 §R3 L5）：
+     搜索档下 T1 内容（.sidebar-head 内 #side-tools + #type-dock + #tree/#list/#todo-pane）整体隐藏；
+     #search-pane 由 applySideTab() 摘 hidden 显示（.hidden 是 !important → 显隐交 JS 收口，不用 CSS 压 .hidden）。
+   结果项复用 .item / .item .t / .item .d / .item .snippet / .type-header / .empty-tip 既有卡片族（不新造）。
+   本段零字面色值（全走变量表）；只用既有字号档（10/11/12/13/15）。 */
+body.side-tab-search .sidebar-head,
+body.side-tab-search #type-dock,
+body.side-tab-search #tree,
+body.side-tab-search #list,
+body.side-tab-search #todo-pane { display: none; }
+.search-pane-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 8px 6px;
+  border-bottom: 1px solid var(--line);
+}
+.search-pane-input {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 8px;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.search-pane-input:focus { outline: none; border-color: var(--accent); }
+.search-pane-results { padding: 0 2px; }
+/* ===== /v2.18 M2 ===== */
+
 /* ===== v2.16 M3-b：264px 轻卡片列 + 组头分层 + 悬停「✦ 问 AI」=====
    设计稿依据 docs/设计稿/v2.16 视觉重构（小张）.html :1056（权威规格行）/:140-164。
    三条「不照抄设计稿」的硬裁定（派单稿 §1）：
