@@ -559,7 +559,8 @@ body.topbar-secondary-folded #btn-topbar-fold .fold-ico { transform: scaleX(-1);
    折叠只收内部工具区，侧栏本身宽度恒定。 */
 :root { --sidebar-w: 264px; } /* v2.16 M3-b：设计稿 264px 轻卡片列（原 320px 收窄 56px） */
 /* v2.16 M5-b1：AI 一等栏布局令牌（设计规范 §6.1）——--aiw 展开态默认宽；拖宽钳制 [--aiw-min, --aiw-max]；
-   --rail 图标条宽（与左栏二级折叠同宽，此处设为令牌真源；左栏那条 48px 字面被 v216_rail 门禁钉住，本批不收敛）；
+   --rail 图标条宽（与左栏二级折叠同宽，此处设为 48px 的**唯一**真源）。★ v2.18 M1：原写在 #sidebar 上的
+   48px 字面已随 1 档语义升级退役（1 档改为面板整体 display:none）→ 门禁 E4/E4b 改钉本令牌与 .activity-rail；
    --motion-fold 栏折叠/展开专属时长（落在「弹窗/抽屉 200~300ms」区间内）。 */
 :root { --aiw: 380px; --aiw-min: 300px; --aiw-max: 560px; --rail: 48px; --motion-fold: 240ms; }
 #sidebar {
