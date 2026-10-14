@@ -11673,6 +11673,10 @@ const searchPaneEl = el('search-pane');
 let searchPaneShown = false; // 进入搜索档的边沿判定（仅在 T1→T2 切换时重渲结果，避免每次 applyCollapse 重跑）
 // v2.18 M2：rail 顶部库切换入口的库列表浮层（#rail-lib 点击弹出；与 #doc-peek 同族）
 const libPeekEl = el('rail-lib-peek');
+// v2.18 M2：rail 键盘激活的**显式来源标志**（R1 焦点还原）——onRailKeydown 的 Enter/Space 分支置 true，
+//   renderActivityRail() 收尾消费并清零。★ 不用「重建前 activeElement 是否在 rail 内」判来源：
+//   鼠标点 #rail-lib 时 activeElement 同样在 rail 内，分不出键盘/鼠标（会把鼠标流程误判为键盘 → 焦点被拽走）。
+let railKbdRestoreFocus = false;
 
 // ===== v2.18 M1：常驻功能标签栏（rail）标签渲染与交互 =====
 // rail 恒为 #shell-row 首子项（48px，见 styles.css --rail / .activity-rail）；
@@ -11718,10 +11722,9 @@ function renderActivityRail() {
     b.appendChild(document.createTextNode(t.glyph));
     b.addEventListener('click', (e) => {
       e.stopPropagation();
-      // v2.18 M2：键盘 Enter/Space 激活已由 onRailKeydown 处理（并 preventDefault）；真实浏览器里
-      //   按钮的原生 click 可能在其后同帧再触发一次 → 用时间窗去重，避免「激活一次变两次」（双触发会
-      //   把「切到该标签」与「再点已选中=收起」连做，表现为无变化）。
-      if (Date.now() - railKbdActivateAt < 150) return;
+      // v2.18 M2（R2）：**不再做键盘去重**。键盘 Enter/Space 已由 onRailKeydown 处理并 preventDefault
+      //   —— 于 <button> 上 keydown 的 preventDefault 会抑制默认动作（Enter/Space 的原生 click），
+      //   故原生 click 不会二次触发；原 150ms 时间窗去重是多虑，且会**吞掉紧随其后的真实鼠标点击**。
       onRailTabClick(t.id);
     });
     if (t.id === 'docs') {
@@ -11735,6 +11738,14 @@ function renderActivityRail() {
       });
     }
     railEl.appendChild(b);
+  }
+  // v2.18 M2（R1 焦点还原）：仅当**本次重建由键盘激活触发**（显式来源标志）才把焦点还原到选中标签。
+  //   —— innerHTML='' 会摧毁原焦点节点：键盘用户 Enter/Space 激活后若不还原，焦点掉到 body，键盘流即断。
+  //   ★ 鼠标点击 / 切库触发的重建**不**还原（标志为 false），避免把焦点从用户当前位置拽走。
+  if (railKbdRestoreFocus) {
+    railKbdRestoreFocus = false;
+    const sel = railEl.querySelector('.rail-tab[data-tab="' + active + '"]');
+    if (sel) sel.focus();
   }
 }
 function openDocPeek(tabBtn) {
@@ -11795,25 +11806,29 @@ function renderLibPeek() {
 //   模型：roving tabindex（选中项 tabindex=0 / 其余 -1，见 renderActivityRail）；Home/End 跳首尾；
 //     Enter/Space 激活；**焦点移动与 .on 选中态分离**（↑/↓ 只移焦，不改选中）。
 //   ★ #rail-lib 不参与本 tab 循环（它是工具入口，不是标签）；它仍是原生 <button>，可经 Tab 键单独抵达。
-let railKbdActivateAt = 0; // Enter/Space 激活时间戳（供点击处理器对原生 click 去重）
 function onRailKeydown(e) {
   if (!railEl) return;
   const tabs = Array.prototype.slice.call(railEl.querySelectorAll('.rail-tab'));
   if (!tabs.length) return;
   const cur = document.activeElement;
-  let i = tabs.indexOf(cur);
-  if (i < 0) i = Math.max(0, tabs.findIndex((b) => b.tabIndex === 0)); // 焦点不在 rail → 以选中项为起点
+  const i0 = tabs.indexOf(cur);
+  const inRail = i0 >= 0; // 焦点是否已在某个标签上
+  const iSel = Math.max(0, tabs.findIndex((b) => b.tabIndex === 0)); // 选中项（tabindex=0）下标
+  const i = inRail ? i0 : iSel; // 焦点不在 rail → 以选中项为起点
   switch (e.key) {
-    case 'ArrowDown': e.preventDefault(); e.stopPropagation(); tabs[(i + 1) % tabs.length].focus(); return;
-    case 'ArrowUp': e.preventDefault(); e.stopPropagation(); tabs[(i - 1 + tabs.length) % tabs.length].focus(); return;
+    // v2.18 M2（P2 落点修正）：焦点不在 rail 时，↓ 与 ↑ **都直接落到选中项**（首键先把焦点带进 rail）。
+    //   旧写法 ↓ 落「选中项+1」/ ↑ 落「选中项−1」，首键就多走一格（↑ 还会绕到末项）——两方向都要落选中项。
+    case 'ArrowDown': e.preventDefault(); e.stopPropagation(); tabs[inRail ? (i + 1) % tabs.length : i].focus(); return;
+    case 'ArrowUp': e.preventDefault(); e.stopPropagation(); tabs[inRail ? (i - 1 + tabs.length) % tabs.length : i].focus(); return;
     case 'Home': e.preventDefault(); e.stopPropagation(); tabs[0].focus(); return;
     case 'End': e.preventDefault(); e.stopPropagation(); tabs[tabs.length - 1].focus(); return;
     case 'Enter':
     case ' ':
       // 仅当焦点在某个标签上时才激活（焦点≠选中：激活才改选中）
-      if (tabs.indexOf(cur) < 0) return;
+      if (!inRail) return;
       e.preventDefault(); e.stopPropagation();
-      railKbdActivateAt = Date.now();
+      // v2.18 M2（R1）：置**显式来源标志**，供 renderActivityRail() 收尾消费 → 把焦点还原到新选中标签。
+      railKbdRestoreFocus = true;
       onRailTabClick(cur.dataset.tab);
       return;
     default: return;
