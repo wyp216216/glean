@@ -537,6 +537,12 @@ const CTRL_BACKSLASH = "document.dispatchEvent(new KeyboardEvent('keydown',{key:
   ok(T3.typeDock !== 'none' && T3.sideTools === 'none' && T3.sp === 'none' && T3.tree === 'none',
     'X18c ★ T3 档互斥：T1 内容（#side-tools/#tree）+ #search-pane 隐藏；#type-dock **可见**（T3 面板内容，只隐包容器）',
     'typeDock=' + T3.typeDock + ' sideTools=' + T3.sideTools + ' searchPane=' + T3.sp + ' tree=' + T3.tree);
+  // X3c（清单 §7.1 裁决要求）：T3 档下 #type-dock 内 .type-row 恰 4 条**且全部实测可见**（boundingRect > 0）
+  //   —— 防「#type-dock 被 T3 档规则隐掉 → T3 面板空白」这一实测缺陷回流（静态侧由 H5c-b 反向钉住）。
+  const rowsVis = JSON.parse(await ev("(function(){var rs=document.querySelectorAll('#type-dock .type-row');var vis=0;Array.prototype.forEach.call(rs,function(r){var b=r.getBoundingClientRect();if(b.width>0&&b.height>0)vis++;});return JSON.stringify({n:rs.length,vis:vis});})()"));
+  ok(rowsVis.n === 4 && rowsVis.vis === 4,
+    'X3c ★ M3：T3 档下 #type-dock 内 .type-row 恰 4 条且全部实测可见（boundingRect > 0）—— 防「T3 面板空白」回流',
+    'n=' + rowsVis.n + ' visible=' + rowsVis.vis);
   await setSideTab('docs'); await sleep(320);
   const T1b = JSON.parse(await t3state());
   ok(T1b.tab === 'docs' && T1b.typePane === 'none' && T1b.sideTools !== 'none' && T1b.bodyTypes === false,
