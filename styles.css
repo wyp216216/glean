@@ -1108,7 +1108,7 @@ body.sidebar-collapsed.sidebar-peek .activity-rail { display: flex; }
 
 /* ===== v2.18 M2：T2 全库搜索面板（#search-pane）=====
    T2 面板与 T1 内容**互斥显隐**（body.side-tab-search；非叠加，提案 §R3 L5）：
-     搜索档下 T1 内容（#side-tools + #type-dock + #tree/#list/#todo-pane）整体隐藏；
+     搜索档下 T1 内容（#side-tools + #tree/#list/#todo-pane）+ T3 面板 #type-pane 整体隐藏；
      ★ #side-tools 本身也须 display:none（不只隐其祖先 .sidebar-head）：display 不继承，元素自身
        计算值仍为 block —— 若只隐祖先，getComputedStyle(#side-tools).display 仍是 block（探针 X3b 判据）。
      #search-pane 由 applySideTab() 摘 hidden 显示（.hidden 是 !important → 显隐交 JS 收口，不用 CSS 压 .hidden）。
@@ -1118,10 +1118,31 @@ body.side-tab-search .sidebar-head,
 /* per-node 配套（语义冗余）：#side-tools 在 .sidebar-head 内部，祖先隐藏后本已不渲染；
    显式命中该节点自身，是给 H5「互斥」静态判据一个可直接锚定的节点（不再只靠祖先），配 H5b 有牙自证。 */
 body.side-tab-search #side-tools,
-body.side-tab-search #type-dock,
 body.side-tab-search #tree,
 body.side-tab-search #list,
-body.side-tab-search #todo-pane { display: none; }
+body.side-tab-search #todo-pane,
+/* v2.18 M3：T3 面板包容器 —— 与其余 T1 内容同为「搜索档下隐藏」集合（口径搬迁：#type-dock 的语义
+   归属改由 #type-pane 承担，见下方独立规则）。 */
+body.side-tab-search #type-pane { display: none; }
+/* v2.18 M3（★ 契约清单 §3.2(a)）：#type-dock **自身**显式 display:none（T2 / T3 档）——
+   computed style 不从 display:none 祖先继承出 none：若只隐包容器 #type-pane，
+   getComputedStyle(#type-dock).display 仍返回自身计算值（block），探针 X3b 断 typeDock==='none' 会红。
+   故此处显式命中 #type-dock 节点自身（与 M2 段同源前科 1b56061：computed ≠ used）。 */
+body.side-tab-search #type-dock,
+body.side-tab-types #type-dock { display: none; }
+
+/* ===== v2.18 M3：T3 类型速记面板（#type-pane）=====
+   T3 面板与 T1 内容**互斥显隐**（body.side-tab-types；非叠加，提案 §R3 L5）：
+     types 档下 T1 内容（.sidebar-head/#side-tools/#tree/#list/#todo-pane）+ #search-pane 整体隐藏；
+     #type-pane 由 applySideTab() 摘 hidden 显示（.hidden 是 !important → 显隐交 JS 收口，不用 CSS 压 .hidden）。
+   ★ 与 M2 段同口径：#side-tools 显式命中该节点自身（display 不继承）；#type-dock 走上方独立规则（契约 §3.2a）。
+   本段零字面色值（全走变量表）；只用既有字号档。 */
+body.side-tab-types .sidebar-head,
+body.side-tab-types #side-tools,
+body.side-tab-types #tree,
+body.side-tab-types #list,
+body.side-tab-types #todo-pane,
+body.side-tab-types #search-pane { display: none; }
 .search-pane-bar {
   display: flex;
   align-items: center;

@@ -424,16 +424,24 @@ section('H. ★ v2.18 M2 新增面：T2 搜索面板化 + rail 库入口 + 键�
 // ① M2-a：T2 全库搜索面板化（清单 §3.1「新增四条」）
 {
   const SIDEBAR_SEG = sliceBetween(H, '<aside id="sidebar"', '</aside>');
-  ok(SIDEBAR_SEG.indexOf('id="search-pane"') >= 0 && SIDEBAR_SEG.indexOf('id="tree"') >= 0
+  ok(SIDEBAR_SEG.indexOf('id="search-pane"') >= 0 && SIDEBAR_SEG.indexOf('id="type-pane"') >= 0
+    && SIDEBAR_SEG.indexOf('id="tree"') >= 0
     && SIDEBAR_SEG.indexOf('id="list"') >= 0 && SIDEBAR_SEG.indexOf('id="todo-pane"') >= 0
-    && /<div id="search-pane" class="pane hidden">/.test(H),
-    'H1 ★ M2-a①：#search-pane 在 #sidebar 内、与 #tree/#list/#todo-pane **同级**（复用 .pane 显隐族，精确串含 hidden 初值）');
+    && /<div id="search-pane" class="pane hidden">/.test(H) && /<div id="type-pane" class="pane hidden">/.test(H),
+    'H1 ★ M2-a①/M3：#search-pane 与 #type-pane 均在 #sidebar 内、与 #tree/#list/#todo-pane **同级**（复用 .pane 显隐族，精确串均含 hidden 初值）');
   hasTeeth('H1 #search-pane 同级就位',
     (src) => {
       const seg = sliceBetween(src, '<aside id="sidebar"', '</aside>');
       return seg.indexOf('id="search-pane"') >= 0 && /<div id="search-pane" class="pane hidden">/.test(src);
     },
     H, repAll(H, '<div id="search-pane" class="pane hidden">', '<div id="search-pane" class="pane">'));
+  // H1b（M3）：#type-pane 与 #search-pane 同口径 —— 在 #sidebar 内 + 带 hidden 初值（防 FOUC / 防「默认可见」回归）。
+  hasTeeth('H1b #type-pane 同级就位（hidden 初值）',
+    (src) => {
+      const seg = sliceBetween(src, '<aside id="sidebar"', '</aside>');
+      return seg.indexOf('id="type-pane"') >= 0 && /<div id="type-pane" class="pane hidden">/.test(src);
+    },
+    H, repAll(H, '<div id="type-pane" class="pane hidden">', '<div id="type-pane" class="pane">'));
 }
 const AST = sliceBetween(R, 'function applySideTab() {', '\n}\n');
 {
@@ -448,11 +456,16 @@ const AST = sliceBetween(R, 'function applySideTab() {', '\n}\n');
 }
 {
   const RAILB = sliceBetween(R, 'const RAIL_TABS = [', '];');
-  ok(/id: 'docs'/.test(RAILB) && /id: 'search'/.test(RAILB) && (RAILB.match(/\{ id: '/g) || []).length === 2,
-    'H3 ★ M2-a③：RAIL_TABS = docs + search 两项（侧栏折叠白名单归一自动纳入新 tab）');
+  ok(/id: 'docs'/.test(RAILB) && /id: 'search'/.test(RAILB) && /id: 'types'/.test(RAILB)
+    && (RAILB.match(/\{ id: '/g) || []).length === 3,
+    'H3 ★ M2-a③/M3：RAIL_TABS = docs + search + types 三项（侧栏折叠白名单归一自动纳入新 tab）');
   hasTeeth('H3 RAIL_TABS 含 search',
     (src) => /id: 'search'/.test(sliceBetween(src, 'const RAIL_TABS = [', '];')),
     R, repAll(R, "{ id: 'search', glyph:", "{ id: 'search2', glyph:"));
+  // H3b（M3）：新增 T3 标签须被钉住（删/改名 types 即 FAIL）。
+  hasTeeth('H3b RAIL_TABS 含 types',
+    (src) => /id: 'types'/.test(sliceBetween(src, 'const RAIL_TABS = [', '];')),
+    R, repAll(R, "{ id: 'types', glyph:", "{ id: 'types2', glyph:"));
 }
 {
   const CMDB = sliceBetween(R, 'const CMD_ITEMS = [', '\n];');
@@ -465,17 +478,20 @@ const AST = sliceBetween(R, 'function applySideTab() {', '\n}\n');
 }
 {
   // H5 完整清单判据抽成具名谓词 → ok() 与 H5a/H5b 的牙共用同一表达式（删任一节点行即 FAIL）。
+  //   ★ M3 口径搬迁（清单 §3.4）：T1 内容的互斥锚由 #type-dock 换为包容器 #type-pane ——
+  //     #type-dock 的显隐改由 styles.css 的**独立规则**承担（契约 §3.2a：只隐包容器时
+  //     getComputedStyle(#type-dock) 不返回 none，探针 X3b 会红）。**换锚不删断言**。
   //   微批（审查岗发现）：每个选择器谓词**必须加词边界** `(?![\w-])`；
   //   否则 `#tree,`→`#treeX,` 这类「加后缀」变异下，无边界子串仍命中 → 正面断言偏松、只靠逗号配对牙兜住，
   //   一旦该牙失效就静默失去判别力。加边界后，此变异由 ok() 自身抓到（见 H5a 自证）。
   const H5_OK = (cssSrc) => {
     const c = cssNC(cssSrc);
     return /body\.side-tab-search \.sidebar-head(?![\w-])/.test(c) && /body\.side-tab-search #side-tools(?![\w-])/.test(c)
-      && /body\.side-tab-search #type-dock(?![\w-])/.test(c) && /body\.side-tab-search #tree(?![\w-])/.test(c)
+      && /body\.side-tab-search #type-pane(?![\w-])/.test(c) && /body\.side-tab-search #tree(?![\w-])/.test(c)
       && /body\.side-tab-search #list(?![\w-])/.test(c) && /body\.side-tab-search #todo-pane(?![\w-])/.test(c);
   };
   ok(H5_OK(S),
-    'H5 ★ M2-a 互斥：T2 档下 T1 内容（.sidebar-head/#side-tools/#type-dock/#tree/#list/#todo-pane）整体隐藏（body.side-tab-search；非叠加）');
+    'H5 ★ M2-a/M3 互斥：T2 档下 T1 内容（.sidebar-head/#side-tools/#type-pane/#tree/#list/#todo-pane）整体隐藏（body.side-tab-search；非叠加）');
   // H5a（微批）：正面断言**自身**带词边界 —— 变异 `#tree,`→`#treeX,` 须由 H5_OK 抓到（不再只靠逗号配对牙）。
   hasTeeth('H5a 正面断言词边界（#tree→#treeX，ok() 自抓）',
     H5_OK,
@@ -490,6 +506,23 @@ const AST = sliceBetween(R, 'function applySideTab() {', '\n}\n');
   hasTeeth('H5b #side-tools per-node 钉（删该行须翻红）',
     H5_OK,
     S, repAll(S, 'body.side-tab-search #side-tools,', ''));
+}
+// H5c（M3 新增面）：T3 档互斥 —— body.side-tab-types 下 T1 内容 + #search-pane 整体隐藏。
+//   新增能力须有静态守护（T3 是本批新档；#type-dock 的独立显式规则同批钉住，契约 §3.2a）。
+{
+  const H5C_OK = (cssSrc) => {
+    const c = cssNC(cssSrc);
+    return /body\.side-tab-types \.sidebar-head(?![\w-])/.test(c) && /body\.side-tab-types #side-tools(?![\w-])/.test(c)
+      && /body\.side-tab-types #tree(?![\w-])/.test(c) && /body\.side-tab-types #list(?![\w-])/.test(c)
+      && /body\.side-tab-types #todo-pane(?![\w-])/.test(c) && /body\.side-tab-types #search-pane(?![\w-])/.test(c);
+  };
+  ok(H5C_OK(S),
+    'H5c ★ M3 互斥：T3 档下 T1 内容（.sidebar-head/#side-tools/#tree/#list/#todo-pane）+ #search-pane 整体隐藏（body.side-tab-types；非叠加）');
+  hasTeeth('H5c 正面断言词边界（#tree→#treeX，ok() 自抓）',
+    H5C_OK, S, repAll(S, 'body.side-tab-types #tree,', 'body.side-tab-types #treeX,'));
+  hasTeeth('H5c-a T3 档 #type-dock 自身显式 display:none（契约 §3.2a）',
+    (src) => /body\.side-tab-types #type-dock(?![\w-])/.test(cssNC(src)),
+    S, repAll(S, 'body.side-tab-types #type-dock { display: none; }', ''));
 }
 // ② M2-b：rail 顶部库切换入口（清单 §4.2 + §3.2 红线）
 {

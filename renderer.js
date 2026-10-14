@@ -11662,7 +11662,7 @@ function applyCollapse() {
   //   新几何下 AI 栏是 body flex 兄弟，栏宽变化点的 ovResizeCharts() 补触发见拖宽/窄窗逻辑（M5-b1 C3）。
   renderDocPeek(); // v2.18 M1：形态切换时按需重算浮层圆标（.on 跟随 currentRel / 显示集）
   renderActivityRail(); // v2.18 M1：形态切换时同步 rail 标签选中态（settings.sideTab）
-  applySideTab(); // v2.18 M2：按 settings.sideTab 互斥显隐功能面板（T1 内容 ↔ #search-pane，非叠加）
+  applySideTab(); // v2.18 M2：按 settings.sideTab 互斥显隐功能面板（M3 扩为三路：T1 ↔ #search-pane ↔ #type-pane，非叠加）
 }
 // v2.18 M1：rail 容器 + 「文档」标签悬停浮层容器（原 v2.16 M3-a 的 #rail-dots / #btn-sb-restore 已退役）
 const railEl = el('activity-rail');
@@ -11671,6 +11671,9 @@ const docPeekEl = el('doc-peek');
 //   显隐唯一真源 = applySideTab()（按 settings.sideTab 互斥，非叠加）。
 const searchPaneEl = el('search-pane');
 let searchPaneShown = false; // 进入搜索档的边沿判定（仅在 T1→T2 切换时重渲结果，避免每次 applyCollapse 重跑）
+// v2.18 M3：T3「类型速记」面板容器（与 #tree/#list/#todo-pane/#search-pane 同级，见 index.html v2.18 M3 注释）。
+//   显隐唯一真源 = applySideTab()（按 settings.sideTab 三路互斥；#type-dock 内容由 renderTypeDock 填充，容器不外动）。
+const typePaneEl = el('type-pane');
 // v2.18 M2：rail 顶部库切换入口的库列表浮层（#rail-lib 点击弹出；与 #doc-peek 同族）
 const libPeekEl = el('rail-lib-peek');
 // v2.18 M2：rail 键盘激活的**显式来源标志**（R1 焦点还原）——onRailKeydown 的 Enter/Space 分支置 true，
@@ -11682,10 +11685,14 @@ let railKbdRestoreFocus = false;
 // rail 恒为 #shell-row 首子项（48px，见 styles.css --rail / .activity-rail）；
 // 点击标签 = 右侧面板整体切到该面板（态③）；再点已选中标签 = 面板收起（态①，仅剩 rail）。
 // 首批 T1「文档」；v2.18 M2 增 T2「搜索」（全库搜索面板化，见 index.html #search-pane 语义分工注释）；
-// T3 类型速记 属 M3；T4 最近 属**独立批次**（本批不动）。白名单归一（init 的 RAIL_TABS.some 判定）自动纳入新增项，无需改。
+// v2.18 M3 增 T3「类型速记」（#type-pane，由 #type-dock 原地拆出，见 index.html v2.18 M3 注释）；
+// T4 最近 属**独立批次**（本批不动）。白名单归一（init 的 RAIL_TABS.some 判定）自动纳入新增项，无需改。
+// ★ glyph 视觉同族：T1 \u25A4（▤ 几何方块）/ T2 \u2315（⌕ 技术符号）/ T3 \u2630（☰ 三横线）——
+//   均为非 emoji 纯文本符号，主题安全（随 currentColor 走），与既有两枚同族。
 const RAIL_TABS = [
   { id: 'docs', glyph: '\u25A4', title: '文档（点击展开 / 收起侧栏）' },
   { id: 'search', glyph: '\u2315', title: '全库搜索（点击展开 / 收起侧栏）' },
+  { id: 'types', glyph: '\u2630', title: '类型速记（点击展开 / 收起侧栏）' },
 ];
 function renderActivityRail() {
   if (!railEl) return; // index.html 未挂载 / vm stub 缺容器 → 静默（不抛）
@@ -11884,17 +11891,23 @@ function wirePeek(hotEl, panelEl, cls) {
 wirePeek(sidebarHotEl, el('sidebar'), 'sidebar-peek');
 wirePeek(topbarHotEl, el('topbar'), 'topbar-peek');
 
-// ===== v2.18 M2：功能面板按 settings.sideTab 互斥显隐（T1 内容 ↔ #search-pane）=====
+// ===== v2.18 M2/M3：功能面板按 settings.sideTab **三路**互斥显隐（T1 内容 ↔ #search-pane ↔ #type-pane）=====
 // 任一时刻至多一个功能面板可见（提案 §R3 L5）——互斥而非叠加：
-//   docs  : T1 内容（.sidebar-head 内 #side-tools + #type-dock + #tree/#list/#todo-pane）可见；
-//   search: #search-pane 可见，T1 内容整体隐藏（CSS body.side-tab-search 规则覆盖，见 styles.css v2.18 M2 段）。
+//   docs  : T1 内容（.sidebar-head 内 #side-tools + #tree/#list/#todo-pane）可见；
+//   search: #search-pane 可见，T1 内容 + #type-pane 隐藏（CSS body.side-tab-search 覆盖，见 styles.css v2.18 M2 段）；
+//   types : #type-pane（T3 类型速记）可见，T1 内容 + #search-pane 隐藏（CSS body.side-tab-types 覆盖，见 M3 段）。
 // 唯一真源 = settings.sideTab（applyCollapse / onRailTabClick 收口调用本函数）。
 // ★ 只切显隐，不改各面板的 .hidden 记忆（setView 留的 #tree/#list/#todo-pane 态原样保留）→
 //   切回 T1「原样恢复、无叠加/无丢失」（M2 验收判据）。
+// ★ M3 三路：body 两个 class **都显式 toggle**（toggle(cls,false) 即显式移除）→ 切档零残留
+//   （清单 §6 风险 7：只加不清会让 side-tab-search / side-tab-types 两套规则同时命中）。
 function applySideTab() {
   const isSearch = settings.sideTab === 'search';
+  const isTypes = settings.sideTab === 'types';
   document.body.classList.toggle('side-tab-search', isSearch);
+  document.body.classList.toggle('side-tab-types', isTypes);
   if (searchPaneEl) searchPaneEl.classList.toggle('hidden', !isSearch);
+  if (typePaneEl) typePaneEl.classList.toggle('hidden', !isTypes);
   // 仅在「进入搜索档」的边沿重渲结果（切库 / 数据变化后重新进入时取新数据；切回 T1 不重跑）
   if (isSearch && !searchPaneShown) renderSearchPane();
   searchPaneShown = isSearch;

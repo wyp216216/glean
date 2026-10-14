@@ -438,7 +438,8 @@ const CTRL_BACKSLASH = "document.dispatchEvent(new KeyboardEvent('keydown',{key:
   ok(ku === 'docs', 'X15c ★ ↑ 焦点回到「文档」标签', 'focused=' + ku);
   const khome = await fireKey('#activity-rail .rail-tab[data-tab="search"]', 'Home');
   const kend = await fireKey('#activity-rail .rail-tab[data-tab="docs"]', 'End');
-  ok(khome === 'docs' && kend === 'search', 'X16 ★ Home 跳首 / End 跳尾', 'home=' + khome + ' end=' + kend);
+  // v2.18 M3：RAIL_TABS 增第 3 项 types → End 跳尾落到 types（原 M2 只有 docs/search 时是 search）。
+  ok(khome === 'docs' && kend === 'types', 'X16 ★ Home 跳首（docs）/ End 跳尾（types，M3 第 3 标签）', 'home=' + khome + ' end=' + kend);
   const beforeEnter = await sideTabNow();
   await fireKey('#activity-rail .rail-tab[data-tab="search"]', 'Enter');
   await sleep(400);
