@@ -143,9 +143,16 @@
           <div id="date-filter" class="date-filter hidden"></div>
         </div>
       </div>
-      <!-- v2.7 R3：类型工具列（日记 / 摘抄笔记 / 会议周报）——常显，不随工具区折叠一起消失。
-           每类：点击筛选该类型；右侧 ＋ 用该类模板新建并归档到配置路径；右键改归档路径（相对当前库）。 -->
-      <div id="type-dock" class="type-dock"></div>
+      <!-- v2.7 R3：类型工具列（日记 / 摘抄笔记 / 会议周报 / 待办事项）——每类：点击筛选该类型；
+           右侧 ＋ 用该类模板新建并归档到配置路径；右键改归档路径（相对当前库）。
+           v2.18 M3：原「常显，不随工具区折叠一起消失」表述已订正——本块已从 #sidebar 直接子项
+           **原地拆出**为 T3「类型速记」面板 #type-pane（rail 第 3 标签），显隐改由 applySideTab()
+           按 settings.sideTab 互斥托管（docs 档可见；search / types 档隐藏，见 styles.css v2.18 M3 段）。
+           #type-dock 自身仍是精确空容器串（内容全 JS 生成），逐字不变。 -->
+      <!-- v2.18 M3：T3「类型速记」面板 —— 与 #tree/#list/#todo-pane/#search-pane 同级 -->
+      <div id="type-pane" class="pane hidden">
+        <div id="type-dock" class="type-dock"></div>
+      </div>
       <!-- v2.18 M1：v2.16 M3-a 的 #rail-dots 圆标条容器已退役（能力迁「文档」标签悬停浮层 #doc-peek，
            见 #shell-row 顶部）；#btn-sb-restore » 恢复钮一并退役——「恢复完整侧栏」能力改由
            3 个持久入口（rail 选中标签 / Ctrl+\ / 顶栏 ☰）+ 1 个热区临时预览（#sidebar-hotzone → sidebar-peek）承接。 -->
