@@ -213,9 +213,10 @@ section('D. ★ v2.18 M1：rail 骨架（#shell-row 首子项）+ 圆标条退�
     'D1 ★ #activity-rail 恒为 #shell-row 首子项（次序 rail → #sidebar → #reader-wrap → #ai-pane）',
     'row=' + iRow + ' rail=' + iRail + ' side=' + iSide + ' rw=' + iRW + ' ai=' + iAI);
 }
-// 小沈 T3（rail 容器 role="toolbar" / aria-orientation="vertical"）经团队裁决**本批不加**：
-//   role="toolbar" 的语义须配 ←/→ 键盘导航模型才完整，M2 引入该模型时一并补；本批 rail 容器保持无 role
-//   （不落「有 role 无键盘模型」的半成品 a11y）。已记《审查意见处置表》M2 待办。
+// 小沈 T3（rail 容器 role="toolbar" / aria-orientation="vertical" + 键盘导航模型）→ **v2.18 M2 已落地**：
+//   容器补 role="toolbar" + aria-orientation="vertical"（**垂直 toolbar，按 APG 方向键用 ↑/↓**，
+//   非 M1 误写的 ←/→）；键盘模型 onRailKeydown（roving tabindex / Home·End / Enter·Space 激活；
+//   焦点移动与 .on 选中态分离）已实现。对应断言见 D 段新增组。
 // D2 ★ 退役项反向钉（#rail-dots / #btn-sb-restore 源码侧零残留）+ 替身（#doc-peek 就位并由 open/closeDocPeek 控显隐）
 //   小沈 T1：index.html 侧判据改走 HNC（剥注释），否则留痕注释里出现 `id="rail-dots"` 字样会误判红。
 ok(HNC.indexOf('id="rail-dots"') < 0 && HNC.indexOf('id="btn-sb-restore"') < 0

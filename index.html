@@ -102,9 +102,12 @@
          三态（复用 settings.sidebarLevel，档位值不变、语义升级）：
            态③（默认，0）rail + 面板同显；态①（1，body.sidebar-rail）仅 rail，面板 display:none 让出 264px；
            态②（2，body.sidebar-collapsed）rail 与面板同隐。
-         标签由 renderActivityRail() 渲染；首批仅 T1「文档」（T2 搜索 / T3 类型速记 / T4 最近 属 M2/M3）。
-         rail 顶部「库切换」入口按 v2.18 拍板 #5 归入 M2（本批纯结构，不动功能）。 -->
-    <div id="activity-rail" class="activity-rail" aria-label="功能标签栏"></div>
+         标签由 renderActivityRail() 渲染；v2.18 M1 首批 T1「文档」，v2.18 M2 增 T2「搜索」
+         （T3 类型速记 / T4 最近 属 M3）。
+         v2.18 M2：rail 顶部「库切换」入口（#rail-lib）+ 键盘可达性 —— 容器 role="toolbar" +
+         aria-orientation="vertical"（垂直 toolbar，按 APG 方向键用 ↑/↓；aria-label 补 role 后才生效）。
+         键盘模型见 renderer.js onRailKeydown（roving tabindex / Home·End / Enter·Space 激活；焦点≠选中）。 -->
+    <div id="activity-rail" class="activity-rail" role="toolbar" aria-orientation="vertical" aria-label="功能标签栏"></div>
     <!-- v2.18 M1：「文档」标签的悬停浮层（承接 v2.16 M3-a 的 #rail-dots 圆标条能力；后者已退役）。
          鼠标悬停 rail 的「文档」标签、且面板不可见（态①/态②）时弹出，内含同一份文档圆标列表
          （首字圆标 / 分组标记 / 当前项 .on / tooltip 三件套 / 点击切文档）；态③面板可见时不弹（避免重复）。

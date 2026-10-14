@@ -11708,8 +11708,18 @@ function renderActivityRail() {
     b.dataset.tab = t.id;
     b.title = t.title;
     b.setAttribute('aria-label', t.title);
+    // v2.18 M2：roving tabindex —— 选中项 tabindex=0（Tab 键落点），其余 -1（用 ↑/↓ 在标签间移动焦点）。
+    //   焦点移动不改变选中（焦点≠选中）；只有 Enter/Space/点击才切选中（见 onRailKeydown / onRailTabClick）。
+    b.tabIndex = (t.id === active) ? 0 : -1;
     b.appendChild(document.createTextNode(t.glyph));
-    b.addEventListener('click', (e) => { e.stopPropagation(); onRailTabClick(t.id); });
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      // v2.18 M2：键盘 Enter/Space 激活已由 onRailKeydown 处理（并 preventDefault）；真实浏览器里
+      //   按钮的原生 click 可能在其后同帧再触发一次 → 用时间窗去重，避免「激活一次变两次」（双触发会
+      //   把「切到该标签」与「再点已选中=收起」连做，表现为无变化）。
+      if (Date.now() - railKbdActivateAt < 150) return;
+      onRailTabClick(t.id);
+    });
     if (t.id === 'docs') {
       // v2.18 M1：悬停「文档」标签弹浮层（承接原圆标条能力）。复用 wirePeek 同族
       //   （mouseenter / mouseleave + panelEl.contains(e.relatedTarget) 子树判定）——不新增浮层族，
@@ -11775,6 +11785,38 @@ function renderLibPeek() {
     libPeekEl.appendChild(b);
   }
 }
+// ===== v2.18 M2：rail 容器键盘可达性（#activity-rail 的 role="toolbar"，垂直 → ↑/↓ 模型）=====
+//   ★ 方向键口径（清单 §4.3，纠正 M1 的「←/→」写法）：容器 aria-orientation="vertical"，
+//     按 ARIA Authoring Practices，**垂直 toolbar 用 ↑/↓**（←/→ 是水平 toolbar 的规矩）。
+//   模型：roving tabindex（选中项 tabindex=0 / 其余 -1，见 renderActivityRail）；Home/End 跳首尾；
+//     Enter/Space 激活；**焦点移动与 .on 选中态分离**（↑/↓ 只移焦，不改选中）。
+//   ★ #rail-lib 不参与本 tab 循环（它是工具入口，不是标签）；它仍是原生 <button>，可经 Tab 键单独抵达。
+let railKbdActivateAt = 0; // Enter/Space 激活时间戳（供点击处理器对原生 click 去重）
+function onRailKeydown(e) {
+  if (!railEl) return;
+  const tabs = Array.prototype.slice.call(railEl.querySelectorAll('.rail-tab'));
+  if (!tabs.length) return;
+  const cur = document.activeElement;
+  let i = tabs.indexOf(cur);
+  if (i < 0) i = Math.max(0, tabs.findIndex((b) => b.tabIndex === 0)); // 焦点不在 rail → 以选中项为起点
+  switch (e.key) {
+    case 'ArrowDown': e.preventDefault(); e.stopPropagation(); tabs[(i + 1) % tabs.length].focus(); return;
+    case 'ArrowUp': e.preventDefault(); e.stopPropagation(); tabs[(i - 1 + tabs.length) % tabs.length].focus(); return;
+    case 'Home': e.preventDefault(); e.stopPropagation(); tabs[0].focus(); return;
+    case 'End': e.preventDefault(); e.stopPropagation(); tabs[tabs.length - 1].focus(); return;
+    case 'Enter':
+    case ' ':
+      // 仅当焦点在某个标签上时才激活（焦点≠选中：激活才改选中）
+      if (tabs.indexOf(cur) < 0) return;
+      e.preventDefault(); e.stopPropagation();
+      railKbdActivateAt = Date.now();
+      onRailTabClick(cur.dataset.tab);
+      return;
+    default: return;
+  }
+}
+if (railEl) railEl.addEventListener('keydown', onRailKeydown);
+
 function onRailTabClick(id) {
   // 点当前标签且面板可见（态③）→ 收起面板（态①）；否则 → 选中该标签并确保面板可见（态③）。
   // 唯一真源仍是 settings.sidebarLevel（sidebarCollapsed 派生量同步双写）。
