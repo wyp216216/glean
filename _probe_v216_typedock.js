@@ -73,6 +73,17 @@ function httpGetJson(url) {
     return r.result && r.result.result ? r.result.result.value : undefined;
   }
 
+  // 探针前置：等待 DOM 就绪（v2.18 M1 收口补门：原探针从 WS open 直奔 document.body，
+  //   app 刚起时 body 可能尚未创建 → `Cannot read properties of null (reading 'dataset')` 假红）
+  {
+    const t0 = Date.now();
+    while (Date.now() - t0 < 30000) {
+      let ready = false;
+      try { ready = await ev("!!document.body && typeof el === 'function'"); } catch (_) { ready = false; }
+      if (ready) break;
+      await sleep(250);
+    }
+  }
   // 探针前置：本机无合成器 → 关动效，过渡/动画永不推进（断言依赖确定性）
   await ev("document.body.dataset.reducedMotion='on'; true");
   await sleep(200);
@@ -192,12 +203,17 @@ function httpGetJson(url) {
   console.log('\n--- G. 三不语义 ---');
   const nl = JSON.parse(await ev("JSON.stringify(" + "(function(){const d=document.getElementById('type-dock'); return {inTree:!!d.closest('#tree'), inList:!!d.closest('#list')};})())"));
   ok(nl.inTree === false && nl.inList === false, '③ 不随列表滚动：#type-dock 不在 #tree / #list 内（滚动容器之外）');
-  // v2.16 M3-a 留痕：中间档由「列表条」（body.sidebar-listbar）改为「48px 首字圆标条」（body.sidebar-rail）；
-  //   「三不」之二的口径不变 —— #type-dock 在该档仍 display≠none（只是图标竖排 + 名称隐藏）。
+  // v2.16 M3-a 留痕：中间档由「列表条」（body.sidebar-listbar）改为「48px 首字圆标条」（body.sidebar-rail）。
+  // ★ v2.18 M1 口径升级：态①（body.sidebar-rail）由「面板自身收成 48px」改为「**面板整体 display:none**」
+  //   → 「三不」之二旧口径（左栏折叠时 #type-dock 仍 display≠none）随之作废：#type-dock 现**随宿主
+  //   #sidebar 一同隐去**（设计已确认，48px 由常驻 rail 承担；面板内容仍在，热区 peek 即复现）。
+  //   断言随之搬家（非删除）：隐藏由**宿主**承担 → #sidebar display:none，且 #type-dock 自身**零独立隐藏规则**。
   await ev("document.body.classList.add('sidebar-rail'); true");
   await sleep(150);
-  const stillVisible = await ev("getComputedStyle(document.getElementById('type-dock')).display");
-  ok(stillVisible !== 'none', '② 不随左栏折叠消失：body.sidebar-rail 下 #type-dock 仍 display≠none', stillVisible);
+  const railState = JSON.parse(await ev("JSON.stringify({host:getComputedStyle(document.getElementById('sidebar')).display, self:getComputedStyle(document.getElementById('type-dock')).display})"));
+  ok(railState.host === 'none' && railState.self !== 'none',
+    '② v2.18 M1 新口径：态① #type-dock 随宿主 #sidebar 一同隐去（隐藏由宿主承担，#type-dock 自身零独立隐藏规则）',
+    'sidebar=' + railState.host + ' type-dock=' + railState.self);
   await ev("document.body.classList.remove('sidebar-rail'); true");
 
   // ========================================================================

@@ -256,9 +256,13 @@ function diskSidebarLevel() { try { return JSON.parse(fs.readFileSync(SETTINGS_J
   ok(s2.cl === '-/collapsed' && s2.sc === true, 'H3 ★ level 2 ⇔ body.sidebar-collapsed（派生量 sidebarCollapsed=true）', 'class=' + s2.cl + ' sc=' + s2.sc);
   ok(s3.cl === cls0 && s3.lv === level0, 'H4 第三次 → 回到原档 + body class 复原（可反复）', 'class=' + s3.cl + ' / 起始=' + cls0);
   ok((await ev("document.body.classList.contains('sidebar-listbar')")) === false,
-    'H5 ★ 已无 sidebar-listbar 残留（中间档由圆标条取代）');
-  ok((await ev("!!document.getElementById('rail-dots')")) === true,
-    'H6 ★ #rail-dots 容器就位（圆标条宿主）');
+    'H5 ★ 已无 sidebar-listbar 残留（v2.16 起中间档由 rail 承接；v2.18 M1 rail 常驻）');
+  // v2.18 M1：#rail-dots 圆标条 + #btn-sb-restore » 钮**已退役**，rail（#activity-rail）承接；
+  //   H6 改挂新宿主，并补一条退役零残留反向钉（不再指着退役 ID）。
+  ok((await ev("!!document.getElementById('activity-rail')")) === true,
+    'H6 ★ #activity-rail 容器就位（v2.18 M1 rail 宿主，承接原圆标条）');
+  ok((await ev("!!document.getElementById('rail-dots') || !!document.getElementById('btn-sb-restore')")) === false,
+    'H6b ★ 退役零残留：#rail-dots / #btn-sb-restore 不在 DOM 中');
 
   // ========================================================================
   console.log('\n--- G. 清理：topbarCompact + sidebarLevel/sidebarCollapsed 磁盘态复原 ---');
