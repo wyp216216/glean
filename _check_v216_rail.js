@@ -584,6 +584,38 @@ const AST = sliceBetween(R, 'function applySideTab() {', '\n}\n');
     },
     R, repAll(R, "case 'ArrowUp': e.preventDefault();", "case 'ArrowLeft': e.preventDefault();"));
 }
+// ④ M2-c a11y 实现红灯闭环（主理人复核 R1/R2/P2）：焦点还原 / 去 dedupe / 落点修正
+{
+  // H11（R2）：键盘去重已移除 —— railKbdActivateAt 标识零残留（反向钉）。去重会吞掉紧随键盘激活的真实鼠标点击。
+  ok(/railKbdActivateAt/.test(jsNC(R)) === false,
+    'H11 ★ M2-c（R2）：键盘去重标识 railKbdActivateAt 已移除（反向钉；防「吞真实鼠标点击」回流）');
+  hasTeeth('H11 去 dedupe（注入去重标识须翻红）',
+    (src) => !/railKbdActivateAt/.test(jsNC(src)),
+    R, repAll(R, 'function renderActivityRail() {', 'let railKbdActivateAt = 0;\nfunction renderActivityRail() {'));
+}
+{
+  // H12（R1）：焦点还原走**显式来源标志** —— onRailKeydown 的 Enter/Space 置位 → renderActivityRail 收尾消费清零并聚焦选中标签。
+  const RAR = sliceBetween(R, 'function renderActivityRail() {', '\n}\n');
+  const KDFN = sliceBetween(R, 'function onRailKeydown(e) {', '\n}\n');
+  ok(/let railKbdRestoreFocus = false;/.test(R)
+    && /railKbdRestoreFocus = true;/.test(KDFN)
+    && /if \(railKbdRestoreFocus\) \{/.test(RAR) && /railKbdRestoreFocus = false;/.test(RAR)
+    && /rail-tab\[data-tab="' \+ active \+ '"\]/.test(RAR),
+    'H12 ★ M2-c（R1）：焦点还原用**显式来源标志**（Enter/Space 置位 → renderActivityRail 收尾消费清零 + 聚焦选中标签）');
+  hasTeeth('H12 焦点还原收尾消费',
+    (src) => /if \(railKbdRestoreFocus\) \{/.test(sliceBetween(src, 'function renderActivityRail() {', '\n}\n')),
+    R, repAll(R, 'if (railKbdRestoreFocus) {', 'if (false) {'));
+}
+{
+  // H13（P2）：焦点不在 rail 时，↓ 与 ↑ **都落选中项**（tabs[inRail ? … : i]），非「选中项±1」。
+  const KDFN2 = sliceBetween(R, 'function onRailKeydown(e) {', '\n}\n');
+  ok(/tabs\[inRail \? \(i \+ 1\) % tabs\.length : i\]\.focus\(\)/.test(KDFN2)
+    && /tabs\[inRail \? \(i - 1 \+ tabs\.length\) % tabs\.length : i\]\.focus\(\)/.test(KDFN2),
+    'H13 ★ M2-c（P2）：焦点不在 rail 时 ↓/↑ **都直接落选中项**（tabs[inRail ? … : i]）');
+  hasTeeth('H13 P2 落点修正（↓ 退化须翻红）',
+    (src) => /tabs\[inRail \? \(i \+ 1\) % tabs\.length : i\]\.focus\(\)/.test(sliceBetween(src, 'function onRailKeydown(e) {', '\n}\n')),
+    R, repAll(R, 'tabs[inRail ? (i + 1) % tabs.length : i].focus()', 'tabs[(i + 1) % tabs.length].focus()'));
+}
 
 // ============================================================================
 console.log('\n============================================');

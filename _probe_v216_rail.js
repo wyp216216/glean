@@ -447,6 +447,82 @@ const CTRL_BACKSLASH = "document.dispatchEvent(new KeyboardEvent('keydown',{key:
   await setSideTab('docs'); await sleep(300);
 
   // ========================================================================
+  console.log('\n--- X-D. ★ v2.18 M2 a11y 实现红灯闭环：R1 焦点还原 / R2 去 dedupe / P2 落点 ---');
+  const focusInfo = () => ev("(function(){var a=document.activeElement;var r=document.getElementById('activity-rail');return JSON.stringify({tag:a?a.tagName:'',tab:(a&&a.dataset&&a.dataset.tab)||'',isBody:a===document.body,isRailTab:!!(a&&a.classList&&a.classList.contains('rail-tab')),inRail:!!(r&&a&&r.contains(a)),isLibBtn:!!(a&&a.id==='rail-lib')});})()");
+  const stateNow = () => ev("(function(){return JSON.stringify({tab:settings.sideTab,lv:sidebarLevelOf()});})()");
+  // 焦点不在 rail 时派发 keydown（先 blur，再 dispatch 到 railEl 本身）——专测 P2 首键落点
+  const fireKeyOnRail = (k) => ev("(function(){var r=document.getElementById('activity-rail');if(document.activeElement&&document.activeElement.blur)document.activeElement.blur();r.dispatchEvent(new KeyboardEvent('keydown',{key:" + JSON.stringify(k) + ",bubbles:true,cancelable:true}));var a=document.activeElement;return (a&&a.dataset&&a.dataset.tab)?a.dataset.tab:(a===r?'RAIL':(a?a.tagName:'NULL'));})()");
+
+  // R1-①：Enter 激活后焦点还原到选中标签（renderActivityRail innerHTML='' 后若不还原 → 掉到 body）
+  await send('Page.bringToFront', {});
+  await setSideTab('docs'); await sleep(250);
+  await fireKey('#activity-rail .rail-tab[data-tab="search"]', 'Enter');
+  await sleep(400);
+  const r1a = JSON.parse(await focusInfo());
+  const r1s = JSON.parse(await stateNow());
+  ok(r1s.tab === 'search' && r1a.isRailTab === true && r1a.tab === 'search',
+    'R1-① ★ Enter 激活后焦点还原到选中标签（activeElement.dataset.tab === settings.sideTab）',
+    'sideTab=' + r1s.tab + ' focusTab=' + r1a.tab + ' isRailTab=' + r1a.isRailTab + ' isBody=' + r1a.isBody);
+  // R1-②：激活后 ↑/↓ 仍能移动焦点（焦点没被「锁死」/掉出 rail）
+  const r1b = await fireKey('#activity-rail .rail-tab[data-tab="search"]', 'ArrowUp');
+  const r1c = await fireKey('#activity-rail .rail-tab[data-tab="docs"]', 'ArrowDown');
+  ok(r1b === 'docs' && r1c === 'search',
+    'R1-② ★ 激活后 ↑/↓ 焦点仍能移动（search→docs→search，键盘流未断）', 'up=' + r1b + ' down=' + r1c);
+  // P2：焦点不在 rail 时，↓ 与 ↑ **都直接落到选中项**（旧实现 ↓ 落「选中项+1」）
+  await setSideTab('search'); await sleep(250); // 选中 = search（index 1）：旧实现 ↓ 会落 docs，最能区分
+  const p2d = await fireKeyOnRail('ArrowDown');
+  const p2u = await fireKeyOnRail('ArrowUp');
+  ok(p2d === 'search' && p2u === 'search',
+    'P2 ★ 焦点不在 rail 时 ↓ 与 ↑ 都直接落到**选中项**（旧实现：↓/↑ 均落 docs）',
+    'down=' + p2d + ' up=' + p2u);
+  // R2：键盘激活**恰好一次**（单步判定：tab 切到目标 + level 仍 0；双触发会再走一步 → level=1）
+  await setSideTab('docs'); await sleep(250);
+  await fireKey('#activity-rail .rail-tab[data-tab="search"]', 'Enter');
+  await sleep(400);
+  const r2a = JSON.parse(await stateNow());
+  ok(r2a.tab === 'search' && r2a.lv === 0,
+    'R2-a ★ Enter 激活恰好一次（单步：tab=search 且 level 仍 0；双触发 → level=1）', 'tab=' + r2a.tab + ' lv=' + r2a.lv);
+  await setSideTab('docs'); await sleep(250);
+  await fireKey('#activity-rail .rail-tab[data-tab="search"]', ' ');
+  await sleep(400);
+  const r2b = JSON.parse(await stateNow());
+  ok(r2b.tab === 'search' && r2b.lv === 0,
+    'R2-b ★ Space 激活恰好一次（同一单步判定）', 'tab=' + r2b.tab + ' lv=' + r2b.lv);
+  // R2-c：键盘激活后**同 tick 的真实鼠标点击不再被吞**（去 dedupe 前会被 150ms 时间窗吞掉 → 停在 search）
+  await setSideTab('docs'); await sleep(250);
+  const r2c = await ev("(function(){var s=document.querySelector('#activity-rail .rail-tab[data-tab=\"search\"]');s.focus();s.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));var d=document.querySelector('#activity-rail .rail-tab[data-tab=\"docs\"]');d.click();return settings.sideTab;})()");
+  await sleep(300);
+  ok(r2c === 'docs',
+    'R2-c ★ 键盘激活后同 tick 的真实鼠标点击不再被吞（去 dedupe 前被窗口吞 → 停在 search）', 'sideTab=' + r2c);
+  // R2-d：**真实 Enter 键**（CDP 原生键，会走浏览器默认动作）→ 恰好一次；验证 preventDefault 抑制了原生 click
+  await setSideTab('docs'); await sleep(250);
+  await send('Page.bringToFront', {});
+  await ev("document.querySelector('#activity-rail .rail-tab[data-tab=\"search\"]').focus(); 1");
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13, code: 'Enter', key: 'Enter', text: '\r', unmodifiedText: '\r' });
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13, code: 'Enter', key: 'Enter' });
+  await sleep(450);
+  const r2d = JSON.parse(await stateNow());
+  ok(r2d.tab === 'search' && r2d.lv === 0,
+    'R2-d ★ 真实 Enter（CDP 原生键）激活恰好一次（单步；原生 click 未被 suppress 会 level=1）', 'tab=' + r2d.tab + ' lv=' + r2d.lv);
+  // R1 反向路径：鼠标点 #rail-lib → 浮层选库 → switchLibrary → renderActivityRail，焦点**不被拽到 rail 标签**
+  //   ★ 关键前置：先 focus #rail-lib（它在 rail 内）再走鼠标选库流程 —— 若按「重建前 activeElement 在 rail 内」
+  //     启发式判来源，会误把鼠标流程当键盘 → 拽走焦点。本断言须先确认前置成立（beforeIsRailTab=true）。
+  await setSideTab('docs'); await sleep(250);
+  await send('Page.bringToFront', {});
+  await ev("document.getElementById('rail-lib').focus(); 1");
+  await clickSel('#rail-lib'); await sleep(300);
+  const fBefore = JSON.parse(await focusInfo());
+  const libSw2 = await ev("(function(){var p=document.getElementById('rail-lib-peek');if(!p)return 'NOP';var it=p.querySelectorAll('.lib-peek-item');for(var i=0;i<it.length;i++){if(!it[i].classList.contains('on')){it[i].click();return 'clicked';}}return 'onlyone';})()");
+  await sleep(900);
+  const fAfter = JSON.parse(await focusInfo());
+  ok(fBefore.inRail === true && fAfter.isRailTab === false,
+    'R1-反向 ★ 鼠标点 #rail-lib → 选库 → renderActivityRail 后焦点不被拽到 rail 标签（来源标志法；前置 = activeElement 在 rail 容器内）',
+    'switch=' + libSw2 + ' beforeInRail=' + fBefore.inRail + ' beforeIsLibBtn=' + fBefore.isLibBtn + ' afterIsRailTab=' + fAfter.isRailTab + ' afterIsBody=' + fAfter.isBody);
+  await ev("(function(){if(typeof closeLibPeek==='function')closeLibPeek();return 1;})()"); await sleep(150);
+  await ev("(function(){var s=document.getElementById('lib-select');s.value=" + JSON.stringify(origLib) + ";s.dispatchEvent(new Event('change'));return 1;})()"); await sleep(900);
+  await setSideTab('docs'); await sleep(300);
+
+  // ========================================================================
   console.log('\n--- G. 清理：库 / 视图 / 文档 / 档位复原 + 磁盘态复核 ---');
   await ev("(function(){var s=document.getElementById('lib-select');s.value=" + JSON.stringify(origLib) + ";s.dispatchEvent(new Event('change'));return 1;})()");
   await sleep(700);
