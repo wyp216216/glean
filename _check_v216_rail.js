@@ -47,6 +47,15 @@ function section(t) { console.log('\n========== ' + t + ' =========='); }
 let teeth = 0;
 function hasTeeth(name, pred, pristine, mutated) {
   teeth++;
+  // ★ v2.18 M3 窄批「门禁锚唯一化」：**变异 no-op 显式诊断**——
+  //   若 mutated 与 pristine 内容完全相同 ⇒ repAll 的锚在两份文本上都未命中
+  //   （共锚被他人抹掉 / 实现改格式致锚失效）→ 报「牙失效（锚未命中）」，
+  //   而不是让 pred 结果相同的假象伪装成「行为错」（triage 会误判成仪器坏了）。
+  if (String(pristine) === String(mutated)) {
+    fail++; fails.push('牙失效（变异 no-op·锚未命中/共锚/格式漂移）：' + name);
+    console.log('  \u2717 牙失效（变异 no-op：锚未命中 / 共锚 / 格式漂移）：' + name);
+    return;
+  }
   let a = false, b = true;
   try { a = pred(pristine); } catch (_) { a = false; }
   try { b = pred(mutated); } catch (_) { b = false; }
@@ -151,6 +160,12 @@ hasTeeth('B7 替身 热区语义（wirePeek → sidebar-peek）',
 hasTeeth('B1 rail ⇔ level 1',
   (src) => /document\.body\.classList\.toggle\('sidebar-rail', level === 1\);/.test(src),
   R, repAll(R, "document.body.classList.toggle('sidebar-rail', level === 1);", "document.body.classList.toggle('sidebar-listbar', level === 1);"));
+// ★ 共锚登记（窄批审计 `_check_audit_coanchor.js`，已纳入全量）：本文件两处**注入型**共锚**不唯一化**——
+//   · `function sidebarLevelOf() {` 被 6 条牙共用（B3 / M5-b1 / B7 / D2 / M5-a R1 / M5-a R3）；
+//   · `</body>` 被 2 条牙共用（M5-a R5 / H6d）。
+//   判据：注入型变异的锚串在 repl 里**保留** ⇒ 不会让他人 repAll 变 no-op；且各牙注入的符号名互不相同
+//   ⇒ 既不产生 no-op、也不命中他人谓词 ⇒ **良性可容忍**（少改少错）。
+//   替换/删除型共锚则**必须唯一**（见下方 E2 与 H5a 组的改造）。
 hasTeeth('B3 列表条删净',
   (src) => {
     const nc = jsNC(src);
@@ -379,7 +394,9 @@ hasTeeth('E5 浮层可滚（搬家）',
   S, repAll(S, '  max-height: 70vh;\n  overflow-y: auto;', '  max-height: 70vh;\n  overflow: hidden;'));
 hasTeeth('E6 1 档 #type-dock 紧凑化零残留（反向钉·全文件）',
   (src) => !/body\.sidebar-rail #type-dock/.test(cssNC(src)),
-  S, repAll(S, 'body.sidebar-rail #sidebar { display: none; }', 'body.sidebar-rail #sidebar { display: none; }\nbody.sidebar-rail #type-dock { padding: 8px 0 4px; }'));
+  // ★ 窄批「门禁锚唯一化」：原与 E2/M5-a R6 共用锚 `body.sidebar-rail #sidebar { display: none; }`
+  //   （E2 为替换型 → 抹锚 → 本牙 repAll 变 no-op → 红噪）。改锚至 `.activity-rail` 态②规则（全仓唯一）。
+  S, repAll(S, 'body.sidebar-collapsed .activity-rail { display: none; }', 'body.sidebar-collapsed .activity-rail { display: none; }\nbody.sidebar-rail #type-dock { padding: 8px 0 4px; }'));
 
 // ============================================================================
 section('F. 文案同步 + 宽度不动 + M5-a 反向钉（#fab 退役）');
@@ -415,7 +432,8 @@ hasTeeth('M5-a R5 index.html 无 #fab 子树',
   H, repAll(H, '</body>', '<div id="fab" class="fab-ball"></div>\n</body>'));
 hasTeeth('M5-a R6 styles.css 无 .fab-* 残留',
   (src) => !/\.fab-ball|\.fab-item|#fab\b|#fab-menu|#fab-mask/.test(src),
-  S, repAll(S, 'body.sidebar-rail #sidebar { display: none; }', 'body.sidebar-rail #sidebar { display: none; }\n.fab-ball { display: none; }'));
+  // ★ 窄批「门禁锚唯一化」：原共用锚（被 E2 替换型变异抹掉 → no-op 红噪）→ 改锚至 `.doc-dot .g`（全仓唯一）。
+  S, repAll(S, '.doc-dot .g {', '.fab-ball { display: none; }\n.doc-dot .g {'));
 
 // ============================================================================
 section('H. ★ v2.18 M2 新增面：T2 搜索面板化 + rail 库入口 + 键盘可达性');
@@ -492,19 +510,24 @@ const AST = sliceBetween(R, 'function applySideTab() {', '\n}\n');
   };
   ok(H5_OK(S),
     'H5 ★ M2-a/M3 互斥：T2 档下 T1 内容（.sidebar-head/#side-tools/#type-pane/#tree/#list/#todo-pane）整体隐藏（body.side-tab-search；非叠加）');
-  // H5a（微批）：正面断言**自身**带词边界 —— 变异 `#tree,`→`#treeX,` 须由 H5_OK 抓到（不再只靠逗号配对牙）。
-  hasTeeth('H5a 正面断言词边界（#tree→#treeX，ok() 自抓）',
-    H5_OK,
+  // ★ v2.18 M3 窄批「门禁锚唯一化」：本组三条牙（H5a/H5/H5b）改**三向解耦**——
+  //   ① 谓词一律**单目的**（各管一个选择器行），不再共用整块 H5_OK：
+  //      原 H5a/H5b 谓词 = H5_OK ⇒ 任一 T2 节点被外部变异都会让另一条的 pristine 归假 → 相互牵连（红噪）。
+  //   ② 变异锚两两不同行 ⇒ 任一条的「替换型」变异不会再抹掉另一条的锚（原 H5a 与 H5 共用 `#tree,` 行）。
+  //   ★ 取舍记录：原 H5a 是「整块自守护」（谓词直指 H5_OK 本体，能抓「正断言被放松」）；
+  //     为解耦降级为单目的谓词 —— 「正断言被放松」的守护由正向断言 ok(H5_OK(S)) 本体承担。
+  hasTeeth('H5a #tree 行词边界（#tree,→#treeX, 须翻红）',
+    (src) => /body\.side-tab-search #tree(?![\w-])/.test(cssNC(src)),
     S, repAll(S, 'body.side-tab-search #tree,', 'body.side-tab-search #treeX,'));
-  hasTeeth('H5 搜索档隐藏 T1 内容（#tree 行变异）',
-    (src) => /body\.side-tab-search #tree,/.test(cssNC(src)),
-    S, repAll(S, 'body.side-tab-search #tree,', 'body.side-tab-search #treeX,'));
-  // H5b（第 11 项）：per-node 钉 #side-tools **自身** —— 上面那条牙的变异锚是 #tree 行，删 #side-tools 行它不会响；
-  //   故新增一条**独立**牙：删掉 `body.side-tab-search #side-tools,` 须使 H5 完整清单判据 FAIL。
+  hasTeeth('H5 搜索档隐藏 T1 内容（#list 行变异）',
+    (src) => /body\.side-tab-search #list(?![\w-])/.test(cssNC(src)),
+    S, repAll(S, 'body.side-tab-search #list,', 'body.side-tab-search #listX,'));
+  // H5b（第 11 项）：per-node 钉 #side-tools **自身** —— 上面那条牙的变异锚是 #list 行，删 #side-tools 行它不会响；
+  //   故保留一条**独立**牙：删掉 `body.side-tab-search #side-tools,` 须使本牙翻红。
   //   判据说明：这是【既有弱点】（实现本身正确 —— #side-tools 在 .sidebar-head 内，祖先隐藏后本已不渲染），
   //   补的是**静态守护**：per-node 钉住该节点，防「误删此行使互斥退化到只靠祖先」的回流。
   hasTeeth('H5b #side-tools per-node 钉（删该行须翻红）',
-    H5_OK,
+    (src) => /body\.side-tab-search #side-tools(?![\w-])/.test(cssNC(src)),
     S, repAll(S, 'body.side-tab-search #side-tools,', ''));
   // H5d（M3）：契约 §3.2(a) —— T2 档 #type-dock **自身**显式 display:none。这是 X3b 的静态前置：
   //   computed style 不从隐藏祖先继承 none，若只隐包容器 #type-pane，探针断 typeDock==='none' 会红。
@@ -531,8 +554,10 @@ const AST = sliceBetween(R, 'function applySideTab() {', '\n}\n');
   };
   ok(H5C_OK(S),
     'H5c ★ M3 互斥：T3 档下 T1 内容（.sidebar-head/#side-tools/#tree/#list/#todo-pane）+ #search-pane 整体隐藏（body.side-tab-types；非叠加）');
-  hasTeeth('H5c 正面断言词边界（#tree→#treeX，ok() 自抓）',
-    H5C_OK, S, repAll(S, 'body.side-tab-types #tree,', 'body.side-tab-types #treeX,'));
+  // ★ 窄批「门禁锚唯一化」：谓词由整块 H5C_OK 改**单目的**（只管 T3 档 #tree 行），与 H5c-b/H5c-c 一并解耦。
+  hasTeeth('H5c T3 档 #tree 行词边界（#tree,→#treeX, 须翻红）',
+    (src) => /body\.side-tab-types #tree(?![\w-])/.test(cssNC(src)),
+    S, repAll(S, 'body.side-tab-types #tree,', 'body.side-tab-types #treeX,'));
   // H5c-b（M3 反向钉）：T3 档**不得**隐 #type-dock —— 它是 T3 面板的**可见内容**（只隐包容器 #type-pane）。
   //   若误加 `body.side-tab-types #type-dock{display:none}` → T3 面板空白（功能失效）。
   //   ★ 谓词同时覆盖 **id 与类** 两种形态（`.type-dock` 类选择器隐坞同样致命，不能只锚 id —— M3-d 加固）。
