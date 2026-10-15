@@ -223,7 +223,9 @@ function openDb(opts) {
     try { d.close(); } catch {}
     // v2.9 加固：node-sqlite3-wasm 在 Windows 用 <dbPath>.lock 目录做进程间互斥，
     // 进程被强杀（任务管理器/会话回收）时锁目录残留 → 此后每次启动都 locked → 永久降级。
-    // 本应用默认单实例（requestSingleInstanceLock），能走到这里说明没有别的存活实例；
+    // 默认单实例（requestSingleInstanceLock）下，能走到这里说明没有别的存活实例；
+    // ★ v2.18 M10 起该前提**不再恒真**：settings.allowMultiInstance=true 时允许「不同库」多开
+    //   （相同库由库级互斥登记拦下，不会有第二实例连同一个 dbPath）。
     // 仅当锁目录 mtime 距今超 30 秒（活实例建连在秒级完成）才判孤儿，清理后重试一次；
     // 刚创建的锁（≤30s）可能是 --allow-multi-instance 逃生下的真竞争 → 照旧降级，不冒险。
     const lockDir = dbPath + '.lock';

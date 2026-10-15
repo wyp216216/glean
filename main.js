@@ -416,6 +416,10 @@ function m10SetupFocusWatcher(onFocus) {
 // 因此提供两条逃生通道：
 //   1) 命令行加 --allow-multi-instance 或设置 EXCERPT_ALLOW_MULTI=1 → 完全跳过锁
 //   2) 正常双击时若拿不到锁，先写日志留下痕迹（便于排查），再退出
+// ★ v2.18 M10（V18-11）新增第三条路：settings.allowMultiInstance=true 时，
+//   拿不到全局锁不再立即退出，而是转交**库级互斥**判定（选到空闲库可放行多开；
+//   选到已占用库则唤起已有实例并切库，本实例退出）。逃生闸优先级最高：它命中时
+//   根本不进入库级判定（allowMulti → gotLock 恒真 → M10 分支整段跳过）。
 // v2.13 M1.5：无头开关（HEADLESS_MCP / HEADLESS_CLI）已上移到文件顶部 —— 在 require('electron') 之前分流，
 // 无头进程到不了这里；GUI 模式下二者恒假 → 本处只剩「多实例逃生闸」，行为与旧版完全一致。
 // ★ v2.18 M10（V18-11）：新增**受设置约束的多实例**——settings.allowMultiInstance=true 时，
