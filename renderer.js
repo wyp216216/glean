@@ -805,37 +805,15 @@ function applyTitleBarOverlay() {
       window.api.setTitleBarOverlay({ color: t.panel, symbolColor: t.text });
     }
   } catch (_) { /* 静默降级：系统标题栏不变，主题照常切 */ }
-  // v2.18 M9 二期：桌面球主题联动 —— 球窗是**独立渲染进程**，不继承主窗 body.dataset.theme，
-  //   故主窗每次切主题都把**解析后**的主题 id 推给主进程转发给球窗（与 titleBarOverlay 同一节流点，
-  //   都由 applyTheme() 收口 → 不会漏推）。通道缺失（老 preload / 探针）静默跳过。
+  // v2.18 M9 二期（修订版）：桌面客户端图标主题联动 —— 球窗是**独立渲染进程**，不继承主窗
+  //   body.dataset.theme，故主窗每次切主题都把**解析后**的主题 id 推给主进程转发给球窗
+  //   （与 titleBarOverlay 同一节流点，都由 applyTheme() 收口 → 不会漏推）。
+  //   通道缺失（老 preload / 探针）静默跳过。
   try {
     if (window.api && typeof window.api.bubbleTheme === 'function') {
       window.api.bubbleTheme(effectiveTheme());
     }
-  } catch (_) { /* 静默降级：桌面球主题不更新，功能照常 */ }
-}
-
-// v2.18 M9 二期：把**桌面球动作清单**回填给主进程（→ 转发给球窗）。
-//   ★★ 动作真源唯一：桌面球动作 = CMD_ITEMS 中带桌面球标识的条目，由主窗解析后回填；
-//     球窗与主进程都不另建动作表（开工前门禁影响清单 §2.1）。
-//   ★ 桌面球动作集合（口径同 BUBBLE_CAPS，只列 id，label/hint 仍从 CMD_ITEMS 取）：
-const DBUBBLE_CAPS = ['search', 'save', 'diary-today', 'random', 'theme', 'top'];
-function desktopBubbleItems() {
-  try {
-    if (typeof CMD_ITEMS === 'undefined' || !Array.isArray(CMD_ITEMS)) return [];
-    return DBUBBLE_CAPS.map((id) => {
-      const it = CMD_ITEMS.find((c) => c && c.id === id);
-      if (!it) return { id: id, label: id, hint: '' };
-      return { id: it.id, label: it.label || it.id, hint: it.hint || '' };
-    });
-  } catch (_) { return []; }
-}
-function pushDesktopBubbleSync() {
-  try {
-    if (window.api && typeof window.api.bubbleSync === 'function') {
-      window.api.bubbleSync({ items: desktopBubbleItems(), theme: effectiveTheme() });
-    }
-  } catch (_) { /* 静默降级 */ }
+  } catch (_) { /* 静默降级：桌面图标主题不更新，功能照常 */ }
 }
 
 // ===== v2.3 动效全局：减弱动效闸 + 主题圆形扩散（06 §15.2.0 / §15.2.6）=====
@@ -1118,25 +1096,11 @@ function renderThemePanel() {
       ? '已开启：下次启动时，打开**不同库**可同时运行多个窗口；打开同一个库仍会切回已有窗口（重启生效）'
       : '开启后可在不同库上同时运行多个窗口（重启生效）；同一库仍只允许一个窗口')
   );
-  // ── v2.18 M9 二期（V18-10 桌面球）：**桌面**悬浮球开关（★ 默认关）。
-  //    ★ 与上一项「悬浮球」（应用内球，settings.bubbleOn）是**两个独立开关**：
-  //      应用内球只在本窗口右下角；桌面球是一个**独立置顶窗体**，盖在其他应用之上、不占任务栏。
-  //    ★ 拍板口径 C 默认关闭 / A③ 不做前台全屏检测（即「不会自动让位」，纯手动开）。
-  //    ★ 开关即时生效（主进程 applyBubbleOn 开/关窗体），落盘 settings.desktopBubbleOn。
-  secTheme.body.appendChild(
-    chkControl('桌面悬浮球', !!(settings && settings.desktopBubbleOn), (v) => {
-      settings.desktopBubbleOn = v;
-      persist({ desktopBubbleOn: v });
-      // 主进程唯一收口：开 → 建置顶球窗；关 → 销毁球窗（见 desktop-bubble/index.js applyBubbleOn）
-      try {
-        if (window.api && typeof window.api.bubbleDesktopSet === 'function') {
-          window.api.bubbleDesktopSet({ on: v }).then(() => {
-            pushDesktopBubbleSync(); // 球窗刚建时可能还没收到 items → 补一次
-          }).catch(() => {});
-        }
-      } catch (_) {}
-    }, false, '', '独立置顶小球：盖在其他应用之上、不占任务栏，点击展开动作环（与应用内球是两个独立开关；默认关闭）')
-  );
+  // ── v2.18 M9 二期（V18-10 桌面球）：**无开关**。
+  //    ★ 桌面球（客户端图标形态）的显示条件唯一：**主窗最小化时显示，还原/关闭时隐藏**。
+  //      由主进程 win.on('minimize'/'restore'/'show'/'focus') 驱动 desktopBubbleMod.syncVisibility()，
+  //      无 settings 开关、无渲染层参与（见 desktop-bubble/index.js）。
+  //    ★ 与应用内球（settings.bubbleOn，窗口右下角）是两个独立物；桌面球是**独立置顶窗体**。
   // v2.9 P4（块 A §A5）：粒子强度三档（settings.fxLevel）。优先级：减弱动效总闸 > fxLevel——
   //   减弱动效开启时三档置灰并提示「已由减弱动效接管」，但值保留（关掉减弱动效后原档位生效）。
   {
@@ -14954,24 +14918,9 @@ if (window.api && window.api.onFocusLibrary) {
   });
 }
 
-// ---- v2.18 M9 二期（V18-10 桌面球）：桌面球点击动作 → 主窗执行 ----
-// ★★ 动作真源唯一（开工前门禁影响清单 §2.1）：球窗只发 id，主窗从 CMD_ITEMS 解析并 run()。
-//   球窗是独立渲染进程 —— 它的 CMD_ITEMS 是**另一份**（在球窗里根本不存在），故必须回到主窗执行。
-//   解析不到 id（未来移除某项）→ 静默忽略（不抛错、不弹提示）。
-if (window.api && typeof window.api.onBubbleCmd === 'function') {
-  window.api.onBubbleCmd((payload) => {
-    const id = payload && payload.id;
-    if (!id) return;
-    try {
-      const it = (typeof CMD_ITEMS !== 'undefined' && Array.isArray(CMD_ITEMS))
-        ? CMD_ITEMS.find((c) => c && c.id === id) : null;
-      if (!it || typeof it.run !== 'function') return; // 真源里没有 → 静默（能力已退役）
-      it.run();
-    } catch (err) {
-      try { reportDiag('bubble-cmd', String(id) + ' 执行异常: ' + (err && err.message)); } catch (_) {}
-    }
-  });
-}
+// ---- v2.18 M9 二期（V18-10 桌面球）：**主窗不参与** ----
+// ★ 桌面球（客户端图标）唯一动作 = 还原主窗，由球窗直接走 IPC（desktopBubble:activate）→ 主进程执行，
+//   不经主窗渲染层。旧「球窗发 id → 主窗 CMD_ITEMS 解析执行」的动作环链路已整族退役（用户口径变更）。
 
 // ===== 自定义 tooltip（v2.4 D2）=====
 // 接管全应用原生 title 气泡：系统气泡贴边弹出、遮挡按钮、不随主题。
@@ -15370,8 +15319,6 @@ async function openHistoryPanel(rel) {
   // v2.2 主进程通知（userData 迁移回退等）→ toast
   try { window.api.onAppNotice((msg) => toast(msg, true)); } catch (_) {}
   applyTheme();
-  // v2.18 M9 二期：启动即回填桌面球动作清单（主题由 applyTheme 内已推；此处补 items）
-  pushDesktopBubbleSync();
   applyTypography();
   applyFontSlots();
   applyReading();

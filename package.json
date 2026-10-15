@@ -30,6 +30,7 @@
       "renderer.js",
       "styles.css",
       "build/icon.ico",
+      "build/icon.png",
       "fonts/**",
       "lib/markmap/**",
       "lib/echarts/**",

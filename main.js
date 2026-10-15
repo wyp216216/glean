@@ -40,12 +40,13 @@ let historyMod = null;
 let cloudMod = null;
 let aiMod = null;
 
-// ---------- v2.18 M9 二期（V18-10 桌面球）：桌面置顶球窗（desktop-bubble/ 模块）----------
+// ---------- v2.18 M9 二期（V18-10 桌面客户端图标）：最小化时桌面显示应用图标 ----------
 // 模块级引用：whenReady 里 createDesktopBubble(...).register(ipcMain) 赋值。
-//   ★ 5 条通道（desktopBubble:get/set/cmd/toggle/move）全在模块内 register → main.js handle 计数保持 33。
-//   ★ 球窗是**独立 BrowserWindow**（不是主窗 DOM）→ 必须两处联动（开工前清单 §2.2）：
-//     ① 生命周期：主窗 closed → 球窗一并 close（否则「还有窗口存活」→ app 不退出）
-//     ② 主题：主窗切主题时把解析后的主题**主动推**给球窗（球窗独立进程，不继承 body.dataset.theme）
+//   ★ 4 条通道（desktopBubble:get/activate/move/minimizeMain）全在模块内 register → main.js handle 计数不变。
+//   ★ 球窗是**独立 BrowserWindow**（不是主窗 DOM）→ 必须三处联动：
+//     ① 生命周期：主窗 minimized → 创建/显示球窗；restored/show/focus → 关闭球窗
+//     ② 关闭：主窗 closed → 球窗一并 close（否则「还有窗口存活」→ app 不退出）
+//     ③ 主题：主窗切主题时把解析后的主题**主动推**给球窗（球窗独立进程，不继承 body.dataset.theme）
 let desktopBubbleMod = null;
 
 // 兼容无 GPU / 远程桌面 / 受限环境，避免 GPU 或渲染进程被杀导致白屏
@@ -638,13 +639,11 @@ function bootstrap() {
       bubbleOn: true,
       //   bubblePos：拖动后的位置记忆 = { left, top }（视口坐标，球体左上角）；null = 默认右下角（CSS 兜底）。
       bubblePos: null,
-      // ---- v2.18 M9 二期（V18-10 桌面球）新增：Object.assign 兜底即兼容旧配置，无需迁移 ----
-      //   desktopBubbleOn：**桌面球**总开关 —— 独立置顶窗体的存续（★ 拍板口径 C：**默认关闭**）。
-      //     false → 与一期逐字节等价：完全不创建球窗（不占资源、不进任务栏、无任何置顶）。
-      //     true  → whenReady 后创建置顶透明球窗（见 desktop-bubble/index.js）。
-      //   ★ 与一期 bubbleOn（应用内球，默认 true）是**两个独立开关**，互不影响。
-      desktopBubbleOn: false,
-      //   desktopBubblePos：桌面球拖动后的位置记忆 = { left, top }（**屏幕坐标**，球体左上角）；null = 默认位置。
+      // ---- v2.18 M9 二期（V18-10 桌面客户端图标）新增：Object.assign 兜底即兼容旧配置，无需迁移 ----
+      //   desktopBubblePos：桌面图标拖动后的位置记忆 = { left, top }（**屏幕坐标**，图标窗左上角）；
+      //     null = 默认右下角（主进程 defaultPos 算）。
+      //   ★ 无「开关」键：显示条件 = **仅主窗最小化时**（由 main.js 主窗 minimize/restore 事件驱动，
+      //     不走用户设置；原 desktopBubbleOn 随同日早些时候的「动作环」口径一并退役）。
       desktopBubblePos: null,
       // ---- v2.18 M10 新增（V18-11 多开产品化）：Object.assign 兜底即兼容旧配置，无需迁移 ----
       //   allowMultiInstance：多实例总开关（**默认 false = 保守**，不改既有单实例体验）。
@@ -2484,9 +2483,19 @@ function bootstrap() {
       win = null;
       // v2.18 M9 二期：主窗关闭 → 球窗一并关闭。
       //   ★ 必须联动：球窗是独立 BrowserWindow，若留下则 BrowserWindow.getAllWindows().length > 0
-      //     → 'window-all-closed' 不触发 → app 永不退出（开工前清单 §2.2 第①条）。
-      try { if (desktopBubbleMod) desktopBubbleMod.closeWindow(); } catch (err) { diag('关闭桌面球失败: ' + (err && err.message)); }
+      //     → 'window-all-closed' 不触发 → app 永不退出。
+      try { if (desktopBubbleMod) desktopBubbleMod.closeWindow(); } catch (err) { diag('关闭桌面图标失败: ' + (err && err.message)); }
     });
+    // ---------- v2.18 M9 二期（V18-10）：主窗最小化态 → 桌面图标显隐（唯一收口）----------
+    // ★ 显示条件 = **仅最小化时**（用户 2026-10-15 拍板）：主窗 minimize → 显示图标；
+    //   还原/显示/聚焦 → 关闭图标。全部走 syncVisibility() 单一收口（读 win.isMinimized() 判定）。
+    // ★ 用 'minimize'（进入最小化）与 'restore'（从最小化还原）两个事件；show/focus 作兜底
+    //   （某些平台还原路径不触发 restore）。
+    const syncBubble = () => { try { if (desktopBubbleMod) desktopBubbleMod.syncVisibility(); } catch (err) { diag('桌面图标同步失败: ' + (err && err.message)); } };
+    win.on('minimize', () => { diag('主窗已最小化 → 显示桌面图标'); syncBubble(); });
+    win.on('restore', () => { diag('主窗已还原 → 隐藏桌面图标'); syncBubble(); });
+    win.on('show', syncBubble);
+    win.on('focus', syncBubble);
 
     win.loadFile('index.html').catch((err) => diag('loadFile 抛错: ' + (err && err.message)));
 
@@ -2769,11 +2778,10 @@ function bootstrap() {
       diag('cloud 模块挂载失败（云端目录不可用）: ' + (err && err.message));
     }
 
-    // ---------- v2.18 M9 二期（V18-10）：桌面悬浮球（desktop-bubble/ 模块，5 通道）----------
-    // 与 db/sync/ai/cloud 同口径：**5 条通道全在 desktop-bubble/index.js 内 register →
-    //   main.js 的 ipcMain.handle 计数保持 33**；挂载失败只降级（桌面球不可用），绝不阻塞窗口创建与文件读写。
-    // ★ 拍板口径（A③ 不做前台全屏检测 / C 默认关闭 / D 不做系统托盘）：此处**只做按设置同步存续**，
-    //   默认 desktopBubbleOn=false → 不创建任何窗口；用户在设置里打开才建。
+    // ---------- v2.18 M9 二期（V18-10）：桌面客户端图标（desktop-bubble/ 模块，4 通道）----------
+    // 与 db/sync/ai/cloud 同口径：**3 条通道全在 desktop-bubble/index.js 内 register →
+    //   main.js 的 ipcMain.handle 计数不变**；挂载失败只降级（桌面图标不可用），绝不阻塞窗口创建与文件读写。
+    // ★ 显示条件 = **仅主窗最小化时**（用户 2026-10-15 拍板）：主窗 minimize → 显示；restore/show/focus → 隐藏。
     try {
       desktopBubbleMod = require('./desktop-bubble/index').createDesktopBubble({
         diag,
@@ -2782,12 +2790,12 @@ function bootstrap() {
         mainWindow: () => win,
         preloadPath: () => path.join(__dirname, 'desktop-bubble-preload.js'),
       });
-      desktopBubbleMod.register(ipcMain, { diag });
-      diag('desktop-bubble 模块已挂载（5 通道：get / set / cmd / toggle / move）');
-      // 按设置同步存续（默认关闭 → 此行为空操作）
-      desktopBubbleMod.applyBubbleOn();
+      desktopBubbleMod.register(ipcMain);
+      diag('desktop-bubble 模块已挂载（4 通道：get / activate / move / minimizeMain）');
+      // 启动时同步一次（正常启动主窗未最小化 → 空操作；异常恢复场景可纠偏）
+      desktopBubbleMod.syncVisibility();
     } catch (err) {
-      diag('desktop-bubble 模块挂载失败（桌面球不可用）: ' + (err && err.message));
+      diag('desktop-bubble 模块挂载失败（桌面图标不可用）: ' + (err && err.message));
     }
 
     // v2.2：userData 迁移回退等通知推给渲染层 toast（渲染层监听 window.api.onAppNotice）

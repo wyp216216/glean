@@ -2,25 +2,24 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <title>Glean 桌面球</title>
+  <title>Glean 桌面图标</title>
   <!-- CSP 与主窗同口径（禁内联 / 禁 CDN）；本窗只加载本地样式与脚本。
-       ★ 复用主窗的 styles.css：白拿 18 主题变量表 + 既有 Token（零字面色值口径由主窗门禁继续把守）。
-         主窗专属选择器在本窗不匹配即不生效，无副作用。 -->
+       ★ 复用主窗的 styles.css：白拿 18 主题变量表；主窗专属选择器在本窗不匹配即不生效。 -->
   <meta http-equiv="Content-Security-Policy"
         content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; script-src 'self'">
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="desktop-bubble.css">
 </head>
 <body data-theme="paper">
-  <!-- v2.18 M9 二期（V18-10）：桌面悬浮球 —— 独立置顶窗体。
-       ★ 命名一律 `dbubble*` / `bubble*`（禁 fab 词干，延续 M9 一期口径）。
-       ★ 动作真源不在这里 —— 点条目只发 id 给主进程 → 主窗从 CMD_ITEMS 解析执行。 -->
-  <div id="dbubble" class="dbubble">
-    <button type="button" id="dbubble-ball" class="dbubble-ball"
-            aria-label="快捷动作（桌面球，可拖动移动位置）" aria-haspopup="true" aria-expanded="false"
-            title="快捷动作 · 拖动可移动位置">&#10022;</button>
-    <div id="dbubble-ring" class="dbubble-ring" role="toolbar" aria-label="快捷动作（桌面球）"></div>
-  </div>
+  <!-- v2.18 M9 二期【修订版】：桌面客户端图标。
+       ★ 形态 = 应用图标（复用 build/icon.png），非圆形符号球。
+       ★ 作用 = 点击还原被最小化的主窗（无动作环、无快捷动作）。
+       ★ 显示 = 仅主窗最小化时（由主进程驱动球窗存续，本页不管显隐）。 -->
+  <button type="button" id="dbubble-icon" class="dbubble-icon"
+          aria-label="展开 Glean 客户端（当前已最小化）"
+          title="点击展开 Glean">
+    <img id="dbubble-img" class="dbubble-img" src="build/icon.png" alt="Glean" draggable="false">
+  </button>
   <script src="desktop-bubble.js"></script>
 </body>
 </html>

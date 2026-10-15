@@ -83,6 +83,7 @@ const R = readSrc('renderer.js');
 const H = readSrc('index.html');
 const S = readSrc('styles.css');
 const M = readSrc('main.js');
+const PR = readSrc('preload.js');
 // 判据只看「声明」不看「注释」——留痕注释里出现的退役名属正当记录（派单稿 §1.3 要求写）
 const jsNC = (s) => String(s == null ? '' : s).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
 const cssNC = (s) => String(s == null ? '' : s).replace(/\/\*[\s\S]*?\*\//g, '');
@@ -1128,10 +1129,13 @@ hasTeeth('J10 反注册函数在场（改名须翻红）',
   M, repAll(M, 'function m10UnregisterOccupied()', 'function m10UnregisterOccupiedX()'));
 
 // ============================================================================
-section('K. ★ v2.18 M9 二期新增面：桌面悬浮球（V18-10 二期 · 独立置顶窗体 + 动作转发）');
+section('K. ★ v2.18 M9 二期【修订版】：桌面客户端图标（V18-10 · 独立置顶窗体 + 还原主窗）');
 // ============================================================================
-// 口径（用户 2026-10-15 拍板）：A③ 不做前台全屏检测（即不自动让位）/ C 默认关闭 / D 不做系统托盘。
-//   ★ 本段只钉「结构性事实」（存在性 / 计数 / 联动 / 真源唯一），不钉视觉细节（那归真机探针 H 段）。
+// ★★ 口径变更（用户 2026-10-15 晚 二次拍板，推翻同日早些时候的「动作环」口径）：
+//   ① 样式 = **客户端应用图标**（复用 build/icon.png），不是圆形符号球；
+//   ② 作用 = 点击**还原（restore + focus）被最小化的主窗**（原动作环/DBUBBLE_CAPS/CMD_ITEMS 转发整族退役）；
+//   ③ 触发 = **仅主窗最小化时显示**（restore/show/focus/closed → 隐藏），无用户开关（desktopBubbleOn 退役）。
+//   ★ 本段只钉「结构性事实」（存在性 / 计数 / 联动 / 真源唯一），不钉视觉细节（那归真机探针）。
 const DB_MOD = readSrc('desktop-bubble/index.js');
 const DB_HTML = readSrc('desktop-bubble.html');
 const DB_JS = readSrc('desktop-bubble.js');
@@ -1142,25 +1146,32 @@ const PKG_RAW = readSrc('package.json');
 ok(/require\('\.\/desktop-bubble\/index'\)\.createDesktopBubble\(/.test(jsNC(M)),
   'K1 ★ main.js 挂载 desktop-bubble/index（require + createDesktopBubble）');
 {
-  // 球窗是 main.js 内**第 3 处** new BrowserWindow（前两处：打印窗口 :1682 / 主窗 :2429）。
-  //   ★ 球窗的 new BrowserWindow 落在**模块内**（desktop-bubble/index.js）而非 main.js ——
-  //     因为模块持有 createDesktopBubble 闭包；main.js 侧只 require + register。
+  // 球窗的 new BrowserWindow 落在**模块内**（desktop-bubble/index.js）而非 main.js ——
+  //   因为模块持有 createDesktopBubble 闭包；main.js 侧只 require + register。
   const mMainWin = (jsNC(M).match(/new BrowserWindow\(/g) || []).length;
   ok(mMainWin === 2, 'K2 ★ main.js 内 new BrowserWindow 计数 === 2（打印窗 + 主窗；球窗不在 main.js）', 'count=' + mMainWin);
   const dBWin = (jsNC(DB_MOD).match(/new BrowserWindow\(/g) || []).length;
   ok(dBWin === 1, 'K3 ★ 球窗 new BrowserWindow 落在 desktop-bubble 模块内（恰好 1 处）', 'count=' + dBWin);
 }
 
-// ---- K4 置顶 / 不占任务栏 / 无边框透明（口径 A③ 的窗体形态）----
+// ---- K4 置顶 / 不占任务栏 / 无边框透明（窗体形态）----
 {
   const c = jsNC(DB_MOD);
   ok(/alwaysOnTop:\s*true/.test(c) && /setAlwaysOnTop\(true,\s*'screen-saver'\)/.test(c),
     'K4a ★ 置顶：alwaysOnTop:true + setAlwaysOnTop(true,"screen-saver")（盖普通窗）');
   ok(/skipTaskbar:\s*true/.test(c), 'K4b ★ 不占任务栏：skipTaskbar:true');
   ok(/frame:\s*false/.test(c) && /transparent:\s*true/.test(c),
-    'K4c ★ 无边框 + 透明底（球是自己画的圆）');
-  ok(!/isFullScreen|getPrimaryDisplay\(\).*workAreaSize[\s\S]{0,80}foregroundWindow/.test(c),
-    'K4d ★ 口径 A③ 兑现：模块内**无**前台全屏检测（不做自动让位）');
+    'K4c ★ 无边框 + 透明底（图标自己画）');
+  ok(/resizable:\s*false/.test(c) && /movable:\s*true/.test(c),
+    'K4d ★ 不可缩放 + 可拖动（图标能拖到任意角落）');
+  // ★★ 窗体边长必须与图标视觉边长同口径（新口径：80 = 64 图标 + 8×2 留白）
+  ok(/const BUBBLE_WIN = 80/.test(c) && /const BUBBLE_ICON = 64/.test(c),
+    'K4e ★★ 几何常量：BUBBLE_WIN = 80 / BUBBLE_ICON = 64（图标 64 + 四周 8 留白）');
+  ok(/width:\s*BUBBLE_WIN/.test(c) && /height:\s*BUBBLE_WIN/.test(c),
+    'K4f ★ 窗体 width/height 引用 BUBBLE_WIN（同口径，防两处硬编码漂移）');
+  // ★ 旧口径整族退役：无 ignoreMouseEvents 穿透（那是「透明空区不挡桌面」为大窗留的）
+  ok(!/setIgnoreMouseEvents/.test(c),
+    'K4g ★★ 旧口径整族退役：模块内**无** setIgnoreMouseEvents 穿透（窗口 ≡ 图标，无需穿透）');
 }
 
 // ---- K5 红线复钉：main.js handle 计数仍 === 33 ----
@@ -1169,75 +1180,127 @@ ok(/require\('\.\/desktop-bubble\/index'\)\.createDesktopBubble\(/.test(jsNC(M))
   ok(hc === 33, 'K5 ★★ main.js ipcMain.handle( 计数仍 === 33（新通道全在模块内 register）', 'count=' + hc);
 }
 
-// ---- K6 白名单四件套（白名单无兜底 → 缺一条即不进包）----
+// ---- K5b 通道面：4 条 handle + 3 条 on（不动 handle 计数）----
+{
+  const c = jsNC(DB_MOD);
+  ok(/ipcMain\.handle\('desktopBubble:get'/.test(c)
+    && /ipcMain\.handle\('desktopBubble:activate'/.test(c)
+    && /ipcMain\.handle\('desktopBubble:move'/.test(c)
+    && /ipcMain\.handle\('desktopBubble:minimizeMain'/.test(c),
+    'K5b ★ 4 条 handle 通道在场（get / activate / move / minimizeMain）');
+  ok(/\bon\('desktopBubble:persistPos'/.test(c) && /\bon\('desktopBubble:theme'/.test(c),
+    'K5c ★ 2 条关键 on 通道在场（persistPos 落盘 / theme 主题转推）');
+  // ★ 计数钉：模块内 handle 恰好 4 条（防有人再加通道却忘了同步本门禁）
+  const mh = (c.match(/ipcMain\.handle\(/g) || []).length;
+  ok(mh === 4, 'K5d ★★ 模块内 ipcMain.handle 计数 === 4（新通道必须同步本门禁）', 'count=' + mh);
+}
+
+// ---- K6 白名单六件套（白名单无兜底 → 缺一条即不进包）----
 {
   let j = null; try { j = JSON.parse(PKG_RAW); } catch (_) { j = null; }
   const filesArr = (j && j.build && j.build.files) || [];
-  const need = ['desktop-bubble/**', 'desktop-bubble.html', 'desktop-bubble.css', 'desktop-bubble.js', 'desktop-bubble-preload.js'];
+  const need = ['desktop-bubble/**', 'desktop-bubble.html', 'desktop-bubble.css', 'desktop-bubble.js', 'desktop-bubble-preload.js', 'build/icon.png'];
   const miss = need.filter((p) => filesArr.indexOf(p) < 0);
-  ok(miss.length === 0, 'K6 ★★ build.files 白名单含桌面球五件（目录 + 4 根文件）', miss.length ? 'missing=' + miss.join(',') : 'all present');
+  ok(miss.length === 0, 'K6 ★★ build.files 白名单含桌面球五件 + build/icon.png（球窗 HTML 引用图标）', miss.length ? 'missing=' + miss.join(',') : 'all present');
 }
 
-// ---- K7 / K8 动作真源唯一（球窗只发 id；主窗从 CMD_ITEMS 执行）----
-ok(/CMD_ITEMS\.find\(\(c\) => c && c\.id === id\)/.test(jsNC(R)) && /it\.run\(\)/.test(jsNC(R)),
-  'K7 ★★ 主窗 app:bubble-cmd → 从 CMD_ITEMS 解析并 run()（动作真源唯一，球窗不另建动作表）');
+// ---- K7 图标形态：HTML 引用 build/icon.png（客户端图标）----
+ok(/<img[^>]+id="dbubble-img"[^>]+src="build\/icon\.png"/.test(DB_HTML.replace(/\s+/g, ' ')),
+  'K7 ★ 球窗 HTML 用 <img src="build/icon.png"> 呈现客户端图标（非 CSS 画圆）');
+ok(/aria-label="[^"]*展开[^"]*"/.test(DB_HTML) || /title="[^"]*展开[^"]*"/.test(DB_HTML),
+  'K7b ★ 图标带可访问语义（aria-label / title 声明「点击展开客户端」）');
+
+// ---- K8 点击 = 还原主窗（新口径唯一动作）----
+ok(/window\.api\.dbActivate\(\)/.test(jsNC(DB_JS)),
+  'K8 ★ 球窗点击 → window.api.dbActivate()（唯一动作）');
+ok(/ipcMain\.handle\('desktopBubble:activate'[\s\S]{0,120}?activateMainWindow\(\)/.test(jsNC(DB_MOD)),
+  'K8b ★ activate 通道 → activateMainWindow()（主进程收口）');
 {
-  // 球窗侧只允许「发 id」——不得出现任何 run/执行逻辑（它是独立进程，run 操作的是主窗 DOM）
-  const dj = jsNC(DB_JS);
-  ok(/window\.api\.dbCmd\(id\)/.test(dj) && !/\bit\.run\b|CMD_ITEMS/.test(dj),
-    'K8 ★★ 球窗只发 id（window.api.dbCmd），零 run / 零 CMD_ITEMS 副本');
-  // 球窗 DB_CAPS 与主窗 DBUBBLE_CAPS 必须同集合（防两侧漂移）
-  const mCap = (R.match(/const DBUBBLE_CAPS = \[([^\]]*)\]/) || [])[1] || '';
-  const dCap = (DB_JS.match(/const DB_CAPS = \[([^\]]*)\]/) || [])[1] || '';
-  const norm = (s) => s.split(',').map((x) => x.trim().replace(/^['"]|['"]$/g, '')).filter(Boolean).sort().join('|');
-  ok(mCap && dCap && norm(mCap) === norm(dCap),
-    'K8b ★ 球窗 DB_CAPS 与主窗 DBUBBLE_CAPS 同集合（防双真源漂移）', 'main=' + norm(mCap) + ' ball=' + norm(dCap));
+  const c = jsNC(DB_MOD);
+  ok(/w\.restore\(\)/.test(c) && /w\.focus\(\)/.test(c),
+    'K8c ★★ activateMainWindow：restore() + focus()（还原并聚焦被最小化的主窗）');
 }
+// ★★ 旧口径整族退役：不得再有任何动作环/动作转发痕迹
+ok(!/CMD_ITEMS/.test(jsNC(DB_JS)) && !/\.run\(\)/.test(jsNC(DB_JS)) && !/dbCmd/.test(jsNC(DB_JS)) && !/dbCmd/.test(jsNC(DB_PRELOAD)),
+  'K8d ★★ 旧动作环整族退役：球窗侧零 CMD_ITEMS / 零 run / 零 dbCmd 转发');
 
-// ---- K9 主题联动（球窗独立进程，不继承 body.dataset.theme）----
-ok(/bubbleTheme\(effectiveTheme\(\)\)/.test(jsNC(R)),
-  'K9a ★ 主窗在切主题收口点下发解析后的主题（applyTitleBarOverlay → bubbleTheme）');
-ok(/pushTheme\(theme\)/.test(jsNC(DB_MOD)) && /webContents\.send\('app:theme-changed'/.test(jsNC(DB_MOD)),
-  'K9b ★ 主进程把主题转推球窗（app:theme-changed）');
-ok(/onThemeChanged/.test(jsNC(DB_PRELOAD)) && /applyTheme\(th\)/.test(jsNC(DB_JS)),
-  'K9c ★ 球窗订阅并应用主题（preload onThemeChanged → body.dataset.theme）');
+// ---- K9 显示条件：仅主窗最小化时（minimize/restore 事件驱动）----
+{
+  const c = jsNC(DB_MOD);
+  ok(/function shouldShow\(\)[\s\S]{0,260}?isMinimized\(\)/.test(c),
+    'K9a ★★ shouldShow()：唯一判定源 = 主窗 isMinimized()');
+  ok(/function syncVisibility\(\)[\s\S]{0,120}?shouldShow\(\)[\s\S]{0,80}?ensureBubbleWindow\(\)[\s\S]{0,80}?closeBubbleWindow\(\)/.test(c),
+    'K9b ★★ syncVisibility()：最小化 → ensureBubbleWindow / 否则 → closeBubbleWindow（双分支）');
+  const m = jsNC(M);
+  ok(/win\.on\('minimize'/.test(m) && /win\.on\('restore'/.test(m),
+    'K9c ★★ main.js 主窗 minimize / restore 两事件订阅在场');
+  ok(/win\.on\('minimize'[\s\S]{0,120}?syncBubble\(\)/.test(m) && /win\.on\('restore'[\s\S]{0,120}?syncBubble\(\)/.test(m),
+    'K9d ★★ minimize/restore 事件体内调用 syncBubble()（→ syncVisibility）');
+  ok(/win\.on\('show',\s*syncBubble\)/.test(m) && /win\.on\('focus',\s*syncBubble\)/.test(m),
+    'K9e ★ show/focus 作兜底同步（进入前最小化 → 纠偏）');
+}
 
 // ---- K10 生命周期联动（主窗关 → 球窗关；否则 app 不退出）----
 ok(/desktopBubbleMod\.closeWindow\(\)/.test(jsNC(M)),
   'K10 ★★ 主窗 closed → 球窗一并 close（否则 window-all-closed 不触发 → app 永不退出）');
 
-// ---- K11 默认关闭口径（C）----
-ok(/desktopBubbleOn:\s*false/.test(jsNC(M)), 'K11 ★ 口径 C 兑现：main.js defaults desktopBubbleOn === false（默认关闭）');
-ok(/\{ on: v \}/.test(jsNC(R)) && /bubbleDesktopSet/.test(jsNC(R)),
-  'K11b 设置页「桌面悬浮球」开关即时落盘并通知主进程（applyBubbleOn 唯一收口）');
+// ---- K11 无用户开关（desktopBubbleOn 退役）----
+{
+  const m = jsNC(M);
+  ok(!/desktopBubbleOn/.test(m), 'K11 ★★ 退役钉：main.js 内**无** desktopBubbleOn（显示条件由 minimize 驱动，不走用户设置）');
+  ok(/desktopBubblePos:\s*null/.test(m), 'K11b ★ 位置记忆键保留：main.js defaults desktopBubblePos === null（首次默认右下角）');
+  ok(/ipcMain\.on\('desktopBubble:persistPos'/.test(jsNC(DB_MOD)) && /desktopBubblePos = p/.test(jsNC(DB_MOD)),
+    'K11c ★ 拖拽结束 → persistPos 落盘 settings.desktopBubblePos（主进程唯一写点）');
+  // ★ 渲染层/预加载层不得再有旧开关调用面
+  ok(!/bubbleDesktopSet|bubbleDesktopGet|bubbleSync|onBubbleCmd|pushDesktopBubbleSync/.test(jsNC(R)),
+    'K11d ★★ 渲染层无旧开关调用面（bubbleDesktopSet/Get/Sync/onBubbleCmd/pushDesktopBubbleSync 全退役）');
+  ok(!/bubbleDesktopSet|bubbleDesktopGet|bubbleSync|onBubbleCmd/.test(jsNC(PR)),
+    'K11e ★★ preload 无旧开关桥接面（仅保留 bubbleTheme）');
+  ok(/bubbleTheme:\s*\(theme\)\s*=>\s*ipcRenderer\.send\('desktopBubble:theme'/.test(jsNC(PR)),
+    'K11f ★ preload 保留 bubbleTheme（→ desktopBubble:theme，供球窗主题联动）');
+}
 
 // ---- K12 决策：不做系统托盘（D）----
 ok(!new RegExp('Tray').test(jsNC(M)) && !new RegExp('new\\s+Tray\\(').test(jsNC(DB_MOD)),
   'K12 ★ 口径 D 兑现：桌面球模块与 main.js 均**无**系统托盘（Tray）');
+
+// ---- K13 主题联动接缝（球窗独立进程，不继承 body.dataset.theme）----
+ok(/bubbleTheme\(effectiveTheme\(\)\)/.test(jsNC(R)),
+  'K13a ★ 主窗在切主题收口点下发解析后的主题（applyTitleBarOverlay → bubbleTheme）');
+ok(/ipcMain\.on\('desktopBubble:theme'/.test(jsNC(DB_MOD)) && /pushTheme\(theme\)/.test(jsNC(DB_MOD)),
+  'K13b ★★ 主进程挂 desktopBubble:theme 监听 → pushTheme（★ 接缝必须落在 register 内，不能只靠返回值）');
+ok(/webContents\.send\('app:theme-changed'/.test(jsNC(DB_MOD)),
+  'K13c ★ 主进程把主题转推球窗（app:theme-changed）');
+ok(/onThemeChanged/.test(jsNC(DB_PRELOAD)) && /applyTheme\(th\)/.test(jsNC(DB_JS)),
+  'K13d ★ 球窗订阅并应用主题（preload onThemeChanged → body.dataset.theme）');
 
 // ---- 模块纯净性（与 tools/*.js 同纪律的放宽版：允许 require electron，但不得 require 第三方）----
 {
   const reqs = (jsNC(DB_MOD).match(/require\('([^']+)'\)/g) || [])
     .map((s) => s.replace(/require\('|'\)/g, ''))
     .filter((m) => !m.startsWith('.') && m !== 'electron' && m !== 'path');
-  ok(reqs.length === 0, 'K13 模块无第三方依赖（只允许 ./ / electron / path）', reqs.length ? 'extra=' + reqs.join(',') : 'none');
+  ok(reqs.length === 0, 'K14 模块无第三方依赖（只允许 ./ / electron / path）', reqs.length ? 'extra=' + reqs.join(',') : 'none');
 }
 
-// ---- 纯逻辑单测（normalizePos / normalizeOn / clampPos，require 真跑）----
+// ---- 纯逻辑单测（normalizePos / clampPos / defaultPos，require 真跑）----
 {
   let mod = null;
   try { mod = require('./desktop-bubble/index'); } catch (_) { mod = null; }
-  ok(!!mod && typeof mod.normalizePos === 'function' && typeof mod.normalizeOn === 'function' && typeof mod.clampPos === 'function',
-    'K14 ★ 纯逻辑区可 require（导出 normalizePos / normalizeOn / clampPos）');
+  ok(!!mod && typeof mod.normalizePos === 'function' && typeof mod.clampPos === 'function' && typeof mod.defaultPos === 'function',
+    'K15 ★ 纯逻辑区可 require（导出 normalizePos / clampPos / defaultPos）');
   if (mod) {
-    ok(mod.normalizeOn(undefined) === false && mod.normalizeOn(null) === false && mod.normalizeOn(false) === false && mod.normalizeOn(true) === true,
-      'K14a ★ normalizeOn：**默认关闭**（只有显式 true 才开）');
     ok(mod.normalizePos(null) === null && mod.normalizePos({ left: NaN, top: 1 }) === null && mod.normalizePos('x') === null,
-      'K14b ★ normalizePos：坏输入 → null（回落默认位置）');
+      'K15a ★ normalizePos：坏输入（null/NaN/字符串）→ null（回落默认位置）');
     ok(JSON.stringify(mod.normalizePos({ left: 12.6, top: -3.2 })) === JSON.stringify({ left: 13, top: -3 }),
-      'K14c normalizePos：取整（round）');
-    const c = mod.clampPos({ left: -50, top: 99999 }, { width: 1000, height: 800 });
-    ok(c && c.left === 0 && c.top === 800 - 56, 'K14d ★ clampPos：夹进工作区（左 0 / 下半界 = height - 56）', JSON.stringify(c));
+      'K15b normalizePos：取整（round）');
+    const c1 = mod.clampPos({ left: -50, top: 99999 }, { width: 1000, height: 800 });
+    ok(c1 && c1.left === 0 && c1.top === 800 - mod.BUBBLE_WIN,
+      'K15c ★ clampPos：夹进工作区（左 0 / 下界 = height - BUBBLE_WIN）', JSON.stringify(c1));
+    const c2 = mod.defaultPos({ width: 1000, height: 800 });
+    ok(c2 && c2.left === 1000 - mod.BUBBLE_WIN - 24 && c2.top === 800 - mod.BUBBLE_WIN - 24,
+      'K15d ★ defaultPos：默认落右下角（margin 24）', JSON.stringify(c2));
+    ok(mod.BUBBLE_WIN === 80 && mod.BUBBLE_ICON === 64,
+      'K15e ★ 导出几何常量（BUBBLE_WIN=80 / BUBBLE_ICON=64）');
   }
 }
 
@@ -1248,28 +1311,45 @@ hasTeeth('K5 main.js handle 计数 33（多注册一条即翻红）',
 hasTeeth('K10 主窗 closed → 关闭球窗（删掉即翻红）',
   (src) => /desktopBubbleMod\.closeWindow\(\)/.test(jsNC(src)),
   M, repAll(M, 'desktopBubbleMod.closeWindow()', 'desktopBubbleModCLOSEX()'));
-hasTeeth('K11 desktopBubbleOn 默认 false（改 true 即翻红）',
-  (src) => /desktopBubbleOn:\s*false/.test(jsNC(src)),
-  M, repAll(M, 'desktopBubbleOn: false', 'desktopBubbleOn: true'));
-hasTeeth('K7 动作真源唯一：主窗从 CMD_ITEMS 解析（去掉 find 即翻红）',
-  (src) => /CMD_ITEMS\.find\(\(c\) => c && c\.id === id\)/.test(jsNC(src)),
-  R, repAll(R, 'CMD_ITEMS.find((c) => c && c.id === id)', 'CMD_ITEMSLOOKUPX((c) => c && c.id === id)'));
-hasTeeth('K9a 主题联动下发（改名即翻红）',
-  (src) => /bubbleTheme\(effectiveTheme\(\)\)/.test(jsNC(src)),
-  R, repAll(R, 'bubbleTheme(effectiveTheme())', 'bubbleThemeX(effectiveTheme())'));
 hasTeeth('K4a 置顶窗体（去掉 alwaysOnTop 即翻红）',
   (src) => /alwaysOnTop:\s*true/.test(jsNC(src)),
   DB_MOD, repAll(DB_MOD, 'alwaysOnTop: true', 'alwaysOnTop: false'));
-hasTeeth('K14a normalizeOn 默认关闭（改口径即翻红）',
-  (src) => /function normalizeOn\(v\) \{[\s\S]{0,80}?return v === true;/.test(jsNC(src)),
-  DB_MOD, repAll(DB_MOD, 'return v === true;', 'return v !== false;'));
+hasTeeth('K4e 几何常量 BUBBLE_WIN=80 / BUBBLE_ICON=64（改值即翻红）',
+  (src) => /const BUBBLE_WIN = 80/.test(jsNC(src)) && /const BUBBLE_ICON = 64/.test(jsNC(src)),
+  DB_MOD, repAll(DB_MOD, 'const BUBBLE_WIN = 80;', 'const BUBBLE_WIN = 240;'));
+hasTeeth('K4g 旧口径穿透退役（加回 setIgnoreMouseEvents 即翻红）',
+  (src) => !/setIgnoreMouseEvents/.test(jsNC(src)),
+  DB_MOD, repAll(DB_MOD, 'try { bubbleWin.setAlwaysOnTop(true', 'try { bubbleWin.setIgnoreMouseEvents(true, { forward: true }); } catch {}\n    try { bubbleWin.setAlwaysOnTop(true'));
+hasTeeth('K8c activateMainWindow restore+focus（去掉 restore 即翻红）',
+  (src) => /w\.restore\(\)/.test(jsNC(src)) && /w\.focus\(\)/.test(jsNC(src)),
+  DB_MOD, repAll(DB_MOD, 'w.restore()', 'wRESTOREX()'));
+hasTeeth('K9a shouldShow 判定源 = isMinimized（改成恒 true 即翻红）',
+  (src) => /function shouldShow\(\)[\s\S]{0,260}?isMinimized\(\)/.test(jsNC(src)),
+  DB_MOD, repAll(DB_MOD, 'return typeof w.isMinimized === \'function\' && w.isMinimized();', 'return true;'));
+hasTeeth('K9c 主窗 minimize 事件订阅（改名即翻红）',
+  (src) => /win\.on\('minimize'/.test(jsNC(src)),
+  M, repAll(M, "win.on('minimize'", "win.on('minimizeX'"));
+hasTeeth('K11 desktopBubbleOn 已退役（加回即翻红）',
+  (src) => !/desktopBubbleOn/.test(jsNC(src)),
+  M, repAll(M, 'desktopBubblePos: null,', 'desktopBubblePos: null, desktopBubbleOn: false,'));
+hasTeeth('K13b 主题接缝落在 register 内（删监听即翻红）',
+  (src) => /ipcMain\.on\('desktopBubble:theme'/.test(jsNC(src)),
+  DB_MOD, repAll(DB_MOD, "ipcMain.on('desktopBubble:theme'", "ipcMainONX('desktopBubble:theme'"));
 hasTeeth('K6 白名单含 desktop-bubble（去掉即翻红）',
   (src) => {
     let j = null; try { j = JSON.parse(src); } catch (_) { return false; }
     return ((j.build && j.build.files) || []).indexOf('desktop-bubble/**') >= 0;
   },
   PKG_RAW, repAll(PKG_RAW, '"desktop-bubble/**",', ''));
-
+hasTeeth('K6b 白名单含 build/icon.png（去掉即翻红）',
+  (src) => {
+    let j = null; try { j = JSON.parse(src); } catch (_) { return false; }
+    return ((j.build && j.build.files) || []).indexOf('build/icon.png') >= 0;
+  },
+  PKG_RAW, repAll(PKG_RAW, '"build/icon.png",', ''));
+hasTeeth('K15c clampPos 下界 = height - BUBBLE_WIN（改成硬编码即翻红）',
+  (src) => /const maxY = Math\.max\(0, \(bounds\.height \|\| 0\) - BUBBLE_WIN\);/.test(jsNC(src)),
+  DB_MOD, repAll(DB_MOD, 'const maxY = Math.max(0, (bounds.height || 0) - BUBBLE_WIN);', 'const maxY = Math.max(0, (bounds.height || 0) - 240);'));
 // ============================================================================
 console.log('\n============================================');
 console.log('  侧栏折叠门禁（v2.16 M3-a + v2.18 M1/M2/M9/M9二期/M10/M11 重基线）：' + pass + ' 通过 / ' + fail + ' 失败（有牙自证 ' + teeth + ' 处，skip ' + skip + '）');
