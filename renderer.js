@@ -6500,6 +6500,8 @@ function renderAiActs() {
     b.title = it.label;
     b.setAttribute('aria-label', it.label);
     b.addEventListener('click', (e) => { e.stopPropagation(); try { it.run(); } catch (_) {} });
+    // v2.18 M11（V18-09 二期）：删除文档条目沿用「无当前文档 → 禁用」语义（原顶排 #ai-del-doc 的 disabled 态）。
+    if (it.id === 'deldoc' && !currentRel) b.disabled = true;
     box.appendChild(b);
   }
 }
@@ -8647,9 +8649,15 @@ function clearAiRefs() {
   renderAiRefsRow();
 }
 // B：AI 面板「删除文档」禁用态——无当前文档时禁用（验收 8：不出现「点了没反应」）
+// v2.18 M11（V18-09 二期）：删除文档入口已从顶排迁入 #ai-acts（AI_ACT_ITEMS 渲染）。
+//   禁用态改由**数据属性**表达，renderAiActs 每次重建时读它落 disabled（不再 querySelector 顶排旧 id）。
 function syncAiDocActions() {
-  const b = document.getElementById('ai-del-doc');
-  if (b) b.disabled = !currentRel;
+  // 顶排旧按钮已删（v2.18 M11）；若其它版本残留则兼容处理
+  const legacy = document.getElementById('ai-del-doc');
+  if (legacy) legacy.disabled = !currentRel;
+  // 活动栏内的删除条目：无当前文档 → 置 disabled（renderAiActs 重建时也读同一标志）
+  const act = document.querySelector('#ai-acts .ai-act[data-act="deldoc"]');
+  if (act) act.disabled = !currentRel;
 }
 
 // ---------- 块 A：专家选择器 ----------
@@ -9547,10 +9555,9 @@ async function runAiDeleteDoc() {
 }
 
 // ---------- v2.10 事件绑定与初始化 ----------
-el('ai-lib-btn').addEventListener('click', (e) => { e.stopPropagation(); openAiLibManager(); });
-el('ai-refs-btn').addEventListener('click', (e) => { e.stopPropagation(); openAiRefPicker(); });
-el('ai-new-doc').addEventListener('click', (e) => { e.stopPropagation(); runAiNewDoc(); });
-el('ai-del-doc').addEventListener('click', (e) => { e.stopPropagation(); runAiDeleteDoc(); });
+// v2.18 M11（V18-09 二期）：顶排 4 个动作按钮（技能库 / 引用文件 / 新建文档 / 删除文档）已迁入
+//   #ai-acts 活动栏（AI_ACT_ITEMS 单一真源，逐 id 同名 run()）→ 此处不再绑定顶排旧 id
+//   （否则 el('ai-lib-btn') 取不到 → 空引用抛错）。四动作的绑定现在**唯一**在 renderAiActs。
 el('ai-agent-sel').addEventListener('change', (e) => {
   aiAgentSel = e.target.value || '';
   persist({ aiAgent: aiAgentSel });

@@ -280,14 +280,13 @@
         <button id="ai-cfg" class="icon-btn" title="AI 设置（接口地址 / 模型名 / ApiKey）">⚙</button>
         <button id="ai-collapse" class="icon-btn" title="折叠成图标条">»</button>
       </div>
-      <!-- v2.10 块 A/B/C：专家选择器 + 技能库 + 引用文件 + AI 新建/删除文档（全部只长在 AI 面板内） -->
+      <!-- v2.10 块 A/B/C：专家选择器（全部只长在 AI 面板内） -->
+      <!-- v2.18 M11（V18-09 二期）：原顶排的 4 个动作按钮（技能库 / 引用文件 / 新建文档 / 删除文档）
+           已**迁入右缘活动栏 #ai-acts**（AI_ACT_ITEMS 单一真源，逐 id 同名）——顶排只留专家选择 + 状态。
+           ★ 该 4 项在 #ai-acts 里同在（id 见 renderer.js AI_ACT_ITEMS），单一入口不再并存。 -->
       <div id="ai-agent-row" class="ai-agent-row">
         <label class="ai-agent-label" for="ai-agent-sel">专家</label>
         <select id="ai-agent-sel" title="选择专家：人设提示词来自 glean-ai/agents&#47;*.md"></select>
-        <button id="ai-lib-btn" type="button" title="管理技能库（专家 / 技能 / 参考资料；双击条目可编辑）">技能库</button>
-        <button id="ai-refs-btn" type="button" title="引用库内或本地 md 文档进本次对话">引用文件</button>
-        <button id="ai-new-doc" type="button" title="AI 生成一篇新文档（确认后才落盘）">新建文档</button>
-        <button id="ai-del-doc" type="button" title="把当前文档移入系统回收站（可恢复）">删除文档</button>
       </div>
       <div id="ai-refs-row" class="ai-refs-row hidden"></div>
       <div id="ai-quick" class="ai-quick">

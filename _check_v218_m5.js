@@ -332,7 +332,12 @@ section('J. 反向钉（旧行为不得被本次改动带走）');
     ok(new RegExp("el\\('" + id + "'\\)").test(R), 'J3 .ai-rail 绑定仍在 #' + id);
   }
   for (const id of ['ai-lib-btn', 'ai-refs-btn', 'ai-new-doc', 'ai-del-doc']) {
-    ok(H.indexOf('id="' + id + '"') >= 0, 'J4 顶排按钮 #' + id + ' 未迁移（随二期）');
+    // ★ v2.18 M11（V18-09 二期）：语义反转 —— 原「顶排按钮未迁移（随二期）」为做壳期临时态；
+    //   二期已迁 → 改为**正向钉**：顶排（.ai-head / #ai-agent-row）内**不得再有**这 4 个 id。
+    const headBlock = between(H, 'class="ai-head"', 'id="ai-acts"');
+    const rowBlock = between(H, 'id="ai-agent-row"', '</div>');
+    ok(headBlock.indexOf('id="' + id + '"') < 0 && rowBlock.indexOf('id="' + id + '"') < 0,
+      'J4(二期) 顶排已无 #' + id + '（已迁入 #ai-acts 单一入口）');
   }
   ok(/\.ai-head \{[\s\S]{0,300}?height: 44px;/.test(CSS), 'J5 .ai-head 仍 44px（未动）');
   ok(H.indexOf('id="syntax-img-hint"') >= 0 && H.indexOf('id="ai-scope"') >= 0, 'J6 #syntax-img-hint / #ai-scope 仍在（V18-08 未做上移）');
@@ -397,8 +402,9 @@ hasTeeth('I2 无语义色 token', (s) => !/--(success|ok|good|green)\s*:/.test(s
   CSS, CSS + '\n:root { --success: #0f0; }\n');
 hasTeeth('J1 .ai-rail 默认隐藏', (s) => /\.ai-rail \{[\s\S]{0,300}?display: none;/.test(s),
   CSS, repAll(CSS, '.ai-rail {\n  display: none;', '.ai-rail {\n  display: flex;'));
-hasTeeth('J4 顶排按钮未迁移', (s) => s.indexOf('id="ai-new-doc"') >= 0,
-  H, repAll(H, 'id="ai-new-doc"', 'id="ai-new-doc-x"'));
+hasTeeth('J4(二期) 顶排已无 #ai-new-doc（塞回顶排须翻红）',
+  (s) => between(s, 'class="ai-head"', 'id="ai-acts"').indexOf('id="ai-new-doc"') < 0,
+  H, repAll(H, '<select id="ai-agent-sel"', '<button id="ai-new-doc"></button><select id="ai-agent-sel"'));
 
 // ==========================================================================
 console.log('\n================ 汇总 ================');
