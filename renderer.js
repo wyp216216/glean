@@ -6490,9 +6490,11 @@ function cloudFmtTime(ms) {
   try { return new Date(n).toLocaleString('zh-CN', { hour12: false }); } catch (_) { return '尚未同步'; }
 }
 
-function cloudEntryRow(e) {
+function cloudEntryRow(e, kind, onTrust) {
+  const k = kind || e.kind || '';
+  const trusted = cloudTrusted(k, e.id);
   const card = document.createElement('div');
-  card.className = 'cloud-card' + (e.invalid ? ' invalid' : '');
+  card.className = 'cloud-card' + (e.invalid ? ' invalid' : '') + (trusted ? ' on' : '');
   card.dataset.id = e.id || '';
   const head = document.createElement('div');
   head.className = 'cloud-head';
@@ -6528,6 +6530,34 @@ function cloudEntryRow(e) {
   if (e.handlerRef) foot.appendChild(mkToolMetaKV('实现', e.handlerRef));
   if (e.minAppVersion) foot.appendChild(mkToolMetaKV('要求版本', e.minAppVersion));
   card.appendChild(foot);
+  // v2.18 M7（V18-06）：启用 / 停用（本地信任层）。
+  //   ★ 启用 = 走注册表工具 cloud.enable_entry → **必弹审批卡**（提权）；
+  //   ★ 停用 = 降权，**免审**（拍板 D1：安全边界在「引入」而非「移除」）。
+  //     二者的不对称是有意的，不是漏做。
+  if (k && e.id && !e.invalid) {
+    const tr = document.createElement('div');
+    tr.className = 'cloud-trust';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    // 就地刷新（不整段重绘）：避免列表闪烁，也避免重绑事件
+    const sync = () => {
+      const nowOn = cloudTrusted(k, e.id);
+      if (nowOn) card.classList.add('on'); else card.classList.remove('on');
+      btn.className = 'cloud-toggle' + (nowOn ? ' on' : '');
+      btn.textContent = nowOn ? '停用' : '启用';
+      btn.title = nowOn
+        ? '取消本地启用（界面上不再需要审批卡）'
+        : '标记为本地已启用 —— 需要在审批卡上点「允许」';
+      if (typeof onTrust === 'function') onTrust();
+    };
+    btn.addEventListener('click', () => {
+      if (cloudTrusted(k, e.id)) cloudDisableEntry(k, e.id, btn, sync);
+      else cloudEnableEntry(k, e.id, btn, sync);
+    });
+    sync();
+    tr.appendChild(btn);
+    card.appendChild(tr);
+  }
   if (e.invalid) {
     const w = document.createElement('div');
     w.className = 'cloud-invalid';
@@ -6552,10 +6582,27 @@ function openCloudCatalog() {
   status.className = 'cloud-status';
   const srcEl = document.createElement('span');
   srcEl.className = 'cloud-src';
+  // v2.18 M7（拍板 D3）：已启用计数 + 「忘掉全部信任」撤销入口。
+  //   落在云端目录弹窗顶部（比塞进设置页更贴近语境）；撤销是**降权**，免审批卡。
+  const trustEl = document.createElement('span');
+  trustEl.className = 'cloud-trust-count';
+  const forgetBtn = document.createElement('button');
+  forgetBtn.type = 'button';
+  forgetBtn.className = 'cloud-forget';
+  forgetBtn.textContent = '忘掉全部信任';
+  forgetBtn.title = '撤销全部「已启用」记录（降权，不弹审批卡）';
   bar.appendChild(syncBtn);
   bar.appendChild(status);
   bar.appendChild(srcEl);
+  bar.appendChild(trustEl);
+  bar.appendChild(forgetBtn);
   wrap.appendChild(bar);
+
+  function paintTrust() {
+    const n = cloudTrustCount();
+    trustEl.textContent = '已启用 ' + n + ' 项';
+    if (n > 0) forgetBtn.classList.remove('hidden'); else forgetBtn.classList.add('hidden');
+  }
   const listBox = document.createElement('div');
   listBox.className = 'cloud-list';
   wrap.appendChild(listBox);
@@ -6579,66 +6626,203 @@ function openCloudCatalog() {
         e.textContent = k.empty;
         sec.appendChild(e);
       } else {
-        for (const it of list) sec.appendChild(cloudEntryRow(it));
+        for (const it of list) sec.appendChild(cloudEntryRow(it, k.id, paintTrust));
       }
       listBox.appendChild(sec);
     }
     if (r && !r.ok && r.error) status.textContent = '读取失败：' + r.error;
     else status.textContent = '上次同步：' + cloudFmtTime(r && r.syncedAt);
     srcEl.textContent = '来源：' + (CLOUD_SOURCE_LABEL[r && r.source] || '内置基线') + ((r && r.stale) ? ' · 已过期' : '');
+    paintTrust();
   }
 
   function load() {
-    const p = (window.api && typeof window.api.cloudCatalog === 'function')
+    // v2.18 M7：目录与信任快照**并行**取，两者都到齐后再画
+    //   （否则会先画成「未启用」再跳一下）
+    const cat = (window.api && typeof window.api.cloudCatalog === 'function')
       ? window.api.cloudCatalog() : Promise.resolve(null);
-    return Promise.resolve(p)
-      .then((r) => { cloudCatalogCache = r; paint(); })
-      .catch(() => { paint(); });
+    return Promise.all([
+      cloudLoadTrust(),
+      Promise.resolve(cat).then((r) => r).catch(() => null),
+    ]).then((pair) => {
+      cloudTrustCache = pair[0] || null;
+      cloudCatalogCache = pair[1];
+      paint();
+    }).catch(() => { paint(); });
   }
 
+  // v2.18 M7：接管逻辑**抽到通用 runPageTool**（见下方 M7 段）—— sync 与「启用」共用，
+  //   于是「页面发起工具执行」全页只有**一处**接管代码（本轮索引复位调用全仓计数保持 3）。
   syncBtn.addEventListener('click', () => {
     if (cloudSyncing) return;
     cloudSyncing = true;
     syncBtn.disabled = true;
     syncBtn.textContent = '同步中…';
     status.textContent = '等待你在审批卡上确认…';
-    // ★ 页面发起的工具执行**不经 chat 轮** → 常驻转发此刻没有 handler（aiToolHandler 为 null），
-    //   本轮工具索引也没初始化 → 审批卡的 await 事件会被整条丢弃（真机探针实测踩到）。
-    //   这里临时接管：初始化本轮索引 + 装上路由；结束后**原样复位**（只在原为 null 时接管，
-    //   避免与正在进行的 chat 轮抢路由）。
-    const prevHandler = aiToolHandler;
-    const tookOver = (prevHandler === null);
-    if (tookOver) {
-      aiToolResetRound();
-      aiToolAnchor = null;
-      aiToolHandler = (d) => handleAiToolEvent(d);
-    }
-    const release = () => { if (tookOver) aiToolHandler = null; };
-    const p = (window.api && typeof window.api.cloudSync === 'function')
-      ? window.api.cloudSync() : Promise.resolve(null);
-    Promise.resolve(p).then((r) => {
-      release();
-      cloudSyncing = false;
-      syncBtn.disabled = false;
-      syncBtn.textContent = '同步';
-      if (r && r.denied) { status.textContent = '已取消同步（未联网）'; return; }
-      if (!r || r.ok !== true) { status.textContent = '同步失败：' + ((r && r.error) || '未知原因'); paint(); return; }
-      toast('云端目录已同步');
-      return load();
-    }).catch((err) => {
-      release();
-      cloudSyncing = false;
-      syncBtn.disabled = false;
-      syncBtn.textContent = '同步';
-      status.textContent = '同步失败：' + ((err && err.message) || err);
-    });
+    runPageTool(
+      () => (window.api && typeof window.api.cloudSync === 'function')
+        ? window.api.cloudSync() : Promise.resolve(null),
+      (r) => {
+        cloudSyncing = false;
+        syncBtn.disabled = false;
+        syncBtn.textContent = '同步';
+        if (r && r.denied) { status.textContent = '已取消同步（未联网）'; return; }
+        if (!r || r.ok !== true) { status.textContent = '同步失败：' + ((r && r.error) || '未知原因'); paint(); return; }
+        toast('云端目录已同步');
+        return load();
+      },
+      (err) => {
+        cloudSyncing = false;
+        syncBtn.disabled = false;
+        syncBtn.textContent = '同步';
+        status.textContent = '同步失败：' + ((err && err.message) || err);
+      }
+    );
   });
+
+  forgetBtn.addEventListener('click', () => { cloudForgetAll(forgetBtn, paintTrust); });
 
   paint();
   openModal({ title: '云端目录 · 专家 / 技能 / 连接器', body: wrap, hideOk: true, cancelText: '关闭', wide: true });
   load();
 }
 /* v2.18_M6_CLOUD_END */
+
+/* v2.18_M7_CLOUD_BEGIN */
+// v2.18 M7（V18-06 阶段二）：云端条目的**本地信任层**（启用 / 停用 / 忘掉全部）。
+//
+//   ★ 三层不对称是**有意**的，不是漏做：
+//     · 启用（提权）= 注册表工具 `cloud.enable_entry`（write 档）→ **必弹审批卡**
+//     · 停用 / 忘掉全部（降权）= 免审通道 → **不弹卡**（拍板 D1：安全边界在「引入」而非「移除」；
+//       用户被锁死比多点一次更糟）
+//   ★ 本段**不含**任何信任状态的写入逻辑 —— 写入只在主进程
+//     （cloud/index.js 的唯一写入点 + 审批闸门之后的工具 handler）。
+
+let cloudTrustCache = null;   // 最近一次 cloud:trust 快照（重绘不再打 IPC）
+let cloudTrustBusy = false;   // 防重复点击
+
+/** 某条目当前是否已被本地启用（读快照，纯渲染用）。 */
+function cloudTrusted(kind, id) {
+  const t = cloudTrustCache;
+  if (!t || !kind || !id) return false;
+  const m = t[kind];
+  if (!m || typeof m !== 'object') return false;
+  const e = m[id];
+  return !!(e && e.on === true);
+}
+
+/** 已启用条目总数（跨 kind 汇总）。 */
+function cloudTrustCount() {
+  const t = cloudTrustCache;
+  if (!t) return 0;
+  let n = 0;
+  for (const k of CLOUD_KINDS) {
+    const m = t[k.id];
+    if (m && typeof m === 'object') {
+      for (const id of Object.keys(m)) { if (m[id] && m[id].on === true) n++; }
+    }
+  }
+  return n;
+}
+
+/**
+ * ★ 全页**唯一**的「页面发起工具执行」入口（同步 / 启用共用）。
+ *   页面发起不经 chat 轮：常驻转发此刻没有 handler（`aiToolHandler` 为 null），
+ *   本轮工具索引也没初始化 → 审批卡的 `await` 事件会被**整条丢弃**
+ *   （M6 真机探针实测踩到，见 v2.18 M6 交付包 §3.1 缺陷 1）。
+ *   这里临时接管：初始化本轮索引 + 装上路由；结束后**原样复位**
+ *   （只在原为 null 时接管，避免与正在进行的 chat 轮抢路由）。
+ *   ★ 抽成通用函数的意义：接管代码全页只此一处 —— 每新增一个「页面动作」
+ *     不再复制一份接管逻辑（也保住 `_check_v213_toolui.js` A3 的计数 = 3）。
+ */
+function runPageTool(invoke, after, fail) {
+  const prevHandler = aiToolHandler;
+  const tookOver = (prevHandler === null);
+  if (tookOver) {
+    aiToolResetRound();
+    aiToolAnchor = null;
+    aiToolHandler = (d) => handleAiToolEvent(d);
+  }
+  const release = () => { if (tookOver) aiToolHandler = null; };
+  const p = (typeof invoke === 'function') ? invoke() : Promise.resolve(null);
+  return Promise.resolve(p)
+    .then((r) => { release(); if (typeof after === 'function') after(r); return r; })
+    .catch((err) => { release(); if (typeof fail === 'function') fail(err); return null; });
+}
+
+/** 取信任快照（失败不抛，返回 null → 界面按「全部未启用」渲染）。 */
+function cloudLoadTrust() {
+  const p = (window.api && typeof window.api.cloudTrust === 'function')
+    ? window.api.cloudTrust() : Promise.resolve(null);
+  return Promise.resolve(p)
+    .then((t) => { cloudTrustCache = t || null; return cloudTrustCache; })
+    .catch(() => { cloudTrustCache = null; return null; });
+}
+
+/** 启用条目 —— **经审批闸门**（提权必弹卡）。 */
+function cloudEnableEntry(kind, id, btn, done) {
+  if (cloudTrustBusy) return;
+  cloudTrustBusy = true;
+  if (btn) { btn.disabled = true; btn.textContent = '等待授权…'; }
+  runPageTool(
+    () => (window.api && typeof window.api.cloudEnable === 'function')
+      ? window.api.cloudEnable(kind, id) : Promise.resolve(null),
+    (r) => {
+      cloudTrustBusy = false;
+      if (btn) btn.disabled = false;
+      if (r && r.denied) { toast('已取消启用'); if (done) done(); return; }
+      if (!r || r.ok !== true) { toast('启用失败：' + ((r && r.error) || '未知原因')); if (done) done(); return; }
+      cloudTrustCache = r.trust || null;
+      toast('已启用');
+      if (done) done();
+    },
+    () => {
+      cloudTrustBusy = false;
+      if (btn) btn.disabled = false;
+      toast('启用失败');
+      if (done) done();
+    }
+  );
+}
+
+/** 停用条目 —— **降权免审**（拍板 D1）。 */
+function cloudDisableEntry(kind, id, btn, done) {
+  if (cloudTrustBusy) return;
+  cloudTrustBusy = true;
+  if (btn) { btn.disabled = true; btn.textContent = '处理中…'; }
+  const p = (window.api && typeof window.api.cloudDisable === 'function')
+    ? window.api.cloudDisable(kind, id) : Promise.resolve(null);
+  Promise.resolve(p).then((r) => {
+    cloudTrustBusy = false;
+    if (btn) btn.disabled = false;
+    if (!r || r.ok !== true) { toast('停用失败：' + ((r && r.error) || '未知原因')); if (done) done(); return; }
+    cloudTrustCache = r.trust || null;
+    toast('已停用');
+    if (done) done();
+  }).catch(() => { cloudTrustBusy = false; if (btn) btn.disabled = false; if (done) done(); });
+}
+
+/** 忘掉全部信任 —— 降权免审（撤销入口，拍板 D3）。 */
+function cloudForgetAll(btn, done) {
+  if (cloudTrustBusy) return;
+  cloudTrustBusy = true;
+  if (btn) { btn.disabled = true; btn.textContent = '处理中…'; }
+  const p = (window.api && typeof window.api.cloudForget === 'function')
+    ? window.api.cloudForget() : Promise.resolve(null);
+  Promise.resolve(p).then((r) => {
+    cloudTrustBusy = false;
+    if (btn) { btn.disabled = false; btn.textContent = '忘掉全部信任'; }
+    if (!r || r.ok !== true) { toast('撤销失败：' + ((r && r.error) || '未知原因')); if (done) done(); return; }
+    cloudTrustCache = r.trust || null;
+    toast('已撤销 ' + (r.removed || 0) + ' 项云端信任');
+    if (done) done();
+  }).catch(() => {
+    cloudTrustBusy = false;
+    if (btn) { btn.disabled = false; btn.textContent = '忘掉全部信任'; }
+    if (done) done();
+  });
+}
+/* v2.18_M7_CLOUD_END */
 
 // ---------- 组容器（§B5：一次回合一组，纵向按调用顺序堆叠） ----------
 function aiToolGroupFor(turn) {
