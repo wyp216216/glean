@@ -1,11 +1,13 @@
 'use strict';
 /* ==================================================================
    v2.18 M6（V18-05）：专家 / 技能 / 连接器云端目录（阶段一：只读目录）
+   v2.18 M7（V18-06）：同上 —— **阶段二：接审批**（本模块新增「条目信任层」）
 
    依据：docs/v2.18/v2.18 M6 V18-05 云端目录 细化方案.md
+         docs/v2.18/v2.18 M7 V18-06 开工前门禁影响清单.md
          （上承 总表 §5 拍板 #8/#9 与 outputs/2026-10-14_Glean-工具生态借鉴与差异化比对.md §三）
 
-   本模块**不注册进 main.js 的 handle 计数**：4 条通道全在本模块 register →
+   本模块**不注册进 main.js 的 handle 计数**：7 条通道全在本模块 register →
    `main.js` 的 `ipcMain.handle(` 计数保持 33（8 个门禁同时钉着这个数）。
 
    硬约束（与 db/ sync/ history/ workbench/ 同范式）：
@@ -19,12 +21,18 @@
    - R2：本模块内**只有一处网络**（fetchKind），且它的唯一入口是注册表工具
          `cloud.sync_catalog`（sideEffect 'network'）——`cloud:sync` 通道**必须**经
          syncViaGate 注入的闸门执行器，未注入则 **fail-closed**，绝不直连。
-   - R3：不碰 settings.mcpGrants；不写任何运行时授权。`settings.cloudTrust` 阶段一只读不写。
+   - R3：不碰 settings.mcpGrants；不碰 sessionGrants。
+         `settings.cloudTrust`（云端**条目信任**）的写入点**唯一** —— 只在 trust.js 的
+         `setTrust()` 内，且**写入内容不来自云端条目**（见 cloud/trust.js 头注）。
+         ★ 授权分两层，绝不可混：
+           · settings.mcpGrants   = 运行时**工具授权**（「这个工具可以执行」）
+           · settings.cloudTrust  = 云端**条目信任**（「这条云端条目被本地启用」）
    ================================================================== */
 
 const fs = require('fs');
 const path = require('path');
 const M = require('./manifest');
+const T = require('./trust');
 const { BUILTIN_CATALOG } = require('./builtin');
 const { createNetTools } = require('../tools/net-tools');
 
@@ -56,11 +64,12 @@ function hostOf(url) {
  *   opts.userDataDir  : () => string        —— 缓存根（只写这里，不写库目录 / 不写 build-tmp）
  *   opts.activeLib    : () => {path}|null   —— 第三层（库内覆盖）的库根；无库则跳过该层
  *   opts.diag         : (msg) => void
- *   opts.settings     : object              —— 预留（阶段一只读，不写）
- *   opts.saveSettings : () => void
+ *   opts.settings     : object              —— settings 对象（M7 起读写 settings.cloudTrust）
+ *   opts.saveSettings : () => void          —— 信任状态变更后落盘（M7 起真正被调用）
  *   opts.appVersion   : string              —— minAppVersion 比对基准
  *   opts.knownToolIds : () => string[]      —— 生产 registry 已注册工具 id（handlerRef 解析域）
- *   opts.syncViaGate  : (id, args) => Promise —— **经审批闸门**的执行器（由 main.js 注入）
+ *   opts.syncViaGate  : (id, args) => Promise —— **经审批闸门**的执行器（M6 名，由 main.js 注入）
+ *   opts.gateInvoke   : (id, args) => Promise —— 同上（M7 通用名；缺省回落到 syncViaGate）
  *   opts.fetchImpl    : fn?                 —— 测试接缝（门禁注入假 fetch；生产不传）
  */
 function createCloud(opts) {
@@ -71,6 +80,11 @@ function createCloud(opts) {
   const appVersion = (typeof opts.appVersion === 'string') ? opts.appVersion : '';
   const knownToolIds = (typeof opts.knownToolIds === 'function') ? opts.knownToolIds : function () { return []; };
   const syncViaGate = (typeof opts.syncViaGate === 'function') ? opts.syncViaGate : null;
+  // M7：通用闸门执行器（启用动作经它）。缺省回落到 syncViaGate —— 两者都是
+  //   「把动作交给注册表工具 → registry 审批闸门」的同一条链，只是命名维度不同。
+  const gateInvoke = (typeof opts.gateInvoke === 'function') ? opts.gateInvoke : syncViaGate;
+  const settingsRef = () => (opts.settings && typeof opts.settings === 'object') ? opts.settings : null;
+  const saveSettings = (typeof opts.saveSettings === 'function') ? opts.saveSettings : function () {};
 
   const nt = createNetTools({ diag: diag, fetchImpl: opts.fetchImpl, timeoutMs: SYNC_TIMEOUT_MS });
 
@@ -344,6 +358,69 @@ function createCloud(opts) {
 
   // --------------------------- IPC ---------------------------
 
+  /* M7_TRUST_BEGIN —— 条目信任层（V18-06 阶段二）
+   *
+   * ★★ R3 的结构性交点：`setTrustLocal()` 是**全仓唯一**写 `settings.cloudTrust` 的地方。
+   *   它只把 (kind, id, on) 三个标量交给 trust.js 的纯函数 —— **不读任何云端条目字段**，
+   *   于是「云端在 manifest 里声称我已授权」在结构上无法自我生效（详见 cloud/trust.js 头注）。
+   * ★ 提权（on=true）**只**可能发生在注册表工具 `cloud.enable_entry` 的 handler 之后 ——
+   *   因为本模块的 `cloud:enable` 通道**自己不写**，只把动作转交给闸门执行器；
+   *   而注册表工具 handler 只在审批闸门通过后才会被调用。
+   * ★ 降权（on=false）走 `cloud:disable` 通道，**免审**（拍板 D1：安全边界在「引入」而非「移除」；
+   *   用户被锁死比多点一次更糟）—— 门禁钉死它「只能写 false」。
+   */
+
+  /** 读信任快照（纯读；顺带按 trust.js 的白名单归一，脏数据出不去）。 */
+  function trustSnapshot() {
+    const s = settingsRef();
+    return T.normalizeTrust(s ? s.cloudTrust : null);
+  }
+
+  /**
+   * 写信任 —— **全仓唯一**的 `settings.cloudTrust` 赋值点。
+   * 入参只有 (kind, id, on, meta)，与 trust.js 的 setTrust 同形。
+   * @returns {{ ok: boolean, error: string, trust: Object }}
+   */
+  function setTrustLocal(kind, id, on, meta) {
+    const s = settingsRef();
+    if (!s) return { ok: false, error: 'settings 不可用（模块未注入）', trust: T.normalizeTrust(null) };
+    const r = T.setTrust(T.normalizeTrust(s.cloudTrust), kind, id, on, meta);
+    if (!r.ok) return { ok: false, error: r.error, trust: T.normalizeTrust(s.cloudTrust) };
+    s.cloudTrust = r.trust;
+    saveSettings();
+    return { ok: true, error: '', trust: r.trust };
+  }
+
+  /** 经闸门启用（提权**必须**过审批）。本函数**不写**信任 —— 写入在工具 handler 之后。 */
+  async function enableViaGate(kind, id) {
+    if (!gateInvoke) {
+      diag('[cloud] cloud:enable 被拒：审批闸门未注入（fail-closed）');
+      return { ok: false, denied: true, error: '审批链路未就绪，已拒绝启用' };
+    }
+    const res = await gateInvoke('cloud.enable_entry', { kind: kind, id: id });
+    const out = (res && typeof res === 'object') ? res : {};
+    if (out.denied === true) return { ok: false, denied: true, error: String(out.error || '未获授权') };
+    if (out.ok !== true) return { ok: false, denied: false, error: String(out.error || '启用未完成') };
+    return { ok: true, denied: false, error: '' };
+  }
+
+  /** 降权（免审）。**只写 false** —— 门禁钉死本函数体内不出现「置为真」。 */
+  function disableLocal(kind, id) {
+    const r = setTrustLocal(kind, id, false);
+    return { ok: r.ok, error: r.error };
+  }
+
+  /** 清空全部信任（设置页「撤销全部」入口；只降权，免审）。 */
+  function clearTrust() {
+    const s = settingsRef();
+    if (!s) return { ok: false, removed: 0, error: 'settings 不可用（模块未注入）' };
+    const before = T.countTrusted(T.normalizeTrust(s.cloudTrust));
+    s.cloudTrust = T.normalizeTrust(null);
+    saveSettings();
+    return { ok: true, removed: before, error: '' };
+  }
+  /* M7_TRUST_END */
+
   function register(ipcMain) {
     ipcMain.handle('cloud:catalog', (_e, arg) => catalog(arg));
 
@@ -369,7 +446,32 @@ function createCloud(opts) {
     ipcMain.handle('cloud:entry', (_e, arg) => entry(arg));
     ipcMain.handle('cloud:reset', () => reset());
 
-    diag('[cloud] 已挂载（4 通道：catalog / sync / entry / reset）');
+    /* M7 新增 4 通道 —— ★★ 一律追加在**末尾**。
+     * 禁止插进 `cloud:catalog` / `cloud:sync` / `cloud:entry` 之间：
+     * 门禁 E10/E11/E12 的切片用的是**相邻通道名** `between('cloud:sync', 'cloud:entry')`，
+     * 新通道一旦落进该切片，就会把旧有牙自证的变异命中点遮住 → 牙**静默变死**
+     * （M6 已实证过这一类破坏，见 v2.18 M6 沉淀清单 坑 1）。 */
+    ipcMain.handle('cloud:trust', () => trustSnapshot());
+    // 启用：**自己不写信任**，只经闸门转交注册表工具 cloud.enable_entry
+    //   （write 档 → registry 只对 read 免审 → 必走审批卡）
+    ipcMain.handle('cloud:enable', async (_e, arg) => {
+      const a = (arg && typeof arg === 'object') ? arg : {};
+      const r = await enableViaGate(a.kind, a.id);
+      return { ok: r.ok === true, denied: r.denied === true, error: r.error || '', trust: trustSnapshot() };
+    });
+    // 停用：**降权免审**（拍板 D1），只写 false
+    ipcMain.handle('cloud:disable', (_e, arg) => {
+      const a = (arg && typeof arg === 'object') ? arg : {};
+      const r = disableLocal(a.kind, a.id);
+      return { ok: r.ok === true, error: r.error || '', trust: trustSnapshot() };
+    });
+    // 忘掉全部信任（设置页「撤销全部」入口；降权免审）
+    ipcMain.handle('cloud:forget', () => {
+      const r = clearTrust();
+      return { ok: r.ok === true, removed: r.removed || 0, error: r.error || '', trust: trustSnapshot() };
+    });
+
+    diag('[cloud] 已挂载（8 通道：catalog / sync / entry / reset / trust / enable / disable / forget）');
   }
 
   return {
@@ -379,10 +481,18 @@ function createCloud(opts) {
     catalog: catalog,
     entry: entry,
     reset: reset,
+    // M7：信任层出口 —— ★ 提权路径 `setTrust` **只应被注册表工具 handler 调用**
+    //   （handler 只在审批闸门通过后才被触发）；降权路径 `disableLocal` / `clearTrust`
+    //   供免审通道直接使用（拍板 D1）。渲染层拿不到这些（不经 preload 桥）。
+    setTrust: setTrustLocal,
+    disableTrust: disableLocal,
+    clearTrust: clearTrust,
+    trustSnapshot: trustSnapshot,
     // 门禁可直接读的常量（不暴露给渲染层）
     CATALOG_BASE: CATALOG_BASE,
     CATALOG_HOSTS: CATALOG_HOSTS,
     CACHE_DIR: CACHE_DIR,
+    TRUST: T,
   };
 }
 

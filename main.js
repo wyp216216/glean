@@ -2528,7 +2528,7 @@ function bootstrap() {
           : Promise.resolve({ ok: false, denied: true, ms: 0, error: '审批链路未就绪' }),
       });
       cloudMod.register(ipcMain, { diag });
-      diag('cloud 模块已挂载（4 通道）');
+      diag('cloud 模块已挂载（8 通道：catalog / sync / entry / reset / trust / enable / disable / forget）');
     } catch (err) {
       diag('cloud 模块挂载失败（云端目录不可用）: ' + (err && err.message));
     }
