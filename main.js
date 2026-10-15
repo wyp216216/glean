@@ -2489,6 +2489,13 @@ function bootstrap() {
         mcpShimPath,     // v2.13 M1.2：shim 路径（纯函数，供 ai:mcp:server:get 只读上报）
         // v2.18 M6：cloud.sync_catalog 的 handler 转发（惰性读 cloudMod；cloud 未挂载时该工具照样拒）
         cloudSync: (o) => (cloudMod ? cloudMod.sync(o) : { ok: false, error: 'cloud 模块未挂载' }),
+        // v2.18 M7（V18-06 阶段二）：**启用**（提权）的写入转发 —— 惰性读 cloudMod。
+        //   ★ 这是提权唯一的写入口，且只能由注册表工具 handler 调用（= 闸门放行之后）。
+        cloudGrant: (o) => (cloudMod
+          ? cloudMod.setTrust(o && o.kind, o && o.id, true, { version: o && o.version })
+          : { ok: false, error: 'cloud 模块未挂载' }),
+        // 注：**停用 / 忘掉全部**（降权、免审）不经 ai 模块 —— cloud 模块的
+        //   `cloud:disable` / `cloud:forget` 通道在模块内部直接调 disableLocal / clearTrust。
       });
       aiMod.register(ipcMain);
       diag('ai 模块已挂载（15 通道）');

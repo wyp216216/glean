@@ -152,7 +152,7 @@ function redactArgs(args) {
   return { value: value, redacted: redacted };
 }
 
-function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJoin, dialog, settings, saveSettings, ensureMcpShim, mcpShimPath, approvalTimeoutMs, extraTools, cloudSync }) {
+function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJoin, dialog, settings, saveSettings, ensureMcpShim, mcpShimPath, approvalTimeoutMs, extraTools, cloudSync, cloudGrant }) {
   let cfg = null;
   const pending = new Map(); // reqId → AbortController
 
@@ -562,6 +562,49 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
               + ' / 技能 ' + (parts[1] || '0 个')
               + ' / 连接器 ' + (parts[2] || '0 个'),
           }],
+        };
+      },
+    });
+
+    // v2.18 M7（V18-06 阶段二）：云端条目**启用**工具（cloud.enable_entry）。
+    //   ★ 与 cloud.sync_catalog 同范式：**提权做成注册表工具**而不是裸通道
+    //     → 审批卡 / 授权粒度 / ai:tool 事件 / M5 工具卡时间线全部免费同源。
+    //   ★ 标 `write`（**不是** `read`）：registry 只对 read 免审 → 启用**必弹审批卡**。
+    //   ★ handler 是**唯一的提权写入触发点** —— 它只在审批闸门放行后才会被调用；
+    //     cloud 模块的 `cloud:enable` 通道**自己不写信任**（见 cloud/index.js 的 M7_TRUST 段）。
+    //   ★ 与「停用」的不对称是**有意**的（拍板 D1）：安全边界在「引入」而非「移除」，
+    //     所以降权走免审通道 cloud:disable，不经过这里。
+    toolRegistry.register({
+      id: 'cloud.enable_entry',
+      title: '启用云端条目',
+      displayName: '启用云端条目',
+      summary: '把一条云端专家 / 技能 / 连接器标记为本地已启用（会写入本地信任，需你确认）',
+      examples: ['启用这条云端技能'],
+      version: '1.0.0',
+      origin: 'builtin',
+      description: '把 (kind, id) 写入 settings.cloudTrust。**只记录用户动作**，不接受云端条目自带的任何授权声明。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          kind: { type: 'string', description: 'expert | skill | connector' },
+          id: { type: 'string', description: '条目标识' },
+        },
+        required: ['kind', 'id'],
+      },
+      source: 'builtin',
+      serverId: null,
+      sideEffect: 'write',
+      handler: async (args) => {
+        const a = (args && typeof args === 'object') ? args : {};
+        if (typeof cloudGrant !== 'function') {
+          return { content: [{ type: 'text', text: '启用未就绪（cloud 模块未挂载）' }] };
+        }
+        const r = cloudGrant({ kind: a.kind, id: a.id });
+        if (!r || r.ok !== true) {
+          return { content: [{ type: 'text', text: '启用失败：' + ((r && r.error) || '未知原因') }] };
+        }
+        return {
+          content: [{ type: 'text', text: '已启用：' + String(a.kind) + ' · ' + String(a.id) + '（可在「云端目录」里停用）' }],
         };
       },
     });
