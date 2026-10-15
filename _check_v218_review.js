@@ -213,6 +213,23 @@ ok(/function reviewCommitAcceptAll\s*\(/.test(RNC) && /function reviewCommitReje
   const body = sliceBetween(RNC, 'function reviewEnter(', '\nfunction reviewDecide(');
   ok(/accepted|rejected/.test(body), 'D3 reviewEnter 建立 accepted/rejected 集合');
 }
+// ★ v2.18 M4 真阳性修（探针 H 段）：选区场景须记录整篇原文 + 选区
+{
+  const body = sliceBetween(RNC, 'function reviewEnter(', '\nfunction reviewDecide(');
+  ok(/docBefore/.test(body) && /selStart/.test(body) && /selEnd/.test(body),
+    'D3b ★ reviewEnter 记录整篇原文 docBefore + 选区 selStart/selEnd（选区场景必需）');
+}
+{
+  const body = sliceBetween(RNC, 'function reviewCommit(', '\nfunction reviewExit(');
+  ok(/cm\.setValue\(s\.docBefore\)/.test(body),
+    'D4b ★ reviewCommit 提交前恢复整篇原文 docBefore（不是选区文本 before）');
+  ok(/wasSelected/.test(body) && /setSelection\(/.test(body),
+    'D4c ★ reviewCommit 提交前还原选区 + 用 wasSelected 判定');
+}
+{
+  const body = sliceBetween(RNC, 'function reviewExit(', '\n// ====');
+  ok(/s\.docBefore/.test(body), 'D7 ★ reviewExit(放弃) 恢复整篇 docBefore（选区场景下 before 只是选区文本）');
+}
 {
   const body = sliceBetween(RNC, 'function reviewCommit(', '\nfunction reviewExit(');
   ok(/aiWriteEditor\s*\(/.test(body), 'D4 ★ reviewCommit 走既有 aiWriteEditor（不新开写入口径）');
@@ -378,6 +395,17 @@ hasTeeth('D4 reviewCommit 走 aiWriteEditor',
     const body = sliceBetween(R, 'function reviewCommit(', '\nfunction reviewExit(');
     if (!body) return R;
     return repAll(R, body, body.replace(/aiWriteEditor/g, 'aiWriteEditorX'));
+  })());
+
+hasTeeth('D4b reviewCommit 恢复整篇 docBefore',
+  (src) => {
+    const body = sliceBetween(codeOnly(src), 'function reviewCommit(', '\nfunction reviewExit(');
+    return /cm\.setValue\(s\.docBefore\)/.test(body);
+  },
+  R, (() => {
+    const body = sliceBetween(R, 'function reviewCommit(', '\nfunction reviewExit(');
+    if (!body) return R;
+    return repAll(R, body, body.replace('cm.setValue(s.docBefore)', 'cm.setValue(s.before)'));
   })());
 
 hasTeeth('D6 reviewDecide 内无写入',

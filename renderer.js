@@ -5657,12 +5657,21 @@ function reviewEnter(before, after, scope) {
   // 记录进入前的滚动 / 光标位置（退出时还原）
   const prevScroll = cm.getScrollInfo();
   const prevCursor = cm.getCursor();
+  // ★ 真阳性缺陷修（探针 H 段抓到）：选区作用域（scope.selected）下，
+  //   `before` 只是**选区文本**，不是整篇。而 applyReviewVirtualView 会把虚拟视图
+  //   写进 CM 整篇 → 原整篇内容与选区位置全丢；提交时 aiWriteEditor('replace', true)
+  //   依赖「当前文档=整篇原文 + 当前选区=原选区」→ 不记录就会替换错范围（实测输出 "XXXX"）。
+  //   故必须额外记录整篇原文 docBefore + 选区 index。
+  const docBefore = cm.getValue();
+  const selStart = cm.indexFromPos(cm.getCursor('from'));
+  const selEnd = cm.indexFromPos(cm.getCursor('to'));
   reviewSession = {
     before, after, scope,
     hunks,
     accepted: new Set(),
     rejected: new Set(),
     prevScroll, prevCursor,
+    docBefore, selStart, selEnd,
   };
   // 切 CM 到待审态：开行号 + 只读 + gutter
   setReviewMode(true);
@@ -5847,11 +5856,21 @@ function reviewCommit() {
     }
   }
   const finalText = out.join('\n');
+  const wasSelected = !!(s.scope && s.scope.selected);
+  // ★ 真阳性缺陷修（探针 H 段）：提交前把 CM 恢复到**整篇原文**（docBefore，非选区文本 before），
+  //   并把选区还原到进入前的位置 —— aiWriteEditor('replace', true) 依赖「当前文档=整篇原文」。
+  cmSilent++;
+  try {
+    cm.setValue(s.docBefore);
+    if (wasSelected) {
+      cm.setSelection(cm.posFromIndex(s.selStart), cm.posFromIndex(s.selEnd));
+    }
+  } catch (_) {} finally { cmSilent--; }
   // 退出待审态（先退，再写——写走 aiWriteEditor 会触发 input → markDirty → 保存链路）
   reviewExit(false);
   // 走既有写入函数（不新开写入口径；门禁锚 dispatchEvent('input') 保留）
   if (s.scope) {
-    aiWriteEditor(finalText, 'replace', s.scope.selected);
+    aiWriteEditor(finalText, 'replace', wasSelected);
   }
 }
 
@@ -5863,11 +5882,11 @@ function reviewExit(restoreDoc) {
   reviewSession = null;
   // 恢复 CM 纯编辑态
   try { setReviewMode(false); } catch (_) {}
-  // 恢复原文（若放弃 / 未提交）
+  // 恢复原文（若放弃 / 未提交）—— ★ 恢复**整篇** docBefore（选区场景下 before 只是选区文本）
   if (restoreDoc) {
     cmSilent++;
     try {
-      cm.setValue(s.before);
+      cm.setValue(s.docBefore != null ? s.docBefore : s.before);
       cm.scrollTo(s.prevScroll.left || 0, s.prevScroll.top || 0);
       cm.setCursor(s.prevCursor);
     } catch (_) {} finally { cmSilent--; }

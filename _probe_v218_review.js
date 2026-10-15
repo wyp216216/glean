@@ -126,20 +126,27 @@ async function main() {
   ok(f.cmRO === true, 'F1 CM readOnly = true（输入被拦）');
   ok(f.canScroll === true, 'F2 滚动可用');
 
+  console.log('\n===== H. 选区场景（scope.selected）=====');
+  // 前置：整篇 'AA\nBB\nCC'，选中 'BB'（index 3..5），AI 把选区改写成 'XX'
+  await ev("(function(){ reviewExit(true); currentRel=''; setMode('edit'); cm.setValue('AA\\nBB\\nCC'); cm.setSelection(cm.posFromIndex(3), cm.posFromIndex(5)); return 1; })()");
+  await sleep(300);
+  const H1 = await ev("(function(){ var doc=cm.getValue(); var ss=cm.indexFromPos(cm.getCursor('from')); var se=cm.indexFromPos(cm.getCursor('to')); var ok=reviewEnter('BB','XX',{text:'BB',selected:true,readonly:false}); return JSON.stringify({doc:doc,ss:ss,se:se,ok:ok,inReview:inReview()}); })()");
+  const h1 = JSON.parse(H1);
+  ok(h1.ok === true && h1.inReview === true, 'H1 选区场景可进待审态', JSON.stringify(h1));
+  // 全部确认 → reviewCommit
+  const H2 = await ev("(function(){ var s=reviewSession; for(var i=0;i<s.hunks.length;i++) s.accepted.add(s.hunks[i].id); reviewCommit(); return JSON.stringify({inReview:inReview(), doc:cm.getValue()}); })()");
+  const h2 = JSON.parse(H2);
+  ok(h2.inReview === false, 'H2 提交后退待审态');
+  ok(h2.doc === 'AA\nXX\nCC', 'H3 ★ 选区场景：整篇 = AA/XX/CC（只替换选区，不破坏其余行）', JSON.stringify(h2.doc));
+
   console.log('\n===== G. 复原 =====');
   // 先关弹层（E 段遗留的 askConfirm）
   await ev("(function(){ closeModal(); return 1; })()");
   await sleep(500);
-  const gDebug = await ev("(function(){ var before=inReview(); reviewExit(true); var after=inReview(); var rs=reviewSession; cm.setValue(''); dirty=false; currentRel=''; return JSON.stringify({before:before,after:after,rs:rs? 'still-set':'null'}); })()");
-  console.log('  G-debug:', gDebug);
+  await ev("(function(){ reviewExit(true); cm.setValue(''); dirty=false; currentRel=''; return 1; })()");
   await sleep(500);
   const G = await ev("(function(){ return JSON.stringify({inReview:inReview(),dirty:dirty,cmRO:cm.getOption('readOnly'),cmLN:cm.getOption('lineNumbers')}); })()");
   const g = JSON.parse(G);
-  // 诊断：如果 inReview 仍 true，查 reviewSession 来源
-  if (g.inReview) {
-    const src = await ev("(function(){ var s=reviewSession; if(!s) return 'null'; return JSON.stringify({beforeLen:s.before?s.before.length:-1,afterLen:s.after?s.after.length:-1,hunks:s.hunks.length}); })()");
-    console.log('  G-diag reviewSession source:', src);
-  }
   ok(g.inReview === false, 'G1 已退出待审态', 'inReview=' + JSON.stringify(g.inReview) + ' type=' + typeof g.inReview);
   ok(g.dirty === false, 'G2 无 dirty 残留');
   ok(g.cmRO === false && g.cmLN === false, 'G3 CM 已恢复纯编辑态（readOnly=false / lineNumbers=false）');
