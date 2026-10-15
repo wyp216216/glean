@@ -269,7 +269,16 @@ hasTeeth('守卫拦 IPv4-mapped 十六进制形态（[::ffff:7f00:1]）', (s) =>
   return M.safeUrl('http://[::ffff:127.0.0.1]/').ok === false && M.safeUrl('http://[::ffff:8.8.8.8]/').ok === true;
 }, NT_SRC, NT_SRC.replace('  if (emb !== null) { const r = ipv4Blocked(emb); if (r !== null) return r; }\n', ''));
 hasTeeth('热榜解析取 word 字段', (s) => s.includes('it.word || it.query || it.title'), NT_SRC, NT_SRC.replace('it.word || it.query || it.title', "''"));
-hasTeeth('net 工具注册为 network 级', (s) => /sideEffect: 'network'/.test(s), AI_SRC, AI_SRC.replace("sideEffect: 'network'", "sideEffect: 'read'"));
+// ★ v2.18 M6 修正：本仓出现第二处 `sideEffect: 'network'`（ai/index.js 的 cloud.sync_catalog）后，
+//   「只替首处」的旧变异会漏掉 net 段的标记 → 变异后谓词仍真 → **牙齿变死**（实测翻红）。
+//   现改为：谓词锚到 **net 工具注册块**，变异用全局替换（split/join）。
+//   纪律：变异必须全局替换 —— String.replace 只替首处，新增同款字符串会让旧牙静默失效。
+hasTeeth('net 工具注册为 network 级', (s) => {
+  const i = s.indexOf('for (const d of nt.toolDefs()) {');
+  const j = s.indexOf('// \u2605 测试接缝', i);
+  const blk = (i < 0) ? '' : s.slice(i, j < 0 ? s.length : j);
+  return blk.length > 0 && /sideEffect: 'network'/.test(blk);
+}, AI_SRC, AI_SRC.split("sideEffect: 'network'").join("sideEffect: 'read'"));
 hasTeeth('renderer 下发 opts', (s) => /aiChatOpts\(\)/.test(s) && /enableTools: true/.test(s), R, R.replace('{ enableTools: true, tools: AI_CHAT_TOOL_IDS.slice() }', 'undefined'));
 hasTeeth('联网开关存在', (s) => s.includes('id="ai-net-tools"'), H, H.replace('id="ai-net-tools"', 'id="ai-net-tools-x"'));
 hasTeeth('联网态 system 分流', (s) => /aiNetToolsOn\(\) \? AI_SYSTEM_NET : AI_SYSTEM/.test(s), R, R.replace('aiNetToolsOn() ? AI_SYSTEM_NET : AI_SYSTEM', 'AI_SYSTEM'));

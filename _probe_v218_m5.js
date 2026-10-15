@@ -1,7 +1,7 @@
 /* _probe_v218_m5.js —— v2.18 M5 真机探针：工具元数据卡 + 执行时间线 + 输入区大气化 + AI 工具栏
  * 纪律：起 app + 探针同一条 bash；隔离 profile D:/tmp/m5prof；输出重定向到文件。
  * 覆盖：
- *   A V18-09 #ai-acts（展开态可见 / rail 态隐藏 / 宽度 = --rail / 7 个入口 / title+aria）
+ *   A V18-09 #ai-acts（展开态可见 / rail 态隐藏 / 宽度 = --rail / 8 个入口 / title+aria）
  *   B V18-09 入口复用（点「工具元数据」→ 共享大弹窗；关闭复原）
  *   C V18-04 元数据出口（ai:tools:catalog 真返回 displayName/summary/examples/version/origin）
  *   D V18-03 时间线（call→result：耗时出现 + 组头总耗时结算）
@@ -76,12 +76,12 @@ async function main() {
   const A = await ev("(function(){ var p=document.getElementById('ai-pane'); var box=document.getElementById('ai-acts'); var r=box?box.getBoundingClientRect():null; var paneR=p.getBoundingClientRect(); var items=box?box.querySelectorAll('.ai-act'):[]; var first=items[0]; return JSON.stringify({has:!!box, n:items.length, w:r?Math.round(r.width):0, h:r?Math.round(r.height):0, rightGap:r?Math.round(paneR.right-r.right):-1, display:box?getComputedStyle(box).display:'', acts:Array.prototype.map.call(items,function(b){return b.dataset.act;}), t0:first?first.title:'', a0:first?first.getAttribute('aria-label'):''}); })()");
   const a = JSON.parse(A);
   ok(a.has === true, 'A1 #ai-acts 存在');
-  ok(a.n === 7, 'A2 活动栏入口数 = 7（拍板 #13 五项 + 新建/删除拆分 + 工具元数据）', 'n=' + a.n);
+  ok(a.n === 8, 'A2 活动栏入口数 = 8（拍板 #13 五项 + 新建/删除拆分 + 工具元数据 + **v2.18 M6 追加「云端目录」**）', 'n=' + a.n);
   ok(a.display === 'flex', 'A3 展开态 display = flex', a.display);
   ok(a.h > 0 && a.w > 0, 'A4 展开态真实可见（rect > 0）', a.w + 'x' + a.h);
   ok(a.w === 48, 'A5 宽度 = --rail(48px)', 'w=' + a.w);
   ok(a.rightGap === 0, 'A6 贴 #ai-pane 右缘', 'gap=' + a.rightGap);
-  ok(['qa', 'quick', 'lib', 'refs', 'newdoc', 'deldoc', 'tools'].join(',') === a.acts.join(','), 'A7 入口次序与 AI_ACT_ITEMS 一致', a.acts.join(','));
+  ok(['qa', 'quick', 'lib', 'refs', 'newdoc', 'deldoc', 'tools', 'cloud'].join(',') === a.acts.join(','), 'A7 入口次序与 AI_ACT_ITEMS 一致（cloud 追加在末位，既有 7 项未动）', a.acts.join(','));
   ok(!!a.t0 && !!a.a0, 'A8 首入口带 title + aria-label', a.t0 + ' / ' + a.a0);
 
   const A2 = await ev("(function(){ setAiPaneState('rail'); var box=document.getElementById('ai-acts'); var r=box.getBoundingClientRect(); return JSON.stringify({h:Math.round(r.height), railVisible:(function(){var ra=document.querySelector('.ai-rail');return ra?getComputedStyle(ra).display:'none';})()}); })()");

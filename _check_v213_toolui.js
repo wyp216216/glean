@@ -100,7 +100,11 @@ ok(R.indexOf('window.api.onAiTool((d) => { if (aiToolHandler) aiToolHandler(d); 
 hasTeeth('A2 有牙：漏掉 aiToolHandler 转发即挂',
   (s) => s.indexOf('if (aiToolHandler) aiToolHandler(d)') >= 0,
   R, R.replace('if (aiToolHandler) aiToolHandler(d)', 'if (1) 1'));
-ok(countOf(R, 'aiToolResetRound();') === 2, 'A3 两条 ai:chat 流程都复位本轮索引（runAi + runAiNewDoc）',
+// v2.18 M6 基线：第 3 处复位来自**页面发起的工具执行**（云端目录 → 同步）。
+//   它不经 chat 轮，但同样需要初始化本轮索引 —— 否则 ai:tool 的 await 事件会被
+//   handleAiToolEvent 的「索引未就绪」判据丢弃，审批卡根本不弹（M6 真机探针实测踩到）。
+//   口径变化 → **收紧计数**（2 → 3），不删断言；配 A6b 钉住第三处的归属。
+ok(countOf(R, 'aiToolResetRound();') === 3, 'A3 三条入口都复位本轮索引（runAi + runAiNewDoc + 页面发起工具执行）',
   'count=' + countOf(R, 'aiToolResetRound();'));
 ok(countOf(R, 'aiToolHandler = (d) => { if (!d || d.reqId !== aiBusyReqId) return; handleAiToolEvent(d); };') === 2,
   'A4 两条流程都在请求存活期赋值 aiToolHandler（reqId 二次过滤）');
@@ -108,6 +112,15 @@ ok(countOf(R, 'aiToolEndRound();') === 2, 'A5 两条流程 finally 都收尾（�
   'count=' + countOf(R, 'aiToolEndRound();'));
 ok(runAiBody.indexOf('aiToolResetRound();') >= 0 && runAiNewDocBody.indexOf('aiToolResetRound();') >= 0,
   'A6 runAi / runAiNewDoc 函数体内均含复位调用（不在别处误加）');
+{
+  // A6b（v2.18 M6 追加）：第三处复位必须落在**页面发起路径**的标记区内 —— 保住 A6「不误加」的本意。
+  const cb = R.indexOf('/* v2.18_M6_CLOUD_BEGIN */');
+  const ce = R.indexOf('/* v2.18_M6_CLOUD_END */');
+  const seg = (cb >= 0 && ce > cb) ? R.slice(cb, ce) : '';
+  ok(seg.length > 0 && countOf(seg, 'aiToolResetRound();') === 1,
+    'A6b ★ 第三处复位落在 M6 云端目录标记区内（页面发起路径），未散落他处',
+    'count=' + countOf(seg, 'aiToolResetRound();'));
+}
 ok(/window\.api\.aiToolApprove\(\{\s*id:\s*id,\s*decision:\s*decision\s*\}\)/.test(R),
   'A7 决议回填走既有 window.api.aiToolApprove（契约 {id, decision}）');
 ok(R.indexOf('window.api.aiToolDetail(st.id)') >= 0, 'A8 审批卡原文按需走 window.api.aiToolDetail');
