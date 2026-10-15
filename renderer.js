@@ -5859,8 +5859,10 @@ function reviewCommit() {
 function reviewExit(restoreDoc) {
   if (!reviewSession) return;
   const s = reviewSession;
+  // 先清会话引用（即使后续恢复出错也不卡在待审态）
+  reviewSession = null;
   // 恢复 CM 纯编辑态
-  setReviewMode(false);
+  try { setReviewMode(false); } catch (_) {}
   // 恢复原文（若放弃 / 未提交）
   if (restoreDoc) {
     cmSilent++;
@@ -5868,11 +5870,10 @@ function reviewExit(restoreDoc) {
       cm.setValue(s.before);
       cm.scrollTo(s.prevScroll.left || 0, s.prevScroll.top || 0);
       cm.setCursor(s.prevCursor);
-    } finally { cmSilent--; }
+    } catch (_) {} finally { cmSilent--; }
   }
   // 隐藏审阅条
   if (reviewBarEl) reviewBarEl.classList.add('hidden');
-  reviewSession = null;
 }
 // ==================================================================
 // v2.17：历史会话弹层（复用共享大弹窗；列表 → 查看全文 / 继续此会话 / 删除）
