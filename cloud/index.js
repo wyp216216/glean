@@ -1,0 +1,389 @@
+'use strict';
+/* ==================================================================
+   v2.18 M6（V18-05）：专家 / 技能 / 连接器云端目录（阶段一：只读目录）
+
+   依据：docs/v2.18/v2.18 M6 V18-05 云端目录 细化方案.md
+         （上承 总表 §5 拍板 #8/#9 与 outputs/2026-10-14_Glean-工具生态借鉴与差异化比对.md §三）
+
+   本模块**不注册进 main.js 的 handle 计数**：4 条通道全在本模块 register →
+   `main.js` 的 `ipcMain.handle(` 计数保持 33（8 个门禁同时钉着这个数）。
+
+   硬约束（与 db/ sync/ history/ workbench/ 同范式）：
+   - CommonJS；零第三方依赖；不得 require('electron')（app 版本经 ctx 注入）
+   - 日志一律走可注入 diag；绝不写 stdout
+   - 渲染层零 fs / 零网络：一切读盘与联网在主进程
+
+   三条红线（细化方案 §1）在本模块的落点：
+   - R1：字段白名单 + 危险键整条拒 + `handlerRef` **查表校验**（见 cloud/manifest.js）。
+         本文件**不出现** eval / new Function / 动态 import() / 变量 require()。
+   - R2：本模块内**只有一处网络**（fetchKind），且它的唯一入口是注册表工具
+         `cloud.sync_catalog`（sideEffect 'network'）——`cloud:sync` 通道**必须**经
+         syncViaGate 注入的闸门执行器，未注入则 **fail-closed**，绝不直连。
+   - R3：不碰 settings.mcpGrants；不写任何运行时授权。`settings.cloudTrust` 阶段一只读不写。
+   ================================================================== */
+
+const fs = require('fs');
+const path = require('path');
+const M = require('./manifest');
+const { BUILTIN_CATALOG } = require('./builtin');
+const { createNetTools } = require('../tools/net-tools');
+
+// --------------------------- 常量 ---------------------------
+
+const CACHE_DIR = 'cloud-cache';
+const META_FILE = 'index.json';
+const LIB_SUBDIR = path.join('glean-ai', 'cloud');
+const SYNC_TIMEOUT_MS = 20000;
+const STALE_MS = 24 * 3600 * 1000;
+
+// 目录基准地址：**代码常量，用户不可配**（可配 = 把目录地址变成任意 URL，等于给 SSRF 开后门）。
+// ★ 上线前必须定稿（细化方案 §13 D1）；实现期用占位值，域名与路径都走下面的 host 白名单二次校验。
+const CATALOG_BASE = 'https://gitee.com/xuanxiaoyunyou/glean-catalog/raw/main/catalog/';
+// 二次域名校验（双保险）：即便上面的常量被改错，host 不命中这里也一律拒。
+const CATALOG_HOSTS = ['gitee.com', 'raw.githubusercontent.com'];
+const CATALOG_FILE = { expert: 'experts.json', skill: 'skills.json', connector: 'connectors.json' };
+
+function catalogUrl(kind) {
+  return CATALOG_BASE + CATALOG_FILE[kind];
+}
+
+function hostOf(url) {
+  try { return new URL(String(url)).hostname.toLowerCase(); } catch { return ''; }
+}
+
+/**
+ * createCloud(opts)
+ *   opts.userDataDir  : () => string        —— 缓存根（只写这里，不写库目录 / 不写 build-tmp）
+ *   opts.activeLib    : () => {path}|null   —— 第三层（库内覆盖）的库根；无库则跳过该层
+ *   opts.diag         : (msg) => void
+ *   opts.settings     : object              —— 预留（阶段一只读，不写）
+ *   opts.saveSettings : () => void
+ *   opts.appVersion   : string              —— minAppVersion 比对基准
+ *   opts.knownToolIds : () => string[]      —— 生产 registry 已注册工具 id（handlerRef 解析域）
+ *   opts.syncViaGate  : (id, args) => Promise —— **经审批闸门**的执行器（由 main.js 注入）
+ *   opts.fetchImpl    : fn?                 —— 测试接缝（门禁注入假 fetch；生产不传）
+ */
+function createCloud(opts) {
+  opts = opts || {};
+  const diag = (typeof opts.diag === 'function') ? opts.diag : function () {};
+  const userDataDir = (typeof opts.userDataDir === 'function') ? opts.userDataDir : function () { return ''; };
+  const activeLib = (typeof opts.activeLib === 'function') ? opts.activeLib : function () { return null; };
+  const appVersion = (typeof opts.appVersion === 'string') ? opts.appVersion : '';
+  const knownToolIds = (typeof opts.knownToolIds === 'function') ? opts.knownToolIds : function () { return []; };
+  const syncViaGate = (typeof opts.syncViaGate === 'function') ? opts.syncViaGate : null;
+
+  const nt = createNetTools({ diag: diag, fetchImpl: opts.fetchImpl, timeoutMs: SYNC_TIMEOUT_MS });
+
+  // --------------------------- 路径与 IO ---------------------------
+
+  function rootDir() {
+    const base = userDataDir();
+    return base ? path.join(base, CACHE_DIR) : '';
+  }
+  function kindDir(kind) {
+    const r = rootDir();
+    return r ? path.join(r, kind) : '';
+  }
+
+  function readJson(abs) {
+    try { return JSON.parse(fs.readFileSync(abs, 'utf8')); } catch { return null; }
+  }
+
+  /** 原子写：先写 <file>.tmp 再 rename —— 崩在中间只会留 .tmp，正式文件要么旧要么新 */
+  function writeJsonAtomic(abs, obj) {
+    const tmp = abs + '.tmp';
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.writeFileSync(tmp, JSON.stringify(obj, null, 2), 'utf8');
+    fs.renameSync(tmp, abs);
+  }
+
+  function knownSet() {
+    try {
+      const a = knownToolIds();
+      return new Set(Array.isArray(a) ? a : []);
+    } catch (err) {
+      diag('[cloud] knownToolIds 取值失败（handlerRef 校验将保守拒绝）: ' + (err && err.message));
+      return new Set();
+    }
+  }
+
+  // --------------------------- ② 云端缓存层（读） ---------------------------
+
+  function readCachedKind(kind) {
+    const dir = kindDir(kind);
+    if (!dir) return { entries: [], syncedAt: 0, sourceUrl: '' };
+    const idx = readJson(path.join(dir, META_FILE));
+    if (!idx || !Array.isArray(idx.entries)) return { entries: [], syncedAt: 0, sourceUrl: '' };
+    const out = [];
+    for (const it of idx.entries) {
+      if (!it || typeof it !== 'object') continue;
+      const file = M.safeSegment(it.file);           // safeSegment 已由写盘侧保证；读侧再收一次
+      if (!file) continue;
+      const e = readJson(path.join(dir, file));
+      if (e && typeof e === 'object' && typeof e.id === 'string' && e.id) out.push(e);
+    }
+    return {
+      entries: out,
+      syncedAt: Number(idx.syncedAt) || 0,
+      sourceUrl: String(idx.sourceUrl || ''),
+    };
+  }
+
+  // --------------------------- ③ 库内覆盖层（读） ---------------------------
+
+  /**
+   * <库>/glean-ai/cloud/<kind>/*.json —— 每文件 = 一条或一个数组。
+   * 该目录用户可写 → 与云端层**过同一套校验**（不因为「是本地的」就放行）。
+   */
+  function readLibKind(kind, known) {
+    const lib = activeLib();
+    if (!lib || !lib.path) return [];
+    const dir = path.join(lib.path, LIB_SUBDIR, kind);
+    let names = [];
+    try {
+      names = fs.readdirSync(dir, { withFileTypes: true })
+        .filter((e) => e.isFile() && /\.json$/i.test(e.name) && !e.name.startsWith('.') && !e.name.startsWith('_'))
+        .map((e) => e.name);
+    } catch { return []; }                     // 目录不存在（绝大多数用户）→ 空层
+    names.sort();
+    const out = [];
+    for (const n of names) {
+      const raw = readJson(path.join(dir, n));
+      if (raw == null) { diag('[cloud] 库内云端条目解析失败（跳过）: ' + n); continue; }
+      // 单文件可以是「一条」或「一个数组」（与目录 JSON 的两种形态一致）；
+      // 裸对象包成单元素数组后交给同一套校验 —— 库内层不放行、不特殊化。
+      const payload = (Array.isArray(raw) || (raw && Array.isArray(raw.entries))) ? raw : [raw];
+      const v = M.validateCatalog(kind, payload, { appVersion: appVersion, knownIds: known });
+      if (!v.ok) { diag('[cloud] 库内云端条目校验失败（跳过）: ' + n + ' → ' + v.error); continue; }
+      for (const e of v.entries) out.push(e);
+    }
+    return out;
+  }
+
+  // --------------------------- 三层合并（与 templates.resolve() 同范式） ---------------------------
+
+  function resolveKind(kind, known) {
+    const map = new Map();
+    // ① 内置基线（随包，唯一不走校验的一层 —— 它是本应用自己写下的声明）
+    for (const e of (BUILTIN_CATALOG[kind] || [])) map.set(e.id, Object.assign({}, e, { source: 'builtin' }));
+    // ② 云端缓存
+    for (const e of readCachedKind(kind).entries) map.set(e.id, Object.assign({}, e, { source: 'cloud' }));
+    // ③ 库内覆盖（最高）
+    for (const e of readLibKind(kind, known)) map.set(e.id, Object.assign({}, e, { source: 'lib' }));
+    return Array.from(map.values());
+  }
+
+  function syncedAtOf() {
+    let max = 0;
+    for (const k of M.KINDS) {
+      const s = readCachedKind(k).syncedAt;
+      if (s > max) max = s;
+    }
+    return max;
+  }
+
+  // --------------------------- 通道实现 ---------------------------
+
+  /** 只读目录：**纯读盘，零网络**（冷启动不阻塞；同步一律由用户显式触发） */
+  function catalog(arg) {
+    const out = { ok: false, byKind: {}, syncedAt: 0, source: 'builtin', stale: true, error: '' };
+    try {
+      const only = M.normalizeKind(arg && arg.kind);
+      const kinds = only ? [only] : M.KINDS;
+      const known = knownSet();
+      for (const k of kinds) out.byKind[k] = resolveKind(k, known);
+      const s = syncedAtOf();
+      out.syncedAt = s;
+      out.source = s ? 'cache' : 'builtin';
+      out.stale = s ? (Date.now() - s > STALE_MS) : true;
+      out.ok = true;
+    } catch (err) {
+      out.error = String((err && err.message) || err);
+      diag('[cloud] catalog 读取失败: ' + out.error);
+    }
+    return out;
+  }
+
+  function entry(arg) {
+    const a = (arg && typeof arg === 'object') ? arg : {};
+    const k = M.normalizeKind(a.kind);
+    const id = String(a.id == null ? '' : a.id);
+    if (!k || !id) return { ok: false, error: '入参需要 kind 与 id', entry: null };
+    try {
+      const list = resolveKind(k, knownSet());
+      const found = list.find((e) => e.id === id) || null;
+      if (!found) return { ok: false, error: '目录里没有该条目', entry: null };
+      return { ok: true, entry: found };
+    } catch (err) {
+      return { ok: false, error: String((err && err.message) || err), entry: null };
+    }
+  }
+
+  // --------------------------- 网络（R2：唯一入口，且必经闸门） ---------------------------
+
+  /** 拉一份 kind 的目录 JSON。三条前置：host 白名单 → 未截断 → 能解析成 JSON */
+  async function fetchKind(kind) {
+    const url = catalogUrl(kind);
+    const host = hostOf(url);
+    if (!host || CATALOG_HOSTS.indexOf(host) < 0) {
+      return { ok: false, error: '目录域名不在白名单：' + (host || '(无法解析)') };
+    }
+    const r = await nt.fetchText(url);
+    if (!r.ok) return { ok: false, error: '拉取失败：' + r.error };
+    if (r.truncated) return { ok: false, error: '响应体被截断，拒绝解析半份 JSON' };
+    let json = null;
+    try { json = JSON.parse(r.text); } catch { return { ok: false, error: '返回内容不是合法 JSON' }; }
+    return { ok: true, url: r.url, json: json };
+  }
+
+  /**
+   * 同步：拉取 → 校验 → **整批通过才落盘**（任一步失败则旧缓存原样保留）。
+   * 调用方是注册表工具 cloud.sync_catalog 的 handler（经审批闸门）。
+   */
+  async function sync() {
+    const known = knownSet();
+    const stamp = Date.now();
+    const res = { ok: false, kinds: {}, accepted: 0, rejected: 0, droppedFields: 0, syncedAt: 0, error: '' };
+    const staged = {};
+    try {
+      for (const k of M.KINDS) {
+        const f = await fetchKind(k);
+        if (!f.ok) throw new Error(M.KIND_LABEL[k] + '：' + f.error);
+        const v = M.validateCatalog(k, f.json, { appVersion: appVersion, knownIds: known });
+        if (!v.ok) throw new Error(M.KIND_LABEL[k] + '：' + v.error);
+        staged[k] = { entries: v.entries, rejected: v.rejected, droppedFields: v.droppedFields, sourceUrl: f.url };
+        res.kinds[k] = { accepted: v.accepted, rejected: v.rejected, droppedFields: v.droppedFields };
+        res.accepted += v.accepted;
+        res.rejected += v.rejected;
+        res.droppedFields += v.droppedFields;
+      }
+      // 全部 kind 都过了 → 一次性落盘
+      for (const k of M.KINDS) writeKind(k, staged[k], stamp);
+      res.syncedAt = stamp;
+      res.ok = true;
+      diag('[cloud] 同步完成：接受 ' + res.accepted + ' / 拒绝 ' + res.rejected + ' / 丢字段 ' + res.droppedFields);
+    } catch (err) {
+      res.error = String((err && err.message) || err);
+      diag('[cloud] 同步失败（旧缓存保留）: ' + res.error);
+    }
+    return res;
+  }
+
+  /** 落一个 kind：每条一文件 + 一份 index.json；随后淘汰（同 id 只留当前 + 上一版） */
+  function writeKind(kind, s, stamp) {
+    const dir = kindDir(kind);
+    if (!dir) throw new Error('缓存目录不可用（未注入 userDataDir）');
+    fs.mkdirSync(dir, { recursive: true });
+    const idx = { kind: kind, syncedAt: stamp, sourceUrl: s.sourceUrl, rejected: s.rejected, droppedFields: s.droppedFields, entries: [] };
+    const keep = [];
+    for (const e of s.entries) {
+      const name = M.safeSegment(e.id) + '@' + M.safeSegment(e.version) + '.json';
+      writeJsonAtomic(path.join(dir, name), e);
+      keep.push(name);
+      idx.entries.push({ id: e.id, version: e.version, file: name, invalid: e.invalid || '' });
+    }
+    writeJsonAtomic(path.join(dir, META_FILE), idx);
+    prune(dir, keep);
+  }
+
+  function prune(dir, keep) {
+    let names = [];
+    try { names = fs.readdirSync(dir); } catch { return; }
+    const keepSet = new Set(keep.concat([META_FILE]));
+    const byId = new Map();
+    for (const n of names) {
+      if (keepSet.has(n) || n.endsWith('.tmp')) continue;
+      const at = n.indexOf('@');
+      if (at <= 0 || !/\.json$/i.test(n)) continue;
+      const id = n.slice(0, at);
+      if (!byId.has(id)) byId.set(id, []);
+      byId.get(id).push(n);
+    }
+    for (const arr of byId.values()) {
+      let st = [];
+      for (const n of arr) {
+        try { st.push({ n: n, t: fs.statSync(path.join(dir, n)).mtimeMs }); } catch { /* 已消失 */ }
+      }
+      st.sort((a, b) => b.t - a.t);
+      for (const x of st.slice(1)) {                       // 每个 id 的旧版本只留 1 份（供阶段三回滚）
+        try { fs.unlinkSync(path.join(dir, x.n)); } catch { /* 已消失 */ }
+      }
+    }
+    for (const n of names) {                               // 残留 .tmp
+      if (!n.endsWith('.tmp')) continue;
+      try { fs.unlinkSync(path.join(dir, n)); } catch { /* 已消失 */ }
+    }
+  }
+
+  /** 清缓存 → 回落内置基线。**只删这一个目录**，且必须确认它落在 userData 内 */
+  function reset() {
+    const base = userDataDir();
+    const root = rootDir();
+    // ★ 必须先归一化再比：path.join 在 Windows 上产出反斜杠，而传进来的 base 常是正斜杠形态，
+    //   直接比字符串会误判为「不安全」（本机实测踩过）。
+    const baseAbs = base ? path.resolve(base) : '';
+    const rootAbs = root ? path.resolve(root) : '';
+    if (!baseAbs || !rootAbs || path.basename(rootAbs) !== CACHE_DIR || path.dirname(rootAbs) !== baseAbs) {
+      return { ok: false, removed: 0, error: '缓存目录不安全，拒绝清理' };
+    }
+    let removed = 0;
+    try {
+      if (fs.existsSync(root)) {
+        for (const k of M.KINDS) {
+          const d = kindDir(k);
+          try { removed += fs.readdirSync(d).length; } catch { /* 该 kind 无缓存 */ }
+        }
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    } catch (err) {
+      return { ok: false, removed: removed, error: String((err && err.message) || err) };
+    }
+    diag('[cloud] 已清空云端缓存（' + removed + ' 个文件），回落内置基线');
+    return { ok: true, removed: removed, error: '' };
+  }
+
+  // --------------------------- IPC ---------------------------
+
+  function register(ipcMain) {
+    ipcMain.handle('cloud:catalog', (_e, arg) => catalog(arg));
+
+    // ★ R2 落地：本通道**不自己联网**，而是把动作交给注册表工具 cloud.sync_catalog
+    //   （sideEffect 'network'）→ 复用既有审批闸门（一次 / 本次会话 / 总是）。
+    //   未注入 syncViaGate → fail-closed（绝不因为注入缺失就静默直连）。
+    ipcMain.handle('cloud:sync', async () => {
+      if (!syncViaGate) {
+        diag('[cloud] cloud:sync 被拒：审批闸门未注入（fail-closed）');
+        return { ok: false, denied: true, ms: 0, error: '审批链路未就绪，已拒绝联网同步' };
+      }
+      const r = await syncViaGate('cloud.sync_catalog', {});
+      const out = (r && typeof r === 'object') ? r : {};
+      return {
+        ok: out.ok === true,
+        denied: out.denied === true,
+        ms: Number(out.ms) || 0,
+        error: out.error ? String(out.error) : (out.ok === true ? '' : '同步未完成'),
+        catalog: out.ok === true ? catalog({}) : null,
+      };
+    });
+
+    ipcMain.handle('cloud:entry', (_e, arg) => entry(arg));
+    ipcMain.handle('cloud:reset', () => reset());
+
+    diag('[cloud] 已挂载（4 通道：catalog / sync / entry / reset）');
+  }
+
+  return {
+    register: register,
+    // 供 ai/index.js 的注册表工具 handler 调用（经闸门之后）
+    sync: sync,
+    catalog: catalog,
+    entry: entry,
+    reset: reset,
+    // 门禁可直接读的常量（不暴露给渲染层）
+    CATALOG_BASE: CATALOG_BASE,
+    CATALOG_HOSTS: CATALOG_HOSTS,
+    CACHE_DIR: CACHE_DIR,
+  };
+}
+
+module.exports = { createCloud, CATALOG_BASE, CATALOG_HOSTS, CATALOG_FILE, CACHE_DIR, STALE_MS, SYNC_TIMEOUT_MS };

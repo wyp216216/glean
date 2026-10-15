@@ -32,6 +32,14 @@ const templatesEngine = require('./templates');
 // （未挂载时保存照常工作）；4 条通道全在 history/index.js 内注册 → main.js handle 计数不变。
 let historyMod = null;
 
+// ---------- v2.18 M6（V18-05）：云端目录（cloud/ 模块）----------
+// 模块级引用：whenReady 里 register 赋值（4 条通道全在 cloud/index.js 内 → main.js handle 计数不变）。
+// ★ cloud 与 ai 是**双向依赖**（cloud 需注册表的工具 id 集合做 handlerRef 可解析性校验；
+//   ai 需 cloud 的同步实现做 cloud.sync_catalog 的 handler），故两侧都用**惰性取值**
+//   （闭包在调用时刻取变量，不在定义时刻）→ 挂载顺序无关紧要。
+let cloudMod = null;
+let aiMod = null;
+
 // 兼容无 GPU / 远程桌面 / 受限环境，避免 GPU 或渲染进程被杀导致白屏
 app.disableHardwareAcceleration();
 app.commandLine.appendSwitch('disable-gpu');
@@ -491,6 +499,10 @@ function bootstrap() {
     }
     // v2.13 M1.2：mcpServer 归一（浅合并会整体接管该对象，缺字段须逐项补齐，见 normalizeMcpServer）
     s.mcpServer = normalizeMcpServer(s.mcpServer);
+    // v2.18 M6（V18-05，R3）：云端条目的「本地信任」状态 —— **与 mcpGrants 并列的独立命名空间**。
+    //   阶段一（只读目录）**无写入点**，此处仅预置形状（空对象），避免阶段二接「启用」时再动 settings 归一路径。
+    //   ★ 门禁钉住：云端下发的任何字段都不得写进这里 / 更不得写进 mcpGrants。
+    if (!s.cloudTrust || typeof s.cloudTrust !== 'object' || Array.isArray(s.cloudTrust)) s.cloudTrust = {};
     return s;
   }
 
@@ -2463,7 +2475,7 @@ function bootstrap() {
     // 与 sync 同口径：ApiKey 只进主进程并 safeStorage 加密落盘，明文绝不回传渲染层。
     // 请求由主进程代理（渲染层不带 key），SSE 流式经 ai:stream 事件回推。
     try {
-      require('./ai/index').createAi({
+      aiMod = require('./ai/index').createAi({
         userDataDir: () => app.getPath('userData'),
         safeStorage,
         getWindow: () => win,
@@ -2475,7 +2487,10 @@ function bootstrap() {
         saveSettings,    // v2.13 M1.2：settings 落盘（同一函数，避免第二套持久化）
         ensureMcpShim,   // v2.13 M1.2：glean-mcp.cmd shim 生成（ai:mcp:server:ensureShim）
         mcpShimPath,     // v2.13 M1.2：shim 路径（纯函数，供 ai:mcp:server:get 只读上报）
-      }).register(ipcMain);
+        // v2.18 M6：cloud.sync_catalog 的 handler 转发（惰性读 cloudMod；cloud 未挂载时该工具照样拒）
+        cloudSync: (o) => (cloudMod ? cloudMod.sync(o) : { ok: false, error: 'cloud 模块未挂载' }),
+      });
+      aiMod.register(ipcMain);
       diag('ai 模块已挂载（15 通道）');
 
       // ---------- v2.10 块 A：库内 glean-ai/ Agent/Skill 库（ai/agents.js，只读白名单 + safeJoin） ----------
@@ -2488,6 +2503,34 @@ function bootstrap() {
       diag('ai-agents 模块已挂载（4 通道）');
     } catch (err) {
       diag('ai 模块挂载失败（AI 功能不可用）: ' + (err && err.message));
+    }
+
+    // ---------- v2.18 M6（V18-05）：专家 / 技能 / 连接器云端目录（阶段一：只读目录）----------
+    // 与 db/sync/history/workbench 同口径：**4 条通道全在 cloud/index.js 内 register →
+    // main.js 的 ipcMain.handle 计数保持 33**；挂载失败只降级（云端目录不可用），
+    // 不阻塞窗口创建与任何文件读写。
+    // ★ 拉取走主进程 → **不动 CSP**（渲染层没有任何新域名需要放行）。
+    // ★ settings.cloudTrust 与 settings.mcpGrants 是两个独立命名空间（R3）：
+    //   阶段一无启用动作 → cloudTrust **只读不写**。
+    try {
+      cloudMod = require('./cloud/index').createCloud({
+        userDataDir: () => app.getPath('userData'),
+        activeLib,
+        diag,
+        settings,
+        saveSettings,
+        appVersion: app.getVersion(),
+        // handlerRef 解析域：ai 模块的生产注册表（惰性取值 → 与挂载顺序无关）
+        knownToolIds: () => (aiMod && typeof aiMod.knownToolIds === 'function') ? aiMod.knownToolIds() : [],
+        // 联网同步**必须**经审批闸门：转交 ai 模块的经闸门执行器（未就绪则 fail-closed）
+        syncViaGate: (id, args) => (aiMod && typeof aiMod.runToolViaGate === 'function')
+          ? aiMod.runToolViaGate(id, args)
+          : Promise.resolve({ ok: false, denied: true, ms: 0, error: '审批链路未就绪' }),
+      });
+      cloudMod.register(ipcMain, { diag });
+      diag('cloud 模块已挂载（4 通道）');
+    } catch (err) {
+      diag('cloud 模块挂载失败（云端目录不可用）: ' + (err && err.message));
     }
 
     // v2.2：userData 迁移回退等通知推给渲染层 toast（渲染层监听 window.api.onAppNotice）

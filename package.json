@@ -37,6 +37,7 @@
       "lib/mermaid/**",
       "sync/**",
       "ai/**",
+      "cloud/**",
       "db/**",
       "history/**",
       "templates/**",

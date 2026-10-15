@@ -171,4 +171,12 @@ contextBridge.exposeInMainWorld('api', {
   aiMcpServerCopyConfig: (fmt) => ipcRenderer.invoke('ai:mcp:server:copyConfig', fmt),
   // v2.13 M1.4：自检 —— 以子进程拉起被测 MCP server 并握手（返回 steps 数组）
   aiMcpServerProbe: () => ipcRenderer.invoke('ai:mcp:server:probe'),
+
+  // ---------- v2.18 M6（V18-05）：专家 / 技能 / 连接器云端目录（cloud/index.js，4 通道）----------
+  // 阶段一「只读目录」：catalog / entry / reset 纯读盘或清缓存；**只有 sync 触网**，
+  // 且 sync 在主进程内经注册表工具 cloud.sync_catalog 走既有审批闸门（每次默认弹卡）。
+  cloudCatalog: (kind) => ipcRenderer.invoke('cloud:catalog', kind ? { kind: kind } : {}),
+  cloudSync: () => ipcRenderer.invoke('cloud:sync'),
+  cloudEntry: (kind, id) => ipcRenderer.invoke('cloud:entry', { kind: kind, id: id }),
+  cloudReset: () => ipcRenderer.invoke('cloud:reset'),
 });
