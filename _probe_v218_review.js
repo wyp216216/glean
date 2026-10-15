@@ -139,6 +139,49 @@ async function main() {
   ok(h2.inReview === false, 'H2 提交后退待审态');
   ok(h2.doc === 'AA\nXX\nCC', 'H3 ★ 选区场景：整篇 = AA/XX/CC（只替换选区，不破坏其余行）', JSON.stringify(h2.doc));
 
+  console.log('\n===== I. 逐块裁决 widget（§H2 核心需求 ②）=====');
+  // before 两处改动、间隔 same=4（>2）→ 2 个 hunk
+  await ev("(function(){ reviewExit(true); currentRel=''; setMode('edit'); cm.setValue('a\\nb\\nc\\nd\\ne\\nf\\ng\\nh'); dirty=false; return 1; })()");
+  await sleep(300);
+  const I1 = await ev("(function(){ var ok=reviewEnter('a\\nb\\nc\\nd\\ne\\nf\\ng\\nh','a\\nB\\nc\\nd\\ne\\nf\\nG\\nh',{text:'a\\nb\\nc\\nd\\ne\\nf\\ng\\nh',selected:false,readonly:false}); var ws=document.querySelectorAll('.rv-hunk-acts'); return JSON.stringify({ok:ok,hunks:reviewSession?reviewSession.hunks.length:-1,widgets:ws.length}); })()");
+  const i1 = JSON.parse(I1);
+  ok(i1.hunks === 2, 'I1 两处相隔 same=4 的改动 → 2 个 hunk', 'n=' + i1.hunks);
+  ok(i1.widgets === 2, 'I2 ★ 每个未决 hunk 各挂一组 ✓/✗ widget（2 组）', 'n=' + i1.widgets);
+  // 点第 1 组的「✓ 确认」
+  const I2 = await ev("(function(){ var acts=document.querySelectorAll('.rv-hunk-acts'); var yes=acts[0].querySelector('.rv-yes'); yes.click(); var s=reviewSession; return JSON.stringify({accepted:s.accepted.size,rejected:s.rejected.size,widgets:document.querySelectorAll('.rv-hunk-acts').length}); })()");
+  const i2 = JSON.parse(I2);
+  ok(i2.accepted === 1, 'I3 ★ 点「✓ 确认」→ accepted 集合 = 1', JSON.stringify(i2));
+  ok(i2.widgets === 1, 'I4 ★ 已决 hunk 的 widget 消失（只剩 1 组未决）', 'n=' + i2.widgets);
+  // 点第 2 组的「✗ 放弃」→ 全部决完 → 自动提交
+  const I3 = await ev("(function(){ var acts=document.querySelectorAll('.rv-hunk-acts'); var no=acts[0].querySelector('.rv-no'); no.click(); return 1; })()");
+  await sleep(400);
+  const I4 = await ev("(function(){ return JSON.stringify({inReview:inReview(), doc:cm.getValue()}); })()");
+  const i4 = JSON.parse(I4);
+  ok(i4.inReview === false, 'I5 全部决完 → 自动退待审');
+  ok(i4.doc === 'a\nB\nc\nd\ne\nf\ng\nh',
+    'I6 ★ 混合裁决终稿：第 1 处用 after(B)、第 2 处保留原文(g)', JSON.stringify(i4.doc));
+
+  console.log('\n===== J. §H5 视图互斥（置灰 + 自动收起）=====');
+  await ev("(function(){ reviewExit(true); currentRel=''; setMode('edit'); cm.setValue('a\\nb\\nc'); dirty=false; return 1; })()");
+  await sleep(300);
+  const J0 = await ev("(function(){ var ids=['btn-mindmap','btn-preview','status-mmdual','status-zen']; var m={}; ids.forEach(function(id){ var e=document.getElementById(id); m[id]= e? !!e.disabled : 'no-el'; }); return JSON.stringify(m); })()");
+  const J1 = await ev("(function(){ reviewEnter('a\\nb\\nc','a\\nX\\nc',{text:'a\\nb\\nc',selected:false,readonly:false}); var ids=['btn-mindmap','btn-preview','status-mmdual','status-zen']; var m={}; ids.forEach(function(id){ var e=document.getElementById(id); m[id]= e? {d:!!e.disabled, t:e.title} : 'no-el'; }); return JSON.stringify(m); })()");
+  const j1 = JSON.parse(J1);
+  {
+    let allGray = true, hasAny = false;
+    for (const k of Object.keys(j1)) { if (j1[k] === 'no-el') continue; hasAny = true; if (!j1[k].d) allGray = false; }
+    ok(hasAny && allGray, 'J1 ★ 待审期 脑图/预览/对照/zen 入口全部置灰', JSON.stringify(j1));
+  }
+  // 自动收起预览
+  const J3 = await ev("(function(){ reviewExit(true); settings.previewOn=true; applyPreview(); var before=settings.previewOn; reviewEnter('a\\nb\\nc','a\\nX\\nc',{text:'a\\nb\\nc',selected:false,readonly:false}); var after=settings.previewOn; return JSON.stringify({before:before,after:after}); })()");
+  const j3 = JSON.parse(J3);
+  ok(j3.before === true && j3.after === false, 'J2 ★ 进待审自动收起编辑同步预览（§H5）');
+  // 退出 → disabled 复原
+  await ev("(function(){ reviewExit(true); settings.previewOn=false; applyPreview(); return 1; })()");
+  await sleep(400);
+  const J4 = await ev("(function(){ var ids=['btn-mindmap','btn-preview','status-mmdual','status-zen']; var m={}; ids.forEach(function(id){ var e=document.getElementById(id); m[id]= e? !!e.disabled : 'no-el'; }); return JSON.stringify(m); })()");
+  ok(J4 === J0, 'J3 ★ 退出待审后 disabled 全部恢复原值', 'orig=' + J0 + ' now=' + J4);
+
   console.log('\n===== G. 复原 =====');
   // 先关弹层（E 段遗留的 askConfirm）
   await ev("(function(){ closeModal(); return 1; })()");

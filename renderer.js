@@ -5638,7 +5638,8 @@ function aiAppendDiff(before, after, scope) {
 // ==================================================================
 let reviewBarEl = el('review-bar'); // v2.18 M4
 // 待审会话（模块级单例，不落盘）
-let reviewSession = null; // { before, after, scope, hunks, accepted:Set, rejected:Set, prevScroll, prevCursor }
+let reviewSession = null; // { before, after, scope, hunks, accepted:Set, rejected:Set, prevScroll, prevCursor, docBefore, selStart, selEnd }
+let reviewWidgets = [];   // v2.18 M4：行级裁决 widget 句柄（CM addLineWidget 返回值），重挂前/退出时须 clear
 
 // 判定是否处于待审态（拦截点统一入口）
 function inReview() { return !!reviewSession; }
@@ -5675,6 +5676,8 @@ function reviewEnter(before, after, scope) {
   };
   // 切 CM 到待审态：开行号 + 只读 + gutter
   setReviewMode(true);
+  // §H5：自动收起到互斥视图（脑图 / 对照 / 预览 / zen）
+  reviewEnterViews();
   // 渲染虚拟视图（before + after 的合并序列，带 diff 标记）
   applyReviewVirtualView();
   // 渲染审阅条
@@ -5682,11 +5685,42 @@ function reviewEnter(before, after, scope) {
   return true;
 }
 
-// 切 CM 审阅模式（开/关 行号 + 只读 + gutter）
+// §H5 视图互斥：待审期禁用的入口（**置灰不隐藏** —— 隐藏会让用户以为功能没了）+ 进待审时自动收起的视图
+const REVIEW_GRAY_IDS = ['btn-mindmap', 'btn-preview', 'status-mmdual', 'status-zen'];
+const REVIEW_GRAY_TIP = 'AI 改稿待审中，请先完成或放弃待审改动';
+const reviewGrayMemo = {}; // id -> { disabled, title }
+function setReviewGrays(on) {
+  for (const id of REVIEW_GRAY_IDS) {
+    const bx = el(id);
+    if (!bx) continue;
+    if (on) {
+      reviewGrayMemo[id] = { disabled: !!bx.disabled, title: bx.title };
+      bx.disabled = true;
+      bx.title = REVIEW_GRAY_TIP;
+    } else if (reviewGrayMemo[id]) {
+      bx.disabled = !!reviewGrayMemo[id].disabled;
+      bx.title = reviewGrayMemo[id].title;
+      delete reviewGrayMemo[id];
+    }
+  }
+}
+// 进待审：自动收起到与审阅互斥的视图（§H5「硬规则：任何改变当前文档内容视图的入口必须先结束待审」）
+//   ★ 退出待审**不自动恢复**（§H5：回纯编辑态最可预期，避免「切回来看到脑图，不知道发生了什么」）
+function reviewEnterViews() {
+  try { if (typeof zenActive === 'function' && zenActive()) exitZen(); } catch (_) {}
+  try { if (mindmapOpen) closeMindmap(); } catch (_) {}
+  try { if (typeof mindmapDualOn !== 'undefined' && mindmapDualOn) setMindmapDual(false); } catch (_) {}
+  try {
+    if (settings.previewOn) { settings.previewOn = false; persist({ previewOn: false }); applyPreview(); }
+  } catch (_) {}
+}
+
+// 切 CM 审阅模式（开/关 行号 + 只读 + gutter + 视图入口置灰）
 function setReviewMode(on) {
   if (!cm) return;
   cm.setOption('readOnly', on);
   cm.setOption('lineNumbers', on);
+  setReviewGrays(on); // §H5：待审期脑图 / 预览 / 对照 / zen 入口置灰
   if (on) {
     // ★ 块 G 列序硬约定：折叠列 14px | 行号列 | diff 标记列 | 正文
     //   折叠列本批不启用（列 V2），但位置预留 → 新 gutter 必须进新列
@@ -5697,31 +5731,52 @@ function setReviewMode(on) {
   }
 }
 
-// 渲染虚拟视图：把 before+after 的合并序列显示在 CM 里（带 diff 行标记）
+// 渲染虚拟视图：把 before+after 的合并序列显示在 CM 里（带 diff 行标记 + hunk 行级裁决按钮）
 function applyReviewVirtualView() {
   if (!reviewSession || !cm) return;
   const s = reviewSession;
   const rows = lineDiff(s.before, s.after);
+  const hunks = s.hunks;
   // 虚拟视图文本 = same + add 行（del 行不显示在正文里，只在 diff 标记里体现）
   const lines = [];
-  const markTypes = []; // 每行的 diff 类型（供 gutter + 行底纹）
   for (const r of rows) {
-    if (r.t === 'same' || r.t === 'add') {
-      lines.push(r.s);
-      markTypes.push(r.t === 'add' ? 'add' : '');
-    } else if (r.t === 'del') {
-      // del 行不进正文（虚拟视图只显示 after 的内容）
-      // 但在行号槽 diff 列标记「−」（通过 gutter marker）
-    }
+    if (r.t === 'same' || r.t === 'add') lines.push(r.s);
   }
   // 用 cmSilent 抑制 change→input 桥（虚拟视图不是用户编辑，不该标脏）
+  clearReviewWidgets(); // ★ 先清上一轮挂的行级 widget（避免重挂叠加）
   cmSilent++;
   try {
     cm.setValue(lines.join('\n'));
-    // 行级标记：add 行加底纹 + gutter marker
     cm.clearGutter('CodeMirror-diffgutter');
+    // rows 索引 → 虚拟视图行号（del 行不显示，记 -1）
+    const rows2view = [];
+    {
+      let cl = 0;
+      for (let k = 0; k < rows.length; k++) {
+        if (rows[k].t === 'same' || rows[k].t === 'add') { rows2view.push(cl); cl++; }
+        else rows2view.push(-1);
+      }
+    }
+    // ★ 每个 hunk 的 widget 锚点 = 其**首个可见行**（same/add）的虚拟视图行号。
+    //   纯 del hunk 自身无可见行 → 退到其后第一个可见行；再无 → 退到最后一个可见行。
+    const viewLineCount = lines.length;
+    const anchors = hunks.map((h) => {
+      let anchor = -1;
+      for (let k = h.startLine; k <= h.endLine && k < rows2view.length; k++) {
+        if (rows2view[k] >= 0) { anchor = rows2view[k]; break; }
+      }
+      if (anchor < 0) {
+        for (let k = h.endLine + 1; k < rows2view.length; k++) {
+          if (rows2view[k] >= 0) { anchor = rows2view[k]; break; }
+        }
+      }
+      if (anchor < 0) anchor = Math.max(0, viewLineCount - 1);
+      return { h, anchor };
+    });
+    // 行级标记（底纹 + gutter marker）
     let cmLine = 0;
-    for (const r of rows) {
+    for (let k = 0; k < rows.length; k++) {
+      const r = rows[k];
       if (r.t === 'same' || r.t === 'add') {
         if (r.t === 'add') {
           cm.addLineClass(cmLine, 'background', 'rv-add-line');
@@ -5738,7 +5793,43 @@ function applyReviewVirtualView() {
         cmLine++;
       }
     }
+    // ★ 逐块裁决 UI（§H2）：在**未决** hunk 的锚点行挂「✓ 确认 / ✗ 放弃」行 widget
+    //   已决 hunk 不挂（§H2「已决块不再有 diff 底纹/边条/符号」）
+    for (const it of anchors) {
+      const h = it.h;
+      if (s.accepted.has(h.id) || s.rejected.has(h.id)) continue;
+      const w = cm.addLineWidget(it.anchor, mkHunkWidget(h), { coverGutter: false, noHScroll: true });
+      if (w && typeof w.clear === 'function') reviewWidgets.push(w);
+    }
   } finally { cmSilent--; }
+}
+
+// hunk 行级裁决小组件（✓ 确认 / ✗ 放弃）
+function mkHunkWidget(h) {
+  const wrap = document.createElement('span');
+  wrap.className = 'rv-hunk-acts';
+  const mk = (label, cls, title, accept) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'rv-hunk-btn ' + cls;
+    b.textContent = label;
+    b.title = title;
+    b.addEventListener('click', (e) => {
+      e.preventDefault(); e.stopPropagation(); // 防冒泡（与 .askai / .pinbtn 同口径）
+      reviewDecide(h.id, accept);
+    });
+    return b;
+  };
+  const kindCn = h.kind === 'add' ? '新增' : h.kind === 'del' ? '删除' : '修改';
+  wrap.appendChild(mk('\u2713 确认', 'rv-yes', '确认此块（' + kindCn + '：+' + h.add.length + ' / \u2212' + h.del.length + '）', true));
+  wrap.appendChild(mk('\u2717 放弃', 'rv-no', '放弃此块（' + kindCn + '：+' + h.add.length + ' / \u2212' + h.del.length + '）', false));
+  return wrap;
+}
+
+// 清理所有行级 widget
+function clearReviewWidgets() {
+  for (const w of reviewWidgets) { try { w.clear(); } catch (_) {} }
+  reviewWidgets = [];
 }
 
 // 渲染审阅条
@@ -5882,6 +5973,8 @@ function reviewExit(restoreDoc) {
   reviewSession = null;
   // 恢复 CM 纯编辑态
   try { setReviewMode(false); } catch (_) {}
+  // 清行级裁决 widget（退出/重挂前必须清，否则残留在编辑器里）
+  clearReviewWidgets();
   // 恢复原文（若放弃 / 未提交）—— ★ 恢复**整篇** docBefore（选区场景下 before 只是选区文本）
   if (restoreDoc) {
     cmSilent++;
@@ -7245,7 +7338,10 @@ if (aiDirectCb) {
   aiDirectCb.checked = aiDirectWriteOn();
   aiDirectCb.addEventListener('change', () => {
     persist({ aiDirectWrite: aiDirectCb.checked === true });
-    toast(aiDirectCb.checked ? '已开启「直接写入」：AI 结果免确认落文档' : '已关闭「直接写入」：AI 结果先出变更预览');
+    // v2.18 M4：语义升级 —— 关（默认）= 文档内审阅态（逐块确认/放弃）；开 = 跳过审阅直接落盘（仍留快照可回滚）
+    toast(aiDirectCb.checked
+      ? '已开启「直接写入」：AI 结果跳过审阅直接落盘（写盘前自动留快照，可在版本历史回滚）'
+      : '已关闭「直接写入」：AI 结果进入文档内审阅态（逐块确认 / 放弃后再写入）');
   });
 }
 // v2.17：联网查资料开关（默认关；开启后每轮对话下发热搜 / 抓网页工具，联网动作仍需逐次审批）

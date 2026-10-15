@@ -1292,6 +1292,21 @@ body.side-tab-recent #search-pane { display: none; }
 .rv-diff-marker.rv-add { color: var(--diff-add); font-weight: 700; }
 /* 增行底纹（五通道之一：底色） */
 .rv-add-line { background: var(--diff-add-bg); }
+/* hunk 行级裁决 widget（§H2 逐块 ✓/✗）—— 挂在 hunk 首行行尾 */
+.rv-hunk-acts { display: inline-flex; gap: 6px; margin-left: 10px; vertical-align: middle; }
+.rv-hunk-btn {
+  font-size: 11px;
+  line-height: 1;
+  padding: 2px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text-dim);
+}
+.rv-hunk-btn.rv-yes { color: var(--diff-add); border-color: var(--diff-add); }
+.rv-hunk-btn.rv-no { color: var(--diff-del); border-color: var(--diff-del); }
+.rv-hunk-btn:hover { background: var(--bg); }
 /* 只读态光标隐藏（§H4：光标 default） */
 .CodeMirror.readonly .CodeMirror-cursor { visibility: hidden; }
 /* ===== /v2.18 M4 ===== */

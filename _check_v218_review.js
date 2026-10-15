@@ -241,6 +241,24 @@ ok(/function reviewCommitAcceptAll\s*\(/.test(RNC) && /function reviewCommitReje
   ok(!/aiWriteEditor\s*\(/.test(body) && !/api\.writeFile/.test(body),
     'D6 ★ reviewDecide 内无任何写入调用（§H2：待审期真实文档全程不变）');
 }
+// ★ 逐块裁决 UI（§H2 核心需求 ②：每块 ✓/✗ 必须有点击入口，不能只有函数没 UI）
+{
+  ok(/function mkHunkWidget\s*\(/.test(RNC), 'D8 ★ mkHunkWidget() 存在（hunk 行级裁决小组件）');
+  ok(/cm\.addLineWidget\s*\(/.test(RNC), 'D9 ★ 用 CM addLineWidget 挂行级 widget（块 D「hunk 行 widget」）');
+  const body = sliceBetween(RNC, 'function mkHunkWidget(', '\nfunction clearReviewWidgets(');
+  ok(/reviewDecide\(h\.id,\s*accept\)/.test(body), 'D10 ★ widget 按钮调 reviewDecide(h.id, accept)');
+  ok(/mk\([^\n]*确认[^\n]*,\s*true\)/.test(body), 'D11 ★ 「✓ 确认」按钮传 accept=true');
+  ok(/mk\([^\n]*放弃[^\n]*,\s*false\)/.test(body), 'D11b ★ 「✗ 放弃」按钮传 accept=false');
+  ok(/e\.preventDefault\(\)\s*;\s*e\.stopPropagation\(\)/.test(body),
+    'D12 ★ widget 点击 preventDefault + stopPropagation（防冒泡，与 .askai/.pinbtn 同口径）');
+  ok(/function clearReviewWidgets\s*\(/.test(RNC), 'D13 clearReviewWidgets() 存在（重挂/退出前清理）');
+  const av = sliceBetween(RNC, 'function applyReviewVirtualView(', '\nfunction mkHunkWidget(');
+  ok(/clearReviewWidgets\(\)/.test(av), 'D14 ★ applyReviewVirtualView 重挂前先清 widget（防叠加残留）');
+  ok(/s\.accepted\.has\(h\.id\)\s*\|\|\s*s\.rejected\.has\(h\.id\)/.test(av) || /!s\.accepted\.has\(h\.id\)\s*&&\s*!s\.rejected\.has\(h\.id\)/.test(av),
+    'D15 ★ 只给**未决** hunk 挂 widget（§H2 已决块不再有标记）');
+  const ex = sliceBetween(RNC, 'function reviewExit(', '\n// ====');
+  ok(/clearReviewWidgets\(\)/.test(ex), 'D16 ★ reviewExit 清 widget（退出不留残留）');
+}
 
 // ============================================================================
 section('E. CM 侧切换（行号槽 / gutter 列序 / readOnly）');
@@ -303,9 +321,34 @@ section('I. 视图互斥（§H5：置灰而非隐藏）');
 // ============================================================================
 {
   ok(/btn-mindmap/.test(RNC) && /btn-preview/.test(RNC), 'I1 互斥入口句柄存在（btn-mindmap / btn-preview）');
-  ok(/disabled\s*=/.test(RNC) || /setAttribute\(\s*'disabled'/.test(RNC),
-    'I2 ★ 待审期用 disabled 置灰（§H5：置灰 + tooltip，优于隐藏）');
-  ok(/status-mmdual/.test(RNC), 'I3 脑图对照入口 status-mmdual 纳入互斥');
+  // ★ 收紧（原断言 `ok(/disabled\s*=/...)` 是**假绿** —— 仓库既有 disabled 用法即可满足，
+  //   根本没验证「待审期置灰」。改为钉具体实现：REVIEW_GRAY_IDS 清单 + setReviewGrays + 置灰调用点。
+  ok(/const REVIEW_GRAY_IDS\s*=\s*\[/.test(RNC), 'I2 ★ REVIEW_GRAY_IDS 具名清单存在（待审期置灰的入口集合）');
+  {
+    const m = RNC.match(/const REVIEW_GRAY_IDS\s*=\s*\[([^\]]*)\]/);
+    const list = m ? m[1] : '';
+    ok(/'btn-mindmap'/.test(list) && /'btn-preview'/.test(list) && /'status-mmdual'/.test(list) && /'status-zen'/.test(list),
+      'I3 ★ 清单含 脑图 / 预览 / 对照 / zen 四项（§H5 互斥表）', list.trim());
+  }
+  ok(/function setReviewGrays\s*\(/.test(RNC), 'I4 ★ setReviewGrays() 存在');
+  {
+    const b = sliceBetween(RNC, 'function setReviewGrays(', '\nfunction reviewEnterViews(');
+    ok(/bx\.disabled = true/.test(b), 'I5 ★ 置灰动作 = bx.disabled = true（§H5：置灰而非隐藏）');
+    ok(/REVIEW_GRAY_TIP/.test(b), 'I6 ★ 置灰同时换 title 说明原因（§H5：用户知道「暂不可用」而非「没了」）');
+    ok(/reviewGrayMemo\[id\]/.test(b), 'I7 ★ 记录原 disabled 值并在退出时还原（不吞掉原有状态）');
+  }
+  {
+    const b = sliceBetween(RNC, 'function setReviewMode(', '\n// 渲染虚拟视图');
+    ok(/setReviewGrays\(on\)/.test(b), 'I8 ★ setReviewMode 内调用 setReviewGrays(on)（开关随待审态同步）');
+  }
+  ok(/function reviewEnterViews\s*\(/.test(RNC), 'I9 ★ reviewEnterViews() 存在（进待审自动收起互斥视图）');
+  {
+    const b = sliceBetween(RNC, 'function reviewEnterViews(', '\n// 切 CM 审阅模式');
+    ok(/zenActive\(\)/.test(b) && /exitZen\(\)/.test(b), 'I10 ★ 进待审退出 zen（§H5）');
+    ok(/closeMindmap\(\)/.test(b), 'I11 ★ 进待审收脑图（§H5）');
+    ok(/setMindmapDual\(false\)/.test(b), 'I12 ★ 进待审关脑图对照（§H5）');
+    ok(/previewOn = false/.test(b), 'I13 ★ 进待审收预览（§H5）');
+  }
 }
 
 // ============================================================================
@@ -336,6 +379,12 @@ ok(/className = 'ai-diff ai-del-card'/.test(RNC), 'K4 .ai-diff.ai-del-card 仍�
 }
 ok(!/ai-direct-write-x|aiDirectWrite\s*:\s*true\s*,/.test(M),
   'K6 settings.aiDirectWrite 字段名与默认值未被改动（本批不动）');
+// ★ v2.18 M4：aiDirectWrite 语义升级文案（总表 §2.1：「默认关（审阅）/ 开（直写，仍留快照可回滚）」）
+ok(/跳过审阅直接落盘/.test(H) && /自动留快照|留快照/.test(H),
+  'K7 ★ index.html ai-direct-row title 讲清「开 = 跳过审阅直接落盘 + 仍留快照可回滚」');
+ok(/文档内审阅态/.test(H), 'K8 ★ index.html 讲清「关（默认）= 文档内审阅态」');
+ok(/跳过审阅直接落盘/.test(RNC) && /文档内审阅态/.test(RNC),
+  'K9 ★ renderer toast 文案同步升级（开关两态都可读）');
 
 // ============================================================================
 section('L. 有牙自证（含变异 no-op 诊断）');
@@ -406,6 +455,43 @@ hasTeeth('D4b reviewCommit 恢复整篇 docBefore',
     const body = sliceBetween(R, 'function reviewCommit(', '\nfunction reviewExit(');
     if (!body) return R;
     return repAll(R, body, body.replace('cm.setValue(s.docBefore)', 'cm.setValue(s.before)'));
+  })());
+
+hasTeeth('D9 用 CM addLineWidget 挂行级 widget',
+  (src) => /cm\.addLineWidget\s*\(/.test(src),
+  R, repAll(R, 'cm.addLineWidget(', 'cm.addLineWidgetX('));
+
+hasTeeth('I5 置灰动作 bx.disabled = true',
+  (src) => {
+    const b = sliceBetween(codeOnly(src), 'function setReviewGrays(', '\nfunction reviewEnterViews(');
+    return /bx\.disabled = true/.test(b);
+  },
+  R, (() => {
+    const b = sliceBetween(R, 'function setReviewGrays(', '\nfunction reviewEnterViews(');
+    if (!b) return R;
+    return repAll(R, b, b.replace('bx.disabled = true', 'bx.disabled = false'));
+  })());
+
+hasTeeth('I8 setReviewMode 调 setReviewGrays',
+  (src) => {
+    const b = sliceBetween(codeOnly(src), 'function setReviewMode(', '\n// 渲染虚拟视图');
+    return /setReviewGrays\(on\)/.test(b);
+  },
+  R, (() => {
+    const b = sliceBetween(R, 'function setReviewMode(', '\n// 渲染虚拟视图');
+    if (!b) return R;
+    return repAll(R, b, b.replace('setReviewGrays(on);', 'void 0;'));
+  })());
+
+hasTeeth('D15 只给未决 hunk 挂 widget',
+  (src) => {
+    const av = sliceBetween(codeOnly(src), 'function applyReviewVirtualView(', '\nfunction mkHunkWidget(');
+    return /s\.accepted\.has\(h\.id\)\s*\|\|\s*s\.rejected\.has\(h\.id\)/.test(av);
+  },
+  R, (() => {
+    const av = sliceBetween(R, 'function applyReviewVirtualView(', '\nfunction mkHunkWidget(');
+    if (!av) return R;
+    return repAll(R, av, av.replace('s.accepted.has(h.id) || s.rejected.has(h.id)', 'false'));
   })());
 
 hasTeeth('D6 reviewDecide 内无写入',
