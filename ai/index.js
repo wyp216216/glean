@@ -1186,7 +1186,7 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
       return { ok: true, argsRaw: rec.args };
     });
 
-    log('已挂载（15 通道：config:get / providers / config:set / test / chat / abort / refs:pick / refs:read / mcp:server:get / set / ensureShim / copyConfig / probe / tool:approve / tool:detail）');
+    log('已挂载（16 通道：config:get / providers / config:set / test / chat / abort / refs:pick / refs:read / mcp:server:get / set / ensureShim / copyConfig / probe / tool:approve / tool:detail / tools:catalog）');
   }
 
   // ---------- v2.18 M6（V18-05）：页面发起的工具执行（经审批闸门） ----------

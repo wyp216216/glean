@@ -2707,7 +2707,7 @@ function bootstrap() {
         //   `cloud:disable` / `cloud:forget` 通道在模块内部直接调 disableLocal / clearTrust。
       });
       aiMod.register(ipcMain);
-      diag('ai 模块已挂载（15 通道）');
+      diag('ai 模块已挂载（16 通道）');
 
       // ---------- v2.10 块 A：库内 glean-ai/ Agent/Skill 库（ai/agents.js，只读白名单 + safeJoin） ----------
       require('./ai/agents').createAgents({

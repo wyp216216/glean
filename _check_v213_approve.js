@@ -457,7 +457,10 @@ const msgOf = (inst, n, role) => {
     const aiSrc = fs.readFileSync('ai/index.js', 'utf8');
     ok(/ipcMain\.handle\('ai:tool:approve'/.test(aiSrc), "ai/index.js 注册 ai:tool:approve");
     ok(/ipcMain\.handle\('ai:tool:detail'/.test(aiSrc), "ai/index.js 注册 ai:tool:detail");
-    ok(/已挂载（15 通道/.test(aiSrc), 'ai/index.js 挂载日志已更新为 15 通道（v2.15 M1 新增 ai:providers）');
+    // v2.18 M12 收口批：挂载日志串由 15 → 16（v2.18 M5 新增 ai:tools:catalog）。
+    //   ★ 这条正是 M6 交付包 §7 / M6 开工前清单 §H 登记的「文案与实际漂移」，留给收口批兑现。
+    //   口径收紧为「16 通道 + 末项 tools:catalog 在列」——只报个数改不动，防「改数字忘补通道名」。
+    ok(/已挂载（16 通道[^）]*tools:catalog）/.test(aiSrc), 'ai/index.js 挂载日志已更新为 16 通道（v2.18 M5 新增 ai:tools:catalog）');
     const mainSrc = fs.readFileSync('main.js', 'utf8');
     ok((mainSrc.match(/ipcMain\.handle\(/g) || []).length === 33, 'main.js ipcMain.handle 计数仍 33（新通道挂 ai 模块）');
   }

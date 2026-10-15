@@ -19,8 +19,14 @@
          库完整路径改由 #lib-select 的 title 承载；#lib-path 这个 id 只剩 mcp-lib-path 一处（index.html:434）
        - 工具区整块折叠退役（sidebarPanelFold / side-tools-folded / ensureSideToolsOpen 全 0 残留）；
          #side-tools 恒常显；侧栏改 settings.sidebarLevel 三档（0 卡片列 / 1 圆标条 / 2 全隐）
-       - ai/index.js 5 条 IPC → 15 条
-       - MCP 工具集自 mcp-server.js 抽到 tools/glean-tools.js（v2.13 M1.5），越库守卫随迁（唯一真源） */
+       - ai/index.js 5 条 IPC → 15 条 → **16 条（v2.18 M5 加 ai:tools:catalog）**
+       - MCP 工具集自 mcp-server.js 抽到 tools/glean-tools.js（v2.13 M1.5），越库守卫随迁（唯一真源）
+   ★ v2.18 重基线（M12 收口批）：本批出包目标 = build-tmp/app-2.18.0.asar（自动选最新已切到 2.18.0）。
+     逐条实跑后**仅 1 条红**：ai/index.js 通道数 15 → 16（v2.18 M5 新增 ai:tools:catalog）。
+     其余 162 条全部照绿 —— 说明 v2.17 那轮重基线（退役项转反向钉 + 迁移项搬家）在这一版
+     一次入包（M1–M11）后依然成立，无需再动。按原则④「不删断言」：只把该条**收紧口径**
+     （16 条 + 逐通道点名补 ai:tools:catalog），并注明云端 8 通道由 cloud/index.js register 自注册、
+     不进本计数（main 侧仍 33）。 */
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -379,7 +385,10 @@ ok((main.match(/ipcMain\.handle\(/g) || []).length === 33, 'main.js IPC 33 条�
   String((main.match(/ipcMain\.handle\(/g) || []).length));
 // v2.17 重基线：v2.9 时 5 条 → 现 **15 条**（v2.15 加 ai:providers / refs:* / mcp:server:*；
 // v2.17 加 ai:tool:approve / ai:tool:detail —— 联网工具的审批闸门）。
-// 只报个数不够（换掉一条也能凑够 15）→ **逐通道点名精确相等**（顺序无关，集合相等）。
+// v2.18 重基线（本批）：→ **16 条**（M5 加 ai:tools:catalog —— 注册表工具清单，供 AI 活动栏「工具」项）。
+//   ★ 云端 8 条通道（M6/M7/M8）**不计入本处**：它们由 cloud/index.js 的 register(ipcMain) 自注册，
+//     不进 main.js 的 `ipcMain.handle(` 计数（main 侧仍 33），故也不在本清单。加通道必须与本处同步改。
+// 只报个数不够（换掉一条也能凑够）→ **逐通道点名精确相等**（顺序无关，集合相等）。
 // ★ 与 _check_v213_approve.js:460 的「已挂载（15 通道」是同一口径：加通道必须两处同步改。
 {
   const aiChans = (aiMod.match(/ipcMain\.handle\('([^']+)'/g) || [])
@@ -388,9 +397,9 @@ ok((main.match(/ipcMain\.handle\(/g) || []).length === 33, 'main.js IPC 33 条�
   const wantAiChans = ['ai:abort', 'ai:chat', 'ai:config:get', 'ai:config:set',
     'ai:mcp:server:copyConfig', 'ai:mcp:server:ensureShim', 'ai:mcp:server:get', 'ai:mcp:server:probe',
     'ai:mcp:server:set', 'ai:providers', 'ai:refs:pick', 'ai:refs:read', 'ai:test',
-    'ai:tool:approve', 'ai:tool:detail'].sort();
-  ok(aiChans.length === 15 && aiChans.join('|') === wantAiChans.join('|'),
-    'ai/index.js 注册 15 条 IPC（逐通道精确核对）', String(aiChans.length) + ' 条');
+    'ai:tool:approve', 'ai:tool:detail', 'ai:tools:catalog'].sort();
+  ok(aiChans.length === 16 && aiChans.join('|') === wantAiChans.join('|'),
+    'ai/index.js 注册 16 条 IPC（逐通道精确核对）', String(aiChans.length) + ' 条');
 }
 // 依赖闭包（v2.7 新增防线：白名单漏掉传递依赖 = 构建/测试/结构核验全绿、真跑到才炸）
 ok(['abort-controller', 'event-target-shim', 'base64-js', 'ieee754'].every((p) => list.includes('/node_modules/' + p + '/package.json')),
