@@ -112,6 +112,8 @@ const TOOL_DETAIL_MAX = 64;           // ai:tool:detail 在途原文条数上限
 const TOOL_TIMEOUT_MS = 30000;
 // v2.17 联网工具：单跳 10s ×（最多 3 跳重定向）+ 两榜串行 → 留 20s 余量（仍低于 registry 默认 30s 的上限语义）
 const NET_TOOL_TIMEOUT_MS = 20000;
+// v2.18 M6（V18-05）云端目录同步：3 份目录 JSON 串行拉取（复用 net-tools 的 10s 单跳上限）
+const CLOUD_SYNC_TIMEOUT_MS = 30000;
 
 /**
  * §7.2 安全硬规则：danger 级禁 always / 禁 session → 强制回退 once（双保险，防前端被绕过）。
@@ -150,7 +152,7 @@ function redactArgs(args) {
   return { value: value, redacted: redacted };
 }
 
-function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJoin, dialog, settings, saveSettings, ensureMcpShim, mcpShimPath, approvalTimeoutMs, extraTools }) {
+function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJoin, dialog, settings, saveSettings, ensureMcpShim, mcpShimPath, approvalTimeoutMs, extraTools, cloudSync }) {
   let cfg = null;
   const pending = new Map(); // reqId → AbortController
 
@@ -522,6 +524,48 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
         },
       });
     }
+    // v2.18 M6（V18-05）：云端目录同步工具（cloud.sync_catalog）。
+    //   ★ 把「同步」做成**注册表工具**而不是裸通道，是为了让 R2（联网必标 network、每次默认弹审批）
+    //     零成本复用既有链路：审批卡 / 授权粒度 / ai:tool 事件 / M5 的工具卡时间线全部同源。
+    //   handler 只转发给 cloud 模块的 sync()（真正拉取 + 校验 + 落盘在 cloud/index.js）。
+    toolRegistry.register({
+      id: 'cloud.sync_catalog',
+      title: '同步云端目录',
+      displayName: '同步云端目录',
+      summary: '从云端拉取专家 / 技能 / 连接器目录并更新本地缓存（会联网，需你确认）',
+      examples: ['把云端目录同步一下'],
+      version: '1.0.0',
+      origin: 'builtin',
+      description: '拉取云端目录 JSON，经字段白名单与 handlerRef 可解析性校验后写入本地缓存（<userData>/cloud-cache/）。',
+      inputSchema: { type: 'object', properties: {} },
+      source: 'builtin',
+      serverId: null,
+      sideEffect: 'network',
+      timeoutMs: CLOUD_SYNC_TIMEOUT_MS,
+      handler: async () => {
+        if (typeof cloudSync !== 'function') {
+          return { content: [{ type: 'text', text: '云端目录同步未就绪（cloud 模块未挂载）' }] };
+        }
+        const r = await cloudSync();
+        if (!r || r.ok !== true) {
+          return { content: [{ type: 'text', text: '同步失败：' + ((r && r.error) || '未知原因') + '（已保留本地缓存）' }] };
+        }
+        const parts = [];
+        for (const k of ['expert', 'skill', 'connector']) {
+          const v = (r.kinds && r.kinds[k]) || null;
+          if (v) parts.push(v.accepted + ' 个（拒绝 ' + v.rejected + '）');
+        }
+        return {
+          content: [{
+            type: 'text',
+            text: '云端目录已同步：专家 ' + (parts[0] || '0 个')
+              + ' / 技能 ' + (parts[1] || '0 个')
+              + ' / 连接器 ' + (parts[2] || '0 个'),
+          }],
+        };
+      },
+    });
+
     // ★ 测试接缝（test seam）—— 生产调用方**永不传入** extraTools（裁定 2）：
     //   仅门禁用于注册 danger 级工具，端到端验证 §7.2「danger 禁 always / 禁 session」硬规则。
     //   缺省 undefined → 本段不执行，注册表内容与「无此接缝」逐项一致（_check_v213_approve.js 组 I 断言钉住）。
@@ -1102,7 +1146,56 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
     log('已挂载（15 通道：config:get / providers / config:set / test / chat / abort / refs:pick / refs:read / mcp:server:get / set / ensureShim / copyConfig / probe / tool:approve / tool:detail）');
   }
 
-  return { register, publicCfg };
+  // ---------- v2.18 M6（V18-05）：页面发起的工具执行（经审批闸门） ----------
+  // 渲染层点「同步云端目录」→ cloud:sync 通道 → 这里 → registry.execute
+  //   → 闸门判 sideEffect='network' → 发 ai:tool phase:'await' → 既有审批卡
+  //   → 用户点「允许」→ 真正执行 → phase:'result'（M5 的工具卡时间线顺带结算）。
+  // ★ 不走 ai:chat：它不是一轮对话，不该占用会话 / turn 语义（turn 固定 0）。
+  // ★ 这是**唯一**的页面发起工具执行入口：它不绕过闸门，也不新增第二条审批代码路径。
+  let manualToolSeq = 0;
+  async function runToolViaGate(id, args) {
+    const startedAt = Date.now();
+    try {
+      const reg = getToolRegistry();
+      const tool = reg.get(String(id)) || reg.findByWire(String(id));
+      if (!tool) return { ok: false, denied: false, ms: 0, error: '工具未注册：' + String(id) };
+      const rid = 'manual-' + Date.now() + '-' + (++manualToolSeq);
+      const ac = new AbortController();
+      const safeArgs = (args && typeof args === 'object') ? args : {};
+      // ★ 必须补发 call 事件：渲染层的 ai:tool 总入口（handleAiToolEvent）按「先见 call 才造卡」设计，
+      //   未见 call 的 await 会被丢弃 → 审批卡根本不弹（本批真机探针实测踩到）。
+      //   chat 轮里 call 由 loop 发出；页面发起的执行没有 loop，故在此补齐，保持渲染层零特例。
+      //   与 loop 同口径：载荷先过 redactArgs，原文另存 toolDetails（仅供 ai:tool:detail 按需取）。
+      const cr = redactArgs(safeArgs);
+      const callEv = { reqId: rid, phase: 'call', id: rid, name: tool.wire, args: cr.value, turn: 0 };
+      if (cr.redacted) callEv[REDACTED_FLAG] = true;
+      send('ai:tool', callEv);
+      rememberDetail(rid, safeArgs);
+      const res = await reg.execute(
+        { name: tool.wire, arguments: JSON.stringify(safeArgs) },
+        { reqId: rid, ac: ac, turn: 0, callId: rid, gate: approvalGate, sendRenderer: send },
+      );
+      forgetDetail(rid);
+      if (!res) return { ok: false, denied: false, ms: Date.now() - startedAt, error: '工具执行无返回' };
+      // ★ 被拒时补发 denied 事件：该事件在 chat 轮里由 loop 发（execute 自身不发），
+      //   页面发起的执行没有 loop → 不补发则工具卡永久停在「等待审批」（真机探针实测踩到）。
+      if (res.denied) {
+        send('ai:tool', { reqId: rid, phase: 'denied', id: rid, reason: res.error || '未获授权', turn: 0 });
+      }
+      return res;
+    } catch (err) {
+      log('页面发起工具执行失败（' + id + '）: ' + (err && err.message));
+      return { ok: false, denied: false, ms: 0, error: String((err && err.message) || err) };
+    }
+  }
+
+  // v2.18 M6（V18-05）：handlerRef 可解析性校验的**解析域** = 生产注册表已注册工具 id。
+  // 刻意只出 id（catalog() 永不出 handler 字段）—— 云端给的名字只允许「查得到」，不允许「被加载」。
+  function knownToolIds() {
+    try { return getToolRegistry().catalog().map((t) => t.id); } catch { return []; }
+  }
+
+  return { register, publicCfg, runToolViaGate: runToolViaGate, knownToolIds: knownToolIds };
 }
 
 // v2.15 M1：PROVIDERS / normalizeProvider / keyRequiredOf 一并导出，供门禁纯函数真值单测

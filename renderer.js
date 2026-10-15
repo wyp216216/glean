@@ -6443,6 +6443,7 @@ const AI_ACT_ITEMS = [
   { id: 'newdoc', icon: '\uD83D\uDCC4', label: '新建文档', run: () => runAiNewDoc() },
   { id: 'deldoc', icon: '\uD83D\uDDD1', label: '删除文档', run: () => runAiDeleteDoc() },
   { id: 'tools', icon: '\uD83D\uDD27', label: '工具元数据', run: () => openAiToolCards() },
+  { id: 'cloud', icon: '\u2601', label: '云端目录', run: () => openCloudCatalog() },
 ];
 function aiQuickBtn() {
   const q = document.getElementById('ai-quick');
@@ -6465,6 +6466,179 @@ function renderAiActs() {
   }
 }
 /* v2.18_M5_ACTS_END */
+
+// ==========================================================================
+// v2.18 M6（V18-05）：专家 / 技能 / 连接器「云端目录」（阶段一：只读目录）。
+//   与 M5 的工具元数据卡同款范式：共享大弹窗 openModal + 卡片 + KV 行，零新增弹层机制。
+//   ★ 阶段一**只读展示**：本地没有「启用 / 信任」动作 → 渲染层零授权写入（R3）。
+//   ★ 唯一的联网动作是「同步」：cloud:sync → 主进程注册表工具 cloud.sync_catalog
+//     → 既有审批闸门（network 档不免审，每次默认弹审批卡）。
+/* v2.18_M6_CLOUD_BEGIN */
+const CLOUD_KINDS = [
+  { id: 'expert', label: '专家', icon: '\uD83E\uDDD1', empty: '还没有云端专家。点上方「同步」拉取，或直接用内置基线。' },
+  { id: 'skill', label: '技能', icon: '\uD83E\uDDF0', empty: '还没有云端技能。点上方「同步」拉取，或直接用内置基线。' },
+  { id: 'connector', label: '连接器', icon: '\uD83D\uDD0C', empty: '还没有云端连接器。点上方「同步」拉取，或直接用内置基线。' },
+];
+const CLOUD_SOURCE_LABEL = { builtin: '内置基线', cloud: '云端缓存', lib: '库内定义' };
+
+let cloudCatalogCache = null;   // 最近一次 cloud:catalog 结果（弹窗内重绘不再打 IPC）
+let cloudSyncing = false;
+
+function cloudFmtTime(ms) {
+  const n = Number(ms);
+  if (ms == null || ms === '' || !isFinite(n) || n <= 0) return '尚未同步';
+  try { return new Date(n).toLocaleString('zh-CN', { hour12: false }); } catch (_) { return '尚未同步'; }
+}
+
+function cloudEntryRow(e) {
+  const card = document.createElement('div');
+  card.className = 'cloud-card' + (e.invalid ? ' invalid' : '');
+  card.dataset.id = e.id || '';
+  const head = document.createElement('div');
+  head.className = 'cloud-head';
+  const nm = document.createElement('span');
+  nm.className = 'cloud-name';
+  nm.textContent = e.displayName || e.id;
+  head.appendChild(nm);
+  if (e.sideEffect) {
+    const se = document.createElement('span');
+    se.className = 'tool-meta-se';
+    se.dataset.se = e.sideEffect;
+    se.textContent = aiToolSideEffectLabel(e.sideEffect) || '档位未知';
+    head.appendChild(se);
+  }
+  if (e.transport) {
+    const tp = document.createElement('span');
+    tp.className = 'cloud-tag';
+    tp.textContent = e.transport;
+    head.appendChild(tp);
+  }
+  card.appendChild(head);
+  if (e.summary) {
+    const s = document.createElement('div');
+    s.className = 'cloud-summary';
+    s.textContent = e.summary;
+    card.appendChild(s);
+  }
+  const foot = document.createElement('div');
+  foot.className = 'tool-meta-foot';
+  foot.appendChild(mkToolMetaKV('来源', CLOUD_SOURCE_LABEL[e.source] || '未知'));
+  foot.appendChild(mkToolMetaKV('版本', e.version || '\u2014'));
+  foot.appendChild(mkToolMetaKV('标识', e.id || '\u2014'));
+  if (e.handlerRef) foot.appendChild(mkToolMetaKV('实现', e.handlerRef));
+  if (e.minAppVersion) foot.appendChild(mkToolMetaKV('要求版本', e.minAppVersion));
+  card.appendChild(foot);
+  if (e.invalid) {
+    const w = document.createElement('div');
+    w.className = 'cloud-invalid';
+    w.textContent = '不可用：' + e.invalid;
+    card.appendChild(w);
+  }
+  return card;
+}
+
+// 「云端目录」弹窗：顶部工具条（同步 / 上次同步 / 来源）+ 三分区（专家 / 技能 / 连接器）
+function openCloudCatalog() {
+  const wrap = document.createElement('div');
+  wrap.className = 'cloud-wrap';
+  const bar = document.createElement('div');
+  bar.className = 'cloud-bar';
+  const syncBtn = document.createElement('button');
+  syncBtn.type = 'button';
+  syncBtn.className = 'cloud-sync';
+  syncBtn.textContent = '同步';
+  syncBtn.title = '从云端拉取目录（会联网，需要你在审批卡上点「允许」）';
+  const status = document.createElement('span');
+  status.className = 'cloud-status';
+  const srcEl = document.createElement('span');
+  srcEl.className = 'cloud-src';
+  bar.appendChild(syncBtn);
+  bar.appendChild(status);
+  bar.appendChild(srcEl);
+  wrap.appendChild(bar);
+  const listBox = document.createElement('div');
+  listBox.className = 'cloud-list';
+  wrap.appendChild(listBox);
+
+  function paint() {
+    const r = cloudCatalogCache;
+    const byKind = (r && r.ok && r.byKind) ? r.byKind : {};
+    listBox.innerHTML = '';
+    for (const k of CLOUD_KINDS) {
+      const sec = document.createElement('section');
+      sec.className = 'cloud-sec';
+      sec.dataset.kind = k.id;
+      const h = document.createElement('div');
+      h.className = 'cloud-sec-head';
+      const list = Array.isArray(byKind[k.id]) ? byKind[k.id] : [];
+      h.textContent = k.icon + ' ' + k.label + '（' + list.length + '）';
+      sec.appendChild(h);
+      if (!list.length) {
+        const e = document.createElement('div');
+        e.className = 'cloud-empty';
+        e.textContent = k.empty;
+        sec.appendChild(e);
+      } else {
+        for (const it of list) sec.appendChild(cloudEntryRow(it));
+      }
+      listBox.appendChild(sec);
+    }
+    if (r && !r.ok && r.error) status.textContent = '读取失败：' + r.error;
+    else status.textContent = '上次同步：' + cloudFmtTime(r && r.syncedAt);
+    srcEl.textContent = '来源：' + (CLOUD_SOURCE_LABEL[r && r.source] || '内置基线') + ((r && r.stale) ? ' · 已过期' : '');
+  }
+
+  function load() {
+    const p = (window.api && typeof window.api.cloudCatalog === 'function')
+      ? window.api.cloudCatalog() : Promise.resolve(null);
+    return Promise.resolve(p)
+      .then((r) => { cloudCatalogCache = r; paint(); })
+      .catch(() => { paint(); });
+  }
+
+  syncBtn.addEventListener('click', () => {
+    if (cloudSyncing) return;
+    cloudSyncing = true;
+    syncBtn.disabled = true;
+    syncBtn.textContent = '同步中…';
+    status.textContent = '等待你在审批卡上确认…';
+    // ★ 页面发起的工具执行**不经 chat 轮** → 常驻转发此刻没有 handler（aiToolHandler 为 null），
+    //   本轮工具索引也没初始化 → 审批卡的 await 事件会被整条丢弃（真机探针实测踩到）。
+    //   这里临时接管：初始化本轮索引 + 装上路由；结束后**原样复位**（只在原为 null 时接管，
+    //   避免与正在进行的 chat 轮抢路由）。
+    const prevHandler = aiToolHandler;
+    const tookOver = (prevHandler === null);
+    if (tookOver) {
+      aiToolResetRound();
+      aiToolAnchor = null;
+      aiToolHandler = (d) => handleAiToolEvent(d);
+    }
+    const release = () => { if (tookOver) aiToolHandler = null; };
+    const p = (window.api && typeof window.api.cloudSync === 'function')
+      ? window.api.cloudSync() : Promise.resolve(null);
+    Promise.resolve(p).then((r) => {
+      release();
+      cloudSyncing = false;
+      syncBtn.disabled = false;
+      syncBtn.textContent = '同步';
+      if (r && r.denied) { status.textContent = '已取消同步（未联网）'; return; }
+      if (!r || r.ok !== true) { status.textContent = '同步失败：' + ((r && r.error) || '未知原因'); paint(); return; }
+      toast('云端目录已同步');
+      return load();
+    }).catch((err) => {
+      release();
+      cloudSyncing = false;
+      syncBtn.disabled = false;
+      syncBtn.textContent = '同步';
+      status.textContent = '同步失败：' + ((err && err.message) || err);
+    });
+  });
+
+  paint();
+  openModal({ title: '云端目录 · 专家 / 技能 / 连接器', body: wrap, hideOk: true, cancelText: '关闭', wide: true });
+  load();
+}
+/* v2.18_M6_CLOUD_END */
 
 // ---------- 组容器（§B5：一次回合一组，纵向按调用顺序堆叠） ----------
 function aiToolGroupFor(turn) {
