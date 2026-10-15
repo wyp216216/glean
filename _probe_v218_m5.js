@@ -105,11 +105,13 @@ async function main() {
   ok(!!b.nm, 'B4 卡片显示展示名', b.nm);
   ok(b.eg >= 1, 'B5 卡片有示例问法按钮', 'n=' + b.eg);
   ok(b.kv >= 3 * b.cards, 'B6 每卡至少 3 个元信息（来源/版本/标识）', 'kv=' + b.kv + ' cards=' + b.cards);
-  // 示例问法点击 → 填入 AI 输入框
-  const B2 = await ev("(function(){ var b=document.querySelector('.tool-meta-eg'); var txt=b.textContent; b.click(); var ta=document.getElementById('ai-input'); return JSON.stringify({txt:txt,val:ta.value,mbHidden:document.getElementById('modal-mask').classList.contains('hidden')}); })()");
+  // 示例问法点击 → 填入 AI 输入框（★ closeModal 有 ~240ms 关闭动画窗，必须等落定再读 class）
+  await ev("(function(){ var b=document.querySelector('.tool-meta-eg'); window.__egTxt=b.textContent; b.click(); return 1; })()");
+  await sleep(600);
+  const B2 = await ev("(function(){ var ta=document.getElementById('ai-input'); return JSON.stringify({txt:window.__egTxt,val:ta.value,mbHidden:document.getElementById('modal-mask').classList.contains('hidden')}); })()");
   const b2 = JSON.parse(B2);
   ok(b2.val === b2.txt, 'B7 点示例问法 → 填入 AI 输入框', JSON.stringify(b2.val));
-  ok(b2.mbHidden === true, 'B8 点击后弹窗关闭');
+  ok(b2.mbHidden === true, 'B8 点击后弹窗关闭（等过 240ms 关闭动画窗）');
   await ev("(function(){ var ta=document.getElementById('ai-input'); ta.value=''; updateImgSyntaxHint(); return 1; })()");
 
   console.log('\n===== C. V18-04 元数据出口真机核对 =====');
@@ -129,18 +131,31 @@ async function main() {
   await ev("(function(){ aiToolResetRound(); aiToolAnchor=null; aiToolHandler=handleAiToolEvent; var lg=document.getElementById('ai-log'); lg.innerHTML=''; return 1; })()");
   await ev("(function(){ handleAiToolEvent({reqId:'probe',phase:'call',id:'c1',name:'glean__list_docs',args:{},turn:1}); return 1; })()");
   await sleep(260);
-  const D1 = await ev("(function(){ var ms=document.querySelector('.ai-tool-ms'); var se=document.querySelector('.ai-tool-se'); var nm=document.querySelector('.ai-tool-name'); return JSON.stringify({ms:ms?ms.textContent:'',msHiddenFlag:ms?ms.classList.contains('hidden'):null,seHidden:se?se.classList.contains('hidden'):null,nm:nm?nm.textContent:'',gt:document.querySelector('.ai-tool-group-time')?document.querySelector('.ai-tool-group-time').textContent:''}); })()");
+  const D1 = await ev("(function(){ var ms=document.querySelector('.ai-tool-ms'); var se=document.querySelector('.ai-tool-se'); var nm=document.querySelector('.ai-tool-name'); return JSON.stringify({ms:ms?ms.textContent:'',msHiddenFlag:ms?ms.classList.contains('hidden'):null,seTxt:se?se.textContent:'',seHidden:se?se.classList.contains('hidden'):null,seAttr:se?se.getAttribute('data-se'):'',nm:nm?nm.textContent:'',gt:document.querySelector('.ai-tool-group-time')?document.querySelector('.ai-tool-group-time').textContent:''}); })()");
   const d1 = JSON.parse(D1);
   ok(d1.ms === '\u2014', 'D1 在途时不显示「已耗时」（占位 —）', JSON.stringify(d1.ms));
   ok(d1.gt === '进行中', 'D2 组头在途显示「进行中」', d1.gt);
   ok(d1.nm === '列出文档', 'D3 工具卡显示元数据 displayName（同源）', d1.nm);
-  ok(d1.seHidden === true, 'D4 read 工具档位（至少此刻）未落 → 隐藏（不猜）', 'hidden=' + d1.seHidden);
+  // read 工具不发 await（免审批）→ 事件流拿不到档位 → 由**元数据表**补齐（设计契约 L3）
+  ok(d1.seHidden === false && d1.seTxt === '只读' && d1.seAttr === 'read',
+    'D4 read 工具档位由元数据表补齐为「只读」（事件流无 await 也不丢档位）', d1.seTxt + '/' + d1.seAttr);
+  // 未注册的 wire（元数据表查不到）→ 档位整段隐藏（不猜 read）
+  await ev("(function(){ handleAiToolEvent({reqId:'probe',phase:'call',id:'c9',name:'mcp__unknown__whatever',args:{},turn:9}); return 1; })()");
+  await sleep(150);
+  const D1b = await ev("(function(){ var g=document.querySelectorAll('.ai-tool-group'); var last=g[g.length-1]; var se=last.querySelector('.ai-tool-se'); var nm=last.querySelector('.ai-tool-name'); return JSON.stringify({seHidden:se?se.classList.contains('hidden'):null,seTxt:se?se.textContent:'',nm:nm?nm.textContent:''}); })()");
+  const d1b = JSON.parse(D1b);
+  ok(d1b.seHidden === true && d1b.seTxt === '', 'D4b 元数据表查不到档位 → 整段隐藏（不猜 read）', 'hidden=' + d1b.seHidden);
+  ok(d1b.nm === 'whatever', 'D4c 无元数据时工具名回退裸名（fail-soft）', d1b.nm);
+  // ★ c9 必须**收尾**：aiToolAbortRound 是「轮级」事件，会收束**所有**未终态卡（不按 turn 过滤）
+  //   —— 留着它会污染 F 段的 aborted 断言（拿到 c9 而非 c3）
+  await ev("(function(){ handleAiToolEvent({reqId:'probe',phase:'result',id:'c9',ok:true,summary:'x',error:null,turn:9}); return 1; })()");
+  await sleep(150);
   await ev("(function(){ handleAiToolEvent({reqId:'probe',phase:'result',id:'c1',ok:true,summary:'共 12 篇',error:null,turn:1}); return 1; })()");
   await sleep(200);
   const D2 = await ev("(function(){ var ms=document.querySelector('.ai-tool-ms'); return JSON.stringify({ms:ms?ms.textContent:'',gt:document.querySelector('.ai-tool-group-time').textContent}); })()");
   const d2 = JSON.parse(D2);
-  ok(/^\d+(ms|s)$/.test(d2.ms), 'D5 终态后耗时出现（NNNms / N.Ns）', d2.ms);
-  ok(/^\d+(ms|s)$/.test(d2.gt), 'D6 组头总耗时结算（不再是「进行中」）', d2.gt);
+  ok(/^\d+(\.\d+)?(ms|s)$/.test(d2.ms), 'D5 终态后耗时出现（NNNms / N.Ns）', d2.ms);
+  ok(/^\d+(\.\d+)?(ms|s)$/.test(d2.gt), 'D6 组头总耗时结算（不再是「进行中」）', d2.gt);
 
   console.log('\n===== E. V18-04 同源 + V18-03 档位（await） =====');
   await ev("(function(){ handleAiToolEvent({reqId:'probe',phase:'call',id:'c2',name:'net__hot_news',args:{},turn:1}); return 1; })()");
@@ -160,7 +175,7 @@ async function main() {
   const E2 = await ev("(function(){ var card=document.querySelector('.ai-tool[data-state=\"denied\"]'); var ms=card?card.querySelector('.ai-tool-ms'):null; var se=card?card.querySelector('.ai-tool-se'):null; return JSON.stringify({state:!!card,ms:ms?ms.textContent:'',se:se?se.textContent:'',gt:document.querySelector('.ai-tool-group-time').textContent}); })()");
   const e2 = JSON.parse(E2);
   ok(e2.state === true, 'E6 卡片进入 denied 态');
-  ok(/^\d+(ms|s)$/.test(e2.ms), 'E7 被拒也结算耗时', e2.ms);
+  ok(/^\d+(\.\d+)?(ms|s)$/.test(e2.ms), 'E7 被拒也结算耗时', e2.ms);
   ok(e2.se === '联网', 'E8 档位在终态仍可见（不因状态切换丢失）', e2.se);
 
   console.log('\n===== F. aborted 也结算 =====');
@@ -171,8 +186,8 @@ async function main() {
   const F = await ev("(function(){ var card=document.querySelector('.ai-tool[data-state=\"aborted\"]'); var ms=card?card.querySelector('.ai-tool-ms'):null; var groups=document.querySelectorAll('.ai-tool-group-time'); var last=groups[groups.length-1]; return JSON.stringify({state:!!card,ms:ms?ms.textContent:'',lastGt:last?last.textContent:'',nm:card?card.querySelector('.ai-tool-name').textContent:''}); })()");
   const f = JSON.parse(F);
   ok(f.state === true, 'F1 中断卡进入 aborted 态');
-  ok(/^\d+(ms|s)$/.test(f.ms), 'F2 中断也结算耗时', f.ms);
-  ok(f.lastGt !== '进行中' && /^\d+(ms|s)$/.test(f.lastGt), 'F3 组头不永久卡「进行中」', f.lastGt);
+  ok(/^\d+(\.\d+)?(ms|s)$/.test(f.ms), 'F2 中断也结算耗时', f.ms);
+  ok(f.lastGt !== '进行中' && /^\d+(\.\d+)?(ms|s)$/.test(f.lastGt), 'F3 组头不永久卡「进行中」', f.lastGt);
   ok(f.nm === '搜索笔记', 'F4 第二组工具卡同样走 displayName', f.nm);
 
   console.log('\n===== G. V18-08 输入区尺寸 =====');
@@ -210,7 +225,10 @@ async function main() {
 
   console.log('\n================ 汇总 ================');
   console.log('M5 探针：pass=' + pass + ' fail=' + fail);
-  // 不调 process.exit()：让 WebSocket 自然收尾，避免吞掉输出
+  // 收尾：关 WS 并显式退出（输出已重定向到文件 → 同步写，不会丢）；
+  //   ★ 不能只靠「自然收尾」——WS 是活跃句柄，node 会永久挂着不退（本探针实证过一次）
+  try { ws.close(); } catch (_) {}
+  setTimeout(() => process.exit(fail ? 1 : 0), 400);
 }
 
 main().catch((e) => { console.log('探针异常：' + (e && e.stack || e)); process.exit(1); });
