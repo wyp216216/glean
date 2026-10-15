@@ -539,7 +539,7 @@ let settings = { theme: 'auto', fontSize: 16, lineHeight: 2, mode: 'read', sideb
   tagSelection: {},                                             // { [libraryId]: tagId | '' } 标签跨库记忆（§14.5）
   sidebarCollapsed: false, topbarCollapsed: false,              // v2.4 C1/C2 界面收纳
   sidebarLevel: 0,                                              // v2.16 M3-a 侧栏三档折叠（0 卡片列 / 1 48px 圆标条 / 2 全隐藏；sidebarCollapsed 是它的派生量）
-  sideTab: 'docs',                                             // v2.18 M1 rail 当前功能标签（首批仅 'docs'；T2 属 M2、T3 属 M3、T4 属独立批次）
+  sideTab: 'docs',                                             // v2.18 M1 rail 当前功能标签（docs / search / types / recent；白名单归一见 RAIL_TABS.some）
   topbarCompact: true,                                          // v2.5 R1 顶栏次级控件收纳（默认极简）
   mindmapStyle: 'mono',                                         // v2.5 R6 脑图风格
   fxLevel: 'standard',                                          // v2.9 P4-A 粒子强度（off/standard/rich，真默认由主进程兜底）
@@ -2568,6 +2568,7 @@ async function switchLibrary(id) {
   renderTree();
   // v2.9 P3：切库补开不是「用户主动打开文档」→ 传 keepOverview，类型视图下总览继续接管（§E3 边界 1）
   if (flatFiles.length) await openFile(resolveInitialFile(), true);
+  if (recentPaneShown) renderRecentPane(); // v2.18 T4：切库后两区按新 activeLibId 重新过滤显示
   return true;
 }
 libSelect.addEventListener('change', async () => {
@@ -4367,6 +4368,8 @@ async function openFile(rel, keepOverview) {
   // 故这里无需先 updateOverview()（那会把总览与旧文档各显一帧）。
   await renderCurrent();
   persist({ lastFile: { libraryId: activeLibId, rel } }); // §E3 边界 5：只记文档，不因总览写 lastFile
+  recordRecentDoc(rel); // v2.18 T4：并列记录「最近打开」（去重 + unshift + 截断 20；与 lastFile 互不影响）
+  if (recentPaneShown) renderRecentPane(); // v2.18 T4：面板可见时同步刷新（当前项 .active 高亮跟随）
   renderTree();
   if (inListPaneView()) renderList(); // v2.9 P2：note / meeting 复用 #list，打开文档后 active 高亮要跟上
   renderDocPeek(); // v2.18 M1：当前文档变化 → 浮层 .on 跟随（tree / diary / todo 等非列表档也覆盖）
@@ -11684,6 +11687,10 @@ let searchPaneShown = false; // 进入搜索档的边沿判定（仅在 T1→T2 
 // v2.18 M3：T3「类型速记」面板容器（与 #tree/#list/#todo-pane/#search-pane 同级，见 index.html v2.18 M3 注释）。
 //   显隐唯一真源 = applySideTab()（按 settings.sideTab 三路互斥；#type-dock 内容由 renderTypeDock 填充，容器不外动）。
 const typePaneEl = el('type-pane');
+// v2.18 T4：T4「最近」面板容器（与 #tree/#list/#todo-pane/#search-pane/#type-pane 同级，见 index.html v2.18 T4 注释）。
+//   显隐唯一真源 = applySideTab()（按 settings.sideTab 四路互斥；内容由 renderRecentPane 填充）。
+const recentPaneEl = el('recent-pane');
+let recentPaneShown = false; // 进入 recent 档的边沿判定（仅在 T1→T4 切换时重渲，避免每次 applyCollapse 重跑）
 // v2.18 M2：rail 顶部库切换入口的库列表浮层（#rail-lib 点击弹出；与 #doc-peek 同族）
 const libPeekEl = el('rail-lib-peek');
 // v2.18 M2：rail 键盘激活的**显式来源标志**（R1 焦点还原）——onRailKeydown 的 Enter/Space 分支置 true，
@@ -11696,13 +11703,15 @@ let railKbdRestoreFocus = false;
 // 点击标签 = 右侧面板整体切到该面板（态③）；再点已选中标签 = 面板收起（态①，仅剩 rail）。
 // 首批 T1「文档」；v2.18 M2 增 T2「搜索」（全库搜索面板化，见 index.html #search-pane 语义分工注释）；
 // v2.18 M3 增 T3「类型速记」（#type-pane，由 #type-dock 原地拆出，见 index.html v2.18 M3 注释）；
-// T4 最近 属**独立批次**（本批不动）。白名单归一（init 的 RAIL_TABS.some 判定）自动纳入新增项，无需改。
-// ★ glyph 视觉同族：T1 \u25A4（▤ 几何方块）/ T2 \u2315（⌕ 技术符号）/ T3 \u2630（☰ 三横线）——
-//   均为非 emoji 纯文本符号，主题安全（随 currentColor 走），与既有两枚同族。
+// v2.18 T4 增 T4「最近」（#recent-pane，最近打开 + 置顶两分组卡片列，独立批次已落地）。
+// 白名单归一（init 的 RAIL_TABS.some 判定）自动纳入新增项，无需改。
+// ★ glyph 视觉同族：T1 \u25A4（▤ 几何方块）/ T2 \u2315（⌕ 技术符号）/ T3 \u2630（☰ 三横线）/
+//   T4 \u21BB（↻ 循环箭头）—— 均为非 emoji 纯文本符号，主题安全（随 currentColor 走）。
 const RAIL_TABS = [
   { id: 'docs', glyph: '\u25A4', title: '文档（点击展开 / 收起侧栏）' },
   { id: 'search', glyph: '\u2315', title: '全库搜索（点击展开 / 收起侧栏）' },
   { id: 'types', glyph: '\u2630', title: '类型速记（点击展开 / 收起侧栏）' },
+  { id: 'recent', glyph: '\u21BB', title: '最近（点击展开 / 收起侧栏）' },
 ];
 function renderActivityRail() {
   if (!railEl) return; // index.html 未挂载 / vm stub 缺容器 → 静默（不抛）
@@ -11905,22 +11914,29 @@ wirePeek(topbarHotEl, el('topbar'), 'topbar-peek');
 // 任一时刻至多一个功能面板可见（提案 §R3 L5）——互斥而非叠加：
 //   docs  : T1 内容（.sidebar-head 内 #side-tools + #tree/#list/#todo-pane）可见；
 //   search: #search-pane 可见，T1 内容 + #type-pane 隐藏（CSS body.side-tab-search 覆盖，见 styles.css v2.18 M2 段）；
-//   types : #type-pane（T3 类型速记）可见，T1 内容 + #search-pane 隐藏（CSS body.side-tab-types 覆盖，见 M3 段）。
+//   types : #type-pane（T3 类型速记）可见，T1 内容 + #search-pane 隐藏（CSS body.side-tab-types 覆盖，见 M3 段）；
+//   recent: #recent-pane（T4 最近）可见，T1 内容 + #type-pane + #search-pane 隐藏（CSS body.side-tab-recent 覆盖，见 T4 段）。
 // 唯一真源 = settings.sideTab（applyCollapse / onRailTabClick 收口调用本函数）。
 // ★ 只切显隐，不改各面板的 .hidden 记忆（setView 留的 #tree/#list/#todo-pane 态原样保留）→
 //   切回 T1「原样恢复、无叠加/无丢失」（M2 验收判据）。
-// ★ M3 三路：body 两个 class **都显式 toggle**（toggle(cls,false) 即显式移除）→ 切档零残留
-//   （清单 §6 风险 7：只加不清会让 side-tab-search / side-tab-types 两套规则同时命中）。
+// ★ 四路：body 三个 class **都显式 toggle**（toggle(cls,false) 即显式移除）→ 切档零残留
+//   （清单 §6 风险 7：只加不清会让多套规则同时命中）。
 function applySideTab() {
   const isSearch = settings.sideTab === 'search';
   const isTypes = settings.sideTab === 'types';
+  const isRecent = settings.sideTab === 'recent';
   document.body.classList.toggle('side-tab-search', isSearch);
   document.body.classList.toggle('side-tab-types', isTypes);
+  document.body.classList.toggle('side-tab-recent', isRecent);
   if (searchPaneEl) searchPaneEl.classList.toggle('hidden', !isSearch);
   if (typePaneEl) typePaneEl.classList.toggle('hidden', !isTypes);
+  if (recentPaneEl) recentPaneEl.classList.toggle('hidden', !isRecent);
   // 仅在「进入搜索档」的边沿重渲结果（切库 / 数据变化后重新进入时取新数据；切回 T1 不重跑）
   if (isSearch && !searchPaneShown) renderSearchPane();
   searchPaneShown = isSearch;
+  // v2.18 T4：同款边沿守卫 —— 进入 recent 档时重渲（最近/置顶可能已变化；切回 T1 不重跑）
+  if (isRecent && !recentPaneShown) renderRecentPane();
+  recentPaneShown = isRecent;
 }
 
 // v2.18 M2：Ctrl+Shift+F / CMD_ITEMS.search 的统一落点——切到「搜索」标签 + 聚焦搜索面板输入框。
@@ -11933,6 +11949,111 @@ function gotoSearchTab() {
   }
   const inp = searchPaneEl ? searchPaneEl.querySelector('.search-pane-input') : null;
   if (inp) { inp.focus(); inp.select(); }
+}
+
+// ===== v2.18 T4：T4「最近」面板渲染 + 最近/置顶数据维护 =====
+// 数据模型（双端默认，见 main.js defaults）：settings.recentDocs / settings.pinnedDocs =
+//   Array<{ libraryId, rel, at }>；最新在前（unshift）；去重键 = libraryId + '\u0000' + rel；
+//   recentDocs 截断 20（存储侧全局截断），pinnedDocs 不限。
+// ★ 显示过滤：两区都只显示 libraryId === activeLibId 的条目（带 libraryId 是硬要求）。
+// ★ 置顶项**仍出现在最近区**（置顶 = 额外快捷入口，非去重/迁移）—— 两区故意重复，非缺陷。
+const RECENT_MAX = 20;
+// 归一化为数组（旧配置可能缺键 / 非数组；不改写磁盘，仅内存兜底）
+function recentList(key) {
+  const v = settings[key];
+  return Array.isArray(v) ? v : [];
+}
+// 记录一次「最近打开」——去重 + unshift + 截断 20，同帧落盘。
+//   ★ 现状沿用：openFile 对「已是当前文档」提前 return → 该路径不记录（清单 §1.3 明确不改其语义）。
+function recordRecentDoc(rel) {
+  if (!rel) return;
+  const key = activeLibId + '\u0000' + rel;
+  const next = recentList('recentDocs').filter((e) => e && (e.libraryId + '\u0000' + e.rel) !== key);
+  next.unshift({ libraryId: activeLibId, rel, at: Date.now() });
+  if (next.length > RECENT_MAX) next.length = RECENT_MAX;
+  persist({ recentDocs: next });
+}
+// 置顶 / 取消置顶（面板内 .pinbtn 点击调用）。返回置顶后的状态（true=已置顶）。
+function togglePin(rel) {
+  if (!rel) return false;
+  const key = activeLibId + '\u0000' + rel;
+  const cur = recentList('pinnedDocs');
+  const hit = cur.some((e) => e && (e.libraryId + '\u0000' + e.rel) === key);
+  const next = hit ? cur.filter((e) => e && (e.libraryId + '\u0000' + e.rel) !== key)
+    : [{ libraryId: activeLibId, rel, at: Date.now() }, ...cur];
+  persist({ pinnedDocs: next });
+  return !hit;
+}
+// 单张卡片（复用 .item 族：.t 标题 / .d 组名 · 日期 · 字数；.pinbtn 悬浮层照 .askai 范式）。
+//   it = 列表条目（flatFiles 元素，含 file/title/name/date/words 等），pinned = 是否已置顶。
+function recentCard(it, pinned) {
+  const div = document.createElement('div');
+  div.className = 'item' + (it.file === currentRel ? ' active' : '');
+  div.setAttribute('role', 'button');
+  div.setAttribute('tabindex', '0');
+  const t = document.createElement('div');
+  t.className = 't';
+  t.textContent = it.title || it.name;
+  const d = document.createElement('div');
+  d.className = 'd';
+  const g = listGroupOf(it); // 组名与 #list 分组**同源口径**
+  const bits = [g.label];
+  if (it.date) bits.push(it.date);
+  const w = Number(it.words);
+  if (w > 0) bits.push(w + ' 字'); // 零/缺失不伪造（与 addItem / docDotTitle 同口径）
+  d.textContent = bits.join(' · ');
+  div.appendChild(t);
+  div.appendChild(d);
+  const pin = document.createElement('button');
+  pin.type = 'button';
+  pin.className = 'pinbtn' + (pinned ? ' on' : '');
+  pin.textContent = pinned ? '\uD83D\uDCCC' : '\uD83D\uDCCC';
+  pin.title = pinned ? '取消置顶' : '置顶到最近面板顶部';
+  pin.setAttribute('aria-label', pin.title);
+  pin.setAttribute('aria-pressed', pinned ? 'true' : 'false');
+  pin.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation(); // 必须：否则冒泡触发卡片 openFile（清单 §6 风险 4）
+    togglePin(it.file);
+    renderRecentPane();
+    toast(pinned ? '已取消置顶' : '已置顶');
+  });
+  div.appendChild(pin);
+  div.addEventListener('click', () => openFile(it.file));
+  return div;
+}
+// 渲染两分组卡片列：上「置顶」/ 下「最近」。两区均按 activeLibId 过滤。
+function renderRecentPane() {
+  if (!recentPaneEl) return;
+  recentPaneEl.innerHTML = '';
+  const byRel = new Map();
+  for (const f of flatFiles) byRel.set(f.file, f);
+  const pick = (arr) => arr.filter((e) => e && e.libraryId === activeLibId && byRel.has(e.rel))
+    .map((e) => byRel.get(e.rel));
+  const pinnedItems = pick(recentList('pinnedDocs'));
+  const recentItems = pick(recentList('recentDocs'));
+  const mkGroup = (label, items, emptyTip, isPin) => {
+    const g = document.createElement('div');
+    g.className = 'recent-group';
+    const h = document.createElement('div');
+    h.className = 'recent-group-head';
+    h.textContent = label;
+    g.appendChild(h);
+    if (!items.length) {
+      const tip = document.createElement('div');
+      tip.className = 'empty-tip';
+      tip.textContent = emptyTip;
+      g.appendChild(tip);
+    } else {
+      for (const it of items) g.appendChild(recentCard(it, isPin ? true : pinnedItems.some((p) => p.file === it.file)));
+    }
+    recentPaneEl.appendChild(g);
+  };
+  // 上区「置顶」：为空时**渲染组头 + 引导提示**（清单 §1.4 二选一，本批选「渲染组头 + 提示」——
+  //   保证用户知道该区存在与如何置顶）。
+  mkGroup('置顶', pinnedItems, '在卡片上悬停点 📌 置顶', true);
+  // 下区「最近」：为空时提示（复用既有 .empty-tip）。
+  mkGroup('最近', recentItems, '还没有最近打开的文档', false);
 }
 
 // ===== v2.18 M2：T2 全库搜索面板渲染 =====
