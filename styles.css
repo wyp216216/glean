@@ -1123,7 +1123,9 @@ body.side-tab-search #list,
 body.side-tab-search #todo-pane,
 /* v2.18 M3：T3 面板包容器 —— 与其余 T1 内容同为「搜索档下隐藏」集合（口径搬迁：#type-dock 的语义
    归属改由 #type-pane 承担，见下方独立规则）。 */
-body.side-tab-search #type-pane { display: none; }
+body.side-tab-search #type-pane,
+/* v2.18 T4：T4 面板包容器 —— 同为「搜索档下隐藏」集合（四路互斥：任一时刻至多一个 pane 可见）。 */
+body.side-tab-search #recent-pane { display: none; }
 /* v2.18 M3（★ 契约清单 §3.2(a)）：#type-dock **自身**显式 display:none（**仅 T2 档**）——
    computed style 不从 display:none 祖先继承出 none：T2 档若只隐包容器 #type-pane，
    getComputedStyle(#type-dock).display 仍返回自身计算值（flex），探针 X3b 断 typeDock==='none' 会红。
@@ -1143,7 +1145,64 @@ body.side-tab-types #side-tools,
 body.side-tab-types #tree,
 body.side-tab-types #list,
 body.side-tab-types #todo-pane,
+/* v2.18 T4：T4 面板包容器 —— 同为「T3 档下隐藏」集合（四路互斥）。 */
+body.side-tab-types #recent-pane,
 body.side-tab-types #search-pane { display: none; }
+
+/* ===== v2.18 T4：T4「最近」面板（#recent-pane）=====
+   T4 面板与其余三档**互斥显隐**（body.side-tab-recent；非叠加，提案 §R3 L5）：
+     recent 档下 T1 内容（.sidebar-head/#side-tools/#tree/#list/#todo-pane）+ #type-pane + #search-pane
+     + #type-dock 整体隐藏（8 条）；#recent-pane 由 applySideTab() 摘 hidden 显示
+     （.hidden 是 !important → 显隐交 JS 收口，不用 CSS 压 .hidden）。
+   ★ 与 M2/M3 段同口径：#side-tools 显式命中该节点自身（display 不继承）；#type-dock 是 T3 面板内容，
+     本档须一并隐（否则 T4 档下 T3 坞仍渲染 → 内容叠加），故在此显式命中。
+   两分组卡片列复用 .item / .empty-tip 既有卡片族（不新造）；本段零字面色值（全走变量表）。 */
+body.side-tab-recent .sidebar-head,
+body.side-tab-recent #side-tools,
+body.side-tab-recent #tree,
+body.side-tab-recent #list,
+body.side-tab-recent #todo-pane,
+body.side-tab-recent #type-pane,
+body.side-tab-recent #type-dock,
+body.side-tab-recent #search-pane { display: none; }
+/* 分组组头（上「置顶」/ 下「最近」）——复用 .type-header 观感（不新造组头形态） */
+.recent-group + .recent-group { margin-top: 12px; }
+.recent-group-head {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-dim);
+  padding: 6px 4px 4px;
+  user-select: none;
+}
+/* 卡片右上「📌 置顶」悬浮按钮 —— 照 .item .askai 范式（默认隐藏 + pointer-events 同进同出）。 */
+.item .pinbtn {
+  position: absolute;
+  right: 9px;
+  top: 9px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  font-size: 12px;
+  line-height: 1;
+  background: var(--bg);
+  color: var(--text-dim);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--motion-fast) var(--ease-out),
+              border-color var(--motion-fast) var(--ease-out),
+              color var(--motion-fast) var(--ease-out);
+}
+.item:hover .pinbtn,
+.item.active .pinbtn,
+.item:focus-within .pinbtn { opacity: 1; pointer-events: auto; }
+.item .pinbtn:hover { border-color: var(--accent); color: var(--accent); }
+/* 已置顶态：常显 + 强调色（不必悬停即可见「已钉」） */
+.item .pinbtn.on { opacity: 1; pointer-events: auto; border-color: var(--accent); color: var(--accent); }
 .search-pane-bar {
   display: flex;
   align-items: center;
