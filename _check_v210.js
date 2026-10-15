@@ -74,7 +74,10 @@ function section(t) { console.log('\n========== ' + t + ' =========='); }
   ok(/safeJoin\(root, String\(rel/.test(AGs), 'agents:get 单文件读取同样 safeJoin 收敛（越界拒绝）');
   ok(/aiAgentsList|aiAgentsGet|aiAgentsReveal|aiAgentsScaffold/.test(PRE), 'preload 暴露 agents 四通道（渲染层零 fs）');
   ok(/createAgents\(\{/.test(Ms) && /activeLib,/.test(Ms), 'main.js 挂载 createAgents（注入 activeLib/safeJoin）');
-  ok(/id="ai-agent-sel"/.test(HTML) && /id="ai-lib-btn"/.test(HTML), '选择器 + 技能库按钮在场（AI 面板内）');
+  // v2.18 M11（V18-09 二期）：技能库按钮由顶排 #ai-lib-btn 迁入活动栏 #ai-acts（AI_ACT_ITEMS 单一真源）。
+  //   断言随实现搬家：顶排只留选择器，技能库入口改钉 AI_ACT_ITEMS 的 lib 项。
+  ok(/id="ai-agent-sel"/.test(HTML) && /id: 'lib'[\s\S]{0,80}?openAiLibManager\(\)/.test(Rs),
+    '选择器在场（AI 面板内）+ 技能库入口已迁 #ai-acts（AI_ACT_ITEMS.lib → openAiLibManager）');
   ok(/function renderAiAgentSel\(/.test(Rs) && /function loadAiAgents\(/.test(Rs), '渲染层专家选择器装配逻辑');
   ok(/persist\(\{ aiAgent:/.test(Rs), '专家选择持久化 settings.aiAgent（重启保留）');
   ok(/function buildAiLibBody\(/.test(Rs) && /双击|dblclick/.test(R), '技能库管理：列表 + 双击编辑器打开');
@@ -160,8 +163,13 @@ function section(t) { console.log('\n========== ' + t + ' =========='); }
     'M2②：树右键「目录」分支无删除入口（只留 新建文档/新建文件夹/重命名）');
   ok(/else if \(node\.rel\) \{[\s\S]{0,400}?addCtxItem\('删除（移入回收站）'/.test(Rs),
     'M2② 正向对照：文件分支仍保留删除入口（摘错分支即 FAIL）');
-  ok(/function syncAiDocActions\(/.test(Rs) && /b\.disabled = !currentRel/.test(Rs), '「删除文档」禁用态跟随当前文档（验收 8）');
-  ok(/id="ai-new-doc"/.test(HTML) && /id="ai-del-doc"/.test(HTML), '「新建文档 / 删除文档」按钮在场（AI 面板内）');
+  // v2.18 M11（V18-09 二期）：入口由顶排迁入 #ai-acts；禁用态字面量随之搬家（b./act./legacy. 三形态任一在场）。
+  ok(/function syncAiDocActions\(/.test(Rs)
+    && (/(?:b|act|legacy)\.disabled = !currentRel/.test(Rs) || /if \(!currentRel\) b\.disabled = true/.test(Rs)),
+    '「删除文档」禁用态跟随当前文档（验收 8）');
+  // v2.18 M11：顶排 4 按钮退役 → 改为「顶排已无该 id」（语义反转，断言随实现搬家）。
+  ok(/id="ai-new-doc"/.test(HTML) === false && /id="ai-del-doc"/.test(HTML) === false,
+    '顶排「新建文档 / 删除文档」按钮已退役（v2.18 M11 迁入 #ai-acts 单一入口）');
   ok(/已移入回收站/.test(R) || /已新建/.test(R), '操作可追溯：删除 / 新建后 toast 反馈（验收 12）');
 
   // ==========================================================================

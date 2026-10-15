@@ -1141,7 +1141,9 @@ body.side-tab-search #todo-pane,
    归属改由 #type-pane 承担，见下方独立规则）。 */
 body.side-tab-search #type-pane,
 /* v2.18 T4：T4 面板包容器 —— 同为「搜索档下隐藏」集合（四路互斥：任一时刻至多一个 pane 可见）。 */
-body.side-tab-search #recent-pane { display: none; }
+body.side-tab-search #recent-pane,
+/* v2.18 M11（V18-09 二期 · T6）：T6 面板包容器 —— 同为「搜索档下隐藏」集合（五路互斥）。 */
+body.side-tab-search #ai-res-pane { display: none; }
 /* v2.18 M3（★ 契约清单 §3.2(a)）：#type-dock **自身**显式 display:none（**仅 T2 档**）——
    computed style 不从 display:none 祖先继承出 none：T2 档若只隐包容器 #type-pane，
    getComputedStyle(#type-dock).display 仍返回自身计算值（flex），探针 X3b 断 typeDock==='none' 会红。
@@ -1163,6 +1165,8 @@ body.side-tab-types #list,
 body.side-tab-types #todo-pane,
 /* v2.18 T4：T4 面板包容器 —— 同为「T3 档下隐藏」集合（四路互斥）。 */
 body.side-tab-types #recent-pane,
+/* v2.18 M11（V18-09 二期 · T6）：T6 面板包容器 —— 同为「T3 档下隐藏」集合（五路互斥）。 */
+body.side-tab-types #ai-res-pane,
 body.side-tab-types #search-pane { display: none; }
 
 /* ===== v2.18 T4：T4「最近」面板（#recent-pane）=====
@@ -1180,7 +1184,29 @@ body.side-tab-recent #list,
 body.side-tab-recent #todo-pane,
 body.side-tab-recent #type-pane,
 body.side-tab-recent #type-dock,
-body.side-tab-recent #search-pane { display: none; }
+body.side-tab-recent #search-pane,
+/* v2.18 M11（V18-09 二期 · T6）：T6 面板包容器 —— 同为「T4 档下隐藏」集合（五路互斥）。 */
+body.side-tab-recent #ai-res-pane { display: none; }
+
+/* ===== v2.18 M11（V18-09 二期 · T6）：T6「AI 资源」面板（#ai-res-pane）=====
+   T6 面板与其余四档**互斥显隐**（body.side-tab-ai；非叠加，提案 §R3 L5）：
+     ai 档下 T1 内容（.sidebar-head/#side-tools/#tree/#list/#todo-pane）+ #type-pane + #recent-pane
+     + #search-pane + #type-dock 整体隐藏；#ai-res-pane 由 applySideTab() 摘 hidden 显示
+     （.hidden 是 !important → 显隐交 JS 收口，不用 CSS 压 .hidden）。
+   ★ 与 M2/M3/T4 段同口径：#side-tools 显式命中该节点自身（display 不继承）；#type-dock 是 T3 面板内容，
+     本档须一并隐（否则 T6 档下 T3 坞仍渲染 → 内容叠加），故在此显式命中。
+   T6 面板本体（#res-panel）为「跨容器可搬迁」单元：openAiLibManager() 将 #res-panel **移动**（非克隆）
+   挂进 #ai-res-pane；本段只管档位显隐，不构造面板内容。
+   本段零字面色值（全走变量表）；只用既有字号档。 */
+body.side-tab-ai .sidebar-head,
+body.side-tab-ai #side-tools,
+body.side-tab-ai #tree,
+body.side-tab-ai #list,
+body.side-tab-ai #todo-pane,
+body.side-tab-ai #type-pane,
+body.side-tab-ai #type-dock,
+body.side-tab-ai #recent-pane,
+body.side-tab-ai #search-pane { display: none; }
 /* 分组组头（上「置顶」/ 下「最近」）——复用 .type-header 观感（不新造组头形态） */
 .recent-group + .recent-group { margin-top: 12px; }
 .recent-group-head {

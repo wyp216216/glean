@@ -32,13 +32,14 @@ const httpGetJson = (url) => new Promise((res, rej) => {
   async function poll(expr, want, ms) { const t0 = Date.now(); while (Date.now() - t0 < (ms || 5000)) { let v; try { v = await ev(expr); } catch { v = undefined; } if (v === want) return true; await sleep(120); } return false; }
   await send('Runtime.enable', {});
 
-  const ready = await poll("typeof el === 'function' && !!el('res-panel') && !!el('ai-lib-btn')", true, 25000);
+  const ready = await poll("typeof el === 'function' && !!el('res-panel') && !!el('ai-act-lib')", true, 25000);
   if (!ready) throw new Error('页面未就绪');
   console.log('renderer 就绪');
 
   // 打开 AI 资源面板 → MCP 页签
-  await ev("el('ai-lib-btn').click(); 1");
-  await poll("el('res-panel').parentElement && el('res-panel').parentElement.id === 'modal-body'", true, 5000);
+  // ★ v2.18 M11（V18-09 二期 · T6）：容器落点由 #modal-body 迁到 rail 侧栏 #ai-res-pane。
+  await ev("el('ai-act-lib').click(); 1");
+  await poll("el('res-panel').parentElement && el('res-panel').parentElement.id === 'ai-res-pane'", true, 5000);
   await ev("el('res-tab-mcp').click(); 1");
   await poll("!el('res-pane-mcp').classList.contains('hidden')", true, 5000);
   await sleep(250);

@@ -185,6 +185,13 @@
            内容由 renderRecentPane() 填充（卡片复用 .item 族；置顶按钮 .pinbtn 照 .askai 悬浮范式）。
            初始带 hidden（防 FOUC / 防「默认可见」回归，与 H1/H1b/H1c 同口径）。 -->
       <div id="recent-pane" class="pane hidden"></div>
+      <!-- v2.18 M11（V18-09 二期 · T6）：T6「AI 资源」面板 —— 与 #tree/#list/#todo-pane/#search-pane/
+           #type-pane/#recent-pane 同级。承接原挂 #modal-body 的 #res-panel（Skill / MCP 三页签）。
+           显隐唯一真源 = applySideTab()（按 settings.sideTab 五路互斥：ai 档显本面板、隐其余四档内容）。
+           ★ 容器迁移（非克隆）：#res-panel 由 openAiLibManager() appendChild 进本面板；
+             不再经 openModal → 不再受 closeModal 抽空（治 v2.13 M2.3b 那类「共享单例 modal」问题）。
+           初始带 hidden（防 FOUC）。 -->
+      <div id="ai-res-pane" class="pane hidden"></div>
       <div id="sync-bar" class="sync-bar">
         <div id="sync-info" class="sync-info" title="云同步与图床设置">
           <span id="sync-icon">☁</span>

@@ -82,14 +82,16 @@ function httpGetJson(url) {
   await send('Runtime.enable', {});
   await send('Page.enable', {});
   // 等待渲染脚本就绪（冷启动可能偏慢；renderer.js 是最后加载的脚本）
-  const ready = await poll("typeof el === 'function' && !!document.getElementById('res-panel') && !!el('ai-lib-btn')", true, 25000);
-  if (!ready) throw new Error('页面未就绪：renderer.js 未执行 / #res-panel 或 #ai-lib-btn 缺失');
+  const ready = await poll("typeof el === 'function' && !!document.getElementById('res-panel') && !!el('ai-act-lib')", true, 25000);
+  if (!ready) throw new Error('页面未就绪：renderer.js 未执行 / #res-panel 或 #ai-act-lib 缺失');
   console.log('renderer 就绪（typeof el=function，DOM 完整）');
 
   console.log('\n===== A. 启动基线 / #res-panel 存在性 =====');
   ok(await ev("typeof resPanelEl === 'object' && !!resPanelEl"), "模块顶层缓存 resPanelEl 已解析（非 null）");
   ok(await ev("el('res-panel').classList.contains('hidden')"), "#res-panel 启动默认 hidden");
-  ok(await ev("el('res-panel').parentElement && el('res-panel').parentElement.id !== 'modal-body'"), "#res-panel 启动不在 modal-body 内");
+  // ★ v2.18 M11（V18-09 二期 · T6）：容器落点由 #modal-body 迁到 rail 侧栏 #ai-res-pane。
+  //   （源断言 `parentElement.id !== 'modal-body'` 的**语义**是「启动时不在弹窗内」——迁移后更强：根本不在 modal-body。）
+  ok(await ev("el('res-panel').parentElement && el('res-panel').parentElement.id !== 'modal-body'"), "#res-panel 启动不在 modal-body 内（M11：已迁 rail）");
   ok(await ev("!!el('res-tab-agent') && !!el('res-tab-skill') && !!el('res-tab-mcp')"), "三枚页签在场");
   ok(await ev("!!el('res-pane-agent') && !!el('res-pane-skill') && !!el('res-pane-mcp')"), "三个 pane 在场");
   ok(await ev("!!document.querySelector('#res-pane-mcp input[data-mcp-tool=\"list_docs\"]')"), "MCP 工具行在场");
@@ -97,23 +99,29 @@ function httpGetJson(url) {
   console.log('\n===== A2. 初始页签跟随 DOM 的 aria-selected（单一真源=index.html，非硬编码）=====');
   // 临时把 index.html 的默认值改成 Agent，验证渲染层「跟着 DOM 走」；跑完复原
   await ev("el('res-tab-agent').setAttribute('aria-selected','true'); el('res-tab-skill').setAttribute('aria-selected','false'); 1");
-  await ev("el('ai-lib-btn').click(); 1");
-  await poll("el('res-panel') && el('res-panel').parentElement && el('res-panel').parentElement.id === 'modal-body'", true, 5000);
+  await ev("el('ai-act-lib').click(); 1");
+  // ★ M11：打开 = 挂进 #ai-res-pane（不再挂 #modal-body，也不再有 modal 显隐）
+  await poll("el('res-panel') && el('res-panel').parentElement && el('res-panel').parentElement.id === 'ai-res-pane'", true, 5000);
   await sleep(250);
   ok((await ev("!el('res-pane-agent').classList.contains('hidden')")) === true, "★ DOM 默认设 Agent 时，打开落在 Agent 页签（跟随 DOM，非硬编码）");
   ok((await ev("el('res-pane-skill').classList.contains('hidden')")) === true, "  Skill 页签随之隐藏");
   ok((await ev("el('res-tab-agent').tabIndex")) === 0 && (await ev("el('res-tab-skill').tabIndex")) === -1, "  跟随初始化的 roving tabindex 正确");
-  await ev("el('modal-cancel').click(); 1");
-  await poll("document.getElementById('res-panel') === null", true, 6000);
-  // 复原：此刻 res-panel 已 detach，getElementById 够不到子树 → 用顶层缓存走 querySelector
-  await ev("resPanelEl.querySelector('#res-tab-agent').setAttribute('aria-selected','false'); resPanelEl.querySelector('#res-tab-skill').setAttribute('aria-selected','true'); 1");
+  // ★ M11：关闭 = 切走 sideTab（**不 detach** —— 面板常驻 #ai-res-pane，只由 applySideTab 切显隐）
+  await ev("settings.sideTab='search'; applySideTab(); 1");
+  await poll("!document.getElementById('res-panel') || el('res-panel').classList.contains('hidden')", true, 6000);
+  // 复原：面板未 detach，getElementById 直取即可
+  await ev("el('res-tab-agent').setAttribute('aria-selected','false'); el('res-tab-skill').setAttribute('aria-selected','true'); 1");
 
   console.log('\n===== B. 打开「技能库」（openAiLibManager）=====');
-  await ev("el('ai-lib-btn').click(); 1");
-  await poll("el('res-panel') && el('res-panel').parentElement && el('res-panel').parentElement.id === 'modal-body'", true, 4000);
-  ok(await ev("el('res-panel').parentElement.id === 'modal-body'"), "#res-panel 已挂进 modal-body");
+  await ev("el('ai-act-lib').click(); 1");
+  await poll("el('res-panel') && el('res-panel').parentElement && el('res-panel').parentElement.id === 'ai-res-pane'", true, 4000);
+  ok(await ev("el('res-panel').parentElement.id === 'ai-res-pane'"), "#res-panel 已挂进 rail 侧栏 #ai-res-pane（M11）");
+  ok(await ev("settings.sideTab === 'ai' && document.body.classList.contains('side-tab-ai')"), "打开 AI 资源即切到 ai 档（body.side-tab-ai）");
   ok(!(await ev("el('res-panel').classList.contains('hidden')")), "#res-panel 已去 hidden");
-  ok((await ev("el('modal-title').textContent")) === 'AI 资源（Skill / MCP）', "弹窗 title = AI 资源（Skill / MCP）", await ev("el('modal-title').textContent"));
+  ok(!(await ev("el('ai-res-pane').classList.contains('hidden')")), "#ai-res-pane 已去 hidden（T6 面板可见）");
+  // ★ v2.18 M11：不再是弹窗 → 无 #modal-title；面板头由 rail 标签 title 承担（仅在档位切换）。
+  ok(await ev("!!el('res-panel') && !!el('ai-res-pane') && el('res-panel').parentElement.id === 'ai-res-pane'"),
+    "面板已挂于 rail 侧栏（M11 无 #modal-title，落点 = #ai-res-pane）");
   ok(!(await ev("el('res-pane-skill').classList.contains('hidden')")), "默认激活 Skill：skill pane 可见");
   ok(await ev("el('res-pane-mcp').classList.contains('hidden')"), "mcp pane 默认隐藏");
   ok(await ev("el('res-pane-agent').classList.contains('hidden')"), "agent pane 默认隐藏");
@@ -183,16 +191,17 @@ function httpGetJson(url) {
   const persisted = await ev("(async()=>{const r=await window.api.aiMcpServerGet();return String(!!r.exposed);})()");
   ok(persisted === expect, "已持久化（通道回读 exposed=" + expect + "）");
 
-  console.log('\n===== E. 关弹窗 → 重开 → MCP 页签仍在（防 detach 回归）=====');
+  console.log('\n===== E. 切走档位 → 切回 → MCP 页签仍在（M11：面板常驻 #ai-res-pane，不 detach）=====');
   for (let round = 1; round <= 3; round++) {
-    await ev("el('modal-cancel').click(); 1");
-    const detached = await poll("document.getElementById('res-panel') === null", true, 6000);
-    console.log('  [diag] 第' + round + '轮 关闭后 detached=' + detached + ' maskHidden=' + (await ev("el('modal-mask').classList.contains('hidden')")));
-    ok(detached, '第' + round + '轮：关闭后 res-panel 被 detach（getElementById 失效 —— 复现任务警示的坑）');
+    // ★ M11：关闭 = 切走 sideTab（面板**不** detach，只是随档位隐藏 / 挂回 T1 内容）
+    await ev("settings.sideTab='search'; applySideTab(); 1");
+    const stillMounted = await poll("!!document.getElementById('res-panel')", true, 6000);
+    console.log('  [diag] 第' + round + '轮 切走后 stillMounted=' + stillMounted + ' resPanelHidden=' + (await ev("el('res-panel').classList.contains('hidden')")));
+    ok(stillMounted, '第' + round + '轮：切走档位后 res-panel **未** detach（常驻文档，M11 更稳）');
     ok(await ev("typeof resPanelEl === 'object' && !!resPanelEl"), '第' + round + '轮：★ 顶层缓存 resPanelEl 仍持有节点（未丢失）');
-    await ev("el('ai-lib-btn').click(); 1");
-    const reattached = await poll("document.getElementById('res-panel') !== null && el('res-panel').parentElement && el('res-panel').parentElement.id === 'modal-body'", true, 6000);
-    ok(reattached, '第' + round + '轮：★ 重开后 getElementById 又能解析（MCP 页签没消失）');
+    await ev("el('ai-act-lib').click(); 1");
+    const reattached = await poll("document.getElementById('res-panel') !== null && el('res-panel').parentElement && el('res-panel').parentElement.id === 'ai-res-pane'", true, 6000);
+    ok(reattached, '第' + round + '轮：★ 重开后 res-panel 仍挂 #ai-res-pane（MCP 页签没消失）');
     ok(await ev("!!el('res-tab-mcp') && !!el('res-pane-mcp')"), '第' + round + '轮：重开后 MCP 页签仍在 ★');
     ok(await ev("el('res-pane-mcp').querySelectorAll('input[data-mcp-tool]').length === 6"), '第' + round + '轮：MCP 6 工具行仍在');
   }
@@ -207,9 +216,10 @@ function httpGetJson(url) {
   ok((await ev("document.querySelector('input[data-mcp-tool=\"list_docs\"]').checked")) === false, "list_docs 已取消勾选");
   const backendAllow = await ev("(async()=>{const r=await window.api.aiMcpServerGet();return JSON.stringify(r.toolAllow);})()");
   ok(!JSON.parse(backendAllow).includes('list_docs'), "后端 toolAllow 已不含 list_docs", backendAllow);
-  await ev("el('modal-ok').click(); 1"); await sleep(300);
-  await ev("el('ai-lib-btn').click(); 1");
-  await poll("el('res-panel') && el('res-panel').parentElement && el('res-panel').parentElement.id === 'modal-body'", true, 4000);
+  // ★ M11：不再是弹窗 → 无 #modal-ok；写回即时（切走档位再切回即验证持久化）
+  await ev("settings.sideTab='search'; applySideTab(); 1"); await sleep(300);
+  await ev("el('ai-act-lib').click(); 1");
+  await poll("el('res-panel') && el('res-panel').parentElement && el('res-panel').parentElement.id === 'ai-res-pane'", true, 4000);
   await ev("el('res-tab-mcp').click(); 1");
   await poll("el('mcp-exposed').getAttribute('aria-checked')", 'false', 4000);
   ok((await ev("document.querySelector('input[data-mcp-tool=\"list_docs\"]').checked")) === false, "重开后 list_docs 仍未勾选 ★");

@@ -188,28 +188,32 @@ const MD_PLAIN = '# 普通代码\n\n```js\nconst a = 1;\nconsole.log(a);\n```\n'
   ok(await ev("!!(window.mermaid && typeof window.mermaid.render === 'function')"), 'H2 mermaid 库已挂 globalThis');
   ok(await ev("document.querySelectorAll('script[src*=mermaid]').length") === 1, 'H3 懒加载 <script> 恰 1 个（单例）');
 
-  // ---------- J. 任务 A：弹窗固定尺寸（Agent/Skill/MCP 等高） ----------
-  console.log('\n===== J. 任务 A 弹窗固定尺寸（Agent/Skill/MCP 等高）=====');
+  // ---------- J. 任务 A：面板固定尺寸（Agent/Skill/MCP 等高） ----------
+  // ★ v2.18 M11（V18-09 二期 · T6）：AI 资源面板由 #modal-body 迁入 rail 侧栏 #ai-res-pane ——
+  //   不再是弹窗 → 无 #modal-box / #modal-mask。等高判据改测**面板本体** #res-panel 的 rect.height
+  //   （能力替身：三个页签等高的不变式仍成立，只是量尺从弹窗壳换成侧栏面板）。
+  console.log('\n===== J. 任务 A 面板固定尺寸（Agent/Skill/MCP 等高）=====');
   await ev("openAiLibManager()");
-  await poll("!el('modal-mask').classList.contains('hidden')", true, 8000);
+  await poll("!!el('res-panel') && el('res-panel').parentElement && el('res-panel').parentElement.id === 'ai-res-pane'", true, 8000);
   await sleep(500);
-  const boxH = "document.getElementById('modal-box').getBoundingClientRect().height";
+  const boxH = "(function(){var r=el('res-panel').getBoundingClientRect();return r.height;})()";
   const jHeights = [];
   for (const k of ['agent', 'skill', 'mcp', 'agent']) {
     await ev("activateResTab('" + k + "')");
     await sleep(350);
     jHeights.push(await ev(boxH));
   }
-  console.log('  [diag] #modal-box 高度序列(agent/skill/mcp/agent) = ' + JSON.stringify(jHeights));
+  console.log('  [diag] #res-panel 高度序列(agent/skill/mcp/agent) = ' + JSON.stringify(jHeights));
   const jMax = Math.max.apply(null, jHeights), jMin = Math.min.apply(null, jHeights);
-  ok(jHeights.length === 4 && jMax - jMin < 0.5, 'J1 ★ 四读 #modal-box 两两差 < 0.5px（不写死数值）', JSON.stringify(jHeights));
+  ok(jHeights.length === 4 && jMax - jMin < 0.5, 'J1 ★ 四读 #res-panel 两两差 < 0.5px（不写死数值）', JSON.stringify(jHeights));
   const jPanel = await ev("(function(){var s=getComputedStyle(el('res-panel'));return JSON.stringify({h:s.height,mh:s.maxHeight,oy:s.overflowY});})()");
   console.log('  [diag] .res-panel computed = ' + jPanel);
   const Jp = JSON.parse(jPanel);
   const num = (v) => parseFloat(v) || 0;
   ok(num(Jp.h) > 0 && Math.abs(num(Jp.h) - num(Jp.mh)) < 0.5, 'J2 ★ .res-panel computed height === maxHeight', jPanel);
   ok(Jp.oy === 'auto', 'J3 .res-panel overflow-y = auto');
-  await ev("closeModal(null)");
+  // ★ M11：关闭 = 切走档位（面板常驻，不 detach）
+  await ev("settings.sideTab='search'; applySideTab(); 1");
   ok(await poll("el('modal-mask').classList.contains('hidden')", true, 4000), 'J4 收尾：弹窗已关闭');
 
   // ---------- K. 视图偏好跨重渲保持（真链路 cm.setValue → renderPreview） ----------

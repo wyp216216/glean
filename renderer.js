@@ -6496,6 +6496,9 @@ function renderAiActs() {
     b.type = 'button';
     b.className = 'ai-act';
     b.dataset.act = it.id;
+    // v2.18 M11（V18-09 二期）：每条挂稳定 id `ai-act-<id>`（供 syncAiDocActions / 探针 getElementById 直取；
+    //   VM document stub 未实现 querySelector）。
+    b.id = 'ai-act-' + it.id;
     b.textContent = it.icon;
     b.title = it.label;
     b.setAttribute('aria-label', it.label);
@@ -8650,13 +8653,14 @@ function clearAiRefs() {
 }
 // B：AI 面板「删除文档」禁用态——无当前文档时禁用（验收 8：不出现「点了没反应」）
 // v2.18 M11（V18-09 二期）：删除文档入口已从顶排迁入 #ai-acts（AI_ACT_ITEMS 渲染）。
-//   禁用态改由**数据属性**表达，renderAiActs 每次重建时读它落 disabled（不再 querySelector 顶排旧 id）。
+//   禁用态改由 renderAiActs 重建时落的 #ai-act-deldoc（稳定 id）表达；此处按 currentRel 同步它。
+//   ★ 只走 getElementById（不用 querySelector）—— v28/v29/v210 的 VM document stub 未实现 querySelector。
 function syncAiDocActions() {
   // 顶排旧按钮已删（v2.18 M11）；若其它版本残留则兼容处理
   const legacy = document.getElementById('ai-del-doc');
   if (legacy) legacy.disabled = !currentRel;
   // 活动栏内的删除条目：无当前文档 → 置 disabled（renderAiActs 重建时也读同一标志）
-  const act = document.querySelector('#ai-acts .ai-act[data-act="deldoc"]');
+  const act = document.getElementById('ai-act-deldoc');
   if (act) act.disabled = !currentRel;
 }
 
@@ -9291,24 +9295,35 @@ function initResPanel() {
   }
 }
 
-async function openAiLibManager() {
-  await loadAiAgents();
-  if (!resPanelEl) {
-    // 三页签容器未就绪（index.html 缺 #res-panel）→ 明确报错，不静默白屏
-    toast('AI 资源面板结构缺失（#res-panel 未就绪）', true);
-    return;
+// v2.18 M11（V18-09 二期 · T6）：把 #res-panel 容器挂进 rail 侧栏的「AI 资源」面板（只挂一次）。
+//   ★ 容器迁移（非克隆）：同一 #res-panel DOM 移入 #ai-res-pane；不再经 openModal，
+//     从而不受 closeModal 抽空（治 v2.13 M2.3b 那类「共享单例 modal」问题的根）。
+//   ★ 幂等：已在 #ai-res-pane 内则不重复 append（重复 appendChild 会移位/触发重排）。
+function ensureAiResPanel() {
+  if (!aiResPaneEl) return null;
+  if (!resPanelEl) return null;
+  if (resPanelEl.parentElement !== aiResPaneEl) {
+    aiResPaneEl.appendChild(resPanelEl); // appendChild 对已在文档中的节点即「移动」，不会克隆
   }
-  initResPanel();
-  // ① 先挂容器进 modal body（openModal 内部 appendChild）；② 再去 hidden；③ 注入 Skill 内容
-  openModal({
-    title: 'AI 资源（Skill / MCP）',
-    message: '',
-    size: 'l',
-    body: resPanelEl,
-    okText: '完成',
-  });
   resPanelEl.classList.remove('hidden');
   resPanelEl.removeAttribute('hidden');
+  return resPanelEl;
+}
+
+async function openAiLibManager() {
+  await loadAiAgents();
+  if (!resPanelEl || !aiResPaneEl) {
+    // 结构未就绪（index.html 缺 #res-panel / #ai-res-pane）→ 明确报错，不静默白屏
+    toast('AI 资源面板结构缺失（#res-panel / #ai-res-pane 未就绪）', true);
+    return;
+  }
+  // v2.18 M11（T6）：切到 rail「AI」标签（其内容面板即本面板）——五路互斥由 applySideTab 收口。
+  if (settings.sideTab !== 'ai' || sidebarLevelOf() !== 0) {
+    persist({ sideTab: 'ai', sidebarLevel: 0, sidebarCollapsed: false });
+    applyCollapse();
+  }
+  initResPanel();
+  ensureAiResPanel();       // ① 把容器移进 rail 侧栏面板并去 hidden
   const skillPane = el('res-pane-skill');
   if (skillPane) buildAiLibBody(skillPane);   // 行为零变化：内容原样进 Skill 页签
   // 初始页签跟随 index.html 的 aria-selected（单一真源是 DOM，不硬编码 ——
@@ -12927,6 +12942,10 @@ const typePaneEl = el('type-pane');
 //   显隐唯一真源 = applySideTab()（按 settings.sideTab 四路互斥；内容由 renderRecentPane 填充）。
 const recentPaneEl = el('recent-pane');
 let recentPaneShown = false; // 进入 recent 档的边沿判定（仅在 T1→T4 切换时重渲，避免每次 applyCollapse 重跑）
+// v2.18 M11（V18-09 二期 · T6）：「AI 资源」面板容器（与 #tree/#list/#todo-pane/#search-pane/
+//   #type-pane/#recent-pane 同级，见 index.html v2.18 M11 注释）。承接原挂 #modal-body 的 #res-panel。
+//   显隐唯一真源 = applySideTab()（按 settings.sideTab 五路互斥）。
+const aiResPaneEl = el('ai-res-pane');
 // v2.18 M2：rail 顶部库切换入口的库列表浮层（#rail-lib 点击弹出；与 #doc-peek 同族）
 const libPeekEl = el('rail-lib-peek');
 // v2.18 M2：rail 键盘激活的**显式来源标志**（R1 焦点还原）——onRailKeydown 的 Enter/Space 分支置 true，
@@ -12948,6 +12967,9 @@ const RAIL_TABS = [
   { id: 'search', glyph: '\u2315', title: '全库搜索（点击展开 / 收起侧栏）' },
   { id: 'types', glyph: '\u2630', title: '类型速记（点击展开 / 收起侧栏）' },
   { id: 'recent', glyph: '\u21BB', title: '最近（点击展开 / 收起侧栏）' },
+  // v2.18 M11（V18-09 二期 · T6）：AI 资源（Skill / MCP）从 #modal-body 迁入 rail 侧栏 —— 第 5 标签。
+  //   ★ glyph \u2699（⚙ 齿轮）与顶排 #ai-cfg 的 ⚙ 同族但**不同元素**（此处是 rail 标签，标题明确「AI 资源」）。
+  { id: 'ai', glyph: '\u2699', title: 'AI 资源（AI 技能库 / MCP 连接器；点击展开 / 收起侧栏）' },
 ];
 function renderActivityRail() {
   if (!railEl) return; // index.html 未挂载 / vm stub 缺容器 → 静默（不抛）
@@ -13435,18 +13457,24 @@ function applySideTab() {
   const isSearch = settings.sideTab === 'search';
   const isTypes = settings.sideTab === 'types';
   const isRecent = settings.sideTab === 'recent';
+  // v2.18 M11（V18-09 二期 · T6）：第五路 ai（AI 资源面板）。
+  const isAi = settings.sideTab === 'ai';
   document.body.classList.toggle('side-tab-search', isSearch);
   document.body.classList.toggle('side-tab-types', isTypes);
   document.body.classList.toggle('side-tab-recent', isRecent);
+  document.body.classList.toggle('side-tab-ai', isAi);
   if (searchPaneEl) searchPaneEl.classList.toggle('hidden', !isSearch);
   if (typePaneEl) typePaneEl.classList.toggle('hidden', !isTypes);
   if (recentPaneEl) recentPaneEl.classList.toggle('hidden', !isRecent);
+  if (aiResPaneEl) aiResPaneEl.classList.toggle('hidden', !isAi);
   // 仅在「进入搜索档」的边沿重渲结果（切库 / 数据变化后重新进入时取新数据；切回 T1 不重跑）
   if (isSearch && !searchPaneShown) renderSearchPane();
   searchPaneShown = isSearch;
   // v2.18 T4：同款边沿守卫 —— 进入 recent 档时重渲（最近/置顶可能已变化；切回 T1 不重跑）
   if (isRecent && !recentPaneShown) renderRecentPane();
   recentPaneShown = isRecent;
+  // v2.18 M11（T6）：同款边沿守卫 —— 进入 ai 档时确保资源面板内容已注入（首次进入时仅 skill 页签按需建）。
+  if (isAi && aiResPaneEl && !aiResPaneEl.querySelector('#res-panel')) ensureAiResPanel();
 }
 
 // v2.18 M2：Ctrl+Shift+F / CMD_ITEMS.search 的统一落点——切到「搜索」标签 + 聚焦搜索面板输入框。
