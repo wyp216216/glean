@@ -394,6 +394,9 @@ function bootstrap() {
       libraries: [], // [{ id, name, path }]
       activeLibraryId: null,
       lastFile: null, // { libraryId, rel }
+      // v2.18 T4：最近打开 / 置顶文档（Array<{ libraryId, rel, at }>；最新在前；recentDocs 截断 20）
+      recentDocs: [],
+      pinnedDocs: [],
       scroll: {}, // { 'libraryId:rel': ratio }
       excerptDir: null, // 兼容旧版本字段
       // ---- v1.5.0 新增（02 §5 D3）：Object.assign 兜底即兼容旧配置，无需迁移 ----
