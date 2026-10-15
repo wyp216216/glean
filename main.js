@@ -40,6 +40,14 @@ let historyMod = null;
 let cloudMod = null;
 let aiMod = null;
 
+// ---------- v2.18 M9 二期（V18-10 桌面球）：桌面置顶球窗（desktop-bubble/ 模块）----------
+// 模块级引用：whenReady 里 createDesktopBubble(...).register(ipcMain) 赋值。
+//   ★ 5 条通道（desktopBubble:get/set/cmd/toggle/move）全在模块内 register → main.js handle 计数保持 33。
+//   ★ 球窗是**独立 BrowserWindow**（不是主窗 DOM）→ 必须两处联动（开工前清单 §2.2）：
+//     ① 生命周期：主窗 closed → 球窗一并 close（否则「还有窗口存活」→ app 不退出）
+//     ② 主题：主窗切主题时把解析后的主题**主动推**给球窗（球窗独立进程，不继承 body.dataset.theme）
+let desktopBubbleMod = null;
+
 // 兼容无 GPU / 远程桌面 / 受限环境，避免 GPU 或渲染进程被杀导致白屏
 app.disableHardwareAcceleration();
 app.commandLine.appendSwitch('disable-gpu');
@@ -630,6 +638,14 @@ function bootstrap() {
       bubbleOn: true,
       //   bubblePos：拖动后的位置记忆 = { left, top }（视口坐标，球体左上角）；null = 默认右下角（CSS 兜底）。
       bubblePos: null,
+      // ---- v2.18 M9 二期（V18-10 桌面球）新增：Object.assign 兜底即兼容旧配置，无需迁移 ----
+      //   desktopBubbleOn：**桌面球**总开关 —— 独立置顶窗体的存续（★ 拍板口径 C：**默认关闭**）。
+      //     false → 与一期逐字节等价：完全不创建球窗（不占资源、不进任务栏、无任何置顶）。
+      //     true  → whenReady 后创建置顶透明球窗（见 desktop-bubble/index.js）。
+      //   ★ 与一期 bubbleOn（应用内球，默认 true）是**两个独立开关**，互不影响。
+      desktopBubbleOn: false,
+      //   desktopBubblePos：桌面球拖动后的位置记忆 = { left, top }（**屏幕坐标**，球体左上角）；null = 默认位置。
+      desktopBubblePos: null,
       // ---- v2.18 M10 新增（V18-11 多开产品化）：Object.assign 兜底即兼容旧配置，无需迁移 ----
       //   allowMultiInstance：多实例总开关（**默认 false = 保守**，不改既有单实例体验）。
       //     false → 与 M9 逐字节等价：requestSingleInstanceLock 拿不到即退出。
@@ -2466,6 +2482,10 @@ function bootstrap() {
     win.on('closed', () => {
       diag('窗口已关闭');
       win = null;
+      // v2.18 M9 二期：主窗关闭 → 球窗一并关闭。
+      //   ★ 必须联动：球窗是独立 BrowserWindow，若留下则 BrowserWindow.getAllWindows().length > 0
+      //     → 'window-all-closed' 不触发 → app 永不退出（开工前清单 §2.2 第①条）。
+      try { if (desktopBubbleMod) desktopBubbleMod.closeWindow(); } catch (err) { diag('关闭桌面球失败: ' + (err && err.message)); }
     });
 
     win.loadFile('index.html').catch((err) => diag('loadFile 抛错: ' + (err && err.message)));
@@ -2747,6 +2767,27 @@ function bootstrap() {
       diag('cloud 模块已挂载（8 通道：catalog / sync / entry / reset / trust / enable / disable / forget）');
     } catch (err) {
       diag('cloud 模块挂载失败（云端目录不可用）: ' + (err && err.message));
+    }
+
+    // ---------- v2.18 M9 二期（V18-10）：桌面悬浮球（desktop-bubble/ 模块，5 通道）----------
+    // 与 db/sync/ai/cloud 同口径：**5 条通道全在 desktop-bubble/index.js 内 register →
+    //   main.js 的 ipcMain.handle 计数保持 33**；挂载失败只降级（桌面球不可用），绝不阻塞窗口创建与文件读写。
+    // ★ 拍板口径（A③ 不做前台全屏检测 / C 默认关闭 / D 不做系统托盘）：此处**只做按设置同步存续**，
+    //   默认 desktopBubbleOn=false → 不创建任何窗口；用户在设置里打开才建。
+    try {
+      desktopBubbleMod = require('./desktop-bubble/index').createDesktopBubble({
+        diag,
+        settings,
+        saveSettings,
+        mainWindow: () => win,
+        preloadPath: () => path.join(__dirname, 'desktop-bubble-preload.js'),
+      });
+      desktopBubbleMod.register(ipcMain, { diag });
+      diag('desktop-bubble 模块已挂载（5 通道：get / set / cmd / toggle / move）');
+      // 按设置同步存续（默认关闭 → 此行为空操作）
+      desktopBubbleMod.applyBubbleOn();
+    } catch (err) {
+      diag('desktop-bubble 模块挂载失败（桌面球不可用）: ' + (err && err.message));
     }
 
     // v2.2：userData 迁移回退等通知推给渲染层 toast（渲染层监听 window.api.onAppNotice）

@@ -73,8 +73,14 @@ const iDb = filesArr.indexOf('db/**');
 const iHis = filesArr.indexOf('history/**');
 const iWB = filesArr.indexOf('workbench/**');
 const iExt = filesArr.indexOf('ai-ext/**');
+const iDbub = filesArr.indexOf('desktop-bubble/**');
 ok(iWB >= 0, 'B1 ★ build.files 含 "workbench/**"（白名单无兜底通配，必须显式加）', 'idx=' + iWB);
-ok(iWB === iExt + 1, 'B2 "workbench/**" 追加在 "ai-ext/**" 之后（列表收尾，未插中间）', 'ai-ext=' + iExt + ' workbench=' + iWB);
+// v2.18 M9 二期：白名单**尾部**新增 desktop-bubble 五项（desktop-bubble/** + 4 个根文件）→
+//   workbench/** 不再紧邻 ai-ext/**。B2 的原意是「workbench 追加在列表收尾、未插中间」，
+//   收尾位置随新批次下移 → 改为断言「workbench 仍在 ai-ext 之后（顺序未被插入打乱）」+
+//   「desktop-bubble/** 在其后（新收尾）」。★ 语义面（顺序契约）不变，只是落点随批次推移。
+ok(iWB > iExt, 'B2 "workbench/**" 仍在 "ai-ext/**" 之后（顺序契约；收尾位置随后续批次推移）', 'ai-ext=' + iExt + ' workbench=' + iWB);
+ok(iDbub > iWB, 'B2b "desktop-bubble/**"（v2.18 M9 二期）追加在 "workbench/**" 之后（当前收尾）', 'workbench=' + iWB + ' desktop-bubble=' + iDbub);
 ok(iDb >= 0 && iHis === iDb + 1, 'B3 ★ 回归："history/**" 仍紧随 "db/**"（未被 workbench 插入打乱）', 'db=' + iDb + ' history=' + iHis);
 hasTeeth('B build.files 含 workbench/**', (src) => {
   let j = null; try { j = JSON.parse(src); } catch (_) { return false; }

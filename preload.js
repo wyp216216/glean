@@ -32,6 +32,16 @@ contextBridge.exposeInMainWorld('api', {
   pickBackground: (existingPath) => ipcRenderer.invoke('app:pick-background', existingPath),
   // v2.2 #13 顶栏随主题：切主题时下发 {color,symbolColor}（Win10 老版本不支持时主进程静默降级）
   setTitleBarOverlay: (opts) => ipcRenderer.invoke('app:titlebar-overlay', opts),
+  // v2.18 M9 二期：桌面球主题联动 —— 把**解析后**的主题 id 下发给主进程转发给球窗
+  //   （球窗是独立渲染进程，不继承主窗 body.dataset.theme）。fire-and-forget，无返回值。
+  bubbleTheme: (theme) => ipcRenderer.send('desktopBubble:theme', String(theme || '')),
+  // v2.18 M9 二期：把桌面球动作清单 + 主题回填给主进程（主窗启动 / 主题变化时下发）
+  bubbleSync: (payload) => ipcRenderer.send('desktopBubble:sync', payload || {}),
+  // v2.18 M9 二期：桌面球开关（设置页开关 + 状态查询）
+  bubbleDesktopGet: () => ipcRenderer.invoke('desktopBubble:get'),
+  bubbleDesktopSet: (patch) => ipcRenderer.invoke('desktopBubble:set', patch),
+  // v2.18 M9 二期：桌面球点击动作回传（球窗 → 主进程 → 主窗执行，动作真源仍是 CMD_ITEMS）
+  onBubbleCmd: (cb) => ipcRenderer.on('app:bubble-cmd', (_e, p) => cb(p || {})),
   // v2.2 #11 沉浸全屏：按钮 / Esc 调 toggle；全屏态变化由主进程事件回推
   toggleFullscreen: () => ipcRenderer.invoke('app:toggle-fullscreen'),
   onFullscreenChanged: (cb) => ipcRenderer.on('app:fullscreen-changed', (_e, v) => cb(!!v)),

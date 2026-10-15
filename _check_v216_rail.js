@@ -1128,8 +1128,151 @@ hasTeeth('J10 反注册函数在场（改名须翻红）',
   M, repAll(M, 'function m10UnregisterOccupied()', 'function m10UnregisterOccupiedX()'));
 
 // ============================================================================
+section('K. ★ v2.18 M9 二期新增面：桌面悬浮球（V18-10 二期 · 独立置顶窗体 + 动作转发）');
+// ============================================================================
+// 口径（用户 2026-10-15 拍板）：A③ 不做前台全屏检测（即不自动让位）/ C 默认关闭 / D 不做系统托盘。
+//   ★ 本段只钉「结构性事实」（存在性 / 计数 / 联动 / 真源唯一），不钉视觉细节（那归真机探针 H 段）。
+const DB_MOD = readSrc('desktop-bubble/index.js');
+const DB_HTML = readSrc('desktop-bubble.html');
+const DB_JS = readSrc('desktop-bubble.js');
+const DB_PRELOAD = readSrc('desktop-bubble-preload.js');
+const PKG_RAW = readSrc('package.json');
+
+// ---- K1–K3 主进程窗体与模块挂载 ----
+ok(/require\('\.\/desktop-bubble\/index'\)\.createDesktopBubble\(/.test(jsNC(M)),
+  'K1 ★ main.js 挂载 desktop-bubble/index（require + createDesktopBubble）');
+{
+  // 球窗是 main.js 内**第 3 处** new BrowserWindow（前两处：打印窗口 :1682 / 主窗 :2429）。
+  //   ★ 球窗的 new BrowserWindow 落在**模块内**（desktop-bubble/index.js）而非 main.js ——
+  //     因为模块持有 createDesktopBubble 闭包；main.js 侧只 require + register。
+  const mMainWin = (jsNC(M).match(/new BrowserWindow\(/g) || []).length;
+  ok(mMainWin === 2, 'K2 ★ main.js 内 new BrowserWindow 计数 === 2（打印窗 + 主窗；球窗不在 main.js）', 'count=' + mMainWin);
+  const dBWin = (jsNC(DB_MOD).match(/new BrowserWindow\(/g) || []).length;
+  ok(dBWin === 1, 'K3 ★ 球窗 new BrowserWindow 落在 desktop-bubble 模块内（恰好 1 处）', 'count=' + dBWin);
+}
+
+// ---- K4 置顶 / 不占任务栏 / 无边框透明（口径 A③ 的窗体形态）----
+{
+  const c = jsNC(DB_MOD);
+  ok(/alwaysOnTop:\s*true/.test(c) && /setAlwaysOnTop\(true,\s*'screen-saver'\)/.test(c),
+    'K4a ★ 置顶：alwaysOnTop:true + setAlwaysOnTop(true,"screen-saver")（盖普通窗）');
+  ok(/skipTaskbar:\s*true/.test(c), 'K4b ★ 不占任务栏：skipTaskbar:true');
+  ok(/frame:\s*false/.test(c) && /transparent:\s*true/.test(c),
+    'K4c ★ 无边框 + 透明底（球是自己画的圆）');
+  ok(!/isFullScreen|getPrimaryDisplay\(\).*workAreaSize[\s\S]{0,80}foregroundWindow/.test(c),
+    'K4d ★ 口径 A③ 兑现：模块内**无**前台全屏检测（不做自动让位）');
+}
+
+// ---- K5 红线复钉：main.js handle 计数仍 === 33 ----
+{
+  const hc = (jsNC(M).match(/ipcMain\.handle\(/g) || []).length;
+  ok(hc === 33, 'K5 ★★ main.js ipcMain.handle( 计数仍 === 33（新通道全在模块内 register）', 'count=' + hc);
+}
+
+// ---- K6 白名单四件套（白名单无兜底 → 缺一条即不进包）----
+{
+  let j = null; try { j = JSON.parse(PKG_RAW); } catch (_) { j = null; }
+  const filesArr = (j && j.build && j.build.files) || [];
+  const need = ['desktop-bubble/**', 'desktop-bubble.html', 'desktop-bubble.css', 'desktop-bubble.js', 'desktop-bubble-preload.js'];
+  const miss = need.filter((p) => filesArr.indexOf(p) < 0);
+  ok(miss.length === 0, 'K6 ★★ build.files 白名单含桌面球五件（目录 + 4 根文件）', miss.length ? 'missing=' + miss.join(',') : 'all present');
+}
+
+// ---- K7 / K8 动作真源唯一（球窗只发 id；主窗从 CMD_ITEMS 执行）----
+ok(/CMD_ITEMS\.find\(\(c\) => c && c\.id === id\)/.test(jsNC(R)) && /it\.run\(\)/.test(jsNC(R)),
+  'K7 ★★ 主窗 app:bubble-cmd → 从 CMD_ITEMS 解析并 run()（动作真源唯一，球窗不另建动作表）');
+{
+  // 球窗侧只允许「发 id」——不得出现任何 run/执行逻辑（它是独立进程，run 操作的是主窗 DOM）
+  const dj = jsNC(DB_JS);
+  ok(/window\.api\.dbCmd\(id\)/.test(dj) && !/\bit\.run\b|CMD_ITEMS/.test(dj),
+    'K8 ★★ 球窗只发 id（window.api.dbCmd），零 run / 零 CMD_ITEMS 副本');
+  // 球窗 DB_CAPS 与主窗 DBUBBLE_CAPS 必须同集合（防两侧漂移）
+  const mCap = (R.match(/const DBUBBLE_CAPS = \[([^\]]*)\]/) || [])[1] || '';
+  const dCap = (DB_JS.match(/const DB_CAPS = \[([^\]]*)\]/) || [])[1] || '';
+  const norm = (s) => s.split(',').map((x) => x.trim().replace(/^['"]|['"]$/g, '')).filter(Boolean).sort().join('|');
+  ok(mCap && dCap && norm(mCap) === norm(dCap),
+    'K8b ★ 球窗 DB_CAPS 与主窗 DBUBBLE_CAPS 同集合（防双真源漂移）', 'main=' + norm(mCap) + ' ball=' + norm(dCap));
+}
+
+// ---- K9 主题联动（球窗独立进程，不继承 body.dataset.theme）----
+ok(/bubbleTheme\(effectiveTheme\(\)\)/.test(jsNC(R)),
+  'K9a ★ 主窗在切主题收口点下发解析后的主题（applyTitleBarOverlay → bubbleTheme）');
+ok(/pushTheme\(theme\)/.test(jsNC(DB_MOD)) && /webContents\.send\('app:theme-changed'/.test(jsNC(DB_MOD)),
+  'K9b ★ 主进程把主题转推球窗（app:theme-changed）');
+ok(/onThemeChanged/.test(jsNC(DB_PRELOAD)) && /applyTheme\(th\)/.test(jsNC(DB_JS)),
+  'K9c ★ 球窗订阅并应用主题（preload onThemeChanged → body.dataset.theme）');
+
+// ---- K10 生命周期联动（主窗关 → 球窗关；否则 app 不退出）----
+ok(/desktopBubbleMod\.closeWindow\(\)/.test(jsNC(M)),
+  'K10 ★★ 主窗 closed → 球窗一并 close（否则 window-all-closed 不触发 → app 永不退出）');
+
+// ---- K11 默认关闭口径（C）----
+ok(/desktopBubbleOn:\s*false/.test(jsNC(M)), 'K11 ★ 口径 C 兑现：main.js defaults desktopBubbleOn === false（默认关闭）');
+ok(/\{ on: v \}/.test(jsNC(R)) && /bubbleDesktopSet/.test(jsNC(R)),
+  'K11b 设置页「桌面悬浮球」开关即时落盘并通知主进程（applyBubbleOn 唯一收口）');
+
+// ---- K12 决策：不做系统托盘（D）----
+ok(!new RegExp('Tray').test(jsNC(M)) && !new RegExp('new\\s+Tray\\(').test(jsNC(DB_MOD)),
+  'K12 ★ 口径 D 兑现：桌面球模块与 main.js 均**无**系统托盘（Tray）');
+
+// ---- 模块纯净性（与 tools/*.js 同纪律的放宽版：允许 require electron，但不得 require 第三方）----
+{
+  const reqs = (jsNC(DB_MOD).match(/require\('([^']+)'\)/g) || [])
+    .map((s) => s.replace(/require\('|'\)/g, ''))
+    .filter((m) => !m.startsWith('.') && m !== 'electron' && m !== 'path');
+  ok(reqs.length === 0, 'K13 模块无第三方依赖（只允许 ./ / electron / path）', reqs.length ? 'extra=' + reqs.join(',') : 'none');
+}
+
+// ---- 纯逻辑单测（normalizePos / normalizeOn / clampPos，require 真跑）----
+{
+  let mod = null;
+  try { mod = require('./desktop-bubble/index'); } catch (_) { mod = null; }
+  ok(!!mod && typeof mod.normalizePos === 'function' && typeof mod.normalizeOn === 'function' && typeof mod.clampPos === 'function',
+    'K14 ★ 纯逻辑区可 require（导出 normalizePos / normalizeOn / clampPos）');
+  if (mod) {
+    ok(mod.normalizeOn(undefined) === false && mod.normalizeOn(null) === false && mod.normalizeOn(false) === false && mod.normalizeOn(true) === true,
+      'K14a ★ normalizeOn：**默认关闭**（只有显式 true 才开）');
+    ok(mod.normalizePos(null) === null && mod.normalizePos({ left: NaN, top: 1 }) === null && mod.normalizePos('x') === null,
+      'K14b ★ normalizePos：坏输入 → null（回落默认位置）');
+    ok(JSON.stringify(mod.normalizePos({ left: 12.6, top: -3.2 })) === JSON.stringify({ left: 13, top: -3 }),
+      'K14c normalizePos：取整（round）');
+    const c = mod.clampPos({ left: -50, top: 99999 }, { width: 1000, height: 800 });
+    ok(c && c.left === 0 && c.top === 800 - 56, 'K14d ★ clampPos：夹进工作区（左 0 / 下半界 = height - 56）', JSON.stringify(c));
+  }
+}
+
+// ---- 有牙自证（K 段；锚具名常量 / 唯一字面量；变异全局替换）----
+hasTeeth('K5 main.js handle 计数 33（多注册一条即翻红）',
+  (src) => (jsNC(src).match(/ipcMain\.handle\(/g) || []).length === 33,
+  M, repAll(M, "ipcMain.handle('settings:get'", "ipcMain.handle('settings:getX', () => 1); ipcMain.handle('settings:get'"));
+hasTeeth('K10 主窗 closed → 关闭球窗（删掉即翻红）',
+  (src) => /desktopBubbleMod\.closeWindow\(\)/.test(jsNC(src)),
+  M, repAll(M, 'desktopBubbleMod.closeWindow()', 'desktopBubbleModCLOSEX()'));
+hasTeeth('K11 desktopBubbleOn 默认 false（改 true 即翻红）',
+  (src) => /desktopBubbleOn:\s*false/.test(jsNC(src)),
+  M, repAll(M, 'desktopBubbleOn: false', 'desktopBubbleOn: true'));
+hasTeeth('K7 动作真源唯一：主窗从 CMD_ITEMS 解析（去掉 find 即翻红）',
+  (src) => /CMD_ITEMS\.find\(\(c\) => c && c\.id === id\)/.test(jsNC(src)),
+  R, repAll(R, 'CMD_ITEMS.find((c) => c && c.id === id)', 'CMD_ITEMSLOOKUPX((c) => c && c.id === id)'));
+hasTeeth('K9a 主题联动下发（改名即翻红）',
+  (src) => /bubbleTheme\(effectiveTheme\(\)\)/.test(jsNC(src)),
+  R, repAll(R, 'bubbleTheme(effectiveTheme())', 'bubbleThemeX(effectiveTheme())'));
+hasTeeth('K4a 置顶窗体（去掉 alwaysOnTop 即翻红）',
+  (src) => /alwaysOnTop:\s*true/.test(jsNC(src)),
+  DB_MOD, repAll(DB_MOD, 'alwaysOnTop: true', 'alwaysOnTop: false'));
+hasTeeth('K14a normalizeOn 默认关闭（改口径即翻红）',
+  (src) => /function normalizeOn\(v\) \{[\s\S]{0,80}?return v === true;/.test(jsNC(src)),
+  DB_MOD, repAll(DB_MOD, 'return v === true;', 'return v !== false;'));
+hasTeeth('K6 白名单含 desktop-bubble（去掉即翻红）',
+  (src) => {
+    let j = null; try { j = JSON.parse(src); } catch (_) { return false; }
+    return ((j.build && j.build.files) || []).indexOf('desktop-bubble/**') >= 0;
+  },
+  PKG_RAW, repAll(PKG_RAW, '"desktop-bubble/**",', ''));
+
+// ============================================================================
 console.log('\n============================================');
-console.log('  侧栏折叠门禁（v2.16 M3-a + v2.18 M1/M2/M9/M10/M11 重基线）：' + pass + ' 通过 / ' + fail + ' 失败（有牙自证 ' + teeth + ' 处，skip ' + skip + '）');
+console.log('  侧栏折叠门禁（v2.16 M3-a + v2.18 M1/M2/M9/M9二期/M10/M11 重基线）：' + pass + ' 通过 / ' + fail + ' 失败（有牙自证 ' + teeth + ' 处，skip ' + skip + '）');
 if (fail) { console.log('失败项：'); fails.forEach((f) => console.log('  - ' + f)); }
 console.log('============================================');
 process.exit(fail === 0 ? 0 : 1);
