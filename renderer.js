@@ -6203,6 +6203,18 @@ function aiToolRiskMeta(sideEffect, args) {
     return { level: 'read', tone: 'read', icon: '👁', badge: '只读操作 · 不会修改任何文件', impact: '' };
   }
   if (lv === 'write') {
+    // v2.18 M7：write 档首次出现「不碰文件」的工具（cloud.enable_entry 只写本地设置）。
+    //   旧实现一律套「将修改 未知数量 个文件」→ 对这类工具是**谎报**
+    //   （与 v2.17 network 档同一族的谎报，同法处理：取不到文件影响数时
+    //    不再假称改文件，而是如实说「会写入本地数据」）。
+    const n = aiToolImpactFiles(args);
+    if (n === null || n <= 0) {
+      return {
+        level: 'write', tone: 'warn', icon: '⚠',
+        badge: '写入操作 · 会写入本地数据（范围见下方参数）',
+        impact: '会写入本地数据（范围见下方参数）',
+      };
+    }
     return { level: 'write', tone: 'warn', icon: '⚠', badge: '写入操作 · 将修改 ' + nTxt + ' 个文件', impact: '将修改 ' + nTxt + ' 个文件' };
   }
   if (lv === 'network') {

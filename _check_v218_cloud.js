@@ -1,13 +1,22 @@
 /* ============================================================================
- * _check_v218_cloud.js —— v2.18 M6 专项门禁（V18-05 专家 / 技能 / 连接器云端化 · 阶段一：只读目录）
+ * _check_v218_cloud.js —— v2.18 云端化专项门禁
+ *   · M6（V18-05）阶段一：只读目录
+ *   · M7（V18-06）阶段二：条目信任层（启用 / 停用 / 忘掉全部）+ 接审批闸门
  *
- * 覆盖（docs/v2.18/v2.18 M6 V18-05 云端目录 细化方案.md）：
+ * ★ 归属说明：M7 未新建 `_check_v218_m7.js`，而是**合并入本文件**（一个特性一个门禁）。
+ *   理由：M7 是 M6 同一特性的阶段二，断言同源（同一批 `cloud/` 切片、同一组常量），
+ *   拆文件只会复制 hasTeeth/section 样板，并新增「跨门禁文件共锚不覆盖」（已知规范缺项）
+ *   的暴露面。偏离已在 M7 交付包 §8 登记（含 全量 54→55 预期未兑现 的原因）。
+ *
+ * 覆盖（docs/v2.18/v2.18 M6 V18-05 云端目录 细化方案.md +
+ *       docs/v2.18/v2.18 M7 V18-06 开工前门禁影响清单.md）：
  *   A 模块契约（cloud/ 三文件 / 纯函数零 IO / 内置基线纯数据）
  *   B R1 零代码下发（codeOnly 扫 eval / new Function / 动态 import / 变量 require）
  *   C R1 字段白名单 + 危险键整条拒（实跑）
  *   D R1 handlerRef 可解析性（实跑：命中 / 未命中 / 非 Set 保守拒 / 非法前缀）
  *   E R2 联网唯一路径 + network 档 + 未注入闸门即 fail-closed
- *   F R3 独立命名空间（cloudTrust 与 mcpGrants 分开 / cloud 层零授权写入）
+ *   F R3 独立命名空间（cloudTrust 与 mcpGrants 分开）+ M7：唯一写入点反向钉 +
+ *     页面发起执行的**终态事件生产者成对**（call / await / denied / result，M6 遗留缺陷补钉）
  *   G 通道与计数（8 通道 / preload 8 桥 / main.js handle 仍 33 / build.files 含 cloud/**）
  *   H 三层解析 + 缓存落盘（实跑：内置 → 云端覆盖 → reset 回内置；原子写；拒路径穿越）
  *   I UI（#ai-acts 第 8 项 cloud；前 7 项逐字节不变；弹窗函数在场；样式零字面色值）
@@ -35,6 +44,7 @@ const PKG = JSON.parse(readSrc('package.json'));
 const MF = readSrc(path.join('cloud', 'manifest.js'));
 const CIDX = readSrc(path.join('cloud', 'index.js'));
 const CBLT = readSrc(path.join('cloud', 'builtin.js'));
+const TRUST = readSrc(path.join('cloud', 'trust.js'));   // v2.18 M7：条目信任层
 
 let pass = 0, fail = 0;
 const fails = [];
@@ -290,11 +300,73 @@ section('F. R3 授权独立命名空间');
     'F7 ★ cloudTrust 与 mcpGrants 是两个独立 key（不混存）');
   ok(/s\.mcpServer = normalizeMcpServer\(/.test(MAIN) && /s\.cloudTrust/.test(MAIN),
     'F8 两套存储各自归位：settings.mcpServer（既有一族）与 settings.cloudTrust（本批新增）并列');
+  // ★ v2.18 M7 补钉（M6 遗留真缺陷，M7 真机探针抓到）：页面发起的工具执行**必须补齐终态生产者**。
+  //   `phase:'result'` 与 `phase:'denied'` 在 chat 轮里都**由 loop 发**（registry.execute 自身不发）
+  //   → 页面路径没有 loop，漏一个 = 工具卡在对应结局下**永久停在「等待审批」**。
+  //   M6 只补了 denied（探针也只测了拒绝路）→ 成功路漏网；此处两路一并钉死。
+  {
+    const pg = between(AIX, 'async function runToolViaGate(', 'function knownToolIds(');
+    ok(pg.length > 400, 'F9 切片：runToolViaGate 函数体切到实文', 'len=' + pg.length);
+    ok(/phase: 'call'/.test(pg), 'F9a ★ 页面路径补发 call（否则 await 被渲染层整条丢弃）');
+    ok(/phase: 'denied'/.test(pg), 'F9b ★ 页面路径补发 denied（被拒后卡才不卡在等待审批）');
+    ok(/phase: 'result'/.test(pg), 'F9c ★ 页面路径补发 result（成功执行后卡才不卡在等待审批）');
+    ok(/if \(res\.denied\) \{/.test(pg) && /\} else \{/.test(pg), 'F9d ★ 两路成对（denied / else 各发一条，不重复发）');
+  }
+  hasTeeth('F9c 有牙：页面路径的 result 生产者被删即挂',
+    (s) => between(s, 'async function runToolViaGate(', 'function knownToolIds(').indexOf("phase: 'result'") >= 0,
+    AIX, repAll(AIX, "phase: 'result', id: rid,", "phase: 'result-DELETED', id: rid,"));
+  hasTeeth('F9b 有牙：页面路径的 denied 生产者被删即挂',
+    (s) => between(s, 'async function runToolViaGate(', 'function knownToolIds(').indexOf("phase: 'denied'") >= 0,
+    AIX, repAll(AIX, "phase: 'denied', id: rid,", "phase: 'denied-DELETED', id: rid,"));
   hasTeeth('F3 cloud 层不碰 mcpGrants', (s) => codeOnly(s).indexOf('mcpGrants') < 0,
     CIDX, CIDX + '\nsettings.mcpGrants = {};\n');
   hasTeeth('F7 cloudTrust 独立命名空间', (s) => /s\.cloudTrust = \{\}/.test(s) && !/s\.mcpGrants = s\.cloudTrust/.test(s),
     MAIN, repAll(MAIN, 'if (!s.cloudTrust || typeof s.cloudTrust !== \'object\' || Array.isArray(s.cloudTrust)) s.cloudTrust = {};',
       'if (!s.cloudTrust) s.cloudTrust = s.mcpGrants;'));
+}
+
+// ==========================================================================
+section('F2. M7 信任层契约（L2–L6）');
+{
+  const trustCode = codeOnly(TRUST);
+  // ---- L2：唯一写入函数 + 纯函数（零 require / 无 IO / 不碰 electron） ----
+  ok(/function setTrust\(/.test(TRUST), 'F10 ★ L2 信任写入函数 setTrust 在场');
+  ok(/\bsetTrust:/.test(TRUST) || /\bsetTrust,/.test(TRUST) || /\bsetTrust\b/.test(TRUST.split('module.exports')[1] || ''),
+    'F11 ★ L2 setTrust 已出口暴露（唯一写入函数）');
+  ok(trustCode.indexOf('require(') < 0, 'F12 ★ trust.js 零 require（纯函数：无 IO、不读盘、不 require electron）');
+  // ---- L3：★★ 结构性保证 —— 写入内容不来自云端条目 ----
+  //   setTrust 的入参只有 (trust, kind, id, on, meta, now) 六个标量 / 快照，
+  //   体内**不读任何条目对象** → 云端在 manifest 里声称「我已授权」在结构上无法自我生效。
+  const setSeg = between(TRUST, '/* M7_SETTRUST_BEGIN */', '/* M7_SETTRUST_END */');
+  ok(setSeg.length > 200, 'F13a 切片：setTrust 标记区切到实文', 'len=' + setSeg.length);
+  const setCode = codeOnly(setSeg);
+  const banned = ['entry', 'manifest', 'granted', 'authorized', 'declared', 'permission', 'scope'];
+  const hitW = banned.filter((w) => setCode.indexOf(w) >= 0);
+  ok(hitW.length === 0, 'F13b ★★ L3 setTrust 体内零「云端条目字段」读取（云端声明无法自我生效）', 'hits=' + (hitW.join(',') || '无'));
+  ok(/next\[kind\]\[id2\] = \{ on: true/.test(setCode), 'F13c ★ 唯一置真点由**入参 on** 驱动（不是由条目字段驱动）');
+  ok(/delete next\[kind\]\[id2\]/.test(setCode), 'F13d 停用 = 删条目（不留 on:false 脏数据）');
+  hasTeeth('F13b 有牙：setTrust 一旦读云端字段即挂',
+    (s) => {
+      const seg = codeOnly(between(s, '/* M7_SETTRUST_BEGIN */', '/* M7_SETTRUST_END */'));
+      return banned.every((w) => seg.indexOf(w) < 0);
+    },
+    TRUST, repAll(TRUST, "const ver = (meta && typeof meta === 'object') ? safeVersion(meta.version) : '';",
+      "const ver = (entry && entry.granted) ? safeVersion(meta.version) : '';"));
+  // ---- L4：启用必须经闸门；通道自己**不写**信任 ----
+  const enSeg = codeOnly(between(CIDX, "ipcMain.handle('cloud:enable'", "ipcMain.handle('cloud:disable'"));
+  ok(enSeg.length > 80 && /enableViaGate\(/.test(enSeg), 'F14 ★ L4 cloud:enable 只经闸门（不自己执行工具）');
+  ok(!/(?:\.cloudTrust\s*=)|setTrustLocal\(|commitTrust\(/.test(enSeg),
+    'F15 ★ L4 cloud:enable 通道体内**零**信任写入（写入只可能发生在工具 handler 之后）');
+  ok(/async function enableViaGate\(/.test(CIDX) && /if \(!gateInvoke\)/.test(CIDX) && /denied: true/.test(CIDX),
+    'F16 ★ L4 闸门未注入即 fail-closed（denied:true，绝不静默直写）');
+  // ---- L5：降权只写 false（免审也不能顺手提权） ----
+  const disSeg = codeOnly(between(CIDX, 'function disableLocal(', '/** 清空全部信任'));
+  ok(disSeg.length > 40 && /setTrustLocal\(kind, id, false\)/.test(disSeg) && !/,\s*true\s*\)/.test(disSeg),
+    'F17 ★★ L5 降权路径只写 false（首次出现「写盘 + 免审」路径，须钉死方向）', 'len=' + disSeg.length);
+  // ---- L6：cloud:trust 纯读 ----
+  const trSeg = codeOnly(between(CIDX, "ipcMain.handle('cloud:trust'", "ipcMain.handle('cloud:enable'"));
+  ok(/trustSnapshot\(\)/.test(trSeg) && !/await/.test(trSeg) && !/\.cloudTrust\s*=/.test(trSeg),
+    'F18 ★ L6 cloud:trust 纯读快照（无写、无 await）');
 }
 
 // ==========================================================================
@@ -515,6 +587,6 @@ function finish() {
   ok(teeth >= 14, 'K1 有牙自证条数 ≥ 14', '实测 ' + teeth);
 
   console.log('\n================ 汇总 ================');
-  console.log('M6 门禁：pass=' + pass + ' fail=' + fail + '  (有牙自证 ' + teeth + ' 条)');
+  console.log('云端化门禁（M6 阶段一 + M7 阶段二）：pass=' + pass + ' fail=' + fail + '  (有牙自证 ' + teeth + ' 条)');
   if (fail) { console.log('FAILED:'); fails.forEach((f) => console.log('  - ' + f)); process.exit(1); }
 }

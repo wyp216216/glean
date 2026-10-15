@@ -6,7 +6,9 @@
  *   A 活动栏第 8 入口「云端目录」（在场 / title+aria / 点击打开共享大弹窗）
  *   B 弹窗结构（标题 / 三分区 / 同步按钮与状态行 / 条目卡数量 = 内置基线 1+4+1）
  *   C 内置基线条目渲染（专家名 / 技能档位徽标 只读·会写盘·会联网 / 连接器 transport 标签 / 来源 KV）
- *   D 只读性（弹窗内不出现任何「启用 / 信任」写操作按钮 —— 阶段一无授权写入）
+ *   D 授权入口（★ M7 迁移后口径）：每卡有启用 / 停用按钮，但**不得**出现
+ *       「安装 / 下载代码 / 自动启用」这类「无需用户动作即生效」的措辞
+ *       （M6/M7 范围界定：只做目录 + 本地信任标记，不做安装代码）
  *   E ★ R2 真机验证：点「同步」→ 必须弹出既有审批卡（工具=同步云端目录 / 档位=联网）
  *       → 点「取消」→ 状态回到「已取消同步（未联网）」且**没有**发生联网同步
  *   F 复原（关弹窗 / 无审批残留 / 未误入审阅态 / 无 dirty）
@@ -117,11 +119,17 @@ async function main() {
   ok(c.skill.filter((x) => x.invalid).length === 0, 'C6 内置基线条目全部可用（无 invalid 灰显）');
 
   // ======================================================================
-  console.log('\n===== D. 只读性（阶段一无授权写入） =====');
-  const D = await ev("(function(){ var w=document.querySelector('.cloud-wrap'); var txt=w?w.textContent:''; var btns=w?w.querySelectorAll('button'):[]; var labels=[]; for(var i=0;i<btns.length;i++) labels.push(btns[i].textContent); return JSON.stringify({nbtns:btns.length, labels:labels.join(','), hasEnable:/启用|信任|授权/.test(txt)}); })()");
+  console.log('\n===== D. 授权入口（阶段二口径：存在，但只能经审批） =====');
+  // ★ M7 迁移（重基线四原则：退役项 → 反向钉 + 能力替身，**不删断言**）：
+  //   退役：M6 阶段一的「弹窗内无任何启用 / 信任 / 授权字样」（阶段二已引入条目信任层）。
+  //   能力替身：每张条目卡有启用 / 停用按钮（信任层已落地）。
+  //   反向钉：不得出现「安装 / 下载代码 / 自动启用」这类「无需用户动作即生效」的措辞
+  //           —— M7 只做本地信任标记，**不做安装代码**（范围界定的可校验条款）。
+  const D = await ev("(function(){ var w=document.querySelector('.cloud-wrap'); var txt=w?w.textContent:''; var btns=w?w.querySelectorAll('button'):[]; var labels=[]; for(var i=0;i<btns.length;i++) labels.push(btns[i].textContent); var tg=w?w.querySelectorAll('.cloud-toggle'):[]; return JSON.stringify({nbtns:btns.length, labels:labels.join(','), nToggle:tg.length, autoWording:/安装|下载代码|自动启用|已自动/.test(txt)}); })()");
   const d = JSON.parse(D);
-  ok(d.hasEnable === false, 'D1 ★ 弹窗内无「启用 / 信任 / 授权」字样（阶段一不写运行时授权，R3）');
-  ok(d.labels === '同步', 'D2 弹窗内唯一按钮是「同步」（无启用按钮）', d.labels);
+  ok(d.nToggle === 6, 'D1 ★ 能力替身：每张条目卡一个启用 / 停用按钮（阶段二信任层已落地）', 'n=' + d.nToggle);
+  ok(d.autoWording === false, 'D2 ★ 反向钉：无「安装 / 下载代码 / 自动启用」字样（只做信任标记，不做安装）');
+  ok(/启用/.test(d.labels), 'D3 按钮集合里确有「启用」', d.labels);
 
   // ======================================================================
   console.log('\n===== E. R2 真机验证：点「同步」必须走审批 =====');

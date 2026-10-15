@@ -226,6 +226,18 @@ if (PURE) {
     'D3 write：N 取自参数实算（单 path → 1）+ 「影响」必给');
   const rWrite2 = PURE.aiToolRiskMeta('write', { paths: ['a.md', 'b.md'] });
   ok(rWrite2.badge === '写入操作 · 将修改 2 个文件', 'D4 write：paths[] → 数组长度（不写死）');
+  // v2.18 M7：write 档首次出现「不碰文件」的工具（cloud.enable_entry 只写本地设置）。
+  //   旧实现一律套「将修改 未知数量 个文件」→ 谎报（与 v2.17 network 谎报同族）。
+  const rWrite0 = PURE.aiToolRiskMeta('write', { kind: 'skill', id: 'demo' });
+  ok(rWrite0.level === 'write' && rWrite0.badge === '写入操作 · 会写入本地数据（范围见下方参数）',
+    'D3b ★ write + 参数里无文件影响数 → 不谎报「将修改 N 个文件」', rWrite0.badge);
+  ok(rWrite0.impact === '会写入本地数据（范围见下方参数）', 'D3c 「影响」行同口径（不残留「个文件」）', rWrite0.impact);
+  ok(PURE.aiToolRiskMeta('write', { paths: [] }).badge === '写入操作 · 会写入本地数据（范围见下方参数）',
+    'D3d 空数组（真实 0 个文件）也走如实口径，不写「0 个文件」');
+  hasTeeth('D3b 有牙：把「不谎报」分支改回旧文案即挂',
+    (s) => s.indexOf('写入操作 · 会写入本地数据（范围见下方参数）') >= 0,
+    R, R.replace("badge: '写入操作 · 会写入本地数据（范围见下方参数）'",
+      "badge: '写入操作 · 将修改 ' + nTxt + ' 个文件'"));
   const rNet = PURE.aiToolRiskMeta('network', { path: 'a.md', url: 'https://api.example.com/v1/x' });
   ok(rNet.level === 'network', 'D5 network 独立档（不静默并入 write）');
   ok(rNet.badge.indexOf('会联网') >= 0 && rNet.badge.indexOf('api.example.com') >= 0,

@@ -1220,10 +1220,20 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
       );
       forgetDetail(rid);
       if (!res) return { ok: false, denied: false, ms: Date.now() - startedAt, error: '工具执行无返回' };
-      // ★ 被拒时补发 denied 事件：该事件在 chat 轮里由 loop 发（execute 自身不发），
-      //   页面发起的执行没有 loop → 不补发则工具卡永久停在「等待审批」（真机探针实测踩到）。
+      // ★★★ 终态事件**两个生产者都要补齐**（M6 遗留真缺陷，M7 真机探针抓到）：
+      //   `phase:'denied'` 与 `phase:'result'` 在 chat 轮里都**由 loop 发**
+      //   （registry.execute 自身只负责执行，不发终态）。页面发起的执行没有 loop →
+      //   只补 denied 不补 result 的话，**成功**执行后工具卡会永久停在「等待审批」，
+      //   与「被拒后卡永久停在等待审批」是同一类缺生产者问题（M6 只测了拒绝路，故漏网）。
+      //   载荷形状与 loop 的 else 分支**逐字段对齐**（summary 失败时必须给 null 不给 undefined）。
       if (res.denied) {
         send('ai:tool', { reqId: rid, phase: 'denied', id: rid, reason: res.error || '未获授权', turn: 0 });
+      } else {
+        send('ai:tool', {
+          reqId: rid, phase: 'result', id: rid, ok: !!res.ok,
+          summary: res.ok ? (res.summary === undefined ? null : res.summary) : null,
+          error: res.ok ? null : (res.error || '未知错误'), turn: 0,
+        });
       }
       return res;
     } catch (err) {
