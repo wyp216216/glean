@@ -6603,18 +6603,99 @@ function openCloudCatalog() {
   forgetBtn.className = 'cloud-forget';
   forgetBtn.textContent = '忘掉全部信任';
   forgetBtn.title = '撤销全部「已启用」记录（降权，不弹审批卡）';
+  /* M8_RESET_BEGIN —— v2.18 M8：回退内置基线（UI 入口；删除动作复用 M6 的唯一删除点 reset()） */
+  const resetBtn = document.createElement('button');
+  resetBtn.type = 'button';
+  resetBtn.className = 'cloud-reset';
+  resetBtn.textContent = '回退内置基线';
+  resetBtn.title = '清空本地云端缓存，回到随包的内置基线（不可撤销）';
+  /* M8_RESET_END */
   bar.appendChild(syncBtn);
   bar.appendChild(status);
   bar.appendChild(srcEl);
   bar.appendChild(trustEl);
   bar.appendChild(forgetBtn);
+  bar.appendChild(resetBtn);
   wrap.appendChild(bar);
+  // M8：内联确认条容器（回退前二次确认；不占用弹层，避免与外层 modal 打架）
+  const resetBox = document.createElement('div');
+  resetBox.className = 'cloud-reset-box';
+  wrap.appendChild(resetBox);
 
   function paintTrust() {
     const n = cloudTrustCount();
     trustEl.textContent = '已启用 ' + n + ' 项';
     if (n > 0) forgetBtn.classList.remove('hidden'); else forgetBtn.classList.add('hidden');
   }
+
+  /* M8_RESET_UI_BEGIN —— v2.18 M8：回退内置基线（L8：不新增第二条删除路径，只补 UI 入口） */
+  /**
+   * 回退按钮只在「确实有云端缓存」时出现 —— 已经是内置基线就没有可回退的东西，
+   * 显示一个点了没事发生的按钮比不显示更糟。
+   */
+  function paintReset() {
+    const r = cloudCatalogCache;
+    const hasCache = !!(r && r.ok && Number(r.syncedAt) > 0);
+    resetBtn.classList.toggle('hidden', !hasCache);
+  }
+
+  /** 真正执行回退：只调 cloud:reset（主进程 → M6 的 reset() 唯一删除点），渲染层不碰任何删除逻辑。 */
+  function doCloudReset() {
+    resetBtn.disabled = true;
+    status.textContent = '正在回退…';
+    const p = (window.api && typeof window.api.cloudReset === 'function')
+      ? window.api.cloudReset() : Promise.resolve(null);
+    Promise.resolve(p).then((r) => {
+      resetBtn.disabled = false;
+      if (!r || r.ok !== true) {
+        status.textContent = '回退失败：' + ((r && r.error) || '未知原因');
+        return;
+      }
+      toast('已回退内置基线（清理 ' + (Number(r.removed) || 0) + ' 个缓存文件）');
+      return load();
+    }).catch((err) => {
+      resetBtn.disabled = false;
+      status.textContent = '回退失败：' + ((err && err.message) || err);
+    });
+  }
+
+  /**
+   * 二次确认（拍板 D4）：回退不可逆 —— 删的是本地云端缓存，清掉只能重新同步。
+   * ★ 复用本仓既有的「面板内联确认条」范式（`.ai-inline-confirm` + `.link-btn`，
+   *   默认焦点落「取消」，承 v2.13 deny-by-default）。
+   * ★ 这里**不用** openModal：本弹窗本身就是一个 modal，再叠一层会把外层弹窗顶掉
+   *   （`modalResolve` 是单例）→ 用户视角就是「确认框一出来，云端目录没了」。
+   */
+  function askCloudReset() {
+    const cbar = document.createElement('div');
+    cbar.className = 'ai-inline-confirm';
+    cbar.id = 'cloud-reset-confirm';
+    const t = document.createElement('span');
+    t.className = 'confirm-text';
+    t.textContent = '回退会清空本地云端缓存、恢复到随包的内置基线，且不可撤销。确定回退？';
+    const okBtn = document.createElement('button');
+    okBtn.type = 'button';
+    okBtn.className = 'link-btn danger';
+    okBtn.textContent = '确认回退';
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.className = 'link-btn';
+    cancel.textContent = '取消';
+    okBtn.addEventListener('click', () => { cbar.remove(); doCloudReset(); });
+    cancel.addEventListener('click', () => { cbar.remove(); });
+    cbar.appendChild(t);
+    cbar.appendChild(okBtn);
+    cbar.appendChild(cancel);
+    resetBox.appendChild(cbar);
+    setTimeout(() => { try { cancel.focus(); } catch (_) { /* 元素可能已卸载；焦点失败不阻断确认条逻辑 */ } }, 0);
+  }
+
+  resetBtn.addEventListener('click', () => {
+    if (resetBox.querySelector('.ai-inline-confirm')) return;   // 防重复叠加
+    askCloudReset();
+  });
+  /* M8_RESET_UI_END */
+
   const listBox = document.createElement('div');
   listBox.className = 'cloud-list';
   wrap.appendChild(listBox);
@@ -6643,9 +6724,11 @@ function openCloudCatalog() {
       listBox.appendChild(sec);
     }
     if (r && !r.ok && r.error) status.textContent = '读取失败：' + r.error;
-    else status.textContent = '上次同步：' + cloudFmtTime(r && r.syncedAt);
+    // v2.18 M8：状态行追加签名状态（「已签名 · ed25519」/「未签名」）—— 口径见 cloudSigLabel()
+    else status.textContent = '上次同步：' + cloudFmtTime(r && r.syncedAt) + cloudSigLabel(r);
     srcEl.textContent = '来源：' + (CLOUD_SOURCE_LABEL[r && r.source] || '内置基线') + ((r && r.stale) ? ' · 已过期' : '');
     paintTrust();
+    paintReset();
   }
 
   function load() {
@@ -6835,6 +6918,22 @@ function cloudForgetAll(btn, done) {
   });
 }
 /* v2.18_M7_CLOUD_END */
+
+/* v2.18_M8_CLOUD_BEGIN */
+// v2.18 M8（V18-07 阶段三）：签名与回退。
+//   ★ 渲染层**零验签**：签名与内容真验全在主进程（cloud/verify.js + cloud/index.js 的
+//     两道闸门）。这里只把主进程算好的**结论**（catalog 的 signed / sigStatus / sigAlg）
+//     翻译成一句人话，绝不在渲染层重算摘要或验签（那等于把可信根搬到渲染层）。
+//   ★ 「回退内置基线」的 UI 在上方 openCloudCatalog 内（M8_RESET_* 标记区）；
+//     删除动作本身仍只有一处 —— 主进程 M6 的 reset()。
+
+/** 签名状态文案：` · 已签名 · ed25519` / ` · 未签名` / ''（没同步过就什么都不加）。 */
+function cloudSigLabel(r) {
+  if (!r || r.ok !== true) return '';
+  if (r.signed === true) return ' · 已签名 · ' + (r.sigAlg || 'ed25519');
+  return Number(r.syncedAt) > 0 ? ' · 未签名' : '';
+}
+/* v2.18_M8_CLOUD_END */
 
 // ---------- 组容器（§B5：一次回合一组，纵向按调用顺序堆叠） ----------
 function aiToolGroupFor(turn) {

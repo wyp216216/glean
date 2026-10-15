@@ -1521,6 +1521,25 @@ body[data-ai-state='expanded']:not(.ai-narrow) #ai-pane { padding-right: var(--r
 .cloud-forget:disabled { opacity: .6; cursor: default; }
 /* ===== v2.18 M7：END ===== */
 
+/* ===== v2.18 M8：云端目录 —— 回退内置基线（阶段三）=====
+   与 M6/M7 段同纪律：**零字面色值 / 零裸时长**，全部走既有 CSS 变量 → 18 套主题自动跟随。
+   用到的变量均已存在：--line / --accent / --text-dim / --danger。
+   二次确认条本身复用既有 `.ai-inline-confirm` / `.link-btn`（零新增确认组件）。 */
+.cloud-reset {
+  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+.cloud-reset:hover { border-color: var(--danger); color: var(--danger); }
+.cloud-reset:disabled { opacity: .6; cursor: default; }
+/* 确认条容器：只在真的弹出确认条时占位，空容器不参与 .cloud-wrap 的 gap（否则会多出一道 10px 空档） */
+.cloud-reset-box:empty { display: none; }
+/* ===== v2.18 M8：END ===== */
+
 /* rail 顶部「库切换」入口（#rail-lib）——独立 .rail-lib 类（**不复用 .rail-tab**：避免污染「标签数」语义
    与该类断言面，清单 §3.1 E6）。形态 = 当前库首字（无库回落 ≡），与标签同尺寸族、下留 6px 与标签区分。 */
 .rail-lib {
