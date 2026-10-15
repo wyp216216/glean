@@ -1,0 +1,496 @@
+/* ============================================================================
+ * _check_v218_cloud.js —— v2.18 M6 专项门禁（V18-05 专家 / 技能 / 连接器云端化 · 阶段一：只读目录）
+ *
+ * 覆盖（docs/v2.18/v2.18 M6 V18-05 云端目录 细化方案.md）：
+ *   A 模块契约（cloud/ 三文件 / 纯函数零 IO / 内置基线纯数据）
+ *   B R1 零代码下发（codeOnly 扫 eval / new Function / 动态 import / 变量 require）
+ *   C R1 字段白名单 + 危险键整条拒（实跑）
+ *   D R1 handlerRef 可解析性（实跑：命中 / 未命中 / 非 Set 保守拒 / 非法前缀）
+ *   E R2 联网唯一路径 + network 档 + 未注入闸门即 fail-closed
+ *   F R3 独立命名空间（cloudTrust 与 mcpGrants 分开 / cloud 层零授权写入）
+ *   G 通道与计数（4 通道 / preload 4 桥 / main.js handle 仍 33 / build.files 含 cloud/**）
+ *   H 三层解析 + 缓存落盘（实跑：内置 → 云端覆盖 → reset 回内置；原子写；拒路径穿越）
+ *   I UI（#ai-acts 第 8 项 cloud；前 7 项逐字节不变；弹窗函数在场；样式零字面色值）
+ *   J 反向钉（CSP 行未变 / registry、net-tools、templates、ai-agents 未被本批改动）
+ *   K 有牙自证（含变异 no-op 诊断）
+ *
+ * 纪律：纯 Node 可跑，不启 GUI、不联网（实跑段的 fetch 用注入的假实现）。
+ *   用法：env -u ELECTRON_RUN_AS_NODE -u NODE_OPTIONS node _check_v218_cloud.js
+ * ========================================================================== */
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+
+const ROOT = __dirname;
+const readSrc = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
+const CSS = readSrc('styles.css');
+const R = readSrc('renderer.js');
+const H = readSrc('index.html');
+const AIX = readSrc('ai/index.js');
+const PRE = readSrc('preload.js');
+const MAIN = readSrc('main.js');
+const PKG = JSON.parse(readSrc('package.json'));
+
+const MF = readSrc(path.join('cloud', 'manifest.js'));
+const CIDX = readSrc(path.join('cloud', 'index.js'));
+const CBLT = readSrc(path.join('cloud', 'builtin.js'));
+
+let pass = 0, fail = 0;
+const fails = [];
+function ok(cond, label, extra) {
+  if (cond) { pass++; console.log('  \u2713 ' + label + (extra ? '  ' + extra : '')); }
+  else { fail++; fails.push(label); console.log('  \u2717 ' + label + (extra ? '  ' + extra : '')); }
+}
+function section(t) { console.log('\n========== ' + t + ' =========='); }
+let teeth = 0;
+function hasTeeth(name, pred, pristine, mutated) {
+  teeth++;
+  if (String(pristine) === String(mutated)) {
+    ok(false, '有牙自证：' + name, '\u2605 牙失效（锚未命中，变异 no-op）');
+    return;
+  }
+  let a = false, b = true;
+  try { a = pred(pristine); } catch (_) { a = false; }
+  try { b = pred(mutated); } catch (_) { b = false; }
+  ok(a && !b, '有牙自证：' + name + '（原样 PASS / 变异 FAIL）', 'pristine=' + a + ' mutated=' + b);
+}
+function repAll(src, from, to) { return String(src).split(from).join(to); }
+function between(src, a, b) {
+  const i = src.indexOf(a);
+  if (i < 0) return '';
+  const j = src.indexOf(b, i + a.length);
+  return (j < 0) ? src.slice(i + a.length) : src.slice(i + a.length, j);
+}
+function ruleOf(src, sel) {
+  const i = src.indexOf(sel + ' {');
+  if (i < 0) return '';
+  const j = src.indexOf('\n}', i);
+  return (j < 0) ? src.slice(i) : src.slice(i, j);
+}
+/** 剥掉注释（保留字符串字面量内容）——扫源码前必做，否则自己的注释会假命中 */
+function codeOnly(src) {
+  let out = '';
+  let st = 0; let i = 0;
+  const s = String(src);
+  while (i < s.length) {
+    const c = s[i]; const d = s[i + 1];
+    if (st === 0) {
+      if (c === '/' && d === '/') { st = 1; i += 2; continue; }
+      if (c === '/' && d === '*') { st = 2; i += 2; continue; }
+      if (c === "'") { st = 3; out += c; i++; continue; }
+      if (c === '"') { st = 4; out += c; i++; continue; }
+      if (c === '`') { st = 5; out += c; i++; continue; }
+      out += c; i++; continue;
+    }
+    if (st === 1) { if (c === '\n') { st = 0; out += c; } i++; continue; }
+    if (st === 2) { if (c === '*' && d === '/') { st = 0; i += 2; continue; } i++; continue; }
+    if (c === '\\') { out += c + (d === undefined ? '' : d); i += 2; continue; }
+    if (st === 3 && c === "'") { st = 0; out += c; i++; continue; }
+    if (st === 4 && c === '"') { st = 0; out += c; i++; continue; }
+    if (st === 5 && c === '`') { st = 0; out += c; i++; continue; }
+    out += c; i++; continue;
+  }
+  return out;
+}
+const cnt = (s, sub) => String(s).split(sub).length - 1;
+
+// 标记区（唯一化锚：禁用相邻函数名切片 —— 函数一挪会静默返回空串）
+const CLOUD_B = '/* v2.18_M6_CLOUD_BEGIN */';
+const CLOUD_E = '/* v2.18_M6_CLOUD_END */';
+
+const MF_CODE = codeOnly(MF);
+const CIDX_CODE = codeOnly(CIDX);
+const CBLT_CODE = codeOnly(CBLT);
+
+// ==========================================================================
+section('A. 模块契约（cloud/ 三文件）');
+{
+  for (const f of ['cloud/manifest.js', 'cloud/builtin.js', 'cloud/index.js']) {
+    ok(fs.existsSync(path.join(ROOT, f)), 'A1 文件存在：' + f);
+  }
+  ok(PKG.build.files.includes('cloud/**'), 'A2 build.files 含 cloud/**（白名单无兜底，漏了即静默失效）');
+  ok(MF_CODE.indexOf("require('electron')") < 0, 'A3 manifest.js 不 require electron（可无头直跑）');
+  ok(MF_CODE.indexOf('require(') < 0, 'A4 ★ manifest.js 零 require（纯函数模块，无任何加载）');
+  ok(CIDX_CODE.indexOf("require('electron')") < 0, 'A5 index.js 不 require electron（app 版本经 ctx 注入）');
+  ok(/require\('\.\/manifest'\)/.test(CIDX) && /require\('\.\/builtin'\)/.test(CIDX)
+    && /require\('\.\.\/tools\/net-tools'\)/.test(CIDX), 'A6 index.js 只 require 本地 manifest/builtin 与 net-tools');
+  const reqs = CIDX_CODE.match(/require\s*\(/g) || [];
+  const litReqs = CIDX_CODE.match(/require\s*\(\s*['"]/g) || [];
+  ok(reqs.length > 0 && reqs.length === litReqs.length,
+    'A7 ★ index.js 的 require 参数**全是字面量**（无变量 require → 无从按云端给的名字加载）',
+    reqs.length + ' 处，字面量 ' + litReqs.length + ' 处');
+  ok(!/require\s*\(/.test(CBLT_CODE) && !/\b(fs|path|fetch)\b\s*[.(]/.test(CBLT_CODE),
+    'A8 builtin.js 零 require / 零 IO（纯数据声明，不加载也不写盘）');
+  ok(/module\.exports\s*=\s*\{[^}]*BUILTIN_CATALOG/.test(CBLT), 'A9 builtin.js 导出 BUILTIN_CATALOG');
+  const kinds = ['expert', 'skill', 'connector'];
+  ok(kinds.every((k) => CBLT.indexOf('  ' + k + ': [') >= 0), 'A10 内置基线三份清单都在（离线兜底不为空）');
+}
+
+// ==========================================================================
+section('B. R1 零代码下发（codeOnly 扫）');
+{
+  const noEval = (s) => !/\beval\s*\(/.test(s);
+  const noFn = (s) => !/new\s+Function\s*\(/.test(s);
+  const noDynImport = (s) => !/\bimport\s*\(/.test(s);
+  const noVm = (s) => !/\brequire\s*\(\s*['"](vm|child_process|node:child_process)['"]/.test(s);
+  ok(noEval(CIDX_CODE) && noEval(MF_CODE) && noEval(CBLT_CODE), 'B1 cloud/ 三个文件源码零 eval(');
+  ok(noFn(CIDX_CODE) && noFn(MF_CODE), 'B2 cloud/ 零 new Function(');
+  ok(noDynImport(CIDX_CODE) && noDynImport(MF_CODE), 'B3 cloud/ 零动态 import(');
+  ok(noVm(CIDX_CODE), 'B4 cloud/ 不引 vm / child_process');
+  // handlerRef 校验函数体内**只能查表**
+  const rf = between(MF, 'function resolveHandlerRef(ref, knownIds) {', '\nfunction normalizeKind');
+  ok(rf.length > 150, 'B5 resolveHandlerRef 切到实文', 'len=' + rf.length);
+  const rfCode = codeOnly(rf);
+  ok(rfCode.indexOf('require') < 0, 'B6 ★ resolveHandlerRef 体内零 require（按名加载 = 代码下发，红线当场破）');
+  ok(/knownIds\.has\(/.test(rfCode), 'B7 resolveHandlerRef 用 knownIds.has() 查表');
+  ok(/HANDLER_RE\.test\(/.test(rfCode), 'B8 先过命名空间白名单（只认 glean/net/cloud）');
+  // 变异自证：把「查表」改成「按名加载」→ B6 必翻假
+  hasTeeth('B6 handlerRef 只查表不加载', (s) => {
+    // ★ 谓词必须**只切解析函数体内**：整个文件的 codeOnly 含 DANGER_KEYS 里的字面量 'require'，
+    //   用全文件判会恒假（pristine=false → 牙直接废掉）。这是「谓词范围要贴着实现」的实例。
+    const body = codeOnly(between(s, 'function resolveHandlerRef(ref, knownIds) {', '\nfunction normalizeKind'));
+    return body.indexOf('require') < 0 && body.indexOf('knownIds.has(') >= 0;
+  }, MF, repAll(MF, 'return knownIds.has(ref) ? ref : null;',
+    "try { return require(ref) ? ref : null; } catch { return null; }"));
+  hasTeeth('B1 零 eval', noEval, CIDX_CODE, CIDX_CODE + '\nconst x = eval("1");\n');
+  hasTeeth('B3 零动态 import', noDynImport, MF_CODE, MF_CODE + '\nimport("x");\n');
+}
+
+// ==========================================================================
+section('C. R1 字段白名单 + 危险键整条拒（实跑）');
+{
+  const M = require('./cloud/manifest');
+  ok(M.KINDS.join(',') === 'expert,skill,connector', 'C1 KINDS 三值', M.KINDS.join(','));
+  ok(M.SIDE_EFFECTS.join(',') === 'read,write,network,danger', 'C2 sideEffect 四值闭集用字面量写死');
+  for (const k of M.KINDS) {
+    const f = M.FIELDS[k];
+    ok(Array.isArray(f) && f.indexOf('id') >= 0 && f.indexOf('version') >= 0, 'C3 ' + k + ' 白名单含 id/version');
+    const banned = ['grant', 'grants', 'trusted', 'approved', 'authorized', 'permissionsOverride'];
+    ok(banned.every((b) => f.indexOf(b) < 0), 'C4 ★ ' + k + ' 白名单**不含**任何授权字段（R3 结构保证）');
+  }
+  // 未知字段 → 丢弃并计数
+  const v1 = M.validateEntry('skill', { id: 's1', version: '1.0.0', sideEffect: 'read', handlerRef: 'glean.read_note', junk: 1, grant: 'always' },
+    { appVersion: '2.17.0', knownIds: new Set(['glean.read_note']) });
+  ok(v1.ok === true, 'C5 合法条目通过');
+  ok(v1.dropped.join(',') === 'junk,grant', 'C6 ★ 未知字段与 grant 一并被白名单丢弃', v1.dropped.join(','));
+  // 危险键 → 整条拒绝（不是丢那一个字段）
+  const v2 = M.validateEntry('skill', { id: 's2', version: '1.0.0', code: 'x' }, {});
+  ok(v2.rejected === true && v2.ok === false, 'C7 ★ 命中危险键 code → 整条拒绝（非仅丢该字段）');
+  const v3 = M.validateEntry('expert', { id: 'e9', version: '1.0.0', extra: { __proto__: { x: 1 } } }, {});
+  ok(v3.rejected === true || v3.dropped.length > 0, 'C8 原型链键（__proto__）被拦或被丢，绝不落入条目');
+  // 嵌套危险键
+  const dk = M.findDangerKeys({ a: { b: { handler: 'x' } } }, '', [], 0);
+  ok(dk.length === 1 && dk[0] === 'a.b.handler', 'C9 递归扫到嵌套危险键并给出路径', dk.join(','));
+  ok(M.findDangerKeys({ handlerRef: 'glean.x' }, '', [], 0).length === 0,
+    'C10 handlerRef（合法字段）不被 handler 误伤 —— 精确整键比对，非子串匹配');
+  // sideEffect 非法 → 软标记不猜 read
+  const v4 = M.validateEntry('skill', { id: 's4', version: '1.0.0', sideEffect: 'safe', handlerRef: 'glean.read_note' },
+    { knownIds: new Set(['glean.read_note']) });
+  ok(v4.ok === true && v4.entry.sideEffect === '' && /sideEffect/.test(v4.invalid),
+    'C11 ★ sideEffect 非法 → 留空 + 标 invalid（**绝不猜 read**）', JSON.stringify(v4.entry.sideEffect));
+  // 必填
+  ok(M.validateEntry('expert', { version: '1.0.0' }, {}).rejected === true, 'C12 缺 id → 硬拒绝');
+  ok(M.validateEntry('expert', { id: 'e1' }, {}).rejected === true, 'C13 缺 version → 硬拒绝');
+  ok(M.validateEntry('expert', { id: 'E 1', version: '1.0.0' }, {}).rejected === true, 'C14 id 含非法字符 → 硬拒绝');
+}
+
+// ==========================================================================
+section('D. R1 handlerRef 可解析性（实跑）');
+{
+  const M = require('./cloud/manifest');
+  const known = new Set(['glean.read_note', 'net.hot_news', 'cloud.sync_catalog']);
+  ok(M.resolveHandlerRef('glean.read_note', known) === 'glean.read_note', 'D1 命中已注册 id → 解析成功');
+  ok(M.resolveHandlerRef('glean.nope', known) === null, 'D2 未注册 id → 解析失败（软标记灰显）');
+  ok(M.resolveHandlerRef('evil.tool', known) === null, 'D3 非自有命名空间 → 直接拒');
+  ok(M.resolveHandlerRef('glean.read_note', []) === null, 'D4 ★ knownIds 不是 Set（空数组）→ 保守拒绝，不 fail-open');
+  ok(M.resolveHandlerRef('glean.read_note', null) === null, 'D5 knownIds 缺失 → 保守拒绝');
+  ok(M.resolveHandlerRef('./x.js', known) === null, 'D6 路径形态 → 拒');
+  ok(M.resolveHandlerRef('glean.' + 'a'.repeat(200), known) === null, 'D7 超长 → 拒');
+  const v = M.validateEntry('skill', { id: 'sx', version: '1.0.0', sideEffect: 'network', handlerRef: 'evil.thing' },
+    { knownIds: known });
+  ok(v.ok === true && /handlerRef 无法解析/.test(v.invalid),
+    'D8 解析不到 → 进列表但标 invalid（灰显不隐藏）');
+  // ai 侧解析域取自目录出口（catalog），刻意不出 handler
+  const kt = between(AIX, 'function knownToolIds() {', '\n  return { register');
+  ok(/catalog\(\)\.map\(\(t\) => t\.id\)/.test(kt), 'D9 ai 侧 knownToolIds 取自 registry.catalog()');
+  ok(!/handler/.test(codeOnly(kt)), 'D10 ★ 解析域只出 id，绝不出 handler 字段');
+  hasTeeth('D4 knownIds 非 Set 时保守拒绝', (s) => codeOnly(s).indexOf("typeof knownIds.has !== 'function'") >= 0,
+    MF, repAll(MF, "if (!knownIds || typeof knownIds.has !== 'function') return null;", 'if (!knownIds) return null;'));
+}
+
+// ==========================================================================
+section('E. R2 联网唯一路径 + network 档 + fail-closed');
+{
+  const fetches = CIDX_CODE.match(/fetchText\s*\(/g) || [];
+  ok(fetches.length === 1, 'E1 ★ cloud/index.js 只有**一处**网络调用（fetchText）', '处数=' + fetches.length);
+  ok(CIDX_CODE.indexOf('fetch(') < 0, 'E2 不直接用全局 fetch（一律经 net-tools 守卫链）');
+  const fk = between(CIDX, 'async function fetchKind(kind) {', '\n  async function sync(');
+  ok(/hostOf\(url\)/.test(fk) && /CATALOG_HOSTS\.indexOf\(host\)/.test(fk), 'E3 拉取前过域名白名单二次校验');
+  ok(/r\.truncated\) return \{ ok: false/.test(fk), 'E4 响应体被截断 → 视为失败（不解析半份 JSON）');
+  // 域名白名单常量与 URL 常量都是代码常量（用户不可配）
+  ok(/const CATALOG_BASE = 'https:\/\//.test(CIDX), 'E5 CATALOG_BASE 是代码常量（用户不可配 → 不给 SSRF 开门）');
+  ok(/const CATALOG_HOSTS = \[/.test(CIDX), 'E6 CATALOG_HOSTS 白名单常量在场');
+  // 注册表工具：network 档
+  const reg = between(AIX, "id: 'cloud.sync_catalog',", 'toolRegistry.register(');
+  ok(reg.length > 0, 'E7 cloud.sync_catalog 注册段在场');
+  ok(/sideEffect: 'network'/.test(reg), 'E8 ★ 该工具标 network（registry 只对 read 免审 → 必走审批）');
+  ok(!/sideEffect: 'read'/.test(CIDX_CODE), 'E9 ★ cloud/ 内不存在任何 sideEffect:"read" 的联网路径');
+  // fail-closed
+  const syncCh = between(CIDX, "ipcMain.handle('cloud:sync'", "ipcMain.handle('cloud:entry'");
+  ok(/if \(!syncViaGate\)/.test(syncCh), 'E10 cloud:sync 未注入闸门时短路');
+  ok(/denied: true/.test(syncCh), 'E11 ★ 未注入闸门 → denied:true（fail-closed，绝不静默直连）');
+  ok(/syncViaGate\('cloud\.sync_catalog'/.test(syncCh), 'E12 经注册表工具的闸门执行器发起（零新增审批代码路径）');
+  // catalog 通道零网络
+  const catCh = between(CIDX, 'function catalog(arg) {', '\n  function entry(arg) {');
+  ok(catCh.length > 100, 'E13 catalog 实现切到实文', 'len=' + catCh.length);
+  ok(catCh.indexOf('fetch') < 0, 'E14 ★ cloud:catalog 纯读盘（冷启动路径上零网络）');
+  hasTeeth('E8 同步工具为 network 档', (s) => /sideEffect: 'network'/.test(between(s, "id: 'cloud.sync_catalog',", 'toolRegistry.register(')),
+    AIX, repAll(AIX, "sideEffect: 'network',\n      timeoutMs: CLOUD_SYNC_TIMEOUT_MS,", "sideEffect: 'read',\n      timeoutMs: CLOUD_SYNC_TIMEOUT_MS,"));
+  hasTeeth('E1 单一网络出口', (s) => (codeOnly(s).match(/fetchText\s*\(/g) || []).length === 1,
+    CIDX, CIDX + '\n// x\nconst z = await nt.fetchText("https://x/y");\n');
+  hasTeeth('E11 未注入闸门即 fail-closed',
+    (s) => between(s, "ipcMain.handle('cloud:sync'", "ipcMain.handle('cloud:entry'").indexOf('denied: true') >= 0,
+    CIDX, repAll(CIDX, "return { ok: false, denied: true, ms: 0, error: '审批链路未就绪，已拒绝联网同步' };",
+      "return { ok: false, denied: false, ms: 0, error: '审批链路未就绪' };"));
+}
+
+// ==========================================================================
+section('F. R3 授权独立命名空间');
+{
+  ok(/cloudTrust/.test(MAIN), 'F1 main.js 预置 settings.cloudTrust');
+  ok(/if \(!s\.cloudTrust \|\| typeof s\.cloudTrust !== 'object'/.test(MAIN), 'F2 cloudTrust 归一（非对象即重置为空对象）');
+  ok(CIDX_CODE.indexOf('mcpGrants') < 0, 'F3 ★ cloud/ 内零 mcpGrants 引用（不碰运行时 grant）');
+  ok(!/mcpGrants/.test(between(CIDX, 'function register(ipcMain) {', 'return {')), 'F4 cloud 通道段不涉 mcpGrants');
+  ok(CIDX_CODE.indexOf('cloudTrust') < 0, 'F5 ★ 阶段一无写入点：cloud/ 内连 cloudTrust 字样都没有');
+  ok(!/sessionGrants/.test(CIDX_CODE), 'F6 cloud/ 不碰 sessionGrants');
+  // ★ 切片起点必须落在**代码**上（不能切在注释中间）：从行内切会让 codeOnly 把该行剩余注释当代码，
+  //   于是注释里提到的 mcpGrants 会假命中（本断言首版即踩此坑）。
+  const trustSeg = between(MAIN, 'if (!s.cloudTrust', 'return s;');
+  ok(/s\.cloudTrust = \{\}/.test(trustSeg) && !/mcpGrants/.test(trustSeg),
+    'F7 ★ cloudTrust 与 mcpGrants 是两个独立 key（不混存）');
+  ok(/s\.mcpServer = normalizeMcpServer\(/.test(MAIN) && /s\.cloudTrust/.test(MAIN),
+    'F8 两套存储各自归位：settings.mcpServer（既有一族）与 settings.cloudTrust（本批新增）并列');
+  hasTeeth('F3 cloud 层不碰 mcpGrants', (s) => codeOnly(s).indexOf('mcpGrants') < 0,
+    CIDX, CIDX + '\nsettings.mcpGrants = {};\n');
+  hasTeeth('F7 cloudTrust 独立命名空间', (s) => /s\.cloudTrust = \{\}/.test(s) && !/s\.mcpGrants = s\.cloudTrust/.test(s),
+    MAIN, repAll(MAIN, 'if (!s.cloudTrust || typeof s.cloudTrust !== \'object\' || Array.isArray(s.cloudTrust)) s.cloudTrust = {};',
+      'if (!s.cloudTrust) s.cloudTrust = s.mcpGrants;'));
+}
+
+// ==========================================================================
+section('G. 通道与计数');
+{
+  const chs = ['cloud:catalog', 'cloud:sync', 'cloud:entry', 'cloud:reset'];
+  for (const c of chs) ok(CIDX.indexOf("ipcMain.handle('" + c + "'") >= 0, 'G1 通道：' + c);
+  ok(cnt(MAIN, "ipcMain.handle(") === 33, 'G2 ★ main.js ipcMain.handle 计数仍 33', '实测 ' + cnt(MAIN, 'ipcMain.handle('));
+  for (const c of chs) ok(!new RegExp("ipcMain\\.handle\\('" + c + "'").test(MAIN), 'G3 通道不写进 main.js：' + c);
+  ok(/require\('\.\/cloud\/index'\)\.createCloud\(/.test(MAIN), 'G4 main.js 挂载 cloud 模块（require 链路闭合）');
+  ok(/cloudMod\.register\(ipcMain/.test(MAIN), 'G5 main.js 经 cloudMod.register 挂载');
+  const maps = [['cloudCatalog', 'cloud:catalog'], ['cloudSync', 'cloud:sync'], ['cloudEntry', 'cloud:entry'], ['cloudReset', 'cloud:reset']];
+  for (const [fn, ch] of maps) {
+    ok(PRE.indexOf(fn + ':') >= 0 && PRE.indexOf("ipcRenderer.invoke('" + ch + "'") >= 0, 'G6 preload 桥：' + fn);
+  }
+  ok(/cloudSync: \(\) => ipcRenderer\.invoke\('cloud:sync'\)/.test(PRE), 'G7 preload cloudSync 无参（同步不接用户输入）');
+  ok(/require\('\.\/ai\/index'\)\.createAi\(/.test(MAIN), 'G8 ai 挂载链未破（既有门禁锚点保住）');
+  hasTeeth('G2 handle 计数 33', (s) => (s.match(/ipcMain\.handle\(/g) || []).length === 33,
+    MAIN, MAIN + "\nipcMain.handle('cloud:catalog2', () => {});\n");
+}
+
+// ==========================================================================
+section('H. 三层解析 + 缓存落盘（实跑）');
+{
+  const M = require('./cloud/manifest');
+  const C = require('./cloud/index');
+  const base = path.join(os.tmpdir(), 'glean-cloud-gate');
+  fs.rmSync(base, { recursive: true, force: true });
+  fs.mkdirSync(base, { recursive: true });
+  const sha = 'sha256:' + 'a'.repeat(64);
+  const payloads = {
+    'experts.json': { entries: [{ id: 'e1', version: '1.0.0', displayName: '云端专家', summary: '来自云端', checksum: sha }] },
+    'skills.json': { entries: [
+      { id: 's1', version: '1.0.0', displayName: '云端技能', summary: 'x', sideEffect: 'read', handlerRef: 'glean.read_note', examples: ['a'] },
+      { id: 's2', version: '1.0.0', displayName: '坏档', sideEffect: 'read', handlerRef: 'evil.thing' },
+      { id: 's3', version: '1.0.0', displayName: '写档', sideEffect: 'write', handlerRef: 'glean.append_diary' },
+    ] },
+    'connectors.json': { entries: [{ id: 'c1', version: '1.0.0', displayName: '云端连接器', transport: 'stdio', envKeys: ['TOKEN'] }] },
+  };
+  const mkRes = (t) => ({ status: 200, ok: true, headers: { get: (k) => (k === 'content-length' ? String(Buffer.byteLength(t)) : (k === 'content-type' ? 'application/json' : null)) }, text: async () => t });
+  const fakeFetch = async (url) => {
+    for (const k of Object.keys(payloads)) if (url.indexOf(k) >= 0) return mkRes(JSON.stringify(payloads[k]));
+    return mkRes('{}');
+  };
+  const known = ['glean.read_note', 'glean.append_diary', 'net.hot_news'];
+  const c = C.createCloud({
+    userDataDir: () => base, activeLib: () => null, diag: () => {}, appVersion: '2.17.0',
+    knownToolIds: () => known, syncViaGate: null, fetchImpl: fakeFetch,
+  });
+
+  const before = c.catalog({});
+  ok(before.ok === true && before.source === 'builtin', 'H1 无缓存 → 只剩内置基线（离线兜底可用）', before.source);
+  ok(before.byKind.expert.length === 1 && before.byKind.skill.length === 4, 'H2 内置基线三份清单齐（1/4/1）',
+    before.byKind.expert.length + '/' + before.byKind.skill.length + '/' + before.byKind.connector.length);
+
+  return (async () => {
+    const s = await c.sync();
+    ok(s.ok === true, 'H3 sync 成功', s.error || '');
+    ok(s.rejected === 0, 'H4 全部条目通过（坏档只是软标记，不算拒绝）', 'rejected=' + s.rejected);
+    const after = c.catalog({});
+    ok(after.source === 'cache' && after.stale === false, 'H5 有缓存 → source=cloud 且未过期', after.source);
+    const skillIds = after.byKind.skill.map((e) => e.id);
+    ok(skillIds.indexOf('s1') >= 0 && skillIds.indexOf('read-note') >= 0, 'H6 三层合并（内置 + 云端都在）', skillIds.join(','));
+    const s2 = after.byKind.skill.find((e) => e.id === 's2');
+    ok(!!s2 && /handlerRef 无法解析/.test(s2.invalid), 'H7 ★ 坏 handlerRef → 进列表但标 invalid（灰显不隐藏）');
+    const s1 = after.byKind.skill.find((e) => e.id === 's1');
+    ok(s1.source === 'cloud', 'H8 来源标记如实（cloud）', s1.source);
+    ok(s1.sideEffect === 'read' && after.byKind.skill.find((e) => e.id === 's3').sideEffect === 'write',
+      'H9 档位如实（read / write）');
+
+    const dir = path.join(base, 'cloud-cache', 'skill');
+    const files = fs.readdirSync(dir).sort();
+    ok(files.indexOf('index.json') >= 0 && files.indexOf('s1@1.0.0.json') >= 0,
+      'H10 缓存落盘：<id>@<version>.json + index.json', files.join(','));
+    ok(!files.some((f) => f.endsWith('.tmp')), 'H11 无 .tmp 残留（原子写已完成）');
+    const idx = JSON.parse(fs.readFileSync(path.join(dir, 'index.json'), 'utf8'));
+    ok(typeof idx.syncedAt === 'number' && idx.syncedAt > 0 && typeof idx.sourceUrl === 'string',
+      'H12 index.json 含 syncedAt / sourceUrl');
+
+    // 覆盖：库内层压过云端层
+    const libBase = path.join(base, 'lib');
+    fs.mkdirSync(path.join(libBase, 'glean-ai', 'cloud', 'skill'), { recursive: true });
+    fs.writeFileSync(path.join(libBase, 'glean-ai', 'cloud', 'skill', 'x.json'),
+      JSON.stringify({ id: 's1', version: '9.9.9', displayName: '库内覆盖', sideEffect: 'read', handlerRef: 'glean.read_note' }), 'utf8');
+    const c2 = C.createCloud({
+      userDataDir: () => base, activeLib: () => ({ id: 'L', name: 'L', path: libBase }), diag: () => {},
+      appVersion: '2.17.0', knownToolIds: () => known, syncViaGate: null, fetchImpl: fakeFetch,
+    });
+    const over = c2.catalog({});
+    const o1 = over.byKind.skill.find((e) => e.id === 's1');
+    ok(o1.source === 'lib' && o1.version === '9.9.9', 'H13 ★ 库内层覆盖云端层（同名取高层）', o1.source + '@' + o1.version);
+    // 库内层同样过校验：库里放个带 code 的坏文件 → 整批跳过
+    fs.writeFileSync(path.join(libBase, 'glean-ai', 'cloud', 'skill', 'bad.json'),
+      JSON.stringify({ id: 'zz', version: '1.0.0', code: 'evil' }), 'utf8');
+    const over2 = c2.catalog({});
+    ok(!over2.byKind.skill.some((e) => e.id === 'zz'), 'H14 ★ 库内层与云端层过同一套校验（code 键整条拒）');
+
+    // 路径穿越防护
+    ok(M.safeSegment('../x') === '' && M.safeSegment('a/b') === '' && M.safeSegment('..') === '',
+      'H15 ★ safeSegment 拒路径穿越 / 分隔符');
+    ok(M.safeSegment('ok-1') === 'ok-1', 'H16 合法段原样通过');
+
+    // 整批不部分落盘：某 kind 拉取失败 → 旧缓存保留
+    const failFetch = async (url) => (url.indexOf('connectors.json') >= 0
+      ? { status: 500, ok: false, headers: { get: () => null }, text: async () => '' }
+      : fakeFetch(url));
+    const c3 = C.createCloud({
+      userDataDir: () => base, activeLib: () => null, diag: () => {}, appVersion: '2.17.0',
+      knownToolIds: () => known, syncViaGate: null, fetchImpl: failFetch,
+    });
+    const s3r = await c3.sync();
+    ok(s3r.ok === false && /连接器/.test(s3r.error), 'H17 某一 kind 失败 → 整批放弃并回传原因', s3r.error);
+    const keep = c3.catalog({});
+    ok(keep.source === 'cache' && keep.byKind.skill.some((e) => e.id === 's1'), 'H18 ★ 旧缓存原样保留（不半写）');
+
+    // 域名白名单
+    const badHost = C.createCloud({
+      userDataDir: () => base, activeLib: () => null, diag: () => {}, appVersion: '2.17.0',
+      knownToolIds: () => known, syncViaGate: null, fetchImpl: fakeFetch,
+    });
+    ok(C.CATALOG_HOSTS.indexOf('gitee.com') >= 0 && C.CATALOG_HOSTS.indexOf('raw.githubusercontent.com') >= 0,
+      'H19 域名白名单含 gitee.com 与 raw.githubusercontent.com');
+
+    // reset → 回落内置基线
+    const r = c.reset();
+    ok(r.ok === true && r.removed > 0, 'H20 reset 清缓存成功', 'removed=' + r.removed);
+    ok(!fs.existsSync(path.join(base, 'cloud-cache')), 'H21 reset 后缓存目录不复存在');
+    const afterReset = c.catalog({});
+    ok(afterReset.source === 'builtin' && afterReset.byKind.skill.length === 4, 'H22 ★ 回落后只剩内置基线（4 条技能）',
+      afterReset.source + '/' + afterReset.byKind.skill.length);
+    // reset 安全护栏（静态：只删 <userData>/cloud-cache 一个目录，且先归一化再比）
+    ok(/path\.basename\(rootAbs\) !== CACHE_DIR/.test(CIDX) && /path\.dirname\(rootAbs\) !== baseAbs/.test(CIDX),
+      'H23 ★ reset 有路径安全护栏（归一化后比对目录关系，Windows 反斜杠不误判）');
+    ok(/fs\.rmSync\(root, \{ recursive: true, force: true \}\)/.test(CIDX), 'H24 reset 只删 root（唯一删除点）');
+    ok(!/unlinkSync\([^)]*baseAbs/.test(CIDX), 'H25 不存在「按外部入参删除」的第二删除路径');
+
+    fs.rmSync(base, { recursive: true, force: true });
+    finish();
+  })().catch((e) => {
+    ok(false, 'H 实跑段异常', String((e && e.message) || e));
+    finish();
+  });
+}
+
+// ==========================================================================
+function finish() {
+  section('I. UI 落点');
+  {
+    const acts = between(R, CLOUD_B, CLOUD_E);
+    ok(acts.length > 800, 'I1 M6 云端目录区切到实文', 'len=' + acts.length);
+    ok(/function openCloudCatalog\(/.test(acts), 'I2 openCloudCatalog() 在场');
+    ok(/const CLOUD_KINDS = \[/.test(acts), 'I3 CLOUD_KINDS 单一常量（三分区真源）');
+    ok(/cloud:sync|cloudSync/.test(acts), 'I4 同步按钮走 cloudSync 桥');
+    ok(/function cloudEntryRow\(/.test(acts), 'I5 条目渲染函数在场');
+    ok(/e\.invalid/.test(acts), 'I6 不可用条目有渲染分支（灰显不隐藏）');
+    const items = between(R, 'const AI_ACT_ITEMS = [', '];');
+    const lines = items.split('\n').map((l) => l.trim()).filter((l) => l.indexOf('{ id:') === 0);
+    ok(lines.length === 8, 'I7 ★ 活动栏入口 8 项', 'n=' + lines.length);
+    ok(lines[7].indexOf("id: 'cloud'") >= 0, 'I8 第 8 项为 cloud（**追加**，既有 7 项未动）', lines[7].slice(0, 40));
+    const seq = lines.map((l) => (/\{ id: '([a-z]+)'/.exec(l) || [])[1]).join(',');
+    ok(seq === 'qa,quick,lib,refs,newdoc,deldoc,tools,cloud', 'I9 ★ 前 7 项次序逐字节保持', seq);
+    ok(/openCloudCatalog\(\)/.test(items), 'I10 第 8 项 run 指向 openCloudCatalog()');
+    // CSS
+    const wrapRule = ruleOf(CSS, '.cloud-wrap');
+    ok(wrapRule.length > 0, 'I11 .cloud-wrap 规则在场');
+    ok(/\.cloud-card\.invalid\s*\{\s*opacity/.test(CSS), 'I12 不可用条目灰显（opacity），非 display:none');
+    const seg = between(CSS, '/* ===== v2.18 M6：云端目录（阶段一：只读目录）=====', '/* ===== v2.18 M6：END ===== */');
+    ok(seg.length > 400, 'I13 M6 样式段切到实文', 'len=' + seg.length);
+    ok(!/#[0-9a-fA-F]{3,8}\b/.test(seg), 'I14 ★ M6 样式段零字面色值（18 主题红线，全走 CSS 变量）');
+    ok(!/\d+ms\b/.test(seg) && !/\d+s\s/.test(seg), 'I15 样式段零裸时长（动效走 --motion-* 变量）');
+    ok(/var\(--line\)/.test(seg) && /var\(--panel\)/.test(seg) && /var\(--text-dim\)/.test(seg), 'I16 用既有语义变量');
+    ok(/\.cloud-sync:disabled/.test(CSS), 'I17 同步按钮有 disabled 态（防重复点击）');
+    hasTeeth('I7 活动栏 8 项', (s) => {
+      const it = between(s, 'const AI_ACT_ITEMS = [', '];');
+      return it.split('\n').map((l) => l.trim()).filter((l) => l.indexOf('{ id:') === 0).length === 8;
+    }, R, repAll(R, "  { id: 'cloud', icon: '\\u2601', label: '云端目录', run: () => openCloudCatalog() },\n", ''));
+    hasTeeth('I9 前 7 项次序', (s) => {
+      const it = between(s, 'const AI_ACT_ITEMS = [', '];');
+      const seq = it.split('\n').map((l) => l.trim()).filter((l) => l.indexOf('{ id:') === 0)
+        .map((l) => (/\{ id: '([a-z]+)'/.exec(l) || [])[1]).join(',');
+      return seq === 'qa,quick,lib,refs,newdoc,deldoc,tools,cloud';
+    }, R, repAll(R, "  { id: 'refs',", "  { id: 'refs2',"));
+    hasTeeth('I14 M6 样式段零字面色值',
+      (s) => !/#[0-9a-fA-F]{3,8}\b/.test(between(s, '/* ===== v2.18 M6：云端目录（阶段一：只读目录）=====', '/* ===== v2.18 M6：END ===== */')),
+      CSS, repAll(CSS, '.cloud-name { font-size: 13px;', '.cloud-name { color: #333; font-size: 13px;'));
+  }
+
+  // ========================================================================
+  section('J. 反向钉（本批不该碰的东西）');
+  {
+    ok(/img-src 'self' data: https:\/\/\*\.githubusercontent\.com https:\/\/gitee\.com"/.test(H),
+      'J1 ★ CSP 的 img-src 白名单一字未动（拉取走主进程 → 无需改 CSP）');
+    ok(!/script-src/.test(H), 'J2 CSP 仍无 script-src（保持 default-src 回落）');
+    ok(!/unsafe-eval/.test(H), 'J3 CSP 未放 unsafe-eval');
+    ok(cnt(H, 'id="ai-acts"') === 1, 'J4 #ai-acts 容器仍恰好一个（本批零 index.html 改动）');
+    ok(!/cloud/.test(readSrc('tools/registry.js')), 'J5 ★ tools/registry.js 未被本批触碰（护住 M2.1 的 68 条）');
+    ok(!/cloud-cache|cloud:/.test(readSrc('tools/net-tools.js')), 'J6 tools/net-tools.js 未被本批触碰（只被复用）');
+    ok(!/cloud/.test(readSrc('templates/index.js')), 'J7 templates/index.js 未被本批触碰（三层范式只被复刻）');
+    ok(!/cloud-cache|cloud:/.test(readSrc('ai/agents.js')), 'J8 ai/agents.js 未被本批触碰（其 "cloud" 字样来自既有 connect_cloud_service 关键词表，与本批无关）');
+    ok(readSrc('templates/index.js').indexOf('USER_DIR') >= 0 && readSrc('templates/index.js').indexOf('PROJECT_DIR') >= 0,
+      'J9 三层范式源（templates）仍在原处（复刻参照未漂移）');
+    ok(/const DEFAULT_TIMEOUT_MS = 30000;/.test(readSrc('tools/registry.js')),
+      'J10 registry 默认超时常量未动（I3 防漂移断言的对侧）');
+    hasTeeth('J1 CSP img-src 未变（锚到行尾，防「追加域」绕过）',
+      (s) => /img-src 'self' data: https:\/\/\*\.githubusercontent\.com https:\/\/gitee\.com"/.test(s),
+      H, repAll(H, 'https://gitee.com" />', 'https://gitee.com https://example.com" />'));
+    hasTeeth('J5 registry 未被触碰', (s) => !/cloud/.test(s),
+      readSrc('tools/registry.js'), readSrc('tools/registry.js') + '\n// cloud.sync_catalog\n');
+  }
+
+  // ========================================================================
+  section('K. 有牙自证汇总');
+  ok(teeth >= 14, 'K1 有牙自证条数 ≥ 14', '实测 ' + teeth);
+
+  console.log('\n================ 汇总 ================');
+  console.log('M6 门禁：pass=' + pass + ' fail=' + fail + '  (有牙自证 ' + teeth + ' 条)');
+  if (fail) { console.log('FAILED:'); fails.forEach((f) => console.log('  - ' + f)); process.exit(1); }
+}
