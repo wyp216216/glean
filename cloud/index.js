@@ -7,8 +7,18 @@
          docs/v2.18/v2.18 M7 V18-06 开工前门禁影响清单.md
          （上承 总表 §5 拍板 #8/#9 与 outputs/2026-10-14_Glean-工具生态借鉴与差异化比对.md §三）
 
-   本模块**不注册进 main.js 的 handle 计数**：7 条通道全在本模块 register →
+   本模块**不注册进 main.js 的 handle 计数**：8 条通道全在本模块 register →
    `main.js` 的 `ipcMain.handle(` 计数保持 33（8 个门禁同时钉着这个数）。
+
+   v2.18 M8（V18-07）：**阶段三 —— 签名与回滚**（本模块新增两道闸门 + 一处口径分叉）
+   - **sync 路径**：fetch 之后、校验/落盘之前插 `V.verifyCatalogDoc()` —— 签名缺失/无效
+     **或** 任一 checksum 不符 → **整批硬拒 + 旧缓存原样保留**（L5：fail-closed，不半信）。
+   - **库内层**：**不要求签名**（用户自己的文件即信任源），但填了 checksum 就必须相符
+     → 不符者**该条**丢弃（L6，与 sync 路径的「整批拒」**有意不同**，见 D2 拍板）。
+   - **回退内置基线**：复用 M6 的 `reset()`（全仓**唯一删除点**），本批只补 UI 入口，
+     **不新增第二条删除路径**。
+   ★★ 签名能力（私钥 / createSign / generateKeyPair）**绝不进包** —— 包内只有「验」
+      （cloud/verify.js，只依赖 Node 内置 crypto；发布方签名走仓库外离线脚本）。
 
    硬约束（与 db/ sync/ history/ workbench/ 同范式）：
    - CommonJS；零第三方依赖；不得 require('electron')（app 版本经 ctx 注入）
@@ -33,6 +43,8 @@ const fs = require('fs');
 const path = require('path');
 const M = require('./manifest');
 const T = require('./trust');
+// M8：签名与内容真验（只依赖 Node 内置 crypto 的纯函数模块；A7 要求 require 参数全是字面量）
+const V = require('./verify');
 const { BUILTIN_CATALOG } = require('./builtin');
 const { createNetTools } = require('../tools/net-tools');
 
@@ -71,6 +83,8 @@ function hostOf(url) {
  *   opts.syncViaGate  : (id, args) => Promise —— **经审批闸门**的执行器（M6 名，由 main.js 注入）
  *   opts.gateInvoke   : (id, args) => Promise —— 同上（M7 通用名；缺省回落到 syncViaGate）
  *   opts.fetchImpl    : fn?                 —— 测试接缝（门禁注入假 fetch；生产不传）
+ *   opts.pubKey       : string?             —— M8 测试接缝（门禁注入临时测试公钥；
+ *                                              生产**不传** → 回落 verify.js 的代码常量 PUBLIC_KEY）
  */
 function createCloud(opts) {
   opts = opts || {};
@@ -85,6 +99,11 @@ function createCloud(opts) {
   const gateInvoke = (typeof opts.gateInvoke === 'function') ? opts.gateInvoke : syncViaGate;
   const settingsRef = () => (opts.settings && typeof opts.settings === 'object') ? opts.settings : null;
   const saveSettings = (typeof opts.saveSettings === 'function') ? opts.saveSettings : function () {};
+
+  // M8：验签公钥。生产走 verify.js 的**代码常量** PUBLIC_KEY（L2：用户不可配）；
+  //   本接缝只给门禁实跑段注入临时测试公钥用（生产公钥常量因而**不进实跑段**）。
+  //   '' → verifyCatalogDoc 内部回落 PUBLIC_KEY（见 cloud/verify.js）。
+  const pubKey = (typeof opts.pubKey === 'string' && opts.pubKey) ? opts.pubKey : '';
 
   const nt = createNetTools({ diag: diag, fetchImpl: opts.fetchImpl, timeoutMs: SYNC_TIMEOUT_MS });
 
@@ -125,9 +144,9 @@ function createCloud(opts) {
 
   function readCachedKind(kind) {
     const dir = kindDir(kind);
-    if (!dir) return { entries: [], syncedAt: 0, sourceUrl: '' };
+    if (!dir) return { entries: [], syncedAt: 0, sourceUrl: '', sigStatus: '', sigAlg: '' };
     const idx = readJson(path.join(dir, META_FILE));
-    if (!idx || !Array.isArray(idx.entries)) return { entries: [], syncedAt: 0, sourceUrl: '' };
+    if (!idx || !Array.isArray(idx.entries)) return { entries: [], syncedAt: 0, sourceUrl: '', sigStatus: '', sigAlg: '' };
     const out = [];
     for (const it of idx.entries) {
       if (!it || typeof it !== 'object') continue;
@@ -140,6 +159,9 @@ function createCloud(opts) {
       entries: out,
       syncedAt: Number(idx.syncedAt) || 0,
       sourceUrl: String(idx.sourceUrl || ''),
+      // M8：这份缓存是**哪次同步**写下的、当时签名过没过（UI 的「已签名 · ed25519」读这里）
+      sigStatus: String(idx.sigStatus || ''),
+      sigAlg: String(idx.sigAlg || ''),
     };
   }
 
@@ -167,7 +189,26 @@ function createCloud(opts) {
       // 单文件可以是「一条」或「一个数组」（与目录 JSON 的两种形态一致）；
       // 裸对象包成单元素数组后交给同一套校验 —— 库内层不放行、不特殊化。
       const payload = (Array.isArray(raw) || (raw && Array.isArray(raw.entries))) ? raw : [raw];
-      const v = M.validateCatalog(kind, payload, { appVersion: appVersion, knownIds: known });
+      /* M8_LIBVERIFY_BEGIN —— 库内层内容真验（L6）
+       * ★ 口径与 sync 路径**有意不同**（D2 拍板）：
+       *   · 库内层**不要求签名** —— 这是用户自己放的文件，用户即信任源；
+       *     若强制签名，本地自建条目会全废。
+       *   · 但**填了 checksum 就必须相符**：不符 → **该条**丢弃（不整批拒）。
+       *     理由：库内层是逐文件独立维护的，一条坏文件不该让其余全不可用；
+       *     而 sync 路径是**一次整批发布**，签名已保证整批完整，一条不符即发布流程自身有错。
+       */
+      const list = Array.isArray(payload) ? payload : ((payload && Array.isArray(payload.entries)) ? payload.entries : []);
+      const kept = [];
+      for (const it of list) {
+        if (V.verifyEntryChecksum(it).status === 'fail') {
+          diag('[cloud] 库内条目 checksum 与内容不符（该条丢弃，其余照常）: ' + n
+            + ' → ' + String((it && it.id) || ''));
+          continue;
+        }
+        kept.push(it);
+      }
+      /* M8_LIBVERIFY_END */
+      const v = M.validateCatalog(kind, kept, { appVersion: appVersion, knownIds: known });
       if (!v.ok) { diag('[cloud] 库内云端条目校验失败（跳过）: ' + n + ' → ' + v.error); continue; }
       for (const e of v.entries) out.push(e);
     }
@@ -196,11 +237,30 @@ function createCloud(opts) {
     return max;
   }
 
+  /**
+   * M8：**最近一次同步**的签名状态（取 syncedAt 最大的那个 kind）。
+   * 读的是写盘时随 index.json 一起落下的 `sigStatus` / `sigAlg` ——
+   *   · `sigStatus === 'ok'` = 这份缓存来自「签名验过且逐条 checksum 全对」的目录
+   *   · 空串 = 没同步过（走内置基线），或这份缓存是 M8 之前写下的（老缓存 → 视为未签名）
+   * @returns {{ syncedAt:number, sigStatus:string, sigAlg:string }}
+   */
+  function sigStateOf() {
+    let best = { syncedAt: 0, sigStatus: '', sigAlg: '' };
+    for (const k of M.KINDS) {
+      const c = readCachedKind(k);
+      if (c.syncedAt > best.syncedAt) {
+        best = { syncedAt: c.syncedAt, sigStatus: c.sigStatus, sigAlg: c.sigAlg };
+      }
+    }
+    return best;
+  }
+
   // --------------------------- 通道实现 ---------------------------
 
   /** 只读目录：**纯读盘，零网络**（冷启动不阻塞；同步一律由用户显式触发） */
   function catalog(arg) {
-    const out = { ok: false, byKind: {}, syncedAt: 0, source: 'builtin', stale: true, error: '' };
+    const out = { ok: false, byKind: {}, syncedAt: 0, source: 'builtin', stale: true, error: '',
+      signed: false, sigStatus: '', sigAlg: '' };
     try {
       const only = M.normalizeKind(arg && arg.kind);
       const kinds = only ? [only] : M.KINDS;
@@ -210,6 +270,11 @@ function createCloud(opts) {
       out.syncedAt = s;
       out.source = s ? 'cache' : 'builtin';
       out.stale = s ? (Date.now() - s > STALE_MS) : true;
+      // M8：签名状态（UI 的「已签名 · ed25519」/「未签名」读这三个字段）
+      const sig = sigStateOf();
+      out.sigStatus = sig.sigStatus;
+      out.sigAlg = sig.sigAlg;
+      out.signed = sig.sigStatus === 'ok';
       out.ok = true;
     } catch (err) {
       out.error = String((err && err.message) || err);
@@ -251,7 +316,8 @@ function createCloud(opts) {
   }
 
   /**
-   * 同步：拉取 → 校验 → **整批通过才落盘**（任一步失败则旧缓存原样保留）。
+   * 同步：拉取 → **验签 + 逐条内容真验** → 形态校验 → **整批通过才落盘**
+   *   （任一步失败则旧缓存**原样保留** —— 落盘集中在最后一次性完成，天然不半写）。
    * 调用方是注册表工具 cloud.sync_catalog 的 handler（经审批闸门）。
    */
   async function sync() {
@@ -263,9 +329,22 @@ function createCloud(opts) {
       for (const k of M.KINDS) {
         const f = await fetchKind(k);
         if (!f.ok) throw new Error(M.KIND_LABEL[k] + '：' + f.error);
+        /* M8_SYNCGATE_BEGIN —— ★★ 两道闸门（L5：fail-closed，整批硬拒）
+         * V.verifyCatalogDoc() 一次做完两件事：
+         *   ① **目录级签名**：缺失 → 'missing'；alg 不是 ed25519 或验签不过 → 'bad'。
+         *      两者都**直接整批拒** —— 云来源目录必须签名，未签名的目录无从判断是否被中途篡改。
+         *   ② **内容真验**：签名过了才逐条比对 checksum；**任一不符即整批拒**
+         *      （签名已保证整批完整，此时还有一条对不上 → 发布流程自身有错，不该半信）。
+         * ★ 位置：必须在 fetch **之后**（有数据可验）、落盘 **之前**（不合格的数据绝不落盘）。
+         * ★ 本段内**不出现任何网络调用** → E 段「fetchKind 是唯一联网出口」不受影响。
+         */
+        const vs = V.verifyCatalogDoc(f.json, { pubKey: pubKey });
+        if (!vs.ok) throw new Error(M.KIND_LABEL[k] + '：' + vs.reason);
+        /* M8_SYNCGATE_END */
         const v = M.validateCatalog(k, f.json, { appVersion: appVersion, knownIds: known });
         if (!v.ok) throw new Error(M.KIND_LABEL[k] + '：' + v.error);
-        staged[k] = { entries: v.entries, rejected: v.rejected, droppedFields: v.droppedFields, sourceUrl: f.url };
+        staged[k] = { entries: v.entries, rejected: v.rejected, droppedFields: v.droppedFields,
+          sourceUrl: f.url, sigStatus: vs.sig.status, sigAlg: V.SIG_ALG };
         res.kinds[k] = { accepted: v.accepted, rejected: v.rejected, droppedFields: v.droppedFields };
         res.accepted += v.accepted;
         res.rejected += v.rejected;
@@ -275,7 +354,8 @@ function createCloud(opts) {
       for (const k of M.KINDS) writeKind(k, staged[k], stamp);
       res.syncedAt = stamp;
       res.ok = true;
-      diag('[cloud] 同步完成：接受 ' + res.accepted + ' / 拒绝 ' + res.rejected + ' / 丢字段 ' + res.droppedFields);
+      diag('[cloud] 同步完成：接受 ' + res.accepted + ' / 拒绝 ' + res.rejected + ' / 丢字段 ' + res.droppedFields
+        + '（' + V.SIG_ALG + ' 签名已验）');
     } catch (err) {
       res.error = String((err && err.message) || err);
       diag('[cloud] 同步失败（旧缓存保留）: ' + res.error);
@@ -288,7 +368,13 @@ function createCloud(opts) {
     const dir = kindDir(kind);
     if (!dir) throw new Error('缓存目录不可用（未注入 userDataDir）');
     fs.mkdirSync(dir, { recursive: true });
-    const idx = { kind: kind, syncedAt: stamp, sourceUrl: s.sourceUrl, rejected: s.rejected, droppedFields: s.droppedFields, entries: [] };
+    const idx = { kind: kind, syncedAt: stamp, sourceUrl: s.sourceUrl, rejected: s.rejected,
+      droppedFields: s.droppedFields,
+      // M8：把「这份缓存是签名验过的」写进 index.json —— catalog() 的签名状态读这里。
+      //   ★ 只记录**结论**，不落签名原文（本地重验没有意义：数据已被本地归一化过，
+      //     验签必须对**原始** doc 做，那一步已在 sync 的闸门里完成）。
+      sigStatus: s.sigStatus || '', sigAlg: s.sigAlg || '',
+      entries: [] };
     const keep = [];
     for (const e of s.entries) {
       const name = M.safeSegment(e.id) + '@' + M.safeSegment(e.version) + '.json';
@@ -511,6 +597,8 @@ function createCloud(opts) {
     CATALOG_HOSTS: CATALOG_HOSTS,
     CACHE_DIR: CACHE_DIR,
     TRUST: T,
+    // M8：验签模块（门禁 F3 段直接 require 它做实跑单测；渲染层拿不到）
+    VERIFY: V,
   };
 }
 
