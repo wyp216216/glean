@@ -526,6 +526,29 @@
   <!-- v2.5 R1：顶栏次级控件收纳菜单 -->
   <div id="more-menu" class="ctx-menu hidden"></div>
   <div id="tooltip" class="tooltip" role="tooltip" hidden></div>
+  <!-- ============================================================
+       v2.18 M9（V18-10 路线 B）：应用内悬浮球（#bubble）
+       ★ 命名刻意**不复用 `fab` 词干**（总规划 §2 M9 判据④）：旧 #fab 整族于 v2.16 M5-a 退役，
+         其反向钉由 _check_v27.js / _check_v216_cmdpalette.js / _check_v216_rail.js / _check_asar* 多处把守
+         （断言「源码零 `fab*` 标识符」）—— 本批继续满足，故新族一律用 `bubble*`。
+       ★ 结构：球体 #bubble-ball（常驻钮）+ 动作环 #bubble-ring（滑入 / 点击展开）。
+         动作清单**不是第二套动作表**：环内容由 renderer.js 的 BUBBLE_CAPS 只列 id，
+         label / run / hint 一律运行期从现役 CMD_ITEMS 解析（单一真源；与 Ctrl+K 命令面板同源）。
+       ★ 显隐唯一真源 = renderer.js 的 showBubbleRing / hideBubbleRing（**同步**改 classList，无状态机）；
+         刻意**不走 closeFloat** —— 规避其已知「重入 + gen 校验 → 元素永久卡可见」缺陷
+         （同 #doc-peek / #rail-lib-peek 的处置口径）。
+       ★ 本体显隐 = applyBubble()（settings.bubbleOn，默认 true）；位置真源 = settings.bubblePos
+         （null = 默认右下角；拖拽结束写盘一次）。
+       ★ 色彩全走既有 token（零字面色值）；符号用纯文本字符（同 RAIL_TABS 的 glyph 口径，不用 emoji）。
+       ============================================================ -->
+  <div id="bubble" class="bubble">
+    <!-- 球体用真 <button>（语义标签红线：有语义标签就不得用 div 承接点击）；拖拽走 pointer 事件 -->
+    <button type="button" id="bubble-ball" class="bubble-ball"
+            aria-label="快捷动作（可拖动移动位置）" aria-haspopup="true" aria-expanded="false"
+            title="快捷动作 · 拖动可移动位置">&#10022;</button>
+    <!-- 动作环容器：0×0，圆心即球心；条目按 --a(角度) / --r(半径，CSS 侧) 扇形排布 -->
+    <div id="bubble-ring" class="bubble-ring" role="toolbar" aria-label="快捷动作"></div>
+  </div>
   <!-- v2.7 R4：粒子动效层（全屏单 canvas，pointer-events:none，z-index 压在浮层之下） -->
   <canvas id="fx-layer" aria-hidden="true"></canvas>
   <div id="toast" class="toast-stack"></div>

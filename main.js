@@ -453,6 +453,11 @@ function bootstrap() {
       //   （原 v2.11 的悬浮窗几何 + 贴边停靠两键随 #ai-pane 改一等栏整体退役，旧值直接丢弃）
       aiPaneState: 'expanded', // AI 一等栏态：'expanded'|'rail'|'hidden'（三态单一真源）
       aiPaneW: 380, // AI 一等栏展开态宽（px，钳制 [300,560]）
+      // ---- v2.18 M9 新增（V18-10 悬浮球回归 · 路线 B）：Object.assign 兜底即兼容旧配置，无需迁移 ----
+      //   bubbleOn：悬浮球总开关（默认开，可在「主题/外观」弹窗里关掉）；渲染层 applyBubble() 是唯一消费者。
+      bubbleOn: true,
+      //   bubblePos：拖动后的位置记忆 = { left, top }（视口坐标，球体左上角）；null = 默认右下角（CSS 兜底）。
+      bubblePos: null,
       // ---- v2.13 M1.2 新增（④ §6.1，Glean 作为 MCP 服务端）：Object.assign 浅合并会整体接管该对象 → 合并后单独归一（见下方 normalizeMcpServer） ----
       mcpServer: {
         exposed: true,     // ★ 真·总闸：false → --glean-mcp 无头分支拒绝服务（§6.1.1）

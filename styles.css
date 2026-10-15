@@ -5018,3 +5018,116 @@ body[data-reduced-motion] .ai-tool[data-state='call'] .ai-tool-state-ico { anima
   word-break: break-all;
 }
 
+
+/* ===== v2.18 M9：悬浮球（#bubble）=====
+   V18-10 路线 B「应用内球」：球体常驻 + 滑入/点击展开的动作环。
+   · 命名刻意**不复用 `fab` 词干**（旧悬浮球整族于 v2.16 M5-a 退役，多处门禁把守「源码零 fab* 标识符」，
+     故本条注释也**不写带井号的旧 id**，免得被那些按原文扫描的反向钉误判）。
+   · 几何：球 40px 贴右下角 22/26（与旧悬浮球同位，见交付包 §8 偏离登记）；
+     环 0×0 挂在球心（left/top = 球半径），条目按 --a(角度, JS 写) / --r(半径, CSS 侧) 扇形展开，
+     扫 180°(左) → 270°(上) 共 90°，即始终朝屏幕内侧展开、不越出视口。
+     ★ 半径/尺寸是**CSS 侧几何**，JS 只写 --a —— 不把几何常量落回 JS（旧悬浮球那套 JS 几何常量
+       已于 v2.16 M5-a 随整族退役，本条注释也不复述其名字，避免被按原文扫描的反向钉误判）。
+   · 显隐：`#bubble.ring-on` 是环的唯一开态；ring-on 进出即 display 切换（同步，无状态机）。
+   · 硬约束：零字面色值（全走变量表）；时长/缓动只用 --motion-* / --ease-* Token；字号只用既有档位。
+   ============================================================ */
+#bubble {
+  position: fixed;
+  right: var(--bubble-inset, 22px); /* --bubble-inset 由 renderer 的 syncBubbleInset() 按 AI 一等栏实测宽写 */
+  bottom: 26px;
+  z-index: 34; /* 高于 .ai-pane(32) / #ctx-menu(30)，低于 toast(40) / #modal-mask(50) —— 既有档位 */
+  width: 40px;
+  height: 40px;
+}
+/* zen（无干扰）下不出现：与 #doc-peek / #rail-lib-peek 的 zenActive() 守卫同口径（此处走纯 CSS） */
+body[data-zen='on'] #bubble { display: none; }
+
+.bubble-ball {
+  position: relative;
+  z-index: 2; /* 压在待机光晕之上 */
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 15px;
+  line-height: 1;
+  opacity: 0.5;
+  cursor: grab;
+  box-shadow: 0 2px 10px var(--shadow);
+  user-select: none;
+  touch-action: none; /* 指针拖动手势 */
+  transition: opacity var(--motion-fast) var(--ease-out),
+              transform var(--motion-fast) var(--ease-out);
+}
+.bubble-ball:hover { opacity: 1; transform: scale(1.06); }
+.bubble-ball:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* 拖动跟手：禁过渡 + 抓手光标（同 #ai-pane.ai-dragging 口径） */
+#bubble.dragging .bubble-ball { cursor: grabbing; transform: scale(0.94); transition: none; }
+/* 待机光晕：复用既有 --motion-breath（原悬浮球微光粒退役后该 Token 仍现役） */
+.bubble-ball::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
+  border-radius: 50%;
+  border: 1px solid var(--accent);
+  opacity: 0;
+  pointer-events: none;
+  animation: bubble-aura var(--motion-breath) var(--ease-inout) infinite;
+}
+@keyframes bubble-aura {
+  0%, 100% { opacity: 0; }
+  50% { opacity: 0.45; }
+}
+
+/* 动作环：0×0 圆心容器（不占位、不吃点击） */
+.bubble-ring {
+  position: absolute;
+  left: 20px; /* = 球半径 → 环原点落在球心 */
+  top: 20px;
+  width: 0;
+  height: 0;
+  display: none;
+}
+#bubble.ring-on .bubble-ring { display: block; }
+.bubble-item {
+  --r: 132px; /* 环半径（CSS 侧几何真源） */
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 38px;
+  height: 38px;
+  margin: -19px 0 0 -19px; /* 自身居中到环原点，再由 --a/--r 摆到扇形位 */
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow: 0 2px 8px var(--shadow);
+  transform: rotate(var(--a, 180deg)) translateX(var(--r)) rotate(calc(-1 * var(--a, 180deg)));
+}
+.bubble-item:hover { background: var(--accent-soft); }
+.bubble-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* 入场：从球心方向弹出（--ease-back 回弹），步长复用 --motion-stagger */
+#bubble.ring-on .bubble-item {
+  animation: bubble-item-in var(--motion-normal) var(--ease-back) backwards;
+  animation-delay: calc(var(--i, 0) * var(--motion-stagger));
+}
+@keyframes bubble-item-in {
+  from {
+    opacity: 0;
+    transform: rotate(var(--a, 180deg)) translateX(calc(var(--r) * 0.45)) rotate(calc(-1 * var(--a, 180deg))) scale(0.55);
+  }
+  to {
+    opacity: 1;
+    transform: rotate(var(--a, 180deg)) translateX(var(--r)) rotate(calc(-1 * var(--a, 180deg))) scale(1);
+  }
+}
+/* §C5 口径：reduced-motion 下「去掉动、保住变」——全局闸把时长压 0s，这里再把交错延迟一并归零 */
+body[data-reduced-motion] .bubble-item { animation-delay: 0s; }
+/* ===== /v2.18 M9 ===== */

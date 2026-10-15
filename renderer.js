@@ -548,7 +548,10 @@ let settings = { theme: 'auto', fontSize: 16, lineHeight: 2, mode: 'read', sideb
   previewOn: false,                                             // 编辑同步预览开关（§14.3）
   fullscreenHintShown: false,                                   // v2.2 #11：首次进全屏提示只弹一次
   aiPaneState: 'expanded',                                      // v2.16 M5-b1：AI 一等栏三态真源（'expanded'|'rail'|'hidden'）
-  aiPaneW: 380 };                                                // v2.16 M5-b1：一等栏展开态宽（px，钳制 [300,560]）
+  aiPaneW: 380,                                                 // v2.16 M5-b1：一等栏展开态宽（px，钳制 [300,560]）
+  // v2.18 M9（V18-10 悬浮球回归 · 路线 B）：真正的默认值由主进程 loadSettings 兜底下发，此处仅为 init 前的访问安全
+  bubbleOn: true,                                               // 悬浮球总开关（默认开；「主题/外观」弹窗里可关）
+  bubblePos: null };                                            // 拖动位置记忆 { left, top }（视口坐标）| null = 默认右下角
 let libraries = [];
 let activeLibId = null;
 let tree = [];
@@ -1060,6 +1063,15 @@ function renderThemePanel() {
   // v2.3 减弱动效开关（08 PRD §1 拍板 3）：与主题开关同区；手动开=强制，手动关=跟随系统
   secTheme.body.appendChild(
     chkControl('减弱动效', motionReduce(), (v) => setReducedMotion(v), false, '', motionHintText())
+  );
+  // ── v2.18 M9（V18-10）：悬浮球开关（默认开）——右下角常驻快捷球，滑入展开由 CMD_ITEMS 渲染的动作环。
+  //    ★ 关掉只是收起球体，不删数据（settings.bubblePos 位置记忆保留，重开即回原位）。
+  secTheme.body.appendChild(
+    chkControl('悬浮球', !(settings && settings.bubbleOn === false), (v) => {
+      settings.bubbleOn = v;
+      persist({ bubbleOn: v });
+      applyBubble(); // 唯一消费者：本体显隐 + 位置记忆 + AI 栏内缩，一次收口
+    }, false, '', '右下角常驻快捷球：滑入展开动作环，拖动可移动位置（动作与 Ctrl+K 命令面板同源）')
   );
   // v2.9 P4（块 A §A5）：粒子强度三档（settings.fxLevel）。优先级：减弱动效总闸 > fxLevel——
   //   减弱动效开启时三档置灰并提示「已由减弱动效接管」，但值保留（关掉减弱动效后原档位生效）。
@@ -12844,7 +12856,9 @@ btnSyncNow.addEventListener('click', (e) => {
 });
 
 // ==================================================================
-// v2.4 C1–C3 界面收纳：侧边栏 / 顶栏收起 + 边缘热区（#fab 悬浮球于 v2.16 M5-a 退役）
+// v2.4 C1–C3 界面收纳：侧边栏 / 顶栏收起 + 边缘热区
+//   （旧 #fab 悬浮球于 v2.16 M5-a 退役；v2.18 M9 起悬浮球以 #bubble 形态回归 —— 命名不复用 fab 词干，
+//     旧族反向钉继续成立，见本文件 M9 段）
 // ==================================================================
 const sidebarHotEl = el('sidebar-hotzone');
 const topbarHotEl = el('topbar-hotzone');
@@ -13033,6 +13047,189 @@ function renderLibPeek() {
     libPeekEl.appendChild(b);
   }
 }
+
+// ==================================================================
+// v2.18 M9（V18-10 悬浮球回归 · 路线 B）：应用内悬浮球（#bubble）
+//   ★★ 单一真源：环内动作**不是第二套动作表** —— BUBBLE_CAPS 只列现役 CMD_ITEMS 的 id，
+//      label / run / hint 一律运行期从 CMD_ITEMS 解析（与 Ctrl+K 命令面板同源，零复制）。
+//   ★★ 关闭逻辑自持、**刻意不走 closeFloat**：showBubbleRing / hideBubbleRing 是唯一显隐真源，
+//      **同步**改 classList，无 __closing / __closeGen / is-closing 状态机 ——
+//      规避 closeFloat 已知「重入 + gen 校验 → 元素永久卡可见」缺陷（同 #doc-peek / #rail-lib-peek 口径）。
+//   ★ 位置真源 settings.bubblePos（null = 默认右下角 22/26）；拖拽**结束才** persist 一次。
+//   ★ 本体显隐 = applyBubble()（settings.bubbleOn，默认 true）；zen 由 styles.css 的 body[data-zen='on'] 兜。
+//   ★ 命名全程 `bubble*`，不复用 `fab` 词干（旧族退役的多处反向钉继续成立）。
+// ==================================================================
+/* v2.18 M9_BUBBLE_BEGIN */
+const bubbleEl = el('bubble');
+const bubbleBallEl = el('bubble-ball');
+const bubbleRingEl = el('bubble-ring');
+
+/* v2.18 M9_BUBBLE_CAPS_BEGIN */
+// 悬浮球动作环的**内容清单**：只列 CMD_ITEMS 的 id（★ 不写 label / 不写 run —— 单一真源）。
+//   needEdit 项（如 save）与命令面板同口径：只在编辑态出现，故环内条目数随 mode 浮动。
+const BUBBLE_CAPS = ['search', 'save', 'diary-today', 'random', 'theme', 'top'];
+/* v2.18 M9_BUBBLE_CAPS_END */
+
+// id → CMD_ITEMS 项解析（★ 全部字段取自 CMD_ITEMS，本文件不复制 label / run）
+function bubbleItems() {
+  const out = [];
+  for (const id of BUBBLE_CAPS) {
+    const it = CMD_ITEMS.find((x) => x.id === id);
+    if (!it) continue;                  // id 打错 → 静默跳过（门禁逐 id 钉住，不允许出现）
+    if (it.needEdit && mode !== 'edit') continue;
+    out.push(it);
+  }
+  return out;
+}
+function bubbleRingOn() { return !!(bubbleEl && bubbleEl.classList.contains('ring-on')); }
+
+function renderBubbleRing() {
+  if (!bubbleRingEl) return;
+  bubbleRingEl.innerHTML = '';
+  const list = bubbleItems();
+  // 扇形几何：--a 扫 180°(左) → 270°(上) 共 90°，始终朝屏幕内侧展开；半径 --r 在 styles.css（不在 JS）。
+  const step = list.length > 1 ? 90 / (list.length - 1) : 0;
+  list.forEach((it, i) => {
+    const b = document.createElement('button'); // 语义 <button>（有语义标签就不用 div 承接点击）
+    b.type = 'button';
+    b.className = 'bubble-item';
+    b.dataset.cmd = it.id;
+    b.textContent = it.label;        // ★ label 取自 CMD_ITEMS（不复制）
+    b.title = it.label + (it.hint ? '（' + it.hint + '）' : '');
+    b.setAttribute('aria-label', it.label);
+    b.style.setProperty('--a', (180 + i * step) + 'deg');
+    b.style.setProperty('--i', String(i));
+    b.addEventListener('click', () => {
+      hideBubbleRing();
+      try { it.run(); } catch (err) { reportDiag('bubble', err && err.message); }
+    });
+    bubbleRingEl.appendChild(b);
+  });
+}
+// ★★ 显隐唯一真源（两个函数；同步落终态，不进 closeFloat 状态机）
+function showBubbleRing() {
+  if (!bubbleEl || zenActive()) return;
+  if (!bubbleItems().length) return;  // 无可执行动作 → 不展开空环
+  renderBubbleRing();
+  bubbleEl.classList.add('ring-on');
+  if (bubbleBallEl) bubbleBallEl.setAttribute('aria-expanded', 'true');
+}
+function hideBubbleRing() {
+  if (!bubbleEl) return;
+  bubbleEl.classList.remove('ring-on'); // ★ 「状态清除第一步」：先落终态，再做收尾
+  if (bubbleBallEl) bubbleBallEl.setAttribute('aria-expanded', 'false');
+}
+function toggleBubbleRing() { if (bubbleRingOn()) hideBubbleRing(); else showBubbleRing(); }
+
+/* v2.18 M9_BUBBLE_POS_BEGIN */
+// 位置真源 settings.bubblePos = { left, top }（视口坐标，球体左上角）| null（默认右下角，CSS 兜底）
+function applyBubblePos() {
+  if (!bubbleEl) return;
+  const p = settings && settings.bubblePos;
+  const ok = !!(p && typeof p.left === 'number' && isFinite(p.left) && typeof p.top === 'number' && isFinite(p.top));
+  if (!ok) { bubbleEl.style.removeProperty('left'); bubbleEl.style.removeProperty('top'); return; }
+  bubbleEl.style.left = Math.round(p.left) + 'px';
+  bubbleEl.style.top = Math.round(p.top) + 'px';
+}
+// AI 一等栏展开时它占据右下角 → 球体按**实测栏宽**右移（ResizeObserver 驱动，零侵入既有函数）
+function syncBubbleInset() {
+  if (!bubbleEl) return;
+  let inset = 22;
+  try {
+    if (aiPaneEl && typeof aiPaneEl.getBoundingClientRect === 'function') {
+      const r = aiPaneEl.getBoundingClientRect();
+      if (r && r.width > 0) inset = Math.round(r.width) + 22;
+    }
+  } catch (_) { inset = 22; }
+  bubbleEl.style.setProperty('--bubble-inset', inset + 'px');
+}
+/* v2.18 M9_BUBBLE_POS_END */
+
+/* v2.18 M9_BUBBLE_DRAG_BEGIN */
+let bubbleDrag = null;             // 拖拽会话 { dx, dy, moved } | null（空闲 = null）
+let bubbleSuppressClick = false;   // 拖完抑制紧随的 click（否则拖完又开环）
+function onBubbleDown(e) {
+  bubbleSuppressClick = false;     // 每次按下先复位抑制标志（防它被永久遗留）
+  if (!bubbleEl || !e || e.button !== 0) return;
+  const r = bubbleEl.getBoundingClientRect();
+  bubbleDrag = { dx: (e.clientX || 0) - r.left, dy: (e.clientY || 0) - r.top, moved: false };
+}
+function onBubbleMove(e) {
+  if (!bubbleDrag || !bubbleEl || !e) return;
+  const nx = (e.clientX || 0) - bubbleDrag.dx;
+  const ny = (e.clientY || 0) - bubbleDrag.dy;
+  if (!bubbleDrag.moved) {
+    const r = bubbleEl.getBoundingClientRect();
+    if (Math.abs(nx - r.left) < 4 && Math.abs(ny - r.top) < 4) return; // ≤4px 抖动仍算点击
+    bubbleDrag.moved = true;
+    bubbleEl.classList.add('dragging');
+    hideBubbleRing();              // 拖拽期收环（环不跟着球飞）
+  }
+  const maxX = Math.max(4, (window.innerWidth || 0) - 44);
+  const maxY = Math.max(4, (window.innerHeight || 0) - 44);
+  bubbleEl.style.left = Math.round(Math.min(maxX, Math.max(4, nx))) + 'px';
+  bubbleEl.style.top = Math.round(Math.min(maxY, Math.max(4, ny))) + 'px';
+  if (e.preventDefault) e.preventDefault();
+}
+function onBubbleUp() {
+  // ★ 「状态清除第一步」：先把会话态清空，再谈落盘（任一步抛异常也不把拖拽态永久卡住）
+  const sess = bubbleDrag;
+  bubbleDrag = null;
+  if (!bubbleEl) return;
+  bubbleEl.classList.remove('dragging');
+  if (!sess || !sess.moved) return; // 未真正拖动 → 交给 click 走开合
+  const r = bubbleEl.getBoundingClientRect();
+  const pos = { left: Math.round(r.left), top: Math.round(r.top) };
+  settings.bubblePos = pos;
+  persist({ bubblePos: pos });      // 拖拽结束才写盘一次（拖动期不逐帧写 settings）
+  bubbleSuppressClick = true;
+}
+/* v2.18 M9_BUBBLE_DRAG_END */
+
+function onBubbleClick(e) {
+  if (e && e.stopPropagation) e.stopPropagation();
+  if (bubbleSuppressClick) { bubbleSuppressClick = false; return; }
+  toggleBubbleRing();
+}
+// 本体显隐（settings.bubbleOn，默认开）；zen 由 styles.css 的 body[data-zen='on'] 兜底隐藏
+function applyBubble() {
+  if (!bubbleEl) return;
+  const on = !(settings && settings.bubbleOn === false);
+  bubbleEl.classList.toggle('hidden', !on);
+  if (!on) { hideBubbleRing(); return; }
+  applyBubblePos();
+  syncBubbleInset();
+}
+if (bubbleBallEl) {
+  bubbleBallEl.addEventListener('click', onBubbleClick);
+  bubbleBallEl.addEventListener('mouseenter', showBubbleRing); // 滑入展开
+  bubbleBallEl.addEventListener('pointerdown', onBubbleDown);
+}
+if (bubbleEl) {
+  bubbleEl.addEventListener('mouseleave', hideBubbleRing);     // 子树判定：移出「球 + 环」即收
+  bubbleEl.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && bubbleRingOn()) {
+      e.preventDefault();
+      hideBubbleRing();
+      if (bubbleBallEl) bubbleBallEl.focus();
+    }
+  });
+}
+if (typeof window !== 'undefined' && window.addEventListener) {
+  window.addEventListener('pointermove', onBubbleMove);
+  window.addEventListener('pointerup', onBubbleUp);
+  window.addEventListener('blur', onBubbleUp);
+}
+document.addEventListener('click', (e) => {
+  if (!bubbleRingOn() || !bubbleEl || !e) return;
+  if (bubbleEl.contains(e.target)) return;
+  hideBubbleRing();
+});
+// AI 一等栏宽度/显隐变化 → 球体内缩量跟随（观测 #ai-pane，零侵入既有函数）
+if (typeof ResizeObserver === 'function' && aiPaneEl) {
+  try { new ResizeObserver(() => { syncBubbleInset(); }).observe(aiPaneEl); } catch (_) { /* 观测失败不致命 */ }
+}
+/* v2.18 M9_BUBBLE_END */
 // ===== v2.18 M2：rail 容器键盘可达性（#activity-rail 的 role="toolbar"，垂直 → ↑/↓ 模型）=====
 //   ★ 方向键口径（清单 §4.3，纠正 M1 的「←/→」写法）：容器 aria-orientation="vertical"，
 //     按 ARIA Authoring Practices，**垂直 toolbar 用 ↑/↓**（←/→ 是水平 toolbar 的规矩）。
@@ -14965,8 +15162,10 @@ async function openHistoryPanel(rel) {
   setInterval(updateClock, 30000);
   // 无干扰状态恢复（启动静默进入，不弹 toast）
   if (settings.zen) enterZen(true);
-  // v2.4 C1–C3：收纳状态恢复（悬浮球初始化已随 #fab 退役移除）
+  // v2.4 C1–C3：收纳状态恢复（旧 #fab 初始化已随 v2.16 M5-a 退役移除）
   applyCollapse();
+  // v2.18 M9（V18-10）：悬浮球初始化 —— 本体显隐（settings.bubbleOn，默认开）+ 位置记忆 + AI 栏内缩
+  applyBubble();
   applyTopbarCompact(); // v2.5 R1：顶栏次级控件收纳恢复
   // v2.16 M5-b1：AI 一等栏三态恢复（settings.aiPaneState；缺省回落 'expanded'）
   applyAiPaneState();
