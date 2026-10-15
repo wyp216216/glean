@@ -1073,6 +1073,20 @@ function renderThemePanel() {
       applyBubble(); // 唯一消费者：本体显隐 + 位置记忆 + AI 栏内缩，一次收口
     }, false, '', '右下角常驻快捷球：滑入展开动作环，拖动可移动位置（动作与 Ctrl+K 命令面板同源）')
   );
+  // ── v2.18 M10（V18-11 多开产品化）：允许多实例开关（**默认关**，保守不改既有体验）。
+  //    ★ 本开关只影响**下次启动**是否请求单实例锁（运行中已开的实例不受影响）——
+  //      故 hint 必须写「下次启动生效」，避免用户以为立即多开。
+  //    ★ 语义：开启后，选到**空闲库**的实例放行；选到**已占用库**的仍唤起已有实例并切换过去
+  //      （同库并发不做 —— SQLite 并发写 + 索引/同步双跑 + 设置互踩，总表 §4 已裁定）。
+  secTheme.body.appendChild(
+    chkControl('允许多实例', !!(settings && settings.allowMultiInstance), (v) => {
+      settings.allowMultiInstance = v;
+      persist({ allowMultiInstance: v });
+      renderThemePanel(); // 重绘以刷新 hint（切换后提示语不同）
+    }, false, '', settings && settings.allowMultiInstance
+      ? '已开启：下次启动时，打开**不同库**可同时运行多个窗口；打开同一个库仍会切回已有窗口（重启生效）'
+      : '开启后可在不同库上同时运行多个窗口（重启生效）；同一库仍只允许一个窗口')
+  );
   // v2.9 P4（块 A §A5）：粒子强度三档（settings.fxLevel）。优先级：减弱动效总闸 > fxLevel——
   //   减弱动效开启时三档置灰并提示「已由减弱动效接管」，但值保留（关掉减弱动效后原档位生效）。
   {
@@ -13114,11 +13128,8 @@ function renderBubbleRing() {
       //   ★ 收环放最后还有一个好处：动作自己开弹窗/切面板时，环已经可以让位。
       //   顺带记下「这条监听器属于哪个元素」，供收环前的自检锚点使用。
       if (bubbleEl && b.isConnected === false) { hideBubbleRing(); return; } // 已被重建 → 本次点击作废
-      if (window.__m9trace) window.__m9trace.push('A click 监听器进入 cmd=' + it.id);
       try { it.run(); } catch (err) { reportDiag('bubble', err && err.message); }
-      if (window.__m9trace) window.__m9trace.push('B 动作后');
       hideBubbleRing();                // ★ 收环放最后（见上）
-      if (window.__m9trace) window.__m9trace.push('C 收环后');
     });
     bubbleRingEl.appendChild(b);
   });

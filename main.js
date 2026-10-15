@@ -458,6 +458,14 @@ function bootstrap() {
       bubbleOn: true,
       //   bubblePos：拖动后的位置记忆 = { left, top }（视口坐标，球体左上角）；null = 默认右下角（CSS 兜底）。
       bubblePos: null,
+      // ---- v2.18 M10 新增（V18-11 多开产品化）：Object.assign 兜底即兼容旧配置，无需迁移 ----
+      //   allowMultiInstance：多实例总开关（**默认 false = 保守**，不改既有单实例体验）。
+      //     false → 与 M9 逐字节等价：requestSingleInstanceLock 拿不到即退出。
+      //     true  → 请求锁前先做「库级互斥」检查：选到**已占用库**的实例仍唤起已有实例（不落库、
+      //             不做同库并发 —— 总表 §4 C 方案不做）；选到**空闲库**则放行，由此实现「有条件多开」。
+      //   ★ 逃生闸（--allow-multi-instance / EXCERPT_ALLOW_MULTI=1）优先级最高：命中则**完全跳过**
+      //     锁与库级互斥（语义冻结，见 main.js 单实例锁段）。
+      allowMultiInstance: false,
       // ---- v2.13 M1.2 新增（④ §6.1，Glean 作为 MCP 服务端）：Object.assign 浅合并会整体接管该对象 → 合并后单独归一（见下方 normalizeMcpServer） ----
       mcpServer: {
         exposed: true,     // ★ 真·总闸：false → --glean-mcp 无头分支拒绝服务（§6.1.1）

@@ -981,8 +981,80 @@ hasTeeth('I31b 伪 enter 守卫（放宽成无守卫须翻红）',
   R, repAll(R, 'if (bubbleHidePtr && bubblePtr && bubblePtr.x === bubbleHidePtr.x && bubblePtr.y === bubbleHidePtr.y) return;', 'void 0;'));
 
 // ============================================================================
+section('J. ★ v2.18 M10 新增面：多开产品化（V18-11 · 库级互斥登记 + 唤起协议）');
+// 切片标记（★ 独立整行，禁附说明文字 —— 说明移下一行，见 M9 血的教训）
+const M10A = '/* v2.18 M10_MULTI_BEGIN */';
+const M10B = '/* v2.18 M10_MULTI_END */';
+const M10RAW = sliceBetween(M, M10A, M10B);
+const M10CODE = jsNC(M10RAW);
+// 设置页开关落 renderer.js（与 M9 悬浮球开关同区）；登记/协议落 main.js
+const J_M10_UI = /allowMultiInstance/.test(jsNC(R));
+
+// ---- J-A 配置与开关（默认保守关 + 设置页开关 + persist 键名）----
+{
+  ok(/allowMultiInstance:\s*false/.test(jsNC(M)),
+    'J1 ★ settings.allowMultiInstance 默认 false（保守默认：不开即维持现单实例行为）');
+  ok(/allowMultiInstance/.test(jsNC(R)),
+    'J2 ★ 设置页存在「允许多实例」开关（键名 allowMultiInstance）', 'ui=' + J_M10_UI);
+  ok(/persist\(\{\s*allowMultiInstance/.test(jsNC(R)),
+    'J2b ★ 开关经 persist 落盘（渲染层零 fs，只走 IPC）');
+}
+
+// ---- J-B 库级互斥登记（写点唯一 + 规范化路径）----
+{
+  ok(M10RAW.length > 0,
+    'J3 ★ 存在 M10 标记区（登记/协议实现的单一落点）', 'len=' + M10RAW.length);
+  ok(/path\.resolve\(/.test(M10CODE),
+    'J4 ★ 登记键先 path.resolve 规范化（路径比较必先归一的既有纪律）');
+  const regWrites = (M10CODE.match(/M10_OCCUPIED\s*\[[^\]]*\]\s*=/g) || []).length;
+  ok(regWrites <= 1,
+    'J5 ★★ 占用登记写点唯一（多处写 = 共锚隐患）；若为 Map/Set 形态则另计', 'writes=' + regWrites);
+}
+
+// ---- J-C 唤起协议（另立载荷标识，不复用 --open-rel）----
+{
+  ok(/second-instance/.test(jsNC(M)),
+    'J6 ★ 唤起复用既有 second-instance 事件（不新起进程/不新窗口）');
+  ok(/'--focus-library'|--focus-library/.test(jsNC(M)),
+    'J7 ★ 唤起协议另立标识 --focus-library（不复用 --open-rel，避免语义漂移）');
+}
+
+// ---- J-D 危险分支拒（C 方案不做：同库并发不放行）----
+{
+  ok(!/M10_ALLOW_SAME_LIB\s*=\s*true/.test(M10CODE),
+    'J8 ★★ 危险分支拒：不存在「同库并发放行」开关（总表 §4 C 方案不做）');
+}
+
+// ---- J-E 逃生闸冻结（语义一字不改）----
+{
+  ok(/--allow-multi-instance/.test(jsNC(M)) && /EXCERPT_ALLOW_MULTI/.test(jsNC(M)),
+    'J9 ★★ 逃生闸两处字面量原样保留（--allow-multi-instance / EXCERPT_ALLOW_MULTI）—— 语义冻结');
+  ok(/const allowMulti = /.test(jsNC(M)) && /const gotLock = /.test(jsNC(M)),
+    'J9b ★ allowMulti / gotLock 计算式结构不变（越界即红）');
+}
+
+// ---- J-F 生命周期（就绪登记 / 退出注销）----
+{
+  ok(/will-quit|before-quit/.test(M10CODE),
+    'J10 ★ 占用登记有反注册（will-quit / before-quit）—— 不做则登记表永久脏');
+}
+
+// ---- 有牙自证（J 段，锚用具名常量 / 唯一字面量；变异全局替换）----
+// ★ M10 牙随实现同批落（断言先行期：锚目标尚不存在 → 写牙必报「锚未命中」= 假诊断）。
+//   本批先落 3 条**锚已存在**的牙（J9/J9b 逃生闸冻结 + J8 危险分支拒），其余 J 段牙在对应实现单元落地时补。
+hasTeeth('J9 逃生闸短路结构在场（整式改名须翻红）',
+  (src) => /const allowMulti = process\.argv\.includes\('--allow-multi-instance'\)/.test(jsNC(src)),
+  M, repAll(M, "const allowMulti = process.argv.includes('--allow-multi-instance')", 'const allowMultiX = process.argv.includes("--allow-multi-instance")'));
+hasTeeth('J9b gotLock 结构在场（改名须翻红）',
+  (src) => /const gotLock = /.test(jsNC(src)),
+  M, repAll(M, 'const gotLock = ', 'const gotLockX = '));
+hasTeeth('J8 危险分支拒（无同库放行开关；注入后须翻红）',
+  (src) => !/M10_ALLOW_SAME_LIB\s*=\s*true/.test(jsNC(src)),
+  M, M.replace('function bootstrap() {', 'function bootstrap() { var M10_ALLOW_SAME_LIB = true;'));
+
+// ============================================================================
 console.log('\n============================================');
-console.log('  侧栏折叠门禁（v2.16 M3-a + v2.18 M1/M2/M9 重基线）：' + pass + ' 通过 / ' + fail + ' 失败（有牙自证 ' + teeth + ' 处，skip ' + skip + '）');
+console.log('  侧栏折叠门禁（v2.16 M3-a + v2.18 M1/M2/M9/M10 重基线）：' + pass + ' 通过 / ' + fail + ' 失败（有牙自证 ' + teeth + ' 处，skip ' + skip + '）');
 if (fail) { console.log('失败项：'); fails.forEach((f) => console.log('  - ' + f)); }
 console.log('============================================');
 process.exit(fail === 0 ? 0 : 1);
