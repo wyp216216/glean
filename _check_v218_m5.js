@@ -178,8 +178,10 @@ section('E. V18-03 任务级执行时间线');
   ok(/card\.t1\s*=\s*Date\.now\(\)/.test(ab), 'E8 aborted 相结算（中断也耗时）');
   const ap = between(R, 'function aiToolPaint(card) {', 'function aiToolPaintResult(card)');
   ok(/aiToolMsText\(card\)/.test(ap), 'E9 卡片耗时文本走 aiToolMsText(card)');
-  ok(/ai-tool-ms/.test(ap), 'E10 耗时挂 .ai-tool-ms 片段');
-  ok(/ai-tool-se/.test(ap), 'E11 档位挂 .ai-tool-se 片段');
+  const ce = between(R, 'function aiToolCardEl(card) {', 'function aiToolToggleCollapse(');
+  ok(/ai-tool-ms/.test(ce), 'E10 耗时片段 .ai-tool-ms 在卡片骨架上创建');
+  ok(/ai-tool-se/.test(ce), 'E11 档位片段 .ai-tool-se 在卡片骨架上创建');
+  ok(/r\.ms\.textContent/.test(ap) && /r\.se\.textContent/.test(ap), 'E11b 两片段由 aiToolPaint 填充（骨架与填充分离）');
   const ms = between(R, 'function aiToolMsText(', 'function aiToolPaint(card) {');
   ok(ms.length > 40, 'E12 aiToolMsText() 存在', 'len=' + ms.length);
   ok(/aiToolFmtMs\(/.test(ms), 'E13 走 aiToolFmtMs 纯函数格式化');
@@ -221,8 +223,8 @@ section('G. V18-09 AI 专属工具栏（做壳）');
   ok(/position:\s*absolute;/.test(acts), 'G7 绝对定位（不参与 flex 流）');
   ok(/width:\s*var\(--rail\);/.test(acts), 'G8 宽度走 --rail（与左 rail 同源）');
   ok(/right:\s*0;/.test(acts), 'G9 钉在右缘');
-  ok(/body\[data-ai-state='expanded'\]:not\(\.ai-narrow\) #ai-pane #ai-acts\s*\{\s*display:\s*flex;\s*\}/.test(CSS),
-    'G10 仅展开态且非窄窗显示');
+  ok(/body\[data-ai-state='expanded'\]:not\(\.ai-narrow\) #ai-pane \.ai-acts\s*\{\s*display:\s*flex;\s*\}/.test(CSS),
+    'G10 仅展开态且非窄窗显示（选中 #ai-pane 内的 .ai-acts）');
   ok(/body\[data-ai-state='expanded'\]:not\(\.ai-narrow\) #ai-pane\s*\{\s*padding-right:\s*var\(--rail\);\s*\}/.test(CSS),
     'G11 展开态内容让位（padding-right = --rail）');
   ok(!/\.ai-pane \{[\s\S]{0,400}?padding-right/.test(CSS), 'G12 让位规则未写进 .ai-pane 主块（v211 C 段 400 字符窗安全）');
@@ -240,12 +242,13 @@ section('G. V18-09 AI 专属工具栏（做壳）');
     ok(acts2.indexOf(fn) >= 0, 'G17 复用既有函数 ' + fn);
   }
   ok(/setAiPaneState\('expanded'\)/.test(acts2), 'G18 「文档问答」复用 setAiPaneState(expanded)');
-  ok(/runAi\('continue'/.test(acts2), 'G19 「快捷指令」复用 runAi()');
+  ok(/aiQuickBtn\(\)/.test(acts2), 'G19 「快捷指令」复用 aiQuickBtn()（指向既有 #ai-quick 行）');
+  ok(!/runAi\(/.test(acts2) || /runAiNewDoc\(\)|runAiDeleteDoc\(\)/.test(acts2), 'G19b 活动栏不自行拼 runAi 参数（一律走既有函数）');
   ok(/getElementById\('ai-acts'\)/.test(acts2) || /el\('ai-acts'\)/.test(acts2), 'G20 渲染函数取 #ai-acts');
   ok(/AI_ACT_ITEMS/.test(between(acts2, 'function renderAiActs() {', '\nfunction ')), 'G21 渲染由常量驱动（不硬编码条目）');
   ok(/ai-act/.test(acts2), 'G22 每条入口挂 .ai-act 类');
   ok(/addEventListener\('click'/.test(acts2), 'G23 入口绑定点击');
-  ok(/title=/.test(acts2) && /aria-label/.test(acts2), 'G24 入口带 title + aria-label');
+  ok(/b\.title\s*=/.test(acts2) && /setAttribute\('aria-label'/.test(acts2), 'G24 入口带 title + aria-label');
   ok(/renderAiActs\(\);/.test(R), 'G25 renderAiActs() 在启动链被调用');
   ok(!/querySelectorAll\('\.ai-act'\)\[0\]/.test(acts2), 'G26 不靠下标取首项（防条目增删错位）');
 }
@@ -369,14 +372,20 @@ hasTeeth('D12 审批弹层同源', (s) => /aiToolMetaLookup\(/.test(between(s, '
   R, repAll(R, 'aiToolMetaLookup(', 'aiToolMetaLookupX('));
 hasTeeth('D17 工具卡同源', (s) => /aiToolDisplayName\(/.test(between(s, 'function aiToolPaint(card) {', 'function aiToolPaintResult(card)')),
   R, repAll(R, 'aiToolDisplayName(', 'aiToolDisplayNameX('));
+// E4 覆盖「result 与 denied 两相都结算」→ 变异必须同时清掉 updateCard 内的两处（各带唯一注释，避免与 E8 共锚）
 hasTeeth('E4 终态记 t1', (s) => /card\.t1\s*=\s*Date\.now\(\)/.test(between(s, 'function aiToolUpdateCard(card, d) {', 'function aiToolAbortRound(')),
-  R, repAll(R, 'card.t1 = Date.now();', 'card.t1 = null;'));
+  R,
+  repAll(repAll(R,
+    'card.t1 = Date.now();   // v2.18 M5：耗时终点（成功与失败都结算）',
+    'card.t1 = null;'),
+  'card.t1 = Date.now();   // v2.18 M5：被拒也是一次完整往返，同样结算耗时',
+  'card.t1 = null;'));
 hasTeeth('E8 aborted 记 t1', (s) => /card\.t1\s*=\s*Date\.now\(\)/.test(between(s, 'function aiToolAbortRound(', 'function handleAiToolEvent(')),
-  R, repAll(R, 'card.t1 = Date.now();', 'card.t1 = null;'));
+  R, repAll(R, 'card.t1 = Date.now();   // v2.18 M5：中断同样结算（否则组头永久卡「进行中」）', 'card.t1 = null;'));
 hasTeeth('G8 宽度 --rail', (s) => /width:\s*var\(--rail\);/.test(ruleOf(s, '.ai-acts')),
   CSS, repAll(CSS, 'width: var(--rail);', 'width: 40px;'));
-hasTeeth('G10 仅展开态显示', (s) => /body\[data-ai-state='expanded'\]:not\(\.ai-narrow\) #ai-pane #ai-acts\s*\{\s*display:\s*flex;\s*\}/.test(s),
-  CSS, repAll(CSS, '#ai-pane #ai-acts', '#ai-pane #ai-actsX'));
+hasTeeth('G10 仅展开态显示', (s) => /body\[data-ai-state='expanded'\]:not\(\.ai-narrow\) #ai-pane \.ai-acts\s*\{\s*display:\s*flex;\s*\}/.test(s),
+  CSS, repAll(CSS, '#ai-pane .ai-acts', '#ai-pane .ai-actsX'));
 hasTeeth('G15 AI_ACT_ITEMS 常量', (s) => /const AI_ACT_ITEMS = \[/.test(s),
   R, repAll(R, 'const AI_ACT_ITEMS = [', 'const AI_ACT_ITEMS_X = ['));
 hasTeeth('H3 纯逻辑 0ms', (s) => {

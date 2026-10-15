@@ -6249,6 +6249,55 @@ function relFromDoc(docRel, targetLibRel) {
   return out.length ? out.join('/') : '.';
 }
 /* v2.13_M2.3b_PURE_END */
+// ==========================================================================
+// v2.18 M5（V18-03 / V18-04）：纯逻辑区（耗时格式化 / 元数据索引 / 档位归一）
+//   ★ 与 v2.13 纯逻辑区同款纪律：**不得引用外部变量**（门禁以 new Function 抽取后单跑），
+//     也不得增删标记行。DOM / 缓存状态一律放标记区之外。
+/* v2.18_M5_PURE_BEGIN */
+// 耗时格式化：< 1s → NNNms；≥ 1s → N.Ns（一位小数）。非法值（null / 空串 / 负 / NaN）→ 占位 —
+//   ★ 必须先判 null / ''：Number(null) === 0，否则「未结算」会被当成「0ms」显示出去
+function aiToolFmtMs(ms) {
+  if (ms == null || ms === '') return '—';
+  const n = Number(ms);
+  if (!isFinite(n) || n < 0) return '—';
+  if (n < 1000) return Math.round(n) + 'ms';
+  return (Math.round(n / 100) / 10) + 's';
+}
+// 元数据索引：按 wire 与按 id 双向下标（catalog 一次性下发后建一次）
+//   ★ list 只收**合法条目**（null / 非对象剔除）——渲染侧直接迭代，不必各自防御
+function aiToolMetaIndex(list) {
+  const byWire = {}, byId = {}, clean = [];
+  const arr = Array.isArray(list) ? list : [];
+  for (const t of arr) {
+    if (!t || typeof t !== 'object') continue;
+    clean.push(t);
+    if (typeof t.wire === 'string' && t.wire) byWire[t.wire] = t;
+    if (typeof t.id === 'string' && t.id) byId[t.id] = t;
+  }
+  return { byWire: byWire, byId: byId, list: clean };
+}
+// 展示名：元数据 displayName → title → 裸名（取不到不报错，fail-soft）
+function aiToolDisplayName(meta, fallbackName) {
+  if (meta && typeof meta.displayName === 'string' && meta.displayName) return meta.displayName;
+  if (meta && typeof meta.title === 'string' && meta.title) return meta.title;
+  return String(fallbackName == null ? '' : fallbackName);
+}
+// 档位补齐：事件载荷（await 的 policy.sideEffect）优先 → 元数据表兜底 → 都取不到返回 ''
+//   ★ 绝不猜 'read'：read 工具有「免审批 / 会话内已授权」两路不发 await，缺失是常态而非零风险
+function aiToolSideEffectOf(policySe, meta) {
+  if (typeof policySe === 'string' && policySe) return policySe;
+  if (meta && typeof meta.sideEffect === 'string' && meta.sideEffect) return meta.sideEffect;
+  return '';
+}
+// 档位中文短标签（未知档 → 空，不硬凑）
+function aiToolSideEffectLabel(se) {
+  if (se === 'read') return '只读';
+  if (se === 'write') return '写入';
+  if (se === 'network') return '联网';
+  if (se === 'danger') return '危险';
+  return '';
+}
+/* v2.18_M5_PURE_END */
 //   ------------------------------------------------------------------
 //   运行时状态（模块级单变量；不跨请求泄漏）
 let aiToolGroups = null;     // turn -> { wrap, head, label, toggle, body, count }
@@ -6269,6 +6318,154 @@ function aiToolEndRound() {
 }
 function aiToolScroll() { if (aiLogEl) aiLogEl.scrollTop = aiLogEl.scrollHeight; }
 
+// ==========================================================================
+// v2.18 M5（V18-04）：工具元数据（displayName / summary / examples / sideEffect / version / origin）
+//   单一真源 = 主进程 tools/registry.js 的 catalog()，经 ai:tools:catalog 一次性下发；
+//   审批弹层 / AI 工具卡 / 「工具元数据卡」弹窗**三处共用本表**（总表 §5 判据②「与审批弹层同源」）。
+/* v2.18_M5_META_BEGIN */
+let aiToolMeta = aiToolMetaIndex([]);   // 元数据索引（快照；不挂钩技能库刷新，避免与弹层单例族交互）
+let aiToolMetaLoaded = false;
+async function aiToolMetaEnsure() {
+  if (aiToolMetaLoaded) return aiToolMeta;
+  aiToolMetaLoaded = true;   // 先置位：失败也不反复重试（否则每张卡都打一次 IPC）
+  try {
+    const r = (window.api && typeof window.api.aiToolsCatalog === 'function')
+      ? await window.api.aiToolsCatalog() : null;
+    if (r && r.ok && Array.isArray(r.tools)) aiToolMeta = aiToolMetaIndex(r.tools);
+  } catch (_) { /* 取不到元数据 → 各处回退裸 wire 名，不阻断主流程 */ }
+  return aiToolMeta;
+}
+// 反查：先 wire（事件里给的就是 wire）→ 再 id → 最后按「本地 · <名>」补 glean./net. 前缀
+function aiToolMetaLookup(wireOrId, parts) {
+  const w = String(wireOrId == null ? '' : wireOrId);
+  if (w && aiToolMeta.byWire[w]) return aiToolMeta.byWire[w];
+  if (w && aiToolMeta.byId[w]) return aiToolMeta.byId[w];
+  if (parts && parts.source === 'builtin' && parts.name) {
+    const m = aiToolMeta.byId['glean.' + parts.name] || aiToolMeta.byId['net.' + parts.name];
+    if (m) return m;
+  }
+  return null;
+}
+function mkToolMetaKV(label, val) {
+  const row = document.createElement('span');
+  row.className = 'tool-meta-kv';
+  const k = document.createElement('span');
+  k.className = 'tool-meta-k';
+  k.textContent = label;
+  const v = document.createElement('span');
+  v.className = 'tool-meta-v';
+  v.textContent = String(val == null ? '' : val);
+  row.appendChild(k);
+  row.appendChild(v);
+  return row;
+}
+// 「工具元数据卡」弹窗：逐工具一张卡（名称 / 用途 / 示例问法 / 档位 / 来源 / 版本）
+//   ★ 复用共享大弹窗 openModal（零新增弹层机制，与「AI 历史会话」同款范式）
+function openAiToolCards() {
+  const wrap = document.createElement('div');
+  wrap.className = 'tool-meta-wrap';
+  function paint(idx) {
+    wrap.innerHTML = '';
+    if (!idx || !idx.list.length) {
+      const e = document.createElement('div');
+      e.className = 'tool-meta-empty';
+      e.textContent = '未取到工具元数据（AI 工具注册表尚未就绪，或本次未能加载）。';
+      wrap.appendChild(e);
+      return;
+    }
+    for (const t of idx.list) {
+      const card = document.createElement('div');
+      card.className = 'tool-meta-card';
+      const head = document.createElement('div');
+      head.className = 'tool-meta-head';
+      const nm = document.createElement('span');
+      nm.className = 'tool-meta-name';
+      nm.textContent = aiToolDisplayName(t, t.wire);
+      const seLabel = aiToolSideEffectLabel(t.sideEffect);
+      const se = document.createElement('span');
+      se.className = 'tool-meta-se';
+      se.dataset.se = t.sideEffect || '';
+      se.textContent = seLabel || '档位未知';
+      head.appendChild(nm);
+      head.appendChild(se);
+      card.appendChild(head);
+      const sum = document.createElement('div');
+      sum.className = 'tool-meta-summary';
+      sum.textContent = t.summary || '（未提供用途说明）';
+      card.appendChild(sum);
+      if (Array.isArray(t.examples) && t.examples.length) {
+        const ex = document.createElement('div');
+        ex.className = 'tool-meta-examples';
+        const lb = document.createElement('span');
+        lb.className = 'tool-meta-k';
+        lb.textContent = '示例问法';
+        ex.appendChild(lb);
+        for (const s of t.examples) {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'tool-meta-eg';
+          b.textContent = s;
+          b.title = '填入 AI 输入框：' + s;
+          b.addEventListener('click', () => {
+            closeModal();
+            openAiPane();
+            if (aiInputEl) { aiInputEl.value = s; aiInputEl.focus(); updateImgSyntaxHint(); }
+          });
+          ex.appendChild(b);
+        }
+        card.appendChild(ex);
+      }
+      const foot = document.createElement('div');
+      foot.className = 'tool-meta-foot';
+      foot.appendChild(mkToolMetaKV('来源', t.origin || t.source || '未知'));
+      foot.appendChild(mkToolMetaKV('版本', t.version || '—'));
+      foot.appendChild(mkToolMetaKV('标识', t.id || t.wire || '—'));
+      card.appendChild(foot);
+      wrap.appendChild(card);
+    }
+  }
+  paint(aiToolMeta);   // 先出缓存（二次打开瞬时可见），再异步补全
+  openModal({ title: '工具元数据 · AI 可调用的工具', body: wrap, hideOk: true, cancelText: '关闭', wide: true });
+  aiToolMetaEnsure().then(paint);
+}
+/* v2.18_M5_META_END */
+
+// ==========================================================================
+// v2.18 M5（V18-09）：AI 专属工具栏「做壳」—— 展开态右缘活动栏的入口清单（**单一常量**）。
+//   ★ 每条 run 一律**复用既有函数**；本批**不迁移** #ai-agent-row 顶排按钮（迁移随二期），
+//     两处入口先并存 —— 待二期删顶排后，本表即成为 AI 功能的唯一入口面。
+/* v2.18_M5_ACTS_BEGIN */
+const AI_ACT_ITEMS = [
+  { id: 'qa', icon: '\uD83D\uDCAC', label: '文档问答', run: () => { setAiPaneState('expanded'); if (aiInputEl) aiInputEl.focus(); } },
+  { id: 'quick', icon: '\u26A1', label: '快捷指令', run: () => { const b = aiQuickBtn(); if (b) b.focus(); toast('可直接点：续写 / 改写 / 总结 / 翻译'); } },
+  { id: 'lib', icon: '\uD83D\uDCDA', label: '技能库', run: () => openAiLibManager() },
+  { id: 'refs', icon: '\uD83D\uDCCE', label: '引用文件', run: () => openAiRefPicker() },
+  { id: 'newdoc', icon: '\uD83D\uDCC4', label: '新建文档', run: () => runAiNewDoc() },
+  { id: 'deldoc', icon: '\uD83D\uDDD1', label: '删除文档', run: () => runAiDeleteDoc() },
+  { id: 'tools', icon: '\uD83D\uDD27', label: '工具元数据', run: () => openAiToolCards() },
+];
+function aiQuickBtn() {
+  const q = document.getElementById('ai-quick');
+  return q ? q.querySelector('button[data-act]') : null;
+}
+function renderAiActs() {
+  const box = document.getElementById('ai-acts');
+  if (!box) return;
+  box.innerHTML = '';
+  for (const it of AI_ACT_ITEMS) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'ai-act';
+    b.dataset.act = it.id;
+    b.textContent = it.icon;
+    b.title = it.label;
+    b.setAttribute('aria-label', it.label);
+    b.addEventListener('click', (e) => { e.stopPropagation(); try { it.run(); } catch (_) {} });
+    box.appendChild(b);
+  }
+}
+/* v2.18_M5_ACTS_END */
+
 // ---------- 组容器（§B5：一次回合一组，纵向按调用顺序堆叠） ----------
 function aiToolGroupFor(turn) {
   const key = String(turn == null ? 1 : turn);
@@ -6280,18 +6477,22 @@ function aiToolGroupFor(turn) {
   head.className = 'ai-tool-group-head';
   const label = document.createElement('span');
   label.className = 'ai-tool-group-label';
+  // v2.18 M5（V18-03）：本轮总耗时（独立 span —— 组头文案被 v2.13 门禁逐字锚钉，不得改写）
+  const time = document.createElement('span');
+  time.className = 'ai-tool-group-time';
   const toggle = document.createElement('button');
   toggle.type = 'button';
   toggle.className = 'ai-tool-group-toggle';
   toggle.textContent = '全部展开';
   toggle.addEventListener('click', () => aiToolGroupToggleAll(wrap));
   head.appendChild(label);
+  head.appendChild(time);
   head.appendChild(toggle);
   const body = document.createElement('div');
   body.className = 'ai-tool-group-body';
   wrap.appendChild(head);
   wrap.appendChild(body);
-  const g = { wrap: wrap, head: head, label: label, toggle: toggle, body: body, count: 0 };
+  const g = { wrap: wrap, head: head, label: label, time: time, toggle: toggle, body: body, count: 0, turn: key };
   aiToolGroups.set(key, g);
   const empty = aiLogEl.querySelector('.ai-empty');
   if (empty) empty.remove();
@@ -6304,6 +6505,26 @@ function aiToolGroupRefresh(g) {
   g.count = g.body.childElementCount;
   g.label.textContent = '本轮调用了 ' + g.count + ' 个工具';
   g.toggle.classList.toggle('hidden', g.count < 2);
+  if (g.time) {
+    const t = aiToolGroupElapsed(g);
+    g.time.textContent = t;
+    g.time.classList.toggle('hidden', !t);
+  }
+}
+// v2.18 M5（V18-03）：本轮总耗时 = 组内卡片 [min(t0), max(t1)]；仍有在途卡 → 不结算（「进行中」）
+function aiToolGroupElapsed(g) {
+  if (!aiToolCards || !g) return '';
+  let min = null, max = null, pending = false;
+  aiToolCards.forEach((c) => {
+    if (!c || String(c.turn == null ? 1 : c.turn) !== String(g.turn)) return;
+    if (c.t0 == null) return;
+    if (min === null || c.t0 < min) min = c.t0;
+    if (c.t1 == null) { pending = true; return; }
+    if (max === null || c.t1 > max) max = c.t1;
+  });
+  if (min === null) return '';
+  if (pending || max === null) return '进行中';
+  return aiToolFmtMs(max - min);
 }
 function aiToolGroupToggleAll(wrap) {
   const cards = Array.prototype.slice.call(wrap.querySelectorAll('.ai-tool'));
@@ -6335,8 +6556,13 @@ function aiToolCreateCard(d) {
     reason: null,
     expanded: false,   // 结果区「展开全文」
     collapsed: false,  // 整卡折叠
+    turn: (d.turn === undefined ? 1 : d.turn),   // v2.18 M5：归属轮次（组头总耗时按轮聚合）
+    t0: Date.now(),    // v2.18 M5（V18-03）：call 相到达时刻（耗时起点）
+    t1: null,          // v2.18 M5：终态到达时刻；null = 未结算（不编 0）
+    sideEffect: '',    // v2.18 M5：档位（await 载荷或元数据表补齐；取不到留空，不猜）
   };
   card.refs = aiToolCardEl(card);
+  card.group = group;   // v2.18 M5：回指所属组（终态时刷新组头总耗时）
   group.body.appendChild(card.refs.wrap);
   aiToolCards.set(card.id, card);
   aiToolGroupRefresh(group);
@@ -6359,6 +6585,11 @@ function aiToolCardEl(card) {
   ico.setAttribute('aria-hidden', 'true');
   const nm = document.createElement('span');
   nm.className = 'ai-tool-name';
+  // v2.18 M5（V18-03）：档位徽标 + 耗时（只读片段；档位缺失时整段隐藏）
+  const se = document.createElement('span');
+  se.className = 'ai-tool-se hidden';
+  const ms = document.createElement('span');
+  ms.className = 'ai-tool-ms';
   const st = document.createElement('span');
   st.className = 'ai-tool-state';
   const stIco = document.createElement('span');
@@ -6370,6 +6601,8 @@ function aiToolCardEl(card) {
   st.appendChild(stTxt);
   head.appendChild(ico);
   head.appendChild(nm);
+  head.appendChild(se);
+  head.appendChild(ms);
   head.appendChild(st);
   const body = document.createElement('div');
   body.className = 'ai-tool-body';
@@ -6398,22 +6631,45 @@ function aiToolCardEl(card) {
   head.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') { e.preventDefault(); aiToolToggleCollapse(card); }
   });
-  return { wrap: wrap, head: head, ico: ico, nm: nm, stIco: stIco, stTxt: stTxt, body: body, src: src, pTitle: pTitle, pBox: pBox, rTitle: rTitle, rBox: rBox };
+  return { wrap: wrap, head: head, ico: ico, nm: nm, se: se, ms: ms, stIco: stIco, stTxt: stTxt, body: body, src: src, pTitle: pTitle, pBox: pBox, rTitle: rTitle, rBox: rBox };
 }
 function aiToolToggleCollapse(card) {
   if (aiToolForcedExpand(card.state)) return;   // 失败 / 等待审批 / 被拒绝 强制展开（§B3）
   card.collapsed = !card.collapsed;
   aiToolPaint(card);
 }
+function aiToolMsText(card) {
+  if (!card || card.t0 == null) return '—';
+  if (card.t1 == null) return '—';   // 未终态：不显示「已耗时」（避免读数跳动误导）
+  return aiToolFmtMs(card.t1 - card.t0);
+}
 function aiToolPaint(card) {
   const r = card.refs;
   const meta = AI_TOOL_STATE_META[card.state] || AI_TOOL_STATE_META.fail;
   r.wrap.dataset.state = card.state;
   r.ico.textContent = '⚙';
-  r.nm.textContent = card.parts.name || card.name || '未知工具';
-  r.nm.title = card.name || '';
+  // v2.18 M5（V18-04）：名称走元数据 displayName（同源），取不到回退裸 wire 名
+  const tmeta = aiToolMetaLookup(card.name, card.parts);
+  r.nm.textContent = aiToolDisplayName(tmeta, card.parts.name || card.name || '未知工具');
+  r.nm.title = (tmeta && tmeta.summary) ? tmeta.summary : (card.name || '');
   r.stIco.textContent = meta.icon;
   r.stTxt.textContent = meta.label;
+  // v2.18 M5（V18-03）：耗时 + 档位（两个只读片段；档位取不到则整段隐藏，不显示「未知」）
+  if (r.ms) r.ms.textContent = aiToolMsText(card);
+  if (r.se) {
+    const se = aiToolSideEffectOf(card.sideEffect, tmeta);
+    const seLabel = aiToolSideEffectLabel(se);
+    if (seLabel) {
+      r.se.textContent = seLabel;
+      r.se.dataset.se = se;
+      r.se.classList.remove('hidden');
+      r.se.title = '工具影响档位：' + seLabel;
+    } else {
+      r.se.textContent = '';
+      r.se.removeAttribute('data-se');
+      r.se.classList.add('hidden');
+    }
+  }
   if (card.parts.sourceText) {
     r.src.textContent = card.parts.sourceText;
     r.src.classList.remove('hidden');
@@ -6513,16 +6769,24 @@ function aiToolUpdateCard(card, d) {
   if (d.phase === 'await') {
     card.state = aiToolState('await');
     if (d.args && typeof d.args === 'object') card.args = d.args;
+    // v2.18 M5（V18-03）：档位取事件契约既有字段 policy.sideEffect（await 是唯一带档位的相）
+    if (d.policy && typeof d.policy === 'object') {
+      const se = aiToolSideEffectOf(d.policy.sideEffect, null);
+      if (se) card.sideEffect = se;
+    }
   } else if (d.phase === 'result') {
     card.state = aiToolState('result', d.ok);
     card.ok = (d.ok === true);
     card.summary = (d.summary === undefined) ? null : d.summary;
     card.error = d.error;
+    card.t1 = Date.now();   // v2.18 M5：耗时终点（成功与失败都结算）
   } else if (d.phase === 'denied') {
     card.state = aiToolState('denied');
     card.reason = d.reason;
+    card.t1 = Date.now();   // v2.18 M5：被拒也是一次完整往返，同样结算耗时
   }
   aiToolPaint(card);
+  if (card.group) aiToolGroupRefresh(card.group);   // v2.18 M5：终态后刷新组头总耗时
   aiToolScroll();
 }
 function aiToolAbortRound(reason) {
@@ -6532,7 +6796,9 @@ function aiToolAbortRound(reason) {
       if (card.state === 'call' || card.state === 'await') {
         card.state = aiToolState('aborted');
         card.reason = reason || '';
+        card.t1 = Date.now();   // v2.18 M5：中断同样结算（否则组头永久卡「进行中」）
         aiToolPaint(card);
+        if (card.group) aiToolGroupRefresh(card.group);
       }
     });
   }
@@ -6709,7 +6975,10 @@ function approveRender() {
 
     const meta = document.createElement('div');
     meta.className = 'approve-meta';
-    meta.appendChild(approveMetaRow('工具', st.parts.name || st.name));
+    // v2.18 M5（V18-04）：工具名 / 用途 与「工具元数据卡」同源（同一份 catalog 快照）
+    const tmeta = aiToolMetaLookup(st.name, st.parts);
+    meta.appendChild(approveMetaRow('工具', aiToolDisplayName(tmeta, st.parts.name || st.name)));
+    meta.appendChild(approveMetaRow('用途', (tmeta && tmeta.summary) ? tmeta.summary : '（未提供用途说明）'));
     meta.appendChild(approveMetaRow('来源', st.parts.sourceText || '未知来源'));
     if (st.risk.impact) meta.appendChild(approveMetaRow('影响', st.risk.impact));
     desc.appendChild(meta);
@@ -7306,6 +7575,10 @@ el('ai-collapse').addEventListener('click', () => setAiPaneState('rail'));
   const railQuick = el('ai-rail-quick');
   if (railQuick) railQuick.addEventListener('click', () => setAiPaneState('expanded'));
 }
+// v2.18 M5（V18-09）：AI 专属工具栏「做壳」—— 展开态右缘活动栏渲染（入口清单见 AI_ACT_ITEMS）
+renderAiActs();
+// v2.18 M5（V18-04）：工具元数据预热（一次 IPC）；失败静默（各处回退裸 wire 名）
+aiToolMetaEnsure();
 // v2.16 M5-b1 C3：左缘分隔条拖宽 + 窄窗保护触发链
 //   · pointerdown/move/up 挂 window（指针移出分隔条不丢手势；drag 会话状态短路空闲期）
 //   · resize 触发窄窗重判（applyAiNarrow 自身在「实际变化」时才补触发图表重排）

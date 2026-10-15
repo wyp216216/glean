@@ -1311,6 +1311,119 @@ body.side-tab-recent #search-pane { display: none; }
 .CodeMirror.readonly .CodeMirror-cursor { visibility: hidden; }
 /* ===== /v2.18 M4 ===== */
 
+/* ===== v2.18 M5：工具元数据卡 + 执行时间线 + 输入区大气化 + AI 工具栏 ===== */
+
+/* ---- V18-03：执行时间线片段（挂在既有 .ai-tool 上，不新建时间线 DOM 体系） ---- */
+.ai-tool-se {
+  flex: none;
+  font-size: 10px;
+  line-height: 1.4;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+.ai-tool-se[data-se='read']    { color: var(--text-dim); }
+.ai-tool-se[data-se='write']   { color: var(--warning); border-color: var(--warning); }
+.ai-tool-se[data-se='network'] { color: var(--warning); border-color: var(--warning); }
+.ai-tool-se[data-se='danger']  { color: var(--danger); border-color: var(--danger); }
+.ai-tool-ms {
+  flex: none;
+  font-size: 10px;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.ai-tool-group-time {
+  font-size: 10px;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- V18-04：工具元数据卡（渲染在共享大弹窗内） ---- */
+.tool-meta-wrap { display: flex; flex-direction: column; gap: 10px; max-height: 60vh; overflow-y: auto; }
+.tool-meta-empty { font-size: 12px; color: var(--text-dim); line-height: 1.8; }
+.tool-meta-card { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; background: var(--bg); }
+.tool-meta-head { display: flex; align-items: center; gap: 8px; }
+.tool-meta-name { font-size: 13px; font-weight: 600; color: var(--text); }
+.tool-meta-se {
+  margin-left: auto;
+  flex: none;
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  color: var(--text-dim);
+}
+.tool-meta-se[data-se='write']   { color: var(--warning); border-color: var(--warning); }
+.tool-meta-se[data-se='network'] { color: var(--warning); border-color: var(--warning); }
+.tool-meta-se[data-se='danger']  { color: var(--danger); border-color: var(--danger); }
+.tool-meta-summary { font-size: 12px; color: var(--text); line-height: 1.7; margin-top: 6px; }
+.tool-meta-examples { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+.tool-meta-k { font-size: 10px; color: var(--text-dim); letter-spacing: 0.5px; }
+.tool-meta-eg {
+  font-size: 11px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text);
+  cursor: pointer;
+}
+.tool-meta-eg:hover { border-color: var(--accent); color: var(--accent); }
+.tool-meta-eg:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tool-meta-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.tool-meta-kv { display: inline-flex; align-items: baseline; gap: 4px; }
+.tool-meta-v { font-size: 10px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+
+/* ---- V18-09：AI 专属工具栏（展开态右缘活动栏；本批做壳） ----
+   与 rail 态 .ai-rail 是两块：.ai-acts 只在「展开态且非窄窗」出现，
+   绝对定位脱离 flex 流（避免把 #ai-pane 的 column 布局顶成底部横条）。宽度与左 rail 同源 --rail。 */
+.ai-acts {
+  display: none;
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: var(--rail);
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 0;
+  border-left: 1px solid var(--line);
+  background: var(--panel);
+  z-index: 2;
+}
+body[data-ai-state='expanded']:not(.ai-narrow) #ai-pane .ai-acts { display: flex; }
+body[data-ai-state='expanded']:not(.ai-narrow) #ai-pane { padding-right: var(--rail); }
+.ai-acts .ai-act {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+  line-height: 1;
+  color: var(--dim);
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  user-select: none;
+}
+.ai-acts .ai-act:hover { background: var(--accent-soft); color: var(--text); }
+.ai-acts .ai-act:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* ===== v2.18 M5：END ===== */
+
 /* rail 顶部「库切换」入口（#rail-lib）——独立 .rail-lib 类（**不复用 .rail-tab**：避免污染「标签数」语义
    与该类断言面，清单 §3.1 E6）。形态 = 当前库首字（无库回落 ≡），与标签同尺寸族、下留 6px 与标签区分。 */
 .rail-lib {
@@ -2880,16 +2993,23 @@ body.ai-narrow #ai-pane .ai-dock-divider { display: none; }
 .ai-hist-msg.user { background: var(--accent-soft); color: var(--text); }
 .ai-hist-msg.assistant { background: var(--panel); border: 1px solid var(--line); color: var(--text); }
 .ai-input-row { display: flex; gap: 6px; align-items: flex-end; }
+/* v2.18 M5（V18-08）：输入区「大气化」—— 尺寸按总表 §2.1 期望值表逐项落地
+   （字号 12→14 / 内距 6px 8px→10px 12px / 圆角 7→10 / 新增 3 行起步高度，聚焦增至 5 行、失焦回落） */
 .ai-input-row textarea {
   flex: 1;
   resize: none;
-  font-size: 12px;
+  font-size: 14px;
   line-height: 1.6;
+  min-height: 66px;
   background: var(--bg);
   color: var(--text);
   border: 1px solid var(--line);
-  border-radius: 7px;
-  padding: 6px 8px;
+  border-radius: 10px;
+  padding: 10px 12px;
+  transition: min-height var(--motion-fold) var(--ease-inout);
+}
+.ai-input-row textarea:focus {
+  min-height: 110px;
 }
 /* diff 预览卡片：AI 结果先看后落盘，三键（替换 / 插入 / 丢弃） */
 .ai-diff { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--bg); }

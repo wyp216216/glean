@@ -296,6 +296,11 @@
         <button data-act="summarize" title="提炼要点">总结</button>
         <button data-act="translate" title="中英互译">翻译</button>
       </div>
+      <!-- v2.18 M5（V18-09）：AI 专属工具栏（展开态右缘活动栏）＝ AI 面板的活动栏。
+           做壳期：入口清单由 renderer.js 的 AI_ACT_ITEMS 渲染、点击**复用既有函数**；
+           顶排 #ai-agent-row 的按钮本期不迁移（随二期），两处入口先并存。
+           ★ 与 rail 态 .ai-rail 是两块（互不干扰）：.ai-rail 只在折叠态出现。 -->
+      <div id="ai-acts" class="ai-acts" role="toolbar" aria-label="AI 工具栏"></div>
       <div id="ai-log" class="ai-log"></div>
       <div class="ai-foot">
         <div id="ai-scope" class="ai-scope">作用域：未选中（整篇）</div>
