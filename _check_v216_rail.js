@@ -22,7 +22,11 @@
  *   D ★ v2.18 M1：rail 骨架（#activity-rail 为 #shell-row 首子项）+ 圆标条退役（反向钉）+
  *     「文档」悬停浮层 #doc-peek（renderDocPeek / docDotTitle：显示集口径 / .on / 首字 / .g / 复用 openFile）
  *   E CSS：zero 字面色值 / 既有字号档 / rail 宽 48px（--rail）/ 浮层可滚 / 1 档紧凑化退役（反向钉）/ #type-dock DOM 未动
- *   F 文案同步 + --sidebar-w 264px + M5-a 反向钉（#fab 退役）
+ *   F 文案同步 + --sidebar-w 264px + M5-a 反向钉（旧悬浮球退役）；
+ *     ★ v2.18 M9 语义补记：悬浮球以 **#bubble** 形态回归（命名不复用 fab 词干）——
+ *       F 段全部反向钉**逐条保留不改**（源码零 fab* 标识符仍成立），M9 的新面在 I 段正向着钉。
+ *   I ★ v2.18 M9 新增面：悬浮球回归（#bubble）—— DOM / 单一真源（CAPS 只列 id，label·run 取自 CMD_ITEMS）/
+ *     关闭逻辑自持（不走 closeFloat，同步显隐、ring-on 唯一加唯一减）/ 位置记忆 / 双端默认 + 开关 / CSS 四红线 / zen 守卫
  *   G ★ 有牙自证（多处，原样 PASS / 变异 FAIL，变异全局替换 + 缩进无关）
  *   H ★ v2.18 M2 新增面：T2 搜索面板化（#search-pane 同级 / applySideTab 互斥 / RAIL_TABS 含 search /
  *     Ctrl+Shift+F 与命令改指 gotoSearchTab）+ rail 库入口（新 id/class、切库单一真源）+ a11y
@@ -399,7 +403,7 @@ hasTeeth('E6 1 档 #type-dock 紧凑化零残留（反向钉·全文件）',
   S, repAll(S, 'body.sidebar-collapsed .activity-rail { display: none; }', 'body.sidebar-collapsed .activity-rail { display: none; }\nbody.sidebar-rail #type-dock { padding: 8px 0 4px; }'));
 
 // ============================================================================
-section('F. 文案同步 + 宽度不动 + M5-a 反向钉（#fab 退役）');
+section('F. 文案同步 + 宽度不动 + M5-a 反向钉（旧悬浮球退役；v2.18 M9 以 #bubble 回归 → 见 I 段）');
 // ============================================================================
 ok(/label: '侧边栏 三档切换'/.test(R), 'F1 SHORTCUTS 的 Ctrl+\\ 文案 = 侧边栏 三档切换');
 ok(/\{ id: 'sidebar',[\s\S]{0,150}?run: \(\) => toggleSidebar\(\)/.test(R), 'F2 ★ CMD_ITEMS「侧栏」项在场且转调 toggleSidebar()');
@@ -783,8 +787,202 @@ const AST = sliceBetween(R, 'function applySideTab() {', '\n}\n');
 }
 
 // ============================================================================
+section('I. ★ v2.18 M9 新增面：悬浮球回归（#bubble）');
+// ============================================================================
+// 总规划 §2 M9 五条交付判据逐条落断言；§3 B 组结论 = 既有 FAB 反向钉**逐条不删不改**
+//   （命名切 `bubble` 后「renderer.js / index.html / styles.css 零 fab* 标识符」仍成立），
+//   语义变更登记见 docs/v2.18/v2.18 M9 交付包.md §8。
+// 切片一律走**整行标记区**（禁相邻函数名）；谓词一律先剥注释（codeOnly 口径 = jsNC/cssNC）。
+const M9A = '/* v2.18 M9_BUBBLE_BEGIN */';
+const M9B = '/* v2.18 M9_BUBBLE_END */';
+const M9RAW = sliceBetween(R, M9A, M9B);
+const M9CODE = jsNC(M9RAW);
+const CAPSA = '/* v2.18 M9_BUBBLE_CAPS_BEGIN */';
+const CAPSB = '/* v2.18 M9_BUBBLE_CAPS_END */';
+const CAPSRAW = sliceBetween(R, CAPSA, CAPSB);
+const CAPSCODE = jsNC(CAPSRAW);
+const M9CSSA = '/* ===== v2.18 M9：';
+const M9CSSB = '/* ===== /v2.18 M9 ===== */';
+const M9CSSRAW = sliceBetween(S, M9CSSA, M9CSSB);
+const M9CSS = cssNC(M9CSSRAW);
+
+// ---- I-A DOM（index.html 三件 + 语义标签）----
+{
+  const HN = htmlNC(H);
+  ok(HN.indexOf('id="bubble"') >= 0 && HN.indexOf('id="bubble-ball"') >= 0 && HN.indexOf('id="bubble-ring"') >= 0,
+    'I1 ★ M9：index.html 悬浮球三件齐备（#bubble / #bubble-ball / #bubble-ring）');
+  ok(/<button type="button" id="bubble-ball"/.test(HN),
+    'I2 球体用真 <button>（语义标签红线：有语义标签就不得用 div 承接点击）');
+  ok(/id="bubble-ring"[^>]*role="toolbar"/.test(HN) && /aria-haspopup="true"/.test(HN) && /aria-expanded="false"/.test(HN),
+    'I3 a11y：环是 role=toolbar、球体 aria-haspopup + aria-expanded 初态 false');
+}
+
+// ---- I-B 单一真源：BUBBLE_CAPS 只列 id，label/run 运行期从 CMD_ITEMS 解析 ----
+{
+  ok(CAPSRAW.length > 60, 'I4 ★ 找到 BUBBLE_CAPS 标记区（起止哨兵齐备）', 'len=' + CAPSRAW.length);
+  ok(!/\blabel\s*:/.test(CAPSCODE) && !/\brun\s*:/.test(CAPSCODE) && !/\bhint\s*:/.test(CAPSCODE),
+    'I5 ★★ 单一真源：CAPS 标记区内**零 label / 零 run / 零 hint**（不允许第二套动作表）',
+    /\blabel\s*:/.test(CAPSCODE) ? '命中 label:' : (/\brun\s*:/.test(CAPSCODE) ? '命中 run:' : 'clean'));
+  ok(/const BUBBLE_CAPS = \[/.test(CAPSCODE) && (CAPSCODE.match(/'[a-z-]+'/g) || []).length >= 4,
+    'I6 CAPS 是 id 字符串数组（至少 4 项）',
+    'n=' + ((CAPSCODE.match(/'[a-z-]+'/g) || []).length));
+  // ★ 能力替身正向钉：CAPS 每个 id 必须在现役 CMD_ITEMS 里解析得到（id 打错 → 环静默少一项）
+  const CMDB = sliceBetween(R, 'const CMD_ITEMS = [', '\n];');
+  const CMDIDS = (CMDB.match(/id: '([^']+)'/g) || []).map((s) => s.replace(/id: '|'/g, ''));
+  const CAPIDS = (CAPSCODE.match(/'(?!const)([a-z-]+)'/g) || []).map((s) => s.replace(/'/g, ''));
+  const missing = CAPIDS.filter((id) => CMDIDS.indexOf(id) < 0);
+  ok(CMDB.length > 500 && missing.length === 0,
+    'I7 ★ 能力替身：BUBBLE_CAPS 逐 id 在现役 CMD_ITEMS 中可解析（零丢失、零拼错）',
+    'capIds=' + CAPIDS.length + ' 未命中=' + (missing.join(',') || '无'));
+  ok(/CMD_ITEMS\.find\(\(x\) => x\.id === id\)/.test(M9CODE),
+    'I8 ★ 渲染期按 id 从 CMD_ITEMS 解析（不复制动作实现）');
+  ok(/b\.textContent = it\.label;/.test(M9CODE),
+    'I9 ★ 环内文案取自 CMD_ITEMS 的 label（不是 CAPS 里写死的第二份文案）');
+}
+
+// ---- I-C 关闭逻辑：规避 closeFloat 缺陷，同步显隐、唯一开态 ----
+{
+  ok(M9RAW.length > 1200, 'I10 ★ M9 段非空（后续否定断言的前提，防「段为空 → 恒真假绿」）', 'len=' + M9RAW.length);
+  ok(!/closeFloat\(/.test(M9CODE),
+    'I11 ★★ 关闭逻辑不走 closeFloat（规避其已知「重入 + gen 校验 → 元素永久卡可见」缺陷）');
+  ok(!/is-closing|__closeGen|__closing/.test(M9CODE),
+    'I12 ★★ M9 段内零 closeFloat 状态机痕迹（is-closing / __closeGen / __closing）');
+  ok((M9CODE.match(/classList\.add\('ring-on'\)/g) || []).length === 1
+    && (M9CODE.match(/classList\.remove\('ring-on'\)/g) || []).length === 1,
+    'I13 ★ 环的显隐唯一真源：ring-on 唯一加（show）+ 唯一减（hide）');
+  ok(/function showBubbleRing\(\) \{/.test(M9CODE) && /function hideBubbleRing\(\) \{/.test(M9CODE)
+    && /bubbleEl\.classList\.remove\('ring-on'\);/.test(M9CODE),
+    'I14 ★ hideBubbleRing 第一句即落终态（「状态清除第一步」：先落终态再做收尾）');
+}
+
+// ---- I-D 位置记忆 ----
+{
+  ok(/const p = settings && settings\.bubblePos;/.test(M9CODE),
+    'I15 ★ 位置真源：读 settings.bubblePos');
+  ok((M9CODE.match(/persist\(\{ bubblePos: pos \}\);/g) || []).length === 1,
+    'I16 ★ 拖拽结束才写盘一次（持久化调用恰好 1 处，拖动期不逐帧写 settings）',
+    'n=' + ((M9CODE.match(/persist\(\{ bubblePos: pos \}\);/g) || []).length));
+  ok(!/persist\(/.test(M9CODE.replace(/persist\(\{ bubblePos: pos \}\);/, '')),
+    'I17 ★ M9 段内除 bubblePos 外无其它持久化调用（不越界改别人的设置键）');
+}
+
+// ---- I-E 默认开 + 开关 ----
+{
+  ok(/bubbleOn: true,/.test(M), 'I18 ★ main.js defaults：bubbleOn 默认 true（判据⑤ 默认开启）');
+  ok(/bubbleOn: true,/.test(R), 'I19 ★ renderer settings 初值：bubbleOn 默认 true（init 前访问安全）');
+  ok(/chkControl\('悬浮球'/.test(R), 'I20 ★★ 提供关闭开关：renderThemePanel 有「悬浮球」勾选项');
+  ok(/bubbleEl\.classList\.toggle\('hidden', !on\);/.test(M9CODE),
+    'I21 本体显隐唯一收口 = applyBubble()（classList.toggle hidden）');
+}
+
+// ---- I-F CSS ----
+{
+  ok(M9CSSRAW.length > 800, 'I22 ★ 找到 v2.18 M9 样式段（哨兵齐备）', 'len=' + M9CSSRAW.length);
+  ok(/\.bubble-ball \{/.test(M9CSS) && /\.bubble-ring \{/.test(M9CSS) && /\.bubble-item \{/.test(M9CSS),
+    'I23 球体 / 环 / 条目三条样式齐备');
+  ok(!LITCOLOR_RE.test(M9CSS),
+    'I24 ★ 零字面色值（18 主题红线：全走变量表）',
+    LITCOLOR_RE.test(M9CSS) ? '命中: ' + (M9CSS.match(LITCOLOR_RE) || [])[0] : 'clean');
+  const DUR = (M9CSS.match(/\b\d+(?:\.\d+)?m?s\b/g) || []).filter((d) => d !== '0s');
+  ok(DUR.length === 0,
+    'I25 ★ 零裸时长（时长/缓动只走 --motion-* / --ease-* Token；仅允许 0s 归零）',
+    '裸值=' + (DUR.join(',') || '无'));
+  const FTS = (M9CSS.match(/font-size:\s*(\d+)px/g) || []).map((s) => s.match(/(\d+)px/)[1]);
+  const BADFT = FTS.filter((n) => ['10', '11', '12', '13', '15'].indexOf(n) < 0);
+  ok(BADFT.length === 0, 'I26 ★ 只用既有字号档（10/11/12/13/15）', 'bad=' + (BADFT.join(',') || '无'));
+  ok(/body\[data-zen='on'\] #bubble \{ display: none; \}/.test(M9CSS),
+    'I27 ★ zen（无干扰）下悬浮球不出现（与 #doc-peek / #rail-lib-peek 的 zen 守卫同口径）');
+  ok(/\bbubble-(ball|item|ring|aura)\b|--bubble-inset/.test(M9CSS) && !/\bfab-/i.test(M9CSS),
+    'I28 ★ M9 样式段命名全走 bubble（零 fab 词干；旧族反向钉继续成立）');
+}
+
+// ---- I-J 悬停宽限窗（真机探针抓到的真实缺陷：球与条目之间的空白带）----
+{
+  ok(/const BUBBLE_HIDE_GRACE = \d+;/.test(M9CODE),
+    'I29 ★ 存在收环宽限常量 BUBBLE_HIDE_GRACE（球与条目之间的空白带需要宽限窗）');
+  ok(/bubbleEl\.addEventListener\('mouseleave', scheduleBubbleHide\);/.test(M9CODE),
+    'I30 ★★ mouseleave **不直接**收环（直接收 → 鼠标扫过空白就收 → 环内条目永远点不到）');
+  ok(/bubbleEl\.addEventListener\('mouseenter', cancelBubbleHide\);/.test(M9CODE),
+    'I31 ★ 重新进入「球或环」即取消宽限（从空白扫到条目上时靠这条把环留住）');
+  ok(/if \(bubbleDrag\) return;/.test(M9CODE)
+    && /bubblePtr\.x === bubbleHidePtr\.x/.test(M9CODE)
+    && /showBubbleRing\(\);/.test(M9CODE),
+    'I31b ★★ 球的 mouseenter 两道守卫：拖拽中不展开 + 「指针没动」的伪 enter 不展开');
+  ok(/function hideBubbleRing\(\) \{[\s\S]{0,220}?clearTimeout\(bubbleHideTimer\);/.test(M9CODE),
+    'I32 ★ hideBubbleRing 收尾先清宽限 timer（防陈旧 timer 事后又收一次）');
+  ok(!/closeFloat\(/.test(M9CODE) && !/scheduleFabClose/.test(M9CODE),
+    'I33 ★ 宽限窗不是 closeFloat 那类状态机（单 timer + clearTimeout；也不复活旧族命名）');
+}
+
+// ---- I-K 指针真源 + 伪事件免疫（真机探针二轮抓到的两个缺陷：环凭空收起 / 拖拽后环自己冒出）----
+{
+  ok(/bubblePtr = \{ x: e\.clientX, y: e\.clientY \};/.test(M9CODE),
+    'I34 ★★ 指针坐标真源：onBubbleMove 每次都记 bubblePtr（收环复核与伪 enter 判别共用一份）');
+  ok(/\b(?:let|const) bubbleHidePtr = /.test(M9CODE)
+    && /bubbleHidePtr = bubblePtr \? \{ x: bubblePtr\.x, y: bubblePtr\.y \} : null;/.test(M9CODE),
+    'I37 ★ hideBubbleRing 收尾记下收起时的指针坐标（伪 enter 判别的基准）');
+  ok(/function bubbleInScope\(\)/.test(M9CODE)
+    && /bubbleRingEl\.querySelectorAll\('\.bubble-item'\)/.test(M9CODE)
+    && /Math\.hypot\(/.test(M9CODE),
+    'I35 ★★ 环作用域从 DOM 实测（球心→各条目中心距离 + 条目半径）—— 几何真源仍只在 CSS --r，不落 JS 常量');
+  ok(/if \(bubbleInScope\(\)\) return;/.test(M9CODE),
+    'I36 ★★ 宽限窗到点先复核：指针其实还在球/环作用域内 → 不收（治「指针静置却收到伪 mouseleave → 环凭空收起」）');
+  ok(/if \(!bubbleDrag\) \{/.test(M9CODE)
+    && /if \(bubbleRingOn\(\)\) \{/.test(M9CODE)
+    && /if \(bubbleInScope\(\)\) cancelBubbleHide\(\); else scheduleBubbleHide\(\);/.test(M9CODE),
+    'I38 ★★ 收环由「指针真实移动」驱动（pointermove 天然不产生伪事件 → 免疫 hover 抖动）');
+}
+
+// ---- I-G 有牙自证（7 条）----
+hasTeeth('I5 CAPS 区内禁 label/run（第二套动作表须翻红）',
+  (src) => !/\blabel\s*:/.test(jsNC(sliceBetween(src, CAPSA, CAPSB))),
+  R, repAll(R, "const BUBBLE_CAPS = ['search',", "const BUBBLE_CAPS = ['search', label: 'x',"));
+hasTeeth('I11 关闭逻辑不走 closeFloat',
+  (src) => !/closeFloat\(/.test(jsNC(sliceBetween(src, M9A, M9B))),
+  R, repAll(R, "bubbleEl.classList.add('ring-on');", "closeFloat(bubbleEl);\nbubbleEl.classList.add('ring-on');"));
+hasTeeth('I16 拖拽落盘唯一一处',
+  (src) => (jsNC(sliceBetween(src, M9A, M9B)).match(/persist\(\{ bubblePos: pos \}\);/g) || []).length === 1,
+  R, repAll(R, 'persist({ bubblePos: pos });', 'void 0;'));
+hasTeeth('I18 main.js bubbleOn 默认 true',
+  (src) => /bubbleOn: true,/.test(src),
+  M, repAll(M, 'bubbleOn: true,', 'bubbleOn: false,'));
+hasTeeth('I20 悬浮球开关在场',
+  (src) => /chkControl\('悬浮球'/.test(src),
+  R, repAll(R, "chkControl('悬浮球'", "chkControl('悬浮球OFF'"));
+hasTeeth('I24 M9 段零字面色值',
+  (src) => !LITCOLOR_RE.test(cssNC(sliceBetween(src, M9CSSA, M9CSSB))),
+  S, repAll(S, '.bubble-ball {', '.bubble-ball { background: #123456;'));
+hasTeeth('I1 index.html 悬浮球三件齐备',
+  (src) => {
+    const n = htmlNC(src);
+    return n.indexOf('id="bubble"') >= 0 && n.indexOf('id="bubble-ball"') >= 0 && n.indexOf('id="bubble-ring"') >= 0;
+  },
+  H, repAll(H, '<div id="bubble-ring" class="bubble-ring"', '<div class="bubble-ring"'));
+hasTeeth('I27 zen 下悬浮球隐藏',
+  (src) => /body\[data-zen='on'\] #bubble \{ display: none; \}/.test(cssNC(src)),
+  S, repAll(S, "body[data-zen='on'] #bubble { display: none; }", "body[data-zen='on'] #bubble { display: block; }"));
+hasTeeth('I30 mouseleave 走宽限窗（直连收环须翻红）',
+  (src) => /bubbleEl\.addEventListener\('mouseleave', scheduleBubbleHide\);/.test(jsNC(sliceBetween(src, M9A, M9B))),
+  R, repAll(R, "bubbleEl.addEventListener('mouseleave', scheduleBubbleHide);", "bubbleEl.addEventListener('mouseleave', hideBubbleRing);"));
+hasTeeth('I29 宽限常量在场',
+  (src) => /const BUBBLE_HIDE_GRACE = \d+;/.test(jsNC(sliceBetween(src, M9A, M9B))),
+  R, repAll(R, 'const BUBBLE_HIDE_GRACE = 350;', 'const BUBBLE_HIDE_GRACE_X = 350;'));
+hasTeeth('I34 指针坐标真源在场（删掉须翻红）',
+  (src) => /bubblePtr = \{ x: e\.clientX, y: e\.clientY \};/.test(jsNC(sliceBetween(src, M9A, M9B))),
+  R, repAll(R, 'bubblePtr = { x: e.clientX, y: e.clientY };', 'void 0;'));
+hasTeeth('I36 到点复核（改成直接收环须翻红）',
+  (src) => /if \(bubbleInScope\(\)\) return;/.test(jsNC(sliceBetween(src, M9A, M9B))),
+  R, repAll(R, 'if (bubbleInScope()) return;', 'void 0;'));
+hasTeeth('I38 pointermove 驱动收环（整段删掉须翻红）',
+  (src) => /if \(!bubbleDrag\) \{/.test(jsNC(sliceBetween(src, M9A, M9B))),
+  R, repAll(R, 'if (!bubbleDrag) {', 'if (false) {'));
+hasTeeth('I31b 伪 enter 守卫（放宽成无守卫须翻红）',
+  (src) => /bubblePtr\.x === bubbleHidePtr\.x/.test(jsNC(sliceBetween(src, M9A, M9B))),
+  R, repAll(R, 'if (bubbleHidePtr && bubblePtr && bubblePtr.x === bubbleHidePtr.x && bubblePtr.y === bubbleHidePtr.y) return;', 'void 0;'));
+
+// ============================================================================
 console.log('\n============================================');
-console.log('  侧栏折叠门禁（v2.16 M3-a + v2.18 M1/M2 重基线）：' + pass + ' 通过 / ' + fail + ' 失败（有牙自证 ' + teeth + ' 处，skip ' + skip + '）');
+console.log('  侧栏折叠门禁（v2.16 M3-a + v2.18 M1/M2/M9 重基线）：' + pass + ' 通过 / ' + fail + ' 失败（有牙自证 ' + teeth + ' 处，skip ' + skip + '）');
 if (fail) { console.log('失败项：'); fails.forEach((f) => console.log('  - ' + f)); }
 console.log('============================================');
 process.exit(fail === 0 ? 0 : 1);

@@ -13083,6 +13083,12 @@ function bubbleItems() {
 }
 function bubbleRingOn() { return !!(bubbleEl && bubbleEl.classList.contains('ring-on')); }
 
+// ★ 指针坐标真源（声明**必须**在下方 hideBubbleRing / scheduleBubbleHide / onBubbleMove 之前 —— 三者都读它）：
+//   bubblePtr     = 最后一次 pointermove 的视口坐标
+//   bubbleHidePtr = 上一次**显式收起**时的指针坐标（用来识别「指针根本没动」的伪 mouseenter）
+let bubblePtr = null;
+let bubbleHidePtr = null;
+
 function renderBubbleRing() {
   if (!bubbleRingEl) return;
   bubbleRingEl.innerHTML = '';
@@ -13099,9 +13105,20 @@ function renderBubbleRing() {
     b.setAttribute('aria-label', it.label);
     b.style.setProperty('--a', (180 + i * step) + 'deg');
     b.style.setProperty('--i', String(i));
-    b.addEventListener('click', () => {
-      hideBubbleRing();
+    b.addEventListener('click', (e) => {
+      if (e && e.stopPropagation) e.stopPropagation(); // ★ 环内点击不冒泡到「环外点击收环」的 document 监听
+      // ★★ 顺序是**硬契约**：**先执行动作，再收环**。
+      //   反了会静默失效 —— hideBubbleRing 里 renderBubbleRing 会把条目整批重建（或 detach），
+      //   动作里的 `el('btn-theme').click()` 产出的 click 事件就**不被派发**（target 不在文档树里）
+      //   → 点了没反应（真机探针 D4 实测：trace 里只剩 hideBubbleRing，动作那一段整段消失）。
+      //   ★ 收环放最后还有一个好处：动作自己开弹窗/切面板时，环已经可以让位。
+      //   顺带记下「这条监听器属于哪个元素」，供收环前的自检锚点使用。
+      if (bubbleEl && b.isConnected === false) { hideBubbleRing(); return; } // 已被重建 → 本次点击作废
+      if (window.__m9trace) window.__m9trace.push('A click 监听器进入 cmd=' + it.id);
       try { it.run(); } catch (err) { reportDiag('bubble', err && err.message); }
+      if (window.__m9trace) window.__m9trace.push('B 动作后');
+      hideBubbleRing();                // ★ 收环放最后（见上）
+      if (window.__m9trace) window.__m9trace.push('C 收环后');
     });
     bubbleRingEl.appendChild(b);
   });
@@ -13110,16 +13127,70 @@ function renderBubbleRing() {
 function showBubbleRing() {
   if (!bubbleEl || zenActive()) return;
   if (!bubbleItems().length) return;  // 无可执行动作 → 不展开空环
-  renderBubbleRing();
-  bubbleEl.classList.add('ring-on');
+  // ★★ **已展开就不重建**。反例（真机探针实测）：mouseenter 会随指针在球/环上的移动反复触发，
+  //   若每次都 renderBubbleRing()（innerHTML = '' 全量重建），就会在用户正要点击时把条目**换掉**
+  //   → 点击落在旧节点、监听器挂在新节点 → 「点了没反应」（D4 红）。
+  //   重建只在「未展开 → 展开」这一次发生（动作清单随 mode 变化由 hide 后再 show 覆盖）。
+  if (!bubbleEl.classList.contains('ring-on')) {
+    renderBubbleRing();
+    bubbleEl.classList.add('ring-on');
+  }
   if (bubbleBallEl) bubbleBallEl.setAttribute('aria-expanded', 'true');
 }
 function hideBubbleRing() {
   if (!bubbleEl) return;
+  if (bubbleHideTimer) { clearTimeout(bubbleHideTimer); bubbleHideTimer = 0; }
   bubbleEl.classList.remove('ring-on'); // ★ 「状态清除第一步」：先落终态，再做收尾
   if (bubbleBallEl) bubbleBallEl.setAttribute('aria-expanded', 'false');
+  bubbleHidePtr = bubblePtr ? { x: bubblePtr.x, y: bubblePtr.y } : null; // ★ 伪 enter 判别的基准
 }
 function toggleBubbleRing() { if (bubbleRingOn()) hideBubbleRing(); else showBubbleRing(); }
+
+/* v2.18 M9_BUBBLE_HIDE_BEGIN */
+// 收环判据（宽限窗 + 指针位置复核）。★ 真机探针抓到的两个缺陷都落在这段：
+//   ① 空白带：条目由 transform 摆到半径 132 处 → 球与条目之间有一段**空白**。鼠标从球移向条目时
+//      会短暂扫过空白，命中链里没有 #bubble → #bubble 的 mouseleave 触发；若一离开就收环，
+//      **条目永远点不到**。故 mouseleave 不直接收环，只排一个宽限计时。
+//   ② 伪 mouseleave：隐藏窗口 / 合成环境下会派发「指针其实没动」的 mouseleave
+//      （实测：鼠标静置球心 1.15s 后收到一次，而 elementFromPoint 始终返回球体）→
+//      若按「有 leave 就收」处理，环会**凭空消失**。
+//   故宽限窗到点后**复核指针位置**：最后一次已知指针仍在「球 ∪ 环」的实测作用域内 → 视为抖动，不收。
+//   ★ 不用 :hover 复核（它与 mouseleave 同步，分辨不出伪影）；一律走几何实测。
+//   ★ 这不是 closeFloat 那类状态机：单个 timer + clearTimeout，且 hideBubbleRing 收尾先清 timer。
+const BUBBLE_HIDE_GRACE = 350; // ms，宽限窗（> 常见鼠标移速下穿越球与条目之间空白带所需）
+let bubbleHideTimer = 0;
+function cancelBubbleHide() {
+  if (bubbleHideTimer) { clearTimeout(bubbleHideTimer); bubbleHideTimer = 0; }
+}
+// 指针是否仍在「球体 ∪ 动作环」的实测作用域内。
+//   ★ 球心与半径**全部从 DOM 实测**（球心 → 各条目中心距离 + 条目自身半径），
+//     不把环半径落成 JS 常量 —— 几何真源仍然只在 styles.css 的 --r。
+function bubbleInScope() {
+  if (!bubbleEl || !bubblePtr) return false;
+  const br = bubbleEl.getBoundingClientRect();
+  if (!(br.width > 0)) return false;
+  const cx = br.left + br.width / 2, cy = br.top + br.height / 2;
+  let limit = br.width / 2 + 8; // 球体自身 + 容差
+  if (bubbleRingEl) {
+    const its = bubbleRingEl.querySelectorAll('.bubble-item');
+    for (let i = 0; i < its.length; i++) {
+      const r = its[i].getBoundingClientRect();
+      if (!(r.width > 0)) continue;
+      const d = Math.hypot(r.left + r.width / 2 - cx, r.top + r.height / 2 - cy) + Math.max(r.width, r.height) / 2;
+      if (d > limit) limit = d;
+    }
+  }
+  return Math.hypot(bubblePtr.x - cx, bubblePtr.y - cy) <= limit;
+}
+function scheduleBubbleHide() {
+  cancelBubbleHide();
+  bubbleHideTimer = setTimeout(() => {
+    bubbleHideTimer = 0;
+    if (bubbleInScope()) return; // ★ 到点复核：指针其实还在球/环作用域内 → 是伪 leave，不收
+    hideBubbleRing();
+  }, BUBBLE_HIDE_GRACE);
+}
+/* v2.18 M9_BUBBLE_HIDE_END */
 
 /* v2.18 M9_BUBBLE_POS_BEGIN */
 // 位置真源 settings.bubblePos = { left, top }（视口坐标，球体左上角）| null（默认右下角，CSS 兜底）
@@ -13155,7 +13226,18 @@ function onBubbleDown(e) {
   bubbleDrag = { dx: (e.clientX || 0) - r.left, dy: (e.clientY || 0) - r.top, moved: false };
 }
 function onBubbleMove(e) {
-  if (!bubbleDrag || !bubbleEl || !e) return;
+  if (!e) return;
+  // ★ 指针坐标真源：无论拖不拖，都记下最后位置（收环复核 / 伪 enter 判别都读它）
+  bubblePtr = { x: e.clientX, y: e.clientY };
+  if (!bubbleEl) return;
+  if (!bubbleDrag) {
+    // ★ 收环由「指针真实移动」驱动 —— pointermove 只在指针真动时到来，天然免疫
+    //   「指针静置却收到伪 mouseleave」那类合成侧伪影（实测：静置 1.2s 后收到一次 leave）。
+    if (bubbleRingOn()) {
+      if (bubbleInScope()) cancelBubbleHide(); else scheduleBubbleHide();
+    }
+    return;
+  }
   const nx = (e.clientX || 0) - bubbleDrag.dx;
   const ny = (e.clientY || 0) - bubbleDrag.dy;
   if (!bubbleDrag.moved) {
@@ -13202,11 +13284,23 @@ function applyBubble() {
 }
 if (bubbleBallEl) {
   bubbleBallEl.addEventListener('click', onBubbleClick);
-  bubbleBallEl.addEventListener('mouseenter', showBubbleRing); // 滑入展开
+  // 滑入展开 —— 两道守卫（两者都会让环「在不该出现时出现」）：
+  //   ① 拖拽中不展开：拖动时球跟手，指针在球内外的命中链会抖动 → 环被重新弹出来；
+  //   ② 伪 enter 不展开：收起瞬间与当前的指针坐标**完全相同** = 指针根本没动
+  //      （隐藏窗口 / 合成环境的 hover 抖动会反复派发伪 enter/leave）→ 环会「自己冒出来」。
+  bubbleBallEl.addEventListener('mouseenter', () => {
+    cancelBubbleHide();
+    if (bubbleDrag) return;
+    if (bubbleHidePtr && bubblePtr && bubblePtr.x === bubbleHidePtr.x && bubblePtr.y === bubbleHidePtr.y) return;
+    showBubbleRing();
+  });
   bubbleBallEl.addEventListener('pointerdown', onBubbleDown);
 }
 if (bubbleEl) {
-  bubbleEl.addEventListener('mouseleave', hideBubbleRing);     // 子树判定：移出「球 + 环」即收
+  // 移出「球 + 环」→ 排宽限计时收环（**不直接收**：球与条目之间有空白带，直接收会让条目点不到）
+  bubbleEl.addEventListener('mouseleave', scheduleBubbleHide);
+  // 重新进入「球或环」子树 → 取消宽限（从空白扫到条目上时靠这条把环留住）
+  bubbleEl.addEventListener('mouseenter', cancelBubbleHide);
   bubbleEl.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && bubbleRingOn()) {
       e.preventDefault();

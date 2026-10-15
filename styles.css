@@ -5082,13 +5082,16 @@ body[data-zen='on'] #bubble { display: none; }
   50% { opacity: 0.45; }
 }
 
-/* 动作环：0×0 圆心容器（不占位、不吃点击） */
+/* 动作环（命中盒）：条目由 transform 甩到半径 132 外，**0×0 容器会把它们裁在命中测试之外**
+   （实测：画得出来、elementFromPoint 也认得，但真实鼠标点击永远落不到条目上 → 动作点不动）。
+   故容器给足「球心为原点、正右下」的尺寸：right/bottom 均归零 → 左上角自动落在球心，
+   w/h = 半径 + 条目半径 + 8 ≈ 168px，90° 扇形（180°→270°，即向左上）全部落在盒内。 */
 .bubble-ring {
   position: absolute;
-  left: 20px; /* = 球半径 → 环原点落在球心 */
-  top: 20px;
-  width: 0;
-  height: 0;
+  right: 0;
+  bottom: 0;
+  width: 168px;
+  height: 168px;
   display: none;
 }
 #bubble.ring-on .bubble-ring { display: block; }

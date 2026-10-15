@@ -116,7 +116,7 @@ function mkEl(id) {
 
   // ==========================================================================
   section('B. settings 键换代（aiPaneState/aiPaneW）与旧浮层/停靠几何零残留');
-  ok(/aiPaneState: 'expanded',/.test(R) && /aiPaneW: 380 \};/.test(R),
+  ok(/aiPaneState: 'expanded',/.test(R) && /aiPaneW: 380,/.test(R),
     'M5-b1/默认值：renderer.js init 前默认值兜底（aiPaneState=expanded + aiPaneW=380）');
   ok(/aiPaneState: 'expanded',/.test(Ms) && /aiPaneW: 380,/.test(Ms),
     'M5-b1/默认值：main.js 默认值表加 aiPaneState/aiPaneW（Object.assign 兜底即兼容旧配置，无需迁移）');
@@ -157,8 +157,15 @@ function mkEl(id) {
   ok(/#ai-pane\.ai-dragging \{ transition: none; \}/.test(Cs),
     'M5-b1/CSS：拖动期 #ai-pane.ai-dragging 禁过渡（跟手不迟滞）');
   ok(/body\[data-zen\] #ai-pane/.test(Cs), 'M5-b1/护栏：禅模式隐藏清单未动（_check_v216_m44 D2）');
-  ok(/\.ai-head \{[\s\S]{0,300}?height: 44px;/.test(Cs) && !/cursor:\s*grab/.test(Cs),
-    'M5-b1/CSS：头部改 44px 标题栏，grab/grabbing 拖拽光标整组退役');
+  // ★ 反向钉口径收紧（v2.18 M9）：原谓词 `!/cursor:\s*grab/.test(Cs)` 扫**整个 styles.css**，
+  //   属于「谓词范围过大」—— v2.18 M9 的悬浮球拖拽（.bubble-ball）合法使用 grab/grabbing 后即假红。
+  //   退役的对象是「**AI 面板**头部那套拖拽光标」，故反向钉只钉 AI 面板作用域（含 .ai-head / #ai-pane）。
+  {
+    const aiCursorSlice = sliceBetween(CSS, 'v2.16 M5-b1：AI 一等栏（body flex 第三栏', '.ai-title {');
+    ok(/\.ai-head \{[\s\S]{0,300}?height: 44px;/.test(Cs) && !/cursor:\s*grab/.test(aiCursorSlice),
+      'M5-b1/CSS：头部改 44px 标题栏，**AI 面板段内** grab/grabbing 拖拽光标整组退役（v2.18 M9 起限定作用域）',
+      'aiSlice=' + aiCursorSlice.length);
+  }
   {
     const slice = sliceBetween(CSS, 'v2.16 M5-b1：AI 一等栏（body flex 第三栏', '.ai-title {');
     ok(slice.length > 1000, 'M5-b1/样式：新 AI 一等栏样式段切到实文（长度下限 1000，防空壳恒真）', 'len=' + slice.length);
