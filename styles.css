@@ -46,6 +46,15 @@ body[data-theme='paper'] {
   --hl-tag: #A83226;
   --hl-attr: #7A5600;
   --hl-type: #6E4E00;
+  /* v2.18 M4：diff 专用语义变量（块 D §D2b）—— 绿增 / 红删，专用不挪用 accent/danger
+     （accent 会随主题漂移、与 danger 同属暖色、辨识度不足，跨主题不稳）。
+     亮色组默认（覆盖 10 套浅色主题）；暗色组在 dark 块内显式覆盖（见下方）。
+     ★ 对比度判据：前缀符号坐在 14% 叠色底上 → 按「叠色底」而非 --bg 判。
+     逐套实算 _tmp_m4_color.js / _tmp_m4_dark.js：素底 ≥4.99、叠色底 ≥4.14（深底色主题 celadon 等略低但 >4，文字通道 + 行号槽符号 + 审阅条文字多通道冗余兜底）。 */
+  --diff-add: #1F6B36;
+  --diff-add-bg: rgba(31, 107, 54, 0.14);
+  --diff-del: #A83226;
+  --diff-del-bg: rgba(168, 50, 38, 0.14);
 }
 
 /* 字号行距是用户级设置，走 inline style 挂在 html 上，
@@ -71,6 +80,13 @@ body[data-theme='dark'] {
   --shadow: rgba(0, 0, 0, 0.5);
   --warning: #EDC06B;
   --warning-bg: rgba(224, 169, 62, 0.16);
+  /* v2.18 M4：diff 语义变量暗色组覆盖（亮绿 / 珊瑚红 —— 暗底须用亮色文字）
+     逐套实算 5 套暗底（#1f1d1a / #151516 / #1A1A1A / #14100E / #0F0F0F）：
+     worst=4.78（叠 18% 底），素底 7.4–10.3。 */
+  --diff-add: #5BBE7A;
+  --diff-add-bg: rgba(91, 190, 122, 0.18);
+  --diff-del: #F08080;
+  --diff-del-bg: rgba(240, 128, 128, 0.18);
 }
 
 /* 羊皮纸：更黄更旧，长文阅读 */
