@@ -162,7 +162,12 @@ hasTeeth('D6 openAiPane 收口',
   R, R.replace('  renderAiRefsRow();\n  openAiPane();', '  renderAiRefsRow();'));
 hasTeeth('D7 askai 默认隐藏',
   (src) => /\.item \.askai \{[\s\S]{0,600}?opacity:\s*0;/.test(cssNC(src)),
-  S, S.replace('  opacity: 0;\n  pointer-events: none;', '  opacity: 1;\n  pointer-events: none;'));
+  // ★ v2.18 T4 共锚修（T4 批实测）：原锚 `'  opacity: 0;\n  pointer-events: none;'` 是**多行裸值串**，
+  //   在 T4 新增 `.item .pinbtn`（同款范式、位置更靠前）后 `String.replace` 只替首处 → 替到了 pinbtn →
+  //   本牙变异变 no-op（pristine===mutated）→ 假红。改锚为**askai 独有**的跨行片段
+  //   （`opacity: 0;` + 紧邻 `pointer-events: none;` + `transform: translateY(3px);`，pinbtn 无 transform 段）。
+  S, S.replace('  opacity: 0;\n  pointer-events: none;\n  transform: translateY(3px);',
+    '  opacity: 1;\n  pointer-events: none;\n  transform: translateY(3px);'));
 hasTeeth('D9 hover 浮现',
   (src) => /\.item:hover \.askai,[\s\S]{0,120}?\{[^}]*opacity:\s*1/.test(cssNC(src)),
   S, S.replace('.item:hover .askai,\n.item.active .askai,\n.item:focus-within .askai { opacity: 1;', '.item:hover .askai,\n.item.active .askai,\n.item:focus-within .askai { opacity: 0;'));
