@@ -1239,6 +1239,63 @@ body.side-tab-recent #search-pane { display: none; }
 .search-pane-input:focus { outline: none; border-color: var(--accent); }
 .search-pane-results { padding: 0 2px; }
 
+/* ===== v2.18 M4：AI 变更内联审阅态（V18-02）=====
+   设计真源：docs/v2.12/v2.12 UI 规范要点.md 块 D（视觉）+ 块 H §H1–§H5（交互细则）
+   覆盖：① 审阅条 #review-bar ② CM diff gutter（块 G 列序）③ 增删行底纹 ④ 只读光标
+   纪律：零字面色值（全走变量表）；只用字号档 10/11/12/13/15px。 */
+#review-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 12px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--text);
+}
+.rv-count { color: var(--text-dim); white-space: nowrap; }
+.rv-count title { color: var(--text-dim); }
+.rv-acts { display: flex; gap: 8px; }
+#review-bar .rv-btn-primary,
+#review-bar .rv-btn-danger,
+#review-bar .rv-btn-cancel {
+  font-size: 12px;
+  padding: 4px 12px;
+  border-radius: 6px;
+  cursor: pointer;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--text);
+}
+#review-bar .rv-btn-primary {
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: var(--accent);
+}
+#review-bar .rv-btn-danger {
+  color: var(--danger);
+  border-color: var(--danger);
+  background: transparent; /* 危险描边，不给实底（§H3） */
+}
+#review-bar button:disabled { opacity: 0.4; cursor: not-allowed; }
+/* CM diff gutter 列（块 G 列序：行号列 | diff 标记列 | 正文） */
+.CodeMirror-diffgutter { width: 16px; }
+.rv-diff-marker {
+  display: inline-block;
+  width: 16px;
+  text-align: center;
+  font-size: 13px;
+  font-family: var(--font-mono, monospace);
+  color: var(--text-dim);
+}
+.rv-diff-marker.rv-add { color: var(--diff-add); font-weight: 700; }
+/* 增行底纹（五通道之一：底色） */
+.rv-add-line { background: var(--diff-add-bg); }
+/* 只读态光标隐藏（§H4：光标 default） */
+.CodeMirror.readonly .CodeMirror-cursor { visibility: hidden; }
+/* ===== /v2.18 M4 ===== */
+
 /* rail 顶部「库切换」入口（#rail-lib）——独立 .rail-lib 类（**不复用 .rail-tab**：避免污染「标签数」语义
    与该类断言面，清单 §3.1 E6）。形态 = 当前库首字（无库回落 ≡），与标签同尺寸族、下留 6px 与标签区分。 */
 .rail-lib {

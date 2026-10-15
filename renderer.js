@@ -4348,6 +4348,20 @@ function sequence() {
  *   用户主动打开（点条目 / prev-next / 新建 / 随机 / 右键打开…）一律不传，默认让位（§E3 边界 1）。
  */
 async function openFile(rel, keepOverview) {
+  // v2.18 M4：待审态拦截切文档（§H4）
+  if (inReview() && rel !== currentRel) {
+    const s = reviewSession;
+    const pending = s.hunks.filter((h) => !s.accepted.has(h.id) && !s.rejected.has(h.id));
+    let a = 0, d = 0;
+    for (const h of pending) { a += h.add.length; d += h.del.length; }
+    const ok = await askConfirm(
+      '有 ' + pending.length + ' 处 AI 改动待审',
+      '切换文档将放弃这 ' + pending.length + ' 处改动（+' + a + ' / −' + d + '）。继续？',
+      '放弃并切换'
+    );
+    if (!ok) return;
+    reviewExit(true); // 放弃待审、恢复原文
+  }
   if (rel === currentRel) {
     // 已是当前文档：用户点它 = 想看文档 → 让位（不必重读，但要重裁决面板归属）
     if (!keepOverview) overviewWant = false;
@@ -4517,6 +4531,11 @@ async function requestMode(m) {
   }
 }
 async function setMode(m) {
+  // v2.18 M4：待审态只允许在编辑态内结束（§H4：切阅读态拦截）
+  if (inReview() && m !== 'edit') {
+    toast('请先完成或放弃待审改动', true);
+    return;
+  }
   if (m !== 'edit' && settings.typewriter) {
     // 退出编辑自动关打字机（02 §3.2.4），回阅读不残留滚动状态
     settings.typewriter = false;
@@ -5611,6 +5630,251 @@ function aiAppendDiff(before, after, scope) {
   aiLogEl.scrollTop = aiLogEl.scrollHeight;
 }
 // ==================================================================
+// v2.18 M4：AI 变更内联审阅态（V18-02）
+//   设计真源：docs/v2.12/v2.12 UI 规范要点.md 块 D（视觉）+ 块 H §H1–§H5（交互细则）
+//   核心口径（§H2 定稿）：确认为「记入集合」，全部决完一次性提交；待审期真实文档全程不变。
+//   状态机：[纯编辑态] → reviewEnter → [待审态] → 逐块 reviewDecide / 批量 reviewCommit* → reviewCommit → [纯编辑态]
+//   ★ 不落盘、不持久化（§H4 否决静默保留路线）；切文档拦截 = 不让未决状态跨文档悬挂。
+// ==================================================================
+let reviewBarEl = el('review-bar'); // v2.18 M4
+// 待审会话（模块级单例，不落盘）
+let reviewSession = null; // { before, after, scope, hunks, accepted:Set, rejected:Set, prevScroll, prevCursor }
+
+// 判定是否处于待审态（拦截点统一入口）
+function inReview() { return !!reviewSession; }
+
+// 进入待审态：AI 返回有差异、非直写、非只读 → 走内联审阅而非聊天流卡片
+function reviewEnter(before, after, scope) {
+  if (aiDiffIsSame(before, after)) return false; // 无差异不进待审
+  if (!scope || scope.readonly) return false;    // 只读作用域不进待审
+  // 确保 CM 可用
+  if (!cm) return false;
+  // 若已在待审态，先收尾上一个会话（防御性，理论上 runAi 不会重叠）
+  if (reviewSession) reviewExit(false);
+  const rows = lineDiff(before, after);
+  const hunks = diffHunks(rows);
+  if (hunks.length === 0) return false;
+  // 记录进入前的滚动 / 光标位置（退出时还原）
+  const prevScroll = cm.getScrollInfo();
+  const prevCursor = cm.getCursor();
+  reviewSession = {
+    before, after, scope,
+    hunks,
+    accepted: new Set(),
+    rejected: new Set(),
+    prevScroll, prevCursor,
+  };
+  // 切 CM 到待审态：开行号 + 只读 + gutter
+  setReviewMode(true);
+  // 渲染虚拟视图（before + after 的合并序列，带 diff 标记）
+  applyReviewVirtualView();
+  // 渲染审阅条
+  renderReviewBar();
+  return true;
+}
+
+// 切 CM 审阅模式（开/关 行号 + 只读 + gutter）
+function setReviewMode(on) {
+  if (!cm) return;
+  cm.setOption('readOnly', on);
+  cm.setOption('lineNumbers', on);
+  if (on) {
+    // ★ 块 G 列序硬约定：折叠列 14px | 行号列 | diff 标记列 | 正文
+    //   折叠列本批不启用（列 V2），但位置预留 → 新 gutter 必须进新列
+    cm.setOption('gutters', ['CodeMirror-linenumbers', 'CodeMirror-diffgutter']);
+  } else {
+    // 退出：恢复初始 gutters（无 diff 列）
+    cm.setOption('gutters', []);
+  }
+}
+
+// 渲染虚拟视图：把 before+after 的合并序列显示在 CM 里（带 diff 行标记）
+function applyReviewVirtualView() {
+  if (!reviewSession || !cm) return;
+  const s = reviewSession;
+  const rows = lineDiff(s.before, s.after);
+  // 虚拟视图文本 = same + add 行（del 行不显示在正文里，只在 diff 标记里体现）
+  const lines = [];
+  const markTypes = []; // 每行的 diff 类型（供 gutter + 行底纹）
+  for (const r of rows) {
+    if (r.t === 'same' || r.t === 'add') {
+      lines.push(r.s);
+      markTypes.push(r.t === 'add' ? 'add' : '');
+    } else if (r.t === 'del') {
+      // del 行不进正文（虚拟视图只显示 after 的内容）
+      // 但在行号槽 diff 列标记「−」（通过 gutter marker）
+    }
+  }
+  // 用 cmSilent 抑制 change→input 桥（虚拟视图不是用户编辑，不该标脏）
+  cmSilent++;
+  try {
+    cm.setValue(lines.join('\n'));
+    // 行级标记：add 行加底纹 + gutter marker
+    cm.clearGutter('CodeMirror-diffgutter');
+    let cmLine = 0;
+    for (const r of rows) {
+      if (r.t === 'same' || r.t === 'add') {
+        if (r.t === 'add') {
+          cm.addLineClass(cmLine, 'background', 'rv-add-line');
+          const marker = document.createElement('span');
+          marker.className = 'rv-diff-marker rv-add';
+          marker.textContent = '+';
+          cm.setGutterMarker(cmLine, 'CodeMirror-diffgutter', marker);
+        } else {
+          const marker = document.createElement('span');
+          marker.className = 'rv-diff-marker';
+          marker.textContent = ' ';
+          cm.setGutterMarker(cmLine, 'CodeMirror-diffgutter', marker);
+        }
+        cmLine++;
+      }
+    }
+  } finally { cmSilent--; }
+}
+
+// 渲染审阅条
+function renderReviewBar() {
+  if (!reviewBarEl) return;
+  if (!reviewSession) { reviewBarEl.classList.add('hidden'); reviewBarEl.innerHTML = ''; return; }
+  const s = reviewSession;
+  const decided = s.accepted.size + s.rejected.size;
+  const pending = s.hunks.length - decided;
+  // §H3 数字口径：n = 待决 hunk 数 / a = 待决 hunk 内 add 行 / d = del 行
+  let addLines = 0, delLines = 0;
+  for (const h of s.hunks) {
+    if (!s.accepted.has(h.id) && !s.rejected.has(h.id)) {
+      addLines += h.add.length;
+      delLines += h.del.length;
+    }
+  }
+  reviewBarEl.classList.remove('hidden');
+  reviewBarEl.innerHTML = '';
+  const count = document.createElement('span');
+  count.className = 'rv-count';
+  count.textContent = '逐条审阅 ' + (decided + (pending > 0 ? 1 : 0)) + '/' + s.hunks.length
+    + ' · 待决 ' + pending + ' 处（+' + addLines + ' 行 / −' + delLines + ' 行）';
+  count.title = '行号为待审预览的连续行号，非磁盘文档行号';
+  const acts = document.createElement('span');
+  acts.className = 'rv-acts';
+  const mk = (label, cls, fn) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = cls;
+    b.textContent = label;
+    b.disabled = pending === 0 && cls !== 'rv-btn-cancel';
+    b.addEventListener('click', fn);
+    acts.appendChild(b);
+  };
+  mk('全部放弃', 'rv-btn-danger', () => reviewCommitRejectAll());
+  mk('全部确认', 'rv-btn-primary', () => reviewCommitAcceptAll());
+  reviewBarEl.appendChild(count);
+  reviewBarEl.appendChild(acts);
+}
+
+// 逐块裁决：记入集合，不写盘（§H2）
+function reviewDecide(hunkId, accept) {
+  if (!reviewSession) return;
+  const s = reviewSession;
+  const h = s.hunks.find((x) => x.id === hunkId);
+  if (!h) return;
+  if (accept) { s.accepted.add(hunkId); s.rejected.delete(hunkId); }
+  else { s.rejected.add(hunkId); s.accepted.delete(hunkId); }
+  // 重建虚拟视图（已决块按终态参与排版）
+  applyReviewVirtualView();
+  renderReviewBar();
+  // 全部决完 → 自动提交
+  if (s.accepted.size + s.rejected.size === s.hunks.length) {
+    reviewCommit();
+  }
+}
+
+// 全部确认：二次确认弹层（§H3）
+function reviewCommitAcceptAll() {
+  if (!reviewSession) return;
+  const s = reviewSession;
+  const pending = s.hunks.filter((h) => !s.accepted.has(h.id) && !s.rejected.has(h.id));
+  if (pending.length === 0) { reviewCommit(); return; }
+  let a = 0, d = 0;
+  for (const h of pending) { a += h.add.length; d += h.del.length; }
+  askConfirm(
+    '确认应用全部改动？',
+    '将应用 ' + pending.length + ' 处改动，共 +' + a + ' 行 / −' + d + ' 行。应用后写入文档并退出待审。',
+    '全部确认'
+  ).then((ok) => { if (ok) { for (const h of s.hunks) s.accepted.add(h.id); reviewCommit(); } });
+}
+
+// 全部放弃：二次确认弹层（§H3）
+function reviewCommitRejectAll() {
+  if (!reviewSession) return;
+  const s = reviewSession;
+  const pending = s.hunks.filter((h) => !s.accepted.has(h.id) && !s.rejected.has(h.id));
+  if (pending.length === 0) { reviewExit(true); return; }
+  let a = 0, d = 0;
+  for (const h of pending) { a += h.add.length; d += h.del.length; }
+  askConfirm(
+    '放弃全部改动？',
+    '将丢弃 ' + pending.length + ' 处改动（+' + a + ' 行不会被写入），文档保持原样。',
+    '放弃全部'
+  ).then((ok) => { if (ok) { for (const h of s.hunks) s.rejected.add(h.id); reviewExit(true); } });
+}
+
+// 一次性提交：生成终稿 → aiWriteEditor（§H2）
+function reviewCommit() {
+  if (!reviewSession) return;
+  const s = reviewSession;
+  // 终稿 = accepted 的 add 应用 / rejected 保持原文
+  // 按 lineDiff 逐行重建：same → 保留；del → 若对应 hunk accepted 则丢弃、rejected 则保留；add → 若 accepted 则写入、rejected 则丢弃
+  const rows = lineDiff(s.before, s.after);
+  const out = [];
+  // 建行号→hunk 映射（用 lineDiff 输出的行序）
+  let hunkIdx = 0;
+  const hunks = diffHunks(rows);
+  let lineNo = 0;
+  for (const r of rows) {
+    if (r.t === 'same') { out.push(r.s); lineNo++; }
+    else {
+      // 找当前行所属 hunk
+      while (hunkIdx < hunks.length && hunks[hunkIdx].endLine < lineNo) hunkIdx++;
+      const h = hunks[hunkIdx];
+      const accepted = h && s.accepted.has(h.id);
+      if (r.t === 'del') {
+        if (!accepted) out.push(r.s); // rejected → 保留原文
+        lineNo++;
+      } else if (r.t === 'add') {
+        if (accepted) out.push(r.s); // accepted → 写入
+        lineNo++;
+      }
+    }
+  }
+  const finalText = out.join('\n');
+  // 退出待审态（先退，再写——写走 aiWriteEditor 会触发 input → markDirty → 保存链路）
+  reviewExit(false);
+  // 走既有写入函数（不新开写入口径；门禁锚 dispatchEvent('input') 保留）
+  if (s.scope) {
+    aiWriteEditor(finalText, 'replace', s.scope.selected);
+  }
+}
+
+// 退出待审态
+function reviewExit(restoreDoc) {
+  if (!reviewSession) return;
+  const s = reviewSession;
+  // 恢复 CM 纯编辑态
+  setReviewMode(false);
+  // 恢复原文（若放弃 / 未提交）
+  if (restoreDoc) {
+    cmSilent++;
+    try {
+      cm.setValue(s.before);
+      cm.scrollTo(s.prevScroll.left || 0, s.prevScroll.top || 0);
+      cm.setCursor(s.prevCursor);
+    } finally { cmSilent--; }
+  }
+  // 隐藏审阅条
+  if (reviewBarEl) reviewBarEl.classList.add('hidden');
+  reviewSession = null;
+}
+// ==================================================================
 // v2.17：历史会话弹层（复用共享大弹窗；列表 → 查看全文 / 继续此会话 / 删除）
 //   数据源 = localStorage（见上方 v2.17_CHATLOG 区）；不新增 IPC、不写文件。
 function aiHistTime(ts) {
@@ -6605,9 +6869,14 @@ async function runAi(kind, cmd) {
       aiHistory = v215HistoryPrune(aiHistory, AI_HISTORY_MAX_MSGS);
       aiChatLogTouch(aiHistory, currentRel, AI_HISTORY_MAX_MSGS);   // v2.17：本轮落本地历史（可回看）
       // v2.17：开启「直接写入」且非只读作用域 → 免确认直接落文档（与原文无差异时仍出卡片，不出写入钮）
+      // v2.18 M4：非直写 + 非只读 + 有差异 → 走内联审阅态（reviewEnter），不再只出聊天流卡片；
+      //   只读作用域 / 无差异仍走 aiAppendDiff（本批不退役 .ai-diff 卡片）
       if (!s.readonly && aiDirectWriteOn() && !aiDiffIsSame(s.text, text)) {
         aiWriteEditor(text, 'replace', s.selected);
         aiAppendBubble('note', '已按「直接写入（免确认）」落文档：' + (s.selected ? '替换选区' : '替换全文'));
+      } else if (!s.readonly && !aiDiffIsSame(s.text, text) && reviewEnter(s.text, text, s)) {
+        // v2.18 M4：进入内联审阅态（文档内逐块裁决）
+        aiAppendBubble('note', 'AI 变更已进入内联审阅态 · 在文档上方逐块确认 / 放弃');
       } else {
         aiAppendDiff(s.text, text, s);
       }
@@ -9622,6 +9891,14 @@ function hideSelbar() {
 buildSelbar();
 // 窗口失焦：隐藏（选区附属态，失焦即收）
 window.addEventListener('blur', hideSelbar);
+// v2.18 M4：关窗保护（§H4）—— 待审态下关窗拦截
+window.addEventListener('beforeunload', (e) => {
+  if (inReview()) {
+    e.preventDefault();
+    e.returnValue = '有 AI 改动待审，确定要离开吗？';
+    return e.returnValue;
+  }
+});
 
 // ==================================================================
 // v2.16 M4-3：/ 斜杠命令菜单（行首独占触发，6 动作，捕获阶段接管键盘）

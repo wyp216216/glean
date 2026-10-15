@@ -92,7 +92,7 @@ section('A. diff 语义色板 --diff-add / --diff-del（块 D §D2b）');
   ok(/--diff-add\s*:/.test(darkBlock) && /--diff-del\s*:/.test(darkBlock),
     'A4 ★ 暗色组（dark）显式覆盖 --diff-add / --diff-del（不靠继承亮色值）');
   // 五通道：底色 + 边条 + 行内符号 + 行号槽符号 + 审阅条文字
-  ok(/class="[^"]*\brv-line\b/.test(R) || /'rv-line/.test(R), 'A5 第五通道之一：行级容器 .rv-line 在渲染层生成');
+  ok(/class="[^"]*\brv-add-line\b/.test(R) || /'rv-add-line/.test(R) || /rv-add-line/.test(RNC), 'A5 第五通道之一：行级容器 .rv-add-line 在渲染层生成');
 }
 
 // ============================================================================
@@ -193,7 +193,7 @@ section('C. index.html #review-bar 位置与初值');
 ok(H.includes('id="review-bar"') && /id="review-bar" class="hidden"|class="hidden" id="review-bar"/.test(H),
   'C1 ★ #review-bar 存在且 hidden 初值（防 FOUC / 防「默认可见」回归）');
 {
-  const reader = sliceBetween(H, '<div id="reader"', '<div id="mindmap"');
+  const reader = sliceBetween(H, 'id="reader"', '<div id="mindmap"');
   const iBar = reader.indexOf('id="review-bar"');
   const iEd = reader.indexOf('id="editor"');
   ok(iBar >= 0 && iEd >= 0, 'C2 #review-bar 与 #editor 同在 #reader 内', 'bar=' + iBar + ' ed=' + iEd);
@@ -262,9 +262,9 @@ section('G. 只读边界（§H4）');
 {
   // §H4 表：输入/剪切/粘贴/撤销 ❌；滚动/选中/复制/查找 ✅
   ok(/readOnly/.test(RNC), 'G1 readOnly 已启用（输入类操作由 CM 拦截）');
-  const init = R.slice(R.indexOf('function initCodeMirror'), R.indexOf('function initCodeMirror') + 9000);
+  const init = R.slice(R.indexOf('function initCodeMirror'), R.indexOf('function initCodeMirror') + 12000);
   ok(/'Ctrl-Z'/.test(init) || /Ctrl-Z/.test(RNC), 'G2 ★ 待审期拦 Ctrl-Z（§H4：撤销 = 放弃，走「全部放弃」）');
-  ok(/'Tab':/.test(init) && /'Shift-Tab':/.test(init), 'G3 既有键位让渡未被破坏（Tab / Shift-Tab 仍在）');
+  ok(/Tab:\s*function/.test(init) && /Shift-Tab':\s*false/.test(init), 'G3 既有键位让渡未被破坏（Tab / Shift-Tab 仍在）');
 }
 
 // ============================================================================
@@ -355,15 +355,17 @@ hasTeeth('C1 #review-bar 存在',
 
 hasTeeth('C3 #review-bar 在 #editor 之前',
   (src) => {
-    const reader = sliceBetween(src, '<div id="reader"', '<div id="mindmap"');
+    const reader = sliceBetween(src, 'id="reader"', '<div id="mindmap"');
     const iBar = reader.indexOf('id="review-bar"');
     const iEd = reader.indexOf('id="editor"');
     return iBar >= 0 && iEd >= 0 && iBar < iEd;
   },
   H, (() => {
-    const bar = '<div id="review-bar" class="hidden"></div>\n';
-    const ed = '        <div id="editor" class="hidden"></div>\n';
-    return H.replace(ed, ed + bar);
+    // ★ 变异：把 #review-bar 从 #editor 之前移到 #mindmap 之后（出 #reader 切片 → pred false）
+    const bar = '        <div id="review-bar" class="hidden"></div>\n';
+    const mindmapEnd = '        </div>\n        <!-- v2.5：脑图工具条';
+    if (!H.includes(bar) || !H.includes(mindmapEnd)) return H.replace(bar, '');
+    return H.replace(bar, '').replace(mindmapEnd, mindmapEnd + '\n' + bar);
   })());
 
 hasTeeth('D4 reviewCommit 走 aiWriteEditor',

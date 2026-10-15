@@ -214,6 +214,11 @@
              内部结构由 renderOverview() 填充（摘要条 + 图表卡网格）。 -->
         <div id="overview" class="overview hidden"></div>
         <article id="content" class="hidden"></article>
+        <!-- v2.18 M4：AI 变更内联审阅条（仅待审态可见）。
+             位置：#reader 内、#editor 之前（纵向在上，不覆盖编辑器；flex 列子项非 position:fixed）。
+             内容由 renderReviewBar() 填充（左「逐条 n/m」/ 右「全部放弃 + 全部确认 primary 末位」）。
+             显隐唯一真源 = setReviewMode()；hidden 初值防 FOUC。 -->
+        <div id="review-bar" class="hidden"></div>
         <!-- v2.12：编辑器内核由 textarea 换为 CodeMirror 5（单文件随包 lib/codemirror/）。
              本节点降级为 CM 的挂载容器，**保留原 id="editor" 与 class="hidden"**（结构变更最小化：
              renderer.js 里 const editorEl = el('editor') 及全链路引用一字不动，CM 实例挂进本容器）。
