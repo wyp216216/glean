@@ -5456,6 +5456,64 @@ function lineDiff(a, b) {
   while (j < m) out.push({ t: 'add', s: B[j++] });
   return out;
 }
+// ==================================================================
+// v2.18 M4：diffHunks() 纯函数区 —— §H1 hunk 聚合规则
+//   输入 = lineDiff() 的输出（{t:'same'|'add'|'del', s} 序列）；
+//   输出 = hunk 列表，每个 hunk = { id, kind, add[], del[], startLine, endLine }
+//   规则（v2.12 UI 规范要点 §H1 定稿）：
+//     · 连续的非 same 行（del/add 交替）聚合为一个 hunk；
+//     · 相邻两 hunk 之间 same 行 ≤ HUNK_MERGE_GAP(=2) → 合并为一个 hunk；
+//     · same 行 > HUNK_MERGE_GAP → 拆成两个 hunk；
+//     · hunk 同时含 del 与 add → kind='change'；仅 add → 'add'；仅 del → 'del'。
+//   ★ 纯逻辑区（无 DOM 依赖）—— 门禁 _check_v218_review.js 按标记抽取后 new Function 直跑，
+//     故区内不得增删标记行、不得引用 DOM / cm / editorEl。
+/* v2.18_M4_HUNK_BEGIN */
+const HUNK_MERGE_GAP = 2;
+function diffHunks(rows) {
+  if (!Array.isArray(rows) || rows.length === 0) return [];
+  const hunks = [];
+  let id = 0;
+  let i = 0;
+  let lineNo = 0; // 行号（从 0 起，按 lineDiff 输出行递增）
+  // 第一遍：找所有「非 same 连续段」的原始 hunk（不合并）
+  const raw = [];
+  while (i < rows.length) {
+    if (rows[i].t === 'same') { i++; lineNo++; continue; }
+    // 进入一个非 same 段
+    const startLine = lineNo;
+    const add = [], del = [];
+    while (i < rows.length && rows[i].t !== 'same') {
+      if (rows[i].t === 'add') add.push(rows[i].s);
+      else if (rows[i].t === 'del') del.push(rows[i].s);
+      i++; lineNo++;
+    }
+    const endLine = lineNo - 1;
+    const kind = (add.length > 0 && del.length > 0) ? 'change'
+      : (add.length > 0) ? 'add'
+      : 'del';
+    raw.push({ startLine, endLine, add, del, kind });
+  }
+  // 第二遍：按 HUNK_MERGE_GAP 合并相邻 raw hunk
+  for (const r of raw) {
+    const last = hunks[hunks.length - 1];
+    if (last) {
+      const gap = r.startLine - last.endLine - 1; // 中间隔的 same 行数
+      if (gap <= HUNK_MERGE_GAP) {
+        // 合并：把间隔的 same 行并入（作为既不改也不删的上下文，但不进 add/del）
+        last.add = last.add.concat(r.add);
+        last.del = last.del.concat(r.del);
+        last.endLine = r.endLine;
+        // 合并后 kind 重算
+        last.kind = (last.add.length > 0 && last.del.length > 0) ? 'change'
+          : (last.add.length > 0) ? 'add' : 'del';
+        continue;
+      }
+    }
+    hunks.push({ id: id++, startLine: r.startLine, endLine: r.endLine, add: r.add.slice(), del: r.del.slice(), kind: r.kind });
+  }
+  return hunks;
+}
+/* v2.18_M4_HUNK_END */
 // 落盘：编辑器内容改写后补发一次 input 事件，
 // 让既有监听（脏标记 / 字数 / 编辑预览同步）全部走同一条路径，不另开分支
 // v2.12：内核换成 CodeMirror —— 三个分支各走对应的 cm 区间替换（保留撤销粒度），

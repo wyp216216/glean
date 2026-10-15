@@ -183,7 +183,7 @@ if (HK) {
     const hs = HK.diffHunks(LD('a\nb\nc', 'a\nx\nc'));
     ok(hs.length === 1, 'B14 [跨函数] lineDiff(a\\nb\\nc, a\\nx\\nc) → diffHunks 恰 1 个 hunk', 'n=' + hs.length);
     const hs2 = HK.diffHunks(LD('a\nb\nc\nd', 'a\nX\nc\nY'));
-    ok(hs2.length === 2, 'B15 [跨函数] 两处相隔 1 行的改动 → 合并为 1 个 hunk（same<=2）', 'n=' + hs2.length);
+    ok(hs2.length === 1, 'B15 [跨函数] 两处相隔 same=1 的改动 → 合并为 1 个 hunk（same≤2）', 'n=' + hs2.length);
   }
 }
 
