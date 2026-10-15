@@ -31,6 +31,35 @@ const BUILTIN_TITLES = {
   list_diary: '列出日记',
 };
 
+// v2.18 M5（V18-04）：内建只读工具的**用户向元数据**（summary = 用途一句话；examples = 示例问法）。
+//   与 BUILTIN_TITLES（展示名）合并成「元数据卡」的数据面；catalog() 是**唯一**出口，
+//   审批弹层 / AI 工具卡 / 元数据卡弹窗三处共用同一份（总表 §5 判据②「与审批弹层同源」）。
+//   ★ 只放「给人看的声明」：不含 handler / 不含执行语义（handler 永不出 catalog）。
+const BUILTIN_META = {
+  list_docs: {
+    summary: '列出当前文档库内的全部文档',
+    examples: ['库里都有哪些文档？', '把最近的笔记列出来'],
+  },
+  search_notes: {
+    summary: '按关键词在库内做全文检索',
+    examples: ['搜一下「发行认证」相关的内容'],
+  },
+  read_note: {
+    summary: '读取指定文档的正文内容',
+    examples: ['把「周报-10月.md」的内容读出来'],
+  },
+  recent_notes: {
+    summary: '列出最近修改过的文档',
+    examples: ['我最近改过哪些文档？'],
+  },
+  list_diary: {
+    summary: '列出日记目录下的条目',
+    examples: ['这个月写了哪些日记？'],
+  },
+};
+// 内建工具的实现版本（随 tools/glean-tools.js 的能力面走；联网工具在 ai/index.js 侧另标）
+const BUILTIN_VERSION = '1.0.0';
+
 /** §4.2 命名空间：'.' → '__'，其余非法字符 → '_' */
 function sanitize(str) {
   return String(str).replace(/\./g, '__').replace(/[^a-zA-Z0-9_-]/g, '_');
@@ -218,6 +247,15 @@ function createToolRegistry(opts) {
       id: def.id,
       wire: wire,
       title: def.title || def.id,
+      // v2.18 M5（V18-04）：displayName = 面向用户的展示名；缺省回退 title → id（绝不空）
+      displayName: (typeof def.displayName === 'string' && def.displayName)
+        ? def.displayName : (def.title || def.id),
+      summary: (typeof def.summary === 'string') ? def.summary : '',
+      examples: Array.isArray(def.examples) ? def.examples.slice() : [],
+      version: (typeof def.version === 'string' && def.version) ? def.version : '',
+      origin: (typeof def.origin === 'string' && def.origin)
+        ? def.origin
+        : ((def.source === 'mcp') ? ('mcp:' + (def.serverId == null ? '' : def.serverId)) : 'builtin'),
       description: (typeof def.description === 'string') ? def.description : '',
       inputSchema: (def.inputSchema && typeof def.inputSchema === 'object')
         ? def.inputSchema : { type: 'object', properties: {} },
@@ -263,6 +301,9 @@ function createToolRegistry(opts) {
     return list().map((t) => ({
       id: t.id, wire: t.wire, title: t.title, source: t.source,
       sideEffect: t.sideEffect, enabled: t.enabled,
+      // v2.18 M5（V18-04）：用户向元数据（唯一出口；经 ai:tools:catalog 下发渲染层）
+      displayName: t.displayName, summary: t.summary, examples: t.examples,
+      version: t.version, origin: t.origin,
     }));
   }
   function getConflicts() { return conflicts.slice(); }
@@ -470,9 +511,16 @@ function createToolRegistry(opts) {
     let n = 0;
     for (const d of gleanTools.toolDefs()) {
       if (READONLY.indexOf(d.name) < 0) continue; // append_diary（write）留给 M2.3
+      const meta = BUILTIN_META[d.name] || {};
       const r = register({
         id: 'glean.' + d.name,
         title: BUILTIN_TITLES[d.name] || d.name,
+        // v2.18 M5（V18-04）：元数据随注册一并进入 stored
+        displayName: BUILTIN_TITLES[d.name] || d.name,
+        summary: meta.summary || '',
+        examples: Array.isArray(meta.examples) ? meta.examples : [],
+        version: BUILTIN_VERSION,
+        origin: 'builtin',
         description: d.description,
         inputSchema: d.inputSchema,
         source: 'builtin',

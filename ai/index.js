@@ -470,6 +470,12 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
       toolRegistry.register({
         id: 'glean.append_diary',
         title: '追加日记',
+        // v2.18 M5（V18-04）：元数据（与 tools/registry.js 内建同款字段，供元数据卡与审批弹层同源读取）
+        displayName: '追加日记',
+        summary: '把一段内容追加到今天的日记里（会写盘，需你确认）',
+        examples: ['把上面的总结追加到今天的日记'],
+        version: '1.0.0',
+        origin: 'builtin',
         description: ap.description,
         inputSchema: ap.inputSchema,
         source: 'builtin',
@@ -487,11 +493,22 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
     //   registry.execute 的审批闸门只对 'read' 免审批，故这两只**每次都要用户点头**
     //   （可用既有「本次会话允许 / 总是允许」授权粒度）。默认不下发（select 缺省只给 read 内建）。
     const netTitles = { hot_news: '读取热搜榜', fetch_url: '抓取网页' };
+    // v2.18 M5（V18-04）：联网工具的元数据（summary 明说「需联网审批」，示例问法给用户可照抄的句式）
+    const netMeta = {
+      hot_news: { summary: '读取实时热搜榜（每次联网都会先弹审批卡）', examples: ['今天有什么热搜？'] },
+      fetch_url: { summary: '打开一个网址并抓取正文（每次联网都会先弹审批卡）', examples: ['帮我看看这个链接里写了什么'] },
+    };
     const nt = createNetTools({ diag });
     for (const d of nt.toolDefs()) {
+      const nm = netMeta[d.name] || {};
       toolRegistry.register({
         id: 'net.' + d.name,
         title: netTitles[d.name] || d.name,
+        displayName: netTitles[d.name] || d.name,
+        summary: nm.summary || '',
+        examples: Array.isArray(nm.examples) ? nm.examples : [],
+        version: '1.0.0',
+        origin: 'builtin',
         description: d.description,
         inputSchema: d.inputSchema,
         source: 'builtin',
@@ -1042,6 +1059,21 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
     ipcMain.handle('ai:mcp:server:probe', () => mcpProbe());
 
     // ---------- v2.13 M2.3a：审批应答 / 原文按需取（④ §7.2 / §7.7 / §9 契约表） ----------
+    // v2.18 M5（V18-04）：工具元数据目录 —— 渲染层「元数据卡 / 审批弹层 / 工具卡」的**同一份**来源。
+    //   ① 与审批弹层同源：审批卡上的「工具 / 用途」取自此表（不再各自拼字符串）
+    //   ② 只出**声明**（displayName/summary/examples/sideEffect/version/origin），绝不出 handler
+    //   ③ fail-soft：注册表构建失败时返回 ok:false + 空数组，绝不抛（渲染层回退裸 wire 名即可）
+    ipcMain.handle('ai:tools:catalog', () => {
+      try {
+        const reg = getToolRegistry();
+        const tools = (reg && typeof reg.catalog === 'function') ? reg.catalog() : [];
+        return { ok: true, tools: Array.isArray(tools) ? tools : [] };
+      } catch (e) {
+        log('工具元数据目录读取失败：' + (e && e.message));
+        return { ok: false, tools: [], error: String((e && e.message) || e) };
+      }
+    });
+
     // ai:tool:approve —— 渲染层审批卡回填决议。入参 {id, decision}；decision 四值闭集，非法值拒绝。
     ipcMain.handle('ai:tool:approve', (_e, payload) => {
       const p = (payload && typeof payload === 'object') ? payload : {};

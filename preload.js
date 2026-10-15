@@ -134,6 +134,8 @@ contextBridge.exposeInMainWorld('api', {
   // v2.13 M2.3a：审批卡回填决议 / 按需取原文（④ §9 / §9.1 桥接表；ipcRenderer.invoke 不是 handle → 计数不变）
   aiToolApprove: (payload) => ipcRenderer.invoke('ai:tool:approve', payload),
   aiToolDetail: (id) => ipcRenderer.invoke('ai:tool:detail', id),
+  // v2.18 M5（V18-04）：工具元数据目录（AI 面板「工具元数据卡」/ 审批弹层 / 工具卡三处同源读取）
+  aiToolsCatalog: () => ipcRenderer.invoke('ai:tools:catalog'),
 
   // ---------- v2.10 块 A：glean-ai/ Agent/Skill 库（文件 IO 全在主进程，渲染层零 fs） ----------
   aiAgentsList: () => ipcRenderer.invoke('ai:agents:list'),
