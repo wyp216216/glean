@@ -189,7 +189,8 @@ function createCloud(opts) {
       // 单文件可以是「一条」或「一个数组」（与目录 JSON 的两种形态一致）；
       // 裸对象包成单元素数组后交给同一套校验 —— 库内层不放行、不特殊化。
       const payload = (Array.isArray(raw) || (raw && Array.isArray(raw.entries))) ? raw : [raw];
-      /* M8_LIBVERIFY_BEGIN —— 库内层内容真验（L6）
+      /* M8_LIBVERIFY_BEGIN */
+      /* 库内层内容真验（L6）
        * ★ 口径与 sync 路径**有意不同**（D2 拍板）：
        *   · 库内层**不要求签名** —— 这是用户自己放的文件，用户即信任源；
        *     若强制签名，本地自建条目会全废。
@@ -329,7 +330,8 @@ function createCloud(opts) {
       for (const k of M.KINDS) {
         const f = await fetchKind(k);
         if (!f.ok) throw new Error(M.KIND_LABEL[k] + '：' + f.error);
-        /* M8_SYNCGATE_BEGIN —— ★★ 两道闸门（L5：fail-closed，整批硬拒）
+        /* M8_SYNCGATE_BEGIN */
+        /* ★★ 两道闸门（L5：fail-closed，整批硬拒）
          * V.verifyCatalogDoc() 一次做完两件事：
          *   ① **目录级签名**：缺失 → 'missing'；alg 不是 ed25519 或验签不过 → 'bad'。
          *      两者都**直接整批拒** —— 云来源目录必须签名，未签名的目录无从判断是否被中途篡改。

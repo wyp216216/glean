@@ -2,23 +2,30 @@
  * _check_v218_cloud.js —— v2.18 云端化专项门禁
  *   · M6（V18-05）阶段一：只读目录
  *   · M7（V18-06）阶段二：条目信任层（启用 / 停用 / 忘掉全部）+ 接审批闸门
+ *   · M8（V18-07）阶段三：目录签名 + 内容真验（checksum 按内容比对）+ 回退内置基线 UI
  *
  * ★ 归属说明：M7 未新建 `_check_v218_m7.js`，而是**合并入本文件**（一个特性一个门禁）。
  *   理由：M7 是 M6 同一特性的阶段二，断言同源（同一批 `cloud/` 切片、同一组常量），
  *   拆文件只会复制 hasTeeth/section 样板，并新增「跨门禁文件共锚不覆盖」（已知规范缺项）
  *   的暴露面。偏离已在 M7 交付包 §8 登记（含 全量 54→55 预期未兑现 的原因）。
+ *   M8 阶段三沿用同一归属 → 全量仍保持 54 条。
  *
  * 覆盖（docs/v2.18/v2.18 M6 V18-05 云端目录 细化方案.md +
- *       docs/v2.18/v2.18 M7 V18-06 开工前门禁影响清单.md）：
- *   A 模块契约（cloud/ 三文件 / 纯函数零 IO / 内置基线纯数据）
+ *       docs/v2.18/v2.18 M7 V18-06 开工前门禁影响清单.md +
+ *       docs/v2.18/v2.18 M8 V18-07 开工前门禁影响清单.md）：
+ *   A 模块契约（cloud/ **四文件** / 纯函数零 IO / 内置基线纯数据）
  *   B R1 零代码下发（codeOnly 扫 eval / new Function / 动态 import / 变量 require）
  *   C R1 字段白名单 + 危险键整条拒（实跑）
  *   D R1 handlerRef 可解析性（实跑：命中 / 未命中 / 非 Set 保守拒 / 非法前缀）
  *   E R2 联网唯一路径 + network 档 + 未注入闸门即 fail-closed
  *   F R3 独立命名空间（cloudTrust 与 mcpGrants 分开）+ M7：唯一写入点反向钉 +
  *     页面发起执行的**终态事件生产者成对**（call / await / denied / result，M6 遗留缺陷补钉）
+ *   F2 M7 信任层契约（L2–L6）
+ *   F3 M8 签名与内容真验（L1–L7）：★ 实跑需 await → 与 H 段共链，故物理上排在 H 之后
+ *   F4 M8 回退内置基线 UI（L8）
  *   G 通道与计数（8 通道 / preload 8 桥 / main.js handle 仍 33 / build.files 含 cloud/**）
  *   H 三层解析 + 缓存落盘（实跑：内置 → 云端覆盖 → reset 回内置；原子写；拒路径穿越）
+ *     ★ M8 起该段的实跑夹具升级为「已签名 + 真 checksum」（断言文字与语义一字不改）
  *   I UI（#ai-acts 第 8 项 cloud；前 7 项逐字节不变；弹窗函数在场；样式零字面色值）
  *   J 反向钉（CSP 行未变 / registry、net-tools、templates、ai-agents 未被本批改动）
  *   K 有牙自证（含变异 no-op 诊断）
@@ -45,6 +52,7 @@ const MF = readSrc(path.join('cloud', 'manifest.js'));
 const CIDX = readSrc(path.join('cloud', 'index.js'));
 const CBLT = readSrc(path.join('cloud', 'builtin.js'));
 const TRUST = readSrc(path.join('cloud', 'trust.js'));   // v2.18 M7：条目信任层
+const VSRC = readSrc(path.join('cloud', 'verify.js'));   // v2.18 M8：签名与内容真验
 
 let pass = 0, fail = 0;
 const fails = [];
@@ -114,9 +122,11 @@ const CIDX_CODE = codeOnly(CIDX);
 const CBLT_CODE = codeOnly(CBLT);
 
 // ==========================================================================
-section('A. 模块契约（cloud/ 三文件）');
+section('A. 模块契约（cloud/ 四文件）');
 {
-  for (const f of ['cloud/manifest.js', 'cloud/builtin.js', 'cloud/index.js']) {
+  // ★ v2.18 M8 收紧：3 → 4（追加 cloud/verify.js）。
+  //   新文件不带存在性断言 = 它整个消失也照样全绿（静默失效）。
+  for (const f of ['cloud/manifest.js', 'cloud/builtin.js', 'cloud/index.js', 'cloud/verify.js']) {
     ok(fs.existsSync(path.join(ROOT, f)), 'A1 文件存在：' + f);
   }
   ok(PKG.build.files.includes('cloud/**'), 'A2 build.files 含 cloud/**（白名单无兜底，漏了即静默失效）');
@@ -401,15 +411,32 @@ section('H. 三层解析 + 缓存落盘（实跑）');
   const base = path.join(os.tmpdir(), 'glean-cloud-gate');
   fs.rmSync(base, { recursive: true, force: true });
   fs.mkdirSync(base, { recursive: true });
-  const sha = 'sha256:' + 'a'.repeat(64);
+  // ★★ v2.18 M8（V18-07）**夹具升级**（重基线四原则之「迁移项 → 断言随实现搬家」）：
+  //   sync 路径自 M8 起要求「目录签名有效 **且** 逐条 checksum 相符」，而本段原夹具是
+  //   「**无签名** + 假 checksum（'sha256:' + 'a'.repeat(64)）」→ H3/H4 必然翻红。
+  //   处置：**只升级数据**（补签名、把假 checksum 换成真摘要、注入临时测试公钥），
+  //   **断言文字与语义一字不改** —— H3 仍断言「sync 成功」、H4 仍断言「rejected=0」。
+  //   ★ 生产公钥常量（verify.js 的 PUBLIC_KEY）**不进实跑段**：这里用临时密钥对，
+  //     免得日后「换正式密钥」把门禁撞红（密钥轮换不该是门禁事件）。
+  //   ★ 「签名无效 / 缺签名 / checksum 不符」的**新语义**由 F3 段承担，不在本段重复。
+  const V = require('./cloud/verify');
+  const crypto = require('crypto');
+  const _kp = crypto.generateKeyPairSync('ed25519');
+  const PUB = _kp.publicKey.export({ type: 'spki', format: 'pem' }).toString();
+  const signDoc = (entries) => ({
+    v: 1, alg: 'ed25519',
+    signature: crypto.sign(null, Buffer.from(V.signaturePayload(entries), 'utf8'), _kp.privateKey).toString('base64'),
+    entries: entries,
+  });
+  const e1raw = { id: 'e1', version: '1.0.0', displayName: '云端专家', summary: '来自云端' };
   const payloads = {
-    'experts.json': { entries: [{ id: 'e1', version: '1.0.0', displayName: '云端专家', summary: '来自云端', checksum: sha }] },
-    'skills.json': { entries: [
+    'experts.json': signDoc([Object.assign({}, e1raw, { checksum: V.entryDigest(e1raw) })]),
+    'skills.json': signDoc([
       { id: 's1', version: '1.0.0', displayName: '云端技能', summary: 'x', sideEffect: 'read', handlerRef: 'glean.read_note', examples: ['a'] },
       { id: 's2', version: '1.0.0', displayName: '坏档', sideEffect: 'read', handlerRef: 'evil.thing' },
       { id: 's3', version: '1.0.0', displayName: '写档', sideEffect: 'write', handlerRef: 'glean.append_diary' },
-    ] },
-    'connectors.json': { entries: [{ id: 'c1', version: '1.0.0', displayName: '云端连接器', transport: 'stdio', envKeys: ['TOKEN'] }] },
+    ]),
+    'connectors.json': signDoc([{ id: 'c1', version: '1.0.0', displayName: '云端连接器', transport: 'stdio', envKeys: ['TOKEN'] }]),
   };
   const mkRes = (t) => ({ status: 200, ok: true, headers: { get: (k) => (k === 'content-length' ? String(Buffer.byteLength(t)) : (k === 'content-type' ? 'application/json' : null)) }, text: async () => t });
   const fakeFetch = async (url) => {
@@ -419,7 +446,7 @@ section('H. 三层解析 + 缓存落盘（实跑）');
   const known = ['glean.read_note', 'glean.append_diary', 'net.hot_news'];
   const c = C.createCloud({
     userDataDir: () => base, activeLib: () => null, diag: () => {}, appVersion: '2.17.0',
-    knownToolIds: () => known, syncViaGate: null, fetchImpl: fakeFetch,
+    knownToolIds: () => known, syncViaGate: null, fetchImpl: fakeFetch, pubKey: PUB,
   });
 
   const before = c.catalog({});
@@ -428,6 +455,10 @@ section('H. 三层解析 + 缓存落盘（实跑）');
     before.byKind.expert.length + '/' + before.byKind.skill.length + '/' + before.byKind.connector.length);
 
   return (async () => {
+    // ★ M8：F3（签名与内容真验，实跑需 await）与 F4（回退 UI，静态）与 H 段**共链**执行
+    //   —— 故它们在日志里排在 H 之后、finish() 之前。编号按 M8 开工前清单的段名保留。
+    await sectionF3();
+    sectionF4();
     const s = await c.sync();
     ok(s.ok === true, 'H3 sync 成功', s.error || '');
     ok(s.rejected === 0, 'H4 全部条目通过（坏档只是软标记，不算拒绝）', 'rejected=' + s.rejected);
@@ -458,7 +489,7 @@ section('H. 三层解析 + 缓存落盘（实跑）');
       JSON.stringify({ id: 's1', version: '9.9.9', displayName: '库内覆盖', sideEffect: 'read', handlerRef: 'glean.read_note' }), 'utf8');
     const c2 = C.createCloud({
       userDataDir: () => base, activeLib: () => ({ id: 'L', name: 'L', path: libBase }), diag: () => {},
-      appVersion: '2.17.0', knownToolIds: () => known, syncViaGate: null, fetchImpl: fakeFetch,
+      appVersion: '2.17.0', knownToolIds: () => known, syncViaGate: null, fetchImpl: fakeFetch, pubKey: PUB,
     });
     const over = c2.catalog({});
     const o1 = over.byKind.skill.find((e) => e.id === 's1');
@@ -480,7 +511,7 @@ section('H. 三层解析 + 缓存落盘（实跑）');
       : fakeFetch(url));
     const c3 = C.createCloud({
       userDataDir: () => base, activeLib: () => null, diag: () => {}, appVersion: '2.17.0',
-      knownToolIds: () => known, syncViaGate: null, fetchImpl: failFetch,
+      knownToolIds: () => known, syncViaGate: null, fetchImpl: failFetch, pubKey: PUB,
     });
     const s3r = await c3.sync();
     ok(s3r.ok === false && /连接器/.test(s3r.error), 'H17 某一 kind 失败 → 整批放弃并回传原因', s3r.error);
@@ -490,7 +521,7 @@ section('H. 三层解析 + 缓存落盘（实跑）');
     // 域名白名单
     const badHost = C.createCloud({
       userDataDir: () => base, activeLib: () => null, diag: () => {}, appVersion: '2.17.0',
-      knownToolIds: () => known, syncViaGate: null, fetchImpl: fakeFetch,
+      knownToolIds: () => known, syncViaGate: null, fetchImpl: fakeFetch, pubKey: PUB,
     });
     ok(C.CATALOG_HOSTS.indexOf('gitee.com') >= 0 && C.CATALOG_HOSTS.indexOf('raw.githubusercontent.com') >= 0,
       'H19 域名白名单含 gitee.com 与 raw.githubusercontent.com');
@@ -514,6 +545,275 @@ section('H. 三层解析 + 缓存落盘（实跑）');
     ok(false, 'H 实跑段异常', String((e && e.message) || e));
     finish();
   });
+}
+
+// ==========================================================================
+// F3 段（v2.18 M8）：签名与内容真验（L1–L7）
+//   ★ 物理位置说明：本段的实跑断言要 `await cloud.sync()` → 与 H 段**同一条 async 链**，
+//     由 H 段在自身断言之前 `await sectionF3()` 调起。编号按 M8 开工前清单的段名保留。
+async function sectionF3() {
+  section('F3. 签名与内容真验（L1–L7）｜ 实跑需 await → 与 H 段共链');
+  const V = require('./cloud/verify');
+  const C = require('./cloud/index');
+  const crypto = require('crypto');
+  const VCODE = codeOnly(VSRC);
+
+  // ---- F3a：模块契约（只依赖 Node 内置 crypto）----
+  ok(VCODE.indexOf("require('electron')") < 0, 'F3a-1 verify.js 不 require electron（可无头直跑）');
+  {
+    const reqs = VCODE.match(/require\s*\(/g) || [];
+    const lits = VCODE.match(/require\s*\(\s*['"]/g) || [];
+    ok(reqs.length === 1 && lits.length === 1, 'F3a-2 ★ verify.js 恰好一处 require 且为字面量', reqs.length + '/' + lits.length);
+    ok(/require\('crypto'\)/.test(VCODE), 'F3a-3 且就是 Node 内置 crypto（零第三方依赖）');
+  }
+  ok(PKG.build.files.includes('cloud/**'), 'F3a-4 verify.js 随 cloud/** 进包（build.files 白名单已覆盖，无需改 package.json）');
+
+  // ---- F3b：★★ L1 包内零签名能力 ----
+  const SIGCAP = ['createSign', 'createPrivateKey', 'generateKeyPair', 'BEGIN PRIVATE KEY'];
+  {
+    // ★ 必须先 codeOnly：cloud/index.js 的 M8 头注**逐字列出了**这几个被禁词
+    //   （「签名能力（私钥 / createSign / generateKeyPair）绝不进包」）→
+    //   拿生源码扫会把「声明禁令的注释」当成「违规代码」，F3b 当场假红。
+    //   ★ 但**不能**对 codeOnly 之外的形态放宽：字符串字面量仍算（那才可能是真藏私钥）。
+    const cloudAll = fs.readdirSync(path.join(ROOT, 'cloud'))
+      .filter((f) => f.endsWith('.js'))
+      .map((f) => codeOnly(readSrc(path.join('cloud', f)))).join('\n');
+    const hitCloud = SIGCAP.filter((w) => cloudAll.indexOf(w) >= 0);
+    ok(hitCloud.length === 0, 'F3b ★★ L1 包内零签名能力：cloud/** 无 createSign / createPrivateKey / generateKeyPair / 私钥块',
+      'hits=' + (hitCloud.join(',') || '无'));
+    ok(SIGCAP.every((w) => codeOnly(PRE).indexOf(w) < 0), 'F3b-2 preload.js 同样零签名能力');
+    ok(SIGCAP.every((w) => codeOnly(MAIN).indexOf(w) < 0), 'F3b-3 main.js 同样零签名能力（私钥只在仓库外离线脚本）');
+    ok(fs.existsSync(path.join(ROOT, 'scripts', 'catalog', '_sign_catalog.js'))
+      && !PKG.build.files.some((g) => /^scripts/.test(String(g))),
+      'F3b-4 离线签名脚本落在 scripts/ 且**不在** build.files 白名单内（天然不进包）');
+  }
+
+  // ---- F3c：L2 公钥是代码常量 ----
+  ok(/const PUBLIC_KEY = '-----BEGIN PUBLIC KEY-----/.test(VSRC),
+    'F3c-1 ★ L2 生产公钥是 verify.js 的**代码常量**（与 CATALOG_HOSTS 同级，非配置项）');
+  {
+    let kind = '', okShape = false;
+    try { const k = crypto.createPublicKey(V.PUBLIC_KEY); kind = String(k.asymmetricKeyType || ''); okShape = (kind === 'ed25519'); }
+    catch (_) { okShape = false; }
+    ok(okShape, 'F3c-2 PUBLIC_KEY 形态合法（crypto.createPublicKey 可解析为 ed25519 SPKI）', kind || '(解析失败)');
+  }
+
+  // ---- F3d：L3 载荷定义唯一 ----
+  ok(V.SIG_PAYLOAD_V === 1, 'F3d-1 SIG_PAYLOAD_V === 1（改口径必须递增，否则新旧签名可互相冒充）');
+  ok(V.SIG_ALG === 'ed25519', 'F3d-2 SIG_ALG === ed25519');
+  ok(V.signaturePayload([]) === '{"entries":[],"v":1}', 'F3d-3 ★ 载荷 = canonicalJson({ v, entries })，定义唯一', V.signaturePayload([]));
+
+  // ---- F3e：canonicalJson 实跑（键序无关）----
+  ok(V.canonicalJson({ b: 1, a: 2 }) === V.canonicalJson({ a: 2, b: 1 }), 'F3e-1 ★ 键序无关（发布方与校验方在不同键序下算出同一串）');
+  ok(V.canonicalJson({ x: [1, { b: 2, a: 3 }] }) === V.canonicalJson({ x: [1, { a: 3, b: 2 }] }), 'F3e-2 嵌套对象与数组同样稳定');
+  ok(V.canonicalJson({ a: undefined, b: 1 }) === '{"b":1}', 'F3e-3 undefined 值 → 键整体丢（与 JSON.stringify 同）');
+  ok(V.canonicalJson({ n: NaN, i: Infinity }) === '{"i":null,"n":null}', 'F3e-4 非有限数 → null');
+  ok(V.canonicalJson('x') === '"x"' && V.canonicalJson(null) === 'null' && V.canonicalJson(true) === 'true', 'F3e-5 标量走 JSON.stringify');
+
+  // ---- F3f：L4 摘要覆盖 omit(raw,'checksum')，改任一业务字段即变 ----
+  {
+    const raw = { id: 'e1', version: '1.0.0', displayName: 'x', summary: 'y' };
+    const d1 = V.entryDigest(raw);
+    ok(d1 === V.entryDigest(Object.assign({}, raw, { checksum: 'whatever' })),
+      'F3f-1 ★ 摘要排除 checksum 自身（自填摘要不改结果 → 内容真验才有意义）');
+    ok(d1 !== V.entryDigest(Object.assign({}, raw, { summary: 'y2' })) && d1 !== V.entryDigest(Object.assign({}, raw, { version: '1.0.1' })),
+      'F3f-2 ★★ 改任一业务字段 → 摘要必变（不是只校格式）');
+    ok(/^sha256:[0-9a-f]{64}$/.test(d1), 'F3f-3 摘要形态 sha256:<64 hex>', d1.slice(0, 22) + '\u2026');
+  }
+
+  // ---- F3g：checksum 三态，且绝不抛异常 ----
+  {
+    const raw = { id: 'e1', version: '1.0.0' };
+    ok(V.verifyEntryChecksum(raw).status === 'skip', 'F3g-1 未填 checksum → skip（不校验，也不判错）');
+    ok(V.verifyEntryChecksum(Object.assign({}, raw, { checksum: V.entryDigest(raw) })).status === 'ok', 'F3g-2 相符 → ok');
+    ok(V.verifyEntryChecksum(Object.assign({}, raw, { checksum: 'sha256:' + 'a'.repeat(64) })).status === 'fail', 'F3g-3 不符 → fail');
+    ok(V.verifyEntryChecksum(null).status === 'skip' && V.verifyEntryChecksum('x').status === 'skip'
+      && V.verifyEntryChecksum([1]).status === 'skip', 'F3g-4 ★ 非对象入参 → skip（**绝不抛异常**：抛了会被外层吞成「整批失败」）');
+  }
+
+  // ---- F3h / F3i：签名三态 + 防算法降级 ----
+  const _kp = crypto.generateKeyPairSync('ed25519');
+  const PUB = _kp.publicKey.export({ type: 'spki', format: 'pem' }).toString();
+  const signEntries = (entries) => ({
+    v: 1, alg: 'ed25519',
+    signature: crypto.sign(null, Buffer.from(V.signaturePayload(entries), 'utf8'), _kp.privateKey).toString('base64'),
+    entries: entries,
+  });
+  {
+    const ent = [{ id: 'e1', version: '1.0.0' }];
+    const good = signEntries(ent);
+    ok(V.verifyCatalogSignature(good, PUB).status === 'ok', 'F3h-1 正确签名 → ok');
+    ok(V.verifyCatalogSignature({ entries: ent }, PUB).status === 'missing', 'F3h-2 无 signature 字段 → missing');
+    ok(V.verifyCatalogSignature(null, PUB).status === 'missing', 'F3h-3 非对象 / null → missing（不抛）');
+    ok(V.verifyCatalogSignature(Object.assign({}, good, { entries: [{ id: 'e1', version: '9.9.9' }] }), PUB).status === 'bad',
+      'F3h-4 ★ 篡改 entries 任一字节 → bad（签名覆盖整份 entries，不是逐条签）');
+    ok(V.verifyCatalogSignature(Object.assign({}, good, { signature: Buffer.alloc(64, 7).toString('base64') }), PUB).status === 'bad',
+      'F3h-5 签名本身被改 → bad');
+    ok(V.verifyCatalogSignature(Object.assign({}, good, { alg: 'rsa-sha256' }), PUB).status === 'bad',
+      'F3i ★★ alg 不符 → 直接拒（**防算法降级**：否则攻击者可换弱算法绕过）');
+  }
+
+  // ---- F3m：公钥不经 renderer / settings（用户不可配）----
+  ok(!/PUBLIC_KEY/.test(R), 'F3m-1 ★ 渲染层不出现 PUBLIC_KEY（公钥不经 renderer 暴露）');
+  ok(!/PUBLIC_KEY/.test(MAIN), 'F3m-2 main.js 不出现 PUBLIC_KEY（不经 settings 注入，也不可被设置页改写）');
+  ok(!/pubKey/.test(PRE), 'F3m-3 preload.js 无 pubKey 桥（用户不可配 → 否则自签自验，签名形同虚设）');
+
+  // ---- F3j / F3k / F3l：实跑（硬拒不半写 / 整批拒 / 库内层口径分叉）----
+  {
+    const base = path.join(os.tmpdir(), 'glean-cloud-gate-f3');
+    fs.rmSync(base, { recursive: true, force: true });
+    fs.mkdirSync(base, { recursive: true });
+    const e1raw = { id: 'e1', version: '1.0.0', displayName: '云端专家', summary: '来自云端' };
+    const e1ok = Object.assign({}, e1raw, { checksum: V.entryDigest(e1raw) });
+    const e1bad = Object.assign({}, e1raw, { checksum: 'sha256:' + 'a'.repeat(64) });
+    const mkRes = (t) => ({ status: 200, ok: true, headers: { get: () => null }, text: async () => t });
+    const mkFetch = (docs) => async (url) => {
+      for (const k of Object.keys(docs)) if (url.indexOf(k) >= 0) return mkRes(JSON.stringify(docs[k]));
+      return mkRes('{}');
+    };
+    // 三份 kind 都必须签名（缺一份即整批拒），故专家份以外的两份给「空数组 + 合法签名」
+    const mkDocs = (expertDoc) => ({ 'experts.json': expertDoc, 'skills.json': signEntries([]), 'connectors.json': signEntries([]) });
+    const mkCloud = (docs, lib) => C.createCloud({
+      userDataDir: () => base, activeLib: () => (lib ? { path: lib } : null), diag: () => {},
+      appVersion: '2.18.0', knownToolIds: () => ['glean.read_note'], syncViaGate: null,
+      fetchImpl: mkFetch(docs), pubKey: PUB,
+    });
+
+    // 前提：先建立一份**合法**旧缓存（四段式：读原态 → 建立前提 → 断言前提成立）
+    const cGood = mkCloud(mkDocs(signEntries([e1ok])));
+    const rGood = await cGood.sync();
+    ok(rGood.ok === true, 'F3j-0 前提：签名有效 + 真 checksum → sync 成功', rGood.error || '');
+    ok(cGood.catalog({}).signed === true && cGood.catalog({}).sigAlg === 'ed25519',
+      'F3j-0b 前提：catalog 的签名状态如实（signed=true / sigAlg=ed25519）');
+    const idxFile = path.join(base, 'cloud-cache', 'expert', 'index.json');
+    const snap = fs.readFileSync(idxFile);
+
+    // ★ F3j：签名无效 → 硬拒 + 旧缓存**逐字节**保留
+    const cBad = mkCloud(mkDocs(Object.assign(signEntries([e1ok]), { signature: Buffer.alloc(64, 9).toString('base64') })));
+    const rBad2 = await cBad.sync();
+    ok(rBad2.ok === false, 'F3j ★ 签名无效 → sync 硬拒（ok:false）');
+    ok(/签名/.test(rBad2.error), 'F3j-2 失败原因指明签名问题', rBad2.error);
+    ok(Buffer.compare(snap, fs.readFileSync(idxFile)) === 0, 'F3j-3 ★★ 旧缓存**逐字节**原样保留（不半写）');
+
+    // ★ 缺签名 → 同样硬拒（云来源目录必须签名）
+    const cNo = mkCloud({ 'experts.json': { entries: [e1ok] }, 'skills.json': signEntries([]), 'connectors.json': signEntries([]) });
+    const rNo = await cNo.sync();
+    ok(rNo.ok === false && /缺少签名/.test(rNo.error), 'F3j-4 目录缺签名 → 同样硬拒（云来源目录必须签名）', rNo.error);
+    ok(Buffer.compare(snap, fs.readFileSync(idxFile)) === 0, 'F3j-5 缺签名同样不动旧缓存');
+
+    // ★ F3k：签名有效但一条 checksum 不符 → 整批拒
+    const cCs = mkCloud(mkDocs(signEntries([e1bad])));
+    const rCs = await cCs.sync();
+    ok(rCs.ok === false, 'F3k ★ 签名有效但一条 checksum 不符 → 整批拒（fail-closed，不半信）');
+    ok(/内容与声明不符|checksum/.test(rCs.error), 'F3k-2 失败原因指明内容不符', rCs.error);
+    ok(Buffer.compare(snap, fs.readFileSync(idxFile)) === 0, 'F3k-3 旧缓存逐字节保留');
+
+    // ---- F3l：库内层口径（不要求签名；填了 checksum 就必须相符 → 该条拒）----
+    const libBase = path.join(base, 'lib');
+    const libSeg = path.join(libBase, 'glean-ai', 'cloud', 'expert');
+    fs.mkdirSync(libSeg, { recursive: true });
+    const l1 = { id: 'lib1', version: '1.0.0', displayName: '本地专家' };
+    fs.writeFileSync(path.join(libSeg, 'ok.json'), JSON.stringify(Object.assign({}, l1, { checksum: V.entryDigest(l1) })), 'utf8');
+    fs.writeFileSync(path.join(libSeg, 'bad.json'),
+      JSON.stringify({ id: 'lib2', version: '1.0.0', displayName: '坏专家', checksum: 'sha256:' + 'b'.repeat(64) }), 'utf8');
+    fs.writeFileSync(path.join(libSeg, 'plain.json'), JSON.stringify({ id: 'lib3', version: '1.0.0', displayName: '无摘要' }), 'utf8');
+    const cLib = mkCloud(mkDocs(signEntries([e1ok])), libBase);
+    const idsL = cLib.catalog({ kind: 'expert' }).byKind.expert.map((e) => e.id + ':' + e.source);
+    ok(idsL.indexOf('lib1:lib') >= 0, 'F3l-1 ★ L6 库内层**不要求签名**（本地自建条目照收 —— 用户即信任源）', idsL.join(','));
+    ok(idsL.indexOf('lib3:lib') >= 0, 'F3l-2 库内未填 checksum → 不校验也收（skip）');
+    ok(idsL.indexOf('lib2:lib') < 0, 'F3l-3 ★ L6 库内填了 checksum 却不符 → **该条**丢弃（不整批拒）');
+    ok(idsL.indexOf('e1:cloud') >= 0, 'F3l-4 ★★ 口径分叉实证：同一份目录，sync 层整批拒 vs 库内层该条拒');
+
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+
+  // ---- 牙（M8 段新增）----
+  hasTeeth('F3f 有牙：摘要不再排除 checksum 即挂',
+    (s) => /omitKey\(raw, 'checksum'\)/.test(s),
+    VSRC, repAll(VSRC, "omitKey(raw, 'checksum')", "omitKey(raw, 'none')"));
+  hasTeeth('F3h 有牙：验签结果被无条件置 ok 即挂',
+    (s) => /return okv \? \{ status: 'ok', error: '' \} : \{ status: 'bad'/.test(s),
+    VSRC, repAll(VSRC, "return okv ? { status: 'ok', error: '' } : { status: 'bad', error: '签名与目录内容不匹配' };",
+      "return { status: 'ok', error: '' };"));
+  hasTeeth('F3i 有牙：alg 不再强制等值即挂（算法降级）',
+    (s) => /if \(doc\.alg !== SIG_ALG\) \{/.test(s),
+    VSRC, repAll(VSRC, 'if (doc.alg !== SIG_ALG) {', 'if (false) {'));
+  hasTeeth('F3j 有牙：sync 的验签闸门被摘掉即挂',
+    // ★ 谓词必须先 codeOnly，且切片必须从**整行标记**起（`/* X_BEGIN */` 自带结尾）：
+    //   标记行若把说明文字写在同一行里，切片起点就落在注释中间 → codeOnly 认不出那个
+    //   被截断的块注释 → 注释里逐字写着的「V.verifyCatalogDoc()」被当代码 → 牙**静默变死**。
+    (s) => /\bV\.verifyCatalogDoc\(/.test(codeOnly(between(s, '/* M8_SYNCGATE_BEGIN */', '/* M8_SYNCGATE_END */'))),
+    CIDX, repAll(CIDX, 'V.verifyCatalogDoc(f.json,', 'V.verifyCatalogDoc_SKIPPED(f.json,'));
+  hasTeeth('F3b 有牙：包内一旦出现签名能力（createSign）即挂',
+    // 谓词与 F3b 同源：**剥注释后**扫被禁词（生源码扫会被「声明禁令的注释」假满足）
+    (s) => SIGCAP.every((w) => codeOnly(String(s)).indexOf(w) < 0),
+    VSRC, VSRC + "\nconst _signer = crypto.createSign('sha256');\n");
+}
+
+// ==========================================================================
+// F4 段（v2.18 M8）：回退内置基线 UI（L8）
+function sectionF4() {
+  section('F4. 回退内置基线 UI（L8）');
+  const seg = between(R, '/* M8_RESET_UI_BEGIN */', '/* M8_RESET_UI_END */');
+  ok(seg.length > 300, 'F4a-0 切片：回退 UI 标记区切到实文', 'len=' + seg.length);
+  ok(/function doCloudReset\(/.test(seg), 'F4a-1 回退执行体在场');
+  ok(/window\.api\.cloudReset\(\)/.test(seg), 'F4a ★ 回退经**既有** preload 桥 cloudReset（不新开通道，G2 计数不受影响）');
+  {
+    const mkSeg = between(R, '/* M8_RESET_BEGIN */', '/* M8_RESET_END */');
+    ok(mkSeg.length > 100 && /'cloud-reset'/.test(mkSeg), 'F4a-2 ★ 「回退内置基线」按钮构造点在场');
+    ok(cnt(R, "'cloud-reset'") === 1, 'F4a-3 ★★ 该按钮**唯一构造点**（全渲染层只出现一次，无第二条挂载路径）',
+      'hits=' + cnt(R, "'cloud-reset'"));
+    ok(/resetBtn\.classList\.toggle\('hidden'/.test(seg), 'F4a-4 按钮有无缓存时显隐（已是内置基线就不显示）');
+  }
+  // 二次确认（拍板 D4）
+  ok(/function askCloudReset\(/.test(seg), 'F4b-1 存在二次确认');
+  ok(/ai-inline-confirm/.test(seg), 'F4b-2 ★ 复用既有「面板内联确认条」范式（不新增确认组件）');
+  ok(/cbar\.remove\(\); doCloudReset\(\)/.test(seg), 'F4b ★★ 只有点「确认回退」才执行（取消路径只 remove 确认条）');
+  ok(/cancel\.focus\(\)/.test(seg), 'F4b-3 默认焦点落「取消」（承 v2.13 deny-by-default）');
+  // ★ 这两条扫的是「**代码**里有没有不该有的东西」→ 必须先 codeOnly，否则注释里的措辞
+  //   （「这里**不用** openModal」）会被当代码（本仓已多次踩过这一类假命中）。
+  const segCode = codeOnly(seg);
+  ok(!/openModal\(/.test(segCode), 'F4b-4 ★ 不在已是 modal 的弹窗里再叠 openModal（单例 modalResolve 会把外层顶掉）');
+  // 不新增第二条删除路径
+  ok(!/\brmSync\b|\bunlinkSync\b|\brmdirSync\b/.test(segCode), 'F4c ★ 渲染层零删除调用（删除只在主进程）');
+  ok(cnt(CIDX_CODE, 'rmSync(') === 1, 'F4c-2 ★★ 主进程 cloud/ 内删根目录的调用点仍**恰好 1 处**（未新增第二条删除路径）',
+    'hits=' + cnt(CIDX_CODE, 'rmSync('));
+  // 签名状态显示（§4 H 段文案口径）
+  const sigSeg = between(R, '/* v2.18_M8_CLOUD_BEGIN */', '/* v2.18_M8_CLOUD_END */');
+  ok(sigSeg.length > 200 && /function cloudSigLabel\(/.test(sigSeg), 'F4b-5 签名状态文案函数在场（M8 段独立标记区）');
+  ok(/已签名 · /.test(sigSeg) && /未签名/.test(sigSeg), 'F4b-6 ★ 两种状态文案齐（`已签名 · ed25519` / `未签名`）');
+  ok(!/entryDigest|createHash|createPublicKey/.test(sigSeg), 'F4b-7 ★★ 渲染层**零验签**（只翻译主进程算好的结论，不在渲染层重算摘要）');
+  {
+    const stLine = between(R, "else status.textContent = '上次同步：'", ';');
+    ok(/cloudSigLabel\(r\)/.test(stLine), 'F4b-8 ★ 状态行确实接了签名状态（不是写了个函数没人调）', stLine.slice(0, 60));
+  }
+  // ★★ M8 真机探针抓到的真缺陷（M6 遗留）：来源词表缺 `cache` 键 → 有云端缓存时顶部
+  //   来源行**谎报**「内置基线」。词表要同时覆盖两套词汇，缺一个 key 就是一次谎报。
+  {
+    const mapSeg = between(R, 'const CLOUD_SOURCE_LABEL = {', '};');
+    ok(/builtin:\s*'内置基线'/.test(mapSeg) && /cache:\s*'云端缓存'/.test(mapSeg)
+      && /cloud:\s*'云端缓存'/.test(mapSeg) && /lib:\s*'库内定义'/.test(mapSeg),
+      'F4b-9 ★★ 来源词表覆盖两套词汇（catalog 级 builtin/cache + 条目级 builtin/cloud/lib）—— 缺 cache 即有缓存时谎报「内置基线」',
+      mapSeg.slice(0, 90));
+    ok(/out\.source = s \? 'cache' : 'builtin'/.test(CIDX),
+      'F4b-10 ★ catalog 级 source 字面量确为 cache / builtin（词表 key 必须与它逐字对齐）');
+    // 顶部来源行必须**查表**（不是硬编码字面量）—— 否则改词表也修不了谎报
+    ok(/CLOUD_SOURCE_LABEL\[r && r\.source\]/.test(R), 'F4b-11 顶部来源行经词表查表（不是硬编码字符串）');
+  }
+  hasTeeth('F4b-9 有牙：词表丢掉 cache 键即挂（谎报来源重现）',
+    (s) => {
+      const m = between(s, 'const CLOUD_SOURCE_LABEL = {', '};');
+      return /cache:\s*'云端缓存'/.test(m) && /cloud:\s*'云端缓存'/.test(m);
+    },
+    R, repAll(R, "const CLOUD_SOURCE_LABEL = { builtin: '内置基线', cache: '云端缓存', cloud: '云端缓存', lib: '库内定义' };",
+      "const CLOUD_SOURCE_LABEL = { builtin: '内置基线', cloud: '云端缓存', lib: '库内定义' };"));
+  hasTeeth('F4a 有牙：回退按钮构造点被搬到标记区之外即挂',
+    (s) => /'cloud-reset'/.test(between(s, '/* M8_RESET_BEGIN', '/* M8_RESET_END */')),
+    R, repAll(R, "  resetBtn.className = 'cloud-reset';", "  resetBtn.className = 'cloud-reset-x';"));
+  hasTeeth('F4b 有牙：确认条被去掉「先确认后执行」即挂',
+    (s) => /cbar\.remove\(\); doCloudReset\(\)/.test(s),
+    R, repAll(R, "okBtn.addEventListener('click', () => { cbar.remove(); doCloudReset(); });",
+      "okBtn.addEventListener('click', () => { doCloudReset(); });"));
 }
 
 // ==========================================================================
@@ -584,9 +884,10 @@ function finish() {
 
   // ========================================================================
   section('K. 有牙自证汇总');
-  ok(teeth >= 14, 'K1 有牙自证条数 ≥ 14', '实测 ' + teeth);
+  // ★ v2.18 M8 收紧：≥ 14 → ≥ 20（M8 段新增 F3×5 + F4×2 = 7 条牙）
+  ok(teeth >= 20, 'K1 有牙自证条数 ≥ 20', '实测 ' + teeth);
 
   console.log('\n================ 汇总 ================');
-  console.log('云端化门禁（M6 阶段一 + M7 阶段二）：pass=' + pass + ' fail=' + fail + '  (有牙自证 ' + teeth + ' 条)');
+  console.log('云端化门禁（M6 阶段一 + M7 阶段二 + M8 阶段三）：pass=' + pass + ' fail=' + fail + '  (有牙自证 ' + teeth + ' 条)');
   if (fail) { console.log('FAILED:'); fails.forEach((f) => console.log('  - ' + f)); process.exit(1); }
 }

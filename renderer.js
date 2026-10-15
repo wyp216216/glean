@@ -6491,7 +6491,13 @@ const CLOUD_KINDS = [
   { id: 'skill', label: '技能', icon: '\uD83E\uDDF0', empty: '还没有云端技能。点上方「同步」拉取，或直接用内置基线。' },
   { id: 'connector', label: '连接器', icon: '\uD83D\uDD0C', empty: '还没有云端连接器。点上方「同步」拉取，或直接用内置基线。' },
 ];
-const CLOUD_SOURCE_LABEL = { builtin: '内置基线', cloud: '云端缓存', lib: '库内定义' };
+// ★★ 来源词表要覆盖**两套词汇**（M8 真机探针抓到的 M6 遗留缺陷）：
+//   · **catalog 级**（`cloud:catalog` 的 `source` 字段）：`builtin` / `cache`
+//   · **条目级**（`resolveKind` 给每个条目打的 `source`）：`builtin` / `cloud` / `lib`
+//   M6 只写了 `cloud`，于是**有云端缓存时**顶部来源行走 `CLOUD_SOURCE_LABEL['cache']`
+//   → undefined → 兜底成「内置基线」→ **谎报来源**（用户看到「内置基线」其实用的是云端缓存）。
+//   两套词汇在这里合流成一张表，缺 key 就是谎报，故门禁 F4b-9 把四个键一起钉住。
+const CLOUD_SOURCE_LABEL = { builtin: '内置基线', cache: '云端缓存', cloud: '云端缓存', lib: '库内定义' };
 
 let cloudCatalogCache = null;   // 最近一次 cloud:catalog 结果（弹窗内重绘不再打 IPC）
 let cloudSyncing = false;
@@ -6603,7 +6609,8 @@ function openCloudCatalog() {
   forgetBtn.className = 'cloud-forget';
   forgetBtn.textContent = '忘掉全部信任';
   forgetBtn.title = '撤销全部「已启用」记录（降权，不弹审批卡）';
-  /* M8_RESET_BEGIN —— v2.18 M8：回退内置基线（UI 入口；删除动作复用 M6 的唯一删除点 reset()） */
+  /* M8_RESET_BEGIN */
+  // v2.18 M8：回退内置基线（UI 入口；删除动作复用 M6 的唯一删除点 reset()）
   const resetBtn = document.createElement('button');
   resetBtn.type = 'button';
   resetBtn.className = 'cloud-reset';
@@ -6628,7 +6635,8 @@ function openCloudCatalog() {
     if (n > 0) forgetBtn.classList.remove('hidden'); else forgetBtn.classList.add('hidden');
   }
 
-  /* M8_RESET_UI_BEGIN —— v2.18 M8：回退内置基线（L8：不新增第二条删除路径，只补 UI 入口） */
+  /* M8_RESET_UI_BEGIN */
+  /* v2.18 M8：回退内置基线（L8：不新增第二条删除路径，只补 UI 入口） */
   /**
    * 回退按钮只在「确实有云端缓存」时出现 —— 已经是内置基线就没有可回退的东西，
    * 显示一个点了没事发生的按钮比不显示更糟。
