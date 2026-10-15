@@ -14848,6 +14848,27 @@ if (window.api && window.api.onOpenRel) {
   });
 }
 
+// ---- v2.18 M10（V18-11 多开产品化）：已有实例收到 `--focus-library` 唤醒 → 切到该库 ----
+// 语义：第二实例打开的是**已被本实例占用的库** → 本实例聚焦 + 切到该库；第二实例自己退出。
+// ★ 载荷是库绝对路径 → 需 path → id 归一（path.resolve 后与 settings.libraries[].path 比对）。
+// ★ 路径比较先归一化（既有纪律）；找不到匹配库（已被移出列表）→ 静默忽略，只聚焦不切库。
+if (window.api && window.api.onFocusLibrary) {
+  window.api.onFocusLibrary((libAbs) => {
+    if (!libAbs || !Array.isArray(settings.libraries)) return;
+    let want = null;
+    try { want = String(libAbs).replace(/[\\/]+$/, '').toLowerCase(); } catch { want = String(libAbs); }
+    const hit = settings.libraries.find((l) => {
+      if (!l || !l.path) return false;
+      let p = '';
+      try { p = String(l.path).replace(/[\\/]+$/, '').toLowerCase(); } catch { p = String(l.path); }
+      return p === want;
+    });
+    if (hit && hit.id !== activeLibId && typeof switchLibrary === 'function') {
+      switchLibrary(hit.id).catch(() => {});
+    }
+  });
+}
+
 // ===== 自定义 tooltip（v2.4 D2）=====
 // 接管全应用原生 title 气泡：系统气泡贴边弹出、遮挡按钮、不随主题。
 // 做法：hover 延迟 400ms 后摘掉 title（防系统气泡）→ 渲染 .tooltip；

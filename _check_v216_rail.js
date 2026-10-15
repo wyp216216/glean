@@ -1015,8 +1015,8 @@ const J_M10_UI = /allowMultiInstance/.test(jsNC(R));
 {
   ok(/second-instance/.test(jsNC(M)),
     'J6 ★ 唤起复用既有 second-instance 事件（不新起进程/不新窗口）');
-  ok(/'--focus-library'|--focus-library/.test(jsNC(M)),
-    'J7 ★ 唤起协议另立标识 --focus-library（不复用 --open-rel，避免语义漂移）');
+  ok(/const M10_FOCUS_PREFIX = 'focus-'/.test(M10CODE) && /'app:focus-library'/.test(jsNC(M)),
+    'J7 ★ 唤起协议另立载荷标识（focus-* 文件前缀 + app:focus-library 通道，不复用 --open-rel 语义）');
 }
 
 // ---- J-D 危险分支拒（C 方案不做：同库并发不放行）----
@@ -1031,12 +1031,16 @@ const J_M10_UI = /allowMultiInstance/.test(jsNC(R));
     'J9 ★★ 逃生闸两处字面量原样保留（--allow-multi-instance / EXCERPT_ALLOW_MULTI）—— 语义冻结');
   ok(/const allowMulti = /.test(jsNC(M)) && /const gotLock = /.test(jsNC(M)),
     'J9b ★ allowMulti / gotLock 计算式结构不变（越界即红）');
+  ok(/allowMultiInstance && !gotLock/.test(jsNC(M)) && /allowMultiInstance && !allowMulti/.test(jsNC(M)),
+    'J9c ★★ 逃生态短路在库级判定之前（allowMultiInstance && !allowMulti）—— 逃生闸优先级最高');
 }
 
 // ---- J-F 生命周期（就绪登记 / 退出注销）----
 {
-  ok(/will-quit|before-quit/.test(M10CODE),
-    'J10 ★ 占用登记有反注册（will-quit / before-quit）—— 不做则登记表永久脏');
+  ok(/function m10UnregisterOccupied\(\)/.test(M10CODE),
+    'J10 ★ 占用登记有反注册函数（m10UnregisterOccupied）—— 不做则登记表永久脏');
+  ok(/app\.on\('will-quit'/.test(jsNC(M)) && /m10UnregisterOccupied\(\)/.test(jsNC(M)),
+    'J10b ★ will-quit 挂钩反注册（退出即摘登记，避免下次启动误判「库被占用」）');
 }
 
 // ---- 有牙自证（J 段，锚用具名常量 / 唯一字面量；变异全局替换）----
@@ -1051,6 +1055,19 @@ hasTeeth('J9b gotLock 结构在场（改名须翻红）',
 hasTeeth('J8 危险分支拒（无同库放行开关；注入后须翻红）',
   (src) => !/M10_ALLOW_SAME_LIB\s*=\s*true/.test(jsNC(src)),
   M, M.replace('function bootstrap() {', 'function bootstrap() { var M10_ALLOW_SAME_LIB = true;'));
+// ★ 以下四条牙的锚**落在 M10 标记区内** → 变异时须同时改标记区内容（repAll 全局替换即可）
+hasTeeth('J3 标记区在场（整段删掉须翻红）',
+  (src) => sliceBetween(src, M10A, M10B).length > 0,
+  M, repAll(M, M10A, '/* M10_MULTI_DISABLED */').replace(M10B, '/* /M10_MULTI_DISABLED */'));
+hasTeeth('J4 登记键 path.resolve 归一（全部去掉须翻红）',
+  (src) => /const key = path\.resolve\(String\(libAbs\)\);/.test(jsNC(sliceBetween(src, M10A, M10B))),
+  M, repAll(M, 'path.resolve(String(libAbs))', 'String(libAbs)'));
+hasTeeth('J7 唤醒协议前缀在场（改名须翻红）',
+  (src) => /M10_FOCUS_PREFIX = 'focus-'/.test(jsNC(sliceBetween(src, M10A, M10B))),
+  M, repAll(M, "const M10_FOCUS_PREFIX = 'focus-';", "const M10_FOCUS_PREFIX = 'focusX-';"));
+hasTeeth('J10 反注册函数在场（改名须翻红）',
+  (src) => /function m10UnregisterOccupied\(\)/.test(jsNC(sliceBetween(src, M10A, M10B))),
+  M, repAll(M, 'function m10UnregisterOccupied()', 'function m10UnregisterOccupiedX()'));
 
 // ============================================================================
 console.log('\n============================================');

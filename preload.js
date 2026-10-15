@@ -118,6 +118,9 @@ contextBridge.exposeInMainWorld('api', {
   diaryEnsure: (dateISO, template) => ipcRenderer.invoke('diary:ensure', dateISO, template),
   // F4 CLI `glean open`：主进程转发 --open-rel，渲染层定位打开
   onOpenRel: (cb) => ipcRenderer.on('app:open-rel', (_e, rel) => cb(rel)),
+  // v2.18 M10（V18-11 多开产品化）：主进程转发 `--focus-library` 唤醒请求 → 渲染层切到该库。
+  // ★ 载荷是**库绝对路径**（不是 rel、不是 id）；渲染层负责 path → id 归一后走既有 switchLibrary。
+  onFocusLibrary: (cb) => ipcRenderer.on('app:focus-library', (_e, libAbs) => cb(libAbs)),
 
   // ---------- v2.7（docs/v2/17 需求 R2：编辑器 AI） ----------
   // OpenAI 兼容自定义接入：配置三件套 + 流式对话。请求由主进程代理，key 不进渲染层。

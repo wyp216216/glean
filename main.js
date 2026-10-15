@@ -289,6 +289,126 @@ const TEMPLATES = [
   },
 ];
 
+/* v2.18 M10_MULTI_BEGIN */
+// ---------- v2.18 M10（V18-11 多开产品化）：库级互斥登记 + 实例唤起协议 ----------
+// 为什么需要它：M10 之前是「全局单实例锁」，一个进程一份 userData 一个库，天然无冲突。
+//   开启「允许多实例」后要支持**有条件多开**（不同库可并存），就必须知道「哪个库已被哪个进程占着」，
+//   否则两个进程同时索引/写同一个 glean.db → SQLite 并发写 + 索引/同步双跑 + 设置互踩。
+// ★ 不做「同库并发」（总表 §4 C 方案）：命中已占用库的实例一律**唤起已有实例并切库**，自己不落库。
+//
+// 设计（三条真源）：
+//   ① 登记文件 userData/instance-locks.json = { "<resolvedLibPath>": { pid, startedAt } }
+//      ——**单写点**（m10RegisterOccupied 内的 m10SaveRegistry），读-改-写 + 临时文件原子替换。
+//   ② 唤醒信号 userData/focus-<hash>.req ——第二实例写请求文件后退出；已有实例 fs.watch 目录收到即定位。
+//      （不用 Electron 的 second-instance：allowMultiInstance 下根本没请求锁，该事件不会触发。）
+//   ③ 存活判据 = 进程存活（m10PidAlive）。僵尸 pid 的登记视为空闲，可被接管（含本机 Win 的 EPERM 语义）。
+//
+// ★ 与逃生闸的关系：--allow-multi-instance / EXCERPT_ALLOW_MULTI=1 命中时**完全跳过**本模块
+//   （语义冻结）—— 见下方 gotLock 计算式；本模块只在 allowMultiInstance=true 且非逃生态时介入。
+const M10_REG_FILE = 'instance-locks.json';
+const M10_FOCUS_PREFIX = 'focus-';
+const M10_FOCUS_SUFFIX = '.req';
+// 模块级 diag 引用：bootstrap() 内的 diag 就绪后回填（M10 登记函数在 bootstrap 外，需共用同一份日志）。
+let diagRef = null;
+// 占用登记：唯一真源（内存视图）。键 = path.resolve 规范化后的库绝对路径。
+const M10_OCCUPIED = new Map();
+// 本进程占用的库（退出时按此注销；null = 未占用任何库）
+let m10SelfLib = null;
+let m10Watch = null;
+
+function m10RegistryPath() {
+  return path.join(app.getPath('userData'), M10_REG_FILE);
+}
+// 进程存活判据。★ Windows 下 process.kill(pid,0) 对「存在但无权限」的进程抛 EPERM → 仍视为存活。
+function m10PidAlive(pid) {
+  const p = Number(pid);
+  if (!Number.isInteger(p) || p <= 0) return false;
+  try { process.kill(p, 0); return true; }
+  catch (err) { return !!(err && err.code === 'EPERM'); }
+}
+function m10LoadRegistry() {
+  M10_OCCUPIED.clear();
+  try {
+    const raw = JSON.parse(fs.readFileSync(m10RegistryPath(), 'utf-8'));
+    if (raw && typeof raw === 'object') {
+      for (const k of Object.keys(raw)) {
+        const v = raw[k] || {};
+        if (m10PidAlive(v.pid)) M10_OCCUPIED.set(k, { pid: Number(v.pid), startedAt: Number(v.startedAt) || 0 });
+      }
+    }
+  } catch {}
+  return M10_OCCUPIED;
+}
+// ★ 唯一写点：登记表 → 磁盘（读-改-写 + 原子替换，避免半写坏文件）。
+function m10SaveRegistry() {
+  const fp = m10RegistryPath();
+  const out = {};
+  for (const [k, v] of M10_OCCUPIED) out[k] = v;
+  try {
+    fs.mkdirSync(path.dirname(fp), { recursive: true });
+    const tmp = fp + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(out, null, 2));
+    fs.renameSync(tmp, fp); // 原子替换（同目录 rename 在 Win/NTFS 亦原子）
+  } catch (err) { if (typeof diagRef === 'function') diagRef('M10 登记写盘失败: ' + (err && err.message)); }
+}
+// 登记本进程占用的库（幂等）。libAbs 先 path.resolve 规范化（路径比较必先归一）。
+function m10RegisterOccupied(libAbs) {
+  if (!libAbs) return;
+  const key = path.resolve(String(libAbs));
+  m10SelfLib = key;
+  M10_OCCUPIED.set(key, { pid: process.pid, startedAt: Date.now() });
+  m10SaveRegistry();
+}
+// 注销本进程占用的库（退出/切库时调用）。
+function m10UnregisterOccupied() {
+  if (!m10SelfLib) return;
+  M10_OCCUPIED.delete(m10SelfLib);
+  m10SelfLib = null;
+  m10SaveRegistry();
+}
+// 查询库是否被**其它存活进程**占用；返回占用的 pid 或 0（空闲/仅自己）。
+function m10QueryOccupied(libAbs) {
+  if (!libAbs) return 0;
+  const key = path.resolve(String(libAbs));
+  const hit = M10_OCCUPIED.get(key);
+  if (!hit) return 0;
+  if (hit.pid === process.pid) return 0; // 自己占的不算冲突
+  return m10PidAlive(hit.pid) ? hit.pid : 0;
+}
+// 唤醒信号文件名（按库路径 hash，避免路径非法字符 + 一库一文件）。
+function m10FocusPath(libAbs) {
+  const h = require('crypto').createHash('sha1').update(path.resolve(String(libAbs)), 'utf8').digest('hex').slice(0, 16);
+  return path.join(app.getPath('userData'), M10_FOCUS_PREFIX + h + M10_FOCUS_SUFFIX);
+}
+// 第二实例：请求已有实例聚焦并切到该库，然后自己退出（不落库）。
+function m10RequestFocus(libAbs) {
+  try {
+    fs.mkdirSync(path.dirname(m10FocusPath(libAbs)), { recursive: true });
+    fs.writeFileSync(m10FocusPath(libAbs), JSON.stringify({ lib: path.resolve(String(libAbs)), at: Date.now() }));
+    return true;
+  } catch (err) { if (typeof diagRef === 'function') diagRef('M10 唤醒信号写失败: ' + (err && err.message)); return false; }
+}
+// 已有实例：守候唤醒信号目录，收到即「聚焦窗口 + 切到该库」。
+// ★ 载荷标识另立（--focus-library / focus 文件），**不复用 --open-rel**（避免语义漂移）。
+function m10SetupFocusWatcher(onFocus) {
+  try {
+    const dir = app.getPath('userData');
+    fs.mkdirSync(dir, { recursive: true });
+    if (m10Watch) { try { m10Watch.close(); } catch {} m10Watch = null; }
+    m10Watch = fs.watch(dir, (_ev, name) => {
+      const n = String(name || '');
+      if (!n.startsWith(M10_FOCUS_PREFIX) || !n.endsWith(M10_FOCUS_SUFFIX)) return;
+      const fp = path.join(dir, n);
+      let libAbs = null;
+      try { libAbs = JSON.parse(fs.readFileSync(fp, 'utf-8')).lib || null; } catch {}
+      try { fs.rmSync(fp, { force: true }); } catch {} // 用完即删（信号是一次性的）
+      if (libAbs && typeof onFocus === 'function') { try { onFocus(libAbs); } catch (err) { if (typeof diagRef === 'function') diagRef('M10 聚焦回调异常: ' + (err && err.message)); } }
+    });
+    return true;
+  } catch (err) { if (typeof diagRef === 'function') diagRef('M10 唤醒守候挂载失败: ' + (err && err.message)); return false; }
+}
+/* v2.18 M10_MULTI_END */
+
 // ---------- 单实例锁（避免多实例缓存冲突） ----------
 // 【重要】便携版可能被用户解压成多份、或从 U 盘/网盘目录重复启动。
 // 若前一个实例（含被强制结束但残留的僵尸进程）仍占着锁，新实例会静默退出——
@@ -298,8 +418,19 @@ const TEMPLATES = [
 //   2) 正常双击时若拿不到锁，先写日志留下痕迹（便于排查），再退出
 // v2.13 M1.5：无头开关（HEADLESS_MCP / HEADLESS_CLI）已上移到文件顶部 —— 在 require('electron') 之前分流，
 // 无头进程到不了这里；GUI 模式下二者恒假 → 本处只剩「多实例逃生闸」，行为与旧版完全一致。
+// ★ v2.18 M10（V18-11）：新增**受设置约束的多实例**——settings.allowMultiInstance=true 时，
+//   拿不到全局锁不再直接退出，而是转交「库级互斥」判定（见 bootstrap 内的 m10Acquire）。
+//   为此需在请求锁**之前**读到该键：只读一次 settings.json 取单个字段（不做全量 loadSettings，
+//   避免与 bootstrap 内的 loadSettings 重复副作用）；读不到/非法 → false（保守，等价旧行为）。
 const allowMulti = process.argv.includes('--allow-multi-instance')
   || process.env.EXCERPT_ALLOW_MULTI === '1';
+let allowMultiInstance = false;
+if (!allowMulti) {
+  try {
+    const rawSettings = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'settings.json'), 'utf-8'));
+    allowMultiInstance = !!(rawSettings && rawSettings.allowMultiInstance === true);
+  } catch {}
+}
 const gotLock = allowMulti ? true : app.requestSingleInstanceLock();
 bootstrap();
 
@@ -315,9 +446,46 @@ function bootstrap() {
   diag('运行时: electron ' + process.versions.electron + ' / chrome ' + process.versions.chrome
     + ' / node ' + process.versions.node + ' / ' + process.platform + ' ' + process.arch);
   diag('路径: exe=' + app.getPath('exe') + ' | userData=' + app.getPath('userData'));
-  if (!gotLock) {
+  diagRef = diag; // v2.18 M10：模块级 diag 引用（登记/守候函数在 bootstrap 外，共用同一份日志）
+  // ---------- v2.18 M10（V18-11）：库级互斥 + 实例唤起 ----------
+  // 场景矩阵：
+  //   allowMulti（逃生闸）        → 恒真 gotLock，跳过一切互斥（语义冻结）
+  //   allowMultiInstance=false    → 旧行为：拿不到锁即退出
+  //   allowMultiInstance=true     → 拿不到锁时转交库级判定：
+  //       选到**空闲库** → 放行（m10SelfLib 登记后继续启动）
+  //       选到**已占用库** → 写唤醒信号让已有实例聚焦切库，自己退出（不落库，不做同库并发）
+  let m10Handoff = false; // true = 已把控制权交回已有实例，本进程须退出
+  if (allowMultiInstance && !gotLock) {
+    diag('M10 多实例已开启：全局锁被占用 → 转交库级互斥判定');
+    // 读取本实例将要打开的库（与 loadSettings 同判据的最简复刻：activeLibraryId → libraries[id].path）
+    let wantLib = null;
+    try {
+      const rawSettings = JSON.parse(fs.readFileSync(settingsFile(), 'utf-8'));
+      const libs = (rawSettings && Array.isArray(rawSettings.libraries)) ? rawSettings.libraries : [];
+      const act = libs.find((l) => l && l.id === (rawSettings && rawSettings.activeLibraryId));
+      wantLib = (act && act.path) ? act.path : (libs[0] && libs[0].path) || null;
+    } catch {}
+    m10LoadRegistry();
+    const busyPid = m10QueryOccupied(wantLib);
+    if (wantLib && busyPid) {
+      diag('M10 目标库已被实例占用 pid=' + busyPid + ' lib=' + path.resolve(String(wantLib))
+        + ' → 唤起已有实例并切库，本实例退出');
+      m10RequestFocus(wantLib);
+      m10Handoff = true;
+    } else {
+      diag('M10 目标库空闲（lib=' + (wantLib ? path.resolve(String(wantLib)) : 'null')
+        + '）→ 放行多开，本实例登记占用后继续启动');
+      // 登记推迟到 whenReady（此时窗口/库已就绪，见下方 m10RegisterOccupied 调用点）
+    }
+  }
+  if (!gotLock && !m10Handoff) {
     diag('未获得单实例锁，退出。若有残留实例请到任务管理器结束「Glean.exe」；'
       + '或以 --allow-multi-instance 参数启动可跳过此检查');
+    app.quit();
+    return;
+  }
+  if (m10Handoff) {
+    diag('M10 已完成唤起交接（focus 信号已写），退出本实例');
     app.quit();
     return;
   }
@@ -2397,6 +2565,30 @@ function bootstrap() {
     const lib = activeLib();
     if (lib && fs.existsSync(lib.path)) setupWatch(lib.path);
 
+    // ---------- v2.18 M10（V18-11）：登记本实例占用 + 守候唤醒信号 ----------
+    // 仅当「多实例已开启 且 非逃生态」时介入；否则保持旧行为（全局锁已保证唯一，无需登记）。
+    if (allowMultiInstance && !allowMulti) {
+      try {
+        m10LoadRegistry();
+        m10RegisterOccupied(lib && lib.path ? lib.path : dbFilePath());
+        diag('M10 已登记库占用 lib=' + (lib && lib.path ? path.resolve(String(lib.path)) : 'dbFilePath fallback'));
+        // 已有实例守候唤醒信号：收到 → 聚焦窗口 + 切到请求的库（切库由渲染层既有切库链路承接）
+        m10SetupFocusWatcher((libAbs) => {
+          diag('M10 收到聚焦请求 lib=' + libAbs);
+          try {
+            if (win && !win.isDestroyed()) {
+              if (win.isMinimized()) win.restore();
+              win.focus();
+              win.webContents.send('app:focus-library', libAbs); // 另立载荷（不复用 app:open-rel）
+            }
+          } catch {}
+        });
+        diag('M10 唤醒守候已挂载（focus-*.req）');
+      } catch (err) {
+        diag('M10 登记/守候挂载失败（多开能力降级，不影响单实例运行）: ' + (err && err.message));
+      }
+    }
+
     // ---------- v2.9 P1：SQLite 索引库（db/ 模块，后台建库 + 分批索引，不阻塞窗口） ----------
     // 启动即用：窗口此时已创建；建库/索引全部异步，每批 50 篇 setImmediate 让出事件循环。
     // 失败只会降级（toast 提示 + 走原有磁盘扫描路径），绝不阻塞任何文件读写（《方案》§4.3）。
@@ -2565,5 +2757,13 @@ function bootstrap() {
 
   app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') app.quit();
+  });
+
+  // ---------- v2.18 M10（V18-11）：退出即注销库占用 ----------
+  // ★ 必须是 will-quit（before-quit 之后仍可能有异步收尾，且 quit 可被取消）；close 为兜底：
+  //   无论正常退出 / 崩溃前一刻，尽量把登记摘掉，避免下周启动误判「库被占用」。
+  app.on('will-quit', () => {
+    try { m10UnregisterOccupied(); } catch (err) { diag('M10 注销库占用失败: ' + (err && err.message)); }
+    try { if (m10Watch) { m10Watch.close(); m10Watch = null; } } catch {}
   });
 }
