@@ -8,7 +8,7 @@
  *   D R1 handlerRef 可解析性（实跑：命中 / 未命中 / 非 Set 保守拒 / 非法前缀）
  *   E R2 联网唯一路径 + network 档 + 未注入闸门即 fail-closed
  *   F R3 独立命名空间（cloudTrust 与 mcpGrants 分开 / cloud 层零授权写入）
- *   G 通道与计数（4 通道 / preload 4 桥 / main.js handle 仍 33 / build.files 含 cloud/**）
+ *   G 通道与计数（8 通道 / preload 8 桥 / main.js handle 仍 33 / build.files 含 cloud/**）
  *   H 三层解析 + 缓存落盘（实跑：内置 → 云端覆盖 → reset 回内置；原子写；拒路径穿越）
  *   I UI（#ai-acts 第 8 项 cloud；前 7 项逐字节不变；弹窗函数在场；样式零字面色值）
  *   J 反向钉（CSP 行未变 / registry、net-tools、templates、ai-agents 未被本批改动）
@@ -237,7 +237,12 @@ section('E. R2 联网唯一路径 + network 档 + fail-closed');
   ok(/sideEffect: 'network'/.test(reg), 'E8 ★ 该工具标 network（registry 只对 read 免审 → 必走审批）');
   ok(!/sideEffect: 'read'/.test(CIDX_CODE), 'E9 ★ cloud/ 内不存在任何 sideEffect:"read" 的联网路径');
   // fail-closed
-  const syncCh = between(CIDX, "ipcMain.handle('cloud:sync'", "ipcMain.handle('cloud:entry'");
+  // ★ v2.18 M7 修订：切片从**相邻通道名**改到**标记区**（cloud/index.js 的 CLOUD_SYNC_BEGIN/END）。
+  //   原因：相邻通道名切片会随「新通道插在哪」变宽 —— M7 新增 4 条通道时，若插在 sync 与 entry
+  //   之间，切片就会吞进新通道（它们同样含 `denied: true`）→ E11 的**变异锚命中点被遮住**
+  //   → 旧有牙自证**静默变死**（断言照样绿，只有跑变异才红）。标记区与插入位置彻底解耦。
+  const syncCh = between(CIDX, '/* CLOUD_SYNC_BEGIN */', '/* CLOUD_SYNC_END */');
+  ok(syncCh.length > 150, 'E10a sync 标记区切到实文', 'len=' + syncCh.length);
   ok(/if \(!syncViaGate\)/.test(syncCh), 'E10 cloud:sync 未注入闸门时短路');
   ok(/denied: true/.test(syncCh), 'E11 ★ 未注入闸门 → denied:true（fail-closed，绝不静默直连）');
   ok(/syncViaGate\('cloud\.sync_catalog'/.test(syncCh), 'E12 经注册表工具的闸门执行器发起（零新增审批代码路径）');
@@ -250,7 +255,7 @@ section('E. R2 联网唯一路径 + network 档 + fail-closed');
   hasTeeth('E1 单一网络出口', (s) => (codeOnly(s).match(/fetchText\s*\(/g) || []).length === 1,
     CIDX, CIDX + '\n// x\nconst z = await nt.fetchText("https://x/y");\n');
   hasTeeth('E11 未注入闸门即 fail-closed',
-    (s) => between(s, "ipcMain.handle('cloud:sync'", "ipcMain.handle('cloud:entry'").indexOf('denied: true') >= 0,
+    (s) => between(s, '/* CLOUD_SYNC_BEGIN */', '/* CLOUD_SYNC_END */').indexOf('denied: true') >= 0,
     CIDX, repAll(CIDX, "return { ok: false, denied: true, ms: 0, error: '审批链路未就绪，已拒绝联网同步' };",
       "return { ok: false, denied: false, ms: 0, error: '审批链路未就绪' };"));
 }
@@ -262,7 +267,21 @@ section('F. R3 授权独立命名空间');
   ok(/if \(!s\.cloudTrust \|\| typeof s\.cloudTrust !== 'object'/.test(MAIN), 'F2 cloudTrust 归一（非对象即重置为空对象）');
   ok(CIDX_CODE.indexOf('mcpGrants') < 0, 'F3 ★ cloud/ 内零 mcpGrants 引用（不碰运行时 grant）');
   ok(!/mcpGrants/.test(between(CIDX, 'function register(ipcMain) {', 'return {')), 'F4 cloud 通道段不涉 mcpGrants');
-  ok(CIDX_CODE.indexOf('cloudTrust') < 0, 'F5 ★ 阶段一无写入点：cloud/ 内连 cloudTrust 字样都没有');
+  // ★ v2.18 M7（V18-06）修订：本断言原为「阶段一无写入点：cloud/ 内连 cloudTrust 字样都没有」。
+  //   阶段二**就是要**写它 → 按「退役项 → 反向钉 + 能力替身正向钉」改写（**不删断言**）：
+  //     ① 反向钉：赋值点**唯一**（`/.cloudTrust\s*=\s*[^=]/` 在 cloud/ 内恰好 1 次），
+  //        且落在 /* M7_TRUST_BEGIN */…/* M7_TRUST_END */ 段内的 commitTrust() 体内
+  //     ② 能力替身：提权写入路径存在**且可经闸门抵达**（出口暴露 setTrust）
+  const trustLayerSeg = between(CIDX, '/* M7_TRUST_BEGIN', '/* M7_TRUST_END */');
+  const writeHits = (CIDX_CODE.match(/\.cloudTrust\s*=\s*[^=]/g) || []).length;
+  ok(writeHits === 1, 'F5 ★ 反向钉：settings.cloudTrust 的赋值点全 cloud/ 内**唯一**', 'hits=' + writeHits);
+  ok(trustLayerSeg.indexOf('.cloudTrust = ') >= 0, 'F5b ★ 该赋值点落在信任层标记区内（受门禁切片覆盖）');
+  {
+    const stlSeg = between(trustLayerSeg, 'function commitTrust(', 'function setTrustLocal(');
+    ok(stlSeg.length > 60 && stlSeg.indexOf('.cloudTrust = ') >= 0,
+      'F5c ★ 唯一赋值点位于 commitTrust() 函数体内（所有信任变更都必须经它）', 'len=' + stlSeg.length);
+  }
+  ok(/\bsetTrust: setTrustLocal/.test(CIDX), 'F5d ★ 能力替身：提权写入路径已出口暴露（可经闸门抵达）');
   ok(!/sessionGrants/.test(CIDX_CODE), 'F6 cloud/ 不碰 sessionGrants');
   // ★ 切片起点必须落在**代码**上（不能切在注释中间）：从行内切会让 codeOnly 把该行剩余注释当代码，
   //   于是注释里提到的 mcpGrants 会假命中（本断言首版即踩此坑）。
@@ -281,13 +300,18 @@ section('F. R3 授权独立命名空间');
 // ==========================================================================
 section('G. 通道与计数');
 {
-  const chs = ['cloud:catalog', 'cloud:sync', 'cloud:entry', 'cloud:reset'];
+  // ★ v2.18 M7 收紧：4 → 8（新增 trust / enable / disable / forget）。
+  //   ★ 顺序即契约：前 4 条必须保持在原位，新通道**一律追加在末尾** ——
+  //     否则会落进 E10/E11 的切片（现已改标记区，但顺序约定仍然保留）。
+  const chs = ['cloud:catalog', 'cloud:sync', 'cloud:entry', 'cloud:reset',
+    'cloud:trust', 'cloud:enable', 'cloud:disable', 'cloud:forget'];
   for (const c of chs) ok(CIDX.indexOf("ipcMain.handle('" + c + "'") >= 0, 'G1 通道：' + c);
   ok(cnt(MAIN, "ipcMain.handle(") === 33, 'G2 ★ main.js ipcMain.handle 计数仍 33', '实测 ' + cnt(MAIN, 'ipcMain.handle('));
   for (const c of chs) ok(!new RegExp("ipcMain\\.handle\\('" + c + "'").test(MAIN), 'G3 通道不写进 main.js：' + c);
   ok(/require\('\.\/cloud\/index'\)\.createCloud\(/.test(MAIN), 'G4 main.js 挂载 cloud 模块（require 链路闭合）');
   ok(/cloudMod\.register\(ipcMain/.test(MAIN), 'G5 main.js 经 cloudMod.register 挂载');
-  const maps = [['cloudCatalog', 'cloud:catalog'], ['cloudSync', 'cloud:sync'], ['cloudEntry', 'cloud:entry'], ['cloudReset', 'cloud:reset']];
+  const maps = [['cloudCatalog', 'cloud:catalog'], ['cloudSync', 'cloud:sync'], ['cloudEntry', 'cloud:entry'], ['cloudReset', 'cloud:reset'],
+    ['cloudTrust', 'cloud:trust'], ['cloudEnable', 'cloud:enable'], ['cloudDisable', 'cloud:disable'], ['cloudForget', 'cloud:forget']];
   for (const [fn, ch] of maps) {
     ok(PRE.indexOf(fn + ':') >= 0 && PRE.indexOf("ipcRenderer.invoke('" + ch + "'") >= 0, 'G6 preload 桥：' + fn);
   }

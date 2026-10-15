@@ -113,13 +113,22 @@ ok(countOf(R, 'aiToolEndRound();') === 2, 'A5 两条流程 finally 都收尾（�
 ok(runAiBody.indexOf('aiToolResetRound();') >= 0 && runAiNewDocBody.indexOf('aiToolResetRound();') >= 0,
   'A6 runAi / runAiNewDoc 函数体内均含复位调用（不在别处误加）');
 {
-  // A6b（v2.18 M6 追加）：第三处复位必须落在**页面发起路径**的标记区内 —— 保住 A6「不误加」的本意。
-  const cb = R.indexOf('/* v2.18_M6_CLOUD_BEGIN */');
-  const ce = R.indexOf('/* v2.18_M6_CLOUD_END */');
+  // A6b（v2.18 M6 追加 / **M7 修订**）：第三处复位必须落在**页面发起路径**的标记区内 ——
+  //   保住 A6「不误加」的本意。
+  //   ★ M7 迁移说明：M7 把「临时接管 aiToolHandler + 初始化本轮索引」的逻辑抽成通用函数
+  //     runPageTool()（同步与「启用」共用 —— 避免每新增一个页面动作就复制一份接管代码），
+  //     该函数落在 `v2.18_M7_CLOUD` 标记区内 → 断言按「**随实现搬家**」改到该区，
+  //     **不删断言、不放松判据**（仍是「恰有 1 处」）。
+  const cb = R.indexOf('/* v2.18_M7_CLOUD_BEGIN */');
+  const ce = R.indexOf('/* v2.18_M7_CLOUD_END */');
   const seg = (cb >= 0 && ce > cb) ? R.slice(cb, ce) : '';
   ok(seg.length > 0 && countOf(seg, 'aiToolResetRound();') === 1,
-    'A6b ★ 第三处复位落在 M6 云端目录标记区内（页面发起路径），未散落他处',
+    'A6b ★ 第三处复位落在 M7 页面发起路径标记区内（runPageTool 通用入口），未散落他处',
     'count=' + countOf(seg, 'aiToolResetRound();'));
+  // A6c（v2.18 M7 追加）：通用入口**唯一** —— 页面动作不得各自再写一份接管逻辑。
+  ok(countOf(R, 'const tookOver = (prevHandler === null);') === 1,
+    'A6c ★「临时接管」全页只此一处（runPageTool），页面动作共用同一入口',
+    'count=' + countOf(R, 'const tookOver = (prevHandler === null);'));
 }
 ok(/window\.api\.aiToolApprove\(\{\s*id:\s*id,\s*decision:\s*decision\s*\}\)/.test(R),
   'A7 决议回填走既有 window.api.aiToolApprove（契约 {id, decision}）');

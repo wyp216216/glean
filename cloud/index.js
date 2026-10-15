@@ -377,8 +377,21 @@ function createCloud(opts) {
   }
 
   /**
-   * 写信任 —— **全仓唯一**的 `settings.cloudTrust` 赋值点。
-   * 入参只有 (kind, id, on, meta)，与 trust.js 的 setTrust 同形。
+   * ★★ **全仓唯一**的 `settings.cloudTrust` 赋值点 —— 所有信任变更都必须经它落盘。
+   *   把「赋值」收拢成一个函数（而不是散在各处）是为了让「写入点唯一」成为
+   *   **可机械校验**的事实：`/.cloudTrust\s*=\s*[^=]/` 在 cloud/ 内恰好命中 1 次。
+   * @returns {boolean} false = settings 不可用（未注入）
+   */
+  function commitTrust(next) {
+    const s = settingsRef();
+    if (!s) return false;
+    s.cloudTrust = next;
+    saveSettings();
+    return true;
+  }
+
+  /**
+   * 写信任（单条）。入参只有 (kind, id, on, meta)，与 trust.js 的 setTrust 同形。
    * @returns {{ ok: boolean, error: string, trust: Object }}
    */
   function setTrustLocal(kind, id, on, meta) {
@@ -386,8 +399,7 @@ function createCloud(opts) {
     if (!s) return { ok: false, error: 'settings 不可用（模块未注入）', trust: T.normalizeTrust(null) };
     const r = T.setTrust(T.normalizeTrust(s.cloudTrust), kind, id, on, meta);
     if (!r.ok) return { ok: false, error: r.error, trust: T.normalizeTrust(s.cloudTrust) };
-    s.cloudTrust = r.trust;
-    saveSettings();
+    commitTrust(r.trust);
     return { ok: true, error: '', trust: r.trust };
   }
 
@@ -415,8 +427,7 @@ function createCloud(opts) {
     const s = settingsRef();
     if (!s) return { ok: false, removed: 0, error: 'settings 不可用（模块未注入）' };
     const before = T.countTrusted(T.normalizeTrust(s.cloudTrust));
-    s.cloudTrust = T.normalizeTrust(null);
-    saveSettings();
+    commitTrust(T.normalizeTrust(null));   // 仍经**唯一**赋值点落盘
     return { ok: true, removed: before, error: '' };
   }
   /* M7_TRUST_END */
@@ -427,6 +438,12 @@ function createCloud(opts) {
     // ★ R2 落地：本通道**不自己联网**，而是把动作交给注册表工具 cloud.sync_catalog
     //   （sideEffect 'network'）→ 复用既有审批闸门（一次 / 本次会话 / 总是）。
     //   未注入 syncViaGate → fail-closed（绝不因为注入缺失就静默直连）。
+    //
+    // ★ 标记区（M7 加固）：门禁 E10/E11 的谓词与 E11 的**变异锚**都切在这一段里。
+    //   原先切片用的是**相邻通道名**（between('cloud:sync','cloud:entry')）—— 只要有新通道
+    //   落到两者之间，切片就会变宽、把旧牙的变异命中点遮住 → 牙**静默变死**。
+    //   改成标记区后，切片与「新通道插在哪」彻底解耦。
+    /* CLOUD_SYNC_BEGIN */
     ipcMain.handle('cloud:sync', async () => {
       if (!syncViaGate) {
         diag('[cloud] cloud:sync 被拒：审批闸门未注入（fail-closed）');
@@ -442,6 +459,7 @@ function createCloud(opts) {
         catalog: out.ok === true ? catalog({}) : null,
       };
     });
+    /* CLOUD_SYNC_END */
 
     ipcMain.handle('cloud:entry', (_e, arg) => entry(arg));
     ipcMain.handle('cloud:reset', () => reset());
