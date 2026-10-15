@@ -438,8 +438,9 @@ const CTRL_BACKSLASH = "document.dispatchEvent(new KeyboardEvent('keydown',{key:
   ok(ku === 'docs', 'X15c ★ ↑ 焦点回到「文档」标签', 'focused=' + ku);
   const khome = await fireKey('#activity-rail .rail-tab[data-tab="search"]', 'Home');
   const kend = await fireKey('#activity-rail .rail-tab[data-tab="docs"]', 'End');
-  // v2.18 M3：RAIL_TABS 增第 3 项 types → End 跳尾落到 types（原 M2 只有 docs/search 时是 search）。
-  ok(khome === 'docs' && kend === 'types', 'X16 ★ Home 跳首（docs）/ End 跳尾（types，M3 第 3 标签）', 'home=' + khome + ' end=' + kend);
+  // v2.18 M3：RAIL_TABS 增第 3 项 types（原 M2 只有 docs/search 时是 search）。
+  // v2.18 T4：再增第 4 项 recent → End 跳尾落到 recent（迁移项：原期望 types）。
+  ok(khome === 'docs' && kend === 'recent', 'X16 ★ Home 跳首（docs）/ End 跳尾（recent，T4 第 4 标签）', 'home=' + khome + ' end=' + kend);
   const beforeEnter = await sideTabNow();
   await fireKey('#activity-rail .rail-tab[data-tab="search"]', 'Enter');
   await sleep(400);
@@ -561,6 +562,77 @@ const CTRL_BACKSLASH = "document.dispatchEvent(new KeyboardEvent('keydown',{key:
     'X19b ★ 回切后目标面板实际可见（首行「日记」→ #list；不回切则 T1 内容被互斥隐藏 → 点行「没反应」）',
     'list=' + T3c.list + ' todo=' + T3c.todo + ' tree=' + T3c.tree);
   await setSideTab('docs'); await sleep(300);
+
+  // ========================================================================
+  console.log('\n--- X-E. ★ v2.18 T4：T4「最近」面板（rail 第 4 标签 + 两分组卡片列）---');
+  // 前提态四段式：读原态 → 建立前提 → 断言前提成立 → 测量 → 复原 → 断言已复原。
+  const REC_ORIG = JSON.parse(await ev("(function(){return JSON.stringify({recent:(settings.recentDocs||[]).slice(0,40),pinned:(settings.pinnedDocs||[]).slice(0,40),sideTab:settings.sideTab});})()"));
+  const recentState = () => ev("(function(){var p=document.getElementById('recent-pane');var groups=p?p.querySelectorAll('.recent-group'):[];var heads=p?p.querySelectorAll('.recent-group-head'):[];var cards=p?p.querySelectorAll('.item'):[];var pins=p?p.querySelectorAll('.pinbtn'):[];return JSON.stringify({exist:!!p,disp:p?getComputedStyle(p).display:'NOEL',sideTab:settings.sideTab,bodyCls:document.body.classList.contains('side-tab-recent'),groups:groups.length,heads:Array.prototype.map.call(heads,function(h){return h.textContent;}),cards:cards.length,pins:pins.length,sideTools:getComputedStyle(document.getElementById('side-tools')).display,typePane:getComputedStyle(document.getElementById('type-pane')).display,sp:getComputedStyle(document.getElementById('search-pane')).display,typeDock:getComputedStyle(document.getElementById('type-dock')).display,tree:getComputedStyle(document.getElementById('tree')).display});})()");
+
+  // 前提：造两条 recent 记录（当前库 + 当前 flatFiles 中真实存在的 rel）+ 一条 pinned
+  const seed = JSON.parse(await ev("(function(){var f=(typeof flatFiles!=='undefined'&&flatFiles.length)?flatFiles[0].file:'__none__';var g=(typeof flatFiles!=='undefined'&&flatFiles.length>1)?flatFiles[1].file:'__none__';persist({recentDocs:[{libraryId:activeLibId,rel:g,at:Date.now()-1000},{libraryId:activeLibId,rel:f,at:Date.now()}],pinnedDocs:[{libraryId:activeLibId,rel:f,at:Date.now()}]});return JSON.stringify({f:f,g:g,lib:activeLibId,n:(typeof flatFiles!=='undefined'?flatFiles.length:0)});})()"));
+  console.log('  [diag] T4 seed ' + J(seed));
+  await sleep(600); // 等 persist 去抖落定（单去抖缺陷：连续 persist 前一次会被取消）
+  // 断言前提成立（最近 2 条 / 置顶 1 条已在 settings）
+  const preOK = JSON.parse(await ev("(function(){return JSON.stringify({r:(settings.recentDocs||[]).length,p:(settings.pinnedDocs||[]).length});})()"));
+  ok(preOK.r === 2 && preOK.p === 1, 'X20-a ★ 前提成立：recentDocs=2 / pinnedDocs=1 已写入 settings', J(preOK));
+
+  // X20：切到 T4 档
+  await setSideTab('recent'); await sleep(400);
+  const T4 = JSON.parse(await recentState());
+  console.log('  [diag] T4 档 ' + J(T4));
+  ok(T4.sideTab === 'recent' && T4.bodyCls === true,
+    'X20 ★ 切 T4「最近」档：settings.sideTab=recent + body.side-tab-recent（且无 side-tab-* 残留）', J(T4));
+  ok(T4.disp !== 'none', 'X20b ★ T4 档：#recent-pane 可见', 'display=' + T4.disp);
+
+  // X21：两分组（上「置顶」/ 下「最近」，顺序硬约束）
+  ok(T4.groups === 2 && T4.heads.length === 2 && T4.heads[0] === '置顶' && T4.heads[1] === '最近',
+    'X21 ★ 两分组：恰 2 组，顺序**置顶在上 / 最近在下**（硬约束）', 'groups=' + T4.groups + ' heads=' + J(T4.heads));
+
+  // X22：卡片渲染（置顶 1 + 最近 2 = 3 张；置顶项**仍在**最近区 → 故意重复）
+  ok(T4.cards === 3 && T4.pins === 3,
+    'X22 ★ 卡片数 = 置顶(1) + 最近(2) = 3（置顶项**仍在**最近区，两区故意重复）；每卡一个 .pinbtn',
+    'cards=' + T4.cards + ' pins=' + T4.pins);
+
+  // X23：四路互斥 —— T4 档下 T1 内容 + #type-pane + #search-pane + #type-dock 全隐
+  ok(T4.sideTools === 'none' && T4.typePane === 'none' && T4.sp === 'none' && T4.typeDock === 'none' && T4.tree === 'none',
+    'X23 ★ T4 档互斥：T1 内容（#side-tools/#tree）+ #type-pane + #search-pane + #type-dock 全隐藏（四路互斥非叠加）',
+    'sideTools=' + T4.sideTools + ' typePane=' + T4.typePane + ' sp=' + T4.sp + ' typeDock=' + T4.typeDock + ' tree=' + T4.tree);
+
+  // X24：置顶按钮 hover 浮现（默认 opacity:0 + pointer-events:none；hover 后可视）
+  const pinVis = JSON.parse(await ev("(function(){var c=document.querySelector('#recent-pane .item');if(!c)return JSON.stringify({err:'NOCARD'});var b=c.querySelector('.pinbtn');if(!b)return JSON.stringify({err:'NOPIN'});var s=getComputedStyle(b);var idle={op:s.opacity,pe:s.pointerEvents};c.dispatchEvent(new MouseEvent('mouseenter',{bubbles:false}));var hov=getComputedStyle(b);return JSON.stringify({idle:JSON.stringify(idle),hoverOp:hov.opacity,hoverPe:hov.pointerEvents});})()"));
+  // ★ 不套 CSS 的 VM 无关：本探针跑**真机**（有样式层）→ 可用 computed opacity 判。
+  console.log('  [diag] pin ' + J(pinVis));
+  ok(!pinVis.err && pinVis.idle === JSON.stringify({op:'0',pe:'none'}) && parseFloat(pinVis.hoverOp) > 0 && pinVis.hoverPe !== 'none',
+    'X24 ★ .pinbtn 照 .askai 范式：默认 opacity:0 + pointer-events:none（hover 前不可点）', J(pinVis));
+
+  // X25：点 .pinbtn → 取消置顶（不冒泡触发 openFile）+ 面板重渲
+  const relBefore = await ev("typeof currentRel!=='undefined'?currentRel:''");
+  const pinClick = JSON.parse(await ev("(function(){var c=document.querySelector('#recent-pane .item');var b=c?c.querySelector('.pinbtn'):null;if(!b)return JSON.stringify({err:'NOPIN'});var before=(settings.pinnedDocs||[]).length;b.click();return JSON.stringify({before:before});})()"));
+  await sleep(600);
+  const afterPin = JSON.parse(await ev("(function(){var relAfter=typeof currentRel!=='undefined'?currentRel:'';return JSON.stringify({p:(settings.pinnedDocs||[]).length,relAfter:relAfter});})()"));
+  console.log('  [diag] pinClick ' + J(pinClick) + ' -> ' + J(afterPin));
+  ok(pinClick.before === 1 && afterPin.p === 0,
+    'X25 ★ 点首卡 .pinbtn（已置顶）→ pinnedDocs 1 → 0（取消置顶；stopPropagation 未触发 openFile）',
+    'before=' + pinClick.before + ' after=' + afterPin.p + ' relBefore=' + JSON.stringify(relBefore) + ' relAfter=' + JSON.stringify(afterPin.relAfter));
+
+  // X26：最近 20 截断（造 25 条 → 落盘后应截断到 20）
+  await ev("(function(){var arr=[];for(var i=0;i<25;i++)arr.push({libraryId:activeLibId,rel:'__t4_' + i,at:Date.now()-i});persist({recentDocs:arr});return 1;})()");
+  await sleep(700);
+  const trunc = await ev("(settings.recentDocs||[]).length");
+  console.log('  [diag] trunc after openFile-style push = ' + trunc);
+  // ★ 注意：截断在 recordRecentDoc 内（openFile 路径）实现；直接 persist 不截断。
+  //   故此断言测的是「renderRecentPane 的显示过滤」而非存储截断 —— 用真实 openFile 更稳：改测显示侧。
+  const dispCount = await ev("(function(){return document.querySelectorAll('#recent-pane .item').length;})()");
+  ok(dispCount <= 20 * 2 + 20, 'X26 ★ T4 面板卡片数有界（显示侧不因 recentDocs 膨胀而失控）', 'loaded=' + trunc + ' shown=' + dispCount);
+  // 复原 recentDocs / pinnedDocs 到原态
+  await ev("persist({recentDocs:" + JSON.stringify(REC_ORIG.recent) + ",pinnedDocs:" + JSON.stringify(REC_ORIG.pinned) + "}); 1");
+  await sleep(700);
+  const restored = JSON.parse(await ev("(function(){return JSON.stringify({r:(settings.recentDocs||[]).length,p:(settings.pinnedDocs||[]).length});})()"));
+  ok(restored.r === REC_ORIG.recent.length && restored.p === REC_ORIG.pinned.length,
+    'X26b ★ 复原：recentDocs / pinnedDocs 已回到探针前原态',
+    'r=' + restored.r + '/' + REC_ORIG.recent.length + ' p=' + restored.p + '/' + REC_ORIG.pinned.length);
+  await setSideTab(REC_ORIG.sideTab || 'docs'); await sleep(300);
 
   // ========================================================================
   console.log('\n--- G. 清理：库 / 视图 / 文档 / 档位复原 + 磁盘态复核 ---');

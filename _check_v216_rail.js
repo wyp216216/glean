@@ -460,6 +460,14 @@ section('H. ★ v2.18 M2 新增面：T2 搜索面板化 + rail 库入口 + 键�
       return seg.indexOf('id="type-pane"') >= 0 && /<div id="type-pane" class="pane hidden">/.test(src);
     },
     H, repAll(H, '<div id="type-pane" class="pane hidden">', '<div id="type-pane" class="pane">'));
+  // H1c（T4）：#recent-pane 与 #search-pane / #type-pane 同口径 —— #sidebar 内 + 带 hidden 初值。
+  //   锚 = 该行唯一字面量（`id="recent-pane"` 全仓只此一处）→ 无共锚风险。
+  hasTeeth('H1c #recent-pane 同级就位（hidden 初值）',
+    (src) => {
+      const seg = sliceBetween(src, '<aside id="sidebar"', '</aside>');
+      return seg.indexOf('id="recent-pane"') >= 0 && /<div id="recent-pane" class="pane hidden">/.test(src);
+    },
+    H, repAll(H, '<div id="recent-pane" class="pane hidden">', '<div id="recent-pane" class="pane">'));
 }
 const AST = sliceBetween(R, 'function applySideTab() {', '\n}\n');
 {
@@ -471,12 +479,23 @@ const AST = sliceBetween(R, 'function applySideTab() {', '\n}\n');
     (src) => /settings\.sideTab === 'search'/.test(sliceBetween(src, 'function applySideTab() {', '\n}\n'))
       && /applySideTab\(\);/.test(sliceBetween(src, 'function applyCollapse() {', '\n}\n')),
     R, repAll(R, '  applySideTab(); // v2.18 M2', '  void 0; // v2.18 M2'));
+  // H2b（T4）：applySideTab 三路 → 四路 —— recent 分支须同时落 body class + #recent-pane 显隐。
+  //   锚 = `settings.sideTab === 'recent'`（本行唯一字面量）。
+  const H2B_OK = (src) => /settings\.sideTab === 'recent'/.test(sliceBetween(src, 'function applySideTab() {', '\n}\n'))
+    && /recentPaneEl\.classList\.toggle\('hidden', !isRecent\)/.test(sliceBetween(src, 'function applySideTab() {', '\n}\n'))
+    && /document\.body\.classList\.toggle\('side-tab-recent', isRecent\)/.test(sliceBetween(src, 'function applySideTab() {', '\n}\n'));
+  ok(H2B_OK(R),
+    'H2b ★ T4：applySideTab() 扩第四路（settings.sideTab === \'recent\' → body.side-tab-recent + #recent-pane.hidden 互斥）');
+  hasTeeth('H2b applySideTab 第四路 recent 分支',
+    H2B_OK, R, repAll(R, "settings.sideTab === 'recent'", "settings.sideTab === 'recentX'"));
 }
 {
   const RAILB = sliceBetween(R, 'const RAIL_TABS = [', '];');
+  // v2.18 T4：口径变化（标签数 3 → 4）→ 收紧计数并追加 recent 判据（一律不删断言）。
   ok(/id: 'docs'/.test(RAILB) && /id: 'search'/.test(RAILB) && /id: 'types'/.test(RAILB)
-    && (RAILB.match(/\{ id: '/g) || []).length === 3,
-    'H3 ★ M2-a③/M3：RAIL_TABS = docs + search + types 三项（侧栏折叠白名单归一自动纳入新 tab）');
+    && /id: 'recent'/.test(RAILB)
+    && (RAILB.match(/\{ id: '/g) || []).length === 4,
+    'H3 ★ M2-a③/M3/T4：RAIL_TABS = docs + search + types + recent 四项（侧栏折叠白名单归一自动纳入新 tab）');
   hasTeeth('H3 RAIL_TABS 含 search',
     (src) => /id: 'search'/.test(sliceBetween(src, 'const RAIL_TABS = [', '];')),
     R, repAll(R, "{ id: 'search', glyph:", "{ id: 'search2', glyph:"));
@@ -484,6 +503,10 @@ const AST = sliceBetween(R, 'function applySideTab() {', '\n}\n');
   hasTeeth('H3b RAIL_TABS 含 types',
     (src) => /id: 'types'/.test(sliceBetween(src, 'const RAIL_TABS = [', '];')),
     R, repAll(R, "{ id: 'types', glyph:", "{ id: 'types2', glyph:"));
+  // H3c（T4）：第 4 标签 recent 须被钉住（删/改名即 FAIL）—— 与 H3b 同范式，锚 = 本行唯一字面量。
+  hasTeeth('H3c RAIL_TABS 含 recent',
+    (src) => /id: 'recent'/.test(sliceBetween(src, 'const RAIL_TABS = [', '];')),
+    R, repAll(R, "{ id: 'recent', glyph:", "{ id: 'recent2', glyph:"));
 }
 {
   const CMDB = sliceBetween(R, 'const CMD_ITEMS = [', '\n];');
@@ -506,10 +529,12 @@ const AST = sliceBetween(R, 'function applySideTab() {', '\n}\n');
     const c = cssNC(cssSrc);
     return /body\.side-tab-search \.sidebar-head(?![\w-])/.test(c) && /body\.side-tab-search #side-tools(?![\w-])/.test(c)
       && /body\.side-tab-search #type-pane(?![\w-])/.test(c) && /body\.side-tab-search #tree(?![\w-])/.test(c)
-      && /body\.side-tab-search #list(?![\w-])/.test(c) && /body\.side-tab-search #todo-pane(?![\w-])/.test(c);
+      && /body\.side-tab-search #list(?![\w-])/.test(c) && /body\.side-tab-search #todo-pane(?![\w-])/.test(c)
+      // v2.18 T4：清单追加 #recent-pane（T2 档须隐 T4 面板 → 四路互斥）
+      && /body\.side-tab-search #recent-pane(?![\w-])/.test(c);
   };
   ok(H5_OK(S),
-    'H5 ★ M2-a/M3 互斥：T2 档下 T1 内容（.sidebar-head/#side-tools/#type-pane/#tree/#list/#todo-pane）整体隐藏（body.side-tab-search；非叠加）');
+    'H5 ★ M2-a/M3/T4 互斥：T2 档下 T1 内容（.sidebar-head/#side-tools/#type-pane/#tree/#list/#todo-pane）+ T4 面板 #recent-pane 整体隐藏（body.side-tab-search；非叠加）');
   // ★ v2.18 M3 窄批「门禁锚唯一化」：本组三条牙（H5a/H5/H5b）改**三向解耦**——
   //   ① 谓词一律**单目的**（各管一个选择器行），不再共用整块 H5_OK：
   //      原 H5a/H5b 谓词 = H5_OK ⇒ 任一 T2 节点被外部变异都会让另一条的 pristine 归假 → 相互牵连（红噪）。
@@ -550,10 +575,12 @@ const AST = sliceBetween(R, 'function applySideTab() {', '\n}\n');
     const c = cssNC(cssSrc);
     return /body\.side-tab-types \.sidebar-head(?![\w-])/.test(c) && /body\.side-tab-types #side-tools(?![\w-])/.test(c)
       && /body\.side-tab-types #tree(?![\w-])/.test(c) && /body\.side-tab-types #list(?![\w-])/.test(c)
-      && /body\.side-tab-types #todo-pane(?![\w-])/.test(c) && /body\.side-tab-types #search-pane(?![\w-])/.test(c);
+      && /body\.side-tab-types #todo-pane(?![\w-])/.test(c) && /body\.side-tab-types #search-pane(?![\w-])/.test(c)
+      // v2.18 T4：清单追加 #recent-pane（T3 档须隐 T4 面板 → 四路互斥）
+      && /body\.side-tab-types #recent-pane(?![\w-])/.test(c);
   };
   ok(H5C_OK(S),
-    'H5c ★ M3 互斥：T3 档下 T1 内容（.sidebar-head/#side-tools/#tree/#list/#todo-pane）+ #search-pane 整体隐藏（body.side-tab-types；非叠加）');
+    'H5c ★ M3/T4 互斥：T3 档下 T1 内容（.sidebar-head/#side-tools/#tree/#list/#todo-pane）+ #search-pane + T4 面板 #recent-pane 整体隐藏（body.side-tab-types；非叠加）');
   // ★ 窄批「门禁锚唯一化」：谓词由整块 H5C_OK 改**单目的**（只管 T3 档 #tree 行），与 H5c-b/H5c-c 一并解耦。
   hasTeeth('H5c T3 档 #tree 行词边界（#tree,→#treeX, 须翻红）',
     (src) => /body\.side-tab-types #tree(?![\w-])/.test(cssNC(src)),
@@ -575,6 +602,41 @@ const AST = sliceBetween(R, 'function applySideTab() {', '\n}\n');
   hasTeeth('H5c-c T3 档不得隐 #type-pane（注入该规则须翻红；锚与 H5c/H5c-b 错开）',
     H5CC_OK, S, repAll(S, 'body.side-tab-types #todo-pane,',
       'body.side-tab-types #type-pane { display: none; }\nbody.side-tab-types #todo-pane,'));
+}
+// H5e（T4 新增面）：T4「最近」档互斥 —— body.side-tab-recent 下 T1 内容 + #type-pane + #search-pane 整体隐藏（8 条）。
+//   ★ 与 H5/H5c 同范式：H5e 正断言（整块清单）+ 三条单目的牙（各管一行，锚两两不同）+ 两条反向钉。
+//   ★ 反向钉（H5e-b/H5e-c）：T4 档**不得**隐自身面板 #recent-pane，也不得误隐 #type-dock（#type-dock 是 T3 面板内容，
+//     按本批口径已由 M2 段独立规则只隐 T2 档；若有人把它塞进 T4 档同样致命 → 一并钉住）。
+{
+  const H5E_OK = (cssSrc) => {
+    const c = cssNC(cssSrc);
+    return /body\.side-tab-recent \.sidebar-head(?![\w-])/.test(c) && /body\.side-tab-recent #side-tools(?![\w-])/.test(c)
+      && /body\.side-tab-recent #tree(?![\w-])/.test(c) && /body\.side-tab-recent #list(?![\w-])/.test(c)
+      && /body\.side-tab-recent #todo-pane(?![\w-])/.test(c) && /body\.side-tab-recent #type-pane(?![\w-])/.test(c)
+      && /body\.side-tab-recent #search-pane(?![\w-])/.test(c) && /body\.side-tab-recent #type-dock(?![\w-])/.test(c);
+  };
+  ok(H5E_OK(S),
+    'H5e ★ T4 互斥：T4 档下 T1 内容（.sidebar-head/#side-tools/#tree/#list/#todo-pane）+ #type-pane + #search-pane + #type-dock 整体隐藏（body.side-tab-recent；8 条，非叠加）');
+  // 单目的牙（锚两两不同行）：① `#tree,` 行 ② `#side-tools,` 行 ③ `#search-pane { … }` 收尾行
+  hasTeeth('H5e T4 档 #tree 行词边界（#tree,→#treeX, 须翻红）',
+    (src) => /body\.side-tab-recent #tree(?![\w-])/.test(cssNC(src)),
+    S, repAll(S, 'body.side-tab-recent #tree,', 'body.side-tab-recent #treeX,'));
+  hasTeeth('H5e T4 档 #side-tools per-node 钉（删该行须翻红）',
+    (src) => /body\.side-tab-recent #side-tools(?![\w-])/.test(cssNC(src)),
+    S, repAll(S, 'body.side-tab-recent #side-tools,', ''));
+  hasTeeth('H5e T4 档 #search-pane 收尾行钉（删该行须翻红）',
+    (src) => /body\.side-tab-recent #search-pane(?![\w-])/.test(cssNC(src)),
+    S, repAll(S, 'body.side-tab-recent #search-pane { display: none; }', ''));
+  // 反向钉（H5e-b）：T4 档**不得**隐自身面板 #recent-pane（否则 T4 面板永远空白）。
+  //   锚 = `body.side-tab-recent #type-dock` 行（与上方三条牙错开）。
+  //   ★ 语义订正记录：本段原拟照 H5c-c 设「T4 档不得隐 #type-pane」的对称守卫 —— **实现后实证该假设错误**：
+  //     T3 档下 #type-pane 是**面板本体**（不得隐）；而 T4 档下 #type-pane 是**别档内容**（四路互斥下**必须**隐）。
+  //     两档语义相反，直接照搬 = 同源假红。故该向改为**正断言**（已并入 H5E_OK），不设反向钉。
+  const H5EB_OK = (src) => !/body\.side-tab-recent #recent-pane(?![\w-])/.test(cssNC(src));
+  ok(H5EB_OK(S), 'H5e-b ★ T4：T4 档不得隐自身面板 #recent-pane（它是 T4 档可见内容）');
+  hasTeeth('H5e-b T4 档不得隐 #recent-pane（注入该规则须翻红）',
+    H5EB_OK, S, repAll(S, 'body.side-tab-recent #type-dock,',
+      'body.side-tab-recent #recent-pane, body.side-tab-recent #type-dock,'));
 }
 // ② M2-b：rail 顶部库切换入口（清单 §4.2 + §3.2 红线）
 {
