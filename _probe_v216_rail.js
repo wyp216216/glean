@@ -66,7 +66,15 @@ const BS = String.fromCharCode(92);
 const CTRL_BACKSLASH = "document.dispatchEvent(new KeyboardEvent('keydown',{key:'" + BS + BS + "',ctrlKey:true,bubbles:true,cancelable:true})); 1";
 
 (async () => {
-  const list = await getJson('http://127.0.0.1:' + PORT + '/json/list');
+  // 初次 /json/list：索引 pass 会阻塞 CDP 转发（既有行为）→ 单次 5s 超时不够，改带重试（至多 60s）。
+  //   ★ 只加固启动容错，不动任何断言口径。
+  let list = null;
+  let lastErr = null;
+  for (let i = 0; i < 12 && !list; i++) {
+    try { list = await getJson('http://127.0.0.1:' + PORT + '/json/list'); }
+    catch (e) { lastErr = e; await sleep(5000); }
+  }
+  if (!list) throw lastErr || new Error('/json/list 多次超时');
   const page = (list || []).find((t) => t.type === 'page' && /^file:/.test(String(t.url || '')));
   if (!page) throw new Error('无 file:// page target');
   console.log('page url =', page.url);
@@ -569,13 +577,14 @@ const CTRL_BACKSLASH = "document.dispatchEvent(new KeyboardEvent('keydown',{key:
   const REC_ORIG = JSON.parse(await ev("(function(){return JSON.stringify({recent:(settings.recentDocs||[]).slice(0,40),pinned:(settings.pinnedDocs||[]).slice(0,40),sideTab:settings.sideTab});})()"));
   const recentState = () => ev("(function(){var p=document.getElementById('recent-pane');var groups=p?p.querySelectorAll('.recent-group'):[];var heads=p?p.querySelectorAll('.recent-group-head'):[];var cards=p?p.querySelectorAll('.item'):[];var pins=p?p.querySelectorAll('.pinbtn'):[];return JSON.stringify({exist:!!p,disp:p?getComputedStyle(p).display:'NOEL',sideTab:settings.sideTab,bodyCls:document.body.classList.contains('side-tab-recent'),groups:groups.length,heads:Array.prototype.map.call(heads,function(h){return h.textContent;}),cards:cards.length,pins:pins.length,sideTools:getComputedStyle(document.getElementById('side-tools')).display,typePane:getComputedStyle(document.getElementById('type-pane')).display,sp:getComputedStyle(document.getElementById('search-pane')).display,typeDock:getComputedStyle(document.getElementById('type-dock')).display,tree:getComputedStyle(document.getElementById('tree')).display});})()");
 
-  // 前提：造两条 recent 记录（当前库 + 当前 flatFiles 中真实存在的 rel）+ 一条 pinned
-  const seed = JSON.parse(await ev("(function(){var f=(typeof flatFiles!=='undefined'&&flatFiles.length)?flatFiles[0].file:'__none__';var g=(typeof flatFiles!=='undefined'&&flatFiles.length>1)?flatFiles[1].file:'__none__';persist({recentDocs:[{libraryId:activeLibId,rel:g,at:Date.now()-1000},{libraryId:activeLibId,rel:f,at:Date.now()}],pinnedDocs:[{libraryId:activeLibId,rel:f,at:Date.now()}]});return JSON.stringify({f:f,g:g,lib:activeLibId,n:(typeof flatFiles!=='undefined'?flatFiles.length:0)});})()"));
+  // 前提：造两条 recent 记录（当前库 + 真实存在的 rel）+ 一条 pinned
+  //   ★ 数据源用全局 items（excerpts:list；flatFiles 来自 tree:list、**无 file 字段**——首版探针踩到 undefined seed）。
+  const seed = JSON.parse(await ev("(function(){var L=(typeof items!=='undefined'&&items.length)?items:null;if(!L)return JSON.stringify({err:'NOITEMS'});var f=L[0].file;var g=L.length>1?L[1].file:f;persist({recentDocs:[{libraryId:activeLibId,rel:g,at:Date.now()-1000},{libraryId:activeLibId,rel:f,at:Date.now()}],pinnedDocs:[{libraryId:activeLibId,rel:f,at:Date.now()}]});return JSON.stringify({f:f,g:g,lib:activeLibId,n:L.length});})()"));
   console.log('  [diag] T4 seed ' + J(seed));
   await sleep(600); // 等 persist 去抖落定（单去抖缺陷：连续 persist 前一次会被取消）
   // 断言前提成立（最近 2 条 / 置顶 1 条已在 settings）
   const preOK = JSON.parse(await ev("(function(){return JSON.stringify({r:(settings.recentDocs||[]).length,p:(settings.pinnedDocs||[]).length});})()"));
-  ok(preOK.r === 2 && preOK.p === 1, 'X20-a ★ 前提成立：recentDocs=2 / pinnedDocs=1 已写入 settings', J(preOK));
+  ok(!seed.err && preOK.r === 2 && preOK.p === 1, 'X20-a ★ 前提成立：recentDocs=2 / pinnedDocs=1 已写入 settings', J(preOK));
 
   // X20：切到 T4 档
   await setSideTab('recent'); await sleep(400);
@@ -600,31 +609,54 @@ const CTRL_BACKSLASH = "document.dispatchEvent(new KeyboardEvent('keydown',{key:
     'sideTools=' + T4.sideTools + ' typePane=' + T4.typePane + ' sp=' + T4.sp + ' typeDock=' + T4.typeDock + ' tree=' + T4.tree);
 
   // X24：置顶按钮 hover 浮现（默认 opacity:0 + pointer-events:none；hover 后可视）
-  const pinVis = JSON.parse(await ev("(function(){var c=document.querySelector('#recent-pane .item');if(!c)return JSON.stringify({err:'NOCARD'});var b=c.querySelector('.pinbtn');if(!b)return JSON.stringify({err:'NOPIN'});var s=getComputedStyle(b);var idle={op:s.opacity,pe:s.pointerEvents};c.dispatchEvent(new MouseEvent('mouseenter',{bubbles:false}));var hov=getComputedStyle(b);return JSON.stringify({idle:JSON.stringify(idle),hoverOp:hov.opacity,hoverPe:hov.pointerEvents});})()"));
-  // ★ 不套 CSS 的 VM 无关：本探针跑**真机**（有样式层）→ 可用 computed opacity 判。
-  console.log('  [diag] pin ' + J(pinVis));
-  ok(!pinVis.err && pinVis.idle === JSON.stringify({op:'0',pe:'none'}) && parseFloat(pinVis.hoverOp) > 0 && pinVis.hoverPe !== 'none',
-    'X24 ★ .pinbtn 照 .askai 范式：默认 opacity:0 + pointer-events:none（hover 前不可点）', J(pinVis));
+  //   ★ 被测对象必须选**未置顶**的卡（`.pinbtn:not(.on)`）—— 已置顶的 .pinbtn 走 `.on` 常显规则（opacity:1），
+  //     拿它测「默认隐藏」是选错对象（首版探针踩到：首卡恰是置顶卡 → 假红）。
+  //   ★ hover 必须用 CDP **真实鼠标事件**（Input.dispatchMouseEvent）—— JS 派发 mouseenter 只触发 JS 监听器，
+  //     **不激活 CSS :hover 伪类**（合成事件无真实指针状态；首版探针踩到 → hoverOp 恒 0 假红）。
+  const pinOffGeom = JSON.parse(await ev("(function(){var b=document.querySelector('#recent-pane .item .pinbtn:not(.on)');if(!b)return JSON.stringify({err:'NOPIN_OFF'});var c=b.closest('.item');var s=getComputedStyle(b);var r=c.getBoundingClientRect();return JSON.stringify({idleOp:s.opacity,idlePe:s.pointerEvents,cx:r.left+r.width/2,cy:r.top+r.height/2});})()"));
+  console.log('  [diag] pin(off) idle ' + J(pinOffGeom));
+  let pinHover = { hoverOp: '', hoverPe: '' };
+  if (!pinOffGeom.err) {
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: Math.round(pinOffGeom.cx), y: Math.round(pinOffGeom.cy), button: 'none', buttons: 0 });
+    await sleep(350); // 过渡走 var(--motion-fast)，等动画收敛
+    pinHover = JSON.parse(await ev("(function(){var b=document.querySelector('#recent-pane .item .pinbtn:not(.on)');if(!b)return JSON.stringify({err:'NOPIN_OFF'});var s=getComputedStyle(b);return JSON.stringify({hoverOp:s.opacity,hoverPe:s.pointerEvents});})()"));
+    console.log('  [diag] pin(off) hover ' + J(pinHover));
+  }
+  ok(!pinOffGeom.err && pinOffGeom.idleOp === '0' && pinOffGeom.idlePe === 'none'
+    && parseFloat(pinHover.hoverOp) > 0 && pinHover.hoverPe !== 'none',
+    'X24 ★ .pinbtn 照 .askai 范式：未置顶卡默认 opacity:0 + pointer-events:none（hover 前不可点，hover 后浮现可点）',
+    'idle=' + pinOffGeom.idleOp + '/' + pinOffGeom.idlePe + ' hover=' + pinHover.hoverOp + '/' + pinHover.hoverPe);
+  // 移开鼠标（防 hover 态污染后续断言）
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 2, y: 2, button: 'none', buttons: 0 });
+  // X24b：已置顶卡走 .on 常显（opacity:1 + pointer-events:auto）
+  const pinOn = JSON.parse(await ev("(function(){var b=document.querySelector('#recent-pane .item .pinbtn.on');if(!b)return JSON.stringify({err:'NOPIN_ON'});var s=getComputedStyle(b);return JSON.stringify({op:s.opacity,pe:s.pointerEvents});})()"));
+  console.log('  [diag] pin(on) ' + J(pinOn));
+  ok(!pinOn.err && pinOn.op === '1' && pinOn.pe !== 'none',
+    'X24b ★ 已置顶卡 .pinbtn.on 常显（opacity:1 + pointer-events:auto，不必悬停即可见「已钉」）', J(pinOn));
 
-  // X25：点 .pinbtn → 取消置顶（不冒泡触发 openFile）+ 面板重渲
+  // X25：点未置顶卡的 .pinbtn → 置顶（0 → 1；不冒泡触发 openFile）+ 面板重渲
   const relBefore = await ev("typeof currentRel!=='undefined'?currentRel:''");
-  const pinClick = JSON.parse(await ev("(function(){var c=document.querySelector('#recent-pane .item');var b=c?c.querySelector('.pinbtn'):null;if(!b)return JSON.stringify({err:'NOPIN'});var before=(settings.pinnedDocs||[]).length;b.click();return JSON.stringify({before:before});})()"));
-  await sleep(600);
-  const afterPin = JSON.parse(await ev("(function(){var relAfter=typeof currentRel!=='undefined'?currentRel:'';return JSON.stringify({p:(settings.pinnedDocs||[]).length,relAfter:relAfter});})()"));
+  const pinClick = JSON.parse(await ev("(function(){var b=document.querySelector('#recent-pane .item .pinbtn:not(.on)');if(!b)return JSON.stringify({err:'NOPIN_OFF'});var before=(settings.pinnedDocs||[]).length;var rel=b.closest('.item')?b.closest('.item').__rel4probe:undefined;b.click();return JSON.stringify({before:before});})()"));
+  await sleep(800);
+  const afterPin = JSON.parse(await ev("(function(){var relAfter=typeof currentRel!=='undefined'?currentRel:'';return JSON.stringify({p:(settings.pinnedDocs||[]).length,relAfter:relAfter,onCt:document.querySelectorAll('#recent-pane .item .pinbtn.on').length});})()"));
   console.log('  [diag] pinClick ' + J(pinClick) + ' -> ' + J(afterPin));
-  ok(pinClick.before === 1 && afterPin.p === 0,
-    'X25 ★ 点首卡 .pinbtn（已置顶）→ pinnedDocs 1 → 0（取消置顶；stopPropagation 未触发 openFile）',
-    'before=' + pinClick.before + ' after=' + afterPin.p + ' relBefore=' + JSON.stringify(relBefore) + ' relAfter=' + JSON.stringify(afterPin.relAfter));
+  ok(pinClick.before === 1 && afterPin.p === 2 && afterPin.relAfter === relBefore,
+    'X25 ★ 点未置顶卡 .pinbtn → pinnedDocs 1 → 2（置顶；stopPropagation 未触发 openFile / 当前文档不变）',
+    'before=' + pinClick.before + ' after=' + afterPin.p + ' rel=' + JSON.stringify(relBefore) + '->' + JSON.stringify(afterPin.relAfter) + ' onCt=' + afterPin.onCt);
+  // X25b：再点同一张卡（现已置顶）→ 取消置顶（2 → 1）。用**同一 rel** 定位，避免两区重复卡的索引歧义。
+  const pinClick2 = JSON.parse(await ev("(function(){var ons=document.querySelectorAll('#recent-pane .item .pinbtn.on');if(!ons.length)return JSON.stringify({err:'NOPIN_ON'});var before=(settings.pinnedDocs||[]).length;ons[0].click();return JSON.stringify({before:before});})()"));
+  await sleep(800);
+  const afterPin2 = await ev("(settings.pinnedDocs||[]).length");
+  console.log('  [diag] pinClick2 ' + J(pinClick2) + ' -> p=' + afterPin2);
+  ok(pinClick2.before === 2 && afterPin2 === 1,
+    'X25b ★ 再点已置顶卡 .pinbtn → pinnedDocs 2 → 1（取消置顶；往返一致）',
+    'before=' + pinClick2.before + ' after=' + afterPin2);
 
-  // X26：最近 20 截断（造 25 条 → 落盘后应截断到 20）
-  await ev("(function(){var arr=[];for(var i=0;i<25;i++)arr.push({libraryId:activeLibId,rel:'__t4_' + i,at:Date.now()-i});persist({recentDocs:arr});return 1;})()");
-  await sleep(700);
-  const trunc = await ev("(settings.recentDocs||[]).length");
-  console.log('  [diag] trunc after openFile-style push = ' + trunc);
-  // ★ 注意：截断在 recordRecentDoc 内（openFile 路径）实现；直接 persist 不截断。
-  //   故此断言测的是「renderRecentPane 的显示过滤」而非存储截断 —— 用真实 openFile 更稳：改测显示侧。
-  const dispCount = await ev("(function(){return document.querySelectorAll('#recent-pane .item').length;})()");
-  ok(dispCount <= 20 * 2 + 20, 'X26 ★ T4 面板卡片数有界（显示侧不因 recentDocs 膨胀而失控）', 'loaded=' + trunc + ' shown=' + dispCount);
+  // X26：最近 20 截断 —— 直接驱动**真实录入函数** recordRecentDoc() 25 次（非裸 persist，后者不截断）。
+  const trunc = JSON.parse(await ev("(function(){if(typeof recordRecentDoc!=='function')return JSON.stringify({err:'NOFN'});for(var i=0;i<25;i++)recordRecentDoc('__t4_probe_' + i);return JSON.stringify({n:(settings.recentDocs||[]).length,head:(settings.recentDocs||[])[0]&&(settings.recentDocs||[])[0].rel});})()"));
+  console.log('  [diag] trunc via recordRecentDoc x25 = ' + J(trunc));
+  ok(!trunc.err && trunc.n === 20 && trunc.head === '__t4_probe_24',
+    'X26 ★ recordRecentDoc() 录入 25 次 → recentDocs 截断到恰 20，且最新在前（head=最后录入项）', J(trunc));
   // 复原 recentDocs / pinnedDocs 到原态
   await ev("persist({recentDocs:" + JSON.stringify(REC_ORIG.recent) + ",pinnedDocs:" + JSON.stringify(REC_ORIG.pinned) + "}); 1");
   await sleep(700);
@@ -632,7 +664,11 @@ const CTRL_BACKSLASH = "document.dispatchEvent(new KeyboardEvent('keydown',{key:
   ok(restored.r === REC_ORIG.recent.length && restored.p === REC_ORIG.pinned.length,
     'X26b ★ 复原：recentDocs / pinnedDocs 已回到探针前原态',
     'r=' + restored.r + '/' + REC_ORIG.recent.length + ' p=' + restored.p + '/' + REC_ORIG.pinned.length);
-  await setSideTab(REC_ORIG.sideTab || 'docs'); await sleep(300);
+  // ★ 收尾复原 sideTab：sleep 需 ≥ persist 去抖窗口 —— persist() 单去抖会**取消**前一个未落盘的 patch
+  //   （既有缺陷），故此处与上一个 persist（X26b 的 recentDocs/pinnedDocs）之间必须留足间隔，否则后者被取消。
+  await sleep(800);
+  await setSideTab(REC_ORIG.sideTab || 'docs');
+  await sleep(900); // 等这次 persist 真正落盘，再交给 G 段磁盘复核
 
   // ========================================================================
   console.log('\n--- G. 清理：库 / 视图 / 文档 / 档位复原 + 磁盘态复核 ---');

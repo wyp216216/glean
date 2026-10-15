@@ -12026,13 +12026,20 @@ function recentCard(it, pinned) {
 function renderRecentPane() {
   if (!recentPaneEl) return;
   recentPaneEl.innerHTML = '';
+  // ★ 数据源 = 全局 items（excerpts:list，含 file/title/date/words/type/book 全字段，与 #list **同源**）。
+  //   **不可**用 flatFiles（tree:list 只有 rel 无 file/type/words —— 首版拿它当源，it.file 全 undefined
+  //   → byRel 全落同一 key → 三张卡渲染成同一文档 + 置顶判据恒真，真机探针实测踩到）。
   const byRel = new Map();
-  for (const f of flatFiles) byRel.set(f.file, f);
+  for (const it of items) byRel.set(it.file, it);
   const pick = (arr) => arr.filter((e) => e && e.libraryId === activeLibId && byRel.has(e.rel))
     .map((e) => byRel.get(e.rel));
   const pinnedItems = pick(recentList('pinnedDocs'));
   const recentItems = pick(recentList('recentDocs'));
-  const mkGroup = (label, items, emptyTip, isPin) => {
+  // ★ 置顶判据 = 「该 rel 是否在 pinnedDocs 列表内」（按 rel 判，**不可**用对象身份 `p.file === it.file` ——
+  //   pick() 返回的 is 同一批 flatFiles 元素，自比恒真 → 全部卡片误判为已置顶，实测踩到）。
+  const pinnedRels = new Set(recentList('pinnedDocs')
+    .filter((e) => e && e.libraryId === activeLibId).map((e) => e.rel));
+  const mkGroup = (label, items, emptyTip) => {
     const g = document.createElement('div');
     g.className = 'recent-group';
     const h = document.createElement('div');
@@ -12045,15 +12052,16 @@ function renderRecentPane() {
       tip.textContent = emptyTip;
       g.appendChild(tip);
     } else {
-      for (const it of items) g.appendChild(recentCard(it, isPin ? true : pinnedItems.some((p) => p.file === it.file)));
+      // 置顶项**仍出现在最近区** → 最近区卡片按 pinnedRels 判，已置顶的显示 .on（两区故意重复）
+      for (const it of items) g.appendChild(recentCard(it, pinnedRels.has(it.file)));
     }
     recentPaneEl.appendChild(g);
   };
   // 上区「置顶」：为空时**渲染组头 + 引导提示**（清单 §1.4 二选一，本批选「渲染组头 + 提示」——
   //   保证用户知道该区存在与如何置顶）。
-  mkGroup('置顶', pinnedItems, '在卡片上悬停点 📌 置顶', true);
+  mkGroup('置顶', pinnedItems, '在卡片上悬停点 📌 置顶');
   // 下区「最近」：为空时提示（复用既有 .empty-tip）。
-  mkGroup('最近', recentItems, '还没有最近打开的文档', false);
+  mkGroup('最近', recentItems, '还没有最近打开的文档');
 }
 
 // ===== v2.18 M2：T2 全库搜索面板渲染 =====
