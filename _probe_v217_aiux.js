@@ -17,7 +17,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function findTarget() {
   for (let i = 0; i < 40; i++) {
     try {
-      const list = await getJSON('http://127.0.0.1:9333/json/list');
+      const list = await getJSON('http://127.0.0.1:' + (process.env.CDP_PORT || '9333') + '/json/list');
       const t = list.find((x) => x.type === 'page' && /^file:\/\//.test(x.url));
       if (t) return t;
     } catch { /* 等 app */ }
@@ -82,12 +82,14 @@ function ok(cond, label, extra) { if (cond) { pass++; console.log('  \u2713 ' + 
   // ---------- B 历史会话 ----------
   console.log('\n===== B.  历史会话留存与回看 =====');
   const B = await ev(cdp, `
-    (function(){
-      aiChatLogClearAll();
-      aiChatLogTouch([{role:'user',content:'探针：昨天有什么大事'},{role:'assistant',content:'探针：我无法联网获取'}], '日记/探针.md', 40);
-      var list = aiChatLogLoad();
+    (async function(){
+      await aiChatLogWipe();
+      aiChatLogPersist(aiChatLogTouch([{role:'user',content:'探针：昨天有什么大事'},{role:'assistant',content:'探针：我无法联网获取'}], '日记/探针.md', 40));
+      await new Promise(function(r){ setTimeout(r, 400); });
+      var list = await aiChatLogRemoteList();
       var out = { stored: list.length, msgs: list[0] ? list[0].msgs.length : -1, doc: list[0] ? list[0].doc : '', key: Object.keys(localStorage).filter(function(k){ return k.indexOf('glean-ai-chat-log') === 0; }) };
       openAiChatHistory();
+      await new Promise(function(r){ setTimeout(r, 400); });
       out.modalVisible = !document.getElementById('modal-mask').classList.contains('hidden');
       out.items = document.querySelectorAll('.ai-hist-item').length;
       var btns = document.querySelectorAll('.ai-hist-item .ai-hist-acts button');
@@ -104,7 +106,7 @@ function ok(cond, label, extra) { if (cond) { pass++; console.log('  \u2713 ' + 
   await sleep(500);
   const bClosed = await ev(cdp, "document.getElementById('modal-mask').classList.contains('hidden')");
   const b = JSON.parse(B);
-  ok(b.stored === 1 && b.msgs === 2, '会话落 localStorage（1 个会话 / 2 条消息）', JSON.stringify(b.key));
+  ok(b.stored === 1 && b.msgs === 2, '会话落主进程 ai:session:* （1 个会话 / 2 条消息）', JSON.stringify(b.key));
   ok(b.modalVisible === true && b.items === 1, '回看弹层打开且有 1 条记录', 'items=' + b.items);
   ok(b.btnLabels === '查看全文/继续此会话/删除', '三条动作齐备', b.btnLabels);
   ok(b.bodyShown === true && b.bodyMsgs === 2, '「查看全文」展开出 2 条历史消息', 'msgs=' + b.bodyMsgs);
@@ -176,8 +178,8 @@ function ok(cond, label, extra) { if (cond) { pass++; console.log('  \u2713 ' + 
   ok(JSON.parse(chk).dirty === false, '探针收尾：原文档已还原、无 dirty 残留', chk);
 
   // ---------- 收尾清理 ----------
-  await ev(cdp, "(function(){ aiLogEmpty(); aiChatLogClearAll(); return 1; })()");
-  const left = await ev(cdp, "JSON.stringify({ hist: aiChatLogLoad().length, dirty: (typeof dirty==='boolean'? dirty : 'n/a') })");
+  await ev(cdp, "(async function(){ aiLogEmpty(); await window.api.aiSessionClear(); return 1; })()");
+  const left = await ev(cdp, "(async function(){ var l = await window.api.aiSessionList({limit:0}); return JSON.stringify({ hist: (l.sessions||[]).length, dirty: (typeof dirty==='boolean'? dirty : 'n/a') }); })()");
   console.log('\n收尾状态: ' + left);
   cdp.close();
   fs.writeFileSync('_probe_v217_aiux.out.txt', results.join('\n'), 'utf-8');
