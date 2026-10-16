@@ -94,13 +94,13 @@ section('B. B8-b：init 内 settings 加载后重同步两 AI 开关');
 section('C. B8-c：直写仅当编辑意图（kind 非空）');
 {
   const runAiBody = RNC.slice(RNC.indexOf('async function runAi(kind, cmd) {'), RNC.indexOf('function aiField(label, inputEl, hint) {'));
-  ok(/var\s+\w*[Ee]dit\w*\s*=\s*!?\(?!\)/.test(runAiBody) || /!!kind/.test(runAiBody) || /kind\s*&&/.test(runAiBody),
-    '存在「编辑意图」派生（基于 kind 非空）', '');
-  ok(/!s\.readonly\s*&&\s*!!kind\s*&&\s*aiDirectWriteOn\(\)\s*&&\s*!aiDiffIsSame\(s\.text, text\)/.test(runAiBody),
-    '★ 直写条件 = 非只读 + 编辑意图(kind) + 开关开 + 有差异');
+  ok(/const\s+editIntent\s*=\s*!!kind/.test(runAiBody),
+    '存在「编辑意图」派生 editIntent = !!kind', '');
+  ok(/!s\.readonly && editIntent && aiDirectWriteOn\(\) && !aiDiffIsSame\(s\.text, text\)/.test(runAiBody),
+    '★ 直写条件 = 非只读 + 编辑意图(editIntent) + 开关开 + 有差异');
   ok(/已按「直接写入」落文档（编辑指令 · 替换全文）/.test(runAiBody),
     '直写文案改为「编辑指令 · 替换全文」');
-  ok(/自由输入不走直写|已进入审阅/.test(runAiBody), '自由输入被降级时气泡注明（自由输入不走直写，已进入审阅）');
+  ok(/自由输入不走直写，已进入审阅/.test(runAiBody), '自由输入被降级时气泡注明（自由输入不走直写，已进入审阅）');
 }
 
 // ---------- D. B8-a 守卫降级 ----------
@@ -149,9 +149,9 @@ section('G. 有牙自证（原样 PASS / 变异 FAIL）');
     (s) => /aiDirectCb\.checked = aiDirectWriteOn\(\)/.test(s), RNC, repAll(RNC, 'aiDirectCb.checked = aiDirectWriteOn()', 'void 0'));
   hasTeeth('B8-b init 回写 aiNetCb',
     (s) => /aiNetCb\.checked = aiNetToolsOn\(\)/.test(s), RNC, repAll(RNC, 'aiNetCb.checked = aiNetToolsOn()', 'void 0'));
-  hasTeeth('B8-c 直写含 kind 意图条件',
-    (s) => /!s\.readonly && !!kind && aiDirectWriteOn\(\) && !aiDiffIsSame\(s\.text, text\)/.test(s),
-    RNC, repAll(RNC, '!s.readonly && !!kind && aiDirectWriteOn() && !aiDiffIsSame(s.text, text)', '!s.readonly && aiDirectWriteOn() && !aiDiffIsSame(s.text, text)'));
+  hasTeeth('B8-c 直写含 editIntent 意图条件',
+    (s) => /!s\.readonly && editIntent && aiDirectWriteOn\(\) && !aiDiffIsSame\(s\.text, text\)/.test(s),
+    RNC, repAll(RNC, '!s.readonly && editIntent && aiDirectWriteOn() && !aiDiffIsSame(s.text, text)', '!s.readonly && aiDirectWriteOn() && !aiDiffIsSame(s.text, text)'));
   hasTeeth('B8-a 无硬拦',
     (s) => !/toast\('当前没有可处理的文本', true\); return;/.test(s), RNC,
     RNC + "\ntoast('当前没有可处理的文本', true); return;");

@@ -7717,6 +7717,11 @@ async function runAi(kind, cmd) {
   const s = aiScope();
   // v2.9 P4-B：通用问答（无文档、空上下文）允许空文本；文档作用域仍要求非空
   if (!s.text.trim() && !(s.readonly && !s.text)) { toast('当前没有可处理的文本', true); return; }
+  // v2.19 B8-c：**意图分流** —— kind 非空 = 来自 AI_ACTIONS 快捷钮 / 右键 AI / 斜杠命令的「编辑动作」；
+  //   kind 为空 = 自由输入框。直写（免确认落盘）**只对编辑动作生效**：自由输入即使「直接写入」开着也强制走审阅态，
+  //   否则 AI 的反问 / 道歉 / 清单 / 闲聊等非修改意图的回复会整篇替换落盘（缺陷 B8-c）。
+  //   判据说明：AI_ACTIONS 四项（续写/改写/总结/翻译）全部产出替换正文，kind 非空 ↔ 「编辑意图」当前代码库等价且闭合。
+  const editIntent = !!kind;
   // 只读作用域（待办清单 / 通用问答）不给写入路径，标注进 user 气泡
   const label = (s.readonly && s.label) || (kind && AI_ACTION_LABEL[kind]) || '自定义指令';
   aiAppendBubble('user', label + ' · ' + (s.readonly ? '只读 · ' : (s.selected ? '选中 ' : '整篇 ')) + s.text.length + ' 字'
@@ -7791,12 +7796,14 @@ async function runAi(kind, cmd) {
       // v2.17：开启「直接写入」且非只读作用域 → 免确认直接落文档（与原文无差异时仍出卡片，不出写入钮）
       // v2.18 M4：非直写 + 非只读 + 有差异 → 走内联审阅态（reviewEnter），不再只出聊天流卡片；
       //   只读作用域 / 无差异仍走 aiAppendDiff（本批不退役 .ai-diff 卡片）
-      if (!s.readonly && aiDirectWriteOn() && !aiDiffIsSame(s.text, text)) {
+      // v2.19 B8-c：直写**仅当编辑动作**（editIntent = kind 非空）—— 自由输入即使开关开也强制走审阅。
+      if (!s.readonly && editIntent && aiDirectWriteOn() && !aiDiffIsSame(s.text, text)) {
         aiWriteEditor(text, 'replace', s.selected);
-        aiAppendBubble('note', '已按「直接写入（免确认）」落文档：' + (s.selected ? '替换选区' : '替换全文'));
+        aiAppendBubble('note', '已按「直接写入」落文档（编辑指令 · 替换全文）' + (s.selected ? '：替换选区' : ''));
       } else if (!s.readonly && !aiDiffIsSame(s.text, text) && reviewEnter(s.text, text, s)) {
         // v2.18 M4：进入内联审阅态（文档内逐块裁决）
-        aiAppendBubble('note', 'AI 变更已进入内联审阅态 · 在文档上方逐块确认 / 放弃');
+        aiAppendBubble('note', 'AI 变更已进入内联审阅态 · 在文档上方逐块确认 / 放弃'
+          + (!editIntent && aiDirectWriteOn() ? '（自由输入不走直写，已进入审阅）' : ''));
       } else {
         aiAppendDiff(s.text, text, s);
       }

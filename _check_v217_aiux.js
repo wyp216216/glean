@@ -129,9 +129,10 @@ ok(/function aiDirectWriteOn\(\) \{ return settings\.aiDirectWrite === true; \}/
 ok(/persist\(\{ aiDirectWrite: aiDirectCb\.checked === true \}\)/.test(R), '勾选即持久化（persist → settings）', '');
 {
   const runAiBody = R.slice(R.indexOf('async function runAi(kind, cmd) {'), R.indexOf('function aiField(label, inputEl, hint) {'));
-  ok(/if \(!s\.readonly && aiDirectWriteOn\(\) && !aiDiffIsSame\(s\.text, text\)\)/.test(runAiBody), 'runAi：非只读 + 开关开 + 有差异 → 直接写入', '');
+  // v2.19 B8-c：直写条件升级为「非只读 + 编辑意图(editIntent) + 开关开 + 有差异」——自由输入不再走直写。
+  ok(/if \(!s\.readonly && editIntent && aiDirectWriteOn\(\) && !aiDiffIsSame\(s\.text, text\)\)/.test(runAiBody), 'runAi：非只读 + 编辑意图 + 开关开 + 有差异 → 直接写入', '');
   ok(/aiWriteEditor\(text, 'replace', s\.selected\);/.test(runAiBody), '直接写入走同一写入函数 aiWriteEditor（不新开旁路）', '');
-  ok(/aiAppendBubble\('note', '已按「直接写入（免确认）」落文档/.test(runAiBody), '落盘后在对话区留痕（可追溯）', '');
+  ok(/aiAppendBubble\('note', '已按「直接写入」落文档（编辑指令 · 替换全文）/.test(runAiBody), '落盘后在对话区留痕（可追溯）', '');
 }
 
 // ---------- E 阅读态可写入 ----------
@@ -181,8 +182,8 @@ hasTeeth('#ai-history 按钮', (s) => s.includes('id="ai-history"'),
   H, H.replace('<button id="ai-history"', '<button id="ai-history-x"'));
 hasTeeth('#ai-direct-write 勾选框', (s) => s.includes('id="ai-direct-write"'),
   H, H.replace('id="ai-direct-write"', 'id="ai-direct-write-x"'));
-hasTeeth('runAi 直接写入分支', (s) => /if \(!s\.readonly && aiDirectWriteOn\(\) && !aiDiffIsSame\(s\.text, text\)\)/.test(s),
-  R, R.replace('if (!s.readonly && aiDirectWriteOn() && !aiDiffIsSame(s.text, text)) {', 'if (false) {'));
+hasTeeth('runAi 直接写入分支', (s) => /if \(!s\.readonly && editIntent && aiDirectWriteOn\(\) && !aiDiffIsSame\(s\.text, text\)\)/.test(s),
+  R, R.replace('if (!s.readonly && editIntent && aiDirectWriteOn() && !aiDiffIsSame(s.text, text)) {', 'if (false) {'));
 hasTeeth('阅读态自动切编辑态', (s) => /function aiAppendDiff\(before, after, scope\) \{[\s\S]*?setMode\('edit'\);/.test(s),
   R, R.replace("      setMode('edit');\n      if (mode !== 'edit')", "      if (mode !== 'edit')"));
 hasTeeth('无联网纪律进 system', (s) => /const AI_SYSTEM = '你是 Markdown 文档编辑助手。' \+ AI_NO_NET/.test(s),
