@@ -23,7 +23,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function findTarget() {
   for (let i = 0; i < 40; i++) {
     try {
-      const list = await getJSON('http://127.0.0.1:9333/json/list');
+      const list = await getJSON('http://127.0.0.1:' + (process.env.CDP_PORT || '9333') + '/json/list');
       const t = list.find((x) => x.type === 'page' && /^file:\/\//.test(x.url));
       if (t) return t;
     } catch { /* 等 app */ }
@@ -237,8 +237,8 @@ const J = (v) => JSON.stringify(v);
   await ev(cdp, "(function(){ var cb=document.getElementById('ai-net-tools'); cb.checked=false; cb.dispatchEvent(new Event('change',{bubbles:true})); })()");
   await sleep(500);
   await ev(cdp, 'window.api.aiSetConfig({ provider: ' + J(origCfg && origCfg.provider || '') + ', baseUrl: ' + J((origCfg && origCfg.baseUrl) || '') + ', model: ' + J((origCfg && origCfg.model) || '') + ' })');
-  await ev(cdp, `(function(){ var p = window.__pn; if (p) { currentRel = p.rel; currentRaw = p.text; cm.setValue(p.text); setMode(p.mode || 'read'); dirty = false; }
-    aiLogEmpty(); aiHistory = []; aiChatLogClearAll(); return 1; })()`);
+  await ev(cdp, `(async function(){ var p = window.__pn; if (p) { currentRel = p.rel; currentRaw = p.text; cm.setValue(p.text); setMode(p.mode || 'read'); dirty = false; }
+    aiLogEmpty(); aiHistory = []; await window.api.aiSessionClear(); return 1; })()`);
   await sleep(600);
   const finalCheck = await ev(cdp, `(async function(){
     var d = await window.api.getSettings();
@@ -247,7 +247,7 @@ const J = (v) => JSON.stringify(v);
     return JSON.stringify({ netMem: settings.aiNetTools === true, netDisk: d.aiNetTools === true,
       cfgBase: (c && c.baseUrl) || '', origBase: ${J(String((origCfg && origCfg.baseUrl) || ''))}, dirty: (typeof dirty === 'boolean' ? dirty : 'n/a'),
       grantHot: g.hot_news || '', grantFetch: g.fetch_url || '',
-      hist: aiChatLogLoad().length, cards: document.querySelectorAll('#ai-log .ai-tool').length });
+      hist: (await window.api.aiSessionList({limit:0})).sessions.length, cards: document.querySelectorAll('#ai-log .ai-tool').length });
   })()`);
   const f = JSON.parse(finalCheck);
   ok(f.netMem === false && f.netDisk === false, '收尾：settings.aiNetTools 已复原（磁盘态复核）', finalCheck);

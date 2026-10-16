@@ -5143,8 +5143,9 @@ let aiStreamHandler = null;
 //   收尾置 null：避免旧请求的手柄继续响应同通道事件（reqId 亦二次过滤，双保险）。
 let aiToolHandler = null;
 
-// v2.15 第 2 件：AI 会话历史（**纯内存，不落盘**——不新增 IPC；只记最终文本，
+// v2.15 第 2 件：AI 会话历史（**运行期纯内存工作集**——`aiHistory` 只记最终文本，
 //   不记 tool_calls/工具轨迹，否则重放历史会把工具调用一起重放）。
+//   ★ v2.19 A 批B：`aiHistory` 仍为纯内存工作集，但会话收尾时 mirror 到主进程 store（见下方 CHATLOG 区 / aiChatLogPersist）。
 //   上限 20 轮（= 40 条：每轮 user + assistant），超出从最早丢（剪枝后再拼 messages）。
 const AI_HISTORY_MAX_ROUNDS = 20;
 const AI_HISTORY_MAX_MSGS = AI_HISTORY_MAX_ROUNDS * 2;
@@ -5157,26 +5158,32 @@ function aiDiffIsSame(before, after) {
 
 // ==================================================================
 // v2.17：AI 会话历史本地留存 + 回看（用户反馈「历史 AI 聊天记录没有看的地方」）
-//   ★ 契约变更：v2.15 曾定「历史纯内存不落盘」；本次按用户需求改为落 localStorage
-//     （只存纯文本消息；上限 30 个会话 / 单会话 40 条），仍**不走 IPC、不写文件**。
-//   ★ 纯逻辑区（无 DOM 依赖）—— 门禁 _check_v217_aiux.js 按标记抽取后 new Function 直跑，
-//     故区内不得增删标记行、不得引用 DOM。
+//   ★ 契约变更（第 3 改）：v2.15「纯内存」→ v2.17「落 localStorage」→ v2.19 A 批B「**主进程落盘**
+//     （真源 = ai:session:*，渲染层零 fs）；迁移既有 localStorage 后**不清源**（保留旧数据作可回退兜底，见 aiChatLogMigrateOnce）。
+//   ★ 纯逻辑区（无 IO / 无 DOM / 无 window）—— 门禁 _check_v217_aiux.js 按标记抽取后 new Function 直跑，
+//     故区内只留**纯变换**（归一 / 合并 / 截断 / 取新）、不得增删标记行、不得引用 DOM/window/IO。
 /* v2.17_CHATLOG_BEGIN */
-const AI_CHAT_LOG_KEY = 'glean-ai-chat-log-v1';
+const AI_CHAT_LOG_KEY = 'glean-ai-chat-log-v1'; // 迁移源键（④：主进程 migrateLegacy 读它）
 const AI_CHAT_LOG_MAX = 30;          // 最多留 30 个会话（超出丢最旧）
-let aiChatSession = null;            // 当前会话记录 { id, t0, t1, doc, msgs: [] }
-function aiChatLogLoad() {
-  try {
-    const raw = localStorage.getItem(AI_CHAT_LOG_KEY);
-    const arr = raw ? JSON.parse(raw) : [];
-    return Array.isArray(arr) ? arr.filter((s) => s && typeof s === 'object' && Array.isArray(s.msgs)) : [];
-  } catch (_) { return []; }
+let aiChatSession = null;            // 当前会话记录 { id, t0, t1, doc, msgs: [] }（纯内存态）
+// 归一：过滤非法会话（入参可为数组或 JSON 文本）；纯函数（零 IO）
+function aiChatLogLoad(list) {
+  let arr = list;
+  if (typeof arr === 'string') { try { arr = JSON.parse(arr); } catch (_) { arr = []; } }
+  return Array.isArray(arr) ? arr.filter((s) => s && typeof s === 'object' && Array.isArray(s.msgs)) : [];
 }
+// 归一 + 截断到上限，返回新数组；纯函数（零 IO）
 function aiChatLogSave(list) {
-  try { localStorage.setItem(AI_CHAT_LOG_KEY, JSON.stringify(list)); } catch (_) { /* 配额满 / 存储不可用 → 静默降级为不落盘，不影响对话 */ }
+  return aiChatLogLoad(list).slice(0, AI_CHAT_LOG_MAX);
 }
+// upsert：把 session 并入 list（同 id 取新），返回新数组；纯函数
+function aiChatLogMerge(list, session) {
+  if (!session || !session.id) return aiChatLogSave(list);
+  return aiChatLogSave([session].concat(aiChatLogLoad(list).filter((s) => s.id !== session.id)));
+}
+// 构造/续写当前会话（纯内存，零 IO）；空历史 → 原样返回（不建记录）
 function aiChatLogTouch(history, docRel, maxMsgs) {
-  if (!history || !history.length) return;
+  if (!history || !history.length) return aiChatSession || undefined;
   const now = Date.now();
   if (!aiChatSession) {
     // id 加随机后缀：纯 Date.now() 在同一毫秒内建两个会话会撞号（门禁实跑抓到）
@@ -5185,17 +5192,44 @@ function aiChatLogTouch(history, docRel, maxMsgs) {
   aiChatSession.t1 = now;
   aiChatSession.doc = aiChatSession.doc || docRel || '';
   aiChatSession.msgs = history.slice(-maxMsgs).map((m) => ({ role: m.role, content: m.content }));
-  const list = aiChatLogLoad().filter((s) => s.id !== aiChatSession.id);
-  list.unshift(aiChatSession);
-  aiChatLogSave(list.slice(0, AI_CHAT_LOG_MAX));
+  return aiChatSession;
 }
 function aiChatLogNewSession() { aiChatSession = null; }
-function aiChatLogDelete(id) {
-  aiChatLogSave(aiChatLogLoad().filter((s) => s.id !== id));
-  if (aiChatSession && aiChatSession.id === id) aiChatSession = null;
-}
-function aiChatLogClearAll() { aiChatLogSave([]); aiChatSession = null; }
+// 按 id 删除，返回新数组；纯函数
+function aiChatLogDelete(list, id) { return aiChatLogSave(list).filter((s) => s.id !== id); }
+// 清空：返回空数组；纯函数（破坏性清空走区外单通道 ai:session:clear）
+function aiChatLogClearAll() { return []; }
 /* v2.17_CHATLOG_END */
+
+// v2.19 A 批B：会话历史**真源 = 主进程**（ai:session:*）。以下为**区外 async 薄封装**（含 IO）。
+//   失败一律静默（.catch 吞掉 + 不 toast），沿用 v2.17「配额满静默不落盘」口径。
+let aiChatLogMigrated = false;       // ④ 迁移只跑一次（幂等：主进程同 id 取新，重复无害）
+function aiChatLogRemoteList(opts) {
+  if (!window.api || typeof window.api.aiSessionList !== 'function') return Promise.resolve([]);
+  return window.api.aiSessionList(opts || {}).then((r) => (r && r.sessions) || []).catch(() => []);
+}
+function aiChatLogPersist(session) {           // fire-and-forget：热路径**不 await**（见 runAi）
+  if (!session || !session.id || !window.api || typeof window.api.aiSessionSave !== 'function') return;
+  try { const p = window.api.aiSessionSave(session); if (p && p.catch) p.catch(() => {}); } catch (_) { /* 静默降级 */ }
+}
+function aiChatLogDrop(id) {
+  if (!window.api || typeof window.api.aiSessionDelete !== 'function') return Promise.resolve();
+  return Promise.resolve(window.api.aiSessionDelete(id)).catch(() => {});
+}
+function aiChatLogWipe() {
+  if (!window.api || typeof window.api.aiSessionClear !== 'function') return Promise.resolve();
+  return Promise.resolve(window.api.aiSessionClear()).catch(() => {});
+}
+// ④：把既有 localStorage v1 数据迁入主进程（首次一次；幂等；**不清源** —— 迁移失败 / 版本回退的兜底，配额极小）
+function aiChatLogMigrateOnce() {
+  if (aiChatLogMigrated) return Promise.resolve();
+  aiChatLogMigrated = true;
+  if (!window.api || typeof window.api.aiSessionMigrate !== 'function') return Promise.resolve();
+  let legacy = [];
+  try { legacy = aiChatLogLoad(localStorage.getItem(AI_CHAT_LOG_KEY)); } catch (_) { legacy = []; }
+  if (!legacy.length) return Promise.resolve();
+  return Promise.resolve(window.api.aiSessionMigrate(legacy)).catch(() => {});
+}
 
 // v2.15 M1：消费后端 keyRequired —— 本地免 key 端点（如 Ollama）无 hasKey 也应视为就绪，
 //   否则用户配好本地模型仍永远显示「未配置」，P3-1 等于白做。keyRequired 缺省（老主进程）→ 仍要求 hasKey。
@@ -6063,7 +6097,8 @@ function reviewExit(restoreDoc) {
 }
 // ==================================================================
 // v2.17：历史会话弹层（复用共享大弹窗；列表 → 查看全文 / 继续此会话 / 删除）
-//   数据源 = localStorage（见上方 v2.17_CHATLOG 区）；不新增 IPC、不写文件。
+//   数据源 = **主进程** ai:session:*（见上方 v2.17_CHATLOG 区 + 区外 async 薄封装 aiChatLogRemoteList）；
+//   本弹层只读列举，写盘/清空都在主进程（渲染层零 fs）。
 function aiHistTime(ts) {
   try {
     return new Date(ts).toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
@@ -6075,11 +6110,12 @@ function aiHistPreview(sess) {
   return one.length > 90 ? one.slice(0, 90) + '…' : one;
 }
 function openAiChatHistory() {
+  aiChatLogMigrateOnce();   // ④ 幂等：确保「既有 localStorage → 主进程」迁移先于首次列举（已迁则不动作）
   const wrap = document.createElement('div');
   wrap.className = 'ai-hist';
-  function render() {
+  async function render() {
     wrap.innerHTML = '';
-    const list = aiChatLogLoad();
+    const list = await aiChatLogRemoteList();   // v2.19 A 批B：真源 = 主进程（async）
     if (!list.length) {
       const e = document.createElement('div');
       e.className = 'ai-hist-empty';
@@ -6093,7 +6129,7 @@ function openAiChatHistory() {
     clr.type = 'button';
     clr.className = 'link-btn';
     clr.textContent = '清空全部历史';
-    clr.addEventListener('click', () => { aiChatLogClearAll(); toast('已清空历史会话'); render(); });
+    clr.addEventListener('click', async () => { await aiChatLogWipe(); toast('已清空历史会话'); render(); });
     bar.appendChild(clr);
     wrap.appendChild(bar);
     list.forEach((sess) => {
@@ -6160,7 +6196,7 @@ function openAiChatHistory() {
         closeModal();
         toast('已载入历史会话');
       });
-      mkBtn('删除', '仅删除这条历史记录，不影响文档内容', () => { aiChatLogDelete(sess.id); render(); toast('已删除该条历史'); });
+      mkBtn('删除', '仅删除这条历史记录，不影响文档内容', async () => { await aiChatLogDrop(sess.id); render(); toast('已删除该条历史'); });
       item.appendChild(head);
       item.appendChild(pv);
       item.appendChild(acts);
@@ -7837,7 +7873,8 @@ async function runAi(kind, cmd) {
       aiHistory.push({ role: 'user', content: userText });
       aiHistory.push({ role: 'assistant', content: text });
       aiHistory = v215HistoryPrune(aiHistory, AI_HISTORY_MAX_MSGS);
-      aiChatLogTouch(aiHistory, currentRel, AI_HISTORY_MAX_MSGS);   // v2.17：本轮落本地历史（可回看）
+      // v2.19 A 批B：构造/续写会话（内存同步）+ 异步落主进程（**不 await** —— 热路径不阻塞上屏；失败静默）
+      aiChatLogPersist(aiChatLogTouch(aiHistory, currentRel, AI_HISTORY_MAX_MSGS));
       // v2.17：开启「直接写入」且非只读作用域 → 免确认直接落文档（与原文无差异时仍出卡片，不出写入钮）
       // v2.18 M4：非直写 + 非只读 + 有差异 → 走内联审阅态（reviewEnter），不再只出聊天流卡片；
       //   只读作用域 / 无差异仍走 aiAppendDiff（本批不退役 .ai-diff 卡片）
@@ -15468,6 +15505,9 @@ async function openHistoryPanel(rel) {
 // ===== 启动 =====
 (async function init() {
   settings = await window.api.getSettings();
+  // v2.19 A 批B（④）：把既有 localStorage v1 会话历史迁入主进程（首次一次；幂等；不清源）。
+  //   起早不阻塞：迁移失败/无数据都静默（.catch 已吞），不影响启动。
+  aiChatLogMigrateOnce();
   // v2.19 B8-b：两 AI 开关的勾选框在**顶层脚本**按 settings 字面默认值渲染（此时 settings.aiDirectWrite /
   //   aiNetTools 均不在 :537 字面默认里 → undefined → 勾选框按「关」渲染），而磁盘真配置在此处才异步加载。
   //   加载后若不回写，磁盘 aiDirectWrite:true / aiNetTools:true 的用户重启后「显示未勾、实际开」。

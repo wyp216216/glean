@@ -65,42 +65,45 @@ function logApi(src) {
   const a = src.indexOf(CB), b = src.indexOf(CE);
   if (a < 0 || b <= a) throw new Error('chatlog region not found');
   const body = src.slice(a + CB.length, b);
-  const stub = { _s: {}, getItem(k) { return this._s[k] || null; }, setItem(k, v) { this._s[k] = String(v); }, removeItem(k) { delete this._s[k]; } };
-  return new Function('localStorage', body + '\nreturn { aiChatLogLoad, aiChatLogSave, aiChatLogTouch, aiChatLogNewSession, aiChatLogDelete, aiChatLogClearAll, KEY: AI_CHAT_LOG_KEY, MAX: AI_CHAT_LOG_MAX };')(stub);
+  // v2.19 A 批B：区内已收敛为**纯变换**（零 IO / 零 DOM / 零 window）——不再需要 localStorage stub。
+  return new Function(body + '\nreturn { aiChatLogLoad, aiChatLogSave, aiChatLogMerge, aiChatLogTouch, aiChatLogNewSession, aiChatLogDelete, aiChatLogClearAll, KEY: AI_CHAT_LOG_KEY, MAX: AI_CHAT_LOG_MAX };')();
 }
 let L = null;
 try { L = logApi(R); } catch (e) { ok(false, '纯逻辑区抽取', e.message); }
 if (L) {
   ok(L.KEY === 'glean-ai-chat-log-v1' && L.MAX === 30, '键与上限常量 = glean-ai-chat-log-v1 / 30', '');
-  L.aiChatLogTouch([{ role: 'user', content: 'u1' }, { role: 'assistant', content: 'a1' }], '日记/2026-10-08.md', 40);
-  ok(L.aiChatLogLoad().length === 1, '首轮写入 → 1 个会话', '');
-  ok(L.aiChatLogLoad()[0].msgs.length === 2 && L.aiChatLogLoad()[0].doc === '日记/2026-10-08.md', '会话带 2 条消息 + 文档路径', '');
-  L.aiChatLogTouch([{ role: 'user', content: 'u1' }, { role: 'assistant', content: 'a1' }, { role: 'user', content: 'u2' }, { role: 'assistant', content: 'a2' }], '日记/2026-10-08.md', 40);
-  ok(L.aiChatLogLoad().length === 1 && L.aiChatLogLoad()[0].msgs.length === 4, '同一会话续写 → 覆盖更新（不新增条目）', '');
-  ok(L.aiChatLogLoad()[0].msgs[0].content === 'u1' && L.aiChatLogLoad()[0].msgs[0].role === 'user', '消息按 role/content 原样留存', '');
-  L.aiChatLogTouch([{ role: 'user', content: 'u' }, { role: 'assistant', content: 'a' }], '', 40);
-  ok(L.aiChatLogLoad().length === 1, '同一会话（换文档）仍只有 1 条记录', '');
+  // v2.19 A 批B：断言**随实现搬家** —— 由「有状态 localStorage」改为对**纯变换**（归一/合并/截断/取新）实跑。
+  let store = L.aiChatLogMerge([], L.aiChatLogTouch([{ role: 'user', content: 'u1' }, { role: 'assistant', content: 'a1' }], '日记/2026-10-08.md', 40));
+  ok(store.length === 1, '首轮写入 → 1 个会话', '');
+  ok(store[0].msgs.length === 2 && store[0].doc === '日记/2026-10-08.md', '会话带 2 条消息 + 文档路径', '');
+  store = L.aiChatLogMerge(store, L.aiChatLogTouch([{ role: 'user', content: 'u1' }, { role: 'assistant', content: 'a1' }, { role: 'user', content: 'u2' }, { role: 'assistant', content: 'a2' }], '日记/2026-10-08.md', 40));
+  ok(store.length === 1 && store[0].msgs.length === 4, '同一会话续写 → 覆盖更新（不新增条目）', '');
+  ok(store[0].msgs[0].content === 'u1' && store[0].msgs[0].role === 'user', '消息按 role/content 原样留存', '');
+  store = L.aiChatLogMerge(store, L.aiChatLogTouch([{ role: 'user', content: 'u' }, { role: 'assistant', content: 'a' }], '', 40));
+  ok(store.length === 1, '同一会话（换文档）仍只有 1 条记录', '');
   // 上限：造 35 个会话 → 只留 30（丢最旧）
+  let acc = [];
   for (let i = 0; i < 35; i++) {
     L.aiChatLogNewSession();
-    L.aiChatLogTouch([{ role: 'user', content: 'bulk' + i }, { role: 'assistant', content: 'r' + i }], '', 40);
+    acc = L.aiChatLogMerge(acc, L.aiChatLogTouch([{ role: 'user', content: 'bulk' + i }, { role: 'assistant', content: 'r' + i }], '', 40));
   }
-  const bulk = L.aiChatLogLoad();
+  const bulk = acc;
   ok(bulk.length === 30, '超过 30 个会话 → 只留 30', 'len=' + bulk.length);
   ok(bulk[0].msgs[0].content === 'bulk34', '最新的排在最前', 'head=' + (bulk[0] && bulk[0].msgs[0].content));
   ok(!bulk.some((s) => s.msgs[0] && s.msgs[0].content === 'bulk0'), '最旧的已被淘汰', '');
   // 单会话消息上限：maxMsgs=4 时只留最后 4 条
   L.aiChatLogNewSession();
   const eight = Array.from({ length: 8 }, (_, i) => ({ role: 'user', content: 'm' + i }));
-  L.aiChatLogTouch(eight, '', 4);
-  ok(L.aiChatLogLoad()[0].msgs.length === 4 && L.aiChatLogLoad()[0].msgs[0].content === 'm4', '单会话按 maxMsgs 只留最后 4 条', '');
+  const one = L.aiChatLogMerge([], L.aiChatLogTouch(eight, '', 4));
+  ok(one[0].msgs.length === 4 && one[0].msgs[0].content === 'm4', '单会话按 maxMsgs 只留最后 4 条', '');
   // 删除 / 清空
-  const id = L.aiChatLogLoad()[0].id;
-  L.aiChatLogDelete(id);
-  ok(!L.aiChatLogLoad().some((s) => s.id === id), '删除单条生效', '');
-  L.aiChatLogClearAll();
-  ok(L.aiChatLogLoad().length === 0, '清空全部生效', '');
-  ok(L.aiChatLogTouch([], '', 40) === undefined && L.aiChatLogLoad().length === 0, '空历史不写记录（touch 直接返回）', '');
+  const id = one[0].id;
+  const afterDel = L.aiChatLogDelete(one, id);
+  ok(!afterDel.some((s) => s.id === id), '删除单条生效', '');
+  const afterClear = L.aiChatLogClearAll();
+  ok(afterClear.length === 0, '清空全部生效', '');
+  L.aiChatLogNewSession();
+  ok(L.aiChatLogTouch([], '', 40) === undefined && L.aiChatLogClearAll().length === 0, '空历史不写记录（touch 直接返回）', '');
 }
 
 // ---------- C 历史回看入口 ----------
@@ -112,7 +115,8 @@ section('C. 历史回看入口（问题 2）');
   ok(R.includes("el('ai-history')") && /if \(aiHistoryBtnEl\) aiHistoryBtnEl\.addEventListener\('click'/.test(R), 'renderer.js：绑定点击（带存在性守卫）', '');
   ok(/function openAiChatHistory\(\)/.test(R), 'openAiChatHistory() 存在', '');
   ok(/mkBtn\('查看全文'/.test(R) && /mkBtn\('继续此会话'/.test(R) && /mkBtn\('删除'/.test(R), '三动作：查看全文 / 继续此会话 / 删除', '');
-  ok(/aiChatLogClearAll\(\); toast\('已清空历史会话'\)/.test(R), '「清空全部历史」入口存在', '');
+  // v2.19 A 批B：清空入口随实现迁移 —— 走区外单通道 ai:session:clear（aiChatLogWipe），非旧区内存写。
+  ok(/await aiChatLogWipe\(\); toast\('已清空历史会话'\)/.test(R), '「清空全部历史」入口存在', '');
   ok(R.includes('openModal({ title: \'AI 历史会话\', body: wrap, hideOk: true'), '复用共享大弹窗（零新增弹层机制）', '');
   // v2.19 A 批 B 契约变更（本契约第 3 改）：会话历史由「渲染层 localStorage」改为「主进程 ai:session:* 落盘」。
   // ★ 旧断言 `!/ai:chatlog|ai:history/` 是**窄拼写反向钉**（只钉两个拼写，换命名即绕过 → 假绿），
@@ -196,8 +200,10 @@ hasTeeth('无联网纪律进 system', (s) => /const AI_SYSTEM = '你是 Markdown
   R, R.replace("+ AI_NO_NET\n  + '直接输出处理后的 Markdown 正文", "+ ''\n  + '直接输出处理后的 Markdown 正文"));
 hasTeeth('同内容不出写入钮', (s) => /function aiAppendDiff\(before, after, scope\) \{[\s\S]*?if \(ro \|\| same\) \{/.test(s),
   R, R.replace('  if (ro || same) {', '  if (ro) {'));
-hasTeeth('会话历史落 localStorage', (s) => /localStorage\.setItem\(AI_CHAT_LOG_KEY/.test(s),
-  R, R.replace('localStorage.setItem(AI_CHAT_LOG_KEY, JSON.stringify(list));', 'void 0;'));
+// v2.19 A 批B：契约第 3 改（localStorage → 主进程）。原「会话历史落 localStorage」有牙自证转
+//   「会话历史经主进程 ai:session:save 落盘」——谓词与断言同源（钉渲染层落盘路径 + 落盘封装存在）。
+hasTeeth('会话历史经主进程 ai:session:save 落盘', (s) => /window\.api\.aiSessionSave\(/.test(s) && /function aiChatLogPersist\(/.test(s),
+  R, R.replace('window.api.aiSessionSave(session)', 'window.api.aiSessionSaveX(session)'));
 hasTeeth('历史回看入口 openAiChatHistory', (s) => /function openAiChatHistory\(\)/.test(s),
   R, R.replace('function openAiChatHistory() {', 'function openAiChatHistoryX() {'));
 
