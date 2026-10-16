@@ -16,6 +16,9 @@ outputs/
 /_patch*
 /_run_*
 /_reg_*
+# 探针运行产物（_probe_*.js 脚本本身入库；其截图/证据落盘物不入库）
+/_probe_*.png
+/_probe_*.json
 
 # 探针脚本的 stdout 重定向残留（如 `node _check_v2xx.js > r.tmp`）
 /*.tmp
