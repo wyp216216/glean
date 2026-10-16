@@ -78,15 +78,40 @@ section('S2. 改名 read → preview（step2 · 文档模式域）');
 {
   ok(/let settings = \{[^}]*\bmode: 'preview'/.test(R), 'S2-0 settings 默认 mode = \'preview\'');
   ok(/let mode = 'preview';/.test(R), 'S2-1 初始 mode = \'preview\'');
-  ok(/function readerClean\(\) \{ return mode === 'preview'; \}/.test(R),
-    'S2-2 ★ readerClean() 判 mode === \'preview\'');
-  ok(/settings\.mode === 'edit' \? 'edit' : 'preview'/.test(R),
-    'S2-3 启动归一 settings.mode → preview/edit（旧值 read 落入 preview 分支）');
+  ok(/function readerClean\(\) \{ return !isWritable\(\); \}/.test(R),
+    'S2-2 ★ readerClean() 判 !isWritable()（step3 起走具名谓词）');
+  ok(/mode = normalizeMode\(settings\.mode\)/.test(R),
+    'S2-3 启动归一 mode = normalizeMode(settings.mode)（step3 收敛进归一骨架；旧值 read 落入 preview）');
   ok(/<div id="mode-seg" class="mode-seg" data-mode="preview"/.test(H),
     'S2-4 index.html #mode-seg 初始 data-mode="preview"');
   // 文档模式域不得残留裸 'read'（codeOnly 后逐形态核零）
   ok(docReadLeft(R) === 0, 'S2-5 ★ 文档模式域零裸 \'read\'（mode 判据/赋值/入口全部改名）',
     'left=' + docReadLeft(R));
+}
+
+/* ==========================================================================
+ * §S3. 谓词拆分 isWritable() / isRichEdit()（step3）—— 全仓禁裸判据
+ * ========================================================================== */
+section('S3. 谓词拆分 isWritable() / isRichEdit()（step3 · 零行为变化）');
+{
+  ok(/function isWritable\s*\(/.test(RNC), 'S3-0 ★ 存在 isWritable() 函数');
+  ok(/function isRichEdit\s*\(/.test(RNC), 'S3-1 ★ 存在 isRichEdit() 函数');
+  ok(cnt(RNC, 'function isWritable(') === 1 && cnt(RNC, 'function isRichEdit(') === 1,
+    'S3-2 两谓词定义唯一（单一真源）');
+  ok(/function isWritable\(\) \{ return mode !== 'preview'; \}/.test(R),
+    'S3-3 isWritable() = mode !== \'preview\'（编辑 / Markdown 可写）');
+  ok(/function isRichEdit\(\) \{ return mode === 'edit'; \}/.test(R),
+    'S3-4 isRichEdit() = mode === \'edit\'（仅编辑叠增强）');
+  // ★ 全仓零裸判据：codeOnly 后全局 mode 比较只剩两谓词体内各 1 处
+  ok(cnt(RNC, "mode === 'edit'") === 1 && cnt(RNC, "mode !== 'edit'") === 0,
+    'S3-5 ★ 裸 mode-edit 判据仅剩 isRichEdit() 内 1 处',
+    'eqEdit=' + cnt(RNC, "mode === 'edit'") + ' neEdit=' + cnt(RNC, "mode !== 'edit'"));
+  ok(cnt(RNC, "mode === 'preview'") === 0 && cnt(RNC, "mode !== 'preview'") === 1,
+    'S3-6 ★ 裸 mode-preview 判据仅剩 isWritable() 内 1 处',
+    'eqPrev=' + cnt(RNC, "mode === 'preview'") + ' nePrev=' + cnt(RNC, "mode !== 'preview'"));
+  ok(cnt(RNC, 'isWritable()') >= 20 && cnt(RNC, 'isRichEdit()') >= 12,
+    'S3-7 ★ 调用面铺开（禁单点摆设）',
+    'isWritable()=' + cnt(RNC, 'isWritable()') + ' isRichEdit()=' + cnt(RNC, 'isRichEdit()'));
 }
 
 /* ==========================================================================
@@ -116,17 +141,24 @@ section('Z. 有牙自证（原样 PASS / 变异 FAIL）');
     (src) => /async function setMode\s*\(m\)\s*\{\s*\n\s*m = normalizeMode\(m\);/.test(src),
     R, rmSet(R));
 
-  // step2：改名后文档域零裸 read + readerClean 判 preview（变异注入裸 read 必 FAIL）
-  hasTeeth('S2-2 readerClean 判 preview',
-    (src) => /function readerClean\(\) \{ return mode === 'preview'; \}/.test(src),
-    R, repAll(R, "function readerClean() { return mode === 'preview'; }", "function readerClean() { return mode === 'read'; }"));
+  // step2：改名后文档域零裸 read
+  hasTeeth('S2-2 readerClean 派生自谓词',
+    (src) => /function readerClean\(\) \{ return !isWritable\(\); \}/.test(src),
+    R, repAll(R, "function readerClean() { return !isWritable(); }", "function readerClean() { return true; }"));
   hasTeeth('S2-5 文档域零裸 read',
     (src) => docReadLeft(src) === 0,
     R, repAll(R, "mode: 'preview'", "mode: 'read'"));
-  // §G 反向：把文档域灌回 read 必须被 S2-5 抓到
+  // §G 反向：AI 风险域一旦丢 read，双钉必 FAIL
   hasTeeth('G-3 同名异义双钉有牙',
     (src) => docReadLeft(src) === 0 && /const AI_TOOL_RISK_LEVELS = \['read'/.test(src),
-    R, repAll(R, "? 'edit' : 'preview'", "? 'edit' : 'read'"));
+    R, repAll(R, "const AI_TOOL_RISK_LEVELS = ['read', 'write', 'network', 'danger']", "const AI_TOOL_RISK_LEVELS = ['ro', 'write', 'network', 'danger']"));
+  // step3：谓词体一旦被改坏 / 裸判据回潮 → 必 FAIL
+  hasTeeth('S3-3 isWritable 判 preview',
+    (src) => /function isWritable\(\) \{ return mode !== 'preview'; \}/.test(src),
+    R, repAll(R, "function isWritable() { return mode !== 'preview'; }", "function isWritable() { return mode === 'edit'; }"));
+  hasTeeth('S3-5 全仓零裸 mode-edit 判据',
+    (src) => cnt(codeOnly(src), "mode === 'edit'") === 1,
+    R, repAll(R, "function isRichEdit() { return mode === 'edit'; }", "function isRichEdit() { return mode === 'edit' || mode === 'edit'; }"));
 }
 
 console.log('\n============================================');

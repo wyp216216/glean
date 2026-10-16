@@ -42,7 +42,7 @@ function sliceBetween(src, a, b) {
   const j = src.indexOf(b, i + a.length);
   return j < 0 ? src.slice(i) : src.slice(i, j);
 }
-/** 取 needle 前后窗口，用于「调用点是否落在 mode === 'edit' 守卫内」的静态判定 */
+/** 取 needle 前后窗口，用于「调用点是否落在 isRichEdit() 守卫内」的静态判定 */
 function around(src, needle, b, a) {
   const i = src.indexOf(needle);
   if (i < 0) return '';
@@ -52,8 +52,8 @@ function around(src, needle, b, a) {
 const R = readSrc('renderer.js');
 const CSS = readSrc('styles.css');
 const keyBody = sliceBetween(R, "document.addEventListener('keydown'", 'function wrapSelection(token) {');
-// Ctrl+Shift 数字/字母块（整体带 mode === 'edit' 守卫）——用块级范围判定，比「调用点前 N 字符窗口」精确
-const shiftBlock = sliceBetween(keyBody, "if (mod && e.shiftKey && !e.altKey && mode === 'edit') {", "  if (e.key === '/' && mod && mode === 'edit') {");
+// Ctrl+Shift 数字/字母块（整体带 isRichEdit() 守卫）——用块级范围判定，比「调用点前 N 字符窗口」精确
+const shiftBlock = sliceBetween(keyBody, "if (mod && e.shiftKey && !e.altKey && isRichEdit()) {", "  if (e.key === '/' && mod && isRichEdit()) {");
 const PURE_BEGIN = '/* v2.15_PURE_BEGIN */';
 const PURE_END = '/* v2.15_PURE_END */';
 const PURE_NAMES = ['v215HeadingLine', 'v215OrderedLine', 'v215BulletLine', 'v215QuoteLine',
@@ -89,15 +89,15 @@ for (const br of branches) {
 // 数字键必须按物理键位 e.code 判定（Shift 会改 e.key）
 ok(keyBody.includes('/^Digit([1-9])$/'), 'Ctrl+Shift+数字 按物理键位 e.code 判定（Shift 会改 e.key）', '');
 ok(keyBody.includes('e.code'), '分支读取了 e.code', '');
-ok(/e\.shiftKey && !e\.altKey && mode === 'edit'/.test(keyBody), 'Ctrl+Shift 数字块整体带 mode === \'edit\' 守卫', '');
+ok(/e\.shiftKey && !e\.altKey && isRichEdit\(\)/.test(keyBody), 'Ctrl+Shift 数字块整体带 isRichEdit() 守卫', '');
 
-// ---------- B. 同口径：mode === 'edit' 守卫 ----------
+// ---------- B. 同口径：isRichEdit() 守卫 ----------
 section('B. 与 Ctrl+B 同口径（仅编辑态生效）');
 for (const bw of branchWin) {
-  ok(bw.w.includes("mode === 'edit'"), '[守卫] ' + bw.br.name + ' 所在分支含 mode === \'edit\'', '');
+  ok(bw.w.includes('isRichEdit()'), '[守卫] ' + bw.br.name + ' 所在分支含 isRichEdit()', '');
 }
 ok(shiftBlock.length > 200, 'Ctrl+Shift 数字/字母块已定位（块内含统一守卫）', 'len=' + shiftBlock.length);
-ok(keyBody.includes("e.key.toLowerCase() === 'b' && mode === 'edit'"), 'Ctrl+B 既有口径未变（对照）', '');
+ok(keyBody.includes("e.key.toLowerCase() === 'b' && isRichEdit()"), 'Ctrl+B 既有口径未变（对照）', '');
 
 // ---------- C. 落盘函数存在 ----------
 section('C. 落盘 / 变换函数存在');

@@ -269,10 +269,10 @@ function mkEl(id) {
     ok(fnSrc.length > 200 && rsSrc.length > 100, 'R-B5/行为：aiScope / renderAiScope 源码切片非空壳',
       'aiScope=' + fnSrc.length + ' renderAiScope=' + rsSrc.length);
     const mkScope = new Function('view', 'mode', 'currentRel', 'currentRaw', 'editorEl', 'todoItems', 'aiScopeEl',
-      fnSrc + '\n' + rsSrc + '\nreturn { a: aiScope, r: renderAiScope };');
+      "const isWritable = () => mode !== 'preview';\n" + fnSrc + '\n' + rsSrc + '\nreturn { a: aiScope, r: renderAiScope };');
     const scopeEl = mkEl('ai-scope');
     const editorEl = { value: '', selectionStart: 0, selectionEnd: 0 };
-    const st = { view: 'tree', mode: 'read', currentRel: 'a.md', currentRaw: 'AAAA', editorEl, todoItems: [], aiScopeEl: scopeEl };
+    const st = { view: 'tree', mode: 'preview', currentRel: 'a.md', currentRaw: 'AAAA', editorEl, todoItems: [], aiScopeEl: scopeEl };
     const draw = () => { const box = mkScope(st.view, st.mode, st.currentRel, st.currentRaw, st.editorEl, st.todoItems, st.aiScopeEl); box.r(); };
 
     draw();
@@ -388,7 +388,7 @@ function mkEl(id) {
     'C3/重排：拖宽落定后补触发 ovResizeCharts（容器宽变了 window resize 挂不住）');
   ok(/const AI_NARROW_DOWN = 480;/.test(Rs) && /const AI_NARROW_UP = 512;/.test(Rs),
     'C3/窄窗：阈值 480 降级 / 512 恢复（回滞 32px）');
-  ok(/function aiNarrowWidth\(\) \{/.test(Rs) && /\(mode === 'edit'\) \? editorEl : contentEl;/.test(Rs),
+  ok(/function aiNarrowWidth\(\) \{/.test(Rs) && /isWritable\(\) \? editorEl : contentEl;/.test(Rs),
     'C3/窄窗：判定量 = 单个可见正文栏（编辑态 #editor / 阅读态 #content）');
   ok(/function aiNarrowEvalWidth\(\) \{/.test(Rs) && /\(wrapW - delta\) \* \(colW \/ wrapW\)/.test(Rs),
     'C3/窄窗：判定值折算回展开态（防「降级撑宽→恢复」自反馈抖动；与设计规范 §7.4 逐行一致）');
@@ -425,7 +425,7 @@ function mkEl(id) {
     let W = null;
     try {
       W = new Function('aiPaneStateOf', 'document', 'contentEl', 'editorEl', 'readerEl', 'aiPaneEl', 'settings', 'ovResizeCharts',
-        'let mode = "read";\nconst AI_W_MIN = 300, AI_W_MAX = 560, AI_W_DEFAULT = 380,'
+        "let mode = \"preview\";\nconst isWritable = () => mode !== 'preview';\nconst AI_W_MIN = 300, AI_W_MAX = 560, AI_W_DEFAULT = 380,"
         + ' AI_NARROW_DOWN = 480, AI_NARROW_UP = 512;\n'
         + fnClamp + '\n' + fnWidth + '\n' + fnEval + '\n' + fnNarrow
         + '\nreturn { clamp: clampAiPaneW, evalW: aiNarrowEvalWidth, narrow: applyAiNarrow, setMode: (m) => { mode = m; } };');

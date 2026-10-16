@@ -210,7 +210,7 @@ const Hh = stripHtmlC(HTML);
   ok(bZ.length > 0 && /toggleZen\(\)/.test(bZ), 'Ctrl+Shift+Z → toggleZen（无干扰新键位）');
   ok(bZ.length > 0 && !/ensureSideToolsOpen/.test(bZ), 'Ctrl+Shift+Z 不兼做全库搜索（职责单一）');
   ok(bF.length > 0 && /openFindBar\(\)/.test(bF), 'Ctrl+F → openFindBar（文档内查找）');
-  ok(bF.length > 0 && /await requestMode\('edit'\)/.test(bF) && /if \(mode !== 'edit'\)/.test(bF),
+  ok(bF.length > 0 && /await requestMode\('edit'\)/.test(bF) && /if \(!isWritable\(\)\)/.test(bF),
     'Ctrl+F 阅读态**自动切编辑态**（§C1：await requestMode(\'edit\')，非「弹提示等用户再按 Ctrl+E」）');
   ok(bF.length > 0 && !/ensureSideToolsOpen/.test(bF), 'Ctrl+F 分支不再回落到侧栏搜索（同键单一心智）');
   ok(/function openFindBar\([\s\S]{0,900}?findInputEl\.focus\(\);[\s\S]{0,40}?findInputEl\.select\(\);/.test(Rs),

@@ -362,7 +362,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   ok(/yAxis:\s*0\.8/.test(R), '闭环率阈值参考线 0.8（§E6）');
   {
     const tog = R.slice(R.indexOf('function ovTakeover()'), R.indexOf('function ovVisible()'));
-    ok(/isTypeView\(view\)/.test(tog) && /mode === 'preview'/.test(tog) && /!mindmapOpen/.test(tog) && /!zenActive\(\)/.test(tog),
+    ok(/isTypeView\(view\)/.test(tog) && /!isWritable\(\)/.test(tog) && /!mindmapOpen/.test(tog) && /!zenActive\(\)/.test(tog),
       '★ §E3 边界 1/3：接管判据 = 类型视图 + 阅读态 + 非脑图 + 非 zen（四条件缺一不可）');
   }
   ok(/overviewWant = isTypeView\(v\);/.test(R), 'setView 置 overviewWant = isTypeView(v)（进类型视图接管 / 回结构视图交还）');
