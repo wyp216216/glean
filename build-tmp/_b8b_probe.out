@@ -1,0 +1,20 @@
+
+===== 候选 (c)：类型视图 × 编辑态 =====
+  [基线 编辑态 tree] {"view":"tree","mode":"edit","currentRel":"2026-09-17_吉檀迦利.md","cmLoaded":true,"editorHidden":false,"editorValLen":1229,"currentRawLen":1229,"scopeLen":1229,"scopeReadonly":false,"ovVisible":false}
+  [view=note · mode=edit] {"view":"note","mode":"edit","currentRel":"2026-09-17_吉檀迦利.md","cmLoaded":true,"editorHidden":false,"editorValLen":1229,"currentRawLen":1229,"scopeLen":1229,"scopeReadonly":false,"ovVisible":false}
+  ✓ (note) 类型视图+编辑态：作用域非空（或原文确空）  scopeLen=1229 rawLen=1229 cmLoaded=true editorHidden=false
+  [view=meeting · mode=edit] {"view":"meeting","mode":"edit","currentRel":"2026-09-17_吉檀迦利.md","cmLoaded":true,"editorHidden":false,"editorValLen":1229,"currentRawLen":1229,"scopeLen":1229,"scopeReadonly":false,"ovVisible":false}
+  ✓ (meeting) 类型视图+编辑态：作用域非空（或原文确空）  scopeLen=1229 rawLen=1229 cmLoaded=true editorHidden=false
+  [view=todo · mode=edit] {"view":"todo","mode":"edit","currentRel":"2026-09-17_吉檀迦利.md","cmLoaded":true,"editorHidden":false,"editorValLen":1229,"currentRawLen":1229,"scopeLen":0,"scopeReadonly":true,"ovVisible":false}
+  ✗ (todo) 类型视图+编辑态：作用域非空（或原文确空）  scopeLen=0 rawLen=1229 cmLoaded=true editorHidden=false
+  [view=diary · mode=edit] {"view":"diary","mode":"edit","currentRel":"2026-09-17_吉檀迦利.md","cmLoaded":true,"editorHidden":false,"editorValLen":1229,"currentRawLen":1229,"scopeLen":1229,"scopeReadonly":false,"ovVisible":false}
+  ✓ (diary) 类型视图+编辑态：作用域非空（或原文确空）  scopeLen=1229 rawLen=1229 cmLoaded=true editorHidden=false
+
+===== 附：openFile 同文档 early-return 陈旧源核查 =====
+  [编辑态污染 editorEl] {"editorPolluted":true,"mode":"read","scopeLen":1229,"currentRawLen":1229,"same":true}
+
+===== 复原 =====
+
+============================================
+  v2.19 B8 探针·第二发：3 通过 / 1 失败
+============================================
