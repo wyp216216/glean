@@ -6,6 +6,7 @@
  *   §S2 改名：文档 mode 域 'read' → 'preview'（全链路；AI 风险域 'read' 禁动）
  *   §S3 谓词拆分：isWritable() / isRichEdit() 两个具名函数（禁裸判据）
  *   §S4 三值：mode 取值域含 markdown + #mode-seg 三段 + .mode-thumb 三位 CSS
+ *       + 裁定⑤/⑥ 写入能力不清零（气泡环 save / 命令面板插入 / #zen-save 随 isWritable + 语义注释钉）
  *   §G  同名异义守卫：文档 mode 用 'preview' 且 AI_TOOL_RISK_LEVELS 仍含 'read'
  *   §Z  有牙自证（原样 PASS / 变异 FAIL，repAll 全局替换）
  *
