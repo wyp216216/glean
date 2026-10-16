@@ -126,10 +126,46 @@ function fallbackTitle(session) {
   const t = first ? String(first.content).replace(/\s+/g, ' ').trim().slice(0, 24) : '';
   return t || '未命名会话';
 }
+
+/** statsOfSessions(list) -> { count, msgs, docs, spanT0, spanT1 }（⑥ 统计，纯函数） */
+function statsOfSessions(list) {
+  const arr = Array.isArray(list) ? list : [];
+  let count = 0, msgs = 0;
+  const docs = new Set();
+  let spanT0 = 0, spanT1 = 0;
+  for (const s of arr) {
+    if (!s || typeof s !== 'object') continue;
+    count += 1;
+    if (Array.isArray(s.msgs)) msgs += s.msgs.length;
+    if (s.doc) docs.add(s.doc);
+    const t0 = num(s.t0, 0), t1 = num(s.t1, 0);
+    if (t0 && (spanT0 === 0 || t0 < spanT0)) spanT0 = t0;
+    if (t1 && t1 > spanT1) spanT1 = t1;
+  }
+  return { count: count, msgs: msgs, docs: docs.size, spanT0: spanT0, spanT1: spanT1 };
+}
+
+/**
+ * titleSourceText(session, maxChars) -> string（⑥ 供 LLM 生成标题的纯文本源，纯函数）
+ *   取会话内文本消息，拼「角色：内容」，受 maxChars 约束（缺省 2000）。
+ */
+function titleSourceText(session, maxChars) {
+  const cap = (typeof maxChars === 'number' && maxChars > 0) ? maxChars : 2000;
+  const s = (session && typeof session === 'object') ? session : {};
+  const msgs = Array.isArray(s.msgs) ? s.msgs : [];
+  const parts = [];
+  for (const m of msgs) {
+    if (!m || typeof m.content !== 'string' || !m.content) continue;
+    parts.push((m.role === 'user' ? '用户：' : '助手：') + m.content);
+    if (parts.join('\n').length >= cap) break;
+  }
+  return parts.join('\n').slice(0, cap);
+}
 /* v2.19_B_SESSION_END */
 
 module.exports = {
   SESSION_FORMAT_VERSION, LEGACY_KEY, SESSION_MAX, MSG_MAX,
   normalizeSession, migrateLegacy, mergeSessions, deleteSession,
   storeOf, upgradeStore, readStore, writeStore, fallbackTitle,
+  statsOfSessions, titleSourceText,
 };

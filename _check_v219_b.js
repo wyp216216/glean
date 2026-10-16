@@ -250,13 +250,82 @@ section('C. ④ 会话持久化与格式版本化（ai/session.js）');
   const aiChans2 = (AIX.match(/ipcMain\.handle\('([^']+)'/g) || []).map((s) => s.replace(/^ipcMain\.handle\('/, '').replace(/'$/, ''));
   const wanted = ['ai:session:list', 'ai:session:get', 'ai:session:save', 'ai:session:delete', 'ai:session:migrate'];
   ok(wanted.every((c) => aiChans2.indexOf(c) >= 0), 'C10 ★ 注册 5 条 ai:session:* 通道', wanted.filter((c) => aiChans2.indexOf(c) >= 0).length + '/5');
-  ok(aiChans2.length === 23, 'C10 ★ AI 通道数 = 23（18 + ④ 新增 5）', 'n=' + aiChans2.length);
+  ok(aiChans2.length >= 23, 'C10 ★ AI 通道数 ≥ 23（精确计数见 D7）', 'n=' + aiChans2.length);
   ok((MAIN.match(/ipcMain\.handle\(/g) || []).length === 33, 'C10 ★ main.js 仍 33');
-  ok(/已挂载（23 通道[^）]*session:migrate/.test(AIX), 'C10 ★ 挂载日志更新为 23 通道且含 session:migrate');
+  ok(/已挂载（\d+ 通道[^）]*session:migrate/.test(AIX), 'C10 ★ 挂载日志含 session:migrate');
 }
 
 // ==========================================================================
-section('F. 有牙自证（⑤④：变异必须翻红）');
+section('D. ⑥ 会话查询 / 统计 / 标题（LLM 标题默认关）');
+// ==========================================================================
+{
+  let S6 = null;
+  try { S6 = require('./ai/session.js'); } catch (_) { S6 = null; }
+
+  // D1：⑥ 纯函数随 session.js 扩展
+  ok(S6 && typeof S6.statsOfSessions === 'function', 'D1 ★ session.js 导出 statsOfSessions');
+  ok(S6 && typeof S6.titleSourceText === 'function', 'D1 ★ session.js 导出 titleSourceText');
+
+  // D2：statsOfSessions 统计正确
+  if (S6 && S6.statsOfSessions) {
+    const st = S6.statsOfSessions([
+      { id: 'a', t0: 10, t1: 20, doc: 'x.md', msgs: [{ role: 'user', content: 'hi' }, { role: 'assistant', content: 'yo' }] },
+      { id: 'b', t0: 5, t1: 30, doc: 'y.md', msgs: [] },
+    ]);
+    ok(st && st.count === 2 && st.msgs === 2 && st.docs === 2 && st.spanT0 === 5 && st.spanT1 === 30,
+      'D2 ★ statsOfSessions 统计正确', JSON.stringify(st));
+  }
+  // D3：titleSourceText 纯函数（取用户内容 + 长度约束）
+  if (S6 && S6.titleSourceText) {
+    const t = S6.titleSourceText({ id: 'a', msgs: [{ role: 'user', content: '帮我总结这篇文章' }, { role: 'assistant', content: '好的' }] }, 100);
+    ok(typeof t === 'string' && /帮我总结这篇文章/.test(t), 'D3 ★ titleSourceText 取用户内容');
+    const t2 = S6.titleSourceText({ id: 'a', msgs: [{ role: 'user', content: 'x'.repeat(500) }] }, 50);
+    ok(typeof t2 === 'string' && t2.length <= 120, 'D3 ★ titleSourceText 受长度约束', 'len=' + (t2 && t2.length));
+  }
+
+  // D4~D6：集成（配置缺省 + 标题默认关拒绝）
+  const { createAi } = require('./ai/index.js');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'v219b-ai6-'));
+  fs.writeFileSync(path.join(tmp, 'ai-config.json'), JSON.stringify({
+    baseUrl: 'http://127.0.0.1:1/v1', model: 'm', keyEncrypted: 'aGVsbG8=', keyAlgo: 'safeStorage', keyTail: 'test', savedAt: '',
+  }));
+  const handlers6 = {};
+  const mod6 = createAi({
+    userDataDir: () => tmp,
+    safeStorage: { isEncryptionAvailable: () => true, decryptString: () => 'sk-test', encryptString: () => Buffer.from('x') },
+    getWindow: () => ({ isDestroyed: () => false, webContents: { send: () => {} } }),
+    diag: () => {}, activeLib: () => ({ id: 't', name: 'lib', path: tmp }), safeJoin: (a, b) => path.resolve(a, b),
+  });
+  mod6.register({ handle: (ch, fn) => { handlers6[ch] = fn; } });
+
+  const cfg6 = handlers6['ai:config:get']();
+  ok(cfg6 && cfg6.autoTitle === false, 'D4 ★ autoTitle 缺省 false（LLM 标题默认关）', 'autoTitle=' + (cfg6 && cfg6.autoTitle));
+  // D5：白名单只收布尔
+  handlers6['ai:config:set'](null, { autoTitle: 123 });
+  ok(handlers6['ai:config:get']().autoTitle === false, 'D5 ★ 非布尔 autoTitle 被忽略（仍 false）');
+  handlers6['ai:config:set'](null, { autoTitle: true });
+  ok(handlers6['ai:config:get']().autoTitle === true, 'D5 ★ autoTitle=true 可写入');
+  handlers6['ai:config:set'](null, { autoTitle: false });
+
+  // D6：默认关 —— 未开开关且未 force → 拒绝，且文案提示会花 token
+  if (typeof handlers6['ai:session:title'] === 'function') {
+    const tr = await handlers6['ai:session:title'](null, { sessionId: 's-x' });
+    ok(tr && tr.ok === false && /token/i.test(tr.error || ''), 'D6 ★ 标题默认关：拒绝并提示会花 token', JSON.stringify(tr));
+  } else {
+    ok(false, 'D6 ★ ai:session:title 通道存在');
+  }
+
+  // D7：集成通道计数
+  const aiChans3 = (AIX.match(/ipcMain\.handle\('([^']+)'/g) || []).map((s) => s.replace(/^ipcMain\.handle\('/, '').replace(/'$/, ''));
+  ok(aiChans3.indexOf('ai:session:stats') >= 0 && aiChans3.indexOf('ai:session:title') >= 0, 'D7 ★ 注册 ai:session:stats / ai:session:title');
+  ok(aiChans3.length === 25, 'D7 ★ AI 通道数 = 25（23 + ⑥ 新增 2）', 'n=' + aiChans3.length);
+  ok((MAIN.match(/ipcMain\.handle\(/g) || []).length === 33, 'D7 ★ main.js 仍 33');
+  ok(/已挂载（25 通道[^）]*session:title/.test(AIX), 'D7 ★ 挂载日志更新为 25 通道且含 session:title');
+  try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) {}
+}
+
+// ==========================================================================
+section('F. 有牙自证（⑤④⑥：变异必须翻红）');
 // ==========================================================================
 {
   let TSRC = null;
@@ -329,6 +398,28 @@ section('F. 有牙自证（⑤④：变异必须翻红）');
       'v: 0, source: LEGACY_KEY, migrated: sessions.length, sessions: sessions');
     if (m5 === SSRC2) { ok(false, '有牙自证：④ 迁移版号锚唯一', '★ 锚未命中'); }
     else { teeth++; const a = predC4(SSRC2), b = predC4(m5); ok(a && !b, '有牙自证：④ migrateLegacy 打格式版本号（变异翻红）', 'pristine=' + a + ' mutated=' + b); }
+
+    // F6：⑥ LLM 标题默认关 —— 若缺省被改成「开」→ D4 断言须翻红
+    {
+      const predD4 = (src) => /cfg\.autoTitle\s*=\s*\(cfg\.autoTitle\s*===\s*true\)/.test(src);
+      const m6 = repAll(AIX, 'cfg.autoTitle = (cfg.autoTitle === true);', 'cfg.autoTitle = true;');
+      if (m6 === AIX) { ok(false, '有牙自证：⑥ 标题缺省关锚唯一', '★ 锚未命中'); }
+      else { teeth++; ok(predD4(AIX) && !predD4(m6), '有牙自证：⑥ LLM 标题缺省关（变异翻红）', 'pristine=' + predD4(AIX) + ' mutated=' + predD4(m6)); }
+    }
+
+    // F7：⑥ titleSourceText 若去掉长度截断 → D3 断言须翻红
+    {
+      const predD3 = (src) => {
+        try {
+          const M = evalPure(src);
+          const t = M.titleSourceText({ id: 'a', msgs: [{ role: 'user', content: 'x'.repeat(500) }] }, 50);
+          return typeof t === 'string' && t.length <= 120;
+        } catch (_) { return false; }
+      };
+      const m7 = repAll(SSRC2, 'return parts.join(\'\\n\').slice(0, cap);', 'return parts.join(\'\\n\');');
+      if (m7 === SSRC2) { ok(false, '有牙自证：⑥ titleSourceText 截断锚唯一', '★ 锚未命中'); }
+      else { teeth++; const a = predD3(SSRC2), b = predD3(m7); ok(a && !b, '有牙自证：⑥ titleSourceText 长度截断（变异翻红）', 'pristine=' + a + ' mutated=' + b); }
+    }
   } else {
     ok(false, '有牙自证：④ ai/session.js 缺失（无法自证）');
   }
