@@ -25,14 +25,17 @@
  *
  * ── 运行配方（承 _probe_v213_toolui.js）────────────────────────────────────
  *   1) env -u NODE_OPTIONS -u ELECTRON_RUN_AS_NODE 起 app
- *   2) 必须带 `--remote-debugging-port=9333`
+ *   2) 必须带 `--remote-debugging-port=9333`（端口可配：探针加 `--port <n>`，默认 9333）
  *   3) app 未起时表现为 ECONNREFUSED → 先确认 app 在跑
  *   4) 后台跑 + 输出重定向到文件（勿 `| tail`，会丢输出）
  * ========================================================================== */
 'use strict';
 const http = require('http');
 
-const PORT = 9333;
+// v2.19 B1 探针实跑：CDP 端口可配（默认 9333；实跑用 --port 9336，避开正在 9337 的 A 批B 验证）
+const ARG = process.argv.slice(2);
+const argOf = (name) => { const i = ARG.indexOf(name); return i >= 0 ? ARG[i + 1] : null; };
+const PORT = Number(argOf('--port') || process.env.PROBE_CDP_PORT || 9333);
 let pass = 0, fail = 0;
 const fails = [];
 function ok(c, label, extra) {
@@ -77,6 +80,20 @@ function httpGetJson(url) {
     }
     if (!r.result) throw new Error('CDP 无 result：' + JSON.stringify(r).slice(0, 300));
     return r.result && r.result.result ? r.result.result.value : undefined;
+  }
+  // ★ v2.19 B1 探针实跑加固：弹层「关闭」走 closeFloat 的**动画路径**（motionReduce() 读 settings.reducedMotion /
+  //   系统设置，**不读** document.body.dataset.reducedMotion → 探针那句减动效总闸对它无效），动画收尾 = 240ms 兜底定时器；
+  //   窗口被遮挡时 Chromium **节流后台定时器** → 实测关闭耗时可达 ~1s（+450ms 仍 is-closing、+900ms 才 hidden）。
+  //   故「等固定 400ms 再看」会偶发假红 → 改为**轮询到真关闭**（断言口径不变，只把等待确定化）。
+  async function pollMaskHidden(ms) {
+    const t0 = Date.now();
+    while (Date.now() - t0 < (ms || 3000)) {
+      let h = false;
+      try { h = await ev("document.getElementById('modal-mask').classList.contains('hidden')"); } catch (_) { h = false; }
+      if (h === true) return true;
+      await sleep(120);
+    }
+    return false;
   }
 
   // 探针前置：等待 DOM 就绪（v2.18 M1 收口补门：原探针从 WS open 直奔 document.body，
@@ -197,8 +214,7 @@ function httpGetJson(url) {
   await sleep(200);
   ok(backOk && (await ev("document.querySelectorAll('#modal-body .wb-row').length")) === 4, '「‹ 返回」回到绑定面板列表（4 行）');
   await ev("document.getElementById('modal-cancel').click(); true");
-  await sleep(400);
-  ok(await ev("document.getElementById('modal-mask').classList.contains('hidden')"), '「关闭」收起弹层');
+  ok(await pollMaskHidden(3000), '「关闭」收起弹层');
 
   // ========================================================================
   console.log('\n--- E. 右键操作条 → 直开 picker（editTypePath 新实现） ---');
@@ -248,10 +264,10 @@ function httpGetJson(url) {
   // ========================================================================
   console.log('\n--- I. 清理 ---');
   await ev("document.getElementById('modal-cancel').click(); true");
-  await sleep(400);
+  const closedI = await pollMaskHidden(3000);
   const clean = await ev("JSON.stringify({maskHidden:document.getElementById('modal-mask').classList.contains('hidden'), st:document.body.classList.contains('sidebar-rail'), rows:document.querySelectorAll('#type-ops .type-ops-row').length})");
   const cj = JSON.parse(clean || '{}');
-  ok(cj.maskHidden === true, '弹层已收起');
+  ok(closedI && cj.maskHidden === true, '弹层已收起');
   ok(cj.st === false, '探针临时 body class 已复原');
   ok(cj.rows === 1, '#type-ops 仍 1 条（无副作用）');
   // ★ v2.19 B1：复原探针前置改动的 rail 档与 view（探针会持久化 → 收尾必须还原）
