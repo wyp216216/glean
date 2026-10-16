@@ -4852,12 +4852,30 @@ function showInsertPanel() {
     }
   }
   insertPanelEl.classList.remove('hidden');
-  const r = el('btn-insert').getBoundingClientRect();
+  /* v2.19_B8I_INSERTANCHOR_BEGIN */
+  // ★ v2.19 顺手修（v2.16 M4-4 遗留）：原代码锚在 `el('btn-insert')`（「插入 ▾」钮），该钮已在
+  //   v2.16 M4-4 摘除（能力改由 Ctrl+K 命令面板「插入」组承接）→ `el('btn-insert')` **恒为 null**：
+  //   下一行 `getBoundingClientRect()` 抛 TypeError，`setOrigin(...)` 再抛一次；抛点之后的
+  //   「定位 + origin」整段被跳过 —— 面板能显示，但位置/朝向恒为初始值，且**每次调用都抛**。
+  //   现**已无 DOM 触发钮可锚**，故按 team-lead 裁定取「可判定的回退锚」（不用兜底空对象——
+  //   那会保留一个永远指向不存在节点的假锚，掩盖「触发钮已删」这一事实）：
+  //     ① 优先 `document.activeElement`：经命令面板 / 斜杠菜单触发时焦点仍在触发源上，朝向即指向它；
+  //     ② 焦点缺失（body / html / 零面积）→ `insertAnchor = null`：跳过 setOrigin（其内部本就有
+  //        `!trigger` 早返回，走 CSS 默认 50%/50%），定位退化为视口左上安全区。
+  const insertAnchor = (function () {
+    const ae = document.activeElement;
+    if (!ae || ae === document.body || ae === document.documentElement) return null;
+    if (typeof ae.getBoundingClientRect !== 'function') return null;
+    const ar = ae.getBoundingClientRect();
+    return (ar.width > 0 && ar.height > 0) ? ae : null;
+  })();
+  const r = insertAnchor ? insertAnchor.getBoundingClientRect() : { left: 12, right: 12, bottom: 44 };
   const maxY = window.innerHeight - insertPanelEl.offsetHeight - 10;
   insertPanelEl.style.left = Math.max(10, Math.min(r.left, window.innerWidth - insertPanelEl.offsetWidth - 10)) + 'px';
   insertPanelEl.style.top = Math.max(10, Math.min(r.bottom + 6, maxY)) + 'px';
-  playOpen(insertPanelEl); // B4：浮层级淡入 + origin 对准触发钮
-  setOrigin(insertPanelEl, el('btn-insert'));
+  playOpen(insertPanelEl); // B4：浮层级淡入 + origin 对准触发源（无触发源则走 CSS 默认 origin）
+  if (insertAnchor) setOrigin(insertPanelEl, insertAnchor);
+  /* v2.19_B8I_INSERTANCHOR_END */
 }
 
 // v2.16 M4-4：`#btn-insert`（插入 ▾）鼠标入口已删 —— 能力改由 Ctrl+K 命令面板「插入」组承接（见下方 CMD_ITEMS）。

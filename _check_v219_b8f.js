@@ -1,20 +1,30 @@
 /* ============================================================================
- * _check_v219_b8f.js —— v2.19 顺手修复：closeFloat「重入关闭」缺陷（**非本批引入**）
+ * _check_v219_b8f.js —— v2.19「本批顺手修复的既有缺陷」门禁（**两处，均非本批引入**）
  *
- * 缺陷：基线 54f2420 的 closeFloat（renderer.js）在「关闭动画进行中再次 close」时，
- *   无条件**先自增 __closeGen**、再命中 `__closing` 早返回 → 在飞的 finish 因 gen 失配而
- *   `return`，永不 `.hidden` → 遮罩卡留。触发链：openModal OK 分支内部 closeModal() +
- *   调用点（如 openAiChatHistory「继续此会话」:6160）再 closeModal()。引入点：26b0003（B8 §5.3）。
- *   本批修：把 `__closing` 早返回与「已 hidden」幂等分支**挪到 __closeGen 自增之前**。
+ * ① closeFloat「重入关闭」缺陷（引入点 26b0003）：
+ *   基线 54f2420 的 closeFloat（renderer.js）在「关闭动画进行中再次 close」时，无条件**先自增
+ *   __closeGen**、再命中 `__closing` 早返回 → 在飞的 finish 因 gen 失配而 `return`，永不 `.hidden`
+ *   → 遮罩卡留。触发链：openModal OK 分支内部 closeModal() + 调用点（如 openAiChatHistory
+ *   「继续此会话」:6179）再 closeModal()。修法：把 `__closing` 早返回与「已 hidden」幂等分支
+ *   **挪到 __closeGen 自增之前**。
+ *
+ * ② 插入面板 opener 空引用（v2.16 M4-4 遗留）：
+ *   showInsertPanel() 末尾锚在 `el('btn-insert')`，该钮已在 v2.16 M4-4 摘除 → 恒为 null，
+ *   `getBoundingClientRect()` 抛 TypeError（每次调用都抛，定位/origin 整段被跳过）。
+ *   修法：改「可判定的回退锚」（activeElement → 其次不锚定），不用兜底空对象。
  *
  * 覆盖：
- *   A 标记区存在且唯一、标记独立整行
- *   B ★ 顺序不变量：`__closing` 早返回出现在 `__closeGen` 自增之前（+ 变异自证）
- *   C 免于回归：cancelClose 的 gen 自增保留（真·新开接管旧关闭）
- *   D 「已 hidden」幂等分支仍在早返回/自增之前，且含 onDone（不可漏）
- *   E 功能级：双关闭重入后遮罩 hidden（+ 变异自证）、单关闭、开取消关、已 hidden 幂等
+ *   A ① 标记区存在且唯一、标记独立整行
+ *   B ① ★ 顺序不变量：`__closing` 早返回出现在 `__closeGen` 自增之前（+ 变异自证）
+ *   C ① 免于回归：cancelClose 的 gen 自增保留（真·新开接管旧关闭）
+ *   D ① 「已 hidden」幂等分支仍在早返回/自增之前，且含 onDone（不可漏）
+ *   E ① 功能级：双关闭重入后遮罩 hidden（+ 变异自证）、单关闭、开取消关、已 hidden 幂等
+ *   F ② 标记区存在、修复块内不再引用 el('btn-insert')、showInsertPanel() 直跑不抛
+ *        （+ 变异自证：坏锚 → 抛）、面板仍先 remove('hidden')
  *
  * 纪律：纯 Node 可跑（env -u ELECTRON_RUN_AS_NODE node _check_v219_b8f.js）；收尾显式 process.exit。
+ * ★ 红线口径：红 = 把修复块回退到坏序/坏锚（本文件以「变异体」内置该回退），**不是**「切到没有
+ *   标记的旧基线」——后者会让本门禁崩在 new Function 而非判红。故各场景一律 try/catch 降级为断言 FAIL。
  * ========================================================================== */
 'use strict';
 const fs = require('fs');
@@ -82,6 +92,22 @@ const CODE = codeOnly(REGION);
 const GUARD = 'if (elm.__closing) return;';      // 重入早返回
 const BUMP = 'elm.__closeGen = gen;';            // 「接管凭据」自增
 const HIDDEN_CHK = "classList.contains('hidden')";
+
+// ② 插入面板 opener 标记区
+const B8I_B = '/* v2.19_B8I_INSERTANCHOR_BEGIN */';
+const B8I_E = '/* v2.19_B8I_INSERTANCHOR_END */';
+const REGION2 = between(R, B8I_B, B8I_E);
+const CODE2 = codeOnly(REGION2);
+// 坏锚（修复前的原始尾巴）——变异体用它整段替换修复块
+const BUGGY_TAIL = [
+  "  const r = el('btn-insert').getBoundingClientRect();",
+  '  const maxY = window.innerHeight - insertPanelEl.offsetHeight - 10;',
+  "  insertPanelEl.style.left = Math.max(10, Math.min(r.left, window.innerWidth - insertPanelEl.offsetWidth - 10)) + 'px';",
+  "  insertPanelEl.style.top = Math.max(10, Math.min(r.bottom + 6, maxY)) + 'px';",
+  '  playOpen(insertPanelEl);',
+  "  setOrigin(insertPanelEl, el('btn-insert'));",
+].join('\n');
+const buggyInsertSrc = () => (REGION2 ? R.replace(REGION2, BUGGY_TAIL) : R);
 
 // ★ 顺序不变量：早返回必须出现在 gen 自增之前
 const orderOK = (code) => {
@@ -155,6 +181,48 @@ function scenIdem(regionText) {                  // 已 hidden → 幂等收尾�
   } catch (_) { return false; }
 }
 
+// ---------------- ② 功能级 harness：抽 showInsertPanel 真源码 + stub DOM 直跑 ----------------
+function mkInsertPanel() {
+  const classes = new Set(['hidden']);
+  return {
+    innerHTML: '', style: { left: '', top: '', setProperty() {} },
+    offsetWidth: 300, offsetHeight: 560,
+    classList: { contains: (c) => classes.has(c), add: (c) => classes.add(c), remove: (c) => classes.delete(c) },
+    appendChild() {},
+    getBoundingClientRect: () => ({ left: 0, top: 0, right: 300, bottom: 560, width: 300, height: 560 }),
+    __classes: classes,
+  };
+}
+function mkStubDoc(activeEl) {
+  return {
+    activeElement: activeEl === undefined ? null : activeEl,
+    body: {}, documentElement: {},
+    createElement: () => ({ className: '', textContent: '', title: '', style: {}, appendChild() {}, addEventListener() {} }),
+  };
+}
+const MD_SYNTAX_STUB = [{ group: 'G', items: [{ tk: '**', label: '粗体', insert: '****', memo: '' }] }];
+function loadShowInsertPanel(src, activeEl) {
+  const fn = extractFn(src, 'showInsertPanel');
+  if (!fn) throw new Error('未抽到 showInsertPanel');
+  const panel = mkInsertPanel();
+  const doc = mkStubDoc(activeEl);
+  // ★ el('btn-insert') 恒 null —— 复刻真实 DOM（该钮已在 v2.16 M4-4 摘除）
+  const elStub = (id) => (id === 'btn-insert'
+    ? null
+    : { getBoundingClientRect: () => ({ left: 10, top: 10, right: 60, bottom: 40, width: 50, height: 30 }) });
+  const run = new Function(
+    'MD_SYNTAX', 'insertPanelEl', 'window', 'document', 'el', 'playOpen', 'setOrigin', 'insertText', 'hideInsertPanel',
+    fn + '\nreturn showInsertPanel;'
+  )(MD_SYNTAX_STUB, panel, { innerHeight: 800 }, doc, elStub, () => {}, () => {}, () => {}, () => {});
+  return { run, panel };
+}
+function scenInsertNoThrow(src, activeEl) {
+  try { loadShowInsertPanel(src, activeEl).run(); return true; } catch (_) { return false; }
+}
+function scenInsertShows(src) {
+  try { const { run, panel } = loadShowInsertPanel(src); run(); return !panel.__classes.has('hidden'); } catch (_) { return false; }
+}
+
 console.log('===== v2.19 B8F 门禁：closeFloat 重入关闭缺陷修复 =====');
 
 // ---------- A ----------
@@ -197,8 +265,29 @@ section('E. 功能级：真源码 + stub DOM 直跑');
   ok(await scenCancel(REGION), '关闭中「新开」取消 → 不 hidden 且 __closing/is-closing 已清（未弄坏接管路径）', '');
   ok(scenIdem(REGION), '已 hidden → 幂等收尾且 onDone 被调 1 次', '');
 
+  // ---------- F ----------
+  section('F. 插入面板 opener 空引用修复（v2.16 M4-4 遗留）');
+  ok(cnt(R, B8I_B) === 1 && cnt(R, B8I_E) === 1, '② 标记 BEGIN / END 各出现 1 次', 'B=' + cnt(R, B8I_B) + ' E=' + cnt(R, B8I_E));
+  ok(REGION2.length > 0, '② 标记区非空', 'len=' + REGION2.length);
+  ok(CODE2.indexOf("el('btn-insert')") < 0, '② 修复块内不再引用 el(\'btn-insert\')（坏锚已除）', '');
+  {
+    const fnSrc = codeOnly(extractFn(R, 'showInsertPanel'));
+    ok(fnSrc.length > 0 && fnSrc.indexOf("el('btn-insert')") < 0,
+      '② showInsertPanel 全文（去注释）不再引用 el(\'btn-insert\')', '');
+    ok(/classList\.remove\('hidden'\)/.test(fnSrc), '② 面板仍先 remove(\'hidden\') 再定位（未丢显隐）', '');
+  }
+  const insPristine = scenInsertNoThrow(R);
+  const insMutated = scenInsertNoThrow(buggyInsertSrc());
+  ok(insPristine === true, '② ★ showInsertPanel() 直跑不再抛（真源码 + stub DOM，el(\'btn-insert\') 恒 null）', '');
+  hasTeeth('坏锚 el(\'btn-insert\') → 抛异常（修前必能测到抛）', (b) => b === true, insPristine, insMutated);
+  ok(scenInsertShows(R) === true, '② 修复后面板仍能显示（remove(\'hidden\') 生效）', '');
+  ok(scenInsertNoThrow(R, { getBoundingClientRect: () => ({ left: 5, top: 5, right: 55, bottom: 35, width: 50, height: 30 }) }) === true,
+    '② 有可见 activeElement 时仍不抛（走回退锚分支）', '');
+  ok(scenInsertNoThrow(R, null) === true, '② 无 activeElement（body 情形）时仍不抛（走不锚定分支）', '');
+
   console.log('\n================ 汇总 ================');
-  console.log('v2.19 B8F closeFloat 门禁：pass=' + pass + ' fail=' + fail + '  (有牙自证 ' + teeth + ' 条)');
+  console.log('v2.19 B8F「本批顺手修的既有缺陷」门禁：pass=' + pass + ' fail=' + fail + '  (有牙自证 ' + teeth + ' 条)');
+  console.log('  ① closeFloat 重入关闭（A–E）  ② 插入面板 opener 空引用（F）');
   if (fails.length) console.log('FAILED: ' + fails.join(' | '));
   process.exit(fail ? 1 : 0);
 })();

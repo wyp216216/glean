@@ -212,6 +212,28 @@ function connect(wsUrl) {
     if (R.openErr) info('[' + r.label + '] 打开时抛异常（既有遗留，非 B8）：' + R.openErr + '  —— 面板已先 remove(' + "'hidden'" + ') 再抛，故开→关终态仍成立。');
   }
 
+  // ---------- P5+ 插入面板 opener 空引用修复（v2.16 M4-4 遗留）----------
+  console.log('\n===== P5+ 插入面板 opener 空引用修复（v2.16 M4-4 遗留）=====');
+  const P5B = JSON.parse(await ev(`
+    (async function(){
+      var out = {};
+      try { showInsertPanel(); out.threw = false; } catch(e){ out.threw = true; out.err = String(e && e.message || e); }
+      var p = document.getElementById('insert-panel');
+      out.left = p.style.left || ''; out.top = p.style.top || '';
+      out.originX = p.style.getPropertyValue('--origin-x') || '';
+      out.originY = p.style.getPropertyValue('--origin-y') || '';
+      out.vis = p.getBoundingClientRect().width > 0;
+      try { hideInsertPanel(); } catch(_){}
+      await new Promise(function(r){ setTimeout(r, 400); });
+      return JSON.stringify(out);
+    })()
+  `));
+  info('P5+ 快照 = ' + JSON.stringify(P5B));
+  ok(P5B.threw === false, 'P5+ ★★ showInsertPanel() 不再抛异常（v2.16 M4-4 遗留已修）', 'threw=' + P5B.threw + (P5B.err ? ' err=' + P5B.err : ''));
+  ok(P5B.vis === true, 'P5+ 面板仍可见（remove(\'hidden\') 生效）');
+  ok(/^\d+px$/.test(P5B.left) && /^\d+px$/.test(P5B.top), 'P5+ ★ 定位确被执行（style.left/top 已落 px）——修前抛在定位之前，故为空', 'left=' + P5B.left + ' top=' + P5B.top);
+  info('P5+ origin（无触发源时应为空 → 走 CSS 默认 50%/50%）= x:' + JSON.stringify(P5B.originX) + ' y:' + JSON.stringify(P5B.originY));
+
   // ---------- P7 幂等：同一元素连调两次 closeFloat ----------
   console.log('\n===== P7 幂等：连调两次 closeFloat(同一浮层) =====');
   const P7 = JSON.parse(await ev(`
