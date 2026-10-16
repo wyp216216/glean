@@ -6,6 +6,9 @@
  *   P2-P6 回归：≥4 个其它浮层/弹层路径，**开→关各一次，终态均 hidden**：
  *       #cal-panel / #shortcut-panel / #cmd-palette / #insert-panel / #cm-find(查找)
  *   P7  幂等：真实 DOM 上连调两次 closeFloat(同一元素) → 终态 hidden（双关闭重入的最小化直测）。
+ *   P8  #ctx-menu 右键菜单 开→关（closeFloat 第 7 个调用点）。
+ *   P9  #approve-mask 重入直测（第 8 个调用点；真实 opener 需活体 AI 工具调用，本环境不可达，故直接置可见）。
+ *       合计覆盖 closeFloat 的 **全部 8 个调用点**（470/2078/2221/2394/4826/5031/7725/10218）。
  *
  * 判据说明：
  *   · 终态 = `getBoundingClientRect()` 的 width/height 都 > 0 才算「可见」；否则视为已隐藏。
@@ -229,8 +232,48 @@ function connect(wsUrl) {
   ok(P7.vis === true, 'P7 快捷键面板打开可见');
   ok(P7.hid === true, 'P7 ★★ 连调两次 closeFloat → 终态仍 hidden（重入幂等）', 'hiddenMs=' + P7.hidMs + ' termSnap=' + JSON.stringify(P7.termSnap));
 
+  // ---------- P8 #ctx-menu：右键菜单 开→关（补齐 closeFloat 第 7 个调用点） ----------
+  console.log('\n===== P8 #ctx-menu：右键菜单 开→关（closeFloat 调用点覆盖）=====');
+  const P8 = JSON.parse(await ev(`
+    (async function(){
+      var out = {};
+      try { showCtxMenu(40, 40, { kind: '', rel: '__b8f_ctx__.md', name: 'x' }); } catch(e){ out.openErr = String(e && e.message || e); }
+      var v = await window.__b8f.waitVis('#ctx-menu', 1500);
+      out.vis = v.ok; out.visSnap = v.s;
+      try { hideCtxMenu(); } catch(e){ out.closeErr = String(e && e.message || e); }
+      var h = await window.__b8f.waitHidden('#ctx-menu', 3000);
+      out.hid = h.ok; out.hidMs = h.ms; out.termSnap = h.s;
+      return JSON.stringify(out);
+    })()
+  `));
+  ok(P8.vis === true, 'P8 [#ctx-menu] 打开后可见', 'visSnap=' + JSON.stringify(P8.visSnap) + (P8.openErr ? ' openErr=' + P8.openErr : ''));
+  ok(P8.hid === true, 'P8 [#ctx-menu] 关闭后终态 hidden', 'hiddenMs=' + P8.hidMs + ' termSnap=' + JSON.stringify(P8.termSnap) + (P8.closeErr ? ' closeErr=' + P8.closeErr : ''));
+
+  // ---------- P9 #approve-mask：重入直测（补齐 closeFloat 第 8 个调用点）----------
+  console.log('\n===== P9 #approve-mask：重入直测（真实 opener 需活体 AI 工具调用，本环境不可达）=====');
+  const P9 = JSON.parse(await ev(`
+    (async function(){
+      var out = {};
+      var m = (typeof approveLayer === 'function') ? approveLayer() : document.getElementById('approve-mask');
+      out.created = !!m;
+      if (!m) return JSON.stringify(out);
+      // 直接置可见：绕过 approveOpen（其需 approveState 与活体工具卡）。
+      //   本项只证「#approve-mask 走 closeFloat 时的重入幂等」，不证 opener。
+      m.classList.remove('hidden');
+      closeFloat(m);                       // 第一次关闭
+      closeFloat(m);                       // ★ 重入
+      out.justAfter = window.__b8f.snap('#approve-mask');
+      var h = await window.__b8f.waitHidden('#approve-mask', 3000);
+      out.hid = h.ok; out.hidMs = h.ms; out.termSnap = h.s;
+      return JSON.stringify(out);
+    })()
+  `));
+  info('P9 快照 = ' + JSON.stringify(P9));
+  ok(P9.created === true, 'P9 #approve-mask 懒建层可取到');
+  ok(P9.hid === true, 'P9 ★★ #approve-mask 连调两次 closeFloat → 终态 hidden（第 8 个调用点重入幂等）', 'hiddenMs=' + P9.hidMs + ' termSnap=' + JSON.stringify(P9.termSnap));
+
   // ---------- 收尾 ----------
-  await ev("(function(){ try{ closeModal(); }catch(_){} try{ closeFindBar(); }catch(_){} try{ closeCalendar(); }catch(_){} try{ closeShortcuts(); }catch(_){} try{ closeCmdPalette(); }catch(_){} try{ hideInsertPanel(); }catch(_){} try{ aiChatLogClearAll(); }catch(_){} try{ if (window.__b8f_restoreRel === '') currentRel = ''; }catch(_){} return 1; })()");
+  await ev("(function(){ try{ closeModal(); }catch(_){} try{ closeFindBar(); }catch(_){} try{ closeCalendar(); }catch(_){} try{ closeShortcuts(); }catch(_){} try{ closeCmdPalette(); }catch(_){} try{ hideInsertPanel(); }catch(_){} try{ hideCtxMenu(); }catch(_){} try{ aiChatLogClearAll(); }catch(_){} try{ if (window.__b8f_restoreRel === '') currentRel = ''; }catch(_){} return 1; })()");
   await sleep(400);
   const left = await ev("JSON.stringify({ mask: window.__b8f.snap('#modal-mask'), hist: (typeof aiChatLogLoad==='function')? aiChatLogLoad().length : -1 })");
   console.log('\n收尾状态: ' + left);
