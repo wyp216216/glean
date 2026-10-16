@@ -158,9 +158,11 @@ section('Z. 有牙自证（原样 PASS / 变异 FAIL）');
     MAIN, repAll(MAIN, '（8 通道）', '（9 通道）'));
   // sync 牙（v2.19 出包前刚订正 12→16，历史遗留错误首次被机制暴露，防下一批再陈旧）
   const liveSync = liveCount(readSrc('sync/index.js'));
+  //   ★ 锚带命名空间后缀 → 与下方「启动脚本 sync 牙」的锚**刻意不同**
+  //     （_check_audit_coanchor.js：替换型变异锚在同一文件内必须唯一，否则共锚有害）。
   hasTeeth('A sync diag 数 == sync/index.js 活代码计数',
     (mainSrc) => diagCount(mainSrc, 'sync') === liveSync,
-    MAIN, repAll(MAIN, 'sync 模块已挂载（16 通道', 'sync 模块已挂载（17 通道'));
+    MAIN, repAll(MAIN, 'sync 模块已挂载（16 通道：sync:* 11', 'sync 模块已挂载（17 通道：sync:* 11'));
   // ai-agents 牙（4 条在 ai/agents.js，非 ai/index.js；防误挂到 ai 的计数上）
   const liveAgents = liveCount(readSrc('ai/agents.js'));
   hasTeeth('A ai-agents diag 数 == ai/agents.js 活代码计数',
@@ -170,10 +172,10 @@ section('Z. 有牙自证（原样 PASS / 变异 FAIL）');
   hasTeeth('B 启动脚本 ai 期望数 == ai/index.js 活代码计数',
     (shSrc) => launchCount(shSrc, 'ai') === liveAi,
     LAUNCH, repAll(LAUNCH, 'ai 模块已挂载（26 通道', 'ai 模块已挂载（27 通道'));
-  // 启动脚本 sync 牙：16 改 17 → 翻红
+  // 启动脚本 sync 牙：16 改 17 → 翻红（锚含 chk 参数的引号 → 与上面 main.js 锚不同，避免共锚）
   hasTeeth('B 启动脚本 sync 期望数 == sync/index.js 活代码计数',
     (shSrc) => launchCount(shSrc, 'sync') === liveSync,
-    LAUNCH, repAll(LAUNCH, 'sync 模块已挂载（16 通道', 'sync 模块已挂载（17 通道'));
+    LAUNCH, repAll(LAUNCH, '"sync 模块已挂载（16 通道"', '"sync 模块已挂载（17 通道"'));
   // ★ codeOnly 正向断言（非翻转型）：往模块源码尾部追加一行「含 ipcMain.handle( 的注释」，
   //    raw 计数会 +1，而 codeOnly 计数必须不变 —— 证明去注释生效（这正是本钉不得不过 codeOnly 的原因）。
   {
