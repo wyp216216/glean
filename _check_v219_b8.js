@@ -101,6 +101,16 @@ section('C. B8-c：直写仅当编辑意图（kind 非空）');
   ok(/已按「直接写入」落文档（编辑指令 · 替换全文）/.test(runAiBody),
     '直写文案改为「编辑指令 · 替换全文」');
   ok(/自由输入不走直写，已进入审阅/.test(runAiBody), '自由输入被降级时气泡注明（自由输入不走直写，已进入审阅）');
+  // v2.19 B8-c 判据等价关系**依赖 AI_ACTIONS 全为编辑类**——注释须留下「加第 5 个 action 前复核」的维护提醒，
+  //   否则后人加非编辑类 action 时判据静默失效（重蹈 B8-c）。
+  //   ★ 这三条查的是**注释文本**（`//` 行注释），必须切自原始源码 R，不能切 RNC（codeOnly 会把注释剥掉）。
+  const runAiRaw = R.slice(R.indexOf('async function runAi(kind, cmd) {'), R.indexOf('function aiField(label, inputEl, hint) {'));
+  ok(/kind 非空 ↔ 「编辑意图」当前代码库等价且闭合/.test(runAiRaw),
+    '注释写明 kind 非空 ↔ 编辑意图的等价关系');
+  ok(/第 5 个 action/.test(runAiRaw) && /复核/.test(runAiRaw),
+    '★ 注释含「加第 5 个 action 前复核是否仍为编辑类」的维护须知（防判据静默失效）');
+  ok(/按 action 白名单判定/.test(runAiRaw),
+    '注释给出非编辑类 action 的处置：改按 action 白名单判定');
 }
 
 // ---------- D. B8-a 守卫降级 ----------
@@ -173,6 +183,9 @@ section('G. 有牙自证（原样 PASS / 变异 FAIL）');
     RNC, repAll(RNC, 'sess.doc !== currentRel', 'false'));
   hasTeeth('§5.3 只读 🔒',
     (s) => /s\.readonly \? '🔒 ' : ''/.test(s), RNC, repAll(RNC, "s.readonly ? '🔒 ' : ''", "''"));
+  hasTeeth('B8-c 判据维护须知（第 5 个 action 复核提醒）',
+    (s) => /第 5 个 action[\s\S]{0,120}复核/.test(s) && /按 action 白名单判定/.test(s),
+    R, repAll(R, '第 5 个 action', '新增行动作'));
 }
 
 // ---------- 收口 ----------
