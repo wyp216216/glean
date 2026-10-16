@@ -125,9 +125,9 @@ ok(!/traditional/.test(tm[1]), '旧 traditional 标志已移除（group 取代�
 
 console.log('\n--- A4. 静态扫描：index.html 结构（B8 分段控件 / B5 toast 容器） ---');
 const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
-ok(/<div id="mode-seg" class="mode-seg" data-mode="read"/.test(html), '#mode-seg 分段控件存在（初始 read）');
-ok(/id="btn-mode-read"/.test(html) && /id="btn-mode-edit"/.test(html) && /class="mode-thumb"/.test(html),
-  '两枚 mode-opt 与 mode-thumb 存在');
+ok(/<div id="mode-seg" class="mode-seg" data-mode="preview"/.test(html), '#mode-seg 分段控件存在（初始 preview）');
+ok(/id="btn-mode-preview"/.test(html) && /id="btn-mode-edit"/.test(html) && /id="btn-mode-markdown"/.test(html) && /class="mode-thumb"/.test(html),
+  '三枚 mode-opt（编辑 / 预览 / Markdown）与 mode-thumb 存在'); // v2.19 B7：read→preview 改名 + 新增 markdown 档
 ok(!/id="btn-mode"/.test(html), '旧 btn-mode 单按钮已移除');
 ok(/<div id="toast" class="toast-stack"><\/div>/.test(html), '#toast 为 toast-stack 堆叠容器（无 hidden 初始态）');
 
@@ -149,8 +149,10 @@ has(/#toast \.toast-item\.is-leaving\s*\{\s*animation:\s*toast-out/, 'B5 is-leav
 has(/::view-transition-old\(root\)\s*\{\s*animation:\s*none;\s*\}/, 'B6 旧快照 animation:none');
 has(/clip-path:\s*circle\(0px at var\(--vt-x, 50%\)\s+var\(--vt-y, 50%\)\)/, 'B6 圆形扩散 from 契约');
 has(/\.list-indicator\.no-anim\s*\{\s*transition:\s*none;\s*\}/, 'B7 no-anim 无过渡定位');
-has(/\.mode-seg\[data-mode='edit'\]\s*\.mode-thumb\s*\{\s*transform:\s*translateX\(calc\(100% \+ 2px\)\)/,
-  'B8 thumb translateX(calc(100% + 2px))（只动 transform）');
+has(/\.mode-seg\[data-mode='preview'\]\s*\.mode-thumb\s*\{\s*transform:\s*translateX\(calc\(100% \+ 2px\)\)/,
+  'B8/B7 thumb translateX(calc(100% + 2px))（只动 transform；v2.19 B7 三段位序 preview=中位）');
+has(/\.mode-seg\[data-mode='markdown'\]\s*\.mode-thumb\s*\{\s*transform:\s*translateX\(calc\(200% \+ 4px\)\)/,
+  'v2.19 B7 thumb 第三位 markdown translateX(calc(200% + 4px))');
 has(/\.mode-seg \.mode-thumb[\s\S]*?background:\s*var\(--bg\);/, 'B8 thumb 用 var(--bg)（修正 #7）');
 has(/\.sync-tab \.tab-dot\s*\{[\s\S]*?background:\s*var\(--warning\)/, 'A2 角标默认 warning 态');
 has(/\.sync-tab \.tab-dot\.ok\s*\{\s*background:\s*var\(--accent\);\s*\}/, 'A2 角标 ok 态 accent');
@@ -286,7 +288,7 @@ for (const mm of API_METHODS) {
   };
 }
 const DEFAULT_SETTINGS = {
-  theme: 'paper', fontSize: 16, lineHeight: 2, mode: 'read', sidebarView: 'tree', syntaxHelp: true, scroll: {},
+  theme: 'paper', fontSize: 16, lineHeight: 2, mode: 'preview', sidebarView: 'tree', syntaxHelp: true, scroll: {},
   tagSelection: {}, readingBg: { path: null, enabled: false, opacity: 12, blur: 0 }, previewOn: false,
   panelSections: { theme: true, font: true, reader: true, bg: true },
   // v2.3 D16：主进程默认值（渲染层探针同步注入）
@@ -373,12 +375,13 @@ const F = (name) => sandbox[name];
   await sleep(40); // 等 init 跑完
 
   // ================= B0：初始态 =================
-  console.log('\n--- B0 初始态（reduced-motion 闸默认关 / 分段控件初始 read） ---');
+  console.log('\n--- B0 初始态（reduced-motion 闸默认关 / 分段控件初始 preview） ---');
   ok(F('motionReduce')() === false, 'motionReduce()=false（手动关=跟随系统，系统未开）');
   ok(sandbox.document.body.dataset.reducedMotion === undefined, 'body 无 data-reduced-motion');
-  ok(elById('mode-seg').dataset.mode === 'read' && elById('btn-mode-read').classList.contains('active'),
-    '分段控件初始 read + 阅读钮 active');
+  ok(elById('mode-seg').dataset.mode === 'preview' && elById('btn-mode-preview').classList.contains('active'),
+    '分段控件初始 preview + 预览钮 active'); // v2.19 B7：默认档 read→preview
   ok(elById('btn-mode-edit').classList.contains('active') === false, '编辑钮非 active');
+  ok(elById('btn-mode-markdown').classList.contains('active') === false, 'Markdown 钮非 active'); // v2.19 B7：新档默认非 active
 
   // ================= B8：分段滑块 inFlight =================
   console.log('\n--- B8 分段滑块（§15.4） ---');
@@ -388,20 +391,28 @@ const F = (name) => sandbox[name];
   const t1 = elById('toast').querySelectorAll('.toast-item');
   ok(t1.length >= 1 && (t1[t1.length - 1]._text || '').indexOf('先选一篇文档') >= 0,
     '无文档进编辑 → toast 提示（不静默）', t1.length ? t1[t1.length - 1]._text : '');
-  ok(elById('mode-seg').dataset.mode === 'read', '无文档模式不变');
+  ok(elById('mode-seg').dataset.mode === 'preview', '无文档模式不变'); // v2.19 B7：read→preview
   // 打开一篇文档
   await F('openFile')('a.md');
   await sleep(10);
   // inFlight：AnimationEvent 已注入 → 解锁走 200ms；期间再请求 → 静默忽略
   const p1 = F('requestMode')('edit');
-  const p2 = F('requestMode')('read'); // 在第一次动画窗口内 → 被忽略
+  const p2 = F('requestMode')('preview'); // 在第一次动画窗口内 → 被忽略
   await p1; await p2;
   ok(elById('mode-seg').dataset.mode === 'edit', 'inFlight 期间的第二次请求被静默忽略（仍为 edit）');
-  ok(elById('btn-mode-edit').classList.contains('active') && elById('btn-mode-read').classList.contains('active') === false,
-    '编辑钮 active / 阅读钮非 active');
+  ok(elById('btn-mode-edit').classList.contains('active') && elById('btn-mode-preview').classList.contains('active') === false,
+    '编辑钮 active / 预览钮非 active');
   await sleep(250); // 等 200ms 解锁
-  await F('requestMode')('read');
-  ok(elById('mode-seg').dataset.mode === 'read', '解锁后可正常切回 read');
+  await F('requestMode')('preview');
+  ok(elById('mode-seg').dataset.mode === 'preview', '解锁后可正常切回 preview'); // v2.19 B7：read→preview
+  // v2.19 B7：新增 Markdown 档可达（requestMode('markdown') → data-mode=markdown + 钮 active）
+  await sleep(250); // 等上一次切换 200ms inFlight 解锁，否则 markdown 请求被静默忽略
+  await F('requestMode')('markdown');
+  ok(elById('mode-seg').dataset.mode === 'markdown' && elById('btn-mode-markdown').classList.contains('active'),
+    'v2.19 B7：Markdown 档可达（data-mode=markdown + Markdown 钮 active）');
+  await sleep(250);
+  await F('requestMode')('preview');
+  ok(elById('mode-seg').dataset.mode === 'preview', 'v2.19 B7：可从 Markdown 档切回 preview');
   ok(elById('mode-seg').dataset.mode !== undefined && elById('btn-mode-edit').title.indexOf('Ctrl+E') >= 0,
     '编辑钮 title 含 Ctrl+E（快捷键同路径提示）');
 
