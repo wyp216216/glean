@@ -70,6 +70,16 @@ section('S1. 归一骨架 normalizeMode()（step1 · 零行为变化）');
   // 过渡断言：白名单现役二值（step2 改名后 = preview/edit；step4 再扩 markdown 三值）
   ok(/function normalizeMode[\s\S]{0,400}?\?\s*v\s*:\s*'preview'/.test(RNC) && /v === 'preview'/.test(RNC),
     'S1-4 白名单现役二值 preview/edit（step2 改名后；step4 再扩 markdown）');
+  // ★ 运行时钉：旧值 'read' 必须归一为 'preview'（向后兼容的唯一兑现点）。
+  //   各探针/门禁里 mode: 'read' 的 fixture（B 类旧值）价值全系于此——没有这条，它们就是死数据。
+  {
+    const mm = R.match(/function normalizeMode\(v\) \{([\s\S]*?)\n\}/);
+    const nm = mm ? new Function('v', mm[1]) : () => { throw new Error('normalizeMode 未提取到'); };
+    ok(nm('read') === 'preview' && nm('edit') === 'edit' && nm('markdown') === 'markdown'
+      && nm('preview') === 'preview' && nm('junk') === 'preview' && nm(undefined) === 'preview',
+      'S1-5 ★ 运行时：normalizeMode(\'read\')===\'preview\' / 三值透传 / 未知值兜底 preview（B 类旧值 fixture 的兑现点）',
+      'read→' + nm('read'));
+  }
 }
 
 /* ==========================================================================
@@ -185,6 +195,16 @@ section('Z. 有牙自证（原样 PASS / 变异 FAIL）');
   hasTeeth('S1-3 setMode 入口归一',
     (src) => /async function setMode\s*\(m\)\s*\{\s*\n\s*m = normalizeMode\(m\);/.test(src),
     R, rmSet(R));
+  // S1-5：兜底一旦从 preview 改走 → 旧值 'read' 归一即失效（B 类 fixture 全变死数据）
+  {
+    const nmOf = (src) => {
+      const mm = src.match(/function normalizeMode\(v\) \{([\s\S]*?)\n\}/);
+      return mm ? new Function('v', mm[1]) : null;
+    };
+    hasTeeth('S1-5 归一兜底 = preview（旧值兼容）',
+      (src) => { const f = nmOf(src); return !!f && f('read') === 'preview' && f('junk') === 'preview'; },
+      R, repAll(R, "? v : 'preview';", "? v : 'edit';"));
+  }
 
   // step2：改名后文档域零裸 read
   hasTeeth('S2-2 readerClean 派生自谓词',
