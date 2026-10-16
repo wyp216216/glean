@@ -55,6 +55,11 @@ function between(src, a, b) {
   const j = src.indexOf(b, i + a.length);
   return (j < 0) ? src.slice(i + a.length) : src.slice(i + a.length, j);
 }
+// ⚠ 【已知限制 · v2.19 gates-hygiene 立案 / v2.19.1 待根治】（本文件为 codeOnly 基准版，b1 / b3 同源）
+//   本状态机**不识别正则字面量**：renderer.js:1944 正则字符类内嵌反引号、:1945 内嵌单引号，
+//   三引号状态机在此 desync → 此后 `//` 注释**不再剥离**（实测泄漏 393 行）。
+//   ★ 受影响断言族 = `cnt(src, X) === N`：cnt 是裸计数，注释里出现同名词即虚增 N → 有**假绿**风险。
+//   根治方向：codeOnly 增加「正则字面量感知」（第二真源）；b1 / b3 / b8f 三份须同步替换。
 /** 剥掉注释（保留字符串字面量内容）——扫源码前必做，否则自己的注释会假命中 */
 function codeOnly(src) {
   let out = ''; let st = 0; let i = 0;

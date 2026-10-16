@@ -35,7 +35,43 @@ function hasTeeth(name, pred, pristine, mutated) {
 }
 // ★ 变异全局替换（String.replace 只替首处，新增同款字符串会让旧牙静默失效）
 const repAll = (s, a, b) => String(s == null ? '' : s).split(a).join(b);
-const codeOnly = (s) => String(s == null ? '' : s).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+// ★ v2.19 gates-hygiene：注释剥离统一为「语言分派」——
+//   · JS（renderer.js）→ 状态机版 codeOnly，与 _check_v219_b8f.js **逐字节同源**，保留字符串/模板
+//     字面量内容。原朴素双正则会误吃字面量里的 `//`（如 'http://…' 被截成 'http: ）；实测同一
+//     renderer.js 上两种实现差 25,737 字符。
+//   · HTML → htmlNC（只去 <!-- -->）；CSS → cssNC（只去 /* */）。JS 状态机不可跨语言复用：
+//     对 index.html 会把整份塌成 1,121 字符（把 HTML 注释/属性引号当 JS 串处理而失配）。
+// ⚠ 【已知限制 · v2.19 gates-hygiene 立案 / v2.19.1 待根治】
+//   本状态机**不识别正则字面量**：renderer.js:1944 正则字符类内嵌反引号、:1945 内嵌单引号，
+//   三引号状态机在此 desync → 此后 `//` 注释**不再剥离**（实测泄漏 393 行）。
+//   ★ 受影响断言族 = `cnt(src, X) === N`：cnt 是裸计数，注释里出现同名词即虚增 N → 有**假绿**风险。
+//   根治方向：codeOnly 增加「正则字面量感知」（第二真源）；b1 / b3 / b8f 三份须同步替换。
+/** 剥掉注释（保留字符串字面量内容）——扫源码前必做，否则自己的注释会假命中 */
+function codeOnly(src) {
+  let out = ''; let st = 0; let i = 0;
+  const s = String(src);
+  while (i < s.length) {
+    const c = s[i]; const d = s[i + 1];
+    if (st === 0) {
+      if (c === '/' && d === '/') { st = 1; i += 2; continue; }
+      if (c === '/' && d === '*') { st = 2; i += 2; continue; }
+      if (c === "'") { st = 3; out += c; i++; continue; }
+      if (c === '"') { st = 4; out += c; i++; continue; }
+      if (c === '`') { st = 5; out += c; i++; continue; }
+      out += c; i++; continue;
+    }
+    if (st === 1) { if (c === '\n') { st = 0; out += c; } i++; continue; }
+    if (st === 2) { if (c === '*' && d === '/') { st = 0; i += 2; continue; } i++; continue; }
+    if (c === '\\') { out += c + (d === undefined ? '' : d); i += 2; continue; }
+    if (st === 3 && c === "'") { st = 0; out += c; i++; continue; }
+    if (st === 4 && c === '"') { st = 0; out += c; i++; continue; }
+    if (st === 5 && c === '`') { st = 0; out += c; i++; continue; }
+    out += c; i++; continue;
+  }
+  return out;
+}
+const htmlNC = (s) => String(s == null ? '' : s).replace(/<!--[\s\S]*?-->/g, '');
+const cssNC = (s) => String(s == null ? '' : s).replace(/\/\*[\s\S]*?\*\//g, '');
 // 取 [a, b) 之间的切片：a 起点（不含）、b 终点（不含）皆不入 slice；缺 a → 空串，缺 b → 到末尾。
 // （v2.19 gates-hygiene：B4-7 由「全文件子串存在性」收窄为「分发区切片」判据时引入。）
 function sliceBetween(src, a, b) {
@@ -63,9 +99,9 @@ function ruleRaw(css, sel) {
 const H = readSrc('index.html');
 const R = readSrc('renderer.js');
 const S = readSrc('styles.css');
-const HNC = codeOnly(H);
+const HNC = htmlNC(H);
 const RNC = codeOnly(R);
-const SNC = codeOnly(S);
+const SNC = cssNC(S);
 
 console.log('===== v2.19 B批1 门禁：B3 阅读态遮挡 + B2 球几何 + B4 退役顶栏 AI =====');
 
@@ -198,9 +234,9 @@ section('Z. 有牙自证（原样 PASS / 变异 FAIL）');
   hasTeeth('B2 轴心角随球位（at2 非恒定 225）',
     (src) => /Math\.atan2\(\s*dy\s*,\s*dx\s*\)/.test(codeOnly(src)),
     R, repAll(R, 'Math.atan2(dy, dx) * 180 / Math.PI', 'FALLBACK'));
-  // B4-1 牙：把 id="btn-ai-topbar" 加回 → 反向钉翻红
+  // B4-1 牙：把 id="btn-ai-topbar" 加回 → 反向钉翻红（与断言同源：HTML 用 htmlNC）
   hasTeeth('B4 index.html 零 id="btn-ai-topbar"',
-    (src) => !/id="btn-ai-topbar"/.test(codeOnly(src)),
+    (src) => !/id="btn-ai-topbar"/.test(htmlNC(src)),
     H, repAll(H, '<button id="btn-theme"', '<button id="btn-ai-topbar">&#10022; AI</button>\n      <button id="btn-theme"'));
   // B4-7 牙：把 document keydown 里 Ctrl+Shift+A 真绑定整行改成 `if (false)` → 切片判据翻红
   //   （reviewer 已验证此为有效翻红方式；切片尚在、toggleAiPane() 尚在，唯独 `'a'` 比较消失 → FAIL）
