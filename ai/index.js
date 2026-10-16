@@ -856,6 +856,10 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
         if (attempt > 1) r.retry = { attempts: attempt, retried: attempt - 1 };
         return r;
       }
+      // ★ v2.19 出包前修（修 2 · 重试重复推流）：重试会**重新**走 streamOnce，上一轮已经 send 给
+      //   渲染层的增量会被再推一遍（重复文字 + 重复计费）。发起下一次尝试前，先发复位信号，令渲染层
+      //   清空本条（reqId）累积。reset 只针对本次请求；对尚未推过内容的请求复位是无害 no-op。
+      send('ai:stream', { reqId, reset: true });
       // 退避（可被中止打断）
       const wait = Math.min(HARD_RETRY_BACKOFF_MS, base * Math.pow(2, attempt - 1));
       log('请求失败（' + (err ? '网络错误' : 'HTTP ' + r.status) + '），第 ' + attempt + ' 次重试前等待 ' + wait + 'ms');

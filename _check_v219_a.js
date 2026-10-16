@@ -376,6 +376,38 @@ section('B. ⑯ 请求级重试（ai/index.js）');
     ok(res && res.ok === false && res.code === 2001, 'B6 零工具路径失败仍走原 2001 错误');
     try { fs.rmSync(st.tmp, { recursive: true, force: true }); } catch (_) {}
   }
+
+  // B7（v2.19 出包前修 · 修 2 · 重试重复推流）：重试前主进程须发复位信号，渲染层不重复累积
+  //   场景：第 1 次尝试已推部分增量后网络中断 → 重试第 2 次成功。
+  //   断言：① 事件里存在 reset 信号；② 按「reset 清空」折叠后 = 最终文本（无重复）；③ 反证不去重会重复。
+  {
+    const st = mkAi({ retryMax: 2, retryBackoffMs: 0 });
+    let n = 0;
+    // 第 1 次：先推 1 段增量，再在读取时抛网错（模拟半截流中断）
+    const sseThenThrow = (payloads) => {
+      const raw = payloads.map((p) => 'data: ' + p + '\n\n').join('');
+      const bytes = Buffer.from(raw, 'utf8'); let pos = 0;
+      return { ok: true, status: 200, text: async () => raw, body: { getReader() { return { read: async () => {
+        if (pos >= bytes.length) { throw Object.assign(new Error('stream broke'), { name: 'TypeError' }); }
+        const e = Math.min(pos + 7, bytes.length); const v = new Uint8Array(bytes.slice(pos, e)); pos = e; return { done: false, value: v };
+      } }; } } };
+    };
+    st.responder = () => { n++; if (n === 1) return sseThenThrow([tc('半截', 1)]); return sse([tc('完整结果', 1), '[DONE]']); };
+    const res = await st.handlers['ai:chat'](null, 'rb7', [{ role: 'user', content: 'x' }], { enableTools: true, tools: ['glean.list_docs'] });
+    ok(st.reqs.length === 2 && res && res.ok === true, 'B7 前置：第 1 次半截中断 → 重试成功（共 2 次请求）', 'reqs=' + st.reqs.length);
+    const evs = st.events.filter((e) => e.ch === 'ai:stream' && e.d && e.d.reqId === 'rb7');
+    const hasReset = evs.some((e) => e.d.reset === true);
+    ok(hasReset, 'B7 ★★ 重试前主进程发出 ai:stream {reset:true} 复位信号');
+    // 复刻渲染层累积逻辑：遇 reset 清空本条
+    let shown = '';
+    for (const e of evs) { if (e.d.reset === true) { shown = ''; continue; } shown += e.d.delta || ''; }
+    ok(shown === '完整结果', 'B7 ★★ 复位后渲染显示 = 最终文本（无「半截」重复）', 'shown=' + JSON.stringify(shown));
+    // 反证：若不做 reset 折叠，则含重复增量 —— 说明本断言的必要性（非空钉）
+    let naive = '';
+    for (const e of evs) { naive += e.d.delta || ''; }
+    ok(naive !== '完整结果' && naive.indexOf('半截') >= 0, 'B7 反证：不去重则含重复增量（reset 是必需的）', 'naive=' + JSON.stringify(naive));
+    try { fs.rmSync(st.tmp, { recursive: true, force: true }); } catch (_) {}
+  }
 }
 
 // ==========================================================================
@@ -555,6 +587,9 @@ section('F. 有牙自证（变异必须翻红）');
   // F4b（v2.19 出包前修）：先归一再校验的接入锚（去掉 coerceArgs 调用即翻红 → A10 行为亦随之翻红）
   hasTeeth('F4b execute 接入 coerceArgs（先归一再校验）', (s) => /parsed\.args = coerceArgs\(tool, parsed\.args\);/.test(s),
     REG, repAll(REG, 'parsed.args = coerceArgs(tool, parsed.args);', '/* coerce removed */;'));
+  // F4c（v2.19 出包前修 · 修 2）：重试前复位信号接入锚（删掉该行即翻红 → B7 行为随之翻红）
+  hasTeeth('F4c 重试前发 ai:stream reset 复位信号', (s) => /send\('ai:stream', \{ reqId, reset: true \}\);/.test(s),
+    AIX, repAll(AIX, "send('ai:stream', { reqId, reset: true });", '/* reset removed */;'));
   // F5：⑯ loop 路径接入重试包装（改回裸 streamOnce 即翻红）
   hasTeeth('F5 loop 接入 streamOnceWithRetry', (s) => /streamOnceWithRetry\(reqId, c, key, url, sendMessages/.test(s),
     AIX, repAll(AIX, 'streamOnceWithRetry(reqId, c, key, url, sendMessages', 'streamOnce(reqId, c, key, url, sendMessages'));

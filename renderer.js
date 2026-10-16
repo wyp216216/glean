@@ -7872,6 +7872,9 @@ async function runAi(kind, cmd) {
   let acc = '';
   aiStreamHandler = (d) => {
     if (!d || d.reqId !== aiBusyReqId) return;
+    // v2.19 出包前修（修 2 · 重试重复推流）：主进程在重试前会发 reset 信号 → 收到即清空本条累积，
+    //   避免「已推的增量在重试时被再推一遍」（重复文字 + 重复计费）。
+    if (d.reset === true) { acc = ''; bubble.textContent = ''; return; }
     acc += d.delta || '';
     bubble.textContent = acc;
     aiLogEl.scrollTop = aiLogEl.scrollHeight;
@@ -9692,6 +9695,9 @@ async function runAiNewDoc() {
   let acc = '';
   aiStreamHandler = (d) => {
     if (!d || d.reqId !== aiBusyReqId) return;
+    // v2.19 出包前修（修 2 · 重试重复推流）：主进程在重试前会发 reset 信号 → 收到即清空本条累积，
+    //   避免「已推的增量在重试时被再推一遍」（重复文字 + 重复计费）。
+    if (d.reset === true) { acc = ''; bubble.textContent = ''; return; }
     acc += d.delta || '';
     bubble.textContent = acc;
     aiLogEl.scrollTop = aiLogEl.scrollHeight;
