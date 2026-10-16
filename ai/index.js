@@ -26,8 +26,13 @@ const { createNetTools } = require('../tools/net-tools');
 const { createToolRegistry } = require('../tools/registry');
 // v2.19 A 批 A · ③：上下文压缩（纯函数模块，轮原子性；见 ai/compact.js 头注）
 const { compactMessages } = require('./compact');
+// v2.19 A 批 B · ⑤：Trajectory 事件流（纯函数 + jsonl 落盘；见 ai/trace.js 头注）
+const { traceFilePath, appendEvent, readEvents, statsOf, exportText } = require('./trace');
 
 const CONFIG_FILE = 'ai-config.json';
+const TRACE_DIR = 'ai-traces';           // ⑤ 事件流落盘目录（userDataDir 下）
+const TRACE_MAX_BYTES = 2 * 1024 * 1024; // 单会话 jsonl 上限 2MB（超限停止追加，防无限增长）
+
 
 // ---------- v2.15 M1：provider 预设表（纯常量 + 纯函数，不依赖 electron/settings，供门禁 new Function / require 直跑） ----------
 // 语义：ollama 为**本地** OpenAI 兼容端点，keyRequired=false（免 key 直连，且请求不附带 Authorization 头）；
@@ -263,7 +268,24 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
     return b + '/v1/chat/completions';
   }
 
+  // v2.19 A 批 B · ⑤：把五相 ai:tool 事件落盘为 jsonl（v2.19_B_TRACE）
+  //   · sessionId 缺省用 reqId（渲染层后续可经 opts.sessionId 传入以归并到一会话）；
+  //   · 落盘的 ev 是**已脱敏**值（调用点已过 redactArgs），故正文不入未脱敏原文；
+  //   · 单会话超 TRACE_MAX_BYTES 停止追加（防无限增长）；失败静默（不阻断对话）。
+  function recordTrace(ev) {
+    try {
+      if (!ev || typeof ev !== 'object') return;
+      const sessionId = (typeof ev.sessionId === 'string' && ev.sessionId) ? ev.sessionId : (ev.reqId || 'default');
+      const dir = path.join(userDataDir(), TRACE_DIR);
+      const file = traceFilePath(dir, sessionId);
+      try { if (fs.statSync(file).size > TRACE_MAX_BYTES) return; } catch (_) { /* 文件不存在 = 首次 */ }
+      appendEvent(file, ev, { sessionId: sessionId });
+    } catch (_) { /* 落盘失败不影响对话 */ }
+  }
+
   function send(channel, data) {
+    // ⑤：五相 ai:tool 事件（call/await/result/denied/aborted，含页面发起路径）在此统一落盘
+    if (channel === 'ai:tool') recordTrace(data);
     const w = getWindow && getWindow();
     if (w && !w.isDestroyed()) {
       try { w.webContents.send(channel, data); } catch { /* 窗口正在销毁 */ }
@@ -1336,7 +1358,40 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
       return { ok: true, argsRaw: rec.args };
     });
 
-    log('已挂载（16 通道：config:get / providers / config:set / test / chat / abort / refs:pick / refs:read / mcp:server:get / set / ensureShim / copyConfig / probe / tool:approve / tool:detail / tools:catalog）');
+    // ---------- v2.19 A 批 B · ⑤：Trajectory 事件流读取 / 导出（只读，不新增工具） ----------
+    // 事件来源：recordTrace 落盘的 ai-traces/<sessionId>.jsonl（五相）。
+    const traceDir = () => path.join(userDataDir(), TRACE_DIR);
+    const listTraceSessions = () => {
+      try {
+        return fs.readdirSync(traceDir()).filter((f) => f.endsWith('.jsonl'))
+          .map((f) => f.slice(0, -6)).filter(Boolean);
+      } catch (_) { return []; }
+    };
+
+    // ai:trace:list —— 给 sessionId → 该会话五相事件；不给 → 全部会话概览（含计数与统计）
+    ipcMain.handle('ai:trace:list', (_e, opts) => {
+      const o = (opts && typeof opts === 'object') ? opts : {};
+      if (typeof o.sessionId === 'string' && o.sessionId) {
+        const r = readEvents(traceFilePath(traceDir(), o.sessionId));
+        return { ok: true, sessionId: o.sessionId, events: r.events, bad: r.bad };
+      }
+      const sessions = listTraceSessions().map((id) => {
+        const r = readEvents(traceFilePath(traceDir(), id));
+        return { sessionId: id, count: r.events.length, stats: statsOf(r.events) };
+      });
+      return { ok: true, sessions: sessions };
+    });
+
+    // ai:trace:export —— 导出某会话为 jsonl / md 文本（缺省 jsonl）
+    ipcMain.handle('ai:trace:export', (_e, opts) => {
+      const o = (opts && typeof opts === 'object') ? opts : {};
+      const sessionId = (typeof o.sessionId === 'string') ? o.sessionId : '';
+      const r = readEvents(traceFilePath(traceDir(), sessionId));
+      const format = (o.format === 'md') ? 'md' : 'jsonl';
+      return { ok: true, sessionId: sessionId, format: format, count: r.events.length, text: exportText(r.events, format) };
+    });
+
+    log('已挂载（18 通道：config:get / providers / config:set / test / chat / abort / refs:pick / refs:read / mcp:server:get / set / ensureShim / copyConfig / probe / tool:approve / tool:detail / tools:catalog / trace:list / trace:export）');
   }
 
   // ---------- v2.18 M6（V18-05）：页面发起的工具执行（经审批闸门） ----------
