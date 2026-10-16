@@ -667,12 +667,28 @@ function setTypePath(key, p) {
 }
 
 // ===== 设置持久化 =====
-let saveTimer = null;
+// v2.19 B8（捎带 A-5）：原实现用**单个 saveTimer** 去抖 →
+//   短时间内两次 persist **不同字段**时，clearTimeout 抹掉第一次的定时器，
+//   而闭包里的 patch 只带第二次的键 → **前一次写盘被静默丢弃**。
+// 修法（合并待写 patch）：pending patch 累积进一个对象，定时器到点一次性写**合并结果**。
+//   · 调用点签名不变（persist({...}) 单参对象）→ 既有 40+ 处调用零改。
+//   · Object.assign(settings, patch) 仍即时生效（内存态立刻自洽，渲染读得到）。
+//   · 落盘时把 Object.assign({}, 累积 patch) 整份交给主进程 merge（主进程 setSettings 本就是 patch 合并语义）。
+/* V219_B8_PERSIST_BEGIN */
+let pendingSaveTimer = null;
+let pendingSavePatch = null;
 function persist(patch) {
   Object.assign(settings, patch);
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => window.api.setSettings(patch), 400);
+  pendingSavePatch = Object.assign(pendingSavePatch || {}, patch); // 累积待写键（后写覆盖同键，异键互不丢）
+  clearTimeout(pendingSaveTimer);
+  pendingSaveTimer = setTimeout(() => {
+    const merged = pendingSavePatch;
+    pendingSaveTimer = null;
+    pendingSavePatch = null;
+    window.api.setSettings(merged);
+  }, 400);
 }
+/* V219_B8_PERSIST_END */
 
 // ===== 主题 =====
 // id 与 styles.css 里的 body[data-theme='...'] 一一对应
