@@ -161,8 +161,9 @@ section('B. ⑤ 集成：ai/index.js 落盘接入 + IPC 通道');
   ok(aiChans.indexOf('ai:trace:list') >= 0, 'B2 ★ 注册 ai:trace:list');
   ok(aiChans.indexOf('ai:trace:export') >= 0, 'B2 ★ 注册 ai:trace:export');
 
-  // B3：AI 通道总数 = 18（16 既有 + 2 新增 ⑤）
-  ok(aiChans.length === 18, 'B3 ★ AI 通道数 = 18（16 既有 + ⑤ 新增 2）', 'n=' + aiChans.length);
+  // B3：⑤ 两条通道已注册（能力替身正向钉；精确通道数由 C10（最新）锚定）
+  ok(aiChans.indexOf('ai:trace:list') >= 0 && aiChans.indexOf('ai:trace:export') >= 0 && aiChans.length >= 18,
+    'B3 ★ ⑤ trace:list/export 已注册（精确计数见 C10）', 'n=' + aiChans.length);
 
   // B4：main.js 仍 33（新通道挂 ai 模块，repo 既有约定）
   ok((MAIN.match(/ipcMain\.handle\(/g) || []).length === 33, 'B4 ★ main.js ipcMain.handle 仍 33（新通道挂 ai 模块）');
@@ -172,12 +173,90 @@ section('B. ⑤ 集成：ai/index.js 落盘接入 + IPC 通道');
   ok(/channel\s*===\s*'ai:tool'/.test(AIX) && /recordTrace\(/.test(AIX),
     'B5 ★ send 通道为 ai:tool 时接入 recordTrace（五相全落盘）');
 
-  // B6：挂载日志含新通道（16 → 18 文案随实现搬家）
-  ok(/已挂载（18 通道[^）]*trace:list[^）]*trace:export/.test(AIX), 'B6 ★ 挂载日志更新为 18 通道且含 trace:list/trace:export');
+  // B6：挂载日志含新通道（能力替身正向钉；精确条数由 C10 锚定）
+  ok(/已挂载（\d+ 通道[^）]*trace:list[^）]*trace:export/.test(AIX), 'B6 ★ 挂载日志含 trace:list/trace:export');
 }
 
 // ==========================================================================
-section('F. 有牙自证（⑤：变异必须翻红）');
+section('C. ④ 会话持久化与格式版本化（ai/session.js）');
+// ==========================================================================
+{
+  let SSRC = null;
+  try { SSRC = readSrc('ai/session.js'); } catch (_) { SSRC = null; }
+  let S = null;
+  try { S = require('./ai/session.js'); } catch (_) { S = null; }
+
+  ok(!!SSRC, 'C1 ★ ai/session.js 存在');
+  ok(!!S && typeof S === 'object', 'C1 ai/session.js 可 require');
+
+  if (S) {
+    // C2：格式版本号
+    ok(typeof S.SESSION_FORMAT_VERSION === 'number' && Number.isInteger(S.SESSION_FORMAT_VERSION) && S.SESSION_FORMAT_VERSION > 0,
+      'C2 ★ SESSION_FORMAT_VERSION 为正整数（自定义格式版本号）', 'v=' + S.SESSION_FORMAT_VERSION);
+    // 迁移源键 = 既有 localStorage 键
+    ok(S.LEGACY_KEY === 'glean-ai-chat-log-v1', 'C2 ★ LEGACY_KEY 指向既有 localStorage 键', S.LEGACY_KEY);
+
+    // C3：normalizeSession 规整 + 截断
+    const raw = { id: 's1', t0: 1, t1: 2, doc: 'a.md', msgs: Array.from({ length: 100 }, (_, i) => ({ role: 'user', content: 'm' + i })) };
+    const n = S.normalizeSession(raw);
+    ok(n && n.id === 's1' && n.doc === 'a.md' && n.msgs.length === S.MSG_MAX && n.msgs[0].content === 'm' + (100 - S.MSG_MAX),
+      'C3 ★ normalizeSession 规整且截断到 MSG_MAX', 'msgs=' + (n && n.msgs.length));
+    ok(S.normalizeSession(null) === null && S.normalizeSession({}) === null, 'C3 normalizeSession 拒绝无 id 输入');
+
+    // C4：migrateLegacy（既有 localStorage v1 数组 → 新格式 + 版本号）
+    const legacy = [{ id: 'a', t0: 1, t1: 2, doc: 'x.md', msgs: [{ role: 'user', content: 'hi' }] }, { id: 'b', msgs: [] }, null];
+    const mg = S.migrateLegacy(legacy);
+    ok(mg && mg.v === S.SESSION_FORMAT_VERSION && mg.migrated === 2 && Array.isArray(mg.sessions) && mg.sessions.length === 2,
+      'C4 ★ migrateLegacy 迁移既有 localStorage 数据 + 打版本号', 'migrated=' + (mg && mg.migrated));
+    ok(mg.sessions.every((s) => s && typeof s.id === 'string'), 'C4 ★ 迁移结果会话均含 id');
+
+    // C5：mergeSessions 去重（同 id 取新）/ 倒序 / 上限
+    const merged = S.mergeSessions(
+      [{ id: 'a', t1: 10, msgs: [] }, { id: 'b', t1: 5, msgs: [] }],
+      [{ id: 'a', t1: 20, msgs: [] }, { id: 'c', t1: 7, msgs: [] }]);
+    ok(merged.length === 3 && merged[0].id === 'a' && merged[0].t1 === 20 && merged.map((s) => s.id).join(',') === 'a,c,b',
+      'C5 ★ mergeSessions 同 id 取新 + 按 t1 倒序', merged.map((s) => s.id + '@' + s.t1).join(','));
+    const many = Array.from({ length: S.SESSION_MAX + 5 }, (_, i) => ({ id: 'm' + i, t1: i, msgs: [] }));
+    ok(S.mergeSessions([], many).length === S.SESSION_MAX, 'C5 ★ mergeSessions 上限 SESSION_MAX', 'n=' + S.mergeSessions([], many).length);
+
+    // C6：deleteSession
+    ok(S.deleteSession([{ id: 'a', msgs: [] }, { id: 'b', msgs: [] }], 'a').map((s) => s.id).join(',') === 'b',
+      'C6 ★ deleteSession 按 id 删除');
+
+    // C7：store 读/写往返 + 版本号（临时目录）
+    if (typeof S.readStore === 'function' && typeof S.writeStore === 'function') {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'v219b-sess-'));
+      const f = path.join(dir, 'ai-sessions.json');
+      const w = S.writeStore(f, { sessions: [{ id: 'a', t1: 3, msgs: [{ role: 'user', content: 'k' }] }] });
+      const back = S.readStore(f);
+      const disk = JSON.parse(fs.readFileSync(f, 'utf8'));
+      ok(w && disk.v === S.SESSION_FORMAT_VERSION && back.sessions.length === 1 && back.sessions[0].id === 'a',
+        'C7 ★ writeStore/readStore 往返 + 落盘带格式版本号', 'v=' + disk.v);
+      // C8：upgradeStore 幂等升版
+      const up = S.upgradeStore({ v: 0, sessions: [{ id: 'a', msgs: [] }] });
+      ok(up.v === S.SESSION_FORMAT_VERSION && up.sessions.length === 1, 'C8 ★ upgradeStore 升版幂等', 'from=' + up.upgradedFrom);
+      try { fs.rmSync(dir, { recursive: true, force: true }); } catch (_) {}
+    } else {
+      ok(false, 'C7 ★ readStore/writeStore 存在');
+    }
+
+    // C9：纯模块（不依赖 electron / 不写 stdout）
+    ok(!/require\(\s*['"]electron['"]\s*\)/.test(SSRC) && !/console\.(log|error)/.test(SSRC) && !/process\.stdout/.test(SSRC),
+      'C9 ★ ai/session.js 不依赖 electron / 不写 stdout');
+  }
+
+  // C10：集成 —— 落盘通道 + 通道计数（读 ai/index.js）
+  ok(/require\(\s*['"]\.\/session['"]\s*\)/.test(AIX), 'C10 ★ ai/index.js 引入 ./session');
+  const aiChans2 = (AIX.match(/ipcMain\.handle\('([^']+)'/g) || []).map((s) => s.replace(/^ipcMain\.handle\('/, '').replace(/'$/, ''));
+  const wanted = ['ai:session:list', 'ai:session:get', 'ai:session:save', 'ai:session:delete', 'ai:session:migrate'];
+  ok(wanted.every((c) => aiChans2.indexOf(c) >= 0), 'C10 ★ 注册 5 条 ai:session:* 通道', wanted.filter((c) => aiChans2.indexOf(c) >= 0).length + '/5');
+  ok(aiChans2.length === 23, 'C10 ★ AI 通道数 = 23（18 + ④ 新增 5）', 'n=' + aiChans2.length);
+  ok((MAIN.match(/ipcMain\.handle\(/g) || []).length === 33, 'C10 ★ main.js 仍 33');
+  ok(/已挂载（23 通道[^）]*session:migrate/.test(AIX), 'C10 ★ 挂载日志更新为 23 通道且含 session:migrate');
+}
+
+// ==========================================================================
+section('F. 有牙自证（⑤④：变异必须翻红）');
 // ==========================================================================
 {
   let TSRC = null;
@@ -219,6 +298,39 @@ section('F. 有牙自证（⑤：变异必须翻红）');
     const m3 = repAll(AIX, anchorHook, "channel === 'ai:toolX'");
     if (m3 === AIX) { ok(false, '有牙自证：⑤ send 落盘钩子锚唯一', '★ 锚未命中（锚="' + anchorHook + '"）'); }
     else { teeth++; ok(predB5(AIX) && !predB5(m3), '有牙自证：⑤ send 内 ai:tool → recordTrace 钩子（变异翻红）', 'pristine=' + predB5(AIX) + ' mutated=' + predB5(m3)); }
+  }
+
+  // F4：④ mergeSessions 同 id 取新若退化为「被 incoming 无条件覆盖」→ C5 断言须翻红
+  let SSRC2 = null;
+  try { SSRC2 = readSrc('ai/session.js'); } catch (_) { SSRC2 = null; }
+  if (SSRC2) {
+    const predC5 = (src) => {
+      try {
+        const M = evalPure(src);
+        const r = M.mergeSessions([{ id: 'a', t1: 10, msgs: [] }], [{ id: 'a', t1: 20, msgs: [] }]);
+        return r.length === 1 && r[0].t1 === 20;
+      } catch (_) { return false; }
+    };
+    // 变异：把「较新才覆盖」改成「仅不存在才插入」，则同 id 取新失效 → C5 断言翻红
+    const anchorCmp = 'if (!prev || (s.t1 || 0) >= (prev.t1 || 0)) byId.set(s.id, s);';
+    const m4 = repAll(SSRC2, anchorCmp, 'if (!prev) byId.set(s.id, s);');
+    if (m4 === SSRC2) { ok(false, '有牙自证：④ mergeSessions 取新锚唯一', '★ 锚未命中（锚="' + anchorCmp + '"）'); }
+    else { teeth++; const a = predC5(SSRC2), b = predC5(m4); ok(a && !b, '有牙自证：④ mergeSessions 同 id 取新（变异翻红）', 'pristine=' + a + ' mutated=' + b); }
+
+    // F5：④ migrateLegacy 若丢掉格式版本号 → C4 断言须翻红
+    const predC4 = (src) => {
+      try {
+        const M = evalPure(src);
+        const r = M.migrateLegacy([{ id: 'a', msgs: [] }]);
+        return r.v === M.SESSION_FORMAT_VERSION && r.migrated === 1;
+      } catch (_) { return false; }
+    };
+    const m5 = repAll(SSRC2, 'v: SESSION_FORMAT_VERSION, source: LEGACY_KEY, migrated: sessions.length, sessions: sessions',
+      'v: 0, source: LEGACY_KEY, migrated: sessions.length, sessions: sessions');
+    if (m5 === SSRC2) { ok(false, '有牙自证：④ 迁移版号锚唯一', '★ 锚未命中'); }
+    else { teeth++; const a = predC4(SSRC2), b = predC4(m5); ok(a && !b, '有牙自证：④ migrateLegacy 打格式版本号（变异翻红）', 'pristine=' + a + ' mutated=' + b); }
+  } else {
+    ok(false, '有牙自证：④ ai/session.js 缺失（无法自证）');
   }
 }
 

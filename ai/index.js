@@ -27,11 +27,17 @@ const { createToolRegistry } = require('../tools/registry');
 // v2.19 A 批 A · ③：上下文压缩（纯函数模块，轮原子性；见 ai/compact.js 头注）
 const { compactMessages } = require('./compact');
 // v2.19 A 批 B · ⑤：Trajectory 事件流（纯函数 + jsonl 落盘；见 ai/trace.js 头注）
-const { traceFilePath, appendEvent, readEvents, statsOf, exportText } = require('./trace');
+const { traceFilePath, appendEvent, readEvents, statsOf, exportText, querySessions: traceQuery } = require('./trace');
+// v2.19 A 批 B · ④：会话持久化与格式版本化（纯函数 + fs 读写；见 ai/session.js 头注）
+const {
+  SESSION_FORMAT_VERSION, readStore: sessReadStore, writeStore: sessWriteStore,
+  mergeSessions: sessMerge, deleteSession: sessDelete, migrateLegacy: sessMigrateLegacy,
+} = require('./session');
 
 const CONFIG_FILE = 'ai-config.json';
 const TRACE_DIR = 'ai-traces';           // ⑤ 事件流落盘目录（userDataDir 下）
 const TRACE_MAX_BYTES = 2 * 1024 * 1024; // 单会话 jsonl 上限 2MB（超限停止追加，防无限增长）
+const SESSION_FILE = 'ai-sessions.json'; // ④ 会话落盘文件（userDataDir 下）
 
 
 // ---------- v2.15 M1：provider 预设表（纯常量 + 纯函数，不依赖 electron/settings，供门禁 new Function / require 直跑） ----------
@@ -1391,7 +1397,54 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
       return { ok: true, sessionId: sessionId, format: format, count: r.events.length, text: exportText(r.events, format) };
     });
 
-    log('已挂载（18 通道：config:get / providers / config:set / test / chat / abort / refs:pick / refs:read / mcp:server:get / set / ensureShim / copyConfig / probe / tool:approve / tool:detail / tools:catalog / trace:list / trace:export）');
+    // ---------- v2.19 A 批 B · ④：会话持久化与格式版本化（主进程落盘；迁移既有 localStorage） ----------
+    //   契约变更：v2.17「不写文件」→ 本批主进程落盘（见 renderer.js:5155 契约注释，第 3 次改）。
+    const sessionFile = () => path.join(userDataDir(), SESSION_FILE);
+    const sessOk = (extra) => Object.assign({ ok: true, v: SESSION_FORMAT_VERSION }, extra || {});
+
+    // ai:session:list —— 列会话（opts.q 关键字 / opts.limit 截断；按 t1 倒序）
+    ipcMain.handle('ai:session:list', (_e, opts) => {
+      const o = (opts && typeof opts === 'object') ? opts : {};
+      const store = sessReadStore(sessionFile());
+      const limit = (typeof o.limit === 'number' && o.limit >= 0) ? o.limit : undefined;
+      const q = (typeof o.q === 'string' && o.q.trim()) ? o.q : '';
+      const list = traceQuery(store.sessions, q ? { q: q, limit: limit } : { limit: limit });
+      return sessOk({ count: list.length, total: store.sessions.length, sessions: list });
+    });
+
+    // ai:session:get —— 取单会话
+    ipcMain.handle('ai:session:get', (_e, id) => {
+      const store = sessReadStore(sessionFile());
+      const s = store.sessions.find((x) => x.id === id);
+      return s ? sessOk({ session: s }) : { ok: false, v: SESSION_FORMAT_VERSION, error: '无该会话：' + String(id) };
+    });
+
+    // ai:session:save —— upsert（同 id 取新）
+    ipcMain.handle('ai:session:save', (_e, session) => {
+      const store = sessReadStore(sessionFile());
+      const merged = sessMerge(store.sessions, [session]);
+      const w = sessWriteStore(sessionFile(), { sessions: merged });
+      return { ok: !!w, v: SESSION_FORMAT_VERSION, count: merged.length };
+    });
+
+    // ai:session:delete —— 按 id 删除
+    ipcMain.handle('ai:session:delete', (_e, id) => {
+      const store = sessReadStore(sessionFile());
+      const list = sessDelete(store.sessions, id);
+      const w = sessWriteStore(sessionFile(), { sessions: list });
+      return { ok: !!w, v: SESSION_FORMAT_VERSION, count: list.length };
+    });
+
+    // ai:session:migrate —— 迁移既有 localStorage v1 数组（与磁盘现存合并，同 id 取新）
+    ipcMain.handle('ai:session:migrate', (_e, legacyList) => {
+      const mg = sessMigrateLegacy(legacyList);
+      const store = sessReadStore(sessionFile());
+      const merged = sessMerge(store.sessions, mg.sessions);
+      const w = sessWriteStore(sessionFile(), { sessions: merged });
+      return { ok: !!w, v: SESSION_FORMAT_VERSION, migrated: mg.migrated, source: mg.source, count: merged.length };
+    });
+
+    log('已挂载（23 通道：config:get / providers / config:set / test / chat / abort / refs:pick / refs:read / mcp:server:get / set / ensureShim / copyConfig / probe / tool:approve / tool:detail / tools:catalog / trace:list / trace:export / session:list / session:get / session:save / session:delete / session:migrate）');
   }
 
   // ---------- v2.18 M6（V18-05）：页面发起的工具执行（经审批闸门） ----------
