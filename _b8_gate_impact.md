@@ -118,3 +118,32 @@ const AI_ACTION_LABEL = { continue:'续写', rewrite:'改写', summarize:'总结
 - 反向钉禁裸值/裸词 → 锚具名常量 / 带引号字面量
 - 新门禁**必自跑** `_check_audit_coanchor.js`
 - 全量 `bash _lead_runall.sh` **后台跑**（前台 ~57s 被 SIGTERM）
+
+---
+
+## 附：第二轮（团队追加要求）补充记录
+
+team-lead 核可清单后追加四条要求，本轮逐条落实：
+
+### 附-① B8-c 判据「维护须知」写进代码注释（`880eff5`）
+要求：把「kind 非空 ↔ 编辑意图」等价关系的论证原文写进注释，**并提醒后来者加第 5 个 action 时复核是否仍为编辑类**。
+落地：`renderer.js` `runAi` 注释内新增「⚠ 维护须知」段（是编辑类 → 维持；非编辑类 → 改按 action 白名单判定），并附「kind 非空调用点恰三处」复核提示。
+门禁：`_check_v219_b8.js` 补 **3 断言 + 1 牙**（45/0，`pristine=true mutated=false`）。
+> ★ 坑：断言查的是 **`//` 行注释文本**，必须切自**原始源码 `R`**，不能切 `RNC`（`codeOnly` 会剥掉注释，断言恒失败）。
+
+### 附-② B8-a 探针专项覆盖 `openFile` early-return（`2458334`）
+要求：用 AI 直写 / 外部改盘把当前文档内容变掉 → 再点同一篇 → 看 `currentRaw` 是否陈旧、`cm.getValue()` 是否为空；四值快照；A→B→A 对照；判 a/b/c。
+落地：新增 `_probe_v219_b8d.js`（12/0），专钉该路径。
+**定谳：候选 (b) 不经 early-return 触发**——
+- read 态：early-return 不重读盘，`currentRaw` 保持点前内存值 → **保护性语义**（防外部改盘覆盖用户未保存态）；
+- edit 态：`aiScope()` 读 `editorEl.value`（live），`currentRaw` 待 `saveCurrent()` 才同步 → **设计语义**；
+- 两态下再点同篇，作用域**均非空**。→ B8-a 真因仍是 `view=todo` 时 `aiScope()` 第 1 态恒空（前三发已定谳），修法维持**守卫降级**。
+> ★ 坑：`aiWriteEditor` 经 `cm.setValue` 写入，**编辑态下不直接更新 `currentRaw`**（`currentRaw` 仅 `saveCurrent()` 同步）；探针若断言「直写后 `currentRaw` 变长」会误判。应看 `cm.getValue()`。
+
+### 附-③ 断言先行三项复核（`_check_v217_aiux.js`）—— 已确认
+- `:132` 断言已升级含 `editIntent`；**变异锚 `:185-186` 同步换新串**（谓词与锚都用 `editIntent`），实测牙 `pristine=true mutated=false`。
+- `:150` 通用问答 system 拼接断言：**断言随实现搬家**（实现改为 `aiNetToolsOn()` 分流时断言同步），非实现迁就断言。
+- `_check_v218_review.js` F1–F5 五条锚全保留 → 实跑 **110/0** 绿（审阅态未被破坏的反向证据）。
+
+### 附-④ 提交纪律（每个 commit 带台账行 + 提交前跑门禁子集）
+本轮两 commit（`880eff5` 文档 / `2458334` 探针）均在提交前跑过相关门禁（`_check_v219_b8.js` 45/0）。
