@@ -457,7 +457,7 @@ function openFindBar() {
   runFind(false);
 }
 // refocus !== false 时把焦点收回编辑器（Esc / 点 ✕ 关闭的惯例）；
-// 离开编辑态（setMode('read')）由调用点传 false —— 那时编辑器已不可见，抢焦点会打断阅读。
+// 离开编辑态（setMode('preview')）由调用点传 false —— 那时编辑器已不可见，抢焦点会打断阅读。
 function closeFindBar(refocus) {
   if (!findBarEl) return;
   const wasOpen = findOpen;
@@ -536,7 +536,7 @@ window.addEventListener('unhandledrejection', (e) => {
 });
 
 // ===== 状态 =====
-let settings = { theme: 'auto', fontSize: 16, lineHeight: 2, mode: 'read', sidebarView: 'tree', syntaxHelp: true, scroll: {},
+let settings = { theme: 'auto', fontSize: 16, lineHeight: 2, mode: 'preview', sidebarView: 'tree', syntaxHelp: true, scroll: {},
   // v2.2 渲染层新增（真正的默认值由主进程 loadSettings 兜底下发，此处仅为 init 前的访问安全）
   tagSelection: {},                                             // { [libraryId]: tagId | '' } 标签跨库记忆（§14.5）
   sidebarCollapsed: false, topbarCollapsed: false,              // v2.4 C1/C2 界面收纳
@@ -565,7 +565,7 @@ let currentRaw = '';
 let dirty = false;
 // v2.16 M4-1a：当前文档标题的单一真源（原由顶栏 #now-title 承担）。renderCurrent 写、updateZenBar 落到 #zen-title。
 let currentTitle = '';
-let mode = 'read';
+let mode = 'preview';
 let view = 'tree';
 let currentType = '';
 const expanded = new Set();
@@ -1489,7 +1489,7 @@ function setPaperCenter(v) {
 // 阅读形式生效态自检：把当前「维度 → 实际生效值」回报给用户，
 // 避免再出现「点了没反应但也不知道为什么」的黑盒体验（02 §7.4 可见性要求）。
 function reportReadingState() {
-  if (mode !== 'read') {
+  if (mode !== 'preview') {
     toast('阅读形式仅在阅读模式下生效，先切到阅读模式', true);
     return;
   }
@@ -2793,7 +2793,7 @@ const OV_EMPTY_TEXT = {
 
 // §E3 边界 1/3：接管仅发生在「进入内容类型视图 + 阅读态 + 未主动打开文档 + 非 zen + 非脑图」
 function ovTakeover() {
-  return !!overviewWant && isTypeView(view) && mode === 'read' && !mindmapOpen && !zenActive();
+  return !!overviewWant && isTypeView(view) && mode === 'preview' && !mindmapOpen && !zenActive();
 }
 function ovVisible() { return !!overviewEl && !overviewEl.classList.contains('hidden'); }
 function ovRangeOf(c) { return ovRangeSel[c.key] || c.def || 0; }
@@ -4590,10 +4590,10 @@ function syncModeSeg(m) {
 }
 // B8 inFlight 锁：thumb 动画（normal=200ms）期间再触发 → 静默忽略，不弹 toast（§15.4.2）
 let modeInFlight = false;
-// v2.19 B7（step1）：文档 mode 取值域归一 —— 唯一真源；非法值一律回落 'read'（现役二值 read/edit）。
+// v2.19 B7（step1）：文档 mode 取值域归一 —— 唯一真源；非法值一律回落 'preview'（现役二值 preview/edit）。
 // 两个入口（requestMode / setMode）首行必经此函数，杜绝裸字符串直落状态。
 function normalizeMode(v) {
-  return v === 'read' || v === 'edit' ? v : 'read';
+  return v === 'preview' || v === 'edit' ? v : 'preview';
 }
 async function requestMode(m) {
   m = normalizeMode(m);
@@ -4656,7 +4656,7 @@ async function setMode(m) {
   syncSlash();        // v2.16 M4-3：模式切换收口 / 斜杠菜单（非编辑态自然关闭）
   applyAiNarrow();    // v2.16 M5-b1 C3：模式切换改变「单栏判定量」（#content ↔ #editor）→ 重判窄窗
 }
-btnModeRead.addEventListener('click', (e) => { e.stopPropagation(); requestMode('read'); });
+btnModeRead.addEventListener('click', (e) => { e.stopPropagation(); requestMode('preview'); });
 btnModeEdit.addEventListener('click', (e) => { e.stopPropagation(); requestMode('edit'); });
 
 editorEl.addEventListener('input', () => {
@@ -9777,7 +9777,7 @@ function pageTurn(dir) {
   pageAnim = requestAnimationFrame(tick);
 }
 function updatePageIndicator() {
-  if (settings.readerMode !== 'paged' || mode !== 'read' || !currentRel) {
+  if (settings.readerMode !== 'paged' || mode !== 'preview' || !currentRel) {
     statusPageEl.classList.add('hidden');
     return;
   }
@@ -9830,7 +9830,7 @@ function typewriterTick() {
 // ===== 无干扰模式（02 §3.2.3）=====
 let zenHideTimer = null;
 // v2.16 M4-1b：阅读态零 chrome（与 zen 共用 #zen-hotzone / #zen-bar，但独立态、**不写 settings.zen**）
-function readerClean() { return mode === 'read'; }
+function readerClean() { return mode === 'preview'; }
 
 function syncReaderChrome() {
   const on = readerClean();
@@ -10511,7 +10511,7 @@ document.addEventListener('keydown', async (e) => {
   if (mod && e.key.toLowerCase() === 'e') {
     e.preventDefault();
     if (!currentRel) toast('先选一篇文档再编辑');
-    else await requestMode(mode === 'edit' ? 'read' : 'edit'); // B8：与点击同路径（§15.4.2）
+    else await requestMode(mode === 'edit' ? 'preview' : 'edit'); // B8：与点击同路径（§15.4.2）
     return;
   }
   if (mod && e.key.toLowerCase() === 'f') {
@@ -10584,7 +10584,7 @@ document.addEventListener('keydown', async (e) => {
   }
   if (inInput || mod) return;
   // 翻页模式键位表（02 §3.4）：仅在阅读态生效，编辑态（编辑器聚焦）↑↓ 始终光标移动
-  if (mode === 'read' && settings.readerMode === 'paged') {
+  if (mode === 'preview' && settings.readerMode === 'paged') {
     if (e.key === 'ArrowDown' || e.key === 'PageDown') {
       e.preventDefault();
       pageTurn(1);
@@ -14280,7 +14280,7 @@ function mindmapAvailable() {
 function updateMindmapBtn() {
   if (!btnMindmap) return;
   const isMd = /\.(md|markdown)$/i.test(currentRel || '');
-  const usable = mindmapOpen || (isMd && !!(currentRaw && currentRaw.trim()) && mode === 'read');
+  const usable = mindmapOpen || (isMd && !!(currentRaw && currentRaw.trim()) && mode === 'preview');
   btnMindmap.classList.toggle('hidden', !usable);
   btnMindmap.classList.toggle('active', mindmapOpen);
 }
@@ -14379,7 +14379,7 @@ function openMindmap() {
 function closeMindmap() {
   mindmapOpen = false;
   if (mindmapEl) mindmapEl.classList.add('hidden');
-  if (mode === 'read' && currentRel) contentEl.classList.remove('hidden');
+  if (mode === 'preview' && currentRel) contentEl.classList.remove('hidden');
   updateOverview(); // v2.9 P3：退出脑图 → 重新裁决（若总览应接管则收回右侧）
   updateMindmapBtn();
 }
@@ -15501,7 +15501,7 @@ async function openHistoryPanel(rel) {
   applyFontSlots();
   applyReading();
   // 兼容旧数据：非编辑模式不应残留打字机开关（静默归一，不弹 toast）
-  mode = settings.mode === 'edit' ? 'edit' : 'read';
+  mode = settings.mode === 'edit' ? 'edit' : 'preview';
   if (mode !== 'edit' && settings.typewriter) {
     settings.typewriter = false;
     persist({ typewriter: false });

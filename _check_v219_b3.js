@@ -35,6 +35,16 @@ function hasTeeth(name, pred, pristine, mutated) {
 const repAll = (s, a, b) => String(s == null ? '' : s).split(a).join(b);
 const codeOnly = (s) => String(s == null ? '' : s).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
 const cnt = (s, sub) => String(s == null ? '' : s).split(sub).length - 1;
+// 文档模式域残留的裸 'read' 形态计数（codeOnly 后）；0 = 全部改名完毕。
+// 逐形态核，不用裸词 count（避免误伤 AI 风险域 'read'）。
+const DOC_READ_FORMS = [
+  "mode === 'read'", "mode !== 'read'", "mode: 'read'", "mode = 'read'",
+  "requestMode('read')", "let mode = 'read'", "? 'read' : 'edit'", "'edit' : 'read'",
+];
+const docReadLeft = (src) => {
+  const c = codeOnly(src);
+  return DOC_READ_FORMS.reduce((n, p) => n + cnt(c, p), 0);
+};
 
 const H = readSrc('index.html');
 const R = readSrc('renderer.js');
@@ -56,9 +66,40 @@ section('S1. 归一骨架 normalizeMode()（step1 · 零行为变化）');
     'S1-2 ★ requestMode(m) 入口首行套 normalizeMode(m)');
   ok(/async function setMode\s*\(m\)\s*\{\s*\n\s*m = normalizeMode\(m\);/.test(R),
     'S1-3 ★ setMode(m) 入口首行套 normalizeMode(m)');
-  // 过渡断言：step1 骨架白名单 = 现役二值（step2 起扩三值，本条届时更新）
-  ok(/function normalizeMode[\s\S]{0,400}?\?\s*v\s*:\s*'read'/.test(RNC) && /v === 'read'/.test(RNC),
-    'S1-4 白名单现役二值 read/edit（step1 零行为；step2 扩三值）');
+  // 过渡断言：白名单现役二值（step2 改名后 = preview/edit；step4 再扩 markdown 三值）
+  ok(/function normalizeMode[\s\S]{0,400}?\?\s*v\s*:\s*'preview'/.test(RNC) && /v === 'preview'/.test(RNC),
+    'S1-4 白名单现役二值 preview/edit（step2 改名后；step4 再扩 markdown）');
+}
+
+/* ==========================================================================
+ * §S2. 改名 read → preview（step2）—— 文档模式域全链路；AI 风险域禁动
+ * ========================================================================== */
+section('S2. 改名 read → preview（step2 · 文档模式域）');
+{
+  ok(/let settings = \{[^}]*\bmode: 'preview'/.test(R), 'S2-0 settings 默认 mode = \'preview\'');
+  ok(/let mode = 'preview';/.test(R), 'S2-1 初始 mode = \'preview\'');
+  ok(/function readerClean\(\) \{ return mode === 'preview'; \}/.test(R),
+    'S2-2 ★ readerClean() 判 mode === \'preview\'');
+  ok(/settings\.mode === 'edit' \? 'edit' : 'preview'/.test(R),
+    'S2-3 启动归一 settings.mode → preview/edit（旧值 read 落入 preview 分支）');
+  ok(/<div id="mode-seg" class="mode-seg" data-mode="preview"/.test(H),
+    'S2-4 index.html #mode-seg 初始 data-mode="preview"');
+  // 文档模式域不得残留裸 'read'（codeOnly 后逐形态核零）
+  ok(docReadLeft(R) === 0, 'S2-5 ★ 文档模式域零裸 \'read\'（mode 判据/赋值/入口全部改名）',
+    'left=' + docReadLeft(R));
+}
+
+/* ==========================================================================
+ * §G. 同名异义守卫 —— 文档 mode 用 preview，AI 风险域仍用 read（正向双钉）
+ * ========================================================================== */
+section('G. 同名异义守卫（文档 mode=preview × AI 风险域=read 共存）');
+{
+  ok(/const AI_TOOL_RISK_LEVELS = \['read', 'write', 'network', 'danger'\];/.test(R),
+    'G-0 ★ AI_TOOL_RISK_LEVELS 仍含 \'read\'（禁动）');
+  ok(/if \(lv === 'read'\)/.test(R), 'G-1 AI 风险判定 if (lv === \'read\') 保留');
+  ok(/if \(se === 'read'\) return '只读';/.test(R), 'G-2 AI 副作用标签 if (se === \'read\') 保留');
+  ok(docReadLeft(R) === 0 && /const AI_TOOL_RISK_LEVELS = \['read'/.test(R),
+    'G-3 ★ 正向双钉：文档域无 read 且 AI 域仍有 read（同名异义未误伤）');
 }
 
 /* ==========================================================================
@@ -74,6 +115,18 @@ section('Z. 有牙自证（原样 PASS / 变异 FAIL）');
   hasTeeth('S1-3 setMode 入口归一',
     (src) => /async function setMode\s*\(m\)\s*\{\s*\n\s*m = normalizeMode\(m\);/.test(src),
     R, rmSet(R));
+
+  // step2：改名后文档域零裸 read + readerClean 判 preview（变异注入裸 read 必 FAIL）
+  hasTeeth('S2-2 readerClean 判 preview',
+    (src) => /function readerClean\(\) \{ return mode === 'preview'; \}/.test(src),
+    R, repAll(R, "function readerClean() { return mode === 'preview'; }", "function readerClean() { return mode === 'read'; }"));
+  hasTeeth('S2-5 文档域零裸 read',
+    (src) => docReadLeft(src) === 0,
+    R, repAll(R, "mode: 'preview'", "mode: 'read'"));
+  // §G 反向：把文档域灌回 read 必须被 S2-5 抓到
+  hasTeeth('G-3 同名异义双钉有牙',
+    (src) => docReadLeft(src) === 0 && /const AI_TOOL_RISK_LEVELS = \['read'/.test(src),
+    R, repAll(R, "? 'edit' : 'preview'", "? 'edit' : 'read'"));
 }
 
 console.log('\n============================================');

@@ -576,7 +576,7 @@ function bootstrap() {
       theme: 'auto', // auto | 具体主题 id（见 renderer.js 的 THEMES）
       fontSize: 16,
       lineHeight: 2,
-      mode: 'read', // read | edit
+      mode: 'preview', // preview | edit
       sidebarView: 'tree', // tree | list
       syntaxHelp: true, // 编辑模式显示语法提示条
       lastTemplate: 'blank', // 上次用过的模板
