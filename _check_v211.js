@@ -314,9 +314,12 @@ function mkEl(id) {
       && !rsBody.replace(/^function renderAiScope\(\)\s*\{/, '').includes('renderAiScope('),
       'R-B5/反向对照：renderAiScope 自身不递归调用（防自刷死循环）');
     // ★ 有牙：把 setView 的链尾删掉 → 定向断言必须翻假（防「函数体在、语义丢」）
+    //   ★ v2.19 B1：锚改为注释无关 —— 原锚尾部含紧随 setView `}` 的文档注释文本
+    //   （`/**\n * v2.9 P2：进入内容类型视图`），B1 改写该注释后锚失效（静默丢牙）。
+    //   新锚 `renderAiScope();\n}\n` 在渲染层唯一（仅 setView 的守卫后紧接函数收尾 `}`）。
     const poisoned = R.replace(
-      "  if (aiPaneEl && aiPaneEl.classList.contains('open')) renderAiScope();\n}\n/**\n * v2.9 P2：进入内容类型视图",
-      "}\n/**\n * v2.9 P2：进入内容类型视图");
+      "if (aiPaneEl && aiPaneEl.classList.contains('open')) renderAiScope();\n}\n",
+      "}\n");
     ok(poisoned !== R
       && !GUARD_RE.test(stripJs(sliceBetween(poisoned, 'function setView(v) {', 'function enterTypeView(key) {'))),
       '有牙（R-B5）：摘掉 setView 的刷新调用 → R-B5 断言翻假');

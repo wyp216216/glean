@@ -187,25 +187,27 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   ok(/'## 议题',[\s\S]{0,160}?'## 讨论要点',[\s\S]{0,160}?'## 结论与决议',/.test(mtpl),
     '议题 / 讨论要点 / 结论与决议三小节一律不动');
 
-  // ---- A-P2-2 入口迁移：待办 + 日记双双迁出 .view-toggle → #type-dock 第一 / 四行 ----
+  // ---- A-P2-2 入口迁移：待办 + 日记双双迁出 .view-toggle →（v2.19 B1）rail 直选标签 ----
   ok(H.includes('id="todo-pane"') && !H.includes('id="btn-view-todo"'),
     '★ 待办入口迁出视图排（#btn-view-todo 已删），#todo-pane 容器与 view 值不变');
-  // v2.9 P2（同批）：日记入口一并迁出，.view-toggle 只留「结构视图」两档，内容类型四档全归 #type-dock。
+  // v2.9 P2（同批）：日记入口一并迁出，.view-toggle 只留「结构视图」两档。
+  //   ★ v2.19 B1：四类内容视图入口升为 **rail 直选标签**（不再经 v2.18 M3 的 #type-dock 中间面板；该面板已整族退役）。
   // 缺席性断言只能落在静态锚这一层——D 段的 stub DOM 里 getElementById 对未知 id 会惰性 new 一个 div
   // （永不返回 null），所以「按钮不存在」在 D 段里不可判定，必须在这里用 index.html 原文判。
   ok(!H.includes('id="btn-view-diary"'),
-    '★ #btn-view-diary 已从 index.html 删除（v2.9 P2 入口迁 #type-dock 第一行；日记能力由 renderDiary 原样保留）');
+    '★ #btn-view-diary 已从 index.html 删除（日记能力由 renderDiary 原样保留；入口归 rail「日记」直选标签）');
   const vtStart = H.indexOf('class="view-toggle"');
   const vtBlock = H.slice(vtStart, H.indexOf('</div>', vtStart));
   ok((vtBlock.match(/<button/g) || []).length === 2,
-    '★ .view-toggle 只剩 2 段（目录树 / 列表，均为结构视图）——宽度硬约束：侧栏内容宽 292px，六段 ≈333px 必然溢出；内容类型四档入口归 #type-dock',
+    '★ .view-toggle 只剩 2 段（目录树 / 列表，均为结构视图）——宽度硬约束：侧栏内容宽 292px，六段 ≈333px 必然溢出；内容类型四档入口归 rail 直选标签',
     'n=' + (vtBlock.match(/<button/g) || []).length);
   ok(!/dock: false/.test(R) && (R.match(/key: '(diary|note|meeting|todo)'/g) || []).length === 4,
-    '#type-dock 四行齐备（TYPE_DEFS 四条全部渲染，v2.8 的 dock:false 逃生门已移除）');
-  ok(/row\.className = 'type-row' \+ \(view === d\.key \? ' active' : ''\)/.test(R),
-    '★ dock 行 active 判定 = view === d.key（旧判定 currentType === d.label 已废弃）');
-  ok(/function enterTypeView\(key\)/.test(R) && /row\.addEventListener\('click', \(\) => enterTypeView\(d\.key\)\)/.test(R),
-    '点 dock 行 = enterTypeView（唯一入口函数；dock 行不再切换筛选胶囊）');
+    'TYPE_DEFS 四类齐备（TYPE_DEFS 四条为四类内容视图真源，v2.8 的 dock:false 逃生门已移除）');
+  // ★ v2.19 B1：原「dock 行 active 判定 = view === d.key」随 #type-dock 退役 → 改锚**单条操作条**形态。
+  ok(/row\.className = 'type-ops-row'/.test(R),
+    '★ v2.19 B1：操作条 row.className = \'type-ops-row\'（原「四行 .type-row ± active」随 #type-dock 退役；选中档由 rail 标签 .on 承担）');
+  ok(/function enterTypeView\(key\)/.test(R) && /enterTypeView\(settings\.sideTab\)/.test(R),
+    '进类型视图唯一入口 = enterTypeView（由 rail 标签 → applySideTab 四类分支收口调用；操作条不再有「点行进视图」）');
   ok(/if \(key !== 'todo'\) \{ currentType = d\.label; setTagMemory\(currentType\); \}/.test(R),
     '待办视图是跨文档聚合，进它时不动 currentType（不污染 prev / next 序列）');
 
@@ -998,43 +1000,55 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     if (loaded) {
       await sleep(260); // init 跑完（loadLibraries → setView → refresh）
       const paneHidden = (id) => elById(id).classList.contains('hidden');
-      const rows = () => elById('type-dock').querySelectorAll('.type-row');
-      const rowOf = (label) => rows().find((r) => r.querySelector('.tn') && r.querySelector('.tn').textContent === label);
-      const labels = () => rows().map((r) => (r.querySelector('.tn') || {}).textContent).join(' / ');
-      // v2.18 M3：rail 标签取用 —— 「点类型行自动回切 docs」契约的复现 / 复核用（T3 档 = body.side-tab-types）。
+      // v2.19 B1：rail 标签取用（四类内容视图入口已升 rail 直选标签；原 #type-dock 四行退役）。
+      //   ★ 必须用**函数**现取：applyCollapse() 每次都 renderActivityRail() 整表重建 → 缓存旧节点会脱离文档树。
       const railTab = (id) => elById('activity-rail').querySelectorAll('.rail-tab').find((b) => b.dataset.tab === id);
+      const railIds = () => elById('activity-rail').querySelectorAll('.rail-tab').map((b) => b.dataset.tab);
+      // 类型操作条（#type-ops）—— 单条，随 view 显隐（B1 承接原 #type-dock 六件套）
+      const opsRow = () => elById('type-ops').querySelectorAll('.type-ops-row')[0] || null;
+      const opsLabel = () => { const r = opsRow(); return r ? String(((r.querySelector('.tn') || {}).textContent) || '') : ''; };
+      const ev = (code) => vm.runInContext(code, sb); // 读 renderer 内部状态（settings.sideTab 等）
+      const TYPE_IDS = ['diary', 'note', 'meeting', 'todo'];
 
       ok(loaded, 'renderer.js 在 vm 环境完整加载（真 renderer，不是静态锚）');
-      ok(rows().length === 4, '#type-dock 渲染四行', 'n=' + rows().length + ' → ' + labels());
-      ok(labels() === '日记 / 摘抄笔记 / 会议周报 / 待办事项', '#type-dock 四行顺序 = 日记 / 摘抄 / 会议 / 待办', labels());
+      ok(railIds().join('/') === 'docs/search/diary/note/meeting/todo/recent/ai',
+        '★ v2.19 B1：rail 八标签顺序 = docs/search/diary/note/meeting/todo/recent/ai', railIds().join('/'));
+      ok(TYPE_IDS.every((id) => !!railTab(id)),
+        '★ 四类内容标签齐备（日记 / 摘抄 / 会议 / 待办；原 #type-dock 四行入口搬家到 rail）',
+        TYPE_IDS.map((id) => !!railTab(id)).join(','));
       ok(paneHidden('type-chips') === true, '目录树态下筛选胶囊隐藏（胶囊只属于列表视图）');
+      ok(paneHidden('type-ops') === true, '★ 目录树态下 #type-ops 操作条隐藏（无当前类型视图 → 空 + hidden）');
 
-      // ① 入口迁移：点 dock「待办事项」行 = 进待办视图（v2.8 的第四段按钮已不存在）
-      // ★ v2.18 M3（断言先于修复）：先切到 T3「类型速记」档复现缺口 —— #todo-pane 属 T1 内容，
-      //   T3 档下被互斥隐藏 ⇒ 若不回切 settings.sideTab，用户点类型行「面板看着没反应」。
-      fire(railTab('types'), 'click');
+      // ① 入口迁移：点 rail「待办事项」标签 = 进待办视图（v2.8 的第四段按钮已不存在）
+      // ★ 复现缺口：先切 T2「搜索」档（#todo-pane 属 T1 内容，搜索档下被互斥隐藏）——
+      //   若点标签不回切档位，用户会看到「面板看着没反应」。
+      fire(railTab('search'), 'click');
       await sleep(30);
-      ok(sb.document.body.classList.contains('side-tab-types') === true,
-        '前置（M3）：rail 已切到 T3 类型速记档（body.side-tab-types）');
-      fire(rowOf('待办事项'), 'click');
+      ok(sb.document.body.classList.contains('side-tab-search') === true,
+        '前置：rail 已切到 T2「搜索」档（body.side-tab-search；T1 内容被互斥隐藏）');
+      fire(railTab('todo'), 'click');
       await sleep(60);
-      ok(sb.document.body.classList.contains('side-tab-types') === false
-        && sb.document.body.classList.contains('side-tab-search') === false,
-        '★ v2.18 M3：点 type-dock「待办事项」行 → 标签自动回切 docs（body 无 side-tab-* 档位残留）');
+      ok(ev("settings.sideTab") === 'todo',
+        '★ v2.19 B1：点 rail「待办事项」标签 → settings.sideTab === \'todo\'', 'sideTab=' + ev("settings.sideTab"));
+      ok(sb.document.body.classList.contains('side-tab-search') === false,
+        '★ 档位归位：点「待办事项」标签 → body 无 side-tab-search 残留（T1 内容复现）');
       ok(paneHidden('todo-pane') === false && paneHidden('list') === true && paneHidden('tree') === true,
-        '★ 点 type-dock「待办事项」行 → 进待办视图（#todo-pane 显示，另两个面板收起）',
+        '★ 点 rail「待办事项」标签 → 进待办视图（#todo-pane 显示，另两个面板收起）',
         'todo=' + !paneHidden('todo-pane') + ' list=' + !paneHidden('list'));
-      ok(rowOf('待办事项').classList.contains('active') === true
-        && rows().filter((r) => r.classList.contains('active')).length === 1,
-        '★ 仅「待办事项」一行 active（active 由 view 驱动，四行互斥）');
+      ok(railTab('todo').classList.contains('on') === true
+        && elById('activity-rail').querySelectorAll('.rail-tab').filter((b) => b.classList.contains('on')).length === 1,
+        '★ 仅「待办事项」标签 .on（选中档由 settings.sideTab 驱动，rail 标签互斥）');
+      ok(opsLabel() === '待办事项', '★ v2.19 B1：操作条只渲染「当前 view」那一条（.tn = 待办事项）', opsLabel());
 
       // ② 摘抄视图：复用 #list + 类型匹配集过滤（含三档作者分类）
-      fire(rowOf('摘抄笔记'), 'click');
+      fire(railTab('note'), 'click');
       await sleep(30);
+      ok(ev("settings.sideTab") === 'note', '★ v2.19 B1：点 rail「摘抄笔记」标签 → settings.sideTab === \'note\'', 'sideTab=' + ev("settings.sideTab"));
       ok(paneHidden('list') === false && paneHidden('todo-pane') === true,
-        '★ 点「摘抄笔记」行 → 进摘抄视图（复用 #list 面板，不新开面板）');
-      ok(rowOf('摘抄笔记').classList.contains('active') === true, '摘抄行 active（view === note）');
-      ok(paneHidden('type-chips') === true, '摘抄视图中筛选胶囊不可见（与 dock 行是两套语义）');
+        '★ 点「摘抄笔记」标签 → 进摘抄视图（复用 #list 面板，不新开面板）');
+      ok(railTab('note').classList.contains('on') === true, '「摘抄笔记」标签 .on（选中档 === view）');
+      ok(paneHidden('type-chips') === true, '摘抄视图中筛选胶囊不可见（与类型操作条是两套语义）');
+      ok(opsLabel() === '摘抄笔记', '★ v2.19 B1：操作条随 view 切到「摘抄笔记」那一条', opsLabel());
       const noteItems = elById('list').querySelectorAll('.item')
         .map((n) => (n.querySelector('.t') || {}).textContent);
       ok(noteItems.length === 3, '★ 摘抄视图收录「摘抄笔记 + 三档作者分类」共 3 条（真实库口径，不是 0 条）',
@@ -1054,30 +1068,32 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       await sleep(30);
       ok(paneHidden('list') === false && paneHidden('type-chips') === false,
         '点「列表」→ 回结构视图：#list 可见 + 筛选胶囊（v2.7 旧筛选入口）重新可见');
-      ok(rows().every((r) => !r.classList.contains('active')), '★ 回结构视图后 dock 四行全部取消 active');
+      ok(paneHidden('type-ops') === true, '★ 回结构视图后 #type-ops 操作条隐藏（无当前类型视图 → 空 + hidden）');
+      ok(ev("settings.sideTab") === 'docs', '★ 回结构视图 → rail 标签落回 docs（settings.sideTab === \'docs\'）', 'sideTab=' + ev("settings.sideTab"));
       ok(elById('list').querySelectorAll('.item').length === 4,
         '★ 列表视图不带类型过滤（4 条全出）——旧「点行筛类型」语义未被新入口吞掉',
         'n=' + elById('list').querySelectorAll('.item').length);
       ok(elById('type-chips').querySelectorAll('.chip').length >= 2, '筛选胶囊仍在（全部 + 各类型）');
 
       // ④ 回归闸：日记视图渲染进 #list，面板必须可见
-      // v2.9 P2：日记入口已从 .view-toggle 迁到 #type-dock 第一行 → 触发器改用 rowOf('日记')。
+      // v2.9 P2：日记入口已从 .view-toggle 迁出 →（v2.19 B1）触发器改用 rail「日记」直选标签。
       // 原先借 elById('btn-view-diary') 当触发器，删按钮后会 fire(null) 直接抛，自查必挂。
       // （「按钮确已删除」由 A 段静态锚判——本段 stub DOM 的 getElementById 永不返回 null，判不了缺席。）
-      // ★ v2.18 M3：同 ① —— 先切 T3 档复现缺口，再点日记行验证**同一回切路径**（#list 亦属 T1 内容）。
-      fire(railTab('types'), 'click');
+      // ★ 同 ① —— 先切 T2 档复现缺口，再点「日记」标签验证**同一档位归位路径**（#list 亦属 T1 内容）。
+      fire(railTab('search'), 'click');
       await sleep(30);
-      ok(sb.document.body.classList.contains('side-tab-types') === true,
-        '前置（M3）：再次切到 T3 档（验证「日记」行同路径回切）');
-      fire(rowOf('日记'), 'click');
+      ok(sb.document.body.classList.contains('side-tab-search') === true,
+        '前置：再次切 T2 档（验证「日记」标签同路径复现 T1 内容）');
+      fire(railTab('diary'), 'click');
       await sleep(30);
-      ok(sb.document.body.classList.contains('side-tab-types') === false,
-        '★ v2.18 M3：点 type-dock「日记」行 → 标签同样自动回切 docs（body 无 side-tab-types）');
+      ok(ev("settings.sideTab") === 'diary' && sb.document.body.classList.contains('side-tab-search') === false,
+        '★ v2.19 B1：点 rail「日记」标签 → settings.sideTab === \'diary\' + body 无 side-tab-search 残留',
+        'sideTab=' + ev("settings.sideTab"));
       ok(paneHidden('list') === false,
         '★ 回归闸：日记视图的渲染目标是 #list（renderDiary 写 listEl），面板必须可见——判据漏 diary 即空白');
-      ok(rowOf('日记').classList.contains('active') === true
-        && rows().filter((r) => r.classList.contains('active')).length === 1,
-        '★ 点 type-dock「日记」行 → 进日记视图，且仅该行 active（active 由 view 驱动，四行互斥）');
+      ok(railTab('diary').classList.contains('on') === true,
+        '★ 点 rail「日记」标签 → 进日记视图，且仅该标签 .on（选中档由 settings.sideTab 驱动）');
+      ok(opsLabel() === '日记', '★ v2.19 B1：操作条切到「日记」那一条', opsLabel());
       ok(elById('list').children.length > 0, '日记视图内容确实渲染出来了（.diary-head 等）');
       ok(paneHidden('tree') === true && paneHidden('todo-pane') === true, '日记视图下另两个面板收起');
 
@@ -1087,12 +1103,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       ok(paneHidden('tree') === false && paneHidden('list') === true, '点「目录树」→ #tree 显示、#list 收起');
 
       // ⑥ 会议视图（与摘抄同构，验第二条复用路径）
-      fire(rowOf('会议周报'), 'click');
+      fire(railTab('meeting'), 'click');
       await sleep(30);
       const meetItems = elById('list').querySelectorAll('.item').map((n) => (n.querySelector('.t') || {}).textContent);
       ok(paneHidden('list') === false && meetItems.length === 1 && meetItems[0] === '周会',
-        '★ 点「会议周报」行 → 会议视图只留会议文档（复用 #list，过滤口径 = 会议周报）', meetItems.join(' | '));
-      ok(rowOf('会议周报').classList.contains('active') === true && rows().filter((r) => r.classList.contains('active')).length === 1,
+        '★ 点「会议周报」标签 → 会议视图只留会议文档（复用 #list，过滤口径 = 会议周报）', meetItems.join(' | '));
+      ok(railTab('meeting').classList.contains('on') === true
+        && elById('activity-rail').querySelectorAll('.rail-tab').filter((b) => b.classList.contains('on')).length === 1,
         '会议行 active 且互斥');
 
       // ⑦ v2.9 P3：类型视图接管右侧「总览页」（§E3 边界五条 / §E5 图表卡规格）
@@ -1116,7 +1133,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
       // 切到摘抄视图：应重取总览并重挂该类型 3 张图（实例数 +3）
       const ovInitsBefore = ovInitCalls.length;
-      fire(rowOf('摘抄笔记'), 'click');
+      fire(railTab('note'), 'click');
       await sleep(70);
       ok(ovInitCalls.length - ovInitsBefore === 3, '★ 切到摘抄视图 → 重取总览并重挂 3 个图表实例',
         'Δ=' + (ovInitCalls.length - ovInitsBefore));
@@ -1134,7 +1151,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       ok(!elById('content').classList.contains('hidden'), '让位后 #content 可见（文档区接回）');
 
       // 边界 1 续：重新进入类型视图 → 总览再次接管
-      fire(rowOf('摘抄笔记'), 'click');
+      // ★ v2.19 B1 换锚注意：rail 标签是「选中档」语义 —— 已在该档且面板可见时再点 = 收起（态①），
+      //   而点条目只让 #overview 让位、`view` 仍是 note（openFile 不动 view）⇒ 直接再点标签会命中收起分支。
+      //   故先回结构视图（真正退出类型视图）再点标签重新进入，语义与「重新进入类型视图」一致。
+      fire(elById('btn-view-tree'), 'click');
+      await sleep(30);
+      fire(railTab('note'), 'click');
       await sleep(70);
       ok(!ov.classList.contains('hidden'), '★ 再次进入类型视图 → 总览重新接管');
 
@@ -1168,7 +1190,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 
         // C-P4C-3 勾选弹跳挂勾选框（§C1/§C2：弹跳挂 .todo-check，不挂卡身）
-        fire(rowOf('待办事项'), 'click');
+        fire(railTab('todo'), 'click');
         await sleep(50);
         const check = elById('todo-pane').querySelector('.todo-check');
         if (check) {

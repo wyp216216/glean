@@ -102,9 +102,11 @@
          三态（复用 settings.sidebarLevel，档位值不变、语义升级）：
            态③（默认，0）rail + 面板同显；态①（1，body.sidebar-rail）仅 rail，面板 display:none 让出 264px；
            态②（2，body.sidebar-collapsed）rail 与面板同隐。
-         标签由 renderActivityRail() 渲染；v2.18 M1 首批 T1「文档」，v2.18 M2 增 T2「搜索」，
-         v2.18 M3 增 T3「类型速记」（#type-pane，由 #type-dock 原地拆出；T4 最近 属**独立批次**，不在本批）。
-         v2.18 T4 增 T4「最近」（#recent-pane，最近打开 + 置顶两分组卡片列）——独立批次已落地。
+         标签由 renderActivityRail() 渲染。v2.19 B1（四类内容视图与文档标签解绑）后为 **8 标签**：
+         docs / search / diary / note / meeting / todo / recent / ai —— 顺序改由 renderer 的 RAIL_TABS 单一真源定义。
+         ★ v2.19 B1：v2.18 M3 的 T3「类型速记」（#type-pane +#type-dock）已整族退役 ——
+           四类内容视图（日记 / 摘抄笔记 / 会议周报 / 待办事项）升为 rail 直选标签，不再「先点标签再点行」；
+           四类标签与 docs 同档（显 T1 内容：.sidebar-head/#tree/#list/#todo-pane），只预置 view = key，不新建 pane。
          v2.18 M2：rail 顶部「库切换」入口（#rail-lib）+ 键盘可达性 —— 容器 role="toolbar" +
          aria-orientation="vertical"（垂直 toolbar，按 APG 方向键用 ↑/↓；aria-label 补 role 后才生效）。
          键盘模型见 renderer.js onRailKeydown（roving tabindex / Home·End / Enter·Space 激活；焦点≠选中）。 -->
@@ -129,31 +131,33 @@
             <div class="view-toggle">
               <button id="btn-view-tree" class="active" title="目录树视图">目录树</button>
               <button id="btn-view-list" title="列表视图（含类型分组）">列表</button>
-              <!-- v2.9 P2（UI 规范块 E §E1）：待办入口从 .view-toggle 第四段迁到 #type-dock 第四行。
-                   原因：六档塞进这一排必然溢出（侧栏内容宽 292px，单段 ≈44px，六段 ≈333px > 292px）；
-                   且四个内容类型视图的入口形态统一后不再出现「日记在 A 处、待办在 B 处」的不一致。 -->
-              <!-- v2.9 P2（同批，UI 规范块 E §E1）：日记入口一并从本排删除，改挂 #type-dock 第一行。
+              <!-- v2.9 P2（UI 规范块 E §E1）：待办入口从 .view-toggle 第四段迁出。
+                   v2.19 B1：四个内容类型视图（日记 / 摘抄 / 会议 / 待办）的入口**升为 rail 标签**
+                   （RAIL_TABS 的 diary/note/meeting/todo 四项），点标签即进对应视图，
+                   不再经「类型速记」中间面板 —— 故此处不再提 #type-dock（该面板已退役）。 -->
+              <!-- v2.9 P2（同批，UI 规范块 E §E1）：日记入口一并从本排删除。
                    .view-toggle 从此只留「结构视图」两档（目录树 / 列表）——这两档换的是「排列（全库）」；
-                   四个内容类型视图（日记 / 摘抄 / 会议 / 待办）的入口一律归 #type-dock，形态统一。
-                   view 值 'diary' 与 renderDiary() 渲染逻辑一字未动，只挪入口坐标。
-                   同批连带：renderer.js 的 btnViewDiary 三处 / _check_asar270.js / _check_v29.js。 -->
+                   四个内容类型视图（日记 / 摘抄 / 会议 / 待办）的入口一律归 rail 类型标签，形态统一。
+                   view 值 'diary' 与 renderDiary() 渲染逻辑一字未动，只挪入口坐标。 -->
             </div>
             <label class="chk" title="在正文内容中搜索"><input type="checkbox" id="fulltext" /> 搜正文</label>
           </div>
           <div id="type-chips" class="type-chips"></div>
           <div id="date-filter" class="date-filter hidden"></div>
+          <!-- v2.19 B1：⚲ 固定工作台绑定入口 —— 常驻 #side-tools（原 #type-dock 顶部「⚲ 固定工作台 · 绑定路径」行的
+               「绑定」钮随 #type-dock 退役迁到此处，全仓唯一入口 openWorkbenchBindPanel() 由此承接，能力零丢失）。 -->
+          <div class="type-bind-row">
+            <button id="btn-type-bind" class="type-bind" type="button" title="固定工作台 · 管理四类绑定路径">⚲ 工作台绑定</button>
+          </div>
         </div>
+        <!-- v2.19 B1：类型操作条 —— view ∈ {diary,note,meeting,todo} 时显示（JS 收口，其余档 hidden）。
+             承接原 #type-dock 单行的「图标 + 类名 + 计数徽标 + 绑定路径 + ＋新建 + 右键改路径」六件套
+             （能力 2–4 的真源），不新建 pane（四类视图仍渲染进 #tree/#list/#todo-pane 这套 T1 内容）。
+             ★ 空容器串，内容全 JS 生成（renderTypeOps）——不得往 HTML 写内容。 -->
+        <div id="type-ops" class="type-ops hidden"></div>
       </div>
-      <!-- v2.7 R3：类型工具列（日记 / 摘抄笔记 / 会议周报 / 待办事项）——每类：点击筛选该类型；
-           右侧 ＋ 用该类模板新建并归档到配置路径；右键改归档路径（相对当前库）。
-           v2.18 M3：原「常显，不随工具区折叠一起消失」表述已订正——本块已从 #sidebar 直接子项
-           **原地拆出**为 T3「类型速记」面板 #type-pane（rail 第 3 标签），显隐改由 applySideTab()
-           按 settings.sideTab 互斥托管（docs 档可见；search / types 档隐藏，见 styles.css v2.18 M3 段）。
-           #type-dock 自身仍是精确空容器串（内容全 JS 生成），逐字不变。 -->
-      <!-- v2.18 M3：T3「类型速记」面板 —— 与 #tree/#list/#todo-pane/#search-pane 同级 -->
-      <div id="type-pane" class="pane hidden">
-        <div id="type-dock" class="type-dock"></div>
-      </div>
+      <!-- v2.19 B1：原 v2.18 M3 的 T3「类型速记」面板（#type-pane 包 #type-dock）已整族退役 ——
+           四类内容视图升为 rail 直选标签，中间面板与 .type-row 中间层一并取消（见 renderer RAIL_TABS / applySideTab）。 -->
       <!-- v2.18 M1：v2.16 M3-a 的 #rail-dots 圆标条容器已退役（能力迁「文档」标签悬停浮层 #doc-peek，
            见 #shell-row 顶部）；#btn-sb-restore » 恢复钮一并退役——「恢复完整侧栏」能力改由
            3 个持久入口（rail 选中标签 / Ctrl+\ / 顶栏 ☰）+ 1 个热区临时预览（#sidebar-hotzone → sidebar-peek）承接。 -->
@@ -162,7 +166,7 @@
       <!-- v2.8 #4：待办聚合视图（规范五）——与 #tree/#list 同级的主数据面板；
            阅读区不接管（currentRel 不动），条目勾选只回写状态位，内容改动回源文档。
            结构：筛选行 + 分组容器（渲染层填充，见 renderTodo）。
-           v2.9 P2：入口由 .view-toggle 第四段迁到 #type-dock 第四行「待办事项」，本容器不变。 -->
+           v2.9 P2：入口由 .view-toggle 第四段迁出；v2.19 B1 起为 rail「待办事项」标签，本容器不变。 -->
       <div id="todo-pane" class="pane hidden"></div>
       <!-- v2.18 M2：T2「搜索」标签的**全库搜索面板**——与 #tree/#list/#todo-pane **同级**（同一父容器
            #sidebar），复用 .pane 显隐族。显隐唯一真源 = applySideTab()（按 settings.sideTab 互斥：
@@ -180,13 +184,13 @@
         <div id="search-pane-results" class="search-pane-results"></div>
       </div>
       <!-- v2.18 T4：T4「最近」标签的面板 —— 最近打开 + 置顶文档，**两分组卡片列**（上置顶 / 下最近）；
-           与 #tree/#list/#todo-pane/#search-pane/#type-pane **同级**（同一父容器 #sidebar），复用 .pane 显隐族。
+           与 #tree/#list/#todo-pane/#search-pane **同级**（同一父容器 #sidebar），复用 .pane 显隐族。
            显隐唯一真源 = applySideTab()（按 settings.sideTab 四路互斥：recent 档显本面板、隐其余三档内容）。
            内容由 renderRecentPane() 填充（卡片复用 .item 族；置顶按钮 .pinbtn 照 .askai 悬浮范式）。
            初始带 hidden（防 FOUC / 防「默认可见」回归，与 H1/H1b/H1c 同口径）。 -->
       <div id="recent-pane" class="pane hidden"></div>
       <!-- v2.18 M11（V18-09 二期 · T6）：T6「AI 资源」面板 —— 与 #tree/#list/#todo-pane/#search-pane/
-           #type-pane/#recent-pane 同级。承接原挂 #modal-body 的 #res-panel（Skill / MCP 三页签）。
+           #recent-pane 同级。承接原挂 #modal-body 的 #res-panel（Skill / MCP 三页签）。
            显隐唯一真源 = applySideTab()（按 settings.sideTab 五路互斥：ai 档显本面板、隐其余四档内容）。
            ★ 容器迁移（非克隆）：#res-panel 由 openAiLibManager() appendChild 进本面板；
              不再经 openModal → 不再受 closeModal 抽空（治 v2.13 M2.3b 那类「共享单例 modal」问题）。

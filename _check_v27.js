@@ -258,11 +258,11 @@ console.log('\n--- R3 模板关联与类型工具列（三处一致链） ---');
     'TYPE_DEFS 三类 defPath 缺省 日记/笔记/会议');
 }
 ok(/typePaths: \{ diary: '日记', note: '笔记', meeting: '会议', todo: '待办' \}/.test(M), 'defaults 预置 typePaths 四键（v2.8 #4 +待办）');
-ok(/<div id="type-dock" class="type-dock"><\/div>/.test(H), 'index.html 有 #type-dock 类型工具列容器');
-ok(/\.type-dock \{/.test(S) && /\.type-row \{/.test(S) && /\.tadd/.test(S),
-  'styles.css：类型工具列 / 行 / ＋钮 样式齐备（＋钮默认隐藏，hover 显形）');
-ok(/function renderTypeDock\(\)/.test(R) && /function editTypePath\(key\)/.test(R),
-  'renderer：renderTypeDock + editTypePath（右键改归档路径）');
+ok(/<div id="type-ops" class="type-ops hidden"><\/div>/.test(H), 'index.html 有 #type-ops 类型操作条容器（v2.19 B1 承接原 #type-dock）');
+ok(/\.type-ops \{/.test(S) && /\.type-ops-row \{/.test(S) && /\.tadd/.test(S) && /\.type-bind \{/.test(S),
+  'styles.css：类型操作条 / 行 / ＋钮 / ⚲绑定钮 样式齐备（＋钮默认隐藏，hover 显形）');
+ok(/function renderTypeOps\(\)/.test(R) && /function editTypePath\(key\)/.test(R),
+  'renderer：renderTypeOps + editTypePath（右键改归档路径）');
 ok(/function newFile\(parentRel, opts\)/.test(R) && /parent = typePathOf\(tpl\.type\); ensureDir = true;/.test(R),
   'newFile 走模板时落到类型归档路径 + 置 ensureDir');
 ok(/ensureDir,?/.test(P) || /createFromTemplate\(parent, picked\.name, picked\.templateId, ensureDir\)/.test(P),

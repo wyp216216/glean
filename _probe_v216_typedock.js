@@ -1,21 +1,27 @@
 /* ============================================================================
- * _probe_v216_typedock.js —— v2.16 M1-b「固定工作台入口区（#type-dock 升级）」真机 UI 探针
+ * _probe_v216_typedock.js —— v2.16 M1-b「固定工作台入口区」真机 UI 探针
+ *   ★ v2.19 B1 迁移：原 T3「类型速记」面板（#type-pane 包 #type-dock）已整族退役 ——
+ *     四类内容视图升为 rail 直选标签，中间层 .type-row 取消。旧 #type-dock 的**单行六件套**
+ *     （图标 + 类名 + 计数徽标 + 绑定路径 + ＋新建 + 右键改路径）就地迁入 `.sidebar-head` 内、
+ *     `#side-tools` 之后的 **#type-ops**（按当前 view 渲染**恰一条** `.type-ops-row`）；
+ *     「⚲ 固定工作台 · 绑定路径」行则迁为常驻 `#side-tools` 的 **#btn-type-bind**。
+ *     本探针断言**随之搬家**（一条不删）：`#type-dock`/`.type-row` → `#type-ops`/`.type-ops-row`。
  *
  * 这是什么：对**真实启动**的应用（真 main.js + 真 preload + 真 renderer.js + 真 index.html）
  *   走 Chrome DevTools Protocol 驱动 UI，断言 DOM / 计算样式 / 交互链路。
  *   ⚠ 不是 CI 门禁（不叫 _check_*）：需活体 app、沙箱外、且要保活。
- *   零第三方依赖（Node 原生 http + 全局 WebSocket）。**全程只读，不改 settings**。
+ *   零第三方依赖（Node 原生 http + 全局 WebSocket）。
  *
  * 断言分组：
- *   A 图标统一：4 行齐备；每行 `.ti` 内是 <svg.ti-ico viewBox=0 0 24 24>（不是 emoji 字符）
- *   B 顶部标题行：.type-dock-head（非 .type-row）+ ⚲ 文案 + 「绑定」钮
+ *   A 图标统一：1 条操作条齐备；`.ti` 内是 <svg.ti-ico viewBox=0 0 24 24>（不是 emoji 字符）
+ *   B 绑定入口：常驻 #side-tools 的 #btn-type-bind（「⚲ 工作台绑定」钮，不随 view 显隐）
  *   C 计数/路径口径：refreshWorkbench() 后 .tc/.tp 与 workbench:get 快照一致
  *   D 绑定面板 + 视图切换（单弹层）：绑定钮开面板 → 4 行 → 「更改」进 picker → 「‹ 返回」回列表
- *   E 右键某行 → 直开 picker（editTypePath 新实现）
- *   F 折叠机制已删（M6 R4）：手动挂折叠态 class 不再改变 #type-dock 外观（反向钉）
+ *   E 右键操作条 → 直开 picker（editTypePath 新实现）
+ *   F 折叠机制已删（M6 R4）：手动挂折叠态 class 不再改变 #type-ops 外观（反向钉）
  *   G 三不：不随列表滚动（不在 #tree/#list 内）/ 不随左栏折叠消失（display 不为 none）
  *   H 档① 真 browse：picker 内 .wb-dir ≥1（workbench:browse 真调用）；档② 钮存在且 API 就位
- *   I 清理：body class / 弹层复原
+ *   I 清理：body class / 弹层 / rail 档与 view 复原
  *
  * ── 运行配方（承 _probe_v213_toolui.js）────────────────────────────────────
  *   1) env -u NODE_OPTIONS -u ELECTRON_RUN_AS_NODE 起 app
@@ -89,40 +95,42 @@ function httpGetJson(url) {
   await sleep(200);
 
   // ========================================================================
-  // ★ v2.18 M3 前置：T3「类型速记」= #type-dock 原地拆出为 rail 第 3 标签 →
-  //   docs 档下 #type-pane 被互斥隐藏 ⇒ #type-dock 不再渲染（getBoundingClientRect 归零）。
-  //   故本探针先把 rail 切到 **T3 档** 让坞可见再量图标几何；收尾（I 段）复原原档。
+  // ★ v2.19 B1 前置：四类内容视图（#type-ops）属 T1 内容档 —— 由 **view** 驱动显隐：
+  //   进四类视图（sideTab ∈ 四类）时 setView(key) 预置 view = key → #type-ops 非 hidden。
+  //   原 T3「类型速记」档（#type-pane/#type-dock）已整族退役，故本探针先切到 **日记档** 让操作条可见再量几何。
+  //   收尾（I 段）复原原 rail 档与 view。
   const origSideTabP = await ev("settings.sideTab");
-  await ev("(function(){persist({sideTab:'types',sidebarLevel:0,sidebarCollapsed:false});applyCollapse();return 1;})()");
+  const origViewP = await ev("view");
+  await ev("(function(){persist({sideTab:'diary',sidebarLevel:0,sidebarCollapsed:false});applyCollapse();return 1;})()");
   await sleep(350);
-  const t3pre = JSON.parse(await ev("JSON.stringify({tab:settings.sideTab,pane:getComputedStyle(document.getElementById('type-pane')).display,dock:getComputedStyle(document.getElementById('type-dock')).display,body:document.body.classList.contains('side-tab-types')})"));
-  ok(t3pre.tab === 'types' && t3pre.body === true && t3pre.pane !== 'none' && t3pre.dock !== 'none',
-    '★ v2.18 M3 前置：rail 切 T3 档后 #type-dock 可见（docs 档被 #type-pane 互斥隐藏，本探针先切 T3 再量）',
+  const t3pre = JSON.parse(await ev("JSON.stringify({tab:settings.sideTab,view:view,opsHidden:document.getElementById('type-ops').classList.contains('hidden'),opsDisplay:getComputedStyle(document.getElementById('type-ops')).display,paneGone:!document.getElementById('type-pane'),dockGone:!document.getElementById('type-dock')})"));
+  ok(t3pre.tab === 'diary' && t3pre.view === 'diary' && t3pre.opsHidden === false && t3pre.opsDisplay !== 'none' && t3pre.paneGone === true && t3pre.dockGone === true,
+    '★ v2.19 B1 前置：进「日记」视图后 #type-ops 可见（#type-pane / #type-dock 已整族退役；view 预置 = diary）',
     JSON.stringify(t3pre));
 
   // ========================================================================
-  console.log('\n--- A. 图标统一（4 行 + 24×24 线性 SVG） ---');
-  const rowCount = await ev("document.querySelectorAll('#type-dock .type-row').length");
-  ok(rowCount === 4, '#type-dock 渲染 4 行 .type-row', 'n=' + rowCount);
-  const svgInfo = await ev("JSON.stringify(Array.prototype.map.call(document.querySelectorAll('#type-dock .type-row .ti'), (ti) => { const s = ti.querySelector('svg'); return { hasSvg: !!s, vb: s ? s.getAttribute('viewBox') : '', cls: s ? s.getAttribute('class') : '', stroke: s && s.querySelector('g') ? s.querySelector('g').getAttribute('stroke') : '', txt: ti.textContent.trim() }; }))");
+  console.log('\n--- A. 图标统一（1 条操作条 + 24×24 线性 SVG） ---');
+  const rowCount = await ev("document.querySelectorAll('#type-ops .type-ops-row').length");
+  ok(rowCount === 1, '#type-ops 渲染恰 1 条 .type-ops-row（当前 view 一条）', 'n=' + rowCount);
+  const svgInfo = await ev("JSON.stringify(Array.prototype.map.call(document.querySelectorAll('#type-ops .type-ops-row .ti'), (ti) => { const s = ti.querySelector('svg'); return { hasSvg: !!s, vb: s ? s.getAttribute('viewBox') : '', cls: s ? s.getAttribute('class') : '', stroke: s && s.querySelector('g') ? s.querySelector('g').getAttribute('stroke') : '', txt: ti.textContent.trim() }; }))");
   const svgs = JSON.parse(svgInfo || '[]');
-  ok(svgs.length === 4 && svgs.every((x) => x.hasSvg), '每行 .ti 内是 <svg>（非 emoji 字符）', JSON.stringify(svgs.map((x) => x.hasSvg)));
-  ok(svgs.every((x) => x.vb === '0 0 24 24' && x.cls === 'ti-ico'), '每枚图标 viewBox=0 0 24 24 且 class=ti-ico');
+  ok(svgs.length === 1 && svgs.every((x) => x.hasSvg), '操作条 .ti 内是 <svg>（非 emoji 字符）', JSON.stringify(svgs.map((x) => x.hasSvg)));
+  ok(svgs.every((x) => x.vb === '0 0 24 24' && x.cls === 'ti-ico'), '图标 viewBox=0 0 24 24 且 class=ti-ico');
   ok(svgs.every((x) => x.stroke === 'currentColor'), '图标组 stroke=currentColor（零字面色值、随主题走）');
-  ok(svgs.every((x) => x.txt === ''), '图标行 .ti 不再含 emoji 文本（emoji 已替换）', JSON.stringify(svgs.map((x) => x.txt)));
-  const icoSize = await ev("(function(){const s=document.querySelector('#type-dock .type-row .ti-ico'); const r=s.getBoundingClientRect(); return r.width+'x'+r.height;})()");
+  ok(svgs.every((x) => x.txt === ''), '图标 .ti 不再含 emoji 文本（emoji 已替换）', JSON.stringify(svgs.map((x) => x.txt)));
+  const icoSize = await ev("(function(){const s=document.querySelector('#type-ops .type-ops-row .ti-ico'); if(!s) return 'NONE'; const r=s.getBoundingClientRect(); return r.width+'x'+r.height;})()");
   ok(icoSize === '18x18', '图标实测 18×18px', icoSize);
 
   // ========================================================================
-  console.log('\n--- B. 顶部标题行（JS 生成） ---');
-  const head = await ev("(function(){const h=document.querySelector('#type-dock .type-dock-head'); if(!h) return 'NONE'; const b=h.querySelector('.tdh-bind'); return JSON.stringify({isRow:h.classList.contains('type-row'), cap:h.querySelector('.tdh-cap')?h.querySelector('.tdh-cap').textContent:'', btn:b?b.textContent:'', btnIsButton:b?b.tagName:'', before:document.querySelectorAll('#type-dock > *')[0]===h});})()");
+  console.log('\n--- B. 绑定入口（常驻 #side-tools 的 #btn-type-bind） ---');
+  const head = await ev("(function(){const b=document.getElementById('btn-type-bind'); if(!b) return 'NONE'; const st=document.getElementById('side-tools'); const ops=document.getElementById('type-ops'); return JSON.stringify({inSideTools:!!(st&&st.contains(b)), tag:b.tagName, txt:b.textContent.trim(), title:b.getAttribute('title')||'', inOps:!!(ops&&ops.contains(b))});})()");
   const hd = head === 'NONE' ? null : JSON.parse(head);
-  ok(!!hd, '.type-dock-head 存在');
+  ok(!!hd, '#btn-type-bind 存在');
   if (hd) {
-    ok(hd.isRow === false, '标题行不是 .type-row（不污染「恰 4 个 .type-row」断言）');
-    ok(/固定工作台 · 绑定路径/.test(hd.cap), '标题含「固定工作台 · 绑定路径」', hd.cap);
-    ok(hd.btn === '绑定' && hd.btnIsButton === 'BUTTON', '右侧「绑定」钮是 <button>');
-    ok(hd.before === true, '标题行位于 #type-dock 首个子元素（顶部）');
+    ok(hd.inSideTools === true, '绑定钮常驻 #side-tools（不随 view 显隐）');
+    ok(/⚲/.test(hd.txt) && /工作台绑定/.test(hd.txt), '文案含「⚲ 工作台绑定」', hd.txt);
+    ok(hd.tag === 'BUTTON' && /管理四类绑定路径/.test(hd.title), '是 <button> 且 title 说明「管理四类绑定路径」', hd.tag + ' / ' + hd.title);
+    ok(hd.inOps === false, '绑定钮不在 #type-ops 内（不随 view 显隐的操作条之外）');
   }
 
   // ========================================================================
@@ -131,30 +139,29 @@ function httpGetJson(url) {
   ok(wbAvail, 'preload 暴露 workbenchGet（M1-a 契约就位）');
   await ev("refreshWorkbench()");
   await sleep(400);
-  const cmp = await ev("(function(){const st=workbenchState; if(!st) return 'NULL'; const badge=(k)=>{const it=st[k]; if(!it||!it.count) return null; const c=it.count; if(k==='todo')return String(c.open||0); if(k==='meeting')return String(c.week||0); if(k==='note')return String(c.total||0); if(k==='diary')return c.today?'':'未写'; return String(c.total||0);}; const out={}; Array.prototype.forEach.call(document.querySelectorAll('#type-dock .type-row'), (r)=>{const k=r.dataset.wbKey; const ct=r.querySelector('.tc'); const tp=r.querySelector('.tp'); out[k]={badgeExpect:badge(k), badgeDom:ct?ct.textContent:'', pathDom:tp?tp.textContent:'', fallback:st[k]?st[k].fallback:null, bound:st[k]?st[k].path:null, warn:tp?tp.classList.contains('warn-out'):null};}); return JSON.stringify(out);})()");
+  const cmp = await ev("(function(){const st=workbenchState; if(!st) return 'NULL'; const r=document.querySelector('#type-ops .type-ops-row'); const k=r?r.dataset.wbKey:null; const it=k?st[k]:null; const badge=(key)=>{const i2=st[key]; if(!i2||!i2.count) return null; const c=i2.count; if(key==='todo')return String(c.open||0); if(key==='meeting')return String(c.week||0); if(key==='note')return String(c.total||0); if(key==='diary')return c.today?'':'未写'; return String(c.total||0);}; const ct=r?r.querySelector('.tc'):null; const tp=r?r.querySelector('.tp'):null; return JSON.stringify({snapKeys:Object.keys(st), key:k, badgeExpect:badge(k), badgeDom:ct?ct.textContent:'', pathDom:tp?tp.textContent:'', fallback:it?it.fallback:null, bound:it?it.path:null, warn:tp?tp.classList.contains('warn-out'):null});})()");
   const cm = cmp === 'NULL' ? null : JSON.parse(cmp);
   ok(!!cm, 'refreshWorkbench() 后 workbenchState 非空（真机 API 可用）');
   if (cm) {
-    const keys = Object.keys(cm);
-    ok(keys.length === 4, '快照覆盖 4 类', keys.join('/'));
-    const badgeOk = keys.every((k) => cm[k].badgeExpect === null ? true : cm[k].badgeDom === cm[k].badgeExpect);
-    ok(badgeOk, '★ .tc 徽标文本 = 绑定目录口径（todo→open / meeting→week / note→total / diary→未写）', JSON.stringify(keys.map((k) => k + ':' + cm[k].badgeDom)));
-    const pathOk = keys.every((k) => cm[k].fallback
-      ? /^跟当前库 · /.test(cm[k].pathDom)
-      : String(cm[k].bound || '').replace(/\\/g, '/').replace(/\/+$/, '').endsWith(String(cm[k].pathDom)));
-    ok(pathOk, '★ .tp 文案：已绑定→末两段（= 绝对路径后缀）/ 未绑定→「跟当前库 · 相对目录」', JSON.stringify(keys.map((k) => k + ':' + (cm[k].fallback ? 'fallback' : 'bound'))));
+    ok(cm.snapKeys.length === 4, '★ 快照覆盖 4 类（操作条只显当前一类，绑定数据仍 4 类齐备）', cm.snapKeys.join('/'));
+    const badgeOk = cm.badgeExpect === null ? true : cm.badgeDom === cm.badgeExpect;
+    ok(badgeOk, '★ 当前条 .tc 徽标文本 = 绑定目录口径（todo→open / meeting→week / note→total / diary→未写）', cm.key + ':' + cm.badgeDom);
+    const pathOk = cm.fallback
+      ? /^跟当前库 · /.test(cm.pathDom)
+      : String(cm.bound || '').replace(/\\/g, '/').replace(/\/+$/, '').endsWith(String(cm.pathDom));
+    ok(pathOk, '★ 当前条 .tp 文案：已绑定→末两段（= 绝对路径后缀）/ 未绑定→「跟当前库 · 相对目录」', cm.key + ':' + (cm.fallback ? 'fallback' : 'bound'));
   }
   // 修复②：末两段工具函数（真机直呼内部函数验证）
   const tail2 = await ev("wbTailPath('D:\\\\proj\\\\文本摘抄\\\\outputs\\\\日记', 2)");
   ok(tail2 === 'outputs/日记', '★ 修复② wbTailPath(path,2) 取末两段', String(tail2));
   const tailShort = await ev("wbTailPath('D:\\\\日记', 2)");
   ok(tailShort === 'D:/日记', '修复② 不足两段则全给', String(tailShort));
-  const tpTitle = await ev("(function(){const t=document.querySelector('#type-dock .type-row .tp'); return t?t.title:'';})()");
+  const tpTitle = await ev("(function(){const t=document.querySelector('#type-ops .type-ops-row .tp'); return t?t.title:'';})()");
   ok(/[\\/]/.test(String(tpTitle)), '修复② .tp 的 title 保留完整绝对路径', String(tpTitle));
 
   // ========================================================================
   console.log('\n--- D. 绑定面板 + 视图切换（单弹层） ---');
-  await ev("document.querySelector('#type-dock .tdh-bind').click(); true");
+  await ev("document.getElementById('btn-type-bind').click(); true");
   await sleep(500);
   const modalOpen = await ev("!document.getElementById('modal-mask').classList.contains('hidden')");
   ok(modalOpen, '点「绑定」→ 共享弹层打开（#modal-mask 可见）');
@@ -194,38 +201,38 @@ function httpGetJson(url) {
   ok(await ev("document.getElementById('modal-mask').classList.contains('hidden')"), '「关闭」收起弹层');
 
   // ========================================================================
-  console.log('\n--- E. 右键类型行 → 直开 picker（editTypePath 新实现） ---');
-  await ev("(function(){const r=document.querySelector('#type-dock .type-row'); r.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true})); return true;})()");
+  console.log('\n--- E. 右键操作条 → 直开 picker（editTypePath 新实现） ---');
+  await ev("(function(){const r=document.querySelector('#type-ops .type-ops-row'); r.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true})); return true;})()");
   await sleep(600);
-  ok(await ev("!document.getElementById('modal-mask').classList.contains('hidden')"), '右键某行 → 弹层打开');
+  ok(await ev("!document.getElementById('modal-mask').classList.contains('hidden')"), '右键操作条 → 弹层打开');
   const title3 = await ev("document.getElementById('modal-title').textContent");
-  ok(/更改绑定路径/.test(String(title3)), '★ 右键直达该行「更改路径」视图（editTypePath 打开面板）', String(title3));
+  ok(/更改绑定路径/.test(String(title3)), '★ 右键直达「该类型」更改路径视图（editTypePath 打开面板）', String(title3));
 
   // ========================================================================
-  // v2.16 M6 R4：侧栏内容折叠钮已删 → #type-dock 折叠态（图标竖排）不可达，原折叠外观检查退役。
+  // v2.16 M6 R4：侧栏内容折叠钮已删 → 操作条折叠态（图标竖排）不可达，原折叠外观检查退役。
   console.log('\n--- F. 折叠机制已删（v2.16 M6 R4 反向钉） ---');
-  const foldGone = await ev("(function(){document.body.classList.add('side-tools-folded'); const cs=(sel)=>{const e=document.querySelector(sel); return e?getComputedStyle(e).display:'NONE';}; return JSON.stringify({tn:cs('#type-dock .type-row .tn'), head:cs('#type-dock .type-dock-head')});})()");
+  const foldGone = await ev("(function(){document.body.classList.add('side-tools-folded'); const cs=(sel)=>{const e=document.querySelector(sel); return e?getComputedStyle(e).display:'NONE';}; return JSON.stringify({tn:cs('#type-ops .type-ops-row .tn'), bind:cs('#btn-type-bind')});})()");
   const fg = JSON.parse(foldGone || '{}');
-  // 折叠态选择器已从 styles.css 全删 → 手动挂 class 也不再改变外观（.tn / .type-dock-head 保持常显）
-  ok(fg.tn !== 'none' && fg.head !== 'none',
-    '★ M6 R4：手动挂折叠态 class 不改变 #type-dock 外观（折叠样式已删）', JSON.stringify(fg));
+  // 折叠态选择器已从 styles.css 全删 → 手动挂 class 也不再改变外观（.tn / #btn-type-bind 保持常显）
+  ok(fg.tn !== 'none' && fg.bind !== 'none',
+    '★ M6 R4：手动挂折叠态 class 不改变 #type-ops / #btn-type-bind 外观（折叠样式已删）', JSON.stringify(fg));
   await ev("document.body.classList.remove('side-tools-folded'); true");
 
   // ========================================================================
   console.log('\n--- G. 三不语义 ---');
-  const nl = JSON.parse(await ev("JSON.stringify(" + "(function(){const d=document.getElementById('type-dock'); return {inTree:!!d.closest('#tree'), inList:!!d.closest('#list')};})())"));
-  ok(nl.inTree === false && nl.inList === false, '③ 不随列表滚动：#type-dock 不在 #tree / #list 内（滚动容器之外）');
+  const nl = JSON.parse(await ev("JSON.stringify(" + "(function(){const d=document.getElementById('type-ops'); return {inTree:!!d.closest('#tree'), inList:!!d.closest('#list')};})())"));
+  ok(nl.inTree === false && nl.inList === false, '③ 不随列表滚动：#type-ops 不在 #tree / #list 内（滚动容器之外）');
   // v2.16 M3-a 留痕：中间档由「列表条」（body.sidebar-listbar）改为「48px 首字圆标条」（body.sidebar-rail）。
   // ★ v2.18 M1 口径升级：态①（body.sidebar-rail）由「面板自身收成 48px」改为「**面板整体 display:none**」
-  //   → 「三不」之二旧口径（左栏折叠时 #type-dock 仍 display≠none）随之作废：#type-dock 现**随宿主
+  //   → 「三不」之二旧口径（左栏折叠时 #type-ops 仍 display≠none）随之作废：#type-ops 现**随宿主
   //   #sidebar 一同隐去**（设计已确认，48px 由常驻 rail 承担；面板内容仍在，热区 peek 即复现）。
-  //   断言随之搬家（非删除）：隐藏由**宿主**承担 → #sidebar display:none，且 #type-dock 自身**零独立隐藏规则**。
+  //   断言随之搬家（非删除）：隐藏由**宿主**承担 → #sidebar display:none，且 #type-ops 自身**零独立隐藏规则**。
   await ev("document.body.classList.add('sidebar-rail'); true");
   await sleep(150);
-  const railState = JSON.parse(await ev("JSON.stringify({host:getComputedStyle(document.getElementById('sidebar')).display, self:getComputedStyle(document.getElementById('type-dock')).display})"));
+  const railState = JSON.parse(await ev("JSON.stringify({host:getComputedStyle(document.getElementById('sidebar')).display, self:getComputedStyle(document.getElementById('type-ops')).display})"));
   ok(railState.host === 'none' && railState.self !== 'none',
-    '② v2.18 M1 新口径：态① #type-dock 随宿主 #sidebar 一同隐去（隐藏由宿主承担，#type-dock 自身零独立隐藏规则）',
-    'sidebar=' + railState.host + ' type-dock=' + railState.self);
+    '② v2.18 M1 新口径：态① #type-ops 随宿主 #sidebar 一同隐去（隐藏由宿主承担，#type-ops 自身零独立隐藏规则）',
+    'sidebar=' + railState.host + ' type-ops=' + railState.self);
   await ev("document.body.classList.remove('sidebar-rail'); true");
 
   // ========================================================================
@@ -242,24 +249,24 @@ function httpGetJson(url) {
   console.log('\n--- I. 清理 ---');
   await ev("document.getElementById('modal-cancel').click(); true");
   await sleep(400);
-  const clean = await ev("JSON.stringify({maskHidden:document.getElementById('modal-mask').classList.contains('hidden'), st:document.body.classList.contains('sidebar-rail'), rows:document.querySelectorAll('#type-dock .type-row').length})");
+  const clean = await ev("JSON.stringify({maskHidden:document.getElementById('modal-mask').classList.contains('hidden'), st:document.body.classList.contains('sidebar-rail'), rows:document.querySelectorAll('#type-ops .type-ops-row').length})");
   const cj = JSON.parse(clean || '{}');
   ok(cj.maskHidden === true, '弹层已收起');
   ok(cj.st === false, '探针临时 body class 已复原');
-  ok(cj.rows === 4, '#type-dock 仍 4 行（无副作用）');
-  // ★ v2.18 M3：复原探针前置改动的 rail 档（探针会持久化 → 收尾必须还原）
-  await ev("(function(){persist({sideTab:" + JSON.stringify(origSideTabP || 'docs') + "});applyCollapse();return 1;})()");
+  ok(cj.rows === 1, '#type-ops 仍 1 条（无副作用）');
+  // ★ v2.19 B1：复原探针前置改动的 rail 档与 view（探针会持久化 → 收尾必须还原）
+  await ev("(function(){setView(" + JSON.stringify(origViewP || 'tree') + ");persist({sideTab:" + JSON.stringify(origSideTabP || 'docs') + "});applyCollapse();return 1;})()");
   await sleep(350);
-  ok((await ev("settings.sideTab")) === origSideTabP, 'rail 档已复原为探针前值', origSideTabP + ' -> ' + (await ev("settings.sideTab")));
+  ok((await ev("settings.sideTab")) === origSideTabP && (await ev("view")) === origViewP, 'rail 档 + view 已复原为探针前值', origSideTabP + '/' + origViewP + ' -> ' + (await ev("settings.sideTab")) + '/' + (await ev("view")));
 
   console.log('\n============================================');
-  console.log('  v2.16 M1-b #type-dock 真机探针：' + pass + ' 通过 / ' + fail + ' 失败');
+  console.log('  v2.19 B1 #type-ops 真机探针：' + pass + ' 通过 / ' + fail + ' 失败');
   if (fail) { console.log('失败项：'); fails.forEach((f) => console.log('  - ' + f)); }
   console.log('============================================');
   ws.close();
   process.exit(fail === 0 ? 0 : 1);
 })().catch((e) => {
   console.log('\n\u2717 探针异常：' + ((e && e.message) || e));
-  console.log('  v2.16 M1-b 真机探针：' + pass + ' 通过 / ' + fail + ' 失败（提前中断）');
+  console.log('  v2.19 B1 #type-ops 真机探针：' + pass + ' 通过 / ' + fail + ' 失败（提前中断）');
   process.exit(2);
 });

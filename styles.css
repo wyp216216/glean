@@ -588,24 +588,23 @@ body.topbar-secondary-folded #btn-topbar-fold .fold-ico { transform: scaleX(-1);
   border-right: 1px solid var(--line);
 }
 
-/* v2.16 M6 R4：侧栏头部现只承 #side-tools（搜索 / 视图 / 分类 / 类型）——库块与折叠钮均已迁出/删除。 */
+/* v2.16 M6 R4：侧栏头部承 #side-tools（搜索 / 视图 / 分类 / 类型筛选）；v2.19 B1 起再承
+   #type-ops（四类内容视图的操作条：计数 / 绑定路径 / ＋新建）。库块与折叠钮均已迁出/删除。 */
 .sidebar-head { padding: 8px 14px 8px; border-bottom: 1px solid var(--line); }
 
 /* v2.16 M6 R4：侧栏折叠机制已删（折叠钮移除）→ #side-tools 恒常显。原 #side-tools 的
-   max-height/overflow 收放与全部折叠态（body class 驱动）规则（含 #type-dock 折叠态图标竖排）一并删除。 */
+   max-height/overflow 收放与全部折叠态（body class 驱动）规则（含已退役 #type-dock 的折叠态图标竖排）一并删除。 */
 
 
-/* ---------- v2.7 R3：类型工具列 ----------
-   常显在侧栏（不随 #side-tools 折叠一起消失）——「类型 → 归档路径」的直达入口。
-   每类：点击筛选该类型 / 右侧 ＋ 用该类模板新建并归档到配置路径 / 右键改归档路径。 */
-.type-dock {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--line);
-}
-.type-row {
+/* ---------- v2.19 B1：类型操作条（#type-ops）----------
+   承接原 v2.7 R3「类型工具列」+ v2.16 M1-b「固定工作台入口区」（#type-dock）的六件套：
+   图标 + 类名 + 计数徽标 + 绑定路径 + ＋新建（该类模板 / 归档到绑定路径）+ 右键改归档路径。
+   落点：.sidebar-head 内、#side-tools 之后；**view ∈ {diary,note,meeting,todo}** 时显示
+   （其余档 JS 加 .hidden，.hidden 是 !important → 显隐交 JS 收口）。
+   ★ 只渲染「当前 view」的那一条（四类「进视图」入口已升为 rail 标签，能力 1 不在本处）。
+   ★ 与 #type-chips（T1 列表视图的类型筛选胶囊）是**两套**语义，刻意不合并。 */
+.type-ops { padding-top: 4px; }
+.type-ops-row {
   display: flex;
   align-items: center;
   gap: 7px;
@@ -618,13 +617,18 @@ body.topbar-secondary-folded #btn-topbar-fold .fold-ico { transform: scaleX(-1);
   transition: background-color var(--motion-fast) var(--ease-out),
               border-color var(--motion-fast) var(--ease-out);
 }
-.type-row:hover { background: var(--accent-soft); }
-.type-row.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
-.type-row .ti { flex: none; opacity: 0.85; }
-.type-row .tn { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.type-row .tc { flex: none; color: var(--text-dim); font-variant-numeric: tabular-nums; }
-.type-row.active .tc { color: var(--accent); }
-.type-row .tp {
+.type-ops-row:hover { background: var(--accent-soft); }
+/* ① 统一 18×18 线性图标（renderer buildTypeIcon 直建 SVG；stroke=currentColor 随 .type-ops-row
+      的 color 走 → 零字面色值、天然主题安全）。vm 门禁 stub 无 createElementNS → 退回 emoji
+      文本，下列规则自然不生效（门禁渲染结果与改动前一致）。
+   ② 徽标 / 路径的绑定态：命中绑定目录时徽标走强调色；绑定目录在所有库之外时路径列走 warning。 */
+.type-ops-row .ti { flex: none; opacity: 0.85; display: flex; align-items: center; justify-content: center; }
+.type-ops-row .ti-ico { width: 18px; height: 18px; display: block; }
+.type-ops-row .tn { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.type-ops-row .tc { flex: none; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+/* 徽标命中绑定目录口径（有值）→ 强调色强调；无值/未取到仍走上方 .type-ops-row .tc 的 --text-dim */
+.type-ops-row .tc.wb-has { color: var(--accent); }
+.type-ops-row .tp {
   flex: none;
   /* v2.16 M1-b 修复②：已绑定时 .tp 只显示「末两段」（如 outputs/日记），此处适度放宽，
      免得末段又被尾省略切掉（字号 10px 不动，无 RTL/direction hack）。 */
@@ -635,7 +639,9 @@ body.topbar-secondary-folded #btn-topbar-fold .fold-ico { transform: scaleX(-1);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.type-row .tadd {
+/* 绑定目录在所有库之外（insideLib === null）→ 路径列 warning 前景（设计稿点名要提示） */
+.type-ops-row .tp.warn-out { color: var(--warning); }
+.type-ops-row .tadd {
   flex: none;
   width: 18px;
   height: 18px;
@@ -647,29 +653,14 @@ body.topbar-secondary-folded #btn-topbar-fold .fold-ico { transform: scaleX(-1);
   font-size: 14px;
   opacity: 0;
 }
-.type-row:hover .tadd, .type-row:focus-within .tadd { opacity: 1; }
+.type-ops-row:hover .tadd, .type-ops-row:focus-within .tadd { opacity: 1; }
 
-/* ===== v2.16 M1-b：固定工作台入口区（#type-dock 升级） =====
-   ① 统一 24×24 线性图标（renderer buildTypeIcon 直建 SVG；stroke=currentColor 随 .type-row
-      的 color 走 → 零字面色值、天然主题安全）。vm 门禁 stub 无 createElementNS → 退回 emoji
-      文本，下列规则自然不生效（门禁渲染结果与改动前一致）。
-   ② 徽标 / 路径的绑定态：命中绑定目录时徽标走强调色；绑定目录在所有库之外时路径列走 warning。
-   ③ 「三不」之二：不随左栏折叠消失 —— 折叠态 4 图标竖排置顶（不下沉、不变形），.tn/.tp/.tadd
-      隐藏，徽标缩为小圆点（不再显示数字）。 */
-.type-row .ti { display: flex; align-items: center; justify-content: center; }
-.type-row .ti-ico { width: 18px; height: 18px; display: block; }
-/* 徽标命中绑定目录口径（有值）→ 强调色强调；无值/未取到仍走上方 .type-row .tc 的 --text-dim */
-.type-row .tc.wb-has { color: var(--accent); }
-/* 绑定目录在所有库之外（insideLib === null）→ 路径列 warning 前景（设计稿点名要提示） */
-.type-row .tp.warn-out { color: var(--warning); }
-
-/* 顶部小标题行：⚲ 固定工作台 · 绑定路径 + 「绑定」钮（M1-b2，JS 生成） */
-.type-dock-head { display: flex; align-items: center; gap: 6px; padding: 2px 2px 4px; }
-.type-dock-head .tdh-cap { flex: 1; min-width: 0; font-size: 10px; letter-spacing: .3px; color: var(--text-dim);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.type-dock-head .tdh-bind { flex: none; padding: 1px 8px; font-size: 10px; border: 1px solid var(--line);
+/* ⚲ 固定工作台绑定入口（能力 5）——常驻 #side-tools（原 #type-dock 顶部标题行「⚲ 固定工作台 · 绑定路径 + 绑定」钮
+   随 #type-dock 退役迁此）。JS 接线：#btn-type-bind → openWorkbenchBindPanel()（全仓唯一入口）。 */
+.type-bind-row { margin-top: 4px; }
+.type-bind { padding: 1px 8px; font-size: 10px; border: 1px solid var(--line);
   background: transparent; color: var(--text-dim); border-radius: 999px; }
-.type-dock-head .tdh-bind:hover, .type-dock-head .tdh-bind:focus-visible { color: var(--accent); border-color: var(--accent); }
+.type-bind:hover, .type-bind:focus-visible { color: var(--accent); border-color: var(--accent); }
 
 /* 绑定面板 / 「更改路径」视图（同一 #modal-body 内切换） */
 .wb-panel { display: flex; flex-direction: column; gap: 8px; }
@@ -1008,7 +999,8 @@ body.topbar-secondary-folded #btn-topbar-fold .fold-ico { transform: scaleX(-1);
      48px 由常驻 rail（#shell-row 首子项 #activity-rail）承担」。随之退役（零残留反向钉见 v2.18 M1 段）：
        · 1 档的 48px 侧栏宽字面（原 body.sidebar-rail #sidebar{width:48px}）→ 48px 真源迁 #activity-rail（--rail）；
        · 圆标条（#rail-dots 容器 / .rail-dots / renderRailDots / railDotTitle）→ 能力迁「文档」悬停浮层（#doc-peek）；
-       · 1 档的 #type-dock 紧凑化 / 底部区竖排 / » 恢复钮（#btn-sb-restore）→ 宿主随面板隐藏，一并退役。
+       · 1 档的 #type-dock 紧凑化 / 底部区竖排 / » 恢复钮（#btn-sb-restore）→ 宿主随面板隐藏，一并退役
+         （★ #type-dock 本身亦已于 v2.19 B1 整族退役，能力迁 #type-ops / #btn-type-bind）。
    level 2 = body.sidebar-collapsed：沿用既有整收（margin-left:-264px + #sidebar-hotzone），一个字节不动。
    ⚠ 卡片列宽度 320 → 264px 的收窄与「轻卡片列」重排已由 M3-b 落地（--sidebar-w 已改 264px）。 */
 body.sidebar-rail #sidebar { display: none; }
@@ -1017,6 +1009,8 @@ body.sidebar-rail #sidebar { display: none; }
 /* ===== v2.18 M1：常驻功能标签栏（rail）+ 折叠三态语义升级 =====
    rail = #shell-row 首子项（恒宽 --rail 48px），竖排功能标签：点标签切右侧面板；再点已选中标签 = 面板收起（态①）。
    首批 T1「文档」；v2.18 M2 增 T2「搜索」；v2.18 M3 增 T3「类型速记」（#type-pane）；T4 最近 属**独立批次**。
+   v2.19 B1：T3「类型速记」退役（#type-pane / #type-dock 整族删除），四类内容视图（diary/note/meeting/todo）
+   升为 rail 直选标签 —— 现为 **8 标签** docs/search/diary/note/meeting/todo/recent/ai（真源 = renderer RAIL_TABS）。
    三态（复用 settings.sidebarLevel，档位值不变、语义升级）：
      态③ 0 = rail + 面板同显（默认）；
      态① 1 = body.sidebar-rail：仅 rail，面板 display:none（让出 264px，**非 width:0**——避免内层 #side-tools 撑破）；
@@ -1124,87 +1118,62 @@ body.sidebar-collapsed.sidebar-peek .activity-rail { display: flex; }
 
 /* ===== v2.18 M2：T2 全库搜索面板（#search-pane）=====
    T2 面板与 T1 内容**互斥显隐**（body.side-tab-search；非叠加，提案 §R3 L5）：
-     搜索档下 T1 内容（#side-tools + #tree/#list/#todo-pane）+ T3 面板 #type-pane 整体隐藏；
-     ★ #side-tools 本身也须 display:none（不只隐其祖先 .sidebar-head）：display 不继承，元素自身
+     搜索档下 T1 内容（#side-tools/#type-ops + #tree/#list/#todo-pane）整体隐藏；
+     ★ #side-tools / #type-ops 本身也须 display:none（不只隐其祖先 .sidebar-head）：display 不继承，元素自身
        计算值仍为 block —— 若只隐祖先，getComputedStyle(#side-tools).display 仍是 block（探针 X3b 判据）。
      #search-pane 由 applySideTab() 摘 hidden 显示（.hidden 是 !important → 显隐交 JS 收口，不用 CSS 压 .hidden）。
    结果项复用 .item / .item .t / .item .d / .item .snippet / .type-header / .empty-tip 既有卡片族（不新造）。
    本段零字面色值（全走变量表）；只用既有字号档（10/11/12/13/15）。 */
 body.side-tab-search .sidebar-head,
-/* per-node 配套（语义冗余）：#side-tools 在 .sidebar-head 内部，祖先隐藏后本已不渲染；
+/* per-node 配套（语义冗余）：#side-tools / #type-ops 在 .sidebar-head 内部，祖先隐藏后本已不渲染；
    显式命中该节点自身，是给 H5「互斥」静态判据一个可直接锚定的节点（不再只靠祖先），配 H5b 有牙自证。 */
 body.side-tab-search #side-tools,
+body.side-tab-search #type-ops,
 body.side-tab-search #tree,
 body.side-tab-search #list,
 body.side-tab-search #todo-pane,
-/* v2.18 M3：T3 面板包容器 —— 与其余 T1 内容同为「搜索档下隐藏」集合（口径搬迁：#type-dock 的语义
-   归属改由 #type-pane 承担，见下方独立规则）。 */
-body.side-tab-search #type-pane,
 /* v2.18 T4：T4 面板包容器 —— 同为「搜索档下隐藏」集合（四路互斥：任一时刻至多一个 pane 可见）。 */
 body.side-tab-search #recent-pane,
 /* v2.18 M11（V18-09 二期 · T6）：T6 面板包容器 —— 同为「搜索档下隐藏」集合（五路互斥）。 */
 body.side-tab-search #ai-res-pane { display: none; }
-/* v2.18 M3（★ 契约清单 §3.2(a)）：#type-dock **自身**显式 display:none（**仅 T2 档**）——
-   computed style 不从 display:none 祖先继承出 none：T2 档若只隐包容器 #type-pane，
-   getComputedStyle(#type-dock).display 仍返回自身计算值（flex），探针 X3b 断 typeDock==='none' 会红。
-   ⚠ T3 档**刻意不隐** #type-dock —— 它是 T3 面板的**可见内容**（只隐包容器，dock 随 #type-pane 可见）；
-     误加 `body.side-tab-types #type-dock{display:none}` → T3 面板空白（功能失效），rail 门禁 H5c-b 反向钉住。
-   故此处显式命中 #type-dock 节点自身（与 M2 段同源前科 1b56061：computed ≠ used）。 */
-body.side-tab-search #type-dock { display: none; }
 
-/* ===== v2.18 M3：T3 类型速记面板（#type-pane）=====
-   T3 面板与 T1 内容**互斥显隐**（body.side-tab-types；非叠加，提案 §R3 L5）：
-     types 档下 T1 内容（.sidebar-head/#side-tools/#tree/#list/#todo-pane）+ #search-pane 整体隐藏；
-     #type-pane 由 applySideTab() 摘 hidden 显示（.hidden 是 !important → 显隐交 JS 收口，不用 CSS 压 .hidden）。
-   ★ 与 M2 段同口径：#side-tools 显式命中该节点自身（display 不继承）；#type-dock 走上方独立规则（契约 §3.2a）。
-   本段零字面色值（全走变量表）；只用既有字号档。 */
-body.side-tab-types .sidebar-head,
-body.side-tab-types #side-tools,
-body.side-tab-types #tree,
-body.side-tab-types #list,
-body.side-tab-types #todo-pane,
-/* v2.18 T4：T4 面板包容器 —— 同为「T3 档下隐藏」集合（四路互斥）。 */
-body.side-tab-types #recent-pane,
-/* v2.18 M11（V18-09 二期 · T6）：T6 面板包容器 —— 同为「T3 档下隐藏」集合（五路互斥）。 */
-body.side-tab-types #ai-res-pane,
-body.side-tab-types #search-pane { display: none; }
+/* v2.19 B1：原 v2.18 M3「T3 类型速记面板」（#type-pane，包 #type-dock）整族退役 ——
+   types 档（body.side-tab-types）不再是 rail 标签（RAIL_TABS 已无该项，settings.sideTab 读到 'types' 回落 'docs'）。
+   四类内容视图（diary/note/meeting/todo）升为 rail 直选标签，与 docs 同档：显 T1 内容 + 预置 view = key。
+   故此处不再有 side-tab-types 档位规则，#type-pane / #type-dock 选择器全删（能力 2–5 已迁 #type-ops / #btn-type-bind）。 */
 
 /* ===== v2.18 T4：T4「最近」面板（#recent-pane）=====
    T4 面板与其余三档**互斥显隐**（body.side-tab-recent；非叠加，提案 §R3 L5）：
-     recent 档下 T1 内容（.sidebar-head/#side-tools/#tree/#list/#todo-pane）+ #type-pane + #search-pane
-     + #type-dock 整体隐藏（8 条）；#recent-pane 由 applySideTab() 摘 hidden 显示
+     recent 档下 T1 内容（.sidebar-head/#side-tools/#type-ops/#tree/#list/#todo-pane）+ #search-pane
+     整体隐藏（8 条）；#recent-pane 由 applySideTab() 摘 hidden 显示
      （.hidden 是 !important → 显隐交 JS 收口，不用 CSS 压 .hidden）。
-   ★ 与 M2/M3 段同口径：#side-tools 显式命中该节点自身（display 不继承）；#type-dock 是 T3 面板内容，
-     本档须一并隐（否则 T4 档下 T3 坞仍渲染 → 内容叠加），故在此显式命中。
+   ★ 与 M2 段同口径：#side-tools / #type-ops 显式命中该节点自身（display 不继承）。
    两分组卡片列复用 .item / .empty-tip 既有卡片族（不新造）；本段零字面色值（全走变量表）。 */
 body.side-tab-recent .sidebar-head,
 body.side-tab-recent #side-tools,
+body.side-tab-recent #type-ops,
 body.side-tab-recent #tree,
 body.side-tab-recent #list,
 body.side-tab-recent #todo-pane,
-body.side-tab-recent #type-pane,
-body.side-tab-recent #type-dock,
 body.side-tab-recent #search-pane,
 /* v2.18 M11（V18-09 二期 · T6）：T6 面板包容器 —— 同为「T4 档下隐藏」集合（五路互斥）。 */
 body.side-tab-recent #ai-res-pane { display: none; }
 
 /* ===== v2.18 M11（V18-09 二期 · T6）：T6「AI 资源」面板（#ai-res-pane）=====
    T6 面板与其余四档**互斥显隐**（body.side-tab-ai；非叠加，提案 §R3 L5）：
-     ai 档下 T1 内容（.sidebar-head/#side-tools/#tree/#list/#todo-pane）+ #type-pane + #recent-pane
-     + #search-pane + #type-dock 整体隐藏；#ai-res-pane 由 applySideTab() 摘 hidden 显示
+     ai 档下 T1 内容（.sidebar-head/#side-tools/#type-ops/#tree/#list/#todo-pane）+ #recent-pane
+     + #search-pane 整体隐藏；#ai-res-pane 由 applySideTab() 摘 hidden 显示
      （.hidden 是 !important → 显隐交 JS 收口，不用 CSS 压 .hidden）。
-   ★ 与 M2/M3/T4 段同口径：#side-tools 显式命中该节点自身（display 不继承）；#type-dock 是 T3 面板内容，
-     本档须一并隐（否则 T6 档下 T3 坞仍渲染 → 内容叠加），故在此显式命中。
+   ★ 与 M2/T4 段同口径：#side-tools / #type-ops 显式命中该节点自身（display 不继承）。
    T6 面板本体（#res-panel）为「跨容器可搬迁」单元：openAiLibManager() 将 #res-panel **移动**（非克隆）
    挂进 #ai-res-pane；本段只管档位显隐，不构造面板内容。
    本段零字面色值（全走变量表）；只用既有字号档。 */
 body.side-tab-ai .sidebar-head,
 body.side-tab-ai #side-tools,
+body.side-tab-ai #type-ops,
 body.side-tab-ai #tree,
 body.side-tab-ai #list,
 body.side-tab-ai #todo-pane,
-body.side-tab-ai #type-pane,
-body.side-tab-ai #type-dock,
 body.side-tab-ai #recent-pane,
 body.side-tab-ai #search-pane { display: none; }
 /* 分组组头（上「置顶」/ 下「最近」）——复用 .type-header 观感（不新造组头形态） */
@@ -4879,7 +4848,7 @@ body[data-reduced-motion] .ai-tool[data-state='call'] .ai-tool-state-ico { anima
      --accent/--accent-soft/--on-accent/--danger/--danger-bg/--warning/--warning-bg）
    · 类名统一 .hist- 前缀；diff 行样式**复用 .ai-diff-body 的 .dl/.add/.del/.same**
      （DOM 上直接挂 .ai-diff-body，本段只覆盖 max-height 等必要项）
-   · active 态沿用既有选择语言（.type-row.active 口径）：accent-soft 底 + accent 字 + accent 描边
+   · active 态沿用既有选择语言（accent-soft 底 + accent 字 + accent 描边）
    ============================================================ */
 
 /* ---- 骨架：两列网格（左=版本列表定宽 220 / 右=diff 自适应），行 = 头 / 体 / 脚；
