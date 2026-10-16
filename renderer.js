@@ -7742,9 +7742,15 @@ async function runAi(kind, cmd) {
   const s = aiScope();
   // v2.19 B8-a：**守卫降级而非硬拦** —— 文档作用域文本为空（0 字）时不再 toast 拦截，
   //   而是转「通用问答」口径发送（system 换通用问答提示语、user 不带文档正文），并出提示气泡。
-  //   根因（真机探针定谳）：切到待办视图时 aiScope() 第 1 态无视 currentRel 恒返回空待办文本 →
-  //   即便有打开的文档也判 0 字（旧守卫直接硬拦「当前没有可处理的文本」，用户发不出内容）。
-  //   保留：待办/通用问答等**只读态原本就允许空文本**的行为不变（旧式 `s.readonly && !s.text` 放行）。
+  //   ⚠ 定谳修正（真机复现，基线 fcc3318 对照）：**未能复现「切文档后发不出去内容」的用户症状**。
+  //     旧守卫 `!s.text.trim() && !(s.readonly && !s.text)` 的真实行为经真机探针穷举：
+  //       · 待办视图（readonly=true）→ 第二合取项为 false → 短路**不拦**（旧式已放行只读空）；
+  //       · 切文档（read 读 currentRaw / edit 读 editorEl，两者 renderCurrent/setMode 内已同步）→ 不拦；
+  //       · 类型视图 / 编辑态 / 同文档 early-return 组合 → 均不拦。
+  //     唯一会被拦的路径 = **编辑态 + 编辑器确实为空**（文档本身无内容）→ 拦截正确（无内容可处理），非缺陷。
+  //   → 本改动的定性：**体验优化**（打开空文档时仍可向 AI 提问），而非「修 bug」。
+  //     不变量：待办/通用问答等只读态原本就允许空文本的行为不变（旧式 `s.readonly && !s.text` 放行）。
+  //   （附：此前「根因 = 待办视图 aiScope() 第 1 态恒空」的表述经复核为**误判**，已作废——该态 readonly=true 本就不被旧守卫拦。）
   const scopeEmpty = !s.text.trim();
   const generalQA = s.readonly && !s.text ? true : (scopeEmpty && !s.readonly); // 只读空 = 原通用问答；文档作用域空 = 降级为通用问答
   if (scopeEmpty && !s.readonly) aiAppendBubble('note', '当前文档为空，本轮按通用问答处理。');

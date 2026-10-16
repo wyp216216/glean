@@ -123,6 +123,15 @@ section('D. B8-a：空作用域降级为通用问答（不硬拦）');
     '作用域空 → 转通用问答口径 + 提示气泡「当前文档为空」');
   ok(/var\s+\w*[Gg]eneral\w*\s*=/.test(runAiBody) || /const\s+\w*[Gg]eneral\w*\s*=/.test(runAiBody) || /s\.readonly\s*&&\s*!\s*(s\.text|text)/.test(runAiBody),
     '存在通用问答口径判定');
+  // ★ B8-a 定谳修正：注释须如实写明「未复现用户症状、守卫降级属体验优化」，且作废旧的「待办视图恒空」误判。
+  //   查注释文本 → 切原始源码 R。
+  const runAiRawD = R.slice(R.indexOf('async function runAi(kind, cmd) {'), R.indexOf('function aiField(label, inputEl, hint) {'));
+  ok(/未能复现|未复现/.test(runAiRawD),
+    '★ 注释如实写明「未能复现」用户症状（诚实定谳，非粉饰）');
+  ok(/体验优化/.test(runAiRawD),
+    '★ 本改动定性为「体验优化」');
+  ok(/误判|作废/.test(runAiRawD),
+    '★ 旧「待办视图 aiScope() 恒空」根因表述已标注作废/误判');
 }
 
 // ---------- E. §5.1 切文档作用域气泡 ----------
@@ -186,6 +195,9 @@ section('G. 有牙自证（原样 PASS / 变异 FAIL）');
   hasTeeth('B8-c 判据维护须知（第 5 个 action 复核提醒）',
     (s) => /第 5 个 action[\s\S]{0,120}复核/.test(s) && /按 action 白名单判定/.test(s),
     R, repAll(R, '第 5 个 action', '新增行动作'));
+  hasTeeth('B8-a 定谳如实（未复现 + 体验优化）',
+    (s) => /未能复现/.test(s) && /体验优化/.test(s) && /作废/.test(s),
+    R, repAll(R, '未能复现', '已经复现'));
 }
 
 // ---------- 收口 ----------
