@@ -20,13 +20,18 @@ const os = require('os');
 // v2.17.0 出包重基线：默认目标由 app-2.7.0.asar 前移到本次成品（原默认已落后 10 个版本，
 // 而探针本身是「改源码不会红」的冻结产物门，不跟版本就会一直验旧包）。
 const ASAR = process.argv[2] || 'build-tmp/app-2.17.0.asar';
-const TMP = path.join(os.tmpdir(), 'glean-asar-require-probe');
+// 临时解包目录必须用 mkdtempSync 拿**唯一**路径：
+//   本仓工作流天然多 worktree 并行（主仓 + worktree 各自跑 _runall），
+//   若用固定共享路径（os.tmpdir()/glean-asar-require-probe），两个实例会互相
+//   rmSync 掉对方正在解包的目录 → ENOTEMPTY（errno -4051）随机红，极难归因。
+//   mkdtempSync 每次返回唯一目录，天然免争用，且不再需要「先删旧目录」。
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'glean-asar-require-probe-'));
 
 console.log('===== asar require 链闭合探针 =====');
 console.log('目标：' + ASAR);
-if (fs.existsSync(TMP)) fs.rmSync(TMP, { recursive: true, force: true });
-fs.mkdirSync(TMP, { recursive: true });
-asar.extractAll(ASAR, TMP);
+let code = 0;
+try {
+  asar.extractAll(ASAR, TMP);
 
 // 收集包内所有 .js
 const jsFiles = [];
@@ -97,5 +102,9 @@ if (testOnlyMissing.length) {
 }
 console.log('=======================================');
 console.log(hardMissing.length === 0 ? '结果：ALL RESOLVED' : '结果：MISSING ' + hardMissing.length);
-fs.rmSync(TMP, { recursive: true, force: true });
-process.exit(hardMissing.length === 0 ? 0 : 1);
+  code = hardMissing.length === 0 ? 0 : 1;
+} finally {
+  // 自清理本人唯一目录（try/finally 保证异常路径也清理，不留垃圾）
+  fs.rmSync(TMP, { recursive: true, force: true });
+}
+process.exit(code);
