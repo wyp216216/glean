@@ -8,7 +8,8 @@
  *       keydown 里 Ctrl+K → 命令面板（不限 mode）；Ctrl+Shift+K → v215InsertLink；
  *       SHORTCUTS 表同时含「命令面板 = Ctrl K」与「链接 = Ctrl Shift K」；
  *       MD_SYNTAX memo 不再含 Ctrl+K（且含 Ctrl+Shift+K）
- *   4 FAB_ACTIONS 仍**恰好 12 项**且无 shortcuts（回归防线）
+ *   4 M5-a 反向钉：#fab 整族退役零残留 + ★ 配套能力替身钉（原 FAB 12 项动作在
+ *       CMD_ITEMS 条条有入口，能力零丢失；v2.19 收口从 _check_asar270.js 的产品侧搬到源码侧）
  *   5 TOPBAR_SECONDARY 的 7 个 id 仍全部存在（M2-a 不许动顶栏）
  *   6 #btn-ai-topbar 已退役（反向钉，v2.19 B-批1 B4）+ #ai-rail-ai 替身正向钉
  *   7 新增 CSS 段零字面色值 + 无新增字号档（15/13/12/11/10px）
@@ -148,6 +149,28 @@ ok(!/const FAB_ACTIONS/.test(R) && !/fabPlaceItems|fabRingCenter|syncFabItems/.t
 ok(!/\.fab-ball|\.fab-item|#fab\b|#fab-menu|#fab-mask/.test(S), 'M5-a：styles.css 无 .fab-* / #fab* 残留');
 ok(H.indexOf('id="fab"') < 0 && H.indexOf('sidebar-hotzone') >= 0,
   'M5-a：index.html 无 #fab 子树且 .edge-hotzone 保留');
+// ★ v2.19 收口：本条是上面三条反向钉的**配套能力替身正向钉**（原则④：反向钉必配替身）。
+//   原 FAB 的 12 项动作在 v2.16 M5-a 整族退役，能力改由 Ctrl+K 命令面板 CMD_ITEMS 承接 ——
+//   「零残留」只证明没留下旧壳，**不证明能力没丢**，故必须另钉「12 项条条有入口」。
+//   ★ 为什么真源落这里而不是 _check_asar270.js：那份跑在 asar 快照上，快照过期（先不出包）即恒红；
+//     而这是**源码侧**性质，必须每次跑都验。_check_asar270.js 侧保留产物副本（漂移时记 SKIP）。
+{
+  const cmdBlock = (R.match(/const CMD_ITEMS = \[[\s\S]*?\n\];/) || [''])[0];
+  // 逐条可核的接替 id（不是「有面板就算数」）。mode-preview = B7 改名后的预览档入口。
+  const fabCaps = ['save', 'mode-preview', 'sidebar', 'theme', 'search', 'ai', 'diary-today',
+    'random', 'new-file', 'zen', 'top', 'topbar-fold'];
+  const miss = fabCaps.filter((id) => cmdBlock.indexOf("id: '" + id + "'") < 0);
+  ok(cmdBlock.length > 0 && miss.length === 0,
+    '★ M5-a 能力替身：原 FAB 12 项动作在命令面板 CMD_ITEMS 条条有入口（能力零丢失）',
+    miss.length ? '缺: ' + miss.join(',') : '12/12');
+  hasTeeth('M5-a 能力替身 12 项条条有入口',
+    (src) => {
+      const b = (src.match(/const CMD_ITEMS = \[[\s\S]*?\n\];/) || [''])[0];
+      return b.length > 0 && fabCaps.every((id) => b.indexOf("id: '" + id + "'") >= 0);
+    },
+    // 变异：把 B7 改名后的 mode-preview 退回旧拼写 mode-read（既证有牙，又反向钉住新名）
+    R, R.replace("id: 'mode-preview'", "id: 'mode-read'"));
+}
 
 // ============================================================================
 section('5. TOPBAR_SECONDARY 7 个 id 仍全部存在（M2-a 不许动顶栏）');
