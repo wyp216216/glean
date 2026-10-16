@@ -543,8 +543,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       '★ §B6 作用域降级②：无文档 → 通用问答（空上下文，只读）');
     ok(/AI 结果（只读）/.test(R) && /复制结果/.test(R) && /navigator\.clipboard\.writeText\(after\)/.test(R),
       '★ §B6 只读结果卡：只给「复制结果」不出「替换 / 插入」（红线：只读作用域无写入路径）');
-    ok(/你是通用问答助手/.test(R) && /s\.text \? \(instr \+ '\\n\\n---\\n\\n' \+ s\.text\) : instr/.test(R),
-      '§B6 通用问答：空上下文不带正文、系统提示语换问答口径');
+    ok(/你是通用问答助手/.test(R) && /\(s\.text && !generalQA\) \? \(instr \+ '\\n\\n---\\n\\n' \+ s\.text\) : instr/.test(R),
+      '§B6 通用问答：空上下文不带正文、系统提示语换问答口径（v2.19 B8-a：generalQA 含文档作用域空降级）');
 
     // ---- 块 A/B 负向对照（同 A-P4 手法：喂错值 → 谓词必须翻假）----
     console.log('  --- A-P4A/B 负向对照（断言非空壳自检） ---');
