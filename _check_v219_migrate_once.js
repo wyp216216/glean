@@ -1,6 +1,7 @@
 'use strict';
-// _verify_migrate_once.js —— 实证 aiChatLogMigrateOnce 的「只迁一次」+ 有牙自证
+// _check_v219_migrate_once.js —— ④ 迁移 once-guard 幂等门禁（实证 + 有牙自证）
 //   手段：从 renderer.js 抽真实源码（纯区 + aiChatLogMigrateOnce 函数体），注入 stub 闭包**实跑**。
+//   纪律：一条实证放在 runall 之外就会腐烂 —— 故收编进 _runall_wt.sh（_check_*.js 通配自动收录）。
 const fs = require('fs');
 const src = fs.readFileSync('renderer.js', 'utf-8');
 
