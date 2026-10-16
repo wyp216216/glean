@@ -87,7 +87,10 @@ if (!fs.existsSync(ZIP)) {
       'ai-ext/index.js', 'workbench/index.js', 'prompts/index.js', 'lib/mermaid/mermaid.min.js',
       'lib/codemirror/lib/codemirror.js', 'node_modules/katex/dist/katex.min.css',
       // v2.18（M1–M11）新增模块：云端化 cloud/ 五件（M6/M7/M8）+ 悬浮球/多开/AI 活动栏落在既有文件
-      'cloud/index.js', 'cloud/trust.js', 'cloud/verify.js', 'cloud/manifest.js', 'cloud/builtin.js'];
+      'cloud/index.js', 'cloud/trust.js', 'cloud/verify.js', 'cloud/manifest.js', 'cloud/builtin.js',
+      // v2.18 M9 二期【修订版】：桌面客户端图标五件（独立球窗）+ build/icon.png（球窗 HTML 引用，漏则打包后图标 404）
+      'desktop-bubble/index.js', 'desktop-bubble.html', 'desktop-bubble.css', 'desktop-bubble.js',
+      'desktop-bubble-preload.js', 'build/icon.png'];
     const missM = newMods.filter((r) => !rels.has(r));
     ok(missM.length === 0, `2.10–2.18 新能力入口都在包内（${newMods.length} 项点名）`, missM.join(' '));
     const leak = [...rels].filter((r) => r.startsWith('node_modules/') && /(\.md|\.d\.ts|\.map)$/i.test(r));
