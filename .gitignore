@@ -15,6 +15,9 @@ outputs/
 /_*.log
 /_patch*
 /_run_*
+# ★ 启动脚本入库：探针 _probe_*.js 是入库的，启动脚本不入库 = 干净检出里探针跑不起来（验证链断在最后一环）
+#   顺序不能反：否定规则必须出现在 /_run_* 之后才生效
+!/_run_probe*.sh
 /_reg_*
 
 # 探针脚本的 stdout 重定向残留（如 `node _check_v2xx.js > r.tmp`）

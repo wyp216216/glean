@@ -1,0 +1,68 @@
+#!/bin/bash
+# ============================================================================
+#  v2.19 通用真机探针启动器
+#  用法：  bash _run_probe.sh <探针文件> [端口]
+#  示例：  bash _run_probe.sh _probe_v216_rail.js 9336
+#          bash _run_probe.sh _probe_v219_b8.js 9336
+#
+#  取代旧版五份近似副本（_run_probe_v219_b1.sh / b8 / b8b / b8c / b8d）。
+#  设计约束（照 team-lead 裁决 & v2.19 踩坑备案）：
+#    · 隔离 profile 由**探针名**派生：D:/tmp/v219prof-<tag>（起前 rm -rf、收尾 rm -rf）
+#    · 端口可配：electron 用 --remote-debugging-port=$PORT；探针若支持 --port 则同传
+#    · ★ 回收只杀本批启动的进程树：APP_PID=$! + taskkill //F //T //PID
+#      **绝不** taskkill /F /IM electron.exe（会误杀用户正在用的 app）
+#    · 探针 stdout 落 build-tmp/_probe.out 并 tail；脚本 rc 透传探针退出码
+#    · NODE_PATH 指向 ws 依赖所在（CDP 探针需要）
+#
+#  说明：headless vm 探针（如 _probe_v29_view.js，纯 node:vm 不开 app）不要用本脚本，
+#        直接 `node _probe_v29_view.js` 即可（本脚本会起 app，对 vm 探针是浪费）。
+#
+#  端口约定（避免撞车）：9336 通用默认 / 9337 A批B 真实环境 / 9338-9339 B7 独立 worktree / 9340 B线走查
+# ============================================================================
+set -u
+cd /d/project/excerpt-reader || exit 1
+
+PROBE="${1:-}"
+PORT="${2:-9336}"
+
+if [ -z "$PROBE" ] || [ ! -f "$PROBE" ]; then
+  echo "usage: bash _run_probe.sh <探针文件> [端口]" >&2
+  echo "       （探针文件需存在于仓库根，例如 _probe_v216_rail.js）" >&2
+  exit 2
+fi
+
+# 隔离 profile 按探针名派生：_probe_v216_rail.js -> D:/tmp/v219prof-v216_rail
+TAG=$(basename "$PROBE" .js)
+TAG=${TAG#_probe_}
+PROFILE="D:/tmp/v219prof-$TAG"
+
+mkdir -p build-tmp
+rm -rf "$PROFILE" 2>/dev/null
+mkdir -p "$PROFILE"
+
+export NODE_PATH=C:/Users/71941/.workbuddy/binaries/node/workspace/node_modules
+
+# 1) 起 app（隔离 profile + 端口可配）
+env -u ELECTRON_RUN_AS_NODE -u NODE_OPTIONS \
+  D:/project/excerpt-reader/node_modules/electron/dist/electron.exe . \
+  --remote-debugging-port="$PORT" --no-sandbox --user-data-dir="$PROFILE" \
+  > build-tmp/_probe_app.out 2>&1 &
+APP_PID=$!
+sleep 9
+
+# 2) 跑探针：stdout 落 build-tmp/_probe.out；--port/--userdata 供支持的探针读取
+#    · rail/typedock 读 --port（亦认 PROBE_CDP_PORT 环境）
+#    · b8 系列端口硬编码、输出认 B8_PROBE_OUT → 同指 build-tmp/_probe.out，保证产物集中
+PROBE_OUT=build-tmp/_probe.out
+env -u ELECTRON_RUN_AS_NODE -u NODE_OPTIONS \
+  PROBE_CDP_PORT="$PORT" B8_PROBE_OUT="$PROBE_OUT" \
+  node "$PROBE" --port "$PORT" --userdata "$PROFILE" > "$PROBE_OUT" 2>&1
+RC=$?
+echo "===== $PROBE rc=$RC ====="
+tail -60 "$PROBE_OUT" 2>/dev/null
+
+# 3) 回收：只杀本批启动的 electron 进程树（★ 绝不 taskkill /F /IM electron.exe）
+taskkill //F //T //PID "$APP_PID" >/dev/null 2>&1
+rm -rf "$PROFILE" 2>/dev/null
+
+exit $RC
