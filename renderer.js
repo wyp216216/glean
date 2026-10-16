@@ -13211,12 +13211,42 @@ function bubbleRingOn() { return !!(bubbleEl && bubbleEl.classList.contains('rin
 let bubblePtr = null;
 let bubbleHidePtr = null;
 
+// v2.19 B-批1 B2：读「最小不重叠角距」（度）——真源是 styles.css 的 .bubble-ring `--bubble-step-min`
+//   （与 --r 同处，维持「几何常量只在 CSS」的既有契约）。读不到时兜底 20.73°（=2·asin((38·1.25/2)/132)）。
+function readBubbleStepMin() {
+  try {
+    if (bubbleRingEl && typeof getComputedStyle === 'function') {
+      const v = getComputedStyle(bubbleRingEl).getPropertyValue('--bubble-step-min');
+      const n = parseFloat(v);
+      if (isFinite(n) && n > 0) return n;
+    }
+  } catch (_) { /* 读失败走兜底 */ }
+  return 20.73;
+}
 function renderBubbleRing() {
   if (!bubbleRingEl) return;
   bubbleRingEl.innerHTML = '';
   const list = bubbleItems();
-  // 扇形几何：--a 扫 180°(左) → 270°(上) 共 90°，始终朝屏幕内侧展开；半径 --r 在 styles.css（不在 JS）。
-  const step = list.length > 1 ? 90 / (list.length - 1) : 0;
+  /* V219_B1_B2_GEO_BEGIN */
+  // v2.19 B-批1 B2：扇形几何（单元1 = 最小修复）。
+  //   旧式 `step = 90/(N-1)`（固定 90° 扫角）在 6 项时角距仅 18° → 半径 132 上相邻中心弦距
+  //   ≈41.3px，与条目直径 38px 相比净隙仅 ≈3.3px（叠 box-shadow 视觉即「贴死/压住」）。
+  //   新式 = 取「180° 均分角」与「最小不重叠角距」中的**较大者**（step = max(minStep, 180/(N-1))）：
+  //     · 180° 均分：N≤9（含现役 5/6 项）时 180/(N-1) ≥ minStep → 取均分角，扇张角恰 180°、密度舒适。
+  //     · minStep：由条目直径 D、留 1.25 余量、半径 R 反解 —— 2·asin((D·1.25/2)/R) ≈ 20.73°；
+  //       当 N≥10（理论，BUBBLE_CAPS 现为 6）均分角 < minStep 时取 minStep 兜底 → 张角 >180° 仍不重叠。
+  //   ★ 为何取 max 而非常数 minStep：直接固定 minStep 会让 N=5 张角仅 82.9°、远端离球心过近；
+  //     取 max = N≤9 视觉匀称（张角 180°），N 大时自动收紧防重叠。
+  //   ★ 单源纪律：半径/尺寸真源仍在 styles.css（--r + 条目宽高）。JS **不写死 132/38**——
+  //     最小角距改由 CSS 变量 `--bubble-step-min`（写在 .bubble-ring，与 --r 同处）读入，
+  //     保证「几何常量只在 CSS」这条既有注释契约继续成立（JS 只写 --a）。
+  //   扇向（单元2 待做）：现恒定「半圆居中朝左上」，故起点 = 225° − span/2（span=step·(N-1)），
+  //     让扇形以 225°（左上 45°）为轴心对称铺开、始终朝屏幕内侧。
+  const minStep = readBubbleStepMin(); // 从 CSS 变量 --bubble-step-min 读（缺省兜底 20.73°）
+  const span = 180;                    // 均分预算角（度）
+  const step = list.length > 1 ? Math.max(minStep, span / (list.length - 1)) : 0;
+  const startA = 225 - (step * (list.length - 1)) / 2; // 半圆居中朝左上（225° 为轴）
+  /* V219_B1_B2_GEO_END */
   list.forEach((it, i) => {
     const b = document.createElement('button'); // 语义 <button>（有语义标签就不用 div 承接点击）
     b.type = 'button';
@@ -13225,7 +13255,7 @@ function renderBubbleRing() {
     b.textContent = it.label;        // ★ label 取自 CMD_ITEMS（不复制）
     b.title = it.label + (it.hint ? '（' + it.hint + '）' : '');
     b.setAttribute('aria-label', it.label);
-    b.style.setProperty('--a', (180 + i * step) + 'deg');
+    b.style.setProperty('--a', (startA + i * step) + 'deg');
     b.style.setProperty('--i', String(i));
     b.addEventListener('click', (e) => {
       if (e && e.stopPropagation) e.stopPropagation(); // ★ 环内点击不冒泡到「环外点击收环」的 document 监听

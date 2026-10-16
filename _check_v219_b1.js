@@ -95,11 +95,15 @@ section('B2. 悬浮球动作环几何：step 公式扩角 + 半径反向钉');
   // 反向：旧 90/(N-1) 形态已退役
   ok(!/90\s*\/\s*\(list\.length\s*-\s*1\)/.test(RNC),
     'B2-1 ★ 反向:旧 90/(list.length-1) 形态已退役');
-  // 正向：MIN_STEP 常量 + 新公式
-  ok(/MIN_STEP/.test(reg) && /20\.73|2\s*\*\s*Math\.asin/.test(reg),
-    'B2-2 ★ step 新公式含 MIN_STEP（20.73° 或 2*Math.asin 推导）');
-  ok(/Math\.min\(\s*stepCap|Math\.min\(/.test(reg) || /step\s*=/.test(reg),
-    'B2-3 step 赋值在标记区内（单元1 落地）');
+  // 正向：最小不重叠角距 + 「较小者」公式
+  ok(/readBubbleStepMin|minStep/.test(reg) && /Math\.max\(\s*minStep/.test(reg),
+    'B2-2 ★ step = Math.max(minStep, 180/(N-1))（含最小角距读入 + 较大者取法）');
+  ok(/readBubbleStepMin\(\)/.test(reg), 'B2-2b 最小角距来自 readBubbleStepMin()（读 CSS 变量，JS 不写死 132/38）');
+  ok(!/132/.test(reg) && !/\b38\b/.test(reg), 'B2-2c ★ 几何区内不出现字面量 132/38（单源：常量只在 CSS）');
+  ok(/step\s*=\s*list\.length/.test(reg), 'B2-3 step 赋值在标记区内（单元1 落地）');
+  ok(/startA/.test(reg) && /225/.test(reg), 'B2-3b 起点角改为半圆居中（startA，225° 轴）');
+  // CSS 侧最小角距变量
+  ok(/--bubble-step-min:\s*20\.73deg/.test(S), 'B2-3c ★ styles.css .bubble-ring 定义 --bubble-step-min: 20.73deg（几何真源在 CSS）');
   // 半径反向钉：--r : 132px 仍不动
   const itemBody = ruleIn(S, '.bubble-item');
   ok(/--r:\s*132px\s*;/.test(itemBody), 'B2-4 ★ 反向钉:--r:132px 仍不动（半径不增，防出屏）');
@@ -140,10 +144,18 @@ section('Z. 有牙自证（原样 PASS / 变异 FAIL）');
   hasTeeth('B3 #zen-bar transition 含 var(--motion-normal)',
     (src) => /transition:[\s\S]*var\(--motion-normal\)/.test(ruleIn(src, '#zen-bar')),
     S, repAll(S, 'var(--motion-normal)', 'var(--motion-slow)'));
-  // B2-1 牙：把新公式还原成 90/(N-1) → 反向钉翻红
+  // B2-1 牙：把新公式还原成 90/(list.length-1) → 反向钉翻红
   hasTeeth('B2 旧 90/(list.length-1) 已退役',
     (src) => !/90\s*\/\s*\(list\.length\s*-\s*1\)/.test(codeOnly(src)),
-    R, R); // 变异见下（新公式落地后由 B2 专门牙覆盖，此处先占位保结构）
+    R, repAll(R, 'Math.max(minStep, span / (list.length - 1))', '(list.length > 1 ? 90 / (list.length - 1) : 0)'));
+  // B2-2 牙：把 minStep 读入删除 → 正向钉翻红
+  hasTeeth('B2 step 用 minStep（较大者取法）',
+    (src) => /minStep/.test(codeOnly(src)) && /Math\.max\(\s*minStep/.test(codeOnly(src)),
+    R, repAll(R, 'Math.max(minStep, span / (list.length - 1))', '(span / (list.length - 1))'));
+  // B2-3c 牙：CSS 最小角距变量改写 → 正向钉翻红
+  hasTeeth('B2 styles.css --bubble-step-min 仍 20.73deg',
+    (src) => /--bubble-step-min:\s*20\.73deg/.test(src),
+    S, repAll(S, '--bubble-step-min: 20.73deg', '--bubble-step-min: 12deg'));
   // B4-1 牙：把 id="btn-ai-topbar" 加回 → 反向钉翻红
   hasTeeth('B4 index.html 零 id="btn-ai-topbar"',
     (src) => !/id="btn-ai-topbar"/.test(codeOnly(src)),

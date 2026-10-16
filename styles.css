@@ -5119,6 +5119,9 @@ body[data-zen='on'] #bubble { display: none; }
    故容器给足「球心为原点、正右下」的尺寸：right/bottom 均归零 → 左上角自动落在球心，
    w/h = 半径 + 条目半径 + 8 ≈ 168px，90° 扇形（180°→270°，即向左上）全部落在盒内。 */
 .bubble-ring {
+  /* v2.19 B-批1 B2：最小不重叠角距（度）——环几何真源（与条目 --r/宽高同处）。
+     = 2·asin((条目直径 38 × 1.25 余量 / 2) / 半径 132) ≈ 20.73°。JS 只读不写死（只写 --a）。 */
+  --bubble-step-min: 20.73deg;
   position: absolute;
   right: 0;
   bottom: 0;
