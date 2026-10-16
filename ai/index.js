@@ -67,6 +67,21 @@ const HARD_RETRY_MAX = 5;            // 硬上限（防配置写大数把用户�
 const DEFAULT_RETRY_BACKOFF_MS = 500;// 退避基数（指数退避：base * 2^(n-1)）
 const HARD_RETRY_BACKOFF_MS = 5000;  // 退避上限
 
+/**
+ * 数值归一（模块级纯函数，便于门禁 require 直测）：
+ *   仅「有限 number」或「非空字符串字面量」才走 Number()；其余（undefined/null/''/true/
+ *   对象/数组）一律落回 dflt。
+ *   ★ 显式排除 null 与空串：历史坑 Number(null) === 0、Number('') === 0，
+ *     若不排除会把「未结算」静默显示成 0（例：retryMax 被悄悄关成 0 = 禁用重试）。
+ */
+function normInt(v, dflt, lo, hi) {
+  const isNumericLiteral = (typeof v === 'number' && Number.isFinite(v))
+    || (typeof v === 'string' && v.trim() !== '');
+  const n = isNumericLiteral ? Number(v) : NaN;
+  if (!Number.isFinite(n)) return dflt;
+  return Math.max(lo, Math.min(hi, Math.floor(n)));
+}
+
 // ---------- v2.19 A 批 A · ③：上下文预算（字符近似 token，不引 tokenizer） ----------
 const LOOP_CTX_BUDGET_CHARS = 24000;    // loop 会话预算（字符近似）；超此值在最旧轮次上折叠
 const LOOP_KEEP_RECENT_TURNS = 1;       // 永保最近 1 整轮原文（契约 1 C1-2）
@@ -191,13 +206,6 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
     cfg.retryMax = normInt(cfg.retryMax, DEFAULT_RETRY_MAX, 0, HARD_RETRY_MAX);
     cfg.retryBackoffMs = normInt(cfg.retryBackoffMs, DEFAULT_RETRY_BACKOFF_MS, 0, HARD_RETRY_BACKOFF_MS);
     return cfg;
-  }
-
-  /** 数值归一：非有限数 → 缺省；否则向下取整并钳制到 [lo, hi] */
-  function normInt(v, dflt, lo, hi) {
-    const n = (typeof v === 'number' && Number.isFinite(v)) ? v : Number(v);
-    if (!Number.isFinite(n)) return dflt;
-    return Math.max(lo, Math.min(hi, Math.floor(n)));
   }
 
   function save() {
@@ -1394,4 +1402,13 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
 }
 
 // v2.15 M1：PROVIDERS / normalizeProvider / keyRequiredOf 一并导出，供门禁纯函数真值单测
-module.exports = { createAi, PROVIDERS, PROVIDER_IDS, DEFAULT_PROVIDER, normalizeProvider, keyRequiredOf };
+module.exports = {
+  createAi, PROVIDERS, PROVIDER_IDS, DEFAULT_PROVIDER, normalizeProvider, keyRequiredOf,
+  // v2.19 A 批 A：导出重试上下界常量，供门禁以「具名常量」锚定（不写裸值）
+  RETRY_LIMITS: {
+    DEFAULT_RETRY_MAX, HARD_RETRY_MAX,
+    DEFAULT_RETRY_BACKOFF_MS, HARD_RETRY_BACKOFF_MS,
+  },
+  // 仅供门禁有牙自证：暴露归一函数本体
+  __normIntForTest: normInt,
+};

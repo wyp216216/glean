@@ -218,20 +218,59 @@ section('B. ⑯ 请求级重试（ai/index.js）');
   const tc = (t, id) => JSON.stringify({ choices: [{ delta: { content: t }, finish_reason: null }] });
 
   // B1：老配置（无重试字段）→ publicCfg 归一缺省（契约 3）
+  //   ★ 语义断言（收紧）：不只「是 number」，而是「=== 具名缺省常量」——
+  //     防「谓词范围过大=恒真」（0 也满足 number&&isFinite）。
   {
+    const L = require('./ai/index.js').RETRY_LIMITS;
     const st = mkAi();
     const cfg = st.handlers['ai:config:get']();
-    ok(cfg && typeof cfg.retryMax === 'number' && Number.isFinite(cfg.retryMax), 'B1 ★ 缺省 retryMax 归一到 number', 'retryMax=' + (cfg && cfg.retryMax));
-    ok(cfg.retryMax >= 0 && cfg.retryMax <= 5, 'B1 ★ retryMax 落在 [0,5]', 'retryMax=' + cfg.retryMax);
-    ok(typeof cfg.retryBackoffMs === 'number' && Number.isFinite(cfg.retryBackoffMs) && cfg.retryBackoffMs >= 0, 'B1 ★ retryBackoffMs 归一且 ≥0', 'backoff=' + cfg.retryBackoffMs);
+    ok(cfg && cfg.retryMax === L.DEFAULT_RETRY_MAX, 'B1 ★ 缺省 retryMax === DEFAULT_RETRY_MAX', 'retryMax=' + (cfg && cfg.retryMax) + ' / 期望 ' + L.DEFAULT_RETRY_MAX);
+    ok(cfg && cfg.retryBackoffMs === L.DEFAULT_RETRY_BACKOFF_MS, 'B1 ★ 缺省 retryBackoffMs === DEFAULT_RETRY_BACKOFF_MS', 'backoff=' + (cfg && cfg.retryBackoffMs) + ' / 期望 ' + L.DEFAULT_RETRY_BACKOFF_MS);
+    try { fs.rmSync(st.tmp, { recursive: true, force: true }); } catch (_) {}
+  }
+
+  // B1b：归一必须包住「非数字字面量」——load() 注入磁盘配置
+  //   null / "" / true / [] / {} 都不是合法数值，必须落回 dflt，而非被 Number() 悄悄转成 0/1。
+  {
+    const L = require('./ai/index.js').RETRY_LIMITS;
+    const dirty = [
+      ['null', null],
+      ['空串', ''],
+      ['布尔 true', true],
+      ['空数组', []],
+      ['空对象', {}],
+    ];
+    for (const [label, val] of dirty) {
+      const st = mkAi({ retryMax: val, retryBackoffMs: val });
+      const cfg = st.handlers['ai:config:get']();
+      ok(cfg.retryMax === L.DEFAULT_RETRY_MAX && cfg.retryBackoffMs === L.DEFAULT_RETRY_BACKOFF_MS,
+        'B1b ★ 脏值[' + label + '] → 落回缺省（不被 Number() 静默转 0）',
+        'retryMax=' + cfg.retryMax + ' backoff=' + cfg.retryBackoffMs + ' / 期望 ' + L.DEFAULT_RETRY_MAX + ',' + L.DEFAULT_RETRY_BACKOFF_MS);
+      try { fs.rmSync(st.tmp, { recursive: true, force: true }); } catch (_) {}
+    }
+  }
+
+  // B1c：★ 缺陷回归 —— 老配置 retryMax=null 曾致「重试被静默关闭」(Number(null)===0)
+  //   这是本次修复的核心回归断言：必须 null → DEFAULT，不得 0。
+  {
+    const L = require('./ai/index.js').RETRY_LIMITS;
+    const st = mkAi({ retryMax: null, retryBackoffMs: null });
+    const cfg = st.handlers['ai:config:get']();
+    ok(cfg.retryMax === L.DEFAULT_RETRY_MAX, 'B1c ★★ 缺陷回归：retryMax=null → 仍 DEFAULT（不禁用重试）', 'retryMax=' + cfg.retryMax + ' / 期望 ' + L.DEFAULT_RETRY_MAX);
+    ok(cfg.retryMax !== 0, 'B1c ★★ 缺陷回归：retryMax=null 绝不落 0', 'retryMax=' + cfg.retryMax);
+    // ai:config:set 路径：{retryMax:null} 也必须归一（null !== undefined，会照传）
+    st.handlers['ai:config:set'](null, { retryMax: null });
+    const cfg2 = st.handlers['ai:config:get']();
+    ok(cfg2.retryMax === L.DEFAULT_RETRY_MAX, 'B1c ★★ set({retryMax:null}) → 归一为 DEFAULT', 'retryMax=' + cfg2.retryMax + ' / 期望 ' + L.DEFAULT_RETRY_MAX);
     try { fs.rmSync(st.tmp, { recursive: true, force: true }); } catch (_) {}
   }
 
   // B2：脏配置（越界 / 非数）→ 钳制而非写脏
   {
+    const L = require('./ai/index.js').RETRY_LIMITS;
     const st = mkAi({ retryMax: 999, retryBackoffMs: -3 });
     const cfg = st.handlers['ai:config:get']();
-    ok(cfg.retryMax === 5, 'B2 ★ retryMax=999 被钳到硬上限 5', 'retryMax=' + cfg.retryMax);
+    ok(cfg.retryMax === L.HARD_RETRY_MAX, 'B2 ★ retryMax=999 被钳到硬上限 HARD_RETRY_MAX', 'retryMax=' + cfg.retryMax + ' / 期望 ' + L.HARD_RETRY_MAX);
     ok(cfg.retryBackoffMs === 0, 'B2 ★ retryBackoffMs=-3 被钳到 0', 'backoff=' + cfg.retryBackoffMs);
     try { fs.rmSync(st.tmp, { recursive: true, force: true }); } catch (_) {}
   }
@@ -516,6 +555,24 @@ section('F. 有牙自证（变异必须翻红）');
   // F10：③ loop 内每轮折叠（去掉 loop 内 compactMessages 调用即翻红）
   hasTeeth('F10 loop 内每轮折叠', (s) => /const compacted = compactMessages\(working/.test(s),
     AIX, repAll(AIX, 'const compacted = compactMessages(working', 'const compacted = { messages: working }; const _x = compactMessages(working'));
+  // F11：③/⑯ normInt 防 null 静默（把「仅 number/finite 或非空字符串才 Number(v)」放宽回
+  //      裸 Number(v)，null/空串即被静默转 0 → B1b/B1c 缺陷回归断言必须翻红）
+  {
+    // 只抽取 normInt 函数体独立求值（避免整份 ai/index.js 顶层 require(electron) 抛错）
+    const run = (src) => {
+      try {
+        const m = src.match(/function normInt\(v, dflt, lo, hi\) \{[\s\S]*?\n\}/);
+        if (!m) return false;
+        const norm = new Function('return (' + m[0] + ')')();
+        // null 与空串都必须落回 dflt=2；只要有一个被转成 0 即判「牙未咬合」
+        return norm(null, 2, 0, 5) === 2 && norm('', 2, 0, 5) === 2;
+      } catch (_) { return false; }
+    };
+    const MUT_ANCHOR = "const isNumericLiteral = (typeof v === 'number' && Number.isFinite(v))\n    || (typeof v === 'string' && v.trim() !== '');\n  const n = isNumericLiteral ? Number(v) : NaN;";
+    const mut = repAll(AIX, MUT_ANCHOR, 'const n = Number(v);');
+    if (mut === AIX) { ok(false, '有牙自证：F11 normInt 防 null 锚唯一', '★ 锚未命中（变异 no-op）'); }
+    else { teeth++; const a = run(AIX), b = run(mut); ok(a && !b, '有牙自证：F11 normInt 显式排除 null/空串（变异翻红）', 'pristine=' + a + ' mutated=' + b); }
+  }
 }
 
 // ==========================================================================
