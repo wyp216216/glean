@@ -116,17 +116,23 @@ ok(R.includes("el('ai-new-chat').addEventListener('click'"), 'renderer.js：绑�
 
 // ---------- F ----------
 // v2.17 契约变更：会话历史由「纯内存不落盘」改为「落 localStorage（可回看）」。
-// 仍然守住的两条硬红线：① aiChat 契约不变（messages 仍为第 2 参、单点调用）；
-//   ② 历史不流入任何 IPC、不写文件（只走 localStorage）。
-section('F. 契约：aiChat 不变 + 历史只落 localStorage（v2.17 改）');
+// v2.19 A 批 B 契约变更（本契约第 3 改）：会话历史再由「渲染层 localStorage」改为「主进程 ai:session:* 落盘」。
+//   ★ 原「历史不流入任何 IPC / 不写文件」两条为**窄拼写反向钉**（只钉 aiHistory|aiChatSession 变量名，
+//     换命名即绕过 → 假绿），已随契约变更退役 → 改为**正向注册点钉**（钉主进程落盘通道）。
+//   仍守住的硬红线：① aiChat 契约不变（messages 仍为第 2 参、单点调用）。
+section('F. 契约：aiChat 不变 + 历史落盘（v2.17 localStorage → v2.19 主进程）');
 // v2.17：第 3 参（工具开关）加入后，messages 仍是第 2 参 → 契约是**扩参不是改参**；
 //   且此时必须由渲染层决定下发（开关关着传 undefined → 主进程 normalizeRunOpts 关工具）。
 ok(runAiBody.includes('window.api.aiChat(aiBusyReqId, messages, aiChatOpts())'), 'aiChat 契约：messages 仍为第 2 参，第 3 参 = 工具开关', '');
 ok((runAiBody.match(/window\.api\.aiChat\(/g) || []).length === 1, 'runAi 内 aiChat 调用唯一（未新开旁路）', '');
 ok(R.includes("const AI_CHAT_LOG_KEY = 'glean-ai-chat-log-v1';"), 'v2.17：会话历史键 = glean-ai-chat-log-v1', '');
-ok(/localStorage\.setItem\(AI_CHAT_LOG_KEY/.test(R), '唯一落盘 = aiChatLogSave → localStorage', '');
-ok(!/window\.api\.[a-zA-Z]+\([^)]*(aiHistory|aiChatSession)/.test(R), '历史不流入任何 IPC', '');
-ok(!/writeFile\([^)]*(aiHistory|aiChatSession)/.test(R), '历史不写文件', '');
+// v2.17 localStorage 落盘仍在（渲染层接线批完成后随之迁移；届时本行转正向钉）。
+ok(/localStorage\.setItem\(AI_CHAT_LOG_KEY/.test(R), '[迁移中] 渲染层 localStorage 落盘（接线批后迁主进程）', '');
+const AIREG2 = readSrc('ai/index.js');
+ok(/ipcMain\.handle\('ai:session:save'/.test(AIREG2) && /ipcMain\.handle\('ai:session:list'/.test(AIREG2),
+  '历史落盘/读取走主进程 ai:session:save / ai:session:list 通道（原「历史不流入任何 IPC」钉已随契约变更退役）', '');
+ok(/ipcMain\.handle\('ai:session:clear'/.test(AIREG2),
+  '历史清空走主进程 ai:session:clear 通道（原「历史不写文件」钉已随契约变更退役）', '');
 
 // ---------- G ----------
 section('G. 只读作用域（通用问答）同样保留历史');

@@ -26,8 +26,21 @@ const { createNetTools } = require('../tools/net-tools');
 const { createToolRegistry } = require('../tools/registry');
 // v2.19 A 批 A · ③：上下文压缩（纯函数模块，轮原子性；见 ai/compact.js 头注）
 const { compactMessages } = require('./compact');
+// v2.19 A 批 B · ⑤：Trajectory 事件流（纯函数 + jsonl 落盘；见 ai/trace.js 头注）
+const { traceFilePath, appendEvent, readEvents, statsOf, exportText, querySessions: traceQuery } = require('./trace');
+// v2.19 A 批 B · ④：会话持久化与格式版本化（纯函数 + fs 读写；见 ai/session.js 头注）
+const {
+  SESSION_FORMAT_VERSION, readStore: sessReadStore, writeStore: sessWriteStore,
+  mergeSessions: sessMerge, deleteSession: sessDelete, migrateLegacy: sessMigrateLegacy,
+  clearStore: sessClearStore,
+  statsOfSessions, titleSourceText, fallbackTitle,
+} = require('./session');
 
 const CONFIG_FILE = 'ai-config.json';
+const TRACE_DIR = 'ai-traces';           // ⑤ 事件流落盘目录（userDataDir 下）
+const TRACE_MAX_BYTES = 2 * 1024 * 1024; // 单会话 jsonl 上限 2MB（超限停止追加，防无限增长）
+const SESSION_FILE = 'ai-sessions.json'; // ④ 会话落盘文件（userDataDir 下）
+
 
 // ---------- v2.15 M1：provider 预设表（纯常量 + 纯函数，不依赖 electron/settings，供门禁 new Function / require 直跑） ----------
 // 语义：ollama 为**本地** OpenAI 兼容端点，keyRequired=false（免 key 直连，且请求不附带 Authorization 头）；
@@ -205,6 +218,9 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
     //   禁止把 undefined 传进循环（历史坑：Number(null) === 0 曾把「未结算」显示成 0）。
     cfg.retryMax = normInt(cfg.retryMax, DEFAULT_RETRY_MAX, 0, HARD_RETRY_MAX);
     cfg.retryBackoffMs = normInt(cfg.retryBackoffMs, DEFAULT_RETRY_BACKOFF_MS, 0, HARD_RETRY_BACKOFF_MS);
+    // v2.19 A 批 B · ⑥：LLM 标题生成开关 —— **默认关**（开启 = 会额外消耗 token）。
+    //   仅显式 true 才算开启；老配置 undefined / 非布尔一律 false。
+    cfg.autoTitle = (cfg.autoTitle === true);
     return cfg;
   }
 
@@ -230,6 +246,7 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
       keyTail: c.keyTail || '',
       retryMax: c.retryMax,
       retryBackoffMs: c.retryBackoffMs,
+      autoTitle: c.autoTitle === true,
     };
   }
 
@@ -263,7 +280,24 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
     return b + '/v1/chat/completions';
   }
 
+  // v2.19 A 批 B · ⑤：把五相 ai:tool 事件落盘为 jsonl（v2.19_B_TRACE）
+  //   · sessionId 缺省用 reqId（渲染层后续可经 opts.sessionId 传入以归并到一会话）；
+  //   · 落盘的 ev 是**已脱敏**值（调用点已过 redactArgs），故正文不入未脱敏原文；
+  //   · 单会话超 TRACE_MAX_BYTES 停止追加（防无限增长）；失败静默（不阻断对话）。
+  function recordTrace(ev) {
+    try {
+      if (!ev || typeof ev !== 'object') return;
+      const sessionId = (typeof ev.sessionId === 'string' && ev.sessionId) ? ev.sessionId : (ev.reqId || 'default');
+      const dir = path.join(userDataDir(), TRACE_DIR);
+      const file = traceFilePath(dir, sessionId);
+      try { if (fs.statSync(file).size > TRACE_MAX_BYTES) return; } catch (_) { /* 文件不存在 = 首次 */ }
+      appendEvent(file, ev, { sessionId: sessionId });
+    } catch (_) { /* 落盘失败不影响对话 */ }
+  }
+
   function send(channel, data) {
+    // ⑤：五相 ai:tool 事件（call/await/result/denied/aborted，含页面发起路径）在此统一落盘
+    if (channel === 'ai:tool') recordTrace(data);
     const w = getWindow && getWindow();
     if (w && !w.isDestroyed()) {
       try { w.webContents.send(channel, data); } catch { /* 窗口正在销毁 */ }
@@ -1083,6 +1117,8 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
       // v2.19 A 批 A · ⑯：重试字段白名单（经 normInt 归一 + 上下界钳制，越界值被夹紧而非写脏）
       if (p.retryMax !== undefined) c.retryMax = normInt(p.retryMax, DEFAULT_RETRY_MAX, 0, HARD_RETRY_MAX);
       if (p.retryBackoffMs !== undefined) c.retryBackoffMs = normInt(p.retryBackoffMs, DEFAULT_RETRY_BACKOFF_MS, 0, HARD_RETRY_BACKOFF_MS);
+      // v2.19 A 批 B · ⑥：LLM 标题开关（仅布尔生效；非布尔忽略，防写脏）
+      if (typeof p.autoTitle === 'boolean') c.autoTitle = p.autoTitle;
       if (p.clearKey === true) { c.keyEncrypted = ''; c.keyTail = ''; c.savedAt = ''; }
       if (typeof p.apiKey === 'string' && p.apiKey.trim()) {
         const k = p.apiKey.trim();
@@ -1336,7 +1372,161 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
       return { ok: true, argsRaw: rec.args };
     });
 
-    log('已挂载（16 通道：config:get / providers / config:set / test / chat / abort / refs:pick / refs:read / mcp:server:get / set / ensureShim / copyConfig / probe / tool:approve / tool:detail / tools:catalog）');
+    // ---------- v2.19 A 批 B · ⑤：Trajectory 事件流读取 / 导出（只读，不新增工具） ----------
+    // 事件来源：recordTrace 落盘的 ai-traces/<sessionId>.jsonl（五相）。
+    const traceDir = () => path.join(userDataDir(), TRACE_DIR);
+    const listTraceSessions = () => {
+      try {
+        return fs.readdirSync(traceDir()).filter((f) => f.endsWith('.jsonl'))
+          .map((f) => f.slice(0, -6)).filter(Boolean);
+      } catch (_) { return []; }
+    };
+
+    // ai:trace:list —— 给 sessionId → 该会话五相事件；不给 → 全部会话概览（含计数与统计）
+    ipcMain.handle('ai:trace:list', (_e, opts) => {
+      const o = (opts && typeof opts === 'object') ? opts : {};
+      if (typeof o.sessionId === 'string' && o.sessionId) {
+        const r = readEvents(traceFilePath(traceDir(), o.sessionId));
+        return { ok: true, sessionId: o.sessionId, events: r.events, bad: r.bad };
+      }
+      const sessions = listTraceSessions().map((id) => {
+        const r = readEvents(traceFilePath(traceDir(), id));
+        return { sessionId: id, count: r.events.length, stats: statsOf(r.events) };
+      });
+      return { ok: true, sessions: sessions };
+    });
+
+    // ai:trace:export —— 导出某会话为 jsonl / md 文本（缺省 jsonl）
+    ipcMain.handle('ai:trace:export', (_e, opts) => {
+      const o = (opts && typeof opts === 'object') ? opts : {};
+      const sessionId = (typeof o.sessionId === 'string') ? o.sessionId : '';
+      const r = readEvents(traceFilePath(traceDir(), sessionId));
+      const format = (o.format === 'md') ? 'md' : 'jsonl';
+      return { ok: true, sessionId: sessionId, format: format, count: r.events.length, text: exportText(r.events, format) };
+    });
+
+    // ---------- v2.19 A 批 B · ④：会话持久化与格式版本化（主进程落盘；迁移既有 localStorage） ----------
+    //   契约变更：v2.17「不写文件」→ 本批主进程落盘（见 renderer.js:5155 契约注释，第 3 次改）。
+    const sessionFile = () => path.join(userDataDir(), SESSION_FILE);
+    const sessOk = (extra) => Object.assign({ ok: true, v: SESSION_FORMAT_VERSION }, extra || {});
+
+    // ai:session:list —— 列会话（opts.q 关键字 / opts.limit 截断；按 t1 倒序）
+    ipcMain.handle('ai:session:list', (_e, opts) => {
+      const o = (opts && typeof opts === 'object') ? opts : {};
+      const store = sessReadStore(sessionFile());
+      const limit = (typeof o.limit === 'number' && o.limit >= 0) ? o.limit : undefined;
+      const q = (typeof o.q === 'string' && o.q.trim()) ? o.q : '';
+      const list = traceQuery(store.sessions, q ? { q: q, limit: limit } : { limit: limit });
+      // ⑥：LLM 标题关时给缺省标题（fallbackTitle），保证列表始终可读
+      const withTitles = list.map((s) => Object.assign({}, s, {
+        title: (typeof s.title === 'string' && s.title) ? s.title : fallbackTitle(s),
+      }));
+      return sessOk({ count: withTitles.length, total: store.sessions.length, sessions: withTitles });
+    });
+
+    // ai:session:get —— 取单会话
+    ipcMain.handle('ai:session:get', (_e, id) => {
+      const store = sessReadStore(sessionFile());
+      const s = store.sessions.find((x) => x.id === id);
+      return s ? sessOk({ session: s }) : { ok: false, v: SESSION_FORMAT_VERSION, error: '无该会话：' + String(id) };
+    });
+
+    // ai:session:save —— upsert（同 id 取新）
+    ipcMain.handle('ai:session:save', (_e, session) => {
+      const store = sessReadStore(sessionFile());
+      const merged = sessMerge(store.sessions, [session]);
+      const w = sessWriteStore(sessionFile(), { sessions: merged });
+      return { ok: !!w, v: SESSION_FORMAT_VERSION, count: merged.length };
+    });
+
+    // ai:session:delete —— 按 id 删除
+    ipcMain.handle('ai:session:delete', (_e, id) => {
+      const store = sessReadStore(sessionFile());
+      const list = sessDelete(store.sessions, id);
+      const w = sessWriteStore(sessionFile(), { sessions: list });
+      return { ok: !!w, v: SESSION_FORMAT_VERSION, count: list.length };
+    });
+
+    // ai:session:migrate —— 迁移既有 localStorage v1 数组（与磁盘现存合并，同 id 取新）
+    ipcMain.handle('ai:session:migrate', (_e, legacyList) => {
+      const mg = sessMigrateLegacy(legacyList);
+      const store = sessReadStore(sessionFile());
+      const merged = sessMerge(store.sessions, mg.sessions);
+      const w = sessWriteStore(sessionFile(), { sessions: merged });
+      return { ok: !!w, v: SESSION_FORMAT_VERSION, migrated: mg.migrated, source: mg.source, count: merged.length };
+    });
+
+    // ---------- v2.19 A 批 B · ⑥：会话查询 / 统计 / 标题 ----------
+    //   查询（按关键字）由 ai:session:list({q}) 承担；此处补「统计」与「LLM 标题（默认关）」。
+    ipcMain.handle('ai:session:stats', (_e, opts) => {
+      const store = sessReadStore(sessionFile());
+      const sess = statsOfSessions(store.sessions);
+      // 轨迹侧汇总（⑤ 的 jsonl 索引）
+      let events = 0, failures = 0, denied = 0;
+      try {
+        for (const id of listTraceSessions()) {
+          const st = statsOf(readEvents(traceFilePath(traceDir(), id)).events);
+          events += st.total; failures += st.failures; denied += st.denied;
+        }
+      } catch (_) { /* 无轨迹目录 = 0 */ }
+      return { ok: true, v: SESSION_FORMAT_VERSION, sessions: sess, traces: { events: events, failures: failures, denied: denied } };
+    });
+
+    // ai:session:title —— LLM 生成标题；**默认关**（仅 autoTitle===true 或显式 force 才执行，会花 token）
+    ipcMain.handle('ai:session:title', async (_e, opts) => {
+      const o = (opts && typeof opts === 'object') ? opts : {};
+      const c = load();
+      if (o.force !== true && c.autoTitle !== true) {
+        return { ok: false, code: 1008, error: '标题生成默认关闭（开启后会额外消耗 token）。请在 AI 设置中开启「自动生成标题」，或显式传 force:true' };
+      }
+      const store = sessReadStore(sessionFile());
+      let session = null;
+      if (typeof o.sessionId === 'string') session = store.sessions.find((x) => x.id === o.sessionId) || null;
+      if (!session && Array.isArray(o.msgs)) session = { id: 'inline', msgs: o.msgs };
+      const src = titleSourceText(session, 1500);
+      if (!src) return { ok: false, code: 1001, error: '会话无可用于生成标题的内容' };
+      const url = endpointOf(c.baseUrl);
+      if (!url) return { ok: false, code: 1001, error: '请先填写接口地址（baseURL）' };
+      if (!c.model) return { ok: false, code: 1001, error: '请先填写模型名' };
+      const needKey = keyRequiredOf(c.provider);
+      let key = '';
+      try { key = getKey(); } catch (err) { if (needKey) return { ok: false, code: err.code || 1006, error: err.message }; key = ''; }
+      if (needKey && !key) return { ok: false, code: 1001, error: '请先填写 ApiKey' };
+      try {
+        const headers = { 'Content-Type': 'application/json' };
+        if (key) headers.Authorization = 'Bearer ' + key;
+        const res = await fetch(url, {
+          method: 'POST', headers,
+          body: JSON.stringify({
+            model: c.model, stream: false, max_tokens: 24,
+            messages: [
+              { role: 'system', content: '你是标题生成器。用不超过 12 个字概括下面这段对话的主题，只输出标题本身，不要引号、不要标点结尾。' },
+              { role: 'user', content: src },
+            ],
+          }),
+        });
+        if (!res.ok) {
+          let d = ''; try { d = (await res.text()).slice(0, 160); } catch {}
+          return { ok: false, code: 2002, error: 'HTTP ' + res.status + (d ? '：' + d : '') };
+        }
+        const j = await res.json();
+        const raw = (j && j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || '';
+        const title = String(raw).replace(/\s+/g, ' ').trim().slice(0, 40);
+        if (!title) return { ok: false, code: 2002, error: '模型未返回标题' };
+        return { ok: true, title: title, source: 'llm' };
+      } catch (err) {
+        return { ok: false, code: 2001, error: '连接失败：' + ((err && err.message) || String(err)) };
+      }
+    });
+
+    // ai:session:clear —— 原子清空全部会话（⑦ 破坏性操作：一次覆盖写空 store，**非逐条删**）
+    //   单通道语义完整、可原子断言；渲染层不必用循环重建事务语义（非原子 / 中途失败无回滚）。
+    ipcMain.handle('ai:session:clear', () => {
+      const w = sessWriteStore(sessionFile(), sessClearStore());
+      return { ok: !!w, v: SESSION_FORMAT_VERSION, count: 0 };
+    });
+
+    log('已挂载（26 通道：config:get / providers / config:set / test / chat / abort / refs:pick / refs:read / mcp:server:get / set / ensureShim / copyConfig / probe / tool:approve / tool:detail / tools:catalog / trace:list / trace:export / session:list / session:get / session:save / session:delete / session:migrate / session:stats / session:title / session:clear）');
   }
 
   // ---------- v2.18 M6（V18-05）：页面发起的工具执行（经审批闸门） ----------

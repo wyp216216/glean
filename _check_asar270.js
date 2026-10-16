@@ -53,7 +53,7 @@ const ASAR = process.argv[2] || pickLatestAsar();
 // 这类记 SKIP（验收挂起，出包后重跑转 PASS），不误报成 FAIL —— 与 M2 的处置口径一致。
 let driftFiles = [];
 try {
-  for (const f of ['main.js', 'preload.js', 'index.html', 'renderer.js', 'styles.css']) {
+  for (const f of ['main.js', 'preload.js', 'index.html', 'renderer.js', 'styles.css', 'ai/index.js']) {
     if (asar.extractFile(ASAR, f).toString('utf8') !== fs.readFileSync(f, 'utf8')) driftFiles.push(f);
   }
 } catch (e) { driftFiles = ['<读取失败: ' + e.message + '>']; }
@@ -397,9 +397,19 @@ ok((main.match(/ipcMain\.handle\(/g) || []).length === 33, 'main.js IPC 33 条�
   const wantAiChans = ['ai:abort', 'ai:chat', 'ai:config:get', 'ai:config:set',
     'ai:mcp:server:copyConfig', 'ai:mcp:server:ensureShim', 'ai:mcp:server:get', 'ai:mcp:server:probe',
     'ai:mcp:server:set', 'ai:providers', 'ai:refs:pick', 'ai:refs:read', 'ai:test',
-    'ai:tool:approve', 'ai:tool:detail', 'ai:tools:catalog'].sort();
-  ok(aiChans.length === 16 && aiChans.join('|') === wantAiChans.join('|'),
-    'ai/index.js 注册 16 条 IPC（逐通道精确核对）', String(aiChans.length) + ' 条');
+    'ai:tool:approve', 'ai:tool:detail', 'ai:tools:catalog',
+    // v2.19 A 批 B：⑤ trace:list/export（+2）· ④ session:list/get/save/delete/migrate（+5）· ⑥ session:stats/title（+2）· ⑦ session:clear（+1）
+    'ai:trace:list', 'ai:trace:export',
+    'ai:session:list', 'ai:session:get', 'ai:session:save', 'ai:session:delete', 'ai:session:migrate',
+    'ai:session:stats', 'ai:session:title', 'ai:session:clear'].sort();
+  // 产物快照早于源码（本批「先不出包」）→ asar 内 ai/index.js 仍是旧通道集，改记 SKIP（出包后重跑转 PASS）。
+  // 与 _check_asar270.js:197 的 index.html drift-aware 口径一致，断言不删、只挂起。
+  if (driftFiles.indexOf('ai/index.js') >= 0) {
+    sk('ai/index.js 注册 26 条 IPC（逐通道精确核对）', 'asar 内 ai/index.js 早于本批改动（先不出包）；出包后重跑转 PASS');
+  } else {
+    ok(aiChans.length === 26 && aiChans.join('|') === wantAiChans.join('|'),
+      'ai/index.js 注册 26 条 IPC（逐通道精确核对）', String(aiChans.length) + ' 条');
+  }
 }
 // 依赖闭包（v2.7 新增防线：白名单漏掉传递依赖 = 构建/测试/结构核验全绿、真跑到才炸）
 ok(['abort-controller', 'event-target-shim', 'base64-js', 'ieee754'].every((p) => list.includes('/node_modules/' + p + '/package.json')),

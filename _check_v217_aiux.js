@@ -114,7 +114,13 @@ section('C. 历史回看入口（问题 2）');
   ok(/mkBtn\('查看全文'/.test(R) && /mkBtn\('继续此会话'/.test(R) && /mkBtn\('删除'/.test(R), '三动作：查看全文 / 继续此会话 / 删除', '');
   ok(/aiChatLogClearAll\(\); toast\('已清空历史会话'\)/.test(R), '「清空全部历史」入口存在', '');
   ok(R.includes('openModal({ title: \'AI 历史会话\', body: wrap, hideOk: true'), '复用共享大弹窗（零新增弹层机制）', '');
-  ok(!/ai:chatlog|ai:history/.test(R + readSrc('preload.js')), '零新增 IPC 通道（历史走 localStorage）', '');
+  // v2.19 A 批 B 契约变更（本契约第 3 改）：会话历史由「渲染层 localStorage」改为「主进程 ai:session:* 落盘」。
+  // ★ 旧断言 `!/ai:chatlog|ai:history/` 是**窄拼写反向钉**（只钉两个拼写，换命名即绕过 → 假绿），
+  //   已随契约变更退役 → 改为**正向注册点钉**（钉主进程确实注册了历史落盘通道）。
+  //   渲染层改走该通道由「A 批 B 前端接线」批另配能力替身正钉。
+  const AIREG = readSrc('ai/index.js');
+  ok(/ipcMain\.handle\('ai:session:save'/.test(AIREG) && /ipcMain\.handle\('ai:session:migrate'/.test(AIREG),
+    '历史落盘走主进程 ai:session:* 通道（原「零新增 IPC 通道」钉已随契约变更退役）', '');
 }
 
 // ---------- D 直接写入（免确认）----------

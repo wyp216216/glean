@@ -4,7 +4,7 @@
  * 覆盖：
  *   A main.js `ipcMain.handle(` 计数仍 === 33（ai:providers 必须挂 ai/index.js 内 register）
  *   B provider 预设表 5 项齐全（openai/deepseek/moonshot/ollama/custom），ollama keyRequired===false
- *   C ai/index.js 静态：key 校验处走 `keyRequiredOf(c.provider)` 分支（ai:test 与 ai:chat 两处）
+ *   C ai/index.js 静态：key 校验处走 `keyRequiredOf(c.provider)` 分支（ai:test / ai:chat / ai:session:title 三处）
  *   D ai:config:set 白名单收 provider；publicCfg 增加 provider / keyRequired 两字段
  *   E preload.js 暴露 aiProviders → ai:providers
  *   F **真值单测**（起 createAi + 假 ipcMain + 假 fetch）：ollama（无 key）→ 发请求且不带 Authorization；
@@ -92,7 +92,7 @@ hasTeeth('B ollama keyRequired=false（改 true 即翻红）', (src) =>
 section('C. ai/index.js 静态：key 校验走 keyRequiredOf 分支');
 // ============================================================
 const needKeyCount = (src) => (src.match(/const needKey = keyRequiredOf\(c\.provider\)/g) || []).length;
-ok(needKeyCount(AI) === 2, 'C1 ★ ai:test 与 ai:chat 两处均 `const needKey = keyRequiredOf(c.provider)`', 'count=' + needKeyCount(AI));
+ok(needKeyCount(AI) === 3, 'C1 ★ key 校验三处均 `const needKey = keyRequiredOf(c.provider)`（ai:test / ai:chat / ai:session:title）', 'count=' + needKeyCount(AI));
 ok(/if \(needKey && !key\) return \{ ok: false, code: 1001, error: '请先填写 ApiKey' \}/.test(AI),
   "C2 ★ ai:test 分支：仅 needKey 时才报「请先填写 ApiKey」");
 ok(/if \(needKey && !key\) return \{ ok: false, code: 1001, error: '请先在 AI 设置里填写 ApiKey' \}/.test(AI),
@@ -103,7 +103,7 @@ ok(/if \(key\) headers\.Authorization = 'Bearer ' \+ key;/.test(AI)
   && !/headers: \{ 'Content-Type': 'application\/json', Authorization: 'Bearer ' \+ key \}/.test(AI),
   'C5 ★ Authorization 仅在 key 非空时附加（免 key provider 不带该头）');
 hasTeeth('C keyRequired 门控（摘掉一处即翻红）', (src) =>
-  (src.match(/const needKey = keyRequiredOf\(c\.provider\)/g) || []).length === 2
+  (src.match(/const needKey = keyRequiredOf\(c\.provider\)/g) || []).length === 3
   && /if \(needKey && !key\)/.test(src),
   AI, AI.replace(/const needKey = keyRequiredOf\(c\.provider\);/, 'const needKey = true;'));
 
