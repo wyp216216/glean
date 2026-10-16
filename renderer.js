@@ -4598,16 +4598,18 @@ function normalizeMode(v) {
 }
 // v2.19 B7（step4）：Ctrl+E 三档循环 preview → edit → markdown → preview（裁决 4）。
 const MODE_CYCLE = { preview: 'edit', edit: 'markdown', markdown: 'preview' };
-// v2.19 B7（step3）：文档模式两个具名谓词 —— 全仓禁裸判据（本文件仅此二处直接比较 mode）。
-//   isWritable()  可写档（编辑 / Markdown）：能保存、写入正文、有 CM 编辑器。
+// v2.19 B7（step3）：文档模式两个具名谓词 —— 全仓禁裸判据（本文件仅此二处直接比较档位值）。
+//   isWritable(m = mode)  可写档（编辑 / Markdown）：能保存、写入正文、有 CM 编辑器。
+//     ★ 参数化：入参 m 也走同一真源 —— requestMode 里判「目标档是否可写」时用 isWritable(m)，
+//       将来加第四档只改这一处，不会漏掉入参侧（B7 收口 ③）。
 //   isRichEdit()  富编辑档（仅编辑）：在可写之上叠全部「编辑增强」（斜杠 / 选区浮条 / 同步预览 /
 //                 语法提示 / 打字机 / 脑图对照 / 格式化快捷键）。Markdown 档剥的是编辑增强，不是写入能力。
-function isWritable() { return mode !== 'preview'; }
+function isWritable(m = mode) { return m !== 'preview'; }
 function isRichEdit() { return mode === 'edit'; }
 async function requestMode(m) {
   m = normalizeMode(m);
   if (modeInFlight || m === mode) return;
-  if (m !== 'preview' && !currentRel) {
+  if (isWritable(m) && !currentRel) {
     toast('先选一篇文档再切换编辑 / 源码模式');
     return;
   }

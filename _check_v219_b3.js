@@ -4,7 +4,7 @@
  * 覆盖（逐条对应 B7 六步实现顺序）：
  *   §S1 归一骨架：normalizeMode() 唯一真源 + setMode/requestMode 入口必经
  *   §S2 改名：文档 mode 域 'read' → 'preview'（全链路；AI 风险域 'read' 禁动）
- *   §S3 谓词拆分：isWritable() / isRichEdit() 两个具名函数（禁裸判据）
+ *   §S3 谓词拆分：isWritable(m = mode) / isRichEdit() 两个具名函数（禁裸判据；入参也走真源）
  *   §S4 三值：mode 取值域含 markdown + #mode-seg 三段 + .mode-thumb 三位 CSS
  *       + 裁定⑤/⑥ 写入能力不清零（气泡环 save / 命令面板插入 / #zen-save 随 isWritable + 语义注释钉）
  *   §G  同名异义守卫：文档 mode 用 'preview' 且 AI_TOOL_RISK_LEVELS 仍含 'read'
@@ -99,20 +99,23 @@ section('S3. 谓词拆分 isWritable() / isRichEdit()（step3 · 零行为变化
   ok(/function isRichEdit\s*\(/.test(RNC), 'S3-1 ★ 存在 isRichEdit() 函数');
   ok(cnt(RNC, 'function isWritable(') === 1 && cnt(RNC, 'function isRichEdit(') === 1,
     'S3-2 两谓词定义唯一（单一真源）');
-  ok(/function isWritable\(\) \{ return mode !== 'preview'; \}/.test(R),
-    'S3-3 isWritable() = mode !== \'preview\'（编辑 / Markdown 可写）');
+  ok(/function isWritable\(m = mode\) \{ return m !== 'preview'; \}/.test(R),
+    'S3-3 isWritable(m = mode) = 入参/全局同一真源（m !== \'preview\'，编辑 / Markdown 可写）');
   ok(/function isRichEdit\(\) \{ return mode === 'edit'; \}/.test(R),
     'S3-4 isRichEdit() = mode === \'edit\'（仅编辑叠增强）');
   // ★ 全仓零裸判据：codeOnly 后全局 mode 比较只剩两谓词体内各 1 处
   ok(cnt(RNC, "mode === 'edit'") === 1 && cnt(RNC, "mode !== 'edit'") === 0,
     'S3-5 ★ 裸 mode-edit 判据仅剩 isRichEdit() 内 1 处',
     'eqEdit=' + cnt(RNC, "mode === 'edit'") + ' neEdit=' + cnt(RNC, "mode !== 'edit'"));
-  ok(cnt(RNC, "mode === 'preview'") === 0 && cnt(RNC, "mode !== 'preview'") === 1,
-    'S3-6 ★ 裸 mode-preview 判据仅剩 isWritable() 内 1 处',
-    'eqPrev=' + cnt(RNC, "mode === 'preview'") + ' nePrev=' + cnt(RNC, "mode !== 'preview'"));
+  ok(cnt(RNC, "m !== 'preview'") === 1 && cnt(RNC, "mode !== 'preview'") === 0,
+    'S3-6 ★ 裸 preview 判据仅剩 isWritable() 体内 1 处（全局 mode 比较已清零）',
+    'm-1=' + cnt(RNC, "m !== 'preview'") + ' mode-0=' + cnt(RNC, "mode !== 'preview'"));
   ok(cnt(RNC, 'isWritable()') >= 20 && cnt(RNC, 'isRichEdit()') >= 12,
     'S3-7 ★ 调用面铺开（禁单点摆设）',
     'isWritable()=' + cnt(RNC, 'isWritable()') + ' isRichEdit()=' + cnt(RNC, 'isRichEdit()'));
+  ok(/if \(isWritable\(m\) && !currentRel\) \{/.test(R) && cnt(RNC, 'isWritable(m)') === 1,
+    'S3-8 ★ 入参侧也走真源：requestMode 用 isWritable(m)（加第四档不漏改）',
+    'cnt=' + cnt(RNC, 'isWritable(m)'));
 }
 
 /* ==========================================================================
@@ -196,11 +199,14 @@ section('Z. 有牙自证（原样 PASS / 变异 FAIL）');
     R, repAll(R, "const AI_TOOL_RISK_LEVELS = ['read', 'write', 'network', 'danger']", "const AI_TOOL_RISK_LEVELS = ['ro', 'write', 'network', 'danger']"));
   // step3：谓词体一旦被改坏 / 裸判据回潮 → 必 FAIL
   hasTeeth('S3-3 isWritable 判 preview',
-    (src) => /function isWritable\(\) \{ return mode !== 'preview'; \}/.test(src),
-    R, repAll(R, "function isWritable() { return mode !== 'preview'; }", "function isWritable() { return mode === 'edit'; }"));
+    (src) => /function isWritable\(m = mode\) \{ return m !== 'preview'; \}/.test(src),
+    R, repAll(R, "function isWritable(m = mode) { return m !== 'preview'; }", "function isWritable(m = mode) { return mode === 'edit'; }"));
   hasTeeth('S3-5 全仓零裸 mode-edit 判据',
     (src) => cnt(codeOnly(src), "mode === 'edit'") === 1,
     R, repAll(R, "function isRichEdit() { return mode === 'edit'; }", "function isRichEdit() { return mode === 'edit' || mode === 'edit'; }"));
+  hasTeeth('S3-8 入参侧走真源 isWritable(m)',
+    (src) => cnt(codeOnly(src), 'isWritable(m)') === 1,
+    R, repAll(R, "if (isWritable(m) && !currentRel) {", "if (m !== 'preview' && !currentRel) {"));
 
   // step4：三段 / 三值 / 循环
   hasTeeth('S4-0 归一白名单含 markdown',
