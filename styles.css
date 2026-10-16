@@ -2415,7 +2415,13 @@ body[data-zen] #toast { bottom: 32px; } /* v2.3 B5：zen 态堆叠容器整体�
   z-index: 22;
   transform: translateY(-100%);
   opacity: 0;
-  transition: transform 0.2s ease-out, opacity 0.2s ease-out;
+  /* v2.19 B-批1 B3：入场时长/曲线改走现役 Token（原硬写 `0.2s ease-out`）。
+     ★ 数值与 --motion-normal(200ms) 本就一致（0.2s == 200ms），本条是**同源化**而非行为修复——
+       真问题在「字面量 vs Token」的可维护性/主题一致性（02 动效区零字面量时长纪律）。
+       与 #topbar 收起（`--motion-normal var(--ease-inout)`，见本文件阅读态零 chrome 段）同源，
+       消掉「两条各按各的节奏过渡」的不同源隐患。**不用 --motion-fold**（那是栏折叠专属 240ms）。 */
+  transition: transform var(--motion-normal) var(--ease-inout),
+              opacity var(--motion-normal) var(--ease-inout);
   -webkit-app-region: drag; /* v2.2 #13：浮条本身可拖拽 */
 }
 #zen-bar button { -webkit-app-region: no-drag; } /* 浮条内按钮保持可点 */
