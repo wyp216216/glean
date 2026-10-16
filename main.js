@@ -2739,7 +2739,10 @@ function bootstrap() {
         //   `cloud:disable` / `cloud:forget` 通道在模块内部直接调 disableLocal / clearTrust。
       });
       aiMod.register(ipcMain);
-      diag('ai 模块已挂载（16 通道）');
+      // v2.19 顺手修（既有遗漏）：A 批B 已把 ai 通道从 16 增到 26（trace:2 + session:8 + clear:1 … 共 10 条），
+      //   本行 diag 摘要串当时漏改 → 与 ai/index.js 自身 log（已 26）及 _check_asar270.js 的「逐通道 26」断言不一致。
+      //   （_launch_check2180.sh 读的正是本行，会把陈旧值 16 固化进验收，故随 2.19 出包一并订正。）
+      diag('ai 模块已挂载（26 通道）');
 
       // ---------- v2.10 块 A：库内 glean-ai/ Agent/Skill 库（ai/agents.js，只读白名单 + safeJoin） ----------
       require('./ai/agents').createAgents({

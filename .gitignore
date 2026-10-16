@@ -36,3 +36,6 @@ npm-debug.log*
 # v1.x 时代的一次性抽取脚本（已留在本地，不入库）
 /_extract_md_*.js
 /_extract_wb_*.js
+
+# Python 编译缓存（scripts/build/ 下 .py 脚本被跑过就会生成）
+__pycache__/
