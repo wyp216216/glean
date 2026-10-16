@@ -43,8 +43,13 @@ mkdir -p "$PROFILE"
 export NODE_PATH=C:/Users/71941/.workbuddy/binaries/node/workspace/node_modules
 
 # 1) 起 app（隔离 profile + 端口可配）
+#    可选：PROBE_INSPECT_PORT=<n> → 给**主进程**开 Node inspector。
+#      ★ --inspect=<n> 必须放在 app 路径（.）之前，放后面不生效（实测）。
+#      用途（v2.19 B6）：主进程侧桩掉 shell.showItemInFolder，才能在不弹资源管理器的前提下取 ok:true。
+INSPECT_FLAG=""
+if [ -n "${PROBE_INSPECT_PORT:-}" ]; then INSPECT_FLAG="--inspect=${PROBE_INSPECT_PORT}"; fi
 env -u ELECTRON_RUN_AS_NODE -u NODE_OPTIONS \
-  D:/project/excerpt-reader/node_modules/electron/dist/electron.exe . \
+  D:/project/excerpt-reader/node_modules/electron/dist/electron.exe $INSPECT_FLAG . \
   --remote-debugging-port="$PORT" --no-sandbox --user-data-dir="$PROFILE" \
   > build-tmp/_probe_app.out 2>&1 &
 APP_PID=$!
