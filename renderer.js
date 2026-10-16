@@ -5143,8 +5143,9 @@ let aiStreamHandler = null;
 //   收尾置 null：避免旧请求的手柄继续响应同通道事件（reqId 亦二次过滤，双保险）。
 let aiToolHandler = null;
 
-// v2.15 第 2 件：AI 会话历史（**纯内存，不落盘**——不新增 IPC；只记最终文本，
+// v2.15 第 2 件：AI 会话历史（**运行期纯内存工作集**——`aiHistory` 只记最终文本，
 //   不记 tool_calls/工具轨迹，否则重放历史会把工具调用一起重放）。
+//   ★ v2.19 A 批B：`aiHistory` 仍为纯内存工作集，但会话收尾时 mirror 到主进程 store（见下方 CHATLOG 区 / aiChatLogPersist）。
 //   上限 20 轮（= 40 条：每轮 user + assistant），超出从最早丢（剪枝后再拼 messages）。
 const AI_HISTORY_MAX_ROUNDS = 20;
 const AI_HISTORY_MAX_MSGS = AI_HISTORY_MAX_ROUNDS * 2;
@@ -6096,7 +6097,8 @@ function reviewExit(restoreDoc) {
 }
 // ==================================================================
 // v2.17：历史会话弹层（复用共享大弹窗；列表 → 查看全文 / 继续此会话 / 删除）
-//   数据源 = localStorage（见上方 v2.17_CHATLOG 区）；不新增 IPC、不写文件。
+//   数据源 = **主进程** ai:session:*（见上方 v2.17_CHATLOG 区 + 区外 async 薄封装 aiChatLogRemoteList）；
+//   本弹层只读列举，写盘/清空都在主进程（渲染层零 fs）。
 function aiHistTime(ts) {
   try {
     return new Date(ts).toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });

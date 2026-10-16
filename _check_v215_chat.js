@@ -7,8 +7,8 @@
  *   C 历史累积挂在**请求成功之后**（失败 / 中止不进历史）；只记最终文本
  *   D 剪枝：先剪到最近 ≤20 轮再拼（纯函数实跑 + 上限常量核对）
  *   E 「新会话」按钮：index.html 在 .ai-head 内 + renderer.js 有绑定（清历史 + 清日志 + toast）
- *   F 契约：aiChat messages 仍为第 2 参；会话历史**只落 localStorage**（v2.17 契约变更：
- *     原「纯内存不落盘」按用户需求改为「本地留档可回看」，仍不走 IPC、不写文件）
+ *   F 契约：aiChat messages 仍为第 2 参；会话历史落盘（v2.17「本地留档 localStorage」→
+ *     **v2.19 A 批B「主进程 ai:session:* 落盘」**：仍不走 aiChat 通道，但**已走 IPC = ai:session:save/clear**）
  *   G 只读作用域（通用问答）同样保留历史：累积语句不在 readonly 守卫内
  *   H 有牙自证
  *
