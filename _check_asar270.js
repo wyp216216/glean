@@ -190,14 +190,14 @@ ok(/id="cmd-palette"/.test(html) && /id="cmd-trigger"/.test(html) && /\.cmd-pale
   '★ FAB 能力替身：Ctrl+K 命令面板（#cmd-trigger / #cmd-palette）三处齐备，12 项入口零丢失');
 
 // 四级 C：v2.4 F1 日记 + wiki + F2 脑图（保持项）
-// v2.9 P2：日记入口从 .view-toggle 迁到 #type-dock 第一行（UI 规范块 E §E1），此锚随之内翻——
+// v2.9 P2：日记入口从 .view-toggle 迁出；★ v2.19 B1：入口升为 rail「日记」直选标签（#type-dock 中间面板已整族退役）。
 // 「独立按钮」不再存在，但 v2.4 F1 的日记能力（renderDiary / diaryList / DEFAULT_DIARY_TPL）一条没少，
 // 由下一行继续守着。版本留痕：_check_asar240/250/260.js 的同名正向断言保持不动。
 // 该断言查的是「源码新鲜度」（源码里没了 ≠ 旧快照里也没了）——产物快照早于本批 index.html 改动时记 SKIP。
 if (driftFiles.indexOf('index.html') >= 0) {
-  sk('HTML 已移除独立日记按钮（v2.9 P2 入口迁 #type-dock）', 'asar 的 index.html 早于本批改动；出包后重跑转 PASS');
+  sk('HTML 已移除独立日记按钮（入口已归 rail「日记」直选标签）', 'asar 的 index.html 早于本批改动；出包后重跑转 PASS');
 } else {
-  ok(!/btn-view-diary/.test(html), 'HTML 已移除独立日记按钮（v2.9 P2 入口迁 #type-dock，能力保留见下行）');
+  ok(!/btn-view-diary/.test(html), 'HTML 已移除独立日记按钮（入口已归 rail「日记」直选标签，能力保留见下行）');
 }
 ok(/renderDiary/.test(ren) && /diaryList/.test(ren) && /DEFAULT_DIARY_TPL/.test(ren), '日记视图三件');
 ok(/a\.wikilink/.test(css) && /wikilink/.test(main), 'wikilink 样式 + 主进程扩展');
@@ -460,9 +460,20 @@ ok(/type: 'diary'/.test(main) && /type: 'note'/.test(main) && /type: 'meeting'/.
 // v2.9 P2：待办升为第四类型（E1）→ typePaths 默认值从三键扩到四键 todo: '待办'。
 ok(/typePaths: \{ diary: '日记', note: '笔记', meeting: '会议', todo: '待办' \}/.test(main),
   'R3 typePaths 默认四键（v2.9 P2 待办升为第四类型）');
-ok(/const TYPE_DEFS = \[/.test(ren) && /function renderTypeDock\(\)/.test(ren) && /function editTypePath\(key\)/.test(ren),
-  'R3 类型工具列渲染 + 路径编辑');
-ok(/id="type-dock"/.test(html) && /\.type-dock \{/.test(css), 'R3 类型工具列骨架 + 样式');
+// ★ v2.19 B1：类型工具列 → 类型操作条（#type-ops + renderTypeOps）。断言随实现搬家；
+//   产物快照早于本批改动时按本文件惯例记 SKIP（出包后重跑转 PASS），不误报 FAIL。
+const R3_REN_OK = /const TYPE_DEFS = \[/.test(ren) && /function renderTypeOps\(\)/.test(ren) && /function editTypePath\(key\)/.test(ren);
+if (driftFiles.indexOf('renderer.js') >= 0) {
+  sk('R3 类型操作条渲染 + 路径编辑（B1 换锚 renderTypeOps）', 'asar 的 renderer.js 早于本批改动；出包后重跑转 PASS');
+} else {
+  ok(R3_REN_OK, 'R3 类型操作条渲染 + 路径编辑（renderTypeOps + editTypePath）');
+}
+const R3_HTML_OK = /id="type-ops"/.test(html) && /\.type-ops \{/.test(css);
+if (driftFiles.indexOf('index.html') >= 0) {
+  sk('R3 类型操作条骨架 + 样式（B1 换锚 #type-ops）', 'asar 的 index.html 早于本批改动；出包后重跑转 PASS');
+} else {
+  ok(R3_HTML_OK, 'R3 类型操作条骨架 + 样式（#type-ops）');
+}
 ok(/parent = typePathOf\(tpl\.type\); ensureDir = true;/.test(ren), 'R3 模板新建落类型归档路径');
 ok(/fs\.mkdirSync\(dirAbs, \{ recursive: true \}\)/.test(main) && /if \(!ensureDir\)/.test(main),
   'R3 ensureDir 参数化（保留「目录不存在即拒绝」原语义）');

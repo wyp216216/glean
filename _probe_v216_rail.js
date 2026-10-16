@@ -21,6 +21,13 @@
  *   M （--expect-level N）老状态迁移校验
  *   G 清理：库 / 视图 / 文档 / 档位复原 + **磁盘态复核**（本探针会持久化 → 收尾必须查盘并复原）
  *
+ * ★ v2.19 B1 迁移：T3「类型速记」档（#type-pane / #type-dock / .type-row）整族退役 ——
+ *   rail 由 5 标签扩为 **8 标签**（docs / search / diary / note / meeting / todo / recent / ai），
+ *   四类内容视图升为 **rail 直选标签**（属 T1 内容档，点标签 = 预置 view = key，不经中间面板）。
+ *   本探针随之搬家（一条不删）：X3b / X-E 段改锚 `#type-ops`；X-E 段改为**反向钉**（types 档不可达：
+ *   persist({sideTab:'types'}) 被 RAIL_TABS 白名单归一回落 docs）+ 四类标签直选正/反向钉；
+ *   X16 End 尾项 recent → **ai**（8 标签尾项）；X23 互斥清单 `#type-pane/#type-dock` → `#type-ops`。
+ *
  * ── 运行配方 ────────────────────────────────────────────────────────────
  *   1) env -u NODE_OPTIONS -u ELECTRON_RUN_AS_NODE 起 app；**起 app 与跑探针放同一条 bash 命令**
  *   2) 启动必须带 `--remote-debugging-port=9333`
@@ -369,7 +376,7 @@ const CTRL_BACKSLASH = "document.dispatchEvent(new KeyboardEvent('keydown',{key:
   const setSideTab = (id) => ev("(function(){persist({sideTab:" + JSON.stringify(id) + ",sidebarLevel:0,sidebarCollapsed:false});applyCollapse();return 1;})()");
   // 在目标元素上派发 keydown（焦点先落到该元素；返回聚焦后 activeElement 的 data-tab）
   const fireKey = (sel, k) => ev("(function(){var e=document.querySelector(" + JSON.stringify(sel) + ");if(!e)return 'NOEL';e.focus();e.dispatchEvent(new KeyboardEvent('keydown',{key:" + JSON.stringify(k) + ",bubbles:true,cancelable:true}));var a=document.activeElement;return (a&&a.dataset&&a.dataset.tab)?a.dataset.tab:(a===e?'SELF':(a?a.tagName:'NULL'));})()");
-  const paneState = () => ev("(function(){return JSON.stringify({tab:settings.sideTab,sideTools:getComputedStyle(document.getElementById('side-tools')).display,typeDock:getComputedStyle(document.getElementById('type-dock')).display,sp:getComputedStyle(document.getElementById('search-pane')).display,tree:getComputedStyle(document.getElementById('tree')).display,body:document.body.classList.contains('side-tab-search')});})()");
+  const paneState = () => ev("(function(){return JSON.stringify({tab:settings.sideTab,sideTools:getComputedStyle(document.getElementById('side-tools')).display,typeOps:getComputedStyle(document.getElementById('type-ops')).display,sp:getComputedStyle(document.getElementById('search-pane')).display,tree:getComputedStyle(document.getElementById('tree')).display,body:document.body.classList.contains('side-tab-search')});})()");
 
   // X-A：面板互斥切换（验收判据 = 旧面板 display:none，切回原样恢复、无叠加/无丢失）
   await setSideTab('docs'); await sleep(250);
@@ -380,9 +387,9 @@ const CTRL_BACKSLASH = "document.dispatchEvent(new KeyboardEvent('keydown',{key:
   const A1 = JSON.parse(await paneState());
   ok(A1.tab === 'search' && A1.body === true, 'X2 ★ 点 rail「搜索」标签 → settings.sideTab=search + body.side-tab-search', 'tab=' + A1.tab);
   ok(A1.sp !== 'none', 'X3 ★ T2 档：#search-pane 可见', 'display=' + A1.sp);
-  ok(A1.sideTools === 'none' && A1.typeDock === 'none' && A1.tree === 'none',
-    'X3b ★ T2 档：旧面板（#side-tools / #type-dock / #tree）display:none —— **互斥而非叠加**（M2 验收判据）',
-    'sideTools=' + A1.sideTools + ' typeDock=' + A1.typeDock + ' tree=' + A1.tree);
+  ok(A1.sideTools === 'none' && A1.typeOps === 'none' && A1.tree === 'none',
+    'X3b ★ T2 档：T1 内容（#side-tools / #type-ops / #tree）display:none —— **互斥而非叠加**（M2 验收判据）',
+    'sideTools=' + A1.sideTools + ' typeOps=' + A1.typeOps + ' tree=' + A1.tree);
   // 搜索面板内容：输入 → 结果（文档名搜索，无新 IPC）
   const sx = await ev("(function(){var i=document.querySelector('#search-pane .search-pane-input');if(!i)return 'NOIN';i.value='a';i.dispatchEvent(new Event('input'));return 1;})()");
   await sleep(450);
@@ -448,7 +455,9 @@ const CTRL_BACKSLASH = "document.dispatchEvent(new KeyboardEvent('keydown',{key:
   const kend = await fireKey('#activity-rail .rail-tab[data-tab="docs"]', 'End');
   // v2.18 M3：RAIL_TABS 增第 3 项 types（原 M2 只有 docs/search 时是 search）。
   // v2.18 T4：再增第 4 项 recent → End 跳尾落到 recent（迁移项：原期望 types）。
-  ok(khome === 'docs' && kend === 'recent', 'X16 ★ Home 跳首（docs）/ End 跳尾（recent，T4 第 4 标签）', 'home=' + khome + ' end=' + kend);
+  // v2.19 B1：T3 types 退役 + 四类内容标签（diary/note/meeting/todo）升为 rail 直选 + T6 ai →
+  //   rail 恰 8 项、尾项 = ai ⇒ End 跳尾落到 ai（迁移项：原期望 recent）。
+  ok(khome === 'docs' && kend === 'ai', 'X16 ★ Home 跳首（docs）/ End 跳尾（ai，8 标签尾项）', 'home=' + khome + ' end=' + kend);
   const beforeEnter = await sideTabNow();
   await fireKey('#activity-rail .rail-tab[data-tab="search"]', 'Enter');
   await sleep(400);
@@ -533,49 +542,49 @@ const CTRL_BACKSLASH = "document.dispatchEvent(new KeyboardEvent('keydown',{key:
   await setSideTab('docs'); await sleep(300);
 
   // ========================================================================
-  console.log('\n--- X-E. ★ v2.18 M3：T3 类型速记面板（#type-pane）三路互斥 + 类型行点击回切标签 ---');
-  const t3state = () => ev("(function(){var g=function(id){var e=document.getElementById(id);return e?getComputedStyle(e).display:'NOEL';};return JSON.stringify({tab:settings.sideTab,typePane:g('type-pane'),typeDock:g('type-dock'),sideTools:g('side-tools'),sp:g('search-pane'),tree:g('tree'),todo:g('todo-pane'),list:g('list'),bodyTypes:document.body.classList.contains('side-tab-types'),bodySearch:document.body.classList.contains('side-tab-search'),rows:document.querySelectorAll('#type-dock .type-row').length});})()");
+  console.log('\n--- X-E. ★ v2.19 B1：T3「类型速记」档已退役（反向钉）+ 四类内容标签直选 ---');
+  const t3state = () => ev("(function(){var g=function(id){var e=document.getElementById(id);return e?getComputedStyle(e).display:'NOEL';};return JSON.stringify({tab:settings.sideTab,view:view,sideTools:g('side-tools'),typeOps:g('type-ops'),sp:g('search-pane'),tree:g('tree'),todo:g('todo-pane'),list:g('list'),bodyTypes:document.body.classList.contains('side-tab-types'),bodySearch:document.body.classList.contains('side-tab-search'),paneGone:!document.getElementById('type-pane'),dockGone:!document.getElementById('type-dock'),railIds:Array.prototype.map.call(document.querySelectorAll('#activity-rail .rail-tab'),function(b){return b.dataset.tab;})});})()");
   await send('Page.bringToFront', {});
+  // ① 反向钉：types 已不在 rail 白名单 → persist 后归一回落 docs（退役的 T3 档不可达）
   await setSideTab('types'); await sleep(320);
   const T3 = JSON.parse(await t3state());
-  console.log('  [diag T3] ' + J(T3));
-  ok(T3.tab === 'types' && T3.bodyTypes === true && T3.bodySearch === false,
-    'X18 ★ 切 T3 类型速记档：settings.sideTab=types + body.side-tab-types（且无 side-tab-search 残留）', J(T3));
-  ok(T3.typePane !== 'none' && T3.rows === 4,
-    'X18b ★ T3 档：#type-pane 可见 + #type-dock 恰 4 行（搬迁后容器仍 4 行）', 'typePane=' + T3.typePane + ' rows=' + T3.rows);
-  ok(T3.typeDock !== 'none' && T3.sideTools === 'none' && T3.sp === 'none' && T3.tree === 'none',
-    'X18c ★ T3 档互斥：T1 内容（#side-tools/#tree）+ #search-pane 隐藏；#type-dock **可见**（T3 面板内容，只隐包容器）',
-    'typeDock=' + T3.typeDock + ' sideTools=' + T3.sideTools + ' searchPane=' + T3.sp + ' tree=' + T3.tree);
-  // X3c（清单 §7.1 裁决要求）：T3 档下 #type-dock 内 .type-row 恰 4 条**且全部实测可见**（boundingRect > 0）
-  //   —— 防「#type-dock 被 T3 档规则隐掉 → T3 面板空白」这一实测缺陷回流（静态侧由 H5c-b 反向钉住）。
-  const rowsVis = JSON.parse(await ev("(function(){var rs=document.querySelectorAll('#type-dock .type-row');var vis=0;Array.prototype.forEach.call(rs,function(r){var b=r.getBoundingClientRect();if(b.width>0&&b.height>0)vis++;});return JSON.stringify({n:rs.length,vis:vis});})()"));
-  ok(rowsVis.n === 4 && rowsVis.vis === 4,
-    'X3c ★ M3：T3 档下 #type-dock 内 .type-row 恰 4 条且全部实测可见（boundingRect > 0）—— 防「T3 面板空白」回流',
-    'n=' + rowsVis.n + ' visible=' + rowsVis.vis);
-  await setSideTab('docs'); await sleep(320);
-  const T1b = JSON.parse(await t3state());
-  ok(T1b.tab === 'docs' && T1b.typePane === 'none' && T1b.sideTools !== 'none' && T1b.bodyTypes === false,
-    'X18d ★ 切回 T1：T1 内容恢复 + #type-pane 复隐（无叠加 / 无 body class 残留）',
-    'typePane=' + T1b.typePane + ' sideTools=' + T1b.sideTools);
-  // ★ 核心契约（清单 §3.3）：T3 档下点类型行 → 标签自动回切 docs
-  //   （#list/#todo-pane 属 T1 内容，T3 档下被互斥隐藏 ⇒ 不回切则用户点类型行「面板看着没反应」）
-  await setSideTab('types'); await sleep(320);
-  const rowClick = await ev("(function(){var r=document.querySelector('#type-dock .type-row');if(!r)return 'NOROW';r.click();return 1;})()");
-  await sleep(600);
-  const T3c = JSON.parse(await t3state());
-  console.log('  [diag T3 回切] ' + J(T3c));
-  ok(rowClick === 1 && T3c.tab === 'docs' && T3c.bodyTypes === false,
-    'X19 ★ v2.18 M3 核心契约：T3 档下点类型行 → settings.sideTab 自动回切 docs（body.side-tab-types 清）', J(T3c));
-  ok(T3c.list !== 'none',
-    'X19b ★ 回切后目标面板实际可见（首行「日记」→ #list；不回切则 T1 内容被互斥隐藏 → 点行「没反应」）',
-    'list=' + T3c.list + ' todo=' + T3c.todo + ' tree=' + T3c.tree);
+  console.log('  [diag T3 退役] ' + J(T3));
+  ok(T3.paneGone === true && T3.dockGone === true && T3.bodyTypes === false,
+    'X18 ★ v2.19 B1 反向钉：T3「类型速记」整族退役（#type-pane / #type-dock 已从 DOM 删除，无 body.side-tab-types）', J(T3));
+  ok(T3.tab === 'docs' && T3.railIds.length === 8 && T3.railIds.indexOf('types') < 0,
+    'X18b ★ 反向钉：persist({sideTab:"types"}) 被 RAIL_TABS 白名单归一回落到 docs（rail 恰 8 标签且不含 types）',
+    'tab=' + T3.tab + ' rail=' + J(T3.railIds));
+  ok(T3.sideTools !== 'none' && T3.tree !== 'none' && T3.typeOps === 'none',
+    'X18c ★ 回落 docs 后 T1 内容可见（#side-tools / #tree）；#type-ops 因 view 非四类而 hidden（不占位）',
+    'sideTools=' + T3.sideTools + ' tree=' + T3.tree + ' typeOps=' + T3.typeOps);
+  // ② 四类内容标签直选：点 rail「日记」→ sideTab=diary（属 T1 内容档）+ view 预置 + 操作条可见
+  await setSideTab('docs'); await sleep(250);
+  await clickTab('diary'); await sleep(400);
+  const D1 = JSON.parse(await t3state());
+  console.log('  [diag 点日记标签] ' + J(D1));
+  ok(D1.tab === 'diary' && D1.view === 'diary' && D1.bodyTypes === false && D1.typeOps !== 'none',
+    'X18d ★ 点 rail「日记」标签 → settings.sideTab=diary + view 预置 diary + #type-ops 可见（属 T1 内容档，无 body class）', J(D1));
+  // ③ docs 式：四类标签 =「T1 内容可见 + 预置 view = key」，不经中间面板；点「待办」→ #todo-pane
+  await clickTab('todo'); await sleep(400);
+  const D2 = JSON.parse(await t3state());
+  console.log('  [diag 点待办标签] ' + J(D2));
+  ok(D2.tab === 'todo' && D2.view === 'todo' && D2.todo !== 'none' && D2.sideTools !== 'none',
+    'X19 ★ 点 rail「待办事项」标签 → sideTab=todo + view=todo + #todo-pane 可见（docs 式：不经中间面板）', J(D2));
+  ok(D2.railIds.indexOf('todo') >= 0 && D2.railIds.indexOf('note') >= 0 && D2.railIds.indexOf('meeting') >= 0 && D2.railIds.indexOf('diary') >= 0,
+    'X19b ★ 四类内容标签（diary / note / meeting / todo）均落在 rail 直选标签上（不再有 .type-row 中间层）',
+    'rail=' + J(D2.railIds));
+  // ④ 复原：点回「文档」标签
+  await clickTab('docs'); await sleep(400);
+  const DBack = JSON.parse(await t3state());
+  ok(DBack.tab === 'docs' && DBack.sideTools !== 'none' && DBack.bodyTypes === false,
+    'X19c ★ 点 rail「文档」标签回 docs：T1 内容恢复、无 body.side-tab-types 残留', 'tab=' + DBack.tab + ' sideTools=' + DBack.sideTools);
   await setSideTab('docs'); await sleep(300);
 
   // ========================================================================
   console.log('\n--- X-E. ★ v2.18 T4：T4「最近」面板（rail 第 4 标签 + 两分组卡片列）---');
   // 前提态四段式：读原态 → 建立前提 → 断言前提成立 → 测量 → 复原 → 断言已复原。
   const REC_ORIG = JSON.parse(await ev("(function(){return JSON.stringify({recent:(settings.recentDocs||[]).slice(0,40),pinned:(settings.pinnedDocs||[]).slice(0,40),sideTab:settings.sideTab});})()"));
-  const recentState = () => ev("(function(){var p=document.getElementById('recent-pane');var groups=p?p.querySelectorAll('.recent-group'):[];var heads=p?p.querySelectorAll('.recent-group-head'):[];var cards=p?p.querySelectorAll('.item'):[];var pins=p?p.querySelectorAll('.pinbtn'):[];return JSON.stringify({exist:!!p,disp:p?getComputedStyle(p).display:'NOEL',sideTab:settings.sideTab,bodyCls:document.body.classList.contains('side-tab-recent'),groups:groups.length,heads:Array.prototype.map.call(heads,function(h){return h.textContent;}),cards:cards.length,pins:pins.length,sideTools:getComputedStyle(document.getElementById('side-tools')).display,typePane:getComputedStyle(document.getElementById('type-pane')).display,sp:getComputedStyle(document.getElementById('search-pane')).display,typeDock:getComputedStyle(document.getElementById('type-dock')).display,tree:getComputedStyle(document.getElementById('tree')).display});})()");
+  const recentState = () => ev("(function(){var p=document.getElementById('recent-pane');var groups=p?p.querySelectorAll('.recent-group'):[];var heads=p?p.querySelectorAll('.recent-group-head'):[];var cards=p?p.querySelectorAll('.item'):[];var pins=p?p.querySelectorAll('.pinbtn'):[];return JSON.stringify({exist:!!p,disp:p?getComputedStyle(p).display:'NOEL',sideTab:settings.sideTab,bodyCls:document.body.classList.contains('side-tab-recent'),groups:groups.length,heads:Array.prototype.map.call(heads,function(h){return h.textContent;}),cards:cards.length,pins:pins.length,sideTools:getComputedStyle(document.getElementById('side-tools')).display,typeOps:getComputedStyle(document.getElementById('type-ops')).display,sp:getComputedStyle(document.getElementById('search-pane')).display,tree:getComputedStyle(document.getElementById('tree')).display});})()");
 
   // 前提：造两条 recent 记录（当前库 + 真实存在的 rel）+ 一条 pinned
   //   ★ 数据源用全局 items（excerpts:list；flatFiles 来自 tree:list、**无 file 字段**——首版探针踩到 undefined seed）。
@@ -603,10 +612,10 @@ const CTRL_BACKSLASH = "document.dispatchEvent(new KeyboardEvent('keydown',{key:
     'X22 ★ 卡片数 = 置顶(1) + 最近(2) = 3（置顶项**仍在**最近区，两区故意重复）；每卡一个 .pinbtn',
     'cards=' + T4.cards + ' pins=' + T4.pins);
 
-  // X23：四路互斥 —— T4 档下 T1 内容 + #type-pane + #search-pane + #type-dock 全隐
-  ok(T4.sideTools === 'none' && T4.typePane === 'none' && T4.sp === 'none' && T4.typeDock === 'none' && T4.tree === 'none',
-    'X23 ★ T4 档互斥：T1 内容（#side-tools/#tree）+ #type-pane + #search-pane + #type-dock 全隐藏（四路互斥非叠加）',
-    'sideTools=' + T4.sideTools + ' typePane=' + T4.typePane + ' sp=' + T4.sp + ' typeDock=' + T4.typeDock + ' tree=' + T4.tree);
+  // X23：四路互斥 —— T4 档下 T1 内容 + #type-ops + #search-pane 全隐
+  ok(T4.sideTools === 'none' && T4.typeOps === 'none' && T4.sp === 'none' && T4.tree === 'none',
+    'X23 ★ T4 档互斥：T1 内容（#side-tools / #type-ops / #tree）+ #search-pane 全隐藏（互斥非叠加）',
+    'sideTools=' + T4.sideTools + ' typeOps=' + T4.typeOps + ' sp=' + T4.sp + ' tree=' + T4.tree);
 
   // X24：置顶按钮 hover 浮现（默认 opacity:0 + pointer-events:none；hover 后可视）
   //   ★ 被测对象必须选**未置顶**的卡（`.pinbtn:not(.on)`）—— 已置顶的 .pinbtn 走 `.on` 常显规则（opacity:1），
@@ -692,7 +701,7 @@ const CTRL_BACKSLASH = "document.dispatchEvent(new KeyboardEvent('keydown',{key:
     disk ? ('lv=' + disk.sidebarLevel + '/' + origLevel + ' sideTab=' + J(disk.sideTab) + '/' + J(origSideTab)) : '(磁盘不可读)');
 
   console.log('\n============================================');
-  console.log('  v2.18 M1/M2 rail + 文档悬停浮层 + T2 搜索面板 + 库入口 + 键盘模型真机探针：' + pass + ' 通过 / ' + fail + ' 失败');
+  console.log('  v2.19 B1 rail（8 标签）+ 文档悬停浮层 + T2 搜索面板 + 库入口 + 键盘模型真机探针：' + pass + ' 通过 / ' + fail + ' 失败');
   if (fail) { console.log('失败项：'); fails.forEach((f) => console.log('  - ' + f)); }
   console.log('============================================');
   ws.close();

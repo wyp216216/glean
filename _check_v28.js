@@ -142,12 +142,14 @@ ok(!/body\[data-theme='[a-z]+'\]\s+\.item\b/.test(S) && !/\.item[^{]*\{[^}]*rgba
 ok(/\.node:hover \{ background: var\(--accent-soft\); \}/.test(S), '#8 目录树 .node 保持行样式（不改卡片）');
 
 console.log('\n  --- A8. #4 待办独立视图（规范五） ---');
-// v2.9 P2 修订：#btn-view-todo 已按 UI 规范 E1 从 .view-toggle 第四档迁入 #type-dock 第四行。
+// v2.9 P2 修订：#btn-view-todo 已按 UI 规范 E1 从 .view-toggle 第四档迁出。
+//   ★ v2.19 B1：入口升为 rail「待办事项」直选标签（#type-dock 四行中间面板已整族退役）。
 // 断言强度保持：入口必须**存在且唯一**（不在旧位置、在新位置）+ 容器 #todo-pane 不变。
 ok(!H.includes('id="btn-view-todo"') && H.includes('id="todo-pane"'),
   '#4/#v2.9 P2 待办入口已迁出 .view-toggle（旧 #btn-view-todo 删除）+ #todo-pane 容器保持');
-ok(H.includes('id="type-dock"') && /enterTypeView\(d\.key\)/.test(R) && /\['list', 'diary', 'note', 'meeting', 'todo'\]/.test(R),
-  '#4/#v2.9 P2 入口改由 #type-dock 四行承担（enterTypeView），view 值扩为五值含 todo');
+ok(/\{ id: 'todo', glyph:/.test(R) && /\{ id: 'diary', glyph:/.test(R)
+  && /enterTypeView\(settings\.sideTab\)/.test(R) && /\['list', 'diary', 'note', 'meeting', 'todo'\]/.test(R),
+  '#4/#v2.19 B1 入口改由 rail 四类直选标签承担（RAIL_TABS 含 todo/diary + applySideTab → enterTypeView），view 值扩为五值含 todo');
 ok(/else if \(v === 'todo'\) renderTodo\(\)/.test(R) && /if \(view === 'todo'\) renderTodo\(silent\)/.test(R)
   && /view = \['list', 'diary', 'note', 'meeting', 'todo'\]\.includes\(settings\.sidebarView\)/.test(R),
   '#4 视图状态机接入 setView / refresh / init 恢复（阅读区不接管，currentRel 不动；v2.9 P2 view 扩五值）');
@@ -593,18 +595,17 @@ const F = (name) => sandbox[name];
   // ---------- #6 FAB hover 命中序列：已随 v2.16 M5-a #fab 退役移除（反向钉见 _check_v27.js） ----------
   // ---------- #4 待办视图：渲染 / 筛选 / 折叠 / 键盘 / 写闸协调 ----------
   console.log('\n--- C5. #4 待办独立视图（规范五） ---');
-  // v2.9 P2 修订：入口从 .view-toggle 的 #btn-view-todo 迁到 #type-dock 第四行（.type-row）。
-  // 行序与 TYPE_DEFS 一致（日记/摘抄/会议/待办）→ 待办是第 4 行（下标 3）。
-  // ★ 取行必须用**函数**而非变量缓存：setView() 内会调 renderTypeDock() 整表重建（active 跟 view 走），
-  //   缓存下来的旧行对象在点击后已脱离文档树，用它会读到点击前的 active 状态（假失败）。
-  const dockRows = () => elById('type-dock').querySelectorAll('.type-row');
-  const todoRow = () => dockRows()[3];
-  ok(dockRows().length === 4 && !!todoRow(), '#4/#v2.9 P2 type-dock 四行（日记/摘抄/会议/待办）', 'rows=' + dockRows().length);
-  fire(todoRow(), 'click');
+  // v2.19 B1 修订：入口从 .view-toggle 的 #btn-view-todo →（v2.9 P2）#type-dock 第四行 →（B1）rail 直选标签。
+  //   ★ 取节点必须用**函数**而非变量缓存：applyCollapse() 内 renderActivityRail() 整表重建 rail，
+  //     缓存下来的旧节点在点击后已脱离文档树，用它会读到点击前的选中态（假失败）。
+  const railTab = (id) => elById('activity-rail').querySelectorAll('.rail-tab').find((b) => b.dataset.tab === id);
+  ok(['diary', 'note', 'meeting', 'todo'].every((id) => !!railTab(id)),
+    '#4/#v2.19 B1 rail 四类内容标签齐备（日记/摘抄/会议/待办；原 #type-dock 四行入口搬家）');
+  fire(railTab('todo'), 'click');
   await sleep(30); // renderTodo 的异步 todoScan
   const pane = elById('todo-pane');
-  ok(elById('todo-pane').classList.contains('hidden') === false && todoRow().classList.contains('active') === true,
-    '#4 进视图 #todo-pane 显示 + 待办行 active（active 跟 view 走）');
+  ok(elById('todo-pane').classList.contains('hidden') === false && railTab('todo').classList.contains('on') === true,
+    '#4 进视图 #todo-pane 显示 + 待办标签 .on（选中档跟 settings.sideTab 走）');
   ok(pane.querySelectorAll('.todo-group-head').length === 2, '#4 按来源文档分组（a.md / b.md → 2 组）',
     'groups=' + pane.querySelectorAll('.todo-group-head').length);
   ok(pane.querySelectorAll('.todo-item').length === 3, '#4 3 条待办条目');

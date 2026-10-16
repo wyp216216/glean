@@ -10,7 +10,8 @@ const btnRemoveLib = el('btn-remove-lib');
 const searchEl = el('search');
 const fulltextEl = el('fulltext');
 const typeChipsEl = el('type-chips');
-const typeDockEl = el('type-dock'); // v2.7 R3：类型工具列（常显，不随工具区折叠）
+// v2.19 B1：原 #type-dock（v2.7 R3 类型工具列）已随「类型速记」标签退役；其六件套能力迁至 #type-ops 操作条
+//   （typeOpsEl，见 renderTypeOps）+ #side-tools 内的「⚲ 工作台绑定」钮（#btn-type-bind）。
 const treeEl = el('tree');
 const listEl = el('list');
 const todoPaneEl = el('todo-pane'); // v2.8 #4 待办聚合视图面板（与 #tree/#list 同级，不参与工具区折叠）
@@ -32,11 +33,12 @@ const btnExport = el('btn-export');
 const btnTheme = el('btn-theme');
 const btnViewTree = el('btn-view-tree');
 const btnViewList = el('btn-view-list');
-// v2.9 P2：v2.4 F1 的「日记」独立按钮已从 .view-toggle 删除，日记入口改挂 #type-dock 第一行
-// （renderTypeDock → enterTypeView('diary')）。view 值 'diary' 与 renderDiary() 一字未动——
-// 只挪入口坐标，能力零损失。故此处不再有 btnViewDiary。
-// 同批连带：index.html / _check_asar270.js:77 / _check_v29.js:485。
-// v2.9 P2：#btn-view-todo 已从 .view-toggle 删除，待办入口改挂 #type-dock 第四行
+// v2.9 P2：v2.4 F1 的「日记」独立按钮已从 .view-toggle 删除。
+// v2.19 B1：日记入口升为 rail「日记」标签（applySideTab → enterTypeView('diary')）。
+// view 值 'diary' 与 renderDiary() 一字未动——只挪入口坐标，能力零损失。故此处不再有 btnViewDiary。
+// 同批连带：index.html / _check_asar270.js:77 / _check_v29.js。
+// v2.9 P2：#btn-view-todo 已从 .view-toggle 删除。
+// v2.19 B1：待办入口升为 rail「待办事项」标签（applySideTab → enterTypeView('todo')）。
 // （入口坐标变了，view 值 'todo' 与 #todo-pane 容器完全不变）。故此处不再有 btnViewTodo。
 
 const readerEl = el('reader');
@@ -539,7 +541,7 @@ let settings = { theme: 'auto', fontSize: 16, lineHeight: 2, mode: 'read', sideb
   tagSelection: {},                                             // { [libraryId]: tagId | '' } 标签跨库记忆（§14.5）
   sidebarCollapsed: false, topbarCollapsed: false,              // v2.4 C1/C2 界面收纳
   sidebarLevel: 0,                                              // v2.16 M3-a 侧栏三档折叠（0 卡片列 / 1 48px 圆标条 / 2 全隐藏；sidebarCollapsed 是它的派生量）
-  sideTab: 'docs',                                             // v2.18 M1 rail 当前功能标签（docs / search / types / recent；白名单归一见 RAIL_TABS.some）
+  sideTab: 'docs',                                             // v2.19 B1 rail 当前标签（docs/search/diary/note/meeting/todo/recent/ai；白名单归一见 RAIL_TABS.some）
   topbarCompact: true,                                          // v2.5 R1 顶栏次级控件收纳（默认极简）
   mindmapStyle: 'mono',                                         // v2.5 R6 脑图风格
   fxLevel: 'standard',                                          // v2.9 P4-A 粒子强度（off/standard/rich，真默认由主进程兜底）
@@ -588,14 +590,17 @@ const TYPE_DEFS = [
   { key: 'note',    label: '摘抄笔记', icon: '❝', tpl: 'excerpt', defPath: '笔记',
     match: ['摘抄笔记', '现代散文随笔', '古典诗词文赋', '中外文学经典'] },
   { key: 'meeting', label: '会议周报', icon: '👥', tpl: 'meeting', defPath: '会议', match: ['会议周报'] },
-  // v2.9 P2：待办升为第 type-dock 第四行（入口从 .view-toggle 第四段迁入，UI 规范 E1）
+  // v2.19 B1：待办随四类一起升为 rail「待办事项」标签（入口从 .view-toggle 第四段 → rail，UI 规范 E1）
   { key: 'todo',    label: '待办事项', icon: '☑', tpl: 'todo',    defPath: '待办', match: ['待办事项'] },
 ];
 function typeDef(key) { return TYPE_DEFS.find((d) => d.key === key) || null; }
 function typeDefByLabel(label) { return TYPE_DEFS.find((d) => d.label === label) || null; }
+// v2.19 B1：四类内容视图的标签 id（与 TYPE_DEFS[].key 同源，单处定义）——
+//   rail 标签族 / applySideTab 八路分发 / setView 档位对齐 / 类型操作条 共用；改动四类范围只改这一处。
+const TYPE_TAB_IDS = ['diary', 'note', 'meeting', 'todo'];
 
 // ===== v2.16 M1-b：固定工作台入口区 —— 统一 24×24 线性图标 =====
-// 数据取自 docs/设计稿/v2.16 视觉重构（小张）.html:551-554。stroke=currentColor → 色随 .type-row
+// 数据取自 docs/设计稿/v2.16 视觉重构（小张）.html:551-554。stroke=currentColor → 色随 .type-ops-row
 // 的 color 走，**零字面色值**、天然主题安全。TYPE_DEFS[].icon（emoji）保留不动（其它消费点未知）。
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const TYPE_ICONS = {
@@ -2617,9 +2622,9 @@ async function switchLibrary(id) {
   clearAiRefs(); // v2.10 C：引用 rel 属于旧库，切库即清（不产生跨库悬空引用）
   loadAiAgents(); // v2.10 A：技能库列表跟着当前库走（验收 7）
   await refresh();
-  // v2.16 M1-b：换库补一次工作台重算——现状 refresh() 只经 renderTypeChips 末尾间接刷 type-dock，
+  // v2.16 M1-b：换库补一次工作台重算——现状 refresh() 只经 renderTypeChips 末尾间接刷类型操作条，
   //   未绑定的类型要按「当前库 + 相对目录」回落，路径与计数都必须随库更新，故此处显式补一次。
-  renderTypeDock();
+  renderTypeOps();
   autoExpandRootDirs();
   renderTree();
   // v2.9 P3：切库补开不是「用户主动打开文档」→ 传 keepOverview，类型视图下总览继续接管（§E3 边界 1）
@@ -2643,8 +2648,8 @@ function setView(v) {
   view = v;
   btnViewTree.classList.toggle('active', v === 'tree');
   btnViewList.classList.toggle('active', v === 'list');
-  // v2.9 P2：日记档的 active 改由 #type-dock 第一行承担（renderTypeDock 里 view === d.key 判定），
-  // 此处不再有 btnViewDiary——.view-toggle 只剩结构视图两档，内容类型 active 归 dock。
+  // v2.19 B1：内容类型的「当前档」由 rail 标签承担（renderActivityRail 里 t.id === settings.sideTab 判定），
+  // 此处不再有 btnViewDiary——.view-toggle 只剩结构视图两档（tree / list）。
   // ★ #list 是三个视图共用的宿主面板（list / diary / note / meeting）。判据漏掉 diary 会让
   //   日记视图把内容渲染进一个 display:none 的面板里（面板可见性必须与渲染目标一致）。
   const inListPane = v === 'list' || v === 'diary' || v === 'note' || v === 'meeting';
@@ -2661,16 +2666,24 @@ function setView(v) {
   //   不清的后果：点完「摘抄笔记」再点「列表」，只看到那 3 条，用户以为文档丢了；
   //   更隐蔽的是 prev / next 序列（sequence() 也走 matchesFilters）被悄悄收窄到一类，Ctrl+↓ 跳不出摘抄。
   //   旧 v2.7 的「列表内按类型筛」语义一条没丢——胶囊仍是它的入口。
+  // v2.19 B1：视图 ↔ rail 标签对齐（幂等，只在档位不匹配时落盘）——view 是内容真源，rail 标签是它的「档位投影」：
+  //   · 进四类内容视图 → 标签落到该类型标签（属 T1 内容档，面板可见；避免停在 search/recent/ai 档时把内容渲染进隐藏面板）；
+  //   · 回结构视图（tree / list）→ 标签落回 docs（结构视图属「文档」标签；否则 applySideTab 的「类型档确保 view=key」会把用户拽回类型视图）。
+  if (v === 'tree' || v === 'list') {
+    if (TYPE_TAB_IDS.indexOf(settings.sideTab) >= 0) persist({ sideTab: 'docs' });
+  } else if (TYPE_TAB_IDS.indexOf(v) >= 0) {
+    if (settings.sideTab !== v) persist({ sideTab: v });
+  }
   if ((v === 'tree' || v === 'list') && ['diary', 'note', 'meeting', 'todo'].indexOf(prev) >= 0 && currentType) {
     currentType = '';
     setTagMemory('');
   }
   treeEl.classList.toggle('hidden', v !== 'tree');
   listEl.classList.toggle('hidden', !inListPane);
-  // 类型筛选胶囊只属于「列表视图」这一档；它与 type-dock 行是两套独立语义（详见 renderTypeDock 注释）
+  // 类型筛选胶囊只属于「列表视图」这一档；它与类型操作条（#type-ops）是两套独立语义
   typeChipsEl.classList.toggle('hidden', v !== 'list');
   if (todoPaneEl) todoPaneEl.classList.toggle('hidden', v !== 'todo'); // v2.8 #4
-  renderTypeDock(); // v2.9 P2：dock 行 active 跟随 view（不再跟 currentType）
+  renderTypeOps(); // v2.19 B1：类型操作条随 view 显隐（view ∈ 四类时显示；承接原 #type-dock 六件套）
   persist({ sidebarView: v });
   applyCollapse(); // v2.9：收起状态下切视图 → 列表条 / 整收形态跟随当前视图重算
   // v2.9 P3（§E3 边界 1 / 边界 4）：进入内容类型视图 → 右侧交棒总览页（overviewWant=true）；
@@ -2686,22 +2699,16 @@ function setView(v) {
   if (aiPaneEl && aiPaneEl.classList.contains('open')) renderAiScope();
 }
 /**
- * v2.9 P2：进入内容类型视图（type-dock 行点击的唯一入口）。
+ * v2.19 B1：进入内容类型视图（唯一入口函数）。
+ *   v2.18 M3 的「先切回 docs 再 setView」契约**已内化** —— 现由 setView 的「视图 ↔ 标签对齐」承接：
+ *   进四类视图时标签自动落到对应类型标签（属 T1 内容档，面板可见），无需在此显式回切。
+ *   调用方：rail 类型标签（applySideTab 四路）/ CMD_ITEMS（view-diary/note/meeting/todo）/ 其它程序化入口。
+ *   ★ 幂等：若 rail 已停在该类型标签，applySideTab 会再次调用本函数 → setView 直接走（view 已对齐则无副作用）。
  * 待办视图是跨文档聚合（#todo-pane），不按类型过滤 → 不动 currentType（避免污染 prev/next 序列）。
  */
 function enterTypeView(key) {
   const d = typeDef(key);
   if (!d) return;
-  // v2.18 M3（§3.3 核心契约）：类型视图的渲染面板（#tree / #list / #todo-pane）属 **T1 内容** ——
-  //   若当前 rail 处于 T2(search) / T3(types) 档，这些面板被互斥隐藏 ⇒ 用户点类型行「面板看着没反应」。
-  //   故入口先**把标签切回 docs**（persist + applyCollapse 重渲，范式照抄 gotoSearchTab），**再** setView。
-  //   ★ 回切会重渲 rail（renderActivityRail 内 innerHTML='' 摧毁焦点节点）：若本次激活来源是键盘，
-  //     焦点还原由 onRailKeydown 的**显式来源标志** railKbdRestoreFocus 承接 —— **不得**从 activeElement 反推
-  //     （鼠标点 #rail-lib 时 activeElement 亦在 rail 内，反推会把鼠标流程误判为键盘）。
-  if (settings.sideTab !== 'docs') {
-    persist({ sideTab: 'docs' });
-    applyCollapse();
-  }
   if (key !== 'todo') { currentType = d.label; setTagMemory(currentType); }
   setView(key);
 }
@@ -2714,8 +2721,8 @@ function enterTypeView(key) {
 function inListPaneView() { return view === 'list' || view === 'note' || view === 'meeting'; }
 btnViewTree.addEventListener('click', () => setView('tree'));
 btnViewList.addEventListener('click', () => setView('list'));
-// v2.9 P2：日记入口不再有独立按钮——由 #type-dock 第一行（renderTypeDock → enterTypeView('diary')）承担
-// v2.9 P2：待办入口不再有独立按钮——由 #type-dock 第四行（renderTypeDock → enterTypeView）承担
+// v2.19 B1：日记 / 待办入口不再有独立按钮——由 rail「日记」/「待办事项」标签承担
+//   （applySideTab 四路 → enterTypeView('diary' / 'todo')）。
 
 // ==================================================================
 // v2.9 P3 · 类型视图右侧「总览页」（日记 / 摘抄 / 会议 / 待办）
@@ -3493,100 +3500,79 @@ function renderTypeChips() {
     });
     typeChipsEl.appendChild(chip);
   }
-  renderTypeDock(); // v2.7 R3：类型工具列与标签 chip 双向同步选中态
+  renderTypeOps(); // v2.16 M1-b / v2.19 B1：类型操作条与标签 chip 同步（操作条随 view，胶囊随 currentType，两套语义）
 }
 
-// ===== v2.7 R3 类型工具列 → v2.9 P2 升级为「内容类型视图入口」 =====
-// 每行：点击 = 进入该类型视图（view = diary / note / meeting / todo）；右侧 ＋ = 用该类模板新建
-// 并归档到配置路径；右键 = 改归档路径。计数与目录树 / 列表同源（都来自 items）。
-//
-// ★ v2.9 P2：旧语义（点行 = 在列表视图里筛该类型）与新语义（点行 = 进类型视图）如何共存——
-//   拍板「各自独立，互不替代」：
-//     ① 入口层（本工具列）：点行 = 进该类型视图，active 判定 = `view === d.key`
-//        （旧判定 `currentType === d.label` 已废弃——它把「筛选了什么」误当作「我在哪个视图」）。
-//     ② 过滤层（#type-chips 胶囊，仅列表视图内可见）：点胶囊 = 在列表里筛该标签，行为一字未改。
-//   两处不共用 active：dock 行回答「我在哪个视图」，胶囊回答「列表筛了什么类型」。
-//   进类型视图时会顺带把 currentType 设为该类型标签，于是「摘抄视图」= 列表面板 + 摘抄过滤，
-//   口径天然一致；**回结构视图（目录树 / 列表）时由 setView 清掉该过滤**——结构视图的语义是
-//   「换排列（全库）」，留着过滤会让用户点完「摘抄视图」再点「列表」只看到那几条，像是文档丢了
-//   （prev / next 序列也会被悄悄收窄）。列表视图内想按类型筛，用 #type-chips 胶囊（v2.7 旧入口一条没丢）。
-function renderTypeDock() {
-  if (!typeDockEl) return;
+// ===== v2.19 B1：类型操作条（#type-ops）—— 承接原 #type-dock 单行六件套 =====
+// 落点：`.sidebar-head` 内、#side-tools 之后；**view ∈ {diary,note,meeting,todo}** 时显示（setView 收口）。
+// 内容：图标 + 类名 + 计数徽标 + 绑定路径 + ＋新建（该类模板 + 归档到绑定路径）+ 右键改归档路径。
+// ★ 与 #type-chips（T1 类型筛选胶囊，仅列表视图可见）**是两套**：操作条回答「我在哪个类型视图 / 它的归档在哪」，
+//   胶囊回答「列表里筛了什么类型」。二者刻意不合并。
+// ★ 四类「进视图」入口已升为 rail 标签（能力 1 迁出本函数）——故本操作条不再有「点行进视图」，
+//   它只承载「当前视图的归档管理」三件事（＋新建 / 右键改路径 / 计数与路径展示）。
+/* V219_B1B_OPS_BEGIN */
+function renderTypeOps() {
+  if (!typeOpsEl) return;
+  // v2.19 B1：操作条只在「当前 view 属四类内容视图」时显示（其余档空 + hidden，不占位）。
+  const d = TYPE_DEFS.find((x) => x.key === view) || null;
+  if (!d) { typeOpsEl.innerHTML = ''; typeOpsEl.classList.add('hidden'); return; }
+  typeOpsEl.classList.remove('hidden');
   const counts = {};
   for (const it of items) if (it.type) counts[it.type] = (counts[it.type] || 0) + 1;
-  // v2.9 P2：类型行的计数按匹配集统计（摘抄 = 摘抄笔记 + 三档作者分类），与视图里看到的条数一致
-  const countOf = (d) => (d.match && d.match.length > 1
-    ? d.match.reduce((a, l) => a + (counts[l] || 0), 0)
-    : (counts[d.label] || 0));
-  typeDockEl.innerHTML = '';
-  // v2.16 M1-b：顶部小标题行（⚲ 固定工作台 · 绑定路径 + 「绑定」钮）——**JS 生成**，
-  //   不得写进 index.html（index.html:60 空容器串被 v27 门禁逐字钉住）。用 .type-dock-head
-  //   而非 .type-row，避免污染「#type-dock 恰 4 个 .type-row」的门禁断言。
-  const dockHead = document.createElement('div');
-  dockHead.className = 'type-dock-head';
-  const dockCap = document.createElement('span');
-  dockCap.className = 'tdh-cap';
-  dockCap.textContent = '⚲ 固定工作台 · 绑定路径';
-  const dockBind = document.createElement('button');
-  dockBind.type = 'button';
-  dockBind.className = 'tdh-bind';
-  dockBind.textContent = '绑定';
-  dockBind.title = '管理四类固定工作台的绑定路径';
-  dockBind.addEventListener('click', (e) => {
-    e.stopPropagation();
-    openWorkbenchBindPanel();
-  });
-  dockHead.appendChild(dockCap);
-  dockHead.appendChild(dockBind);
-  typeDockEl.appendChild(dockHead);
-  for (const d of TYPE_DEFS) {
-    const path = typePathOf(d.key);
-    const row = document.createElement('div');
-    // v2.9 P2：active 跟 view 走（四类内容视图入口形态统一，不再出现「待办在别处」的不一致）
-    row.className = 'type-row' + (view === d.key ? ' active' : '');
-    row.dataset.wbKey = d.key; // v2.16 M1-b：供 refreshWorkbench 就地回写（不重建整列）
-    row.title = d.label + ' · 进类型视图（归档到「' + path + '」）\n点击进入视图 · ＋ 新建 · 右键改路径';
+  // v2.9 P2：计数按匹配集统计（摘抄 = 摘抄笔记 + 三档作者分类），与视图里看到的条数一致
+  const countOf = (dd) => (dd.match && dd.match.length > 1
+    ? dd.match.reduce((a, l) => a + (counts[l] || 0), 0)
+    : (counts[dd.label] || 0));
+  const key = d.key;
+  const path = typePathOf(key);
+  typeOpsEl.innerHTML = '';
+  // v2.19 B1：原 #type-dock 单行六件套（图标 + 类名 + 计数 + 绑定路径 + ＋新建 + 右键改路径）就地承接 ——
+  //   只渲染**当前 view** 的那一条（不再是一列四行；四类入口已升为 rail 标签）。
+  //   ★ 「⚲ 固定工作台 · 绑定路径 + 绑定」行（能力 5）不在此处 —— 它常驻 #side-tools（#btn-type-bind）。
+  const row = document.createElement('div');
+  row.className = 'type-ops-row';
+  row.dataset.wbKey = key; // 供 refreshWorkbench 就地回写（不重建整条，避免抖动）
+  row.title = d.label + ' · 归档到「' + path + '」\n＋ 新建 · 右键改路径';
 
-    const ic = document.createElement('span');
-    ic.className = 'ti';
-    // v2.16 M1-b：统一 24×24 线性图标（vm stub 无 createElementNS → 退回 emoji，行为不变）
-    const ico = buildTypeIcon(d.key);
-    if (ico) ic.appendChild(ico); else ic.textContent = d.icon;
-    const nm = document.createElement('span');
-    nm.className = 'tn';
-    nm.textContent = d.label;
-    const ct = document.createElement('span');
-    ct.className = 'tc';
-    ct.textContent = String(countOf(d));
-    const tp = document.createElement('span');
-    tp.className = 'tp';
-    tp.textContent = path;
-    const add = document.createElement('button');
-    add.type = 'button';
-    add.className = 'tadd';
-    add.textContent = '＋';
-    add.title = '新建一篇' + d.label + '（落到「' + path + '」）';
-    add.addEventListener('click', (e) => {
-      e.stopPropagation();
-      newFile('', { typeKey: d.key });
-    });
-    // v2.9 P2：点行 = 进入该类型视图（唯一入口函数；type-dock 行不再切换筛选胶囊）
-    row.addEventListener('click', () => enterTypeView(d.key));
-    row.addEventListener('contextmenu', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      editTypePath(d.key);
-    });
-    row.appendChild(ic);
-    row.appendChild(nm);
-    row.appendChild(ct);
-    row.appendChild(tp);
-    row.appendChild(add);
-    typeDockEl.appendChild(row);
-  }
-  // v2.16 M1-b：骨架渲染后**非阻塞**拉绑定信息，回来后就地回写 .tc/.tp/title（不重建整列，避免抖动）
+  const ic = document.createElement('span');
+  ic.className = 'ti';
+  // v2.16 M1-b：统一 24×24 线性图标（vm stub 无 createElementNS → 退回 emoji，行为不变）
+  const ico = buildTypeIcon(key);
+  if (ico) ic.appendChild(ico); else ic.textContent = d.icon;
+  const nm = document.createElement('span');
+  nm.className = 'tn';
+  nm.textContent = d.label;
+  const ct = document.createElement('span');
+  ct.className = 'tc';
+  ct.textContent = String(countOf(d));
+  const tp = document.createElement('span');
+  tp.className = 'tp';
+  tp.textContent = path;
+  const add = document.createElement('button');
+  add.type = 'button';
+  add.className = 'tadd';
+  add.textContent = '＋';
+  add.title = '新建一篇' + d.label + '（落到「' + path + '」）';
+  add.addEventListener('click', (e) => {
+    e.stopPropagation();
+    newFile('', { typeKey: key });
+  });
+  // 右键改归档路径（能力 3 真源；原 #type-dock 行的 contextmenu 就地迁来）
+  row.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    editTypePath(key);
+  });
+  row.appendChild(ic);
+  row.appendChild(nm);
+  row.appendChild(ct);
+  row.appendChild(tp);
+  row.appendChild(add);
+  typeOpsEl.appendChild(row);
+  // v2.16 M1-b：骨架渲染后**非阻塞**拉绑定信息，回来后就地回写 .tc/.tp/title（不重建整条，避免抖动）
   refreshWorkbench();
 }
+/* V219_B1B_OPS_END */
 /**
  * v2.16 M1-b：拉取固定工作台绑定信息（绑定路径 / 是否存在 / 库内归属 / 各口径计数）。
  *   防御：vm 门禁 stub（_check_v28/v29）的 window.api 无 workbenchGet → 直接返回，
@@ -3628,33 +3614,32 @@ function wbTailPath(p, n) {
   if (!parts.length) return '';
   return parts.slice(-Math.max(1, n | 0)).join('/');
 }
-/** 把 workbenchState 就地回写到现有 4 行（不重建整列 → 不抖动） */
+/** 把 workbenchState 就地回写到 #type-ops 操作条（不重建整条 → 不抖动） */
 function paintWorkbenchInPlace() {
-  if (!typeDockEl || !workbenchState) return;
-  const rows = typeDockEl.querySelectorAll('.type-row');
-  for (const row of rows) {
-    const key = (row.dataset && row.dataset.wbKey) ? row.dataset.wbKey : null;
-    const d = typeDef(key);
-    const it = key ? workbenchState[key] : null;
-    if (!d || !it) continue;
-    const badge = workbenchBadgeOf(key);
-    const outRow = !it.fallback && !it.insideLib; // 绑定目录在所有库之外 → warning 态
-    // 修复②：已绑定 → .tp 只显示「末两段」（如 outputs/日记），完整绝对路径进 title；未绑定 → 跟库回落文案
-    const pathText = it.fallback ? ('跟当前库 · ' + typePathOf(key)) : (wbTailPath(it.path, 2) || it.path || '');
-    const ct = row.querySelector('.tc');
-    if (ct) {
-      ct.textContent = badge === null ? '' : String(badge);
-      ct.classList.toggle('wb-has', workbenchBadgeOn(key));
-    }
-    const tp = row.querySelector('.tp');
-    if (tp) {
-      tp.textContent = pathText;
-      tp.title = (it.path || '') + (outRow ? '\n⚠ 库外目录：不参与索引 / 搜索 / 同步' : '');
-      tp.classList.toggle('warn-out', outRow);
-    }
-    row.title = d.label + ' · 进类型视图（' + (it.path || pathText) + '）\n点击进入视图 · ＋ 新建 · 右键改路径'
-      + (outRow ? '\n⚠ 库外目录：不参与索引 / 搜索 / 同步' : '');
+  if (!typeOpsEl || !workbenchState) return;
+  const row = typeOpsEl.querySelector('.type-ops-row');
+  if (!row) return;
+  const key = (row.dataset && row.dataset.wbKey) ? row.dataset.wbKey : null;
+  const d = typeDef(key);
+  const it = key ? workbenchState[key] : null;
+  if (!d || !it) return;
+  const badge = workbenchBadgeOf(key);
+  const outRow = !it.fallback && !it.insideLib; // 绑定目录在所有库之外 → warning 态
+  // 修复②：已绑定 → .tp 只显示「末两段」（如 outputs/日记），完整绝对路径进 title；未绑定 → 跟库回落文案
+  const pathText = it.fallback ? ('跟当前库 · ' + typePathOf(key)) : (wbTailPath(it.path, 2) || it.path || '');
+  const ct = row.querySelector('.tc');
+  if (ct) {
+    ct.textContent = badge === null ? '' : String(badge);
+    ct.classList.toggle('wb-has', workbenchBadgeOn(key));
   }
+  const tp = row.querySelector('.tp');
+  if (tp) {
+    tp.textContent = pathText;
+    tp.title = (it.path || '') + (outRow ? '\n⚠ 库外目录：不参与索引 / 搜索 / 同步' : '');
+    tp.classList.toggle('warn-out', outRow);
+  }
+  row.title = d.label + ' · 归档到「' + (it.path || pathText) + '」\n＋ 新建 · 右键改路径'
+    + (outRow ? '\n⚠ 库外目录：不参与索引 / 搜索 / 同步' : '');
 }
 // ===== v2.16 M1-b：固定工作台绑定面板（openModal 单弹层内的两视图切换） =====
 // ⚠️ 本项目只有一个共享弹层 #modal-box，openModal **不能嵌套** → 「绑定面板 ⇄ 更改路径」
@@ -3679,7 +3664,7 @@ function wbSamePath(a, b) {
   const n = (x) => String(x == null ? '' : x).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
   return !!a && !!b && n(a) === n(b);
 }
-/** 面板行图标（复用 #type-dock 同一套线性图标；stub 无 createElementNS → 退回 emoji） */
+/** 面板行图标（复用 #type-ops 同一套线性图标；stub 无 createElementNS → 退回 emoji） */
 function workbenchIconOf(key) {
   const sp = document.createElement('span');
   sp.className = 'wb-ico';
@@ -3967,6 +3952,17 @@ async function editTypePath(key) {
   if (!d) return;
   await openWorkbenchBindPanel(key);
 }
+/* V219_B1B_BIND_BEGIN */
+// v2.19 B1：「⚲ 工作台绑定」钮 —— 常驻 #side-tools（能力 5 承接；原 #type-dock 顶部「绑定」钮随之退役）。
+//   全仓唯一入口 openWorkbenchBindPanel() 由此承接，不复用别的 DOM / 不新造通道。
+const btnTypeBindEl = el('btn-type-bind');
+if (btnTypeBindEl) {
+  btnTypeBindEl.addEventListener('click', (e) => {
+    e.stopPropagation(); // 防冒泡到 document 级「点空白关菜单」监听（同 btnExport 教训）
+    openWorkbenchBindPanel();
+  });
+}
+/* V219_B1B_BIND_END */
 
 // ===== 日期过滤（§14.4 点日期 → 过滤闭环）=====
 let currentDate = ''; // 'YYYY-MM-DD'；'' = 不过滤
@@ -4302,6 +4298,15 @@ function renderDocPeek() {
         dot.appendChild(gm);
       }
       dot.addEventListener('click', () => openFile(it.file));
+      /* V219_B6_DOCPEEK_CTX_BEGIN */
+      // v2.19 B6：浮层条目补右键（需求 §6.3 点名 —— 此前浮层条目无菜单）——
+      //   入参照 #list .item 范式（renderList 的 div contextmenu）一字不差，右键菜单族单一真源 showCtxMenu。
+      dot.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        showCtxMenu(e.clientX, e.clientY, { kind: 'file', rel: it.file, name: it.name, title: it.title });
+      });
+      /* V219_B6_DOCPEEK_CTX_END */
       docPeekEl.appendChild(dot);
     }
   }
@@ -10175,6 +10180,23 @@ btnExport.addEventListener('click', (e) => {
   showCtxMenu(r.left - 60, r.bottom + 4, { kind: 'export', rel: currentRel });
 });
 
+// ===== v2.19 B6：右击文档「打开所在文件夹」 =====
+//   只做「定位」——请求主进程 workbench:reveal（Windows = 资源管理器选中该文件；macOS = Finder reveal），
+//   不打开、不改写文件。★ 传「库内相对路径」rel：主进程以 activeLib 为根 + isInside/insideAnyRoot 守卫解析。
+//   失败：明确 toast（不静默），与导出/删除等其它 ctx 项的反馈口径一致。
+async function revealInFolder(rel) {
+  if (!rel) return;
+  if (!window.api || typeof window.api.workbenchReveal !== 'function') {
+    toast('当前环境不支持「打开所在文件夹」', true);
+    return;
+  }
+  let res = null;
+  try { res = await window.api.workbenchReveal({ rel }); } catch (_) { res = null; }
+  if (!res || !res.ok) {
+    toast('打开所在文件夹失败：' + ((res && (res.message || res.error)) || '未知错误'), true);
+  }
+}
+
 // ===== 右键菜单 =====
 function hideCtxMenu() {
   closeFloat(ctxMenuEl, () => { ctxMenuEl.innerHTML = ''; }); // B4：关闭动效统一收口
@@ -10275,6 +10297,10 @@ function showCtxMenu(x, y, node) {
     addCtxItem('重命名', () => renameEntry(node.rel, node.name));
   } else if (node.rel) {
     addCtxItem('打开', () => openFile(node.rel));
+    /* V219_B6_DOCCTX_REVEAL_BEGIN */
+    // v2.19 B6：文档右键「打开所在文件夹」（需求 §6.3）——紧随「打开」，两个「打开」语义相邻便于定位。
+    addCtxItem('打开所在文件夹', () => revealInFolder(node.rel));
+    /* V219_B6_DOCCTX_REVEAL_END */
     addCtxItem('重命名', () => renameEntry(node.rel, node.name));
     // v2.14 M3：文档版本快照入口（在「重命名」之后、「导出为 HTML」之前）
     addCtxItem('历史版本…', () => openHistoryPanel(node.rel));
@@ -12999,7 +13025,7 @@ function applyCollapse() {
   //   新几何下 AI 栏是 body flex 兄弟，栏宽变化点的 ovResizeCharts() 补触发见拖宽/窄窗逻辑（M5-b1 C3）。
   renderDocPeek(); // v2.18 M1：形态切换时按需重算浮层圆标（.on 跟随 currentRel / 显示集）
   renderActivityRail(); // v2.18 M1：形态切换时同步 rail 标签选中态（settings.sideTab）
-  applySideTab(); // v2.18 M2：按 settings.sideTab 互斥显隐功能面板（M3 扩为三路：T1 ↔ #search-pane ↔ #type-pane，非叠加）
+  applySideTab(); // v2.19 B1：按 settings.sideTab 八路互斥显隐功能面板（docs/四类内容标签 属 T1 内容；search/recent/ai 各一档）
 }
 // v2.18 M1：rail 容器 + 「文档」标签悬停浮层容器（原 v2.16 M3-a 的 #rail-dots / #btn-sb-restore 已退役）
 const railEl = el('activity-rail');
@@ -13008,15 +13034,16 @@ const docPeekEl = el('doc-peek');
 //   显隐唯一真源 = applySideTab()（按 settings.sideTab 互斥，非叠加）。
 const searchPaneEl = el('search-pane');
 let searchPaneShown = false; // 进入搜索档的边沿判定（仅在 T1→T2 切换时重渲结果，避免每次 applyCollapse 重跑）
-// v2.18 M3：T3「类型速记」面板容器（与 #tree/#list/#todo-pane/#search-pane 同级，见 index.html v2.18 M3 注释）。
-//   显隐唯一真源 = applySideTab()（按 settings.sideTab 三路互斥；#type-dock 内容由 renderTypeDock 填充，容器不外动）。
-const typePaneEl = el('type-pane');
-// v2.18 T4：T4「最近」面板容器（与 #tree/#list/#todo-pane/#search-pane/#type-pane 同级，见 index.html v2.18 T4 注释）。
-//   显隐唯一真源 = applySideTab()（按 settings.sideTab 四路互斥；内容由 renderRecentPane 填充）。
+// v2.19 B1：原 v2.18 M3「T3 类型速记」面板容器（#type-pane）已随标签退役 —— 四类内容视图属 T1 内容，
+//   由 view 驱动（#tree/#list/#todo-pane），不再有独立包容器；八路互斥见 applySideTab。
+// v2.19 B1：类型操作条容器（`.sidebar-head` 内、#side-tools 之后）—— view ∈ 四类时显示，内容由 renderTypeOps 填充。
+const typeOpsEl = el('type-ops');
+// v2.18 T4：T4「最近」面板容器（与 #tree/#list/#todo-pane/#search-pane 同级，见 index.html v2.18 T4 注释）。
+//   显隐唯一真源 = applySideTab()（按 settings.sideTab 互斥；内容由 renderRecentPane 填充）。
 const recentPaneEl = el('recent-pane');
 let recentPaneShown = false; // 进入 recent 档的边沿判定（仅在 T1→T4 切换时重渲，避免每次 applyCollapse 重跑）
 // v2.18 M11（V18-09 二期 · T6）：「AI 资源」面板容器（与 #tree/#list/#todo-pane/#search-pane/
-//   #type-pane/#recent-pane 同级，见 index.html v2.18 M11 注释）。承接原挂 #modal-body 的 #res-panel。
+//   #recent-pane 同级，见 index.html v2.18 M11 注释）。承接原挂 #modal-body 的 #res-panel。
 //   显隐唯一真源 = applySideTab()（按 settings.sideTab 五路互斥）。
 const aiResPaneEl = el('ai-res-pane');
 // v2.18 M2：rail 顶部库切换入口的库列表浮层（#rail-lib 点击弹出；与 #doc-peek 同族）
@@ -13026,24 +13053,32 @@ const libPeekEl = el('rail-lib-peek');
 //   鼠标点 #rail-lib 时 activeElement 同样在 rail 内，分不出键盘/鼠标（会把鼠标流程误判为键盘 → 焦点被拽走）。
 let railKbdRestoreFocus = false;
 
-// ===== v2.18 M1：常驻功能标签栏（rail）标签渲染与交互 =====
+// ===== v2.19 B1：常驻功能标签栏（rail）标签渲染与交互 =====
 // rail 恒为 #shell-row 首子项（48px，见 styles.css --rail / .activity-rail）；
 // 点击标签 = 右侧面板整体切到该面板（态③）；再点已选中标签 = 面板收起（态①，仅剩 rail）。
-// 首批 T1「文档」；v2.18 M2 增 T2「搜索」（全库搜索面板化，见 index.html #search-pane 语义分工注释）；
-// v2.18 M3 增 T3「类型速记」（#type-pane，由 #type-dock 原地拆出，见 index.html v2.18 M3 注释）；
-// v2.18 T4 增 T4「最近」（#recent-pane，最近打开 + 置顶两分组卡片列，独立批次已落地）。
+// 8 标签：docs / search / diary / note / meeting / todo / recent / ai
+//   （T1「文档」+ T2「搜索」+ 四类内容视图 + T4「最近」+ T6「AI 资源」；v2.18 M3 的 T3「类型速记」已退役）。
 // 白名单归一（init 的 RAIL_TABS.some 判定）自动纳入新增项，无需改。
-// ★ glyph 视觉同族：T1 \u25A4（▤ 几何方块）/ T2 \u2315（⌕ 技术符号）/ T3 \u2630（☰ 三横线）/
-//   T4 \u21BB（↻ 循环箭头）—— 均为非 emoji 纯文本符号，主题安全（随 currentColor 走）。
+// ★ glyph 视觉同族：均为**非 emoji 纯文本符号**，主题安全（随 currentColor 走）——
+//   docs \u25A4（▤ 几何方块）/ search \u2315（⌕ 技术符号）/ diary \u2600（☀）/ note \u275D（❝）/
+//   meeting \u2630（☰）/ todo \u2611（☑）/ recent \u21BB（↻）/ ai \u2699（⚙）。
+/* V219_B1B_RAILTABS_BEGIN */
 const RAIL_TABS = [
   { id: 'docs', glyph: '\u25A4', title: '文档（点击展开 / 收起侧栏）' },
   { id: 'search', glyph: '\u2315', title: '全库搜索（点击展开 / 收起侧栏）' },
-  { id: 'types', glyph: '\u2630', title: '类型速记（点击展开 / 收起侧栏）' },
+  // v2.19 B1（四类内容视图与文档标签解绑）：原 v2.18 M3 的 T3「类型速记」标签 + #type-pane 中间面板退役，
+  //   四类内容视图升为**直选标签**（点标签即进对应视图，不再「先点标签再点行」）。
+  //   ★ glyph 视觉同族：均为**非 emoji 纯文本符号**，主题安全（随 currentColor 走）。
+  { id: 'diary', glyph: '\u2600', title: '日记（点击展开 / 收起侧栏）' },
+  { id: 'note', glyph: '\u275D', title: '摘抄笔记（点击展开 / 收起侧栏）' },
+  { id: 'meeting', glyph: '\u2630', title: '会议周报（点击展开 / 收起侧栏）' },
+  { id: 'todo', glyph: '\u2611', title: '待办事项（点击展开 / 收起侧栏）' },
   { id: 'recent', glyph: '\u21BB', title: '最近（点击展开 / 收起侧栏）' },
-  // v2.18 M11（V18-09 二期 · T6）：AI 资源（Skill / MCP）从 #modal-body 迁入 rail 侧栏 —— 第 5 标签。
+  // v2.18 M11（V18-09 二期 · T6）：AI 资源（Skill / MCP）从 #modal-body 迁入 rail 侧栏。
   //   ★ glyph \u2699（⚙ 齿轮）与顶排 #ai-cfg 的 ⚙ 同族但**不同元素**（此处是 rail 标签，标题明确「AI 资源」）。
   { id: 'ai', glyph: '\u2699', title: 'AI 资源（AI 技能库 / MCP 连接器；点击展开 / 收起侧栏）' },
 ];
+/* V219_B1B_RAILTABS_END */
 function renderActivityRail() {
   if (!railEl) return; // index.html 未挂载 / vm stub 缺容器 → 静默（不抛）
   const active = (typeof settings.sideTab === 'string' && settings.sideTab) ? settings.sideTab : 'docs';
@@ -13564,29 +13599,28 @@ function wirePeek(hotEl, panelEl, cls) {
 wirePeek(sidebarHotEl, el('sidebar'), 'sidebar-peek');
 wirePeek(topbarHotEl, el('topbar'), 'topbar-peek');
 
-// ===== v2.18 M2/M3：功能面板按 settings.sideTab **三路**互斥显隐（T1 内容 ↔ #search-pane ↔ #type-pane）=====
-// 任一时刻至多一个功能面板可见（提案 §R3 L5）——互斥而非叠加：
-//   docs  : T1 内容（.sidebar-head 内 #side-tools + #tree/#list/#todo-pane）可见；
-//   search: #search-pane 可见，T1 内容 + #type-pane 隐藏（CSS body.side-tab-search 覆盖，见 styles.css v2.18 M2 段）；
-//   types : #type-pane（T3 类型速记）可见，T1 内容 + #search-pane 隐藏（CSS body.side-tab-types 覆盖，见 M3 段）；
-//   recent: #recent-pane（T4 最近）可见，T1 内容 + #type-pane + #search-pane 隐藏（CSS body.side-tab-recent 覆盖，见 T4 段）。
+// ===== v2.19 B1：功能面板按 settings.sideTab **八路**互斥显隐 =====
+// 任一时刻至多一个功能面板可见（提案 §R3 L5）——互斥而非叠加。八路 = 8 个标签：
+//   docs                : T1 内容（.sidebar-head 内 #side-tools/#type-ops + #tree/#list/#todo-pane）可见（无 body class）；
+//   search              : #search-pane 可见，T1 内容隐藏（body.side-tab-search，见 styles.css v2.18 M2 段）；
+//   diary/note/meeting/todo : **属 T1 内容档**（与 docs 同显隐，无 body class），各自**预置 view = key**（内部走 enterTypeView）；
+//   recent              : #recent-pane 可见，T1 内容隐藏（body.side-tab-recent，见 T4 段）；
+//   ai                  : #ai-res-pane 可见，T1 内容隐藏（body.side-tab-ai，见 M11 段）。
 // 唯一真源 = settings.sideTab（applyCollapse / onRailTabClick 收口调用本函数）。
 // ★ 只切显隐，不改各面板的 .hidden 记忆（setView 留的 #tree/#list/#todo-pane 态原样保留）→
 //   切回 T1「原样恢复、无叠加/无丢失」（M2 验收判据）。
-// ★ 四路：body 三个 class **都显式 toggle**（toggle(cls,false) 即显式移除）→ 切档零残留
+// ★ 三档 body class **都显式 toggle**（toggle(cls,false) 即显式移除）→ 切档零残留
 //   （清单 §6 风险 7：只加不清会让多套规则同时命中）。
+// ★ v2.18 M3 的 `types` 档（#type-pane）已整族退役 —— 不再有 side-tab-types class。
 function applySideTab() {
   const isSearch = settings.sideTab === 'search';
-  const isTypes = settings.sideTab === 'types';
   const isRecent = settings.sideTab === 'recent';
   // v2.18 M11（V18-09 二期 · T6）：第五路 ai（AI 资源面板）。
   const isAi = settings.sideTab === 'ai';
   document.body.classList.toggle('side-tab-search', isSearch);
-  document.body.classList.toggle('side-tab-types', isTypes);
   document.body.classList.toggle('side-tab-recent', isRecent);
   document.body.classList.toggle('side-tab-ai', isAi);
   if (searchPaneEl) searchPaneEl.classList.toggle('hidden', !isSearch);
-  if (typePaneEl) typePaneEl.classList.toggle('hidden', !isTypes);
   if (recentPaneEl) recentPaneEl.classList.toggle('hidden', !isRecent);
   if (aiResPaneEl) aiResPaneEl.classList.toggle('hidden', !isAi);
   // 仅在「进入搜索档」的边沿重渲结果（切库 / 数据变化后重新进入时取新数据；切回 T1 不重跑）
@@ -13597,6 +13631,29 @@ function applySideTab() {
   recentPaneShown = isRecent;
   // v2.18 M11（T6）：同款边沿守卫 —— 进入 ai 档时确保资源面板内容已注入（首次进入时仅 skill 页签按需建）。
   if (isAi && aiResPaneEl && !aiResPaneEl.querySelector('#res-panel')) ensureAiResPanel();
+  /* V219_B1B_SIDETAB_BEGIN */
+  // 八路分发（档位副作用）——面板显隐已在上方按三档 body class 收口，此处只做「切档时该做的事」：
+  //   四类内容标签（3–6 路）走 enterTypeView（唯一入口）预置 view = key；其余路无额外副作用。
+  //   ★ 幂等：view 已对齐时不重复 setView（防 setView↔applyCollapse 递归）。
+  switch (settings.sideTab) {
+    case 'docs': // 1 文档：T1 内容，无副作用
+      break;
+    case 'search': // 2 全库搜索：上方 isSearch 已收口
+      break;
+    case 'diary': // 3 日记
+    case 'note': // 4 摘抄笔记
+    case 'meeting': // 5 会议周报
+    case 'todo': // 6 待办事项
+      if (view !== settings.sideTab) enterTypeView(settings.sideTab);
+      break;
+    case 'recent': // 7 最近：上方 isRecent 已收口
+      break;
+    case 'ai': // 8 AI 资源：上方 isAi 已收口
+      break;
+    default:
+      break;
+  }
+  /* V219_B1B_SIDETAB_END */
 }
 
 // v2.18 M2：Ctrl+Shift+F / CMD_ITEMS.search 的统一落点——切到「搜索」标签 + 聚焦搜索面板输入框。

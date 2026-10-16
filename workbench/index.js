@@ -11,9 +11,9 @@
 //
 // 挂载方式与 sync/ai/history 同口径：main.js 只
 //   `require('./workbench/index').register(ipcMain, ctx)`，
-//   因此 **main.js 的 `ipcMain.handle(` 计数保持 33 不变**（7 条通道全在本模块内 register）。
+//   因此 **main.js 的 `ipcMain.handle(` 计数保持 33 不变**（8 条通道全在本模块内 register）。
 //
-// 7 条通道（响应为**扁平**结构，非 history 的 data 包裹；见派单稿 §3 表）：
+// 8 条通道（响应为**扁平**结构，非 history 的 data 包裹；见派单稿 §3 表）：
 //   workbench:get     —                              → { ok, items:[{key,label,path,exists,isDir,insideLib,fallback,count}] }
 //   workbench:set     { key, path|null }             → { ok, settings }
 //   workbench:pick    { startPath? }                 → { ok, path|null }
@@ -21,6 +21,7 @@
 //   workbench:read    { key, rel }                   → { ok, content }
 //   workbench:write   { key, rel, content }          → { ok, mtime }
 //   workbench:create  { key, rel, content }          → { ok }
+//   workbench:reveal  { key?, rel }                  → { ok }（v2.19 B6：右击文档「打开所在文件夹」，只定位不改文件）
 //
 // 失败口径：{ ok:false, code:<E.*>, error:'<短码>', message }（code 走 sync/errors 的 E 分段，
 //   与 history/index.js 同源；error 短码供前端 switch，见派单稿 §3 表）。
@@ -457,6 +458,51 @@ function register(ipcMain, ctx) {
     }
     return okObj({});
   }));
+
+  // ==================== workbench:reveal ====================
+  // v2.19 B6：右击文档「打开所在文件夹」——只做「定位」，不改任何文件。
+  //   参数：{ key?, rel }。key ∈ KEYS（日记/摘抄/会议/待办）→ 走 resolveBind（工作台绑定路径）；
+  //   否则（key 缺省，如库内普通文档）→ 以 activeLib 为根，复用同一套 isInside + insideAnyRoot 守卫。
+  //   ★ 成功只调 shell.showItemInFolder(abs)：Windows = 资源管理器选中该文件；macOS = Finder reveal
+  //     （语义天然一致，无需分平台代码）。shell 由 ctx 注入（本模块内零 require('electron')）。
+  /* V219_B6_REVEAL_BEGIN */
+  ipcMain.handle('workbench:reveal', (_e, args) => guard(async () => {
+    args = args || {};
+    const rel = String(args.rel == null ? '' : args.rel);
+    const key = (args.key == null) ? '' : String(args.key);
+    let abs = '';
+    if (KEYS.indexOf(key) >= 0) {
+      const r = resolveBind(key, rel); // 工作台文档：含 isInside + insideAnyRoot 双守卫
+      if (r.err) return r.err;
+      abs = r.abs;
+    } else {
+      const lib = ctx.activeLib ? ctx.activeLib() : null; // 库内文档：以当前库为根
+      if (!lib || !lib.path) return failObj(E.PARAM, 'NO_BASE', '未打开文档库');
+      const v = validateRel(rel);
+      if (!v.ok) {
+        return failObj(
+          v.reason === 'empty' ? E.PARAM : E.PATH_ESCAPE,
+          v.reason === 'empty' ? 'BAD_REL' : 'PATH_ESCAPE',
+          v.reason === 'empty' ? 'rel 不能为空' : '路径越界，已拒绝'
+        );
+      }
+      abs = path.resolve(lib.path, v.rel);
+      if (!isInside(lib.path, abs)) return failObj(E.PATH_ESCAPE, 'PATH_ESCAPE');
+      if (!insideAnyRoot(ctx, abs)) return failObj(E.PATH_ESCAPE, 'PATH_ESCAPE'); // 双保险
+    }
+    let isFile = false;
+    try { isFile = fs.existsSync(abs) && fs.statSync(abs).isFile(); } catch { isFile = false; }
+    if (!isFile) return failObj(E.FILE_NOT_FOUND, 'FILE_NOT_FOUND', '文件不存在');
+    const sh = ctx.shell;
+    if (!sh || typeof sh.showItemInFolder !== 'function') {
+      return failObj(E.UNKNOWN, 'NO_SHELL', '当前环境不支持定位文件');
+    }
+    try { sh.showItemInFolder(abs); } catch (e) {
+      return failObj(E.LOCAL_IO, 'LOCAL_IO', redactSecrets((e && e.message) || '打开所在文件夹失败'));
+    }
+    return okObj({});
+  }));
+  /* V219_B6_REVEAL_END */
 
   return { okObj, failObj };
 }
