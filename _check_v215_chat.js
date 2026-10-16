@@ -126,8 +126,8 @@ section('F. 契约：aiChat 不变 + 历史落盘（v2.17 localStorage → v2.19
 ok(runAiBody.includes('window.api.aiChat(aiBusyReqId, messages, aiChatOpts())'), 'aiChat 契约：messages 仍为第 2 参，第 3 参 = 工具开关', '');
 ok((runAiBody.match(/window\.api\.aiChat\(/g) || []).length === 1, 'runAi 内 aiChat 调用唯一（未新开旁路）', '');
 ok(R.includes("const AI_CHAT_LOG_KEY = 'glean-ai-chat-log-v1';"), 'v2.17：会话历史键 = glean-ai-chat-log-v1', '');
-// v2.17 localStorage 落盘仍在（渲染层接线批完成后随之迁移；届时本行转正向钉）。
-ok(/localStorage\.setItem\(AI_CHAT_LOG_KEY/.test(R), '[迁移中] 渲染层 localStorage 落盘（接线批后迁主进程）', '');
+// v2.19 A 批B：契约第 3 改 —— 历史落盘由渲染层 localStorage 迁至主进程 ai:session:save（正向钉）。
+ok(/window\.api\.aiSessionSave\(/.test(R), '历史唯一落盘 = 主进程 ai:session:save（v2.19 迁主进程）', '');
 const AIREG2 = readSrc('ai/index.js');
 ok(/ipcMain\.handle\('ai:session:save'/.test(AIREG2) && /ipcMain\.handle\('ai:session:list'/.test(AIREG2),
   '历史落盘/读取走主进程 ai:session:save / ai:session:list 通道（原「历史不流入任何 IPC」钉已随契约变更退役）', '');
@@ -164,8 +164,9 @@ hasTeeth('新会话清空历史', (s) => {
   return hb.includes('aiHistoryClear();') && hb.includes('aiLogEmpty();');
 }, R, R.replace("  aiHistoryClear();\n  aiLogEmpty();\n  toast('已开启新会话');", "  toast('已开启新会话');"));
 
-hasTeeth('会话历史落 localStorage（v2.17 契约）', (s) => /localStorage\.setItem\(AI_CHAT_LOG_KEY/.test(s),
-  R, R.replace('localStorage.setItem(AI_CHAT_LOG_KEY, JSON.stringify(list));', 'void 0;'));
+// v2.19 A 批B：契约第 3 改 —— 有牙自证随之迁移（localStorage → 主进程）。
+hasTeeth('会话历史经主进程 ai:session:save 落盘（v2.19 契约）', (s) => /window\.api\.aiSessionSave\(/.test(s) && /function aiChatLogPersist\(/.test(s),
+  R, R.replace('window.api.aiSessionSave(session)', 'window.api.aiSessionSaveX(session)'));
 // ★ 必须用全局替换：该调用在 renderer 里有**两处**（runAi / runAiNewDoc），
 //   只用字符串参数的 String.replace 会漏掉第二处 → 变异后谓词仍真 → 牙齿是死的。
 hasTeeth('aiChat 第 3 参 = 工具开关（v2.17 扩参）', (s) => s.includes('window.api.aiChat(aiBusyReqId, messages, aiChatOpts())'),

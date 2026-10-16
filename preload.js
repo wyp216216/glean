@@ -196,4 +196,19 @@ contextBridge.exposeInMainWorld('api', {
   cloudEnable: (kind, id) => ipcRenderer.invoke('cloud:enable', { kind: kind, id: id }),
   cloudDisable: (kind, id) => ipcRenderer.invoke('cloud:disable', { kind: kind, id: id }),
   cloudForget: () => ipcRenderer.invoke('cloud:forget'),
+
+  // ---------- v2.19 A 批B：轨迹事件流 ⑤ + 会话持久化 ④ + 查询统计 ⑥（ai/index.js，10 通道；非 main.js → handle 计数不变）----------
+  // ⑤ 轨迹：list=会话概览/单会话五相事件；export=导出 jsonl/md 文本（只读，无写盘）。
+  aiTraceList: (opts) => ipcRenderer.invoke('ai:trace:list', opts),
+  aiTraceExport: (opts) => ipcRenderer.invoke('ai:trace:export', opts),
+  // ④ 会话：load 侧 list/get；写侧 save（upsert）/delete/clear/migrate（迁移既有 localStorage；幂等、不清源）。
+  aiSessionList: (opts) => ipcRenderer.invoke('ai:session:list', opts),
+  aiSessionGet: (id) => ipcRenderer.invoke('ai:session:get', id),
+  aiSessionSave: (session) => ipcRenderer.invoke('ai:session:save', session),
+  aiSessionDelete: (id) => ipcRenderer.invoke('ai:session:delete', id),
+  aiSessionMigrate: (legacyList) => ipcRenderer.invoke('ai:session:migrate', legacyList),
+  aiSessionClear: () => ipcRenderer.invoke('ai:session:clear'),
+  // ⑥ 查询/统计/标题：stats=会话+轨迹汇总；title=LLM 标题（**默认关**，开启会额外消耗 token）。
+  aiSessionStats: (opts) => ipcRenderer.invoke('ai:session:stats', opts),
+  aiSessionTitle: (opts) => ipcRenderer.invoke('ai:session:title', opts),
 });
