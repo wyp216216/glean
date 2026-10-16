@@ -15319,6 +15319,12 @@ async function openHistoryPanel(rel) {
 // ===== 启动 =====
 (async function init() {
   settings = await window.api.getSettings();
+  // v2.19 B8-b：两 AI 开关的勾选框在**顶层脚本**按 settings 字面默认值渲染（此时 settings.aiDirectWrite /
+  //   aiNetTools 均不在 :537 字面默认里 → undefined → 勾选框按「关」渲染），而磁盘真配置在此处才异步加载。
+  //   加载后若不回写，磁盘 aiDirectWrite:true / aiNetTools:true 的用户重启后「显示未勾、实际开」。
+  //   故在 settings 就绪后**立即重同步**两勾选框（aiDirectCb / aiNetCb 是模块级 const，init 在其后执行 → 可访问）。
+  if (aiDirectCb) aiDirectCb.checked = aiDirectWriteOn();
+  if (aiNetCb) aiNetCb.checked = aiNetToolsOn();
   if (settings.syntaxHelp === undefined) settings.syntaxHelp = true;
   // v2.16 M3-a：侧栏三档折叠状态归一（老配置迁移）——老用户磁盘上只有布尔 sidebarCollapsed、没有
   //   sidebarLevel。首次读到 sidebarLevel 缺失/非法时映射：sidebarCollapsed true → 2（全隐藏）、
