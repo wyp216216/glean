@@ -36,6 +36,15 @@ function hasTeeth(name, pred, pristine, mutated) {
 // ★ 变异全局替换（String.replace 只替首处，新增同款字符串会让旧牙静默失效）
 const repAll = (s, a, b) => String(s == null ? '' : s).split(a).join(b);
 const codeOnly = (s) => String(s == null ? '' : s).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+// 取 [a, b) 之间的切片：a 起点（不含）、b 终点（不含）皆不入 slice；缺 a → 空串，缺 b → 到末尾。
+// （v2.19 gates-hygiene：B4-7 由「全文件子串存在性」收窄为「分发区切片」判据时引入。）
+function sliceBetween(src, a, b) {
+  const s = String(src == null ? '' : src);
+  const i = s.indexOf(a);
+  if (i < 0) return '';
+  const j = s.indexOf(b, i + a.length);
+  return s.slice(i, j < 0 ? s.length : j);
+}
 // 取某选择器的规则体（CSS）：从 `sel {` 到其后第一个 `}`（简易，够用）
 function ruleIn(css, sel) {
   const i = css.indexOf(sel + ' {');
@@ -128,7 +137,20 @@ section('B4. 退役 #btn-ai-topbar：零残留 + 三重承接替身');
   ok(/id="ai-pane"/.test(HNC), 'B4-5 ★ 正向替身:index.html 有 #ai-pane（面板本体仍在）');
   ok(/id:\s*'ai'[\s\S]{0,200}toggleAiPane\(\)/.test(RNC) || /\{\s*id:\s*'ai'[\s\S]*?toggleAiPane/.test(RNC),
     'B4-6 ★ 正向替身:CMD_ITEMS 含 {id:\'ai\', … run:()=>toggleAiPane()}');
-  ok(/Ctrl\+Shift\+A/i.test(R) && /toggleAiPane/.test(RNC), 'B4-7 ★ 正向替身:Ctrl+Shift+A → toggleAiPane 绑定在');
+  // ★ v2.19 gates-hygiene：原断言是跨全文件子串存在性（/Ctrl\+Shift\+A/ + /toggleAiPane/）——
+  //   把 document keydown 里真绑定整行改成 `if (false)` 后仍 PASS（reviewer 变异实证，B4-7 假绿）。
+  //   收窄到「a 绑定区」切片（前一支 z、后一支 s 为稳定界，与目标行解耦），
+  //   要求「shiftKey + 'a' 比较 + toggleAiPane()」三者同切片。
+  {
+    const KDA = sliceBetween(R,
+      "if (mod && e.shiftKey && e.key.toLowerCase() === 'z') {",
+      "if (mod && e.key.toLowerCase() === 's') {");
+    ok(KDA.length > 0
+      && /if\s*\(\s*mod\s*&&\s*e\.shiftKey\s*&&\s*e\.key\.toLowerCase\(\)\s*===\s*'a'\s*\)/.test(KDA)
+      && /toggleAiPane\(\)/.test(KDA),
+      'B4-7 ★ 正向替身:document keydown 分发含 Ctrl+Shift+A → toggleAiPane()（同切片，非全文件子串）',
+      'sliceLen=' + KDA.length);
+  }
 }
 
 /* ==========================================================================
@@ -180,6 +202,18 @@ section('Z. 有牙自证（原样 PASS / 变异 FAIL）');
   hasTeeth('B4 index.html 零 id="btn-ai-topbar"',
     (src) => !/id="btn-ai-topbar"/.test(codeOnly(src)),
     H, repAll(H, '<button id="btn-theme"', '<button id="btn-ai-topbar">&#10022; AI</button>\n      <button id="btn-theme"'));
+  // B4-7 牙：把 document keydown 里 Ctrl+Shift+A 真绑定整行改成 `if (false)` → 切片判据翻红
+  //   （reviewer 已验证此为有效翻红方式；切片尚在、toggleAiPane() 尚在，唯独 `'a'` 比较消失 → FAIL）
+  hasTeeth('B4 Ctrl+Shift+A 分发绑定在（切片判据）',
+    (src) => {
+      const kd = sliceBetween(src,
+        "if (mod && e.shiftKey && e.key.toLowerCase() === 'z') {",
+        "if (mod && e.key.toLowerCase() === 's') {");
+      return kd.length > 0
+        && /if\s*\(\s*mod\s*&&\s*e\.shiftKey\s*&&\s*e\.key\.toLowerCase\(\)\s*===\s*'a'\s*\)/.test(kd)
+        && /toggleAiPane\(\)/.test(kd);
+    },
+    R, repAll(R, "if (mod && e.shiftKey && e.key.toLowerCase() === 'a') {", "if (false) {"));
 }
 
 // ---------- 收尾 ----------
