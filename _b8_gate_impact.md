@@ -147,3 +147,36 @@ team-lead 核可清单后追加四条要求，本轮逐条落实：
 
 ### 附-④ 提交纪律（每个 commit 带台账行 + 提交前跑门禁子集）
 本轮两 commit（`880eff5` 文档 / `2458334` 探针）均在提交前跑过相关门禁（`_check_v219_b8.js` 45/0）。
+
+---
+
+## 附·第二轮补记：B8-a 定谳**推翻**
+
+team-lead 复核指出 B8-a 根因结论自相矛盾（`todo` 态 `readonly=true` 本就不被旧守卫拦），要求基线真机复现。复核后**推翻原定谳**：
+
+### 附·二-1 基线真机复现（fcc3318 worktree）
+- 建 worktree：`git worktree add /d/tmp/b8base fcc3318` + junction `node_modules`。
+- 三发探针（留存副本 `_probe_v219_b8e/f/g_*.js`）：
+  - `_b8e`（12/0）：S1-S6（开A/进编辑/同文档early-return/开B/编辑态/跨模式）→ 旧守卫 `guardBlock` **全 false**。
+  - `_b8f`（0 拦截）：`note/meeting/todo/diary × edit` → 全不拦。
+  - `_b8g`：唯一 `guardBlock=true` = **编辑态 + 编辑器确空**（`cmLen=0, readonly=false`）→ 拦截**正确**（无内容可处理）。
+- **结论：未能复现「切文档后发不出去内容」的用户症状。**
+
+### 附·二-2 旧守卫真值表（经验证）
+`!s.text.trim() && !(s.readonly && !s.text)`：
+| 态 | readonly | text | 拦截 |
+|---|---|---|---|
+| 待办视图（空/有清单） | true | ''/非空 | **false** |
+| 通用问答 | true | '' | false |
+| 编辑态 CM 空 | false | '' | **true** |
+| 文档有内容 | false | 非空 | false |
+
+→ 旧守卫**本就放行只读空**（含 todo / 通用问答）；唯一拦编辑态真空（正确）。
+
+### 附·二-3 定谳修正落地
+- `renderer.js` `runAi` 注释（`7743-7755`）：改为如实写「**未能复现**用户症状；守卫降级 = **体验优化**（空文档可提问）非修 bug」，并标注旧「待办视图恒空」根因表述**作废/误判**（commit `526b800`）。
+- `_check_v219_b8.js`：补 3 断言 + 1 牙（「未复现 + 体验优化 + 作废」；49/0）。
+- 探针第二发 `_probe_v219_b8b.js`：**用户症状（guardBlock）与 aiScope 语义分离**（commit `6040323`，10/0）——todo 症状全 false、语义注明「只读且空是既定语义非 bug」；补 read→edit 双源一致性断言（`scopeLen===rawLen`）。
+
+### 附·二-4 不变更项
+B8-b / B8-c / A-5 persist 三处已认可修复**未动**。`aiScope()` 四态裁决顺序**未改**。零新增 IPC 通道。
