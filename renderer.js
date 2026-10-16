@@ -4912,7 +4912,8 @@ const CMD_ITEMS = [
 
 // v2.16 M4-4：承接被删的「插入 ▾」——把 MD_SYNTAX 全部项生成为命令面板「插入」分组条目。
 //   MD_SYNTAX 是唯一数据源（★ 禁止把 insert / tk 字面值抄进 CMD_ITEMS，防双真源）。
-//   needEdit=true：插入只对编辑态有意义 → 非编辑态不列出（见 cmdMatches()；本批裁定的处置方案）。
+//   needEdit=true：插入属**写入能力** → 非写入档（预览档）不列出；编辑 / Markdown 档都列出
+//   （判据 isWritable()，见 cmdMatches()；markdown 剥离的是编辑增强非写入能力，故仍列出）。
 function m44InsertItems() {
   const out = [];
   for (const g of MD_SYNTAX) {
@@ -4935,7 +4936,7 @@ for (const m44It of m44InsertItems()) CMD_ITEMS.push(m44It);
 /** 过滤命令（label + 别名 + 分组，不区分大小写）；空查询返回全集副本 */
 function cmdMatches() {
   const q = String(cmdInputEl ? cmdInputEl.value : '').trim().toLowerCase();
-  // v2.16 M4-4：插入项只在编辑态有意义 → 非编辑态不列出（Ctrl+K 是全局的，阅读态也能开）。
+  // v2.16 M4-4：插入项只在**写入档**有意义 → 非写入档（预览）不列出（Ctrl+K 是全局的，预览档也能开）。
   const base = isWritable() ? CMD_ITEMS : CMD_ITEMS.filter((it) => !it.needEdit);
   if (!q) return base.slice();
   return base.filter((it) => {
@@ -13235,7 +13236,9 @@ const bubbleRingEl = el('bubble-ring');
 
 /* v2.18 M9_BUBBLE_CAPS_BEGIN */
 // 悬浮球动作环的**内容清单**：只列 CMD_ITEMS 的 id（★ 不写 label / 不写 run —— 单一真源）。
-//   needEdit 项（如 save）与命令面板同口径：只在编辑态出现，故环内条目数随 mode 浮动。
+//   needEdit 项（如 save）随 isWritable() 出现：**编辑档与 Markdown 档都在，仅预览档隐藏**
+//   —— ★ markdown 剥离的是**编辑增强**（围栏/slash/所见即所得），不是**写入能力**（保存 / 插入源码仍可用）。
+//   故与命令面板同口径用 isWritable() 而非 isRichEdit()（v2.19 B7 裁定 ③/⑥）。
 const BUBBLE_CAPS = ['search', 'save', 'diary-today', 'random', 'theme', 'top'];
 /* v2.18 M9_BUBBLE_CAPS_END */
 

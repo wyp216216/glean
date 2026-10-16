@@ -145,6 +145,15 @@ section('S4. 新增 markdown 档（step4 · 三段 / 三值 / 循环）');
     'S4-9 ★ markdown 档隐藏 #btn-preview（判据 isRichEdit）');
   ok(/id: 'mode-preview'/.test(R) && !/id: 'mode-read'/.test(RNC),
     'S4-10 CMD_ITEMS 模式项改名 mode-read → mode-preview');
+  // —— 裁定 ⑤/⑥：markdown 档仍保「写入能力」（只剥编辑增强）——
+  ok(/if \(it\.needEdit && !isWritable\(\)\) continue;/.test(R),
+    'S4-11 ★ 气泡环 needEdit 项随 isWritable()（编辑 / Markdown 都在，仅预览隐藏）');
+  ok(/const base = isWritable\(\) \? CMD_ITEMS : CMD_ITEMS\.filter\(\(it\) => !it\.needEdit\);/.test(R),
+    'S4-12 ★ 命令面板 插入分组 随 isWritable()（markdown 仍列出插入 = 写入能力不清零）');
+  ok(/el\('zen-save'\)\.classList\.toggle\('hidden', !isWritable\(\)\)/.test(R),
+    'S4-13 ★ #zen-save 随 isWritable()（Markdown 档显示，裁定 ⑤）');
+  ok(/markdown 剥离的是\*\*编辑增强\*\*/.test(R) && /不是\*\*写入能力\*\*/.test(R),
+    'S4-14 ★ 注释写明「markdown 剥离的是编辑增强，不是写入能力」（裁定 ⑥，防后人误改回 isRichEdit）');
 }
 
 /* ==========================================================================
@@ -202,6 +211,10 @@ section('Z. 有牙自证（原样 PASS / 变异 FAIL）');
   hasTeeth('S4-7 Ctrl+E 三档循环',
     (src) => /MODE_CYCLE\s*=\s*\{[^}]*preview:\s*'edit'[^}]*edit:\s*'markdown'[^}]*markdown:\s*'preview'/.test(codeOnly(src).replace(/\s+/g, ' ')),
     R, repAll(R, "markdown: 'preview'", "markdown: 'edit'"));
+  // 裁定 ⑥：语义注释钉（防后人把「写入能力」误判成编辑增强 → 改回 isRichEdit）
+  hasTeeth('S4-14 markdown 剥离语义注释钉',
+    (src) => /markdown 剥离的是\*\*编辑增强\*\*/.test(src) && /不是\*\*写入能力\*\*/.test(src),
+    R, repAll(R, 'markdown 剥离的是**编辑增强**', 'markdown 只剥编辑'));
 }
 
 console.log('\n============================================');
