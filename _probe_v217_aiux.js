@@ -189,8 +189,8 @@ function warn(cond, label, extra) { if (cond) { pass++; console.log('  \u2713 ' 
   ok(/AI 未产生新内容/.test(d.sameHead), '卡片头明示「AI 未产生新内容」', d.sameHead);
   ok(d.diffBtns === '替换全文/插入到光标/丢弃', '有差异 → 三键照常', d.diffBtns);
 
-  // ---------- E 阅读态自动切编辑态 ----------
-  console.log('\n===== E.  阅读态写入自动切编辑 =====');
+  // ---------- E 预览档自动切编辑档 ----------
+  console.log('\n===== E.  预览档写入自动切编辑 =====');
   const E = await ev(cdp, `
     (async function(){
       var prevRel = currentRel, prevMode = mode;
@@ -198,7 +198,7 @@ function warn(cond, label, extra) { if (cond) { pass++; console.log('  \u2713 ' 
       var prevText = (r && typeof r === 'object') ? (r.text != null ? r.text : (r.content != null ? r.content : '')) : (r || '');
       // 断开 currentRel：写入只落在编辑器内存，绝不碰用户文档
       currentRel = '';
-      setMode('edit'); cm.setValue('a\\nb'); setMode('read');
+      setMode('edit'); cm.setValue('a\\nb'); setMode('preview');
       var before = mode;
       aiLogEmpty();
       aiAppendDiff('a\\nb', 'a\\nc', { text: 'a\\nb', selected: false, readonly: false });
@@ -209,12 +209,14 @@ function warn(cond, label, extra) { if (cond) { pass++; console.log('  \u2713 ' 
       var after = mode, val = editorEl.value;
       await new Promise(function(res){ setTimeout(res, 1500); });   // 等自动保存的防抖窗口过去（此时 currentRel===''，落盘为 no-op）
       aiLogEmpty();
-      currentRel = prevRel; currentRaw = prevText; cm.setValue(prevText); setMode(prevMode || 'read'); dirty = false;
+      currentRel = prevRel; currentRaw = prevText; cm.setValue(prevText); setMode(prevMode || 'preview'); dirty = false;
       return JSON.stringify({ before: before, after: after, val: val, labels: labels, cur: prevRel });
     })()
   `);
   const e = JSON.parse(E);
-  ok(e.before === 'read' && e.after === 'edit', '阅读态点「替换全文」→ 自动切到编辑态', 'before=' + e.before + ' after=' + e.after);
+  // ★ v2.19 lit-sweep A′：期望值由旧值 'read' 改 'preview' —— setMode('read') 经 normalizeMode 归一到 preview，
+  //   故此处 before 实测就是 'preview'（旧写法 'read' 已是红断言，非保绿）。
+  ok(e.before === 'preview' && e.after === 'edit', '预览档点「替换全文」→ 自动切到编辑档', 'before=' + e.before + ' after=' + e.after);
   ok(String(e.val).indexOf('a\nc') === 0, 'AI 结果已写入编辑器（不再要求手动切模式）', JSON.stringify(String(e.val).slice(0, 8)));
   // 复核：用户原文档未被探针污染
   const chk = await ev(cdp, "(async function(){ var r = await window.api.readFile(currentRel); var t = (r && r.text != null) ? r.text : String(r||''); return JSON.stringify({ rel: currentRel, len: t.length, dirty: dirty }); })()");

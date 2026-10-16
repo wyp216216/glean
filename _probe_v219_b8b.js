@@ -97,7 +97,7 @@ async function main() {
   }
 
   log('\n===== 双源一致性：read → edit 后 aiScope().text 是否等于 currentRaw =====');
-  await ev("(function(){ setView('tree'); setMode('read'); return 1; })()");
+  await ev("(function(){ setView('tree'); setMode('preview'); return 1; })()");
   await sleep(400);
   const r0 = JSON.parse(await ev("(function(){ return " + PROBE + "; })()"));
   log('  [read] ' + JSON.stringify(r0));
@@ -113,13 +113,13 @@ async function main() {
 
   log('\n===== 附：openFile 同文档 early-return 陈旧源核查 =====');
   // rel === currentRel 时 openFile 早退，不重读 currentRaw —— 人为污染 editorEl.value 看是否影响作用域
-  const c1 = await ev("(function(){ setView('tree'); setMode('read'); return 1; })()");
+  const c1 = await ev("(function(){ setView('tree'); setMode('preview'); return 1; })()");
   await sleep(300);
   const c2 = await ev("(function(){ var rel=currentRel; if(!rel) return JSON.stringify({skip:true}); editorEl.value='POLLUTED'; var s=aiScope(); var r={ editorPolluted:true, mode:mode, scopeLen:s.text.length, currentRawLen:currentRaw.length, same:(s.text===currentRaw) }; editorEl.value=currentRaw; return JSON.stringify(r); })()");
   log('  [编辑态污染 editorEl] ' + c2);
 
   log('\n===== 复原 =====');
-  await ev("(function(){ try{ if(typeof reviewExit==='function'&&inReview()) reviewExit(true);}catch(_){} setView('tree'); setMode('read'); return 1; })()");
+  await ev("(function(){ try{ if(typeof reviewExit==='function'&&inReview()) reviewExit(true);}catch(_){} setView('tree'); setMode('preview'); return 1; })()");
   await sleep(300);
 
   log('\n============================================');

@@ -315,6 +315,7 @@ const API_METHODS = ['getSettings', 'setSettings', 'listLibraries', 'addLibrary'
   'diaryEnsure', 'onOpenRel', 'todoScan', 'todoToggle'];
 for (const nm of API_METHODS) apiStub[nm] = (...args) => { apiCalls.push({ name: nm, args }); return Promise.resolve({ ok: true, data: {} }); };
 const DEFAULT_SETTINGS = {
+  // ★ 故意保留旧值 'read'：模拟老用户磁盘 settings，覆盖 normalizeMode 向后兼容（v2.19 lit-sweep B 类，勿改）
   theme: 'paper', fontSize: 16, lineHeight: 2, mode: 'read', sidebarView: 'tree', syntaxHelp: true,
   scroll: {}, previewOn: false, reducedMotion: false, syncDialogTab: 'account',
   readingBg: { path: null, enabled: false, opacity: 12, blur: 0 },

@@ -157,7 +157,7 @@ const TMP_TEXT = 'M4-2 probe: alpha beta gamma\ndelta epsilon token\n';
   await ev("currentRaw = editorEl.value; 1");
   ok(v5.indexOf('==gamma==') >= 0, 'P5a 点 H 后文本变 ==gamma==', '含 ==gamma== = ' + (v5.indexOf('==gamma==') >= 0));
   fs.writeFileSync(tmpAbs, v5, 'utf8'); // 落盘，供阅读态渲染
-  await ev("setMode('read')"); await sleep(800);
+  await ev("setMode('preview')"); await sleep(800);
   const mk = await ev("document.querySelectorAll('#content mark.md-mark').length");
   ok(mk === 1, 'P5b ★ 阅读态 #content mark.md-mark 命中数 === 1（==高亮== 渲染生效）', 'n=' + mk);
 
@@ -215,7 +215,7 @@ const TMP_TEXT = 'M4-2 probe: alpha beta gamma\ndelta epsilon token\n';
 
   // ========================================================================
   console.log('\n--- P9. 切阅读态 → #selbar 隐藏 ---');
-  await ev("setMode('read')"); await sleep(600);
+  await ev("setMode('preview')"); await sleep(600);
   const p9 = await ev("document.getElementById('selbar').classList.contains('hidden')");
   ok(p9 === true, 'P9 ★ 切阅读态 → #selbar 隐藏（非编辑态收口）');
 
