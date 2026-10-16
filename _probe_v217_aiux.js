@@ -56,6 +56,9 @@ function warn(cond, label, extra) { if (cond) { pass++; console.log('  \u2713 ' 
   const target = await findTarget();
   const cdp = await connect(target.webSocketDebuggerUrl);
   for (let i = 0; i < 40; i++) { try { if (await ev(cdp, '!!window.api')) break; } catch { /* 索引 pass 阻塞 */ } await sleep(500); }
+  // 注：dataset.reducedMotion 只是 applyReducedMotion() 的**视觉副产品**，motionReduce() 实际读
+  //   settings.reducedMotion || sysReduceMotion（renderer.js:851）；此处置 dataset **不改变 JS 动效分支**。
+  //   故探针全程按「动画开启」跑（真实路径），终态断言一律轮询、不依赖固定 sleep。
   await ev(cdp, "document.body.dataset.reducedMotion = 'on';");
   // 等渲染层 DOM 就绪（启动可能慢于 window.api 注入；#ai-log 未到位则 A 段 appendChild 会空指针）
   for (let i = 0; i < 40; i++) { if (await ev(cdp, "!!document.getElementById('ai-log') && typeof openAiChatHistory === 'function'")) break; await sleep(300); }
@@ -102,7 +105,9 @@ function warn(cond, label, extra) { if (cond) { pass++; console.log('  \u2713 ' 
       out.bodyShown = !document.querySelector('.ai-hist-body').classList.contains('hidden');
       out.bodyMsgs = document.querySelectorAll('.ai-hist-body .ai-hist-msg').length;
       btns[1].click();  // 继续此会话
-      await new Promise(function(r){ setTimeout(r, 250); });
+      // 轮询等守卫确认弹层出现（B8 askConfirm 异步；动画被节流时不保证固定时延）
+      var t0 = Date.now();
+      while (Date.now() - t0 < 2000 && document.getElementById('modal-ok').classList.contains('hidden')) { await new Promise(function(r){ setTimeout(r, 100); }); }
       // v2.19 B8 §5.2：会话 doc 与当前文档不一致 → askConfirm 守卫。探针按真实用户路径点确认继续
       //   （不绕过守卫；无守卫时 #modal-ok 隐藏 / 弹层已关 → 条件不成立，跳过）。诊断字段随 out 回传。
       var okb = document.getElementById('modal-ok');
@@ -112,15 +117,20 @@ function warn(cond, label, extra) { if (cond) { pass++; console.log('  \u2713 ' 
       out.currentRel = currentRel;
       out.sessDoc = list[0] ? list[0].doc : '';
       if (okb && !okb.classList.contains('hidden') && !out.maskHidden1) { okb.click(); out.clickedOk = true; } else { out.clickedOk = false; }
-      await new Promise(function(r){ setTimeout(r, 250); });
+      // 轮询等终态（关闭动画可能被节流）
+      var t1 = Date.now();
+      while (Date.now() - t1 < 2000 && !document.getElementById('modal-mask').classList.contains('hidden')) { await new Promise(function(r){ setTimeout(r, 100); }); }
       out.histLen = aiHistory.length;
       out.maskHidden2 = document.getElementById('modal-mask').classList.contains('hidden');
       return JSON.stringify(out);
     })()
   `);
-  // 弹层关闭走 closeFloat（240ms 动画窗口）→ 单独延时复核，避免「动画未收尾」假红
-  await sleep(500);
-  const bClosed = await ev(cdp, "document.getElementById('modal-mask').classList.contains('hidden')");
+  // 弹层关闭终态：轮询 ≤3000ms（窗口被遮挡时 Chromium 会节流后台定时器，关闭动画可能从 240ms 拖到 ~1s）
+  let bClosed = false;
+  for (let i = 0; i < 30; i++) {
+    if (await ev(cdp, "document.getElementById('modal-mask').classList.contains('hidden')")) { bClosed = true; break; }
+    await sleep(100);
+  }
   const b = JSON.parse(B);
   ok(b.stored === 1 && b.msgs === 2, '会话落主进程 ai:session:* （1 个会话 / 2 条消息）', JSON.stringify(b.key));
   ok(b.modalVisible === true && b.items === 1, '回看弹层打开且有 1 条记录', 'items=' + b.items);
