@@ -480,6 +480,8 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
         origin: 'builtin',
         description: ap.description,
         inputSchema: ap.inputSchema,
+        // v2.19 A 批 A · ⑦：显式补声明参数契约（与 inputSchema 同源；既有工具先补声明）
+        paramsSchema: ap.inputSchema,
         source: 'builtin',
         serverId: null,
         sideEffect: 'write',
@@ -513,6 +515,8 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
         origin: 'builtin',
         description: d.description,
         inputSchema: d.inputSchema,
+        // v2.19 A 批 A · ⑦：显式补声明参数契约（联网工具：source/limit、url/maxChars）
+        paramsSchema: d.inputSchema,
         source: 'builtin',
         serverId: null,
         sideEffect: 'network',
@@ -538,6 +542,8 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
       origin: 'builtin',
       description: '拉取云端目录 JSON，经字段白名单与 handlerRef 可解析性校验后写入本地缓存（<userData>/cloud-cache/）。',
       inputSchema: { type: 'object', properties: {} },
+      // v2.19 A 批 A · ⑦：显式补声明参数契约（无参工具）
+      paramsSchema: { type: 'object', properties: {} },
       source: 'builtin',
       serverId: null,
       sideEffect: 'network',
@@ -584,6 +590,15 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
       origin: 'builtin',
       description: '把 (kind, id) 写入 settings.cloudTrust。**只记录用户动作**，不接受云端条目自带的任何授权声明。',
       inputSchema: {
+        type: 'object',
+        properties: {
+          kind: { type: 'string', description: 'expert | skill | connector' },
+          id: { type: 'string', description: '条目标识' },
+        },
+        required: ['kind', 'id'],
+      },
+      // v2.19 A 批 A · ⑦：显式补声明参数契约（kind/id 必填）
+      paramsSchema: {
         type: 'object',
         properties: {
           kind: { type: 'string', description: 'expert | skill | connector' },

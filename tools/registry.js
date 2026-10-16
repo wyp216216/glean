@@ -60,6 +60,21 @@ const BUILTIN_META = {
 // 内建工具的实现版本（随 tools/glean-tools.js 的能力面走；联网工具在 ai/index.js 侧另标）
 const BUILTIN_VERSION = '1.0.0';
 
+// v2.19 A 批 A · ⑦：内建 5 只读工具的**参数契约（显式补声明）**。
+//   ★ 为什么不直接复用 inputSchema：list_docs / list_diary 的 inputSchema 带
+//     `additionalProperties:false` 且 properties 为空 —— 直接用作 paramsSchema 会让
+//     历史调用里出现过的无害额外字段（如 {"limit":3}）从「放行」变为「拒绝」，
+//     破坏「既有工具行为不变」的向后兼容契约（_check_v213_loop.js 组 2 就是这类调用）。
+//   故此处按**显式声明**给出经度适中的契约：无参工具只声明 type=object（不锁 additionalProperties）；
+//   有参工具声明 required + properties；额外字段一律放行（不写 additionalProperties:false）。
+const BUILTIN_PARAMS = {
+  list_docs: { type: 'object' },
+  list_diary: { type: 'object' },
+  search_notes: { type: 'object', properties: { query: { type: 'string' }, fulltext: { type: 'boolean' } }, required: ['query'] },
+  read_note: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
+  recent_notes: { type: 'object', properties: { limit: { type: 'number' } } },
+};
+
 /** §4.2 命名空间：'.' → '__'，其余非法字符 → '_' */
 function sanitize(str) {
   return String(str).replace(/\./g, '__').replace(/[^a-zA-Z0-9_-]/g, '_');
@@ -259,6 +274,13 @@ function createToolRegistry(opts) {
       description: (typeof def.description === 'string') ? def.description : '',
       inputSchema: (def.inputSchema && typeof def.inputSchema === 'object')
         ? def.inputSchema : { type: 'object', properties: {} },
+      // v2.19 A 批 A · ⑦：可选参数契约（**加法**，不破坏既有注册）。
+      //   ★ 必须显式传入才生效（**不回落 inputSchema**）：回落会让所有既有工具
+      //     突然变严格（如 list_docs 的 additionalProperties:false 会拒掉历史调用里的
+      //     额外字段），破坏「缺省时行为与改前逐字节一致」的向后兼容契约。
+      //   缺省 → null → validateArgs 直接放行。新增工具按约定显式声明 paramsSchema。
+      paramsSchema: (def.paramsSchema && typeof def.paramsSchema === 'object')
+        ? def.paramsSchema : null,
       source: def.source,
       serverId: (def.serverId === undefined) ? null : def.serverId,
       sideEffect: deriveSideEffect(def),
@@ -453,6 +475,80 @@ function createToolRegistry(opts) {
     return { name: name, args: args };
   }
 
+  // ==================================================================
+  /* v2.19_A_VALIDATE_BEGIN */
+  // v2.19 A 批 A · ⑦ 工具参数 schema 校验（最小子集，自研，零第三方依赖）
+  //   支持：type（含联合数组 ["string","null"]）/ required / properties / enum /
+  //         additionalProperties:false。
+  //   语义：**校验失败 = 拒绝执行**，由 execute 转成既有错误返回体（error 字段），
+  //         绝不进 handler，也不复用 denied（denied 语义专属审批拒绝）。
+  //   向后兼容：tool.paramsSchema 缺省 → 直接放行（行为与改前逐字节一致）。
+
+  /** 判定一个字面量是否匹配单一 JSON Schema 类型名 */
+  function matchesType(v, t) {
+    switch (t) {
+      case 'string': return typeof v === 'string';
+      case 'number': return typeof v === 'number' && Number.isFinite(v);
+      case 'integer': return typeof v === 'number' && Number.isInteger(v);
+      case 'boolean': return typeof v === 'boolean';
+      case 'null': return v === null;
+      case 'array': return Array.isArray(v);
+      case 'object': return (v !== null && typeof v === 'object' && !Array.isArray(v));
+      default: return true; // 未知类型名不拦（前向兼容）
+    }
+  }
+
+  /** 递归校验；返回错误说明字符串，或 null 表示通过 */
+  function validateNode(v, schema, path) {
+    if (!schema || typeof schema !== 'object') return null;
+    const p = path || '(root)';
+    // type（单值或联合数组）
+    if (schema.type !== undefined) {
+      const types = Array.isArray(schema.type) ? schema.type : [schema.type];
+      if (!types.some((t) => matchesType(v, t))) {
+        return p + ' 类型不符（期望 ' + types.join('|') + '）';
+      }
+    }
+    // enum
+    if (Array.isArray(schema.enum) && schema.enum.indexOf(v) < 0) {
+      return p + ' 取值不在允许集合内';
+    }
+    // object 分支
+    if (v !== null && typeof v === 'object' && !Array.isArray(v)) {
+      const props = (schema.properties && typeof schema.properties === 'object') ? schema.properties : null;
+      if (Array.isArray(schema.required)) {
+        for (const key of schema.required) {
+          if (!Object.prototype.hasOwnProperty.call(v, key)) return p + ' 缺少必填字段 ' + key;
+        }
+      }
+      if (props) {
+        for (const key of Object.keys(v)) {
+          if (!Object.prototype.hasOwnProperty.call(props, key)) {
+            if (schema.additionalProperties === false) return p + ' 含多余字段 ' + key;
+            continue;
+          }
+          const sub = validateNode(v[key], props[key], p + '.' + key);
+          if (sub) return sub;
+        }
+      } else if (schema.additionalProperties === false && Object.keys(v).length) {
+        return p + ' 声明为无参但收到字段';
+      }
+    }
+    return null;
+  }
+
+  /**
+   * validateArgs(tool, args) -> null（通过）| string（失败原因）
+   *   缺省 paramsSchema → 返回 null（放行，保持改前行为）。
+   */
+  function validateArgs(tool, args) {
+    if (!tool || !tool.paramsSchema || typeof tool.paramsSchema !== 'object') return null;
+    const err = validateNode(args, tool.paramsSchema, '(root)');
+    return err ? ('工具参数不合法：' + err) : null;
+  }
+  /* v2.19_A_VALIDATE_END */
+  // ==================================================================
+
   /**
    * async execute(call, ctx) -> { ok, content, summary, error, denied?, ms }
    *   ctx.gate(tool, args, ctx) -> boolean | { allow, reason }（可 async）
@@ -474,6 +570,14 @@ function createToolRegistry(opts) {
     }
     if (!tool.enabled) {
       return { ok: false, error: '工具已禁用：' + tool.id, denied: false, ms: Date.now() - started };
+    }
+
+    // v2.19 A 批 A · ⑦：参数 schema 校验（在审批闸门**之前**）——参数不合法直接拒绝执行，
+    //   不进 handler、不弹审批（对无效请求不浪费用户一次审批交互）。
+    //   缺省 paramsSchema → validateArgs 返回 null（放行，行为与改前一致）。
+    const argErr = validateArgs(tool, parsed.args);
+    if (argErr) {
+      return { ok: false, error: argErr, denied: false, ms: Date.now() - started };
     }
 
     const gate = (typeof ctx.gate === 'function') ? ctx.gate : defaultGate;
@@ -523,6 +627,8 @@ function createToolRegistry(opts) {
         origin: 'builtin',
         description: d.description,
         inputSchema: d.inputSchema,
+        // v2.19 A 批 A · ⑦：显式补声明参数契约（见 BUILTIN_PARAMS 的说明：经度适中，不锁额外字段）
+        paramsSchema: BUILTIN_PARAMS[d.name] || { type: 'object' },
         source: 'builtin',
         serverId: null,
         sideEffect: 'read',

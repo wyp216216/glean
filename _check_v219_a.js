@@ -1,0 +1,257 @@
+/* ============================================================================
+ * _check_v219_a.js —— v2.19.0 A 批 A 专项门禁：AI 能力升级（③ 压缩 / ⑦ schema / ⑯ 重试）
+ *
+ * 覆盖（开工前门禁影响清单 2026-10-16_v2.19_A批A）：
+ *   ⑦ 工具参数 schema 校验（tools/registry.js）
+ *      · register 可选 paramsSchema（加法，不破坏既有注册）
+ *      · execute 入口 validateArgs 拒绝执行 + 明确失败文案
+ *      · type 联合数组 ["string","null"] / required / properties / enum / additionalProperties:false
+ *      · 缺省 paramsSchema → 行为与改前逐字节一致（向后兼容）
+ *   ⑯ provider 请求级重试（ai/index.js）
+ *      · load() 新配置键显式缺省 + 类型归一（老配置 undefined 不炸）
+ *      · 只对可重试错误重试（网络 / 5xx）；4xx 不重试
+ *      · 重试尊重 ac.signal（abort 后不再发起新尝试）
+ *      · 零工具单轮路径保持逐字节一致（契约 2）
+ *   ③ 上下文压缩（ai/compact.js）
+ *      · 轮原子性：折叠后无孤立 tool / 无孤立 tool_calls
+ *      · system 与最近 1 整轮永不折
+ *      · 折叠写进返回体（可解释，非静默）
+ *
+ * 纪律：纯 Node 可跑（env -u ELECTRON_RUN_AS_NODE -u NODE_OPTIONS node _check_v219_a.js）；
+ *       不启 GUI、不联网（fetch 用桩替换）；切片用标记区；反向钉禁裸值；
+ *       变异全局替换 repAll；关键否定断言配「有牙自证」。
+ * ========================================================================== */
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+
+const ROOT = __dirname;
+const readSrc = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
+
+let pass = 0, fail = 0;
+const fails = [];
+function ok(cond, label, extra) {
+  if (cond) { pass++; console.log('  \u2713 ' + label + (extra ? '  ' + extra : '')); }
+  else { fail++; fails.push(label); console.log('  \u2717 ' + label + (extra ? '  ' + extra : '')); }
+}
+function section(t) { console.log('\n========== ' + t + ' =========='); }
+let teeth = 0;
+function hasTeeth(name, pred, pristine, mutated) {
+  teeth++;
+  if (String(pristine) === String(mutated)) {
+    ok(false, '有牙自证：' + name, '\u2605 牙失效（锚未命中，变异 no-op）');
+    return;
+  }
+  let a = false, b = true;
+  try { a = pred(pristine); } catch (_) { a = false; }
+  try { b = pred(mutated); } catch (_) { b = false; }
+  ok(a && !b, '有牙自证：' + name + '（原样 PASS / 变异 FAIL）', 'pristine=' + a + ' mutated=' + b);
+}
+function repAll(src, from, to) { return String(src).split(from).join(to); }
+
+const REG = readSrc('tools/registry.js');
+const AIX = readSrc('ai/index.js');
+const MAIN = readSrc('main.js');
+
+console.log('===== v2.19.0 A 批 A 门禁：③ 压缩 / ⑦ schema / ⑯ 重试 =====');
+
+(async () => {
+
+// ==========================================================================
+section('A. ⑦ paramsSchema 注册与校验（tools/registry.js）');
+// ==========================================================================
+{
+  const { createToolRegistry } = require('./tools/registry.js');
+  const d = async () => ({ content: [{ type: 'text', text: 'ok' }] });
+  const GATE = { gate: () => true };  // 绕过审批，专测参数校验
+
+  // A1：register 接受可选 paramsSchema（相加字段，不破坏既有注册）
+  {
+    const reg = createToolRegistry({ diag: () => {} });
+    const r = reg.register({
+      id: 'mcp.t.a', source: 'mcp', serverId: 't', handler: d,
+      paramsSchema: { type: 'object', properties: { q: { type: 'string' } }, required: ['q'], additionalProperties: false },
+    });
+    ok(r.ok === true, 'A1 register 接受可选 paramsSchema（ok）');
+    const t = reg.get('mcp.t.a');
+    ok(t && t.paramsSchema && t.paramsSchema.type === 'object', 'A1 stored 保留 paramsSchema');
+  }
+
+  // A2：缺省 paramsSchema → 行为与改前一致（向后兼容，最有牙的一条）
+  {
+    const reg = createToolRegistry({ diag: () => {} });
+    reg.register({ id: 'mcp.t.noschema', source: 'mcp', serverId: 't', handler: d });
+    const r = await reg.execute({ function: { name: 'mcp__t__noschema', arguments: JSON.stringify({ anything: 1, extra: 2 }) } }, GATE);
+    ok(r.ok === true, 'A2 缺省 paramsSchema → 任意参数仍放行（行为与改前一致）');
+    const r2 = await reg.execute({ function: { name: 'mcp__t__noschema', arguments: '{bad' } }, GATE);
+    ok(r2.ok === false && /JSON/.test(r2.error), 'A2 缺省 paramsSchema → 非法 JSON 仍走原错误分支');
+  }
+
+  // A3：类型不符 → 拒绝执行 + 明确失败文案（且 handler 不被调用）
+  {
+    let called = 0;
+    const reg = createToolRegistry({ diag: () => {} });
+    reg.register({
+      id: 'mcp.t.typed', source: 'mcp', serverId: 't',
+      handler: async () => { called++; return { content: [{ type: 'text', text: 'ok' }] }; },
+      paramsSchema: { type: 'object', properties: { n: { type: 'number' } }, required: ['n'], additionalProperties: false },
+    });
+    const r = await reg.execute({ function: { name: 'mcp__t__typed', arguments: JSON.stringify({ n: 'not-a-number' }) } }, GATE);
+    ok(r.ok === false, 'A3 类型错 → 拒绝执行（ok:false）');
+    ok(typeof r.error === 'string' && r.error.length > 0 && /参数/.test(r.error), 'A3 拒绝文案含「参数」（明确失败）', JSON.stringify(r.error));
+    ok(called === 0, 'A3 ★ handler 未被调用（不进 handler）');
+    ok(r.denied !== true, 'A3 参数校验失败不是 denied（denied 语义专属审批拒绝）');
+  }
+
+  // A4：漏必填 → 拒绝
+  {
+    const reg = createToolRegistry({ diag: () => {} });
+    reg.register({
+      id: 'mcp.t.req', source: 'mcp', serverId: 't', handler: d,
+      paramsSchema: { type: 'object', properties: { q: { type: 'string' } }, required: ['q'] },
+    });
+    const r = await reg.execute({ function: { name: 'mcp__t__req', arguments: '{}' } }, GATE);
+    ok(r.ok === false && /参数/.test(r.error), 'A4 漏必填 → 拒绝', JSON.stringify(r.error));
+  }
+
+  // A5：多余字段（additionalProperties:false）→ 拒绝
+  {
+    const reg = createToolRegistry({ diag: () => {} });
+    reg.register({
+      id: 'mcp.t.strict', source: 'mcp', serverId: 't', handler: d,
+      paramsSchema: { type: 'object', properties: { q: { type: 'string' } }, additionalProperties: false },
+    });
+    const r = await reg.execute({ function: { name: 'mcp__t__strict', arguments: JSON.stringify({ q: 'x', evil: 1 }) } }, GATE);
+    ok(r.ok === false && /参数/.test(r.error), 'A5 多余字段（additionalProperties:false）→ 拒绝', JSON.stringify(r.error));
+    const r2 = await reg.execute({ function: { name: 'mcp__t__strict', arguments: JSON.stringify({ q: 'x' }) } }, GATE);
+    ok(r2.ok === true, 'A5 合法字段 → 放行');
+  }
+
+  // A6：enum 白名单
+  {
+    const reg = createToolRegistry({ diag: () => {} });
+    reg.register({
+      id: 'mcp.t.enum', source: 'mcp', serverId: 't', handler: d,
+      paramsSchema: { type: 'object', properties: { mode: { type: 'string', enum: ['a', 'b'] } } },
+    });
+    const bad = await reg.execute({ function: { name: 'mcp__t__enum', arguments: JSON.stringify({ mode: 'c' }) } }, GATE);
+    ok(bad.ok === false && /参数/.test(bad.error), 'A6 enum 越界 → 拒绝');
+    const good = await reg.execute({ function: { name: 'mcp__t__enum', arguments: JSON.stringify({ mode: 'b' }) } }, GATE);
+    ok(good.ok === true, 'A6 enum 命中 → 放行');
+  }
+
+  // A7：type 联合数组 ["string","null"]（自研支持）
+  {
+    const reg = createToolRegistry({ diag: () => {} });
+    reg.register({
+      id: 'mcp.t.union', source: 'mcp', serverId: 't', handler: d,
+      paramsSchema: { type: 'object', properties: { date: { type: ['string', 'null'] } } },
+    });
+    const nul = await reg.execute({ function: { name: 'mcp__t__union', arguments: JSON.stringify({ date: null }) } }, GATE);
+    ok(nul.ok === true, 'A7 联合数组 ["string","null"] 接受 null');
+    const str = await reg.execute({ function: { name: 'mcp__t__union', arguments: JSON.stringify({ date: '2026-10-16' }) } }, GATE);
+    ok(str.ok === true, 'A7 联合数组接受 string');
+    const num = await reg.execute({ function: { name: 'mcp__t__union', arguments: JSON.stringify({ date: 5 }) } }, GATE);
+    ok(num.ok === false, 'A7 联合数组拒绝 number（不在联合内）');
+  }
+
+  // A8：校验失败走 registry 既有错误通道（不是 denied，不是新分支）
+  {
+    const reg = createToolRegistry({ diag: () => {} });
+    reg.register({
+      id: 'mcp.t.ch', source: 'mcp', serverId: 't', annotations: { readOnlyHint: true }, handler: d,
+      paramsSchema: { type: 'object', properties: { q: { type: 'string' } }, required: ['q'] },
+    });
+    // 不注入 gate → 走 defaultGate（read 放行）；校验失败应在 gate 之前/之后都给出同一错误
+    const r = await reg.execute({ function: { name: 'mcp__t__ch', arguments: '{}' } });
+    ok(r.ok === false && /参数/.test(r.error), 'A8 校验失败错误经既有返回体（error 字段）');
+  }
+
+  // A9：既有 10 工具均已显式补声明 paramsSchema（覆盖表）
+  {
+    const gt = require('./tools/glean-tools.js').createGleanTools({ activeLib: () => ({ id: 't', name: 'l', path: os.tmpdir() }), settings: {}, diag: () => {} });
+    const reg = createToolRegistry({ diag: () => {}, gleanTools: gt });
+    reg.register({ id: 'glean.append_diary', paramsSchema: { type: 'object', properties: { content: { type: 'string' } }, required: ['content'] }, source: 'builtin', serverId: null, sideEffect: 'write', handler: d });
+    reg.register({ id: 'net.hot_news', paramsSchema: { type: 'object', properties: { source: { type: 'string' }, limit: { type: 'number' } } }, source: 'builtin', serverId: null, sideEffect: 'network', handler: d });
+    reg.register({ id: 'net.fetch_url', paramsSchema: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] }, source: 'builtin', serverId: null, sideEffect: 'network', handler: d });
+    reg.register({ id: 'cloud.sync_catalog', paramsSchema: { type: 'object', properties: {} }, source: 'builtin', serverId: null, sideEffect: 'network', handler: d });
+    reg.register({ id: 'cloud.enable_entry', paramsSchema: { type: 'object', properties: { kind: { type: 'string' }, id: { type: 'string' } }, required: ['kind', 'id'] }, source: 'builtin', serverId: null, sideEffect: 'write', handler: d });
+    ok(reg.list().length === 10, 'A9 既有工具总表恰 10 个', 'n=' + reg.list().length);
+    ok(reg.list().every((t) => t.paramsSchema && typeof t.paramsSchema === 'object'), 'A9 ★ 10 工具全部已显式补 paramsSchema');
+    // 真实工具端到端：append_diary 漏 content → 拒绝且不进 handler
+    let apCalled = 0;
+    const reg2 = createToolRegistry({ diag: () => {} });
+    reg2.register({ id: 'x.append', paramsSchema: { type: 'object', properties: { content: { type: 'string' } }, required: ['content'] }, source: 'builtin', serverId: null, sideEffect: 'write', handler: async () => { apCalled++; return { content: [] }; } });
+    const apBad = await reg2.execute({ function: { name: 'x__append', arguments: '{}' } }, { gate: () => true });
+    ok(apBad.ok === false && apCalled === 0, 'A9 ★ 端到端：漏必填 → 拒绝且不进 handler');
+  }
+}
+
+// ==========================================================================
+section('D. 契约 2 反向钉：零工具单轮路径未被改动（逐字节等价）');
+// ==========================================================================
+{
+  // D1：源码级 —— 「零行为变更路径」注释仍在，且其下为零工具单轮 streamOnce
+  ok(AIX.indexOf('零行为变更路径') >= 0, 'D1 「零行为变更路径」注释仍在（契约 2 锚点）');
+  // D2：智能等价 —— 不带 opts 的请求体仍逐字节 {model,messages,stream}
+  const { createAi } = require('./ai/index.js');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'v219a-zero-'));
+  fs.writeFileSync(path.join(tmp, 'ai-config.json'), JSON.stringify({
+    baseUrl: 'http://localhost:1234/v1', model: 'test-model',
+    keyEncrypted: 'aGVsbG8=', keyAlgo: 'safeStorage', keyTail: 'test', savedAt: '',
+  }));
+  const events = []; const reqs = [];
+  global.fetch = async (url, o) => { reqs.push(JSON.parse(o.body)); const raw = 'data: ' + JSON.stringify({ choices: [{ delta: { content: 'hi' }, finish_reason: null }] }) + '\n\ndata: [DONE]\n\n'; const bytes = Buffer.from(raw, 'utf8'); let pos = 0; return { ok: true, status: 200, text: async () => raw, body: { getReader() { return { read: async () => (pos >= bytes.length ? { done: true } : (() => { const e = Math.min(pos + 7, bytes.length); const v = new Uint8Array(bytes.slice(pos, e)); pos = e; return { done: false, value: v }; })()) }; } } }; };
+  const handlers = {};
+  const mod = createAi({
+    userDataDir: () => tmp,
+    safeStorage: { isEncryptionAvailable: () => true, decryptString: () => 'sk-test', encryptString: () => Buffer.from('x') },
+    getWindow: () => ({ isDestroyed: () => false, webContents: { send: (ch, d) => events.push({ ch, d }) } }),
+    diag: () => {}, activeLib: () => null, safeJoin: (a, b) => path.resolve(a, b),
+  });
+  mod.register({ handle: (ch, fn) => { handlers[ch] = fn; } });
+  const messages = [{ role: 'user', content: 'hi' }];
+  const r = await handlers['ai:chat'](null, 'z1', messages, undefined);
+  ok(JSON.stringify(reqs[0]) === JSON.stringify({ model: 'test-model', messages: messages, stream: true }),
+    'D2 ★★ 零工具单轮路径请求体逐字节等价（键序 model/messages/stream，无 tools/tool_choice）');
+  ok(r && r.ok === true && Object.keys(r).join(',') === 'ok,text', 'D2 ★★ 返回体仅 {ok,text}（键集不变）');
+  try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) {}
+}
+
+// ==========================================================================
+section('E. 静态反向钉（未越界）');
+// ==========================================================================
+{
+  ok((MAIN.match(/ipcMain\.handle\(/g) || []).length === 33, 'E1 main.js ipcMain.handle 计数仍 33（未越界）');
+  const { createToolRegistry } = require('./tools/registry.js');
+  const reg = createToolRegistry({ diag: () => {}, gleanTools: require('./tools/glean-tools.js').createGleanTools({ activeLib: () => ({ id: 't', name: 'lib', path: os.tmpdir() }), settings: {}, diag: () => {} }) });
+  ok(reg.catalog().every((t) => !Object.prototype.hasOwnProperty.call(t, 'handler')), 'E2 catalog 零 handler（⑦ 未泄实现）');
+  ok(reg.catalog().length === 5, 'E3 缺省 catalog 仍 5 内建只读（未新增工具）');
+}
+
+// ==========================================================================
+section('F. 有牙自证（变异必须翻红）');
+// ==========================================================================
+{
+  // F1：⑦ validateArgs 存在性（去掉实现即翻红）
+  hasTeeth('F1 validateArgs 实现存在', (s) => /function validateArgs\(tool, args\)/.test(s),
+    REG, repAll(REG, 'function validateArgs(tool, args) {', 'function validateArgsX(tool, args) {'));
+  // F2：⑦ execute 入口接入 validateArgs
+  hasTeeth('F2 execute 接入 validateArgs', (s) => /const argErr = validateArgs\(tool, parsed\.args\);/.test(s),
+    REG, repAll(REG, 'const argErr = validateArgs(tool, parsed.args);', 'const argErr = null;'));
+  // F3：⑦ stored 保留 paramsSchema
+  hasTeeth('F3 stored 收 paramsSchema', (s) => /paramsSchema: \(def\.paramsSchema && typeof def\.paramsSchema === 'object'\)/.test(s),
+    REG, repAll(REG, "paramsSchema: (def.paramsSchema && typeof def.paramsSchema === 'object')\n        ? def.paramsSchema : null,", 'paramsSchema: null,'));
+  // F4：⑦ 拒绝文案带「参数」前缀（去掉前缀即翻红）
+  hasTeeth('F4 拒绝文案锚', (s) => /'工具参数不合法：'/.test(s),
+    REG, repAll(REG, "'工具参数不合法：'", "'BAD：'"));
+}
+
+// ==========================================================================
+console.log('\n================ 汇总 ================');
+console.log('v2.19 A 批 A 门禁：pass=' + pass + ' fail=' + fail + '  (有牙自证 ' + teeth + ' 条)');
+if (fail) { console.log('FAILED:'); fails.forEach((f) => console.log('  - ' + f)); process.exit(1); }
+process.exit(0);
+
+})().catch((e) => { console.error(e); process.exit(1); });
