@@ -30,7 +30,7 @@
  *
  * ── 运行配方 ────────────────────────────────────────────────────────────
  *   1) env -u NODE_OPTIONS -u ELECTRON_RUN_AS_NODE 起 app；**起 app 与跑探针放同一条 bash 命令**
- *   2) 启动必须带 `--remote-debugging-port=9333`
+ *   2) 启动必须带 `--remote-debugging-port=9333`（端口可配：探针加 `--port <n>`，默认 9333）
  *   3) 探针隔离 user-data-dir（预置 settings.json 才有库 / 文档）；磁盘复核用 --userdata <dir> 指同一目录
  *   4) 绝不 `taskkill /F /IM electron.exe`（用 kill <pid> 或 timeout 收）
  *   5) 迁移校验：node _probe_v216_rail.js --expect-level 2
@@ -40,9 +40,10 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 
-const PORT = 9333;
 const ARG = process.argv.slice(2);
 const argOf = (name) => { const i = ARG.indexOf(name); return i >= 0 ? ARG[i + 1] : null; };
+// v2.19 B1 探针实跑：CDP 端口可配（默认 9333；实跑用 --port 9336，避开正在 9337 的 A 批B 验证）
+const PORT = Number(argOf('--port') || process.env.PROBE_CDP_PORT || 9333);
 const EXPECT_LEVEL = argOf('--expect-level'); // 迁移校验模式（可选）
 // 磁盘复核目录：探针会持久化状态，收尾必须查盘并复原（默认指真实 profile，隔离跑时显式传 --userdata）
 const USERDATA = argOf('--userdata') || path.join(process.env.APPDATA || '', 'Glean');
@@ -543,20 +544,24 @@ const CTRL_BACKSLASH = "document.dispatchEvent(new KeyboardEvent('keydown',{key:
 
   // ========================================================================
   console.log('\n--- X-E. ★ v2.19 B1：T3「类型速记」档已退役（反向钉）+ 四类内容标签直选 ---');
-  const t3state = () => ev("(function(){var g=function(id){var e=document.getElementById(id);return e?getComputedStyle(e).display:'NOEL';};return JSON.stringify({tab:settings.sideTab,view:view,sideTools:g('side-tools'),typeOps:g('type-ops'),sp:g('search-pane'),tree:g('tree'),todo:g('todo-pane'),list:g('list'),bodyTypes:document.body.classList.contains('side-tab-types'),bodySearch:document.body.classList.contains('side-tab-search'),paneGone:!document.getElementById('type-pane'),dockGone:!document.getElementById('type-dock'),railIds:Array.prototype.map.call(document.querySelectorAll('#activity-rail .rail-tab'),function(b){return b.dataset.tab;})});})()");
+  const t3state = () => ev("(function(){var g=function(id){var e=document.getElementById(id);return e?getComputedStyle(e).display:'NOEL';};return JSON.stringify({tab:settings.sideTab,view:view,sideTools:g('side-tools'),typeOps:g('type-ops'),sp:g('search-pane'),tree:g('tree'),todo:g('todo-pane'),list:g('list'),bodyTypes:document.body.classList.contains('side-tab-types'),bodySearch:document.body.classList.contains('side-tab-search'),paneGone:!document.getElementById('type-pane'),dockGone:!document.getElementById('type-dock'),railIds:Array.prototype.map.call(document.querySelectorAll('#activity-rail .rail-tab'),function(b){return b.dataset.tab;}),railOn:Array.prototype.filter.call(document.querySelectorAll('#activity-rail .rail-tab'),function(b){return b.classList.contains('on');}).map(function(b){return b.dataset.tab;}).join(',')});})()");
   await send('Page.bringToFront', {});
-  // ① 反向钉：types 已不在 rail 白名单 → persist 后归一回落 docs（退役的 T3 档不可达）
+  // ① 反向钉：types 已整族退役 → 非法档值无法在 rail 表示（rail 恒 8 标签、不含 types、无选中项）。
+  //   ★ 实测订正（v2.19 B1 探针实跑）：`persist({sideTab:'types'})` **不**在写入时归一（白名单归一
+  //     只在 init 读盘时执行一次）→ 内存里 settings.sideTab 会停在 'types'，但 UI 层零表示：
+  //     无 side-tab-types class、无 #type-pane/#type-dock、rail 不渲染该标签也无选中项。
+  //     「读旧值 'types' → 回落 docs」的红线是 **init 语义**，由下方 ①-b（seed 读盘）端到端实证。
   await setSideTab('types'); await sleep(320);
   const T3 = JSON.parse(await t3state());
   console.log('  [diag T3 退役] ' + J(T3));
   ok(T3.paneGone === true && T3.dockGone === true && T3.bodyTypes === false,
     'X18 ★ v2.19 B1 反向钉：T3「类型速记」整族退役（#type-pane / #type-dock 已从 DOM 删除，无 body.side-tab-types）', J(T3));
-  ok(T3.tab === 'docs' && T3.railIds.length === 8 && T3.railIds.indexOf('types') < 0,
-    'X18b ★ 反向钉：persist({sideTab:"types"}) 被 RAIL_TABS 白名单归一回落到 docs（rail 恰 8 标签且不含 types）',
-    'tab=' + T3.tab + ' rail=' + J(T3.railIds));
-  ok(T3.sideTools !== 'none' && T3.tree !== 'none' && T3.typeOps === 'none',
-    'X18c ★ 回落 docs 后 T1 内容可见（#side-tools / #tree）；#type-ops 因 view 非四类而 hidden（不占位）',
-    'sideTools=' + T3.sideTools + ' tree=' + T3.tree + ' typeOps=' + T3.typeOps);
+  ok(T3.railIds.length === 8 && T3.railIds.indexOf('types') < 0 && T3.railOn === '',
+    'X18b ★ 反向钉：退役档 types 在 rail 不可表示（恒 8 标签 / 不含 types / 无选中项 —— RAIL_TABS 白名单是唯一真源）',
+    'rail=' + J(T3.railIds) + ' railOn=' + JSON.stringify(T3.railOn));
+  ok(T3.bodyTypes === false && T3.bodySearch === false && T3.sideTools !== 'none' && (T3.tree !== 'none' || T3.list !== 'none') && T3.typeOps === 'none',
+    'X18c ★ 反向钉：非法档 types 不产生任何 side-tab-* class（applySideTab 无 types 分支 → default）→ T1 内容照常可见、#type-ops 随 view 保持 hidden',
+    'bodyTypes=' + T3.bodyTypes + ' bodySearch=' + T3.bodySearch + ' sideTools=' + T3.sideTools + ' tree=' + T3.tree + ' list=' + T3.list + ' typeOps=' + T3.typeOps);
   // ② 四类内容标签直选：点 rail「日记」→ sideTab=diary（属 T1 内容档）+ view 预置 + 操作条可见
   await setSideTab('docs'); await sleep(250);
   await clickTab('diary'); await sleep(400);
@@ -626,6 +631,11 @@ const CTRL_BACKSLASH = "document.dispatchEvent(new KeyboardEvent('keydown',{key:
   console.log('  [diag] pin(off) idle ' + J(pinOffGeom));
   let pinHover = { hoverOp: '', hoverPe: '' };
   if (!pinOffGeom.err) {
+    // ★ 实跑加固（v2.19 B1 探针实跑发现偶发假红）：CDP 合成 mouseMoved 若与 Chromium 缓存的指针位置
+    //   相同则不产生 mousemove → :hover 不重算（实测同一坐标一次通过一次失败）。先移开到角落再移入目标，
+    //   保证坐标变化 + 新鲜 hit-test，断言口径不变。
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 2, y: 2, button: 'none', buttons: 0 });
+    await sleep(150);
     await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: Math.round(pinOffGeom.cx), y: Math.round(pinOffGeom.cy), button: 'none', buttons: 0 });
     await sleep(350); // 过渡走 var(--motion-fast)，等动画收敛
     pinHover = JSON.parse(await ev("(function(){var b=document.querySelector('#recent-pane .item .pinbtn:not(.on)');if(!b)return JSON.stringify({err:'NOPIN_OFF'});var s=getComputedStyle(b);return JSON.stringify({hoverOp:s.opacity,hoverPe:s.pointerEvents});})()"));
