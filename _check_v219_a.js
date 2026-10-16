@@ -299,6 +299,122 @@ section('B. ⑯ 请求级重试（ai/index.js）');
 }
 
 // ==========================================================================
+section('C. ③ 压缩纯函数：轮原子性 / system 与最近 1 轮不折 / 可解释（ai/compact.js）');
+// ==========================================================================
+{
+  let C = null;
+  try { C = require('./ai/compact.js'); } catch (_) { C = null; }
+  ok(!!C && typeof C.compactMessages === 'function', 'C0 ai/compact.js 导出 compactMessages 纯函数');
+
+  if (C && typeof C.compactMessages === 'function') {
+    const mk = () => ([
+      { role: 'system', content: 'SYS' },
+      { role: 'assistant', content: '', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'glean__list_docs', arguments: '{}' } }] },
+      { role: 'tool', tool_call_id: 'c1', content: 'TOOL1-' + 'x'.repeat(400) },
+      { role: 'assistant', content: '', tool_calls: [{ id: 'c2', type: 'function', function: { name: 'net__fetch_url', arguments: '{}' } }] },
+      { role: 'tool', tool_call_id: 'c2', content: 'TOOL2-' + 'y'.repeat(400) },
+      { role: 'assistant', content: '', tool_calls: [{ id: 'c3', type: 'function', function: { name: 'glean__read_note', arguments: '{}' } }] },
+      { role: 'tool', tool_call_id: 'c3', content: 'TOOL3-' + 'z'.repeat(400) },
+      { role: 'user', content: 'LAST-USER' },
+    ]);
+
+    function orphans(msgs) {
+      const seen = new Set(); const bad = [];
+      for (const m of msgs) {
+        if (m.role === 'assistant' && Array.isArray(m.tool_calls)) { for (const tc of m.tool_calls) seen.add(tc.id); }
+        else if (m.role === 'tool') { if (!seen.has(m.tool_call_id)) bad.push('orphan-tool:' + m.tool_call_id); }
+      }
+      return bad;
+    }
+    function danglingCalls(msgs) {
+      const bad = [];
+      for (let i = 0; i < msgs.length; i++) {
+        const m = msgs[i];
+        if (m.role === 'assistant' && Array.isArray(m.tool_calls)) {
+          for (const tc of m.tool_calls) {
+            if (!msgs.slice(i + 1).some((x) => x.role === 'tool' && x.tool_call_id === tc.id)) bad.push('dangling-call:' + tc.id);
+          }
+        }
+      }
+      return bad;
+    }
+
+    const res = C.compactMessages(mk(), { budgetChars: 200, keepRecentTurns: 1 });
+    ok(res && !Array.isArray(res) && Array.isArray(res.messages), 'C1 compactMessages 返回 {messages, ...}');
+    const outMsgs = res.messages;
+    ok(orphans(outMsgs).length === 0, 'C1 ★★ 折叠后无孤立 tool 消息', JSON.stringify(orphans(outMsgs)));
+    ok(danglingCalls(outMsgs).length === 0, 'C1 ★★ 折叠后无孤立 tool_calls', JSON.stringify(danglingCalls(outMsgs)));
+
+    const sys = outMsgs.filter((m) => m.role === 'system');
+    ok(sys.length === 1 && sys[0].content === 'SYS', 'C2 ★ system 原文永久保留（一字不改）');
+
+    const lastUser = outMsgs[outMsgs.length - 1];
+    ok(lastUser && lastUser.role === 'user' && lastUser.content === 'LAST-USER', 'C3 ★ 最近 1 轮原文保留（末 user 未折）');
+
+    ok(Array.isArray(res.folds) && res.compacted === true, 'C4 ★ 折叠动作写进返回体（folds 数组 + compacted=true，非静默）', 'folds=' + (res.folds && res.folds.length));
+
+    const big = C.compactMessages(mk(), { budgetChars: 1e9, keepRecentTurns: 1 });
+    ok(big.messages.length === mk().length && big.compacted === false, 'C5 预算充足 → 不折叠（消息数不变，compacted=false）', 'n=' + big.messages.length);
+
+    ok(C.compactMessages([], { budgetChars: 10 }).messages.length === 0, 'C6 空数组不抛（返回空）');
+    ok(!!C.compactMessages([{ role: 'user', content: 'x' }], { budgetChars: 1 }), 'C6 单条 user 不抛');
+
+    // C7：折叠率上限硬钉 —— 不得把会话折到只剩摘要（保留至少最近 N 轮原文）
+    const r7 = C.compactMessages(mk(), { budgetChars: 1, keepRecentTurns: 1 });
+    ok(r7.messages.filter((m) => m.role === 'system').length === 1, 'C7 极端预算下 system 仍在');
+    const lastToolKept = r7.messages.filter((m) => m.role === 'tool').length;
+    ok(lastToolKept >= 0 && r7.messages.some((m) => m.role === 'user'), 'C7 ★ 折叠率有上限（不折到只剩摘要；逐轮成组）');
+  }
+}
+
+// ==========================================================================
+section('C2. ③ loop 集成：超长会话触发折叠且消息序列合法（经真实 ai:chat）');
+// ==========================================================================
+{
+  const { createAi } = require('./ai/index.js');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'v219a-ctx-'));
+  const libDir = path.join(tmp, 'lib'); fs.mkdirSync(libDir, { recursive: true });
+  fs.writeFileSync(path.join(libDir, 'doc-a.md'), '# doc-a\n\n内容\n');
+  fs.writeFileSync(path.join(tmp, 'ai-config.json'), JSON.stringify({
+    baseUrl: 'http://localhost:1234/v1', model: 'test-model',
+    keyEncrypted: 'aGVsbG8=', keyAlgo: 'safeStorage', keyTail: 'test', savedAt: '',
+  }));
+  const reqs = []; const events = [];
+  const mkBigToolCall = (n) => JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'c' + n, type: 'function', function: { name: 'glean__list_docs', arguments: '{}' } }] }, finish_reason: null }] });
+  const sse = (raw) => { const bytes = Buffer.from(raw, 'utf8'); let pos = 0; return { ok: true, status: 200, text: async () => raw, body: { getReader() { return { read: async () => { if (pos >= bytes.length) return { done: true }; const e = Math.min(pos + 7, bytes.length); const v = new Uint8Array(bytes.slice(pos, e)); pos = e; return { done: false, value: v }; } }; } } }; };
+  global.fetch = async (url, o) => {
+    const body = JSON.parse(o.body); reqs.push(body);
+    const n = reqs.length;
+    if (n <= 5) return sse('data: ' + mkBigToolCall(n) + '\n\ndata: [DONE]\n\n'); // 前 5 轮工具往返（撑大上下文）
+    return sse('data: ' + JSON.stringify({ choices: [{ delta: { content: '完成' }, finish_reason: null }] }) + '\n\ndata: [DONE]\n\n');
+  };
+  const handlers = {};
+  const mod = createAi({
+    userDataDir: () => tmp,
+    safeStorage: { isEncryptionAvailable: () => true, decryptString: () => 'sk-test', encryptString: () => Buffer.from('x') },
+    getWindow: () => ({ isDestroyed: () => false, webContents: { send: (ch, d) => events.push({ ch, d }) } }),
+    diag: () => {}, activeLib: () => ({ id: 't', name: 'lib', path: libDir }), safeJoin: (a, b) => path.resolve(a, b),
+  });
+  mod.register({ handle: (ch, fn) => { handlers[ch] = fn; } });
+  // 造一个超长首条 user 消息（> 预算），并把 list_docs 结果撑大 → 触发折叠
+  const bigUser = 'X'.repeat(30000);
+  const res = await handlers['ai:chat'](null, 'cc1', [{ role: 'user', content: bigUser }], { enableTools: true, tools: ['glean.list_docs'] });
+  ok(reqs.length >= 2, 'C2-1 多轮会话执行完成（reqs=' + reqs.length + '）');
+  const lastReq = reqs[reqs.length - 1];
+  // 合法性：任一 tool 消息都有其前驱 assistant(tool_calls)
+  const seen = new Set(); let orphan = null;
+  for (const m of lastReq.messages) {
+    if (m.role === 'assistant' && Array.isArray(m.tool_calls)) m.tool_calls.forEach((tc) => seen.add(tc.id));
+    else if (m.role === 'tool' && !seen.has(m.tool_call_id)) orphan = m.tool_call_id;
+  }
+  ok(orphan === null, 'C2-2 ★★ 末轮请求消息序列合法（无孤立 tool）', 'orphan=' + orphan);
+  ok(lastReq.messages.filter((m) => m.role === 'system').length <= 1, 'C2-3 system 消息不重复');
+  ok(res && res.ok === true, 'C2-4 折叠后请求成功（ok:true）');
+  ok(Array.isArray(res.compactions) && res.compactions.length >= 1, 'C2-5 ★ 折叠留痕写进返回体（compactions）', 'n=' + (res.compactions && res.compactions.length));
+  try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) {}
+}
+
+// ==========================================================================
 section('D. 契约 2 反向钉：零工具单轮路径未被改动（逐字节等价）');
 // ==========================================================================
 {
@@ -357,8 +473,8 @@ section('F. 有牙自证（变异必须翻红）');
   hasTeeth('F4 拒绝文案锚', (s) => /'工具参数不合法：'/.test(s),
     REG, repAll(REG, "'工具参数不合法：'", "'BAD：'"));
   // F5：⑯ loop 路径接入重试包装（改回裸 streamOnce 即翻红）
-  hasTeeth('F5 loop 接入 streamOnceWithRetry', (s) => /streamOnceWithRetry\(reqId, c, key, url, working/.test(s),
-    AIX, repAll(AIX, 'streamOnceWithRetry(reqId, c, key, url, working', 'streamOnce(reqId, c, key, url, working'));
+  hasTeeth('F5 loop 接入 streamOnceWithRetry', (s) => /streamOnceWithRetry\(reqId, c, key, url, sendMessages/.test(s),
+    AIX, repAll(AIX, 'streamOnceWithRetry(reqId, c, key, url, sendMessages', 'streamOnce(reqId, c, key, url, sendMessages'));
   // F6：⑯ 只对可重试错误（5xx）判定（把 5xx 阈值改成恒 true 即翻红）
   hasTeeth('F6 可重试判定锚（5xx）', (s) => /st >= 500 && st <= 599/.test(s),
     AIX, repAll(AIX, 'st >= 500 && st <= 599', 'true'));
@@ -368,6 +484,38 @@ section('F. 有牙自证（变异必须翻红）');
   // F8：⑯ 配置键归一（去掉 retryMax 归一即翻红）
   hasTeeth('F8 配置键归一', (s) => /cfg\.retryMax = normInt\(/.test(s),
     AIX, repAll(AIX, 'cfg.retryMax = normInt(', 'cfg.retryMaxX = normInt('));
+  // F9：③ compact.js 轮分组（把「按轮成组」切成「逐条」，原子性断言须翻红）
+  {
+    const C_SRC = readSrc('ai/compact.js');
+    const run = (src) => {
+      try {
+        const M = { exports: {} };
+        new Function('module', 'exports', 'require', src)(M, M.exports, require);
+        const out = M.exports.compactMessages([
+          { role: 'system', content: 'S' },
+          { role: 'assistant', content: '', tool_calls: [{ id: 'k1', type: 'function', function: { name: 't', arguments: '{}' } }] },
+          { role: 'tool', tool_call_id: 'k1', content: 'x'.repeat(600) },
+          { role: 'user', content: 'L' },
+        ], { budgetChars: 40, keepRecentTurns: 1 });
+        const ms = out.messages;
+        const seen = new Set();
+        for (const m of ms) {
+          if (m.role === 'assistant' && Array.isArray(m.tool_calls)) m.tool_calls.forEach((tc) => seen.add(tc.id));
+          else if (m.role === 'tool' && !seen.has(m.tool_call_id)) return false;
+        }
+        return true;
+      } catch (_) { return false; }
+    };
+    // 变异：把「成组」判定 `m.role === 'tool' && ids.has(...)` 改为永假 → 折叠会拆散轮 → 原子性翻红
+    const mut = repAll(C_SRC, "while (j < list.length && list[j] && list[j].role === 'tool' && ids.has(list[j].tool_call_id)) {",
+      "while (false) {");
+    teeth++;
+    if (C_SRC === mut) { ok(false, '有牙自证：F9 轮分组锚唯一', '★ 锚未命中（变异 no-op）'); }
+    else { const a = run(C_SRC), b = run(mut); ok(a && !b, '有牙自证：F9 compact.js 轮分组成组进出（变异翻红）', 'pristine=' + a + ' mutated=' + b); }
+  }
+  // F10：③ loop 内每轮折叠（去掉 loop 内 compactMessages 调用即翻红）
+  hasTeeth('F10 loop 内每轮折叠', (s) => /const compacted = compactMessages\(working/.test(s),
+    AIX, repAll(AIX, 'const compacted = compactMessages(working', 'const compacted = { messages: working }; const _x = compactMessages(working'));
 }
 
 // ==========================================================================

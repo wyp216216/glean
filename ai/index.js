@@ -24,6 +24,8 @@ const { createGleanTools } = require('../tools/glean-tools');
 const { createNetTools } = require('../tools/net-tools');
 // v2.13 M2.2：工具注册表（单一真源，M2.1 交付；命名空间/冲突裁决/execute 超时）
 const { createToolRegistry } = require('../tools/registry');
+// v2.19 A 批 A · ③：上下文压缩（纯函数模块，轮原子性；见 ai/compact.js 头注）
+const { compactMessages } = require('./compact');
 
 const CONFIG_FILE = 'ai-config.json';
 
@@ -64,6 +66,10 @@ const DEFAULT_RETRY_MAX = 2;         // 默认最多额外重试 2 次（首次 
 const HARD_RETRY_MAX = 5;            // 硬上限（防配置写大数把用户拖死）
 const DEFAULT_RETRY_BACKOFF_MS = 500;// 退避基数（指数退避：base * 2^(n-1)）
 const HARD_RETRY_BACKOFF_MS = 5000;  // 退避上限
+
+// ---------- v2.19 A 批 A · ③：上下文预算（字符近似 token，不引 tokenizer） ----------
+const LOOP_CTX_BUDGET_CHARS = 24000;    // loop 会话预算（字符近似）；超此值在最旧轮次上折叠
+const LOOP_KEEP_RECENT_TURNS = 1;       // 永保最近 1 整轮原文（契约 1 C1-2）
 
 // OpenAI 流式 tool_calls 分片：id/name 只在首片；arguments 是**字符串分片，必须拼接**（覆盖 = 必错）
 function mergeToolCallDelta(acc, frag) {
@@ -830,6 +836,7 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
     let turnsUsed = 0;
     let degradedSeen = false;
     let consecFail = 0;
+    const compactions = [];   // v2.19 A 批 A · ③：每次折叠的留痕（并入返回体，可解释）
 
     const wallTimer = setTimeout(() => {           // ★ 发射点 B：loop 墙钟
       stop.aborted = true; stop.reason = stop.reason || 'wall-clock';
@@ -848,9 +855,19 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
         if (stop.aborted || ac.signal.aborted) break;
         turnsUsed = turn;
         const sendTools = degradedSeen ? [] : wireTools;
+        // v2.19 A 批 A · ③：**每轮请求前**对会话折叠（契约 1）。
+        //   · 折叠只作用于「发出去的视图」sendMessages；working 仍是完整累积器（工具回填不受影响）。
+        //   · compactMessages 纯函数：成组折叠、永保 system + 最近 1 整轮、折叠写进 folds（可解释）。
+        //   · 折叠记录并入本轮返回体（C1-3），禁止静默折叠。
+        const compacted = compactMessages(working, { budgetChars: LOOP_CTX_BUDGET_CHARS, keepRecentTurns: LOOP_KEEP_RECENT_TURNS });
+        const sendMessages = compacted.messages;
+        if (compacted.compacted) {
+          compactions.push({ turn, folds: compacted.folds.length, chars: compacted.chars });
+          log('上下文超预算，已折叠 ' + compacted.folds.length + ' 轮（第 ' + turn + ' 轮请求前）');
+        }
         // v2.19 A 批 A · ⑯：loop 路径改用带重试的包装（**唯一**加重试点；
         //   零工具单轮路径仍走裸 streamOnce，护住「逐字节一致」承诺，见契约 2）。
-        const r = await streamOnceWithRetry(reqId, c, key, url, working, sendTools, ac, sendTools.length > 0, ro.retryMax, ro.retryBackoffMs);
+        const r = await streamOnceWithRetry(reqId, c, key, url, sendMessages, sendTools, ac, sendTools.length > 0, ro.retryMax, ro.retryBackoffMs);
         if (r.aborted && stop.aborted) break; // 重试途中被中止 → 走统一收尾
         if (r.degraded) {
           degradedSeen = true;
@@ -861,7 +878,7 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
         if (stop.aborted) break;
         const calls = r.toolCalls || [];
         if (!calls.length) {
-          return { ok: true, text: lastText, turns: turnsUsed, trace, degraded: degradedSeen || undefined };
+          return { ok: true, text: lastText, turns: turnsUsed, trace, degraded: degradedSeen || undefined, compactions: compactions.length ? compactions : undefined };
         }
 
         // ① assistant（带 tool_calls）先入队——顺序错会让下一轮 400；content 用 '' 不用 null
@@ -946,9 +963,9 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
     if (!stop.aborted && turnsUsed >= maxTurns) { stop.aborted = true; stop.reason = 'max-turns'; }
     if (stop.aborted) {
       send('ai:tool', { reqId, phase: 'aborted', reason: stop.reason, turn: turnsUsed }); // 唯一 aborted 发射口
-      return { ok: true, text: lastText, turns: turnsUsed, trace, aborted: stop.reason, degraded: degradedSeen || undefined };
+      return { ok: true, text: lastText, turns: turnsUsed, trace, aborted: stop.reason, degraded: degradedSeen || undefined, compactions: compactions.length ? compactions : undefined };
     }
-    return { ok: true, text: lastText, turns: turnsUsed, trace, degraded: degradedSeen || undefined };
+    return { ok: true, text: lastText, turns: turnsUsed, trace, degraded: degradedSeen || undefined, compactions: compactions.length ? compactions : undefined };
   }
 
   // ---------- v2.13 M2.3a：审批链路（④ §7.2 / §7.3 / §7.7） ----------
