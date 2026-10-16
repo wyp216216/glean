@@ -123,15 +123,22 @@ section('D. B8-a：空作用域降级为通用问答（不硬拦）');
     '作用域空 → 转通用问答口径 + 提示气泡「当前文档为空」');
   ok(/var\s+\w*[Gg]eneral\w*\s*=/.test(runAiBody) || /const\s+\w*[Gg]eneral\w*\s*=/.test(runAiBody) || /s\.readonly\s*&&\s*!\s*(s\.text|text)/.test(runAiBody),
     '存在通用问答口径判定');
-  // ★ B8-a 定谳修正：注释须如实写明「未复现用户症状、守卫降级属体验优化」，且作废旧的「待办视图恒空」误判。
-  //   查注释文本 → 切原始源码 R。
+  // ★ 正向：守卫降级条件确为 `scopeEmpty && !s.readonly`（先 red 后绿的核心断言）
+  ok(/if \(scopeEmpty && !s\.readonly\) aiAppendBubble\(/.test(runAiBody),
+    '★ 守卫降级条件 = scopeEmpty && !s.readonly（文档作用域空才有降级气泡）');
+  ok(/scopeEmpty && !s\.readonly/.test(runAiBody),
+    '★ 降级判据以 !s.readonly 为门（只读空走既有通用问答，非本降级）');
+  // ★ B8-a 根因表述修正（真机四发定谳）：注释须写明真实根因「文档作用域文本为空」，
+  //   且**反向钉**掉已被证伪的「todo 视图恒空 → 发不出去」表述（具名串，非裸词）。查注释文本 → 切原始源码 R。
   const runAiRawD = R.slice(R.indexOf('async function runAi(kind, cmd) {'), R.indexOf('function aiField(label, inputEl, hint) {'));
-  ok(/未能复现|未复现/.test(runAiRawD),
-    '★ 注释如实写明「未能复现」用户症状（诚实定谳，非粉饰）');
-  ok(/体验优化/.test(runAiRawD),
-    '★ 本改动定性为「体验优化」');
-  ok(/误判|作废/.test(runAiRawD),
-    '★ 旧「待办视图 aiScope() 恒空」根因表述已标注作废/误判');
+  ok(/文档作用域文本为空/.test(runAiRawD),
+    '★ 注释写明真实根因「文档作用域文本为空」');
+  ok(/view === 'todo'/.test(runAiRawD) && /不在.*被拦之列|短路/.test(runAiRawD),
+    '★ 注释明写 todo 不在被拦之列 + 短路机理解释');
+  ok(!/切到待办视图时/.test(runAiRawD),
+    '★★ 反向钉：注释**不再包含**「切到待办视图时」被证伪表述');
+  ok(!/第 1 态/.test(runAiRawD),
+    '★★ 反向钉：注释**不再包含**「第 1 态」被证伪表述');
 }
 
 // ---------- E. §5.1 切文档作用域气泡 ----------
@@ -195,9 +202,12 @@ section('G. 有牙自证（原样 PASS / 变异 FAIL）');
   hasTeeth('B8-c 判据维护须知（第 5 个 action 复核提醒）',
     (s) => /第 5 个 action[\s\S]{0,120}复核/.test(s) && /按 action 白名单判定/.test(s),
     R, repAll(R, '第 5 个 action', '新增行动作'));
-  hasTeeth('B8-a 定谳如实（未复现 + 体验优化）',
-    (s) => /未能复现/.test(s) && /体验优化/.test(s) && /作废/.test(s),
-    R, repAll(R, '未能复现', '已经复现'));
+  hasTeeth('B8-a 降级条件含 !s.readonly（变异即翻红）',
+    (s) => /if \(scopeEmpty && !s\.readonly\) aiAppendBubble\(/.test(s),
+    R, repAll(R, 'scopeEmpty && !s.readonly', 'scopeEmpty'));
+  hasTeeth('B8-a 根因注释反向钉（todo 表述已移除）',
+    (s) => !/切到待办视图时/.test(s) && !/第 1 态/.test(s) && /文档作用域文本为空/.test(s),
+    R, R + "\n// 切到待办视图时 aiScope() 第 1 态");
 }
 
 // ---------- 收口 ----------
