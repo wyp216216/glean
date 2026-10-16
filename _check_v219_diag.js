@@ -1,0 +1,160 @@
+/* ============================================================================
+ * _check_v219_diag.js —— v2.19 跨源一致性钉：main.js「N 通道」diag 摘要 ⟷ 模块内活代码计数 ⟷ 启动脚本期望
+ *
+ * 立此钉的由来（本批实测踩到）：
+ *   v2.19 A 批B 把 ai 通道从 16 加到 26，只改了 ai/index.js 自己的 log，**漏改 main.js:2742 的
+ *   diag 摘要**（仍写 16）。而 _launch_check2180.sh 读的正是 main.js 这行 → 会把陈旧值固化进验收。
+ *   根因不是「改漏了」，是**没有任何机制在「加通道」这件事上提醒同步 diag**。
+ *
+ * 本钉的口径（★ 不写死数字）：
+ *   对每个「diag 摘要 ⟷ 单一模块文件」的配对，断言
+ *       main.js 里 `X 模块已挂载（N 通道` 的 N
+ *     == 该模块文件里 **活代码** 的 `ipcMain.handle(` 计数。
+ *   将来再加/删通道而忘了同步 main.js 的 diag → 本钉自动翻红，不需要人记得回来改数字。
+ *
+ * ★★ 必须 codeOnly 去注释后再数（本仓已踩过「自我说明注释被 grep 误判」的坑）：
+ *    各模块文件头/注释里都出现过 `ipcMain.handle(` 字样（例如说明「本模块不直接 ipcMain.handle」）。
+ *    直接 match 原始源码会把注释算进去 —— 实测 workbench raw=9 / code=8、history raw=5 / code=4、
+ *    prompts raw=4 / code=3、git raw=5 / code=4、ai-ext raw=3 / code=2、cloud raw=9 / code=8、
+ *    desktop-bubble raw=5 / code=4，全都因注释多算 1 条 → 断言会恒假。
+ *
+ * ★ 启动脚本（_launch_check2190.sh）写死的期望值也必须与同一计数一致：
+ *    启动脚本是**独立证据链**，不该从被测源码派生期望值（派生 = 两条证据链退化成一条）；
+ *    故保持写死 + 由本钉钉住「写死的数 == 模块计数」，三处（ai 源 / main.js diag / 启动脚本）漏改任一处都翻红。
+ *
+ * 未纳入的模块（无法可靠计数，故不为泛化引入脆弱映射）：
+ *   · db  ：4 条 stats:* 通道注册在 **main.js 本体**（:2216-2234 statsShell(...)），不在 db/ 模块文件里
+ *           → 「diag ⟷ 模块文件」的映射不成立，不纳入。
+ *   · sync：sync/index.js 有 **16** 条 handle（sync:* 11 / image:* 3 / assets:* 2），而 main.js 却写
+ *           「12 通道」—— 既 ≠16 也 ≠11，属另一种口径（或同样陈旧），与 ai 那条不同源，**另报 team-lead**，
+ *           本钉不强行纳入（纳入会引入一个本来就不成立的等式）。
+ *
+ * 纪律：纯 Node 可跑（env -u ELECTRON_RUN_AS_NODE -u NODE_OPTIONS node _check_v219_diag.js）。
+ *   有牙自证必传 boolean（pred 返回 boolean；传对象会因 '[object Object]' 相同而误判牙失效）。
+ * ========================================================================== */
+'use strict';
+const fs = require('fs');
+const path = require('path');
+
+const ROOT = __dirname;
+const readSrc = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
+
+let pass = 0, fail = 0;
+const fails = [];
+function ok(cond, label, extra) {
+  if (cond) { pass++; console.log('  \u2713 ' + label + (extra ? '  ' + extra : '')); }
+  else { fail++; fails.push(label); console.log('  \u2717 ' + label + (extra ? '  ' + extra : '')); }
+}
+function section(t) { console.log('\n========== ' + t + ' =========='); }
+// ★ 有牙自证：pred 必须返回 boolean
+function hasTeeth(name, pred, pristine, mutated) {
+  let a = false, b = true;
+  try { a = pred(pristine); } catch (_) { a = false; }
+  try { b = pred(mutated); } catch (_) { b = false; }
+  ok(a === true && b === false, '有牙自证：' + name + '（原样 PASS / 变异 FAIL）', 'pristine=' + a + ' mutated=' + b);
+}
+// ★ 变异全局替换（String.replace 只替首处）
+const repAll = (s, a, b) => String(s == null ? '' : s).split(a).join(b);
+// ★ 扫描类断言先剥注释（模块文件注释里出现 ipcMain.handle( 会被误算）
+const codeOnly = (s) => String(s == null ? '' : s).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+
+// —— diag 摘要 ⟷ 单一模块文件 的配对表（能可靠计数的；db/sync 见文件头说明，不纳入）——
+const MODS = [
+  ['ai', 'ai/index.js'],
+  ['workbench', 'workbench/index.js'],
+  ['history', 'history/index.js'],
+  ['prompts', 'prompts/index.js'],
+  ['git', 'git/index.js'],
+  ['ai-ext', 'ai-ext/index.js'],
+  ['cloud', 'cloud/index.js'],
+  ['desktop-bubble', 'desktop-bubble/index.js'],
+];
+
+const MAIN = readSrc('main.js');
+const LAUNCH = readSrc('_launch_check2190.sh');
+
+// 模块文件里「活代码」的 ipcMain.handle( 计数
+function liveCount(modSrc) {
+  return (codeOnly(modSrc).match(/ipcMain\.handle\(/g) || []).length;
+}
+// main.js 里 `X 模块已挂载（N 通道` 的 N（取不到返回 null）
+function diagCount(mainSrc, label) {
+  const rx = new RegExp(label.replace(/[.*+?^${}()|[\]\\-]/g, '\\$&') + ' 模块已挂载（(\\d+) 通道');
+  const m = String(mainSrc).match(rx);
+  return m ? Number(m[1]) : null;
+}
+// 启动脚本里 `ai 模块已挂载（N 通道` 的 N（chk 期望串）
+function launchCount(shSrc, label) {
+  const rx = new RegExp(label.replace(/[.*+?^${}()|[\]\\-]/g, '\\$&') + ' 模块已挂载（(\\d+) 通道');
+  const m = String(shSrc).match(rx);
+  return m ? Number(m[1]) : null;
+}
+
+console.log('===== v2.19 跨源一致性钉：main.js diag 摘要 ⟷ 模块活代码计数 ⟷ 启动脚本 =====');
+
+/* ==========================================================================
+ * A. 逐模块：main.js 的「N 通道」== 该模块文件活代码 ipcMain.handle( 计数
+ * ========================================================================== */
+section('A. main.js diag 摘要 == 模块活代码 ipcMain.handle( 计数（不写死数字）');
+for (const [label, file] of MODS) {
+  const modSrc = readSrc(file);
+  const live = liveCount(modSrc);
+  const diag = diagCount(MAIN, label);
+  ok(diag !== null && diag === live,
+    `A ${label}：main.js「${diag} 通道」== ${file} 活代码计数 ${live}`,
+    `diag=${diag} live=${live}`);
+}
+
+/* ==========================================================================
+ * B. 启动脚本（独立证据链）写死的期望值 == 同一计数
+ * ========================================================================== */
+section('B. 启动脚本写死的期望值 == 模块计数（防漏改启动脚本）');
+{
+  const liveAi = liveCount(readSrc('ai/index.js'));
+  const shAi = launchCount(LAUNCH, 'ai');
+  ok(shAi !== null && shAi === liveAi,
+    `B ai：_launch_check2190.sh「${shAi} 通道」== ai/index.js 活代码计数 ${liveAi}`,
+    `sh=${shAi} live=${liveAi}`);
+  // 反向：main.js 的 ai diag 与启动脚本期望必须一致（两处独立来源，值必须相同）
+  ok(diagCount(MAIN, 'ai') === shAi,
+    'B main.js「ai …（N 通道」== 启动脚本「ai …（N 通道」(两处独立来源值一致)',
+    `main=${diagCount(MAIN, 'ai')} sh=${shAi}`);
+}
+
+/* ==========================================================================
+ * Z. 有牙自证
+ * ========================================================================== */
+section('Z. 有牙自证（原样 PASS / 变异 FAIL）');
+{
+  const liveAi = liveCount(readSrc('ai/index.js'));
+  // 主牙（team-lead 指定）：变异 main.js 的「（26 通道」→「（27 通道」须 pristine=true mutated=false
+  hasTeeth('A ai diag 数 == ai/index.js 活代码计数',
+    (mainSrc) => diagCount(mainSrc, 'ai') === liveAi,
+    MAIN, repAll(MAIN, '（26 通道', '（27 通道'));
+  // workbench 同款牙（v2.19 B6 刚动过它，防下一批再漏）
+  const liveWb = liveCount(readSrc('workbench/index.js'));
+  hasTeeth('A workbench diag 数 == workbench/index.js 活代码计数',
+    (mainSrc) => diagCount(mainSrc, 'workbench') === liveWb,
+    MAIN, repAll(MAIN, '（8 通道）', '（9 通道）'));
+  // 启动脚本牙：把启动脚本里的 26 改成 27 → 翻红
+  hasTeeth('B 启动脚本 ai 期望数 == ai/index.js 活代码计数',
+    (shSrc) => launchCount(shSrc, 'ai') === liveAi,
+    LAUNCH, repAll(LAUNCH, 'ai 模块已挂载（26 通道', 'ai 模块已挂载（27 通道'));
+  // ★ codeOnly 正向断言（非翻转型）：往模块源码尾部追加一行「含 ipcMain.handle( 的注释」，
+  //    raw 计数会 +1，而 codeOnly 计数必须不变 —— 证明去注释生效（这正是本钉不得不过 codeOnly 的原因）。
+  {
+    const wbSrc = readSrc('workbench/index.js');
+    const withComment = wbSrc + '\n// 说明：本模块不直接 ipcMain.handle(，一律经 register()\n';
+    const rawBefore = (wbSrc.match(/ipcMain\.handle\(/g) || []).length;
+    const rawAfter = (withComment.match(/ipcMain\.handle\(/g) || []).length;
+    ok(rawAfter === rawBefore + 1 && liveCount(withComment) === liveWb,
+      '★ codeOnly 生效：注释里的 ipcMain.handle( 使 raw 计数 +1，但 codeOnly 计数不变',
+      `raw ${rawBefore}→${rawAfter} / codeOnly 恒 ${liveWb}`);
+  }
+}
+
+// ---------- 收尾 ----------
+console.log('\n============================================');
+console.log('TOTAL pass=' + pass + ' fail=' + fail);
+if (fail) { console.log('FAILS:'); fails.forEach((f) => console.log('  - ' + f)); }
+process.exit(fail ? 1 : 0);
