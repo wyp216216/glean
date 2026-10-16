@@ -70,7 +70,7 @@ async function main() {
   log('  （若 0 → 类型视图/切文档都不产生用户症状）');
 
   log('\n===== 复原 =====');
-  await ev("(function(){try{setView('tree');setMode('read');}catch(_){}return 1;})()"); await sleep(300);
+  await ev("(function(){try{setView('tree');setMode('preview');}catch(_){}return 1;})()"); await sleep(300);
   log('\n============================================');
   try { fs.writeFileSync(OUT, lines.join('\n'), 'utf8'); } catch (_) {}
   ws.close(); setTimeout(() => process.exit(0), 400);

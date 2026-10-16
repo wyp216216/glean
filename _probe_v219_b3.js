@@ -7,6 +7,7 @@
  *   P3 Ctrl+E 三档循环（真实 KeyboardEvent）：preview→edit→markdown→preview（裁决 4）
  *   P4 markdown 档写入能力：气泡环含 save、命令面板「插入」分组在列、#zen-save 显示（裁决 ⑤/⑥）
  *   P5 18 主题走查：逐主题取计算样式，thumb 与段底可区分 / 文字可读 / 段宽仍三等分
+ *   P6 旧值归一（端到端实证）：显式 setMode('read') → 内部 mode 与 #mode-seg[data-mode] 均归一到 'preview'
  *
  * 纪律（照 B8 真机探针 + team-lead 已复核两坑）：
  *   · 起 app 与跑探针分开（用 _run_probe_b3.sh），本文件只连 CDP
@@ -248,6 +249,28 @@ async function main() {
   }
   rows.forEach((r) => log(r));
   ok(themeFail === 0, 'P5-0 ★ 18 主题全部：thumb 可辨 + 有阴影 + 段宽三等分 + 字号 12px', '异常主题数=' + themeFail);
+
+  // =====================================================================
+  // P6. 旧值归一（端到端实证）—— 唯一真源 normalizeMode 的真机链路覆盖
+  // =====================================================================
+  // ★ v2.19 lit-sweep：本批把全部探针里「进预览档」的 setMode('read') 改成了 setMode('preview')，
+  //   归一 shim 便只剩「隐式依赖」。此处显式喂**旧值** 'read'（模拟老代码 / 老调用方），
+  //   把「normalizeMode 向后兼容」从**推断**升级为**真机端到端实证**
+  //   （真源运行时单测另见 _check_v219_b3.js §S1-5 的 new Function 提取钉）。
+  log('\n--- P6. 旧值归一（端到端）：setMode(\'read\') → preview ---');
+  {
+    // 前置：先落到一个**不同于 preview** 的档，确保后面「变为 preview」是真变更而非 no-op
+    await gotoMode('edit');
+    const pre = JSON.parse(await ev("(function(){ return JSON.stringify({ mode: (typeof mode!=='undefined'?mode:null), dataMode: document.getElementById('mode-seg').dataset.mode }); })()"));
+    ok(pre.mode === 'edit' && pre.dataMode === 'edit', 'P6-0 前置：先落到编辑档（保证后续归一为真变更，非 no-op）', JSON.stringify(pre));
+    // ★ 故意喂旧值 'read' —— A 类清扫后全仓仅此一处显式旧值 setMode 调用，**请勿「顺手统一」改成 'preview'**，
+    //   改了等于删掉这条端到端迁移测试。setMode 首行 normalizeMode('read') → 'preview'。
+    await ev("(async function(){ await setMode('read'); return 1; })()");
+    await poll("document.getElementById('mode-seg').dataset.mode==='preview'", 3000);
+    const post = JSON.parse(await ev("(function(){ return JSON.stringify({ mode: (typeof mode!=='undefined'?mode:null), dataMode: document.getElementById('mode-seg').dataset.mode }); })()"));
+    ok(post.mode === 'preview', 'P6-1 ★ 端到端：setMode(\'read\') 后渲染层内部 mode 归一为 \'preview\'', 'mode=' + post.mode);
+    ok(post.dataMode === 'preview', 'P6-2 ★ 端到端：setMode(\'read\') 后 #mode-seg[data-mode] 同步为 \'preview\'', 'data-mode=' + post.dataMode);
+  }
 
   // -------- 复原 --------
   log('\n--- 复原 ---');

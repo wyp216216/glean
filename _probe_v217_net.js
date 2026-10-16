@@ -237,7 +237,7 @@ const J = (v) => JSON.stringify(v);
   await ev(cdp, "(function(){ var cb=document.getElementById('ai-net-tools'); cb.checked=false; cb.dispatchEvent(new Event('change',{bubbles:true})); })()");
   await sleep(500);
   await ev(cdp, 'window.api.aiSetConfig({ provider: ' + J(origCfg && origCfg.provider || '') + ', baseUrl: ' + J((origCfg && origCfg.baseUrl) || '') + ', model: ' + J((origCfg && origCfg.model) || '') + ' })');
-  await ev(cdp, `(async function(){ var p = window.__pn; if (p) { currentRel = p.rel; currentRaw = p.text; cm.setValue(p.text); setMode(p.mode || 'read'); dirty = false; }
+  await ev(cdp, `(async function(){ var p = window.__pn; if (p) { currentRel = p.rel; currentRaw = p.text; cm.setValue(p.text); setMode(p.mode || 'preview'); dirty = false; }
     aiLogEmpty(); aiHistory = []; await window.api.aiSessionClear(); return 1; })()`);
   await sleep(600);
   const finalCheck = await ev(cdp, `(async function(){

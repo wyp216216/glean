@@ -143,7 +143,7 @@ async function main() {
   // -------- 3. 专钉：外部改盘 → 再点同一篇（read 态：currentRaw 是作用域源）--------
   log('\n===== 3. 专钉 early-return：外部改盘 → read 态再点同一篇文档 =====');
   // 3.0 切回 read 态（read 态 aiScope 读 currentRaw，是 early-return 陈旧风险主战场）
-  await ev("(function(){ setMode('read'); return 1; })()");
+  await ev("(function(){ setMode('preview'); return 1; })()");
   await sleep(400);
   const pre3 = await ev("(function(){ return " + SNAP + "; })()");
   log('  [3.0 切 read 态] ' + pre3);
@@ -209,7 +209,7 @@ async function main() {
     }
   } catch (e) { log('  [5.1] 哨兵清理失败：' + e.message); }
   // 5.2 UI 复原
-  await ev("(function(){ try{ if(typeof reviewExit==='function'&&inReview()) reviewExit(true);}catch(_){} try{ closeModal(); }catch(_){} setMode('read'); setView('tree'); return 1; })()");
+  await ev("(function(){ try{ if(typeof reviewExit==='function'&&inReview()) reviewExit(true);}catch(_){} try{ closeModal(); }catch(_){} setMode('preview'); setView('tree'); return 1; })()");
   await sleep(300);
 
   log('\n============================================');

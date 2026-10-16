@@ -41,7 +41,7 @@ async function main() {
   await ev("(function(){ if(cm) cm.setValue(''); return 1; })()"); await sleep(300);
   log('  [cm置空后] ' + await ev("(function(){return " + SNAP + ";})()"));
   log('\n== P4 复原 ==');
-  await ev("(function(){try{setMode('read');setView('tree');}catch(_){}return 1;})()"); await sleep(300);
+  await ev("(function(){try{setMode('preview');setView('tree');}catch(_){}return 1;})()"); await sleep(300);
   log('\n============================================');
   try { fs.writeFileSync(OUT, lines.join('\n'), 'utf8'); } catch (_) {}
   ws.close(); setTimeout(() => process.exit(0), 400);

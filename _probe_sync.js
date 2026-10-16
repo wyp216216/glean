@@ -124,6 +124,7 @@ for (const m of API_METHODS) {
     return Promise.resolve({ ok: true, data: {} });
   };
 }
+// ★ 故意保留旧值 'read'：模拟老用户磁盘 settings，覆盖 normalizeMode 向后兼容（v2.19 lit-sweep B 类，勿改）
 apiStub.getSettings = () => { apiCalls.push({ name: 'getSettings' }); return Promise.resolve({ theme: 'light', fontSize: 16, lineHeight: 2, mode: 'read', syntaxHelp: true, scroll: {} }); };
 const resolvedCalls = [];
 apiStub.listLibraries = () => { apiCalls.push({ name: 'listLibraries' }); return Promise.resolve({ libraries: [{ id: 'lib-1', name: '文本摘抄', path: 'D:/x', exists: true }], activeId: 'lib-1' }); };

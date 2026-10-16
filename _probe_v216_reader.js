@@ -87,7 +87,7 @@ function disk() { try { return JSON.parse(fs.readFileSync(SETTINGS_JSON, 'utf8')
 
   // ========================================================================
   console.log('\n--- P1. 阅读态零 chrome：body.reader-clean + #topbar 收起 + 热区 ---');
-  await ev("setMode('read')"); await sleep(400);
+  await ev("setMode('preview')"); await sleep(400);
   const p1 = JSON.parse(await ev("(function(){var t=document.getElementById('topbar');var cs=getComputedStyle(t);var hz=document.getElementById('zen-hotzone');var hcs=getComputedStyle(hz);var hr=hz.getBoundingClientRect();var thz=document.getElementById('topbar-hotzone');return JSON.stringify({rc:document.body.classList.contains('reader-clean'),maxH:cs.maxHeight,vis:cs.visibility,disp:cs.display,hzDisp:hcs.display,hzRect:[Math.round(hr.width),Math.round(hr.height)],thzDisp:getComputedStyle(thz).display,mode:mode});})()"));
   console.log('  [diag] P1 = ' + J(p1));
   ok(p1.rc === true, 'P1a ★ 阅读态 → body.reader-clean === true');
@@ -160,7 +160,7 @@ function disk() { try { return JSON.parse(fs.readFileSync(SETTINGS_JSON, 'utf8')
 
   // ========================================================================
   console.log('\n--- P8. #zen-edit：阅读态浮现条里的「切回编辑态」鼠标出口 ---');
-  await ev("setMode('read')"); await sleep(300);
+  await ev("setMode('preview')"); await sleep(300);
   await ev("zenBarEl.classList.remove('show'); document.body.classList.remove('reader-peek'); 1"); await sleep(120);
   await ev("showZenBar()"); await sleep(300);
   const ze = JSON.parse(await ev("(function(){var b=document.getElementById('zen-edit');var cs=getComputedStyle(b);var r=b.getBoundingClientRect();return JSON.stringify({show:document.getElementById('zen-bar').classList.contains('show'),disp:cs.display,w:Math.round(r.width),h:Math.round(r.height),txt:b.textContent.trim()});})()"));

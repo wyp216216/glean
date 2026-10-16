@@ -245,7 +245,7 @@ const sleep0 = sleep;
   ok(r.value === 'a**b' && r.selStart === 2 && r.selEnd === 2, 'A9 Ctrl+I（无选区）→ 插入成对 ** 且光标居中', 'value=' + J(r.value) + ' sel=' + r.selStart);
 
   // A10 阅读态不触发（回到阅读态派发同一键位）
-  await ev("setMode('read')");
+  await ev("setMode('preview')");
   await ev("__v215p.setDoc('hello', 0, 0)");
   r = await keyStroke(Object.assign({}, CTRLS, { key: '!', code: 'Digit1' }));
   ok(r.prevented === false && r.value === 'hello', 'A10 ★ 阅读态按 Ctrl+Shift+1 不触发（不拦截、不改文）', 'prevented=' + r.prevented + ' value=' + J(r.value));
@@ -391,7 +391,7 @@ const sleep0 = sleep;
   await ev("ctxMenuEl.classList.add('hidden'); ctxMenuEl.innerHTML = ''; 1");
   await sleep(200);
   ok((await ev("document.getElementById('ctx-menu').classList.contains('hidden')")) === true, 'C3a 基线：ctx-menu 已隐藏（探针自建，避免关闭动效时机不确定）');
-  await ev("setMode('read')");
+  await ev("setMode('preview')");
   const preventedC3 = await ev("(function(){ var e = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 220, clientY: 220 }); editorEl.dispatchEvent(e); return e.defaultPrevented; })()");
   await sleep(200);
   ok(preventedC3 === false && (await ev("document.getElementById('ctx-menu').classList.contains('hidden')")) === true, 'C3 ★ 阅读态编辑区右键不拦截、不弹自定义菜单（保留系统菜单）', 'prevented=' + preventedC3 + ' hidden=' + (await ev("document.getElementById('ctx-menu').classList.contains('hidden')")));

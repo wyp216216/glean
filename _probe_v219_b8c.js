@@ -107,7 +107,7 @@ async function main() {
   ok(D1.hasCmp && D1.hasConfirm, '§5.2 跨文档比对 + askConfirm 均在源码');
 
   log('\n===== 复原 =====');
-  await ev("(function(){ try{ closeModal(); }catch(_){} setMode('read'); return 1; })()");
+  await ev("(function(){ try{ closeModal(); }catch(_){} setMode('preview'); return 1; })()");
   await sleep(300);
 
   log('\n============================================');

@@ -310,7 +310,7 @@ const MD = [
   //   目的：给 main.js:927 注释「阅读态 …（共用本 renderMarkdown）同时生效」**做实测反证**，
   //   而不是靠读代码推断（renderPreview/applyPreview 只管**编辑态分屏预览面板**，与阅读态正文无关）。
   console.log('\n===== C′. ★ 真·阅读态 UI 链路（setMode(\'read\') → renderCurrent → #content）=====');
-  await ev("setMode('read')");
+  await ev("setMode('preview')");
   await ev("currentRel = " + J(REL) + "; currentRaw = " + J(MD) + "; dirty = false; 1");
   await ev('renderCurrent()');
   const readK = await ev("document.querySelectorAll('#content .katex').length");

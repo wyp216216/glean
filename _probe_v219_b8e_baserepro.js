@@ -108,7 +108,7 @@ async function main() {
   await snap('S5 B-edit-samereclick');
 
   log('\n===== S6 编辑态 from read：先回 read 再进 edit（跨模式双源一致性）=====');
-  await ev("(async function(){ await setMode('read'); return 1; })()"); await sleep(400);
+  await ev("(async function(){ await setMode('preview'); return 1; })()"); await sleep(400);
   await snap('S6a B-read');
   await ev("(async function(){ await setMode('edit'); return 1; })()"); await sleep(400);
   const S6 = await snap('S6b B-edit-again');
@@ -120,7 +120,7 @@ async function main() {
   log('  备注：S2/S4/S6 若 cmLen===rawLen 且 >0 → 编辑态双源一致，旧守卫不拦');
 
   log('\n===== 复原 =====');
-  await ev("(function(){ try{ if(typeof reviewExit==='function'&&inReview()) reviewExit(true);}catch(_){} try{ closeModal(); }catch(_){} setMode('read'); setView('tree'); return 1; })()");
+  await ev("(function(){ try{ if(typeof reviewExit==='function'&&inReview()) reviewExit(true);}catch(_){} try{ closeModal(); }catch(_){} setMode('preview'); setView('tree'); return 1; })()");
   await sleep(300);
 
   log('\n============================================');

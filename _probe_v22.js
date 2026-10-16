@@ -114,6 +114,7 @@ for (const m of API_METHODS) {
   };
 }
 const DEFAULT_SETTINGS = {
+  // ★ 故意保留旧值 'read'：模拟老用户磁盘 settings，覆盖 normalizeMode 向后兼容（v2.19 lit-sweep B 类，勿改）
   theme: 'paper', fontSize: 16, lineHeight: 2, mode: 'read', sidebarView: 'tree', syntaxHelp: true, scroll: {},
   tagSelection: {}, readingBg: { path: null, enabled: false, opacity: 12, blur: 0 }, previewOn: false,
   panelSections: { theme: true, font: true, reader: true, bg: true },
@@ -344,7 +345,7 @@ function findChip(prefix) { return elById('type-chips').children.find((c) => c._
   await sleep(350);
   ok(previewCalls.length === 1, '输入停止 300ms 后仅触发 1 次 previewFile', 'calls=' + previewCalls.length);
   // 切回阅读 → 预览收起（记忆保留）
-  await F('setMode')('read');
+  await F('setMode')('preview');
   await sleep(10);
   ok(sandbox.document.body.dataset.preview === 'off', '切回阅读模式预览自动收起');
   ok(elById('btn-preview').classList.contains('hidden') === true, '阅读态预览按钮隐藏（与「保存」同规则）');
