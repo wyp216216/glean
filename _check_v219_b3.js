@@ -34,8 +34,55 @@ function hasTeeth(name, pred, pristine, mutated) {
   ok(a && !b, '有牙自证：' + name + '（原样 PASS / 变异 FAIL）', 'pristine=' + a + ' mutated=' + b);
 }
 const repAll = (s, a, b) => String(s == null ? '' : s).split(a).join(b);
-const codeOnly = (s) => String(s == null ? '' : s).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+// ★ v2.19 gates-hygiene：换用状态机版（与 _check_v219_b8f.js **逐字节同源**），保留字符串/模板
+//   字面量内容。原朴素双正则会误吃字面量里的 `//`（如 'http://…' → 'http: ）；本门禁 codeOnly
+//   只作用于 renderer.js（JS），故直接复用状态机版，无需语言分派。
+// ⚠ 【已知限制 · v2.19 gates-hygiene 立案 / v2.19.1 待根治】
+//   本状态机**不识别正则字面量**：renderer.js:1944 正则字符类内嵌反引号、:1945 内嵌单引号，
+//   三引号状态机在此 desync → 此后 `//` 注释**不再剥离**（实测泄漏 393 行）。
+//   ★ 受影响断言族 = `cnt(src, X) === N`：cnt 是裸计数，注释里出现同名词即虚增 N → 有**假绿**风险。
+//   根治方向：codeOnly 增加「正则字面量感知」（第二真源）；b1 / b3 / b8f 三份须同步替换。
+/** 剥掉注释（保留字符串字面量内容）——扫源码前必做，否则自己的注释会假命中 */
+function codeOnly(src) {
+  let out = ''; let st = 0; let i = 0;
+  const s = String(src);
+  while (i < s.length) {
+    const c = s[i]; const d = s[i + 1];
+    if (st === 0) {
+      if (c === '/' && d === '/') { st = 1; i += 2; continue; }
+      if (c === '/' && d === '*') { st = 2; i += 2; continue; }
+      if (c === "'") { st = 3; out += c; i++; continue; }
+      if (c === '"') { st = 4; out += c; i++; continue; }
+      if (c === '`') { st = 5; out += c; i++; continue; }
+      out += c; i++; continue;
+    }
+    if (st === 1) { if (c === '\n') { st = 0; out += c; } i++; continue; }
+    if (st === 2) { if (c === '*' && d === '/') { st = 0; i += 2; continue; } i++; continue; }
+    if (c === '\\') { out += c + (d === undefined ? '' : d); i += 2; continue; }
+    if (st === 3 && c === "'") { st = 0; out += c; i++; continue; }
+    if (st === 4 && c === '"') { st = 0; out += c; i++; continue; }
+    if (st === 5 && c === '`') { st = 0; out += c; i++; continue; }
+    out += c; i++; continue;
+  }
+  return out;
+}
 const cnt = (s, sub) => String(s == null ? '' : s).split(sub).length - 1;
+// 取 [a, b) 之间的切片：a 起点（不含）、b 终点（不含）皆不入 slice；缺 a → 空串，缺 b → 到末尾。
+// （v2.19 gates-hygiene：S3-8 唯一性计数由「全文件」收窄为「requestMode 函数体」时引入。）
+function sliceBetween(src, a, b) {
+  const s = String(src == null ? '' : src);
+  const i = s.indexOf(a);
+  if (i < 0) return '';
+  const j = s.indexOf(b, i + a.length);
+  return s.slice(i, j < 0 ? s.length : j);
+}
+// requestMode 守门切片（函数头 → `modeInFlight = true;` 前，先 codeOnly）：S3-8「入参侧走真源」的判据域。
+// ★ 收窄理由：全局 codeOnly 输出因状态机在 renderer.js:1944/1945 失配 → :4619 注释不被剥离，
+//   使 cnt(RNC,'isWritable(m)') 由真实 1 处**虚增为 2**（详见上方【已知限制】立案）。
+//   收窄到函数体后与 S3-8 标签语义一一对应（标签本就写「requestMode 里用 isWritable(m)」），
+//   且该调用点唯一落在本切片内 → 精度提高而非放宽（本切片内无注释，codeOnly 亦正常）。
+const reqModeBody = (src) => codeOnly(sliceBetween(src,
+  'async function requestMode(m) {', '\n  modeInFlight = true;'));
 // 文档模式域残留的裸 'read' 形态计数（codeOnly 后）；0 = 全部改名完毕。
 // 逐形态核，不用裸词 count（避免误伤 AI 风险域 'read'）。
 const DOC_READ_FORMS = [
@@ -123,9 +170,10 @@ section('S3. 谓词拆分 isWritable() / isRichEdit()（step3 · 零行为变化
   ok(cnt(RNC, 'isWritable()') >= 20 && cnt(RNC, 'isRichEdit()') >= 12,
     'S3-7 ★ 调用面铺开（禁单点摆设）',
     'isWritable()=' + cnt(RNC, 'isWritable()') + ' isRichEdit()=' + cnt(RNC, 'isRichEdit()'));
-  ok(/if \(isWritable\(m\) && !currentRel\) \{/.test(R) && cnt(RNC, 'isWritable(m)') === 1,
+  ok(/if \(isWritable\(m\) && !currentRel\) \{/.test(reqModeBody(R))
+    && cnt(reqModeBody(R), 'isWritable(m)') === 1,
     'S3-8 ★ 入参侧也走真源：requestMode 用 isWritable(m)（加第四档不漏改）',
-    'cnt=' + cnt(RNC, 'isWritable(m)'));
+    'cnt=' + cnt(reqModeBody(R), 'isWritable(m)') + ' sliceLen=' + reqModeBody(R).length);
 }
 
 /* ==========================================================================
@@ -224,8 +272,9 @@ section('Z. 有牙自证（原样 PASS / 变异 FAIL）');
   hasTeeth('S3-5 全仓零裸 mode-edit 判据',
     (src) => cnt(codeOnly(src), "mode === 'edit'") === 1,
     R, repAll(R, "function isRichEdit() { return mode === 'edit'; }", "function isRichEdit() { return mode === 'edit' || mode === 'edit'; }"));
+  // S3-8：谓词与断言同一 reqModeBody 切片（收窄后仍须翻红：守门改为裸判据即失去 isWritable(m)）
   hasTeeth('S3-8 入参侧走真源 isWritable(m)',
-    (src) => cnt(codeOnly(src), 'isWritable(m)') === 1,
+    (src) => cnt(reqModeBody(src), 'isWritable(m)') === 1,
     R, repAll(R, "if (isWritable(m) && !currentRel) {", "if (m !== 'preview' && !currentRel) {"));
 
   // step4：三段 / 三值 / 循环

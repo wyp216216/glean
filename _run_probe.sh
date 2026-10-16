@@ -2,11 +2,17 @@
 # ============================================================================
 #  v2.19 通用真机探针启动器
 #  用法：  bash _run_probe.sh <探针文件> [端口]
+#          APP_ROOT=<工作树绝对路径> bash _run_probe.sh <探针文件> [端口]
 #  示例：  bash _run_probe.sh _probe_v216_rail.js 9336
 #          bash _run_probe.sh _probe_v219_b8.js 9336
+#          APP_ROOT=D:/project/_wt-v219lit bash _run_probe.sh _probe_v219_b3.js 9339
 #
 #  取代旧版五份近似副本（_run_probe_v219_b1.sh / b8 / b8b / b8c / b8d）。
 #  设计约束（照 team-lead 裁决 & v2.19 踩坑备案）：
+#    · ★ APP_ROOT 决定从**哪棵工作树**起 app（默认主仓 /d/project/excerpt-reader）。
+#      **多分支并行时必须传 APP_ROOT=<该 worktree>，否则会静默测主仓代码**——探针读的是 app
+#      运行时，起错树即「绿了但不是你改的那棵树」（v2.19 lit-sweep 实证）。同理，探针文件也需
+#      存在于该 APP_ROOT 根（本脚本 cd 后再校验）。
 #    · 隔离 profile 由**探针名**派生：D:/tmp/v219prof-<tag>（起前 rm -rf、收尾 rm -rf）
 #    · 端口可配：electron 用 --remote-debugging-port=$PORT；探针若支持 --port 则同传
 #    · ★ 回收只杀本批启动的进程树：APP_PID=$! + taskkill //F //T //PID
@@ -20,14 +26,16 @@
 #  端口约定（避免撞车）：9336 通用默认 / 9337 A批B 真实环境 / 9338-9339 B7 独立 worktree / 9340 B线走查
 # ============================================================================
 set -u
-cd /d/project/excerpt-reader || exit 1
+# ★ APP_ROOT：从哪棵工作树起 app（默认主仓）。多分支并行时必须传，否则静默测主仓代码。
+APP_ROOT="${APP_ROOT:-/d/project/excerpt-reader}"
+cd "$APP_ROOT" || { echo "APP_ROOT 不可用：$APP_ROOT" >&2; exit 1; }
 
 PROBE="${1:-}"
 PORT="${2:-9336}"
 
 if [ -z "$PROBE" ] || [ ! -f "$PROBE" ]; then
-  echo "usage: bash _run_probe.sh <探针文件> [端口]" >&2
-  echo "       （探针文件需存在于仓库根，例如 _probe_v216_rail.js）" >&2
+  echo "usage: APP_ROOT=<worktree> bash _run_probe.sh <探针文件> [端口]" >&2
+  echo "       （探针文件需存在于 APP_ROOT 根，例如 _probe_v216_rail.js）" >&2
   exit 2
 fi
 
@@ -49,7 +57,7 @@ export NODE_PATH=C:/Users/71941/.workbuddy/binaries/node/workspace/node_modules
 INSPECT_FLAG=""
 if [ -n "${PROBE_INSPECT_PORT:-}" ]; then INSPECT_FLAG="--inspect=${PROBE_INSPECT_PORT}"; fi
 env -u ELECTRON_RUN_AS_NODE -u NODE_OPTIONS \
-  D:/project/excerpt-reader/node_modules/electron/dist/electron.exe $INSPECT_FLAG . \
+  "$APP_ROOT/node_modules/electron/dist/electron.exe" $INSPECT_FLAG . \
   --remote-debugging-port="$PORT" --no-sandbox --user-data-dir="$PROFILE" \
   > build-tmp/_probe_app.out 2>&1 &
 APP_PID=$!
