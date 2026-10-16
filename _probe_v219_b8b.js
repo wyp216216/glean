@@ -65,7 +65,7 @@ async function main() {
     return r.result.value;
   }
 
-  const PROBE = "JSON.stringify({ view:(typeof view!=='undefined'?view:null), mode:(typeof mode!=='undefined'?mode:null), currentRel:(typeof currentRel!=='undefined'?currentRel:null), cmLoaded:(typeof cm!=='undefined'&&!!cm), editorHidden: editorEl? editorEl.classList.contains('hidden') : null, editorValLen:(editorEl? (editorEl.value||'').length : -1), currentRawLen:((typeof currentRaw!=='undefined'&&currentRaw)?currentRaw.length:-1), scopeLen:((typeof aiScope==='function')?aiScope().text.length:-1), scopeReadonly:((typeof aiScope==='function')?aiScope().readonly:null), ovVisible:((typeof ovVisible==='function')?ovVisible():null) })";
+  const PROBE = "JSON.stringify({ view:(typeof view!=='undefined'?view:null), mode:(typeof mode!=='undefined'?mode:null), currentRel:(typeof currentRel!=='undefined'?currentRel:null), cmLoaded:(typeof cm!=='undefined'&&!!cm), editorHidden: editorEl? editorEl.classList.contains('hidden') : null, editorValLen:(editorEl? (editorEl.value||'').length : -1), currentRawLen:((typeof currentRaw!=='undefined'&&currentRaw)?currentRaw.length:-1), scopeLen:((typeof aiScope==='function')?aiScope().text.length:-1), scopeReadonly:((typeof aiScope==='function')?aiScope().readonly:null), guardBlock:((typeof aiScope==='function')?(function(){var s=aiScope();return(!s.text.trim()&&!(s.readonly&&!s.text));})():null), ovVisible:((typeof ovVisible==='function')?ovVisible():null) })";
 
   log('\n===== 候选 (c)：类型视图 × 编辑态 =====');
   // 先打开一篇文档 + 切编辑态
@@ -81,9 +81,35 @@ async function main() {
     const s = await ev("(function(){ return " + PROBE + "; })()");
     log('  [view=' + v + ' · mode=edit] ' + s);
     const o = JSON.parse(s);
-    // 候选 (c) 判定：类型视图 + 编辑态下 aiScope 是否读到 0
-    ok(o.scopeLen !== 0 || o.currentRawLen === 0, '(' + v + ') 类型视图+编辑态：作用域非空（或原文确空）', 'scopeLen=' + o.scopeLen + ' rawLen=' + o.currentRawLen + ' cmLoaded=' + o.cmLoaded + ' editorHidden=' + o.editorHidden);
+    // ★ 两件事分开测（team-lead B 要求）：
+    //   (1) 用户症状：旧守卫谓词等价体是否拦截 —— todo 的 readonly=true 应使其永不拦截
+    //   (2) aiScope() 语义：type 视图的语义断言（todo 恒只读空是**既定语义**，不是用户 bug）
+    ok(o.guardBlock === false,
+      '(' + v + ') 【用户症状】旧守卫谓词不拦截（guardBlock=false）',
+      'guardBlock=' + o.guardBlock + ' readonly=' + o.scopeReadonly + ' scopeLen=' + o.scopeLen);
+    // 语义断言：todo = readonly 空（既定）；其余 = 非空或原文确空
+    const semanticOk = (v === 'todo')
+      ? (o.scopeReadonly === true && o.scopeLen === 0)   // todo 恒只读空（既定语义）
+      : (o.scopeLen !== 0 || o.currentRawLen === 0);
+    ok(semanticOk,
+      '(' + v + ') 【aiScope 语义】' + (v === 'todo' ? '只读且空（既定语义，非 bug）' : '作用域非空（或原文确空）'),
+      'scopeLen=' + o.scopeLen + ' readonly=' + o.scopeReadonly + ' rawLen=' + o.currentRawLen + ' cmLoaded=' + o.cmLoaded);
   }
+
+  log('\n===== 双源一致性：read → edit 后 aiScope().text 是否等于 currentRaw =====');
+  await ev("(function(){ setView('tree'); setMode('read'); return 1; })()");
+  await sleep(400);
+  const r0 = JSON.parse(await ev("(function(){ return " + PROBE + "; })()"));
+  log('  [read] ' + JSON.stringify(r0));
+  await ev("(function(){ setMode('edit'); return 1; })()");
+  await sleep(500);
+  const e0 = JSON.parse(await ev("(function(){ return " + PROBE + "; })()"));
+  log('  [edit] ' + JSON.stringify(e0));
+  ok(e0.scopeLen === e0.currentRawLen,
+    '★ 双源一致性：read→edit 后 aiScope().text.length === currentRaw.length',
+    'scopeLen=' + e0.scopeLen + ' rawLen=' + e0.currentRawLen + ' cmLen=' + e0.editorValLen);
+  ok(e0.guardBlock === false,
+    '★ read→edit 后旧守卫不拦截（切模式不产生用户症状）', 'guardBlock=' + e0.guardBlock);
 
   log('\n===== 附：openFile 同文档 early-return 陈旧源核查 =====');
   // rel === currentRel 时 openFile 早退，不重读 currentRaw —— 人为污染 editorEl.value 看是否影响作用域
