@@ -56,6 +56,15 @@ const HARD_MAX_TURNS = 24;           // §3.4 硬上限（防 front-matter 写�
 const LOOP_WALL_MS = 300000;         // §7.4 loop 墙钟 5min
 const TOOL_RESULT_MAX_CHARS = 32768; // §3.5 单次工具结果上限
 
+// ---------- v2.19 A 批 A · ⑯：请求级重试（只作用于 loop 路径，见契约 2） ----------
+//   只对**可重试错误**重试：网络错误（fetch 抛错）/ 5xx。4xx 业务错误一律不重试
+//   （含既有的 400 降级分支——那是降级不是重试，原样保留）。
+//   重试计入 LOOP_WALL_MS 墙钟、尊重 ac.signal、不突破 maxTurns 语义（重试 ≠ 加轮）。
+const DEFAULT_RETRY_MAX = 2;         // 默认最多额外重试 2 次（首次 + 2 = 最多 3 次尝试）
+const HARD_RETRY_MAX = 5;            // 硬上限（防配置写大数把用户拖死）
+const DEFAULT_RETRY_BACKOFF_MS = 500;// 退避基数（指数退避：base * 2^(n-1)）
+const HARD_RETRY_BACKOFF_MS = 5000;  // 退避上限
+
 // OpenAI 流式 tool_calls 分片：id/name 只在首片；arguments 是**字符串分片，必须拼接**（覆盖 = 必错）
 function mergeToolCallDelta(acc, frag) {
   const i = (frag && frag.index) | 0;
@@ -170,7 +179,19 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
       const raw = JSON.parse(fs.readFileSync(file(), 'utf-8'));
       if (raw && typeof raw === 'object') cfg = Object.assign(cfg, raw);
     } catch { /* 无配置 = 首次使用，走默认空值 */ }
+    // v2.19 A 批 A · ⑯：重试字段**显式缺省 + 类型归一**（契约 3）。
+    //   老配置没有这两个键 → 读出来 undefined → 必须在此归一到有限数并钳制上下界，
+    //   禁止把 undefined 传进循环（历史坑：Number(null) === 0 曾把「未结算」显示成 0）。
+    cfg.retryMax = normInt(cfg.retryMax, DEFAULT_RETRY_MAX, 0, HARD_RETRY_MAX);
+    cfg.retryBackoffMs = normInt(cfg.retryBackoffMs, DEFAULT_RETRY_BACKOFF_MS, 0, HARD_RETRY_BACKOFF_MS);
     return cfg;
+  }
+
+  /** 数值归一：非有限数 → 缺省；否则向下取整并钳制到 [lo, hi] */
+  function normInt(v, dflt, lo, hi) {
+    const n = (typeof v === 'number' && Number.isFinite(v)) ? v : Number(v);
+    if (!Number.isFinite(n)) return dflt;
+    return Math.max(lo, Math.min(hi, Math.floor(n)));
   }
 
   function save() {
@@ -193,6 +214,8 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
       model: c.model || '',
       hasKey: !!c.keyEncrypted,
       keyTail: c.keyTail || '',
+      retryMax: c.retryMax,
+      retryBackoffMs: c.retryBackoffMs,
     };
   }
 
@@ -677,13 +700,15 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
         degraded = true;
         res = await doFetch(false);
       } else {
-        return { ok: false, code: 2002, error: 'HTTP ' + res.status + (detail ? '：' + detail : '') };
+        // v2.19 A 批 A · ⑯：附结构化 status（加法，不改 error 文案）→ 重试包装判定可重试性
+        return { ok: false, code: 2002, status: res.status, error: 'HTTP ' + res.status + (detail ? '：' + detail : '') };
       }
     }
     if (!res.ok) {
       let detail = '';
       try { detail = (await res.text()).slice(0, 300); } catch {}
-      return { ok: false, code: 2002, error: 'HTTP ' + res.status + (detail ? '：' + detail : '') };
+      // v2.19 A 批 A · ⑯：附结构化 status（加法，不改 error 文案）
+      return { ok: false, code: 2002, status: res.status, error: 'HTTP ' + res.status + (detail ? '：' + detail : '') };
     }
 
     const reader = res.body.getReader();
@@ -720,6 +745,81 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
     return { ok: true, text: full, toolCalls: finalizeToolCalls(toolAcc), finishReason, degraded };
   }
 
+  // ==================================================================
+  /* v2.19_A_RETRY_BEGIN */
+  // v2.19 A 批 A · ⑯：请求级重试包装（**只作用于 loop 路径**，见契约 2）。
+  //   · 只对**可重试错误**重试：fetch 抛错（网络错误）/ HTTP 5xx。
+  //     4xx 业务错误一律**不重试**（含既有 400 降级分支——那是降级不是重试）。
+  //   · 尊重 ac.signal：abort 后立即停止，不再发起下一次尝试。
+  //   · 退避等待用「可被 ac.signal 打断」的 sleep——中止要立刻返回，不能等满退避。
+  //   · 返回体带 retry.attempts / retry.retried（可解释，非静默）。
+  //   ★ 不改变 streamOnce 内部逻辑；不改变 maxTurns 语义（重试发生在**同一轮**内）。
+  function isRetryable(r, err) {
+    if (err) return true; // fetch 抛错 = 网络错误
+    if (!r || r.ok) return false;
+    const st = r.status;
+    return typeof st === 'number' && st >= 500 && st <= 599; // 仅 5xx
+  }
+
+  function sleepAbortable(ms, ac) {
+    return new Promise((resolve) => {
+      if (!ms || ms <= 0) return resolve();
+      if (ac && ac.signal && ac.signal.aborted) return resolve();
+      const t = setTimeout(() => { cleanup(); resolve(); }, ms);
+      const onAbort = () => { cleanup(); resolve(); };
+      function cleanup() {
+        clearTimeout(t);
+        if (ac && ac.signal && typeof ac.signal.removeEventListener === 'function') {
+          ac.signal.removeEventListener('abort', onAbort);
+        }
+      }
+      if (ac && ac.signal && typeof ac.signal.addEventListener === 'function') {
+        ac.signal.addEventListener('abort', onAbort, { once: true });
+      }
+    });
+  }
+
+  /**
+   * streamOnceWithRetry(...) -> { ...streamOnce 结果, retry?: {attempts, retried} }
+   *   opts.retryMax / opts.retryBackoffMs 来自配置（已归一）。
+   *   仅在此包装内新增重试；streamOnce 本体不改。
+   */
+  async function streamOnceWithRetry(reqId, c, key, url, messages, wireTools, ac, allowDegrade, retryMax, retryBackoffMs) {
+    const max = (typeof retryMax === 'number' && Number.isFinite(retryMax)) ? retryMax : DEFAULT_RETRY_MAX;
+    const base = (typeof retryBackoffMs === 'number' && Number.isFinite(retryBackoffMs)) ? retryBackoffMs : DEFAULT_RETRY_BACKOFF_MS;
+    let attempt = 0;
+    for (;;) {
+      attempt++;
+      if (ac && ac.signal && ac.signal.aborted) {
+        // 已中止：不再发起任何尝试（尊重 ac.signal）
+        return { ok: false, code: 1007, error: '已中止', aborted: true, retry: { attempts: attempt - 1, retried: attempt - 1 } };
+      }
+      let r = null; let err = null;
+      try {
+        r = await streamOnce(reqId, c, key, url, messages, wireTools, ac, allowDegrade);
+      } catch (e) { err = e; }
+      if (err && ac && ac.signal && ac.signal.aborted) {
+        // 中止引发的 AbortError：交回 loop 统一处理，不再重试
+        throw err;
+      }
+      const canRetry = (err || isRetryable(r, null)) && attempt <= max;
+      if (!canRetry) {
+        if (err) throw err;
+        if (attempt > 1) r.retry = { attempts: attempt, retried: attempt - 1 };
+        return r;
+      }
+      // 退避（可被中止打断）
+      const wait = Math.min(HARD_RETRY_BACKOFF_MS, base * Math.pow(2, attempt - 1));
+      log('请求失败（' + (err ? '网络错误' : 'HTTP ' + r.status) + '），第 ' + attempt + ' 次重试前等待 ' + wait + 'ms');
+      await sleepAbortable(wait, ac);
+      if (ac && ac.signal && ac.signal.aborted) {
+        return { ok: false, code: 1007, error: '已中止', aborted: true, retry: { attempts: attempt, retried: attempt } };
+      }
+    }
+  }
+  /* v2.19_A_RETRY_END */
+  // ==================================================================
+
   // 执行循环（④ §3.3）：主进程主持；四条中止路径（A/B/C/D）统一收尾
   async function runAgentLoop(reqId, c, key, url, messages, wireTools, reg, ro, ac) {
     const maxTurns = ro.maxTurns;
@@ -748,7 +848,10 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
         if (stop.aborted || ac.signal.aborted) break;
         turnsUsed = turn;
         const sendTools = degradedSeen ? [] : wireTools;
-        const r = await streamOnce(reqId, c, key, url, working, sendTools, ac, sendTools.length > 0);
+        // v2.19 A 批 A · ⑯：loop 路径改用带重试的包装（**唯一**加重试点；
+        //   零工具单轮路径仍走裸 streamOnce，护住「逐字节一致」承诺，见契约 2）。
+        const r = await streamOnceWithRetry(reqId, c, key, url, working, sendTools, ac, sendTools.length > 0, ro.retryMax, ro.retryBackoffMs);
+        if (r.aborted && stop.aborted) break; // 重试途中被中止 → 走统一收尾
         if (r.degraded) {
           degradedSeen = true;
           log('端点不支持 tools，已降级为纯文本重试（第 ' + turn + ' 轮）');
@@ -952,6 +1055,9 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
       if (typeof p.provider === 'string' && PROVIDER_IDS.indexOf(p.provider) >= 0) c.provider = p.provider;
       if (typeof p.baseUrl === 'string') c.baseUrl = p.baseUrl.trim();
       if (typeof p.model === 'string') c.model = p.model.trim();
+      // v2.19 A 批 A · ⑯：重试字段白名单（经 normInt 归一 + 上下界钳制，越界值被夹紧而非写脏）
+      if (p.retryMax !== undefined) c.retryMax = normInt(p.retryMax, DEFAULT_RETRY_MAX, 0, HARD_RETRY_MAX);
+      if (p.retryBackoffMs !== undefined) c.retryBackoffMs = normInt(p.retryBackoffMs, DEFAULT_RETRY_BACKOFF_MS, 0, HARD_RETRY_BACKOFF_MS);
       if (p.clearKey === true) { c.keyEncrypted = ''; c.keyTail = ''; c.savedAt = ''; }
       if (typeof p.apiKey === 'string' && p.apiKey.trim()) {
         const k = p.apiKey.trim();
@@ -1018,6 +1124,10 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
       if (needKey && !key) return { ok: false, code: 1001, error: '请先在 AI 设置里填写 ApiKey' };
 
       const ro = normalizeRunOpts(opts);
+      // v2.19 A 批 A · ⑯：重试参数来自配置（load() 已归一，契约 3）→ 仅 loop 路径消费。
+      //   c 即 load() 返回体（含已归一的 retryMax / retryBackoffMs），不把 undefined 传进循环。
+      ro.retryMax = c.retryMax;
+      ro.retryBackoffMs = c.retryBackoffMs;
       const ac = new AbortController();
       pending.set(reqId, ac);
       try {

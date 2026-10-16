@@ -189,6 +189,116 @@ section('A. ⑦ paramsSchema 注册与校验（tools/registry.js）');
 }
 
 // ==========================================================================
+section('B. ⑯ 请求级重试（ai/index.js）');
+// ==========================================================================
+{
+  const { createAi } = require('./ai/index.js');
+
+  // 公共脚手架：起一个 createAi 实例 + 可编程 fetch
+  function mkAi(configObj) {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'v219a-retry-'));
+    fs.writeFileSync(path.join(tmp, 'ai-config.json'), JSON.stringify(Object.assign({
+      baseUrl: 'http://localhost:1234/v1', model: 'test-model',
+      keyEncrypted: 'aGVsbG8=', keyAlgo: 'safeStorage', keyTail: 'test', savedAt: '',
+    }, configObj || {})));
+    const st = { reqs: [], responder: null, events: [], tmp };
+    global.fetch = async (url, o) => { st.reqs.push(JSON.parse(o.body)); return st.responder(JSON.parse(o.body), st.reqs.length); };
+    const handlers = {};
+    const mod = createAi({
+      userDataDir: () => tmp,
+      safeStorage: { isEncryptionAvailable: () => true, decryptString: () => 'sk-test', encryptString: () => Buffer.from('x') },
+      getWindow: () => ({ isDestroyed: () => false, webContents: { send: (ch, d) => st.events.push({ ch, d }) } }),
+      diag: () => {}, activeLib: () => ({ id: 't', name: 'lib', path: tmp }), safeJoin: (a, b) => path.resolve(a, b),
+    });
+    mod.register({ handle: (ch, fn) => { handlers[ch] = fn; } });
+    st.handlers = handlers;
+    return st;
+  }
+  const sse = (payloads) => { const raw = payloads.map((p) => 'data: ' + p + '\n\n').join(''); const bytes = Buffer.from(raw, 'utf8'); let pos = 0; return { ok: true, status: 200, text: async () => raw, body: { getReader() { return { read: async () => { if (pos >= bytes.length) return { done: true }; const e = Math.min(pos + 7, bytes.length); const v = new Uint8Array(bytes.slice(pos, e)); pos = e; return { done: false, value: v }; } }; } } }; };
+  const tc = (t, id) => JSON.stringify({ choices: [{ delta: { content: t }, finish_reason: null }] });
+
+  // B1：老配置（无重试字段）→ publicCfg 归一缺省（契约 3）
+  {
+    const st = mkAi();
+    const cfg = st.handlers['ai:config:get']();
+    ok(cfg && typeof cfg.retryMax === 'number' && Number.isFinite(cfg.retryMax), 'B1 ★ 缺省 retryMax 归一到 number', 'retryMax=' + (cfg && cfg.retryMax));
+    ok(cfg.retryMax >= 0 && cfg.retryMax <= 5, 'B1 ★ retryMax 落在 [0,5]', 'retryMax=' + cfg.retryMax);
+    ok(typeof cfg.retryBackoffMs === 'number' && Number.isFinite(cfg.retryBackoffMs) && cfg.retryBackoffMs >= 0, 'B1 ★ retryBackoffMs 归一且 ≥0', 'backoff=' + cfg.retryBackoffMs);
+    try { fs.rmSync(st.tmp, { recursive: true, force: true }); } catch (_) {}
+  }
+
+  // B2：脏配置（越界 / 非数）→ 钳制而非写脏
+  {
+    const st = mkAi({ retryMax: 999, retryBackoffMs: -3 });
+    const cfg = st.handlers['ai:config:get']();
+    ok(cfg.retryMax === 5, 'B2 ★ retryMax=999 被钳到硬上限 5', 'retryMax=' + cfg.retryMax);
+    ok(cfg.retryBackoffMs === 0, 'B2 ★ retryBackoffMs=-3 被钳到 0', 'backoff=' + cfg.retryBackoffMs);
+    try { fs.rmSync(st.tmp, { recursive: true, force: true }); } catch (_) {}
+  }
+
+  // B3：网络错误 → 重试；第 2 次成功 → 整轮成功、请求数 = 2
+  {
+    const st = mkAi({ retryMax: 2, retryBackoffMs: 0 });
+    // 工具路径（loop）才重试：用 enableTools + 一次工具往返
+    let n = 0;
+    st.responder = () => {
+      n++;
+      if (n === 1) { const e = new Error('network down'); e.name = 'TypeError'; throw e; } // fetch 抛网错
+      return sse([tc('好的', 1), '[DONE]']);
+    };
+    const res = await st.handlers['ai:chat'](null, 'rb3', [{ role: 'user', content: 'x' }], { enableTools: true, tools: ['glean.list_docs'] });
+    ok(st.reqs.length === 2, 'B3 ★ 网络错误 → 重试一次（共 2 次请求）', 'reqs=' + st.reqs.length);
+    ok(res && res.ok === true && res.text === '好的', 'B3 重试后成功 → 正常返回');
+    try { fs.rmSync(st.tmp, { recursive: true, force: true }); } catch (_) {}
+  }
+
+  // B4：5xx → 重试；4xx → 不重试
+  {
+    const mkBad = (status) => ({ ok: false, status: status, text: async () => 'err', body: null });
+    const st = mkAi({ retryMax: 2, retryBackoffMs: 0 });
+    let n = 0;
+    st.responder = () => { n++; if (n === 1) return mkBad(503); return sse([tc('恢复', 1), '[DONE]']); };
+    const res = await st.handlers['ai:chat'](null, 'rb4a', [{ role: 'user', content: 'x' }], { enableTools: true, tools: ['glean.list_docs'] });
+    ok(n === 2 && res.ok === true, 'B4 ★ 5xx → 重试（503 后成功）', 'reqs=' + n);
+    try { fs.rmSync(st.tmp, { recursive: true, force: true }); } catch (_) {}
+
+    const st2 = mkAi({ retryMax: 2, retryBackoffMs: 0 });
+    let m = 0;
+    st2.responder = () => { m++; return mkBad(401); };
+    const res2 = await st2.handlers['ai:chat'](null, 'rb4b', [{ role: 'user', content: 'x' }], { enableTools: true, tools: ['glean.list_docs'] });
+    ok(m === 1, 'B4 ★★ 4xx（401）→ **不重试**（仅 1 次请求）', 'reqs=' + m);
+    ok(res2 && res2.ok === false && res2.code === 2002, 'B4 4xx → 2002 失败');
+    try { fs.rmSync(st2.tmp, { recursive: true, force: true }); } catch (_) {}
+  }
+
+  // B5：重试尊重 abort —— 中止后不再发起新尝试
+  {
+    const st = mkAi({ retryMax: 5, retryBackoffMs: 500 }); // 大退避，给 abort 留时间
+    let n = 0;
+    st.responder = () => { n++; throw Object.assign(new Error('net'), { name: 'TypeError' }); };
+    const p = st.handlers['ai:chat'](null, 'rb5', [{ role: 'user', content: 'x' }], { enableTools: true, tools: ['glean.list_docs'] });
+    // 等首次失败进入退避后中止
+    await new Promise((r) => setTimeout(r, 60));
+    st.handlers['ai:abort'](null, 'rb5');
+    const res = await p;
+    ok(n === 1, 'B5 ★★ abort 后不再发起新尝试（仅 1 次请求）', 'reqs=' + n);
+    ok(res && res.aborted === 'user-abort', 'B5 abort → 走既有中止收尾（aborted=user-abort，不无限重试）', JSON.stringify(res && { ok: res.ok, aborted: res.aborted }));
+    try { fs.rmSync(st.tmp, { recursive: true, force: true }); } catch (_) {}
+  }
+
+  // B6：零工具单轮路径**不**重试（护住契约 2「逐字节一致」）
+  {
+    const st = mkAi({ retryMax: 5, retryBackoffMs: 0 });
+    let n = 0;
+    st.responder = () => { n++; throw Object.assign(new Error('net'), { name: 'TypeError' }); };
+    const res = await st.handlers['ai:chat'](null, 'rb6', [{ role: 'user', content: 'x' }], undefined);
+    ok(n === 1, 'B6 ★★ 零工具单轮路径不重试（opts 缺省 → 仅 1 次请求）', 'reqs=' + n);
+    ok(res && res.ok === false && res.code === 2001, 'B6 零工具路径失败仍走原 2001 错误');
+    try { fs.rmSync(st.tmp, { recursive: true, force: true }); } catch (_) {}
+  }
+}
+
+// ==========================================================================
 section('D. 契约 2 反向钉：零工具单轮路径未被改动（逐字节等价）');
 // ==========================================================================
 {
@@ -246,6 +356,18 @@ section('F. 有牙自证（变异必须翻红）');
   // F4：⑦ 拒绝文案带「参数」前缀（去掉前缀即翻红）
   hasTeeth('F4 拒绝文案锚', (s) => /'工具参数不合法：'/.test(s),
     REG, repAll(REG, "'工具参数不合法：'", "'BAD：'"));
+  // F5：⑯ loop 路径接入重试包装（改回裸 streamOnce 即翻红）
+  hasTeeth('F5 loop 接入 streamOnceWithRetry', (s) => /streamOnceWithRetry\(reqId, c, key, url, working/.test(s),
+    AIX, repAll(AIX, 'streamOnceWithRetry(reqId, c, key, url, working', 'streamOnce(reqId, c, key, url, working'));
+  // F6：⑯ 只对可重试错误（5xx）判定（把 5xx 阈值改成恒 true 即翻红）
+  hasTeeth('F6 可重试判定锚（5xx）', (s) => /st >= 500 && st <= 599/.test(s),
+    AIX, repAll(AIX, 'st >= 500 && st <= 599', 'true'));
+  // F7：⑯ 尊重 abort（去掉 abort 早退即翻红）
+  hasTeeth('F7 重试尊重 abort', (s) => /已中止：不再发起任何尝试/.test(s),
+    AIX, repAll(AIX, '// 已中止：不再发起任何尝试（尊重 ac.signal）', '// RETRY_NO_ABORT_GUARD'));
+  // F8：⑯ 配置键归一（去掉 retryMax 归一即翻红）
+  hasTeeth('F8 配置键归一', (s) => /cfg\.retryMax = normInt\(/.test(s),
+    AIX, repAll(AIX, 'cfg.retryMax = normInt(', 'cfg.retryMaxX = normInt('));
 }
 
 // ==========================================================================
