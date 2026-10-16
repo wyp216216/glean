@@ -13223,6 +13223,23 @@ function readBubbleStepMin() {
   } catch (_) { /* 读失败走兜底 */ }
   return 20.73;
 }
+// v2.19 B-批1 B2 单元2：轴心角 = 球心 → 视口中心的方向（度；CSS transform 坐标系，0°=+x、顺时针增）。
+//   球在右下角 → dx<0、dy<0 → atan2 ≈ 225°（朝左上，与旧固定轴一致）；球在左上 → ≈45°（朝右下）。
+//   ★ 退化保护：球心恰在视口中心时 atan2(0,0)=0，此时回退到 225°（保持旧「朝左上」语义，不抖）。
+function bubbleAxisAngle() {
+  const FALLBACK = 225;
+  try {
+    if (!bubbleEl || typeof bubbleEl.getBoundingClientRect !== 'function') return FALLBACK;
+    const r = bubbleEl.getBoundingClientRect();
+    if (!(r.width > 0)) return FALLBACK;
+    const bcx = r.left + r.width / 2, bcy = r.top + r.height / 2;
+    const vw = window.innerWidth || 0, vh = window.innerHeight || 0;
+    if (!(vw > 0) || !(vh > 0)) return FALLBACK;
+    const dx = vw / 2 - bcx, dy = vh / 2 - bcy;
+    if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) return FALLBACK; // 球在正中 → 不判向
+    return Math.atan2(dy, dx) * 180 / Math.PI;
+  } catch (_) { return FALLBACK; }
+}
 function renderBubbleRing() {
   if (!bubbleRingEl) return;
   bubbleRingEl.innerHTML = '';
@@ -13240,12 +13257,14 @@ function renderBubbleRing() {
   //   ★ 单源纪律：半径/尺寸真源仍在 styles.css（--r + 条目宽高）。JS **不写死 132/38**——
   //     最小角距改由 CSS 变量 `--bubble-step-min`（写在 .bubble-ring，与 --r 同处）读入，
   //     保证「几何常量只在 CSS」这条既有注释契约继续成立（JS 只写 --a）。
-  //   扇向（单元2 待做）：现恒定「半圆居中朝左上」，故起点 = 225° − span/2（span=step·(N-1)），
-  //     让扇形以 225°（左上 45°）为轴心对称铺开、始终朝屏幕内侧。
+  //   扇向（单元2 = 方位自适应）：轴心角不再恒定 225°，而是「球心指向视口中心」的方向 ——
+  //     球在右下 → 轴 ≈225°（朝左上）＝旧行为；球在左上 → 轴 ≈45°（朝右下）；球在上 → 轴朝下；等。
+  //     起点 = 轴心 − span/2（span=step·(N-1)），使扇形以轴心对称铺开、始终朝屏幕内侧。
   const minStep = readBubbleStepMin(); // 从 CSS 变量 --bubble-step-min 读（缺省兜底 20.73°）
   const span = 180;                    // 均分预算角（度）
   const step = list.length > 1 ? Math.max(minStep, span / (list.length - 1)) : 0;
-  const startA = 225 - (step * (list.length - 1)) / 2; // 半圆居中朝左上（225° 为轴）
+  const axisA = bubbleAxisAngle();     // 轴心角：球心 → 视口中心（度，CSS 坐标系 0°=+x、顺时针）
+  const startA = axisA - (step * (list.length - 1)) / 2; // 半圆以轴心居中
   /* V219_B1_B2_GEO_END */
   list.forEach((it, i) => {
     const b = document.createElement('button'); // 语义 <button>（有语义标签就不用 div 承接点击）

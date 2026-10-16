@@ -101,9 +101,14 @@ section('B2. 悬浮球动作环几何：step 公式扩角 + 半径反向钉');
   ok(/readBubbleStepMin\(\)/.test(reg), 'B2-2b 最小角距来自 readBubbleStepMin()（读 CSS 变量，JS 不写死 132/38）');
   ok(!/132/.test(reg) && !/\b38\b/.test(reg), 'B2-2c ★ 几何区内不出现字面量 132/38（单源：常量只在 CSS）');
   ok(/step\s*=\s*list\.length/.test(reg), 'B2-3 step 赋值在标记区内（单元1 落地）');
-  ok(/startA/.test(reg) && /225/.test(reg), 'B2-3b 起点角改为半圆居中（startA，225° 轴）');
+  ok(/startA/.test(reg) && /axisA/.test(reg) && /startA\s*=\s*axisA/.test(reg),
+    'B2-3b 起点角 = 轴心角 − span/2（半圆以轴心居中）');
   // CSS 侧最小角距变量
   ok(/--bubble-step-min:\s*20\.73deg/.test(S), 'B2-3c ★ styles.css .bubble-ring 定义 --bubble-step-min: 20.73deg（几何真源在 CSS）');
+  // 单元2：方位自适应
+  ok(/function\s+bubbleAxisAngle\s*\(/.test(RNC), 'B2-5 ★ 单元2:bubbleAxisAngle() 存在（轴心随球位）');
+  ok(/Math\.atan2\(\s*dy\s*,\s*dx\s*\)/.test(RNC), 'B2-5b ★ 轴心角 = atan2(球心→视口中心)（非恒定 225°）');
+  ok(!/startA\s*=\s*225\s*-/.test(RNC), 'B2-5c ★ 反向:起点角不再硬写 225（方位自适应已接管）');
   // 半径反向钉：--r : 132px 仍不动
   const itemBody = ruleIn(S, '.bubble-item');
   ok(/--r:\s*132px\s*;/.test(itemBody), 'B2-4 ★ 反向钉:--r:132px 仍不动（半径不增，防出屏）');
@@ -131,19 +136,30 @@ section('B4. 退役 #btn-ai-topbar：零残留 + 三重承接替身');
  * ========================================================================== */
 section('Z. 有牙自证（原样 PASS / 变异 FAIL）');
 {
-  // B3-3 牙：把 var(--motion-normal) 换回 0.2s → 字面量检测翻红
+  // B3-3 牙：把 #zen-bar 规则内的 transition 换回 0.2s → 字面量检测翻红（变异按规则体定位，跨行安全）
+  const mutateZenTrans = (src) => {
+    const i = src.indexOf('#zen-bar {');
+    if (i < 0) return src;
+    const j = src.indexOf('}', i);
+    const body = src.slice(i, j);
+    const bodyMut = repAll(body, 'var(--motion-normal) var(--ease-inout)', '0.2s ease-out');
+    return src.slice(0, i) + bodyMut + src.slice(j);
+  };
   hasTeeth('B3 #zen-bar 过渡零字面量时长',
     (src) => {
       const b = ruleIn(src, '#zen-bar');
       const t = (b.match(/transition\s*:[^;]*;?/) || [''])[0];
       return t.length > 0 && !/\d+\.?\d*m?s/.test(t);
     },
-    S, repAll(S, 'transition: transform var(--motion-normal) var(--ease-inout), opacity var(--motion-normal) var(--ease-inout)',
-      'transition: transform 0.2s ease-out, opacity 0.2s ease-out'));
-  // B3-1 牙：把 var(--motion-normal) 删掉 → 正向钉翻红
+    S, mutateZenTrans(S));
+  // B3-1 牙：把 #zen-bar 规则内 var(--motion-normal) 换掉 → 正向钉翻红
   hasTeeth('B3 #zen-bar transition 含 var(--motion-normal)',
     (src) => /transition:[\s\S]*var\(--motion-normal\)/.test(ruleIn(src, '#zen-bar')),
-    S, repAll(S, 'var(--motion-normal)', 'var(--motion-slow)'));
+    S, (src) => {
+      const i = src.indexOf('#zen-bar {');
+      const j = src.indexOf('}', i);
+      return src.slice(0, i) + repAll(src.slice(i, j), 'var(--motion-normal)', 'var(--motion-slow)') + src.slice(j);
+    });
   // B2-1 牙：把新公式还原成 90/(list.length-1) → 反向钉翻红
   hasTeeth('B2 旧 90/(list.length-1) 已退役',
     (src) => !/90\s*\/\s*\(list\.length\s*-\s*1\)/.test(codeOnly(src)),
@@ -156,6 +172,10 @@ section('Z. 有牙自证（原样 PASS / 变异 FAIL）');
   hasTeeth('B2 styles.css --bubble-step-min 仍 20.73deg',
     (src) => /--bubble-step-min:\s*20\.73deg/.test(src),
     S, repAll(S, '--bubble-step-min: 20.73deg', '--bubble-step-min: 12deg'));
+  // B2-5 牙：把轴心退回恒定 225 → 单元2 正向钉翻红
+  hasTeeth('B2 轴心角随球位（at2 非恒定 225）',
+    (src) => /Math\.atan2\(\s*dy\s*,\s*dx\s*\)/.test(codeOnly(src)),
+    R, repAll(R, 'Math.atan2(dy, dx) * 180 / Math.PI', 'FALLBACK'));
   // B4-1 牙：把 id="btn-ai-topbar" 加回 → 反向钉翻红
   hasTeeth('B4 index.html 零 id="btn-ai-topbar"',
     (src) => !/id="btn-ai-topbar"/.test(codeOnly(src)),
