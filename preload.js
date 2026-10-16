@@ -108,9 +108,10 @@ contextBridge.exposeInMainWorld('api', {
   historyRestore: (args) => ipcRenderer.invoke('history:restore', args),
   historySnapshot: (args) => ipcRenderer.invoke('history:snapshot', args),
 
-  // ---------- v2.16 M1-a：固定工作台入口区（workbench/index.js，7 通道；非 main.js → handle 计数不变）----------
+  // ---------- v2.16 M1-a：固定工作台入口区（workbench/index.js，8 通道；非 main.js → handle 计数不变）----------
   // 每类型绑定一个固定绝对路径（不随库切换）；get=状态汇总 / set=绑定 / pick=原生选择器 /
-  // browse=浏览目录 / read / write / create=读写该目录内文件。IO 全在主进程，渲染层零 fs。
+  // browse=浏览目录 / read / write / create=读写该目录内文件 / reveal=右击文档「打开所在文件夹」。
+  // IO 全在主进程，渲染层零 fs。
   workbenchGet: (args) => ipcRenderer.invoke('workbench:get', args),
   workbenchSet: (args) => ipcRenderer.invoke('workbench:set', args),
   workbenchPick: (args) => ipcRenderer.invoke('workbench:pick', args),
@@ -118,6 +119,8 @@ contextBridge.exposeInMainWorld('api', {
   workbenchRead: (args) => ipcRenderer.invoke('workbench:read', args),
   workbenchWrite: (args) => ipcRenderer.invoke('workbench:write', args),
   workbenchCreate: (args) => ipcRenderer.invoke('workbench:create', args),
+  // v2.19 B6：定位文档（资源管理器选中 / Finder reveal）——只读定位，不改文件。
+  workbenchReveal: (args) => ipcRenderer.invoke('workbench:reveal', args),
 
   // ---------- v2.4（docs/v2/12 需求） ----------
   // F1 日记本：按日期确保存在（无则用模板创建），返回 { ok, rel }

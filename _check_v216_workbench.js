@@ -44,10 +44,10 @@ const WB = readSrc('workbench/index.js');
 const PKG = readSrc('package.json');
 
 const WBI = require('./workbench/index').__internals;
-const CHANNELS = ['workbench:get', 'workbench:set', 'workbench:pick', 'workbench:browse', 'workbench:read', 'workbench:write', 'workbench:create'];
+const CHANNELS = ['workbench:get', 'workbench:set', 'workbench:pick', 'workbench:browse', 'workbench:read', 'workbench:write', 'workbench:create', 'workbench:reveal'];
 
 // ============================================================
-section('A. main.js ipcMain.handle 计数仍 === 33 + 7 通道挂 workbench 模块');
+section('A. main.js ipcMain.handle 计数仍 === 33 + 8 通道挂 workbench 模块');
 // ============================================================
 const handleCount = (MAIN.match(/ipcMain\.handle\(/g) || []).length;
 ok(handleCount === 33, 'A1 ★ main.js `ipcMain.handle(` 计数 === 33', 'count=' + handleCount);
@@ -58,7 +58,7 @@ CHANNELS.forEach((ch) => {
 });
 ok(MAIN.indexOf("ipcMain.handle('workbench:") < 0, 'A3 ★ 反向哨兵：main.js 内无 ipcMain.handle(\'workbench:*\'（通道未污染 main.js）');
 ok(/require\('\.\/workbench\/index'\)\.register\(ipcMain, workbenchCtx\(\)\)/.test(MAIN), 'A4 main.js 挂载 require("./workbench/index").register(ipcMain, workbenchCtx())');
-ok(MAIN.indexOf('workbench 模块已挂载（7 通道）') >= 0, 'A5 挂载成功 diag 文案存在');
+ok(MAIN.indexOf('workbench 模块已挂载（8 通道）') >= 0, 'A5 挂载成功 diag 文案存在');
 ok(MAIN.indexOf('workbench 模块挂载失败（固定工作台不可用）') >= 0, 'A6 挂载失败 diag 文案（降级，不阻塞）');
 ok(/function workbenchCtx\(\)/.test(MAIN) && /saveSettings/.test(MAIN.slice(MAIN.indexOf('function workbenchCtx'), MAIN.indexOf('function workbenchCtx') + 400)),
   'A7 workbenchCtx 注入 settings/saveSettings（set 需落盘）');
@@ -93,7 +93,7 @@ hasTeeth('B build.files db/history 相邻', (src) => {
 }, PKG, PKG.replace('"db/**",\n      "history/**",', '"history/**",\n      "db/**",'));
 
 // ============================================================
-section('C. preload.js 暴露 7 个 workbench* 方法');
+section('C. preload.js 暴露 8 个 workbench* 方法');
 // ============================================================
 const PRE_METHODS = [
   ['workbenchGet', 'workbench:get'],
@@ -103,6 +103,7 @@ const PRE_METHODS = [
   ['workbenchRead', 'workbench:read'],
   ['workbenchWrite', 'workbench:write'],
   ['workbenchCreate', 'workbench:create'],
+  ['workbenchReveal', 'workbench:reveal'],
 ];
 PRE_METHODS.forEach(([m, ch]) => {
   ok(new RegExp('\\b' + m + ':\\s*\\(args\\)\\s*=>\\s*ipcRenderer\\.invoke\\(\'' + ch.replace(':', '\\:') + '\'').test(PRE),

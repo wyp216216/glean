@@ -4302,6 +4302,15 @@ function renderDocPeek() {
         dot.appendChild(gm);
       }
       dot.addEventListener('click', () => openFile(it.file));
+      /* V219_B6_DOCPEEK_CTX_BEGIN */
+      // v2.19 B6：浮层条目补右键（需求 §6.3 点名 —— 此前浮层条目无菜单）——
+      //   入参照 #list .item 范式（renderList 的 div contextmenu）一字不差，右键菜单族单一真源 showCtxMenu。
+      dot.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        showCtxMenu(e.clientX, e.clientY, { kind: 'file', rel: it.file, name: it.name, title: it.title });
+      });
+      /* V219_B6_DOCPEEK_CTX_END */
       docPeekEl.appendChild(dot);
     }
   }
@@ -10175,6 +10184,23 @@ btnExport.addEventListener('click', (e) => {
   showCtxMenu(r.left - 60, r.bottom + 4, { kind: 'export', rel: currentRel });
 });
 
+// ===== v2.19 B6：右击文档「打开所在文件夹」 =====
+//   只做「定位」——请求主进程 workbench:reveal（Windows = 资源管理器选中该文件；macOS = Finder reveal），
+//   不打开、不改写文件。★ 传「库内相对路径」rel：主进程以 activeLib 为根 + isInside/insideAnyRoot 守卫解析。
+//   失败：明确 toast（不静默），与导出/删除等其它 ctx 项的反馈口径一致。
+async function revealInFolder(rel) {
+  if (!rel) return;
+  if (!window.api || typeof window.api.workbenchReveal !== 'function') {
+    toast('当前环境不支持「打开所在文件夹」', true);
+    return;
+  }
+  let res = null;
+  try { res = await window.api.workbenchReveal({ rel }); } catch (_) { res = null; }
+  if (!res || !res.ok) {
+    toast('打开所在文件夹失败：' + ((res && (res.message || res.error)) || '未知错误'), true);
+  }
+}
+
 // ===== 右键菜单 =====
 function hideCtxMenu() {
   closeFloat(ctxMenuEl, () => { ctxMenuEl.innerHTML = ''; }); // B4：关闭动效统一收口
@@ -10275,6 +10301,10 @@ function showCtxMenu(x, y, node) {
     addCtxItem('重命名', () => renameEntry(node.rel, node.name));
   } else if (node.rel) {
     addCtxItem('打开', () => openFile(node.rel));
+    /* V219_B6_DOCCTX_REVEAL_BEGIN */
+    // v2.19 B6：文档右键「打开所在文件夹」（需求 §6.3）——紧随「打开」，两个「打开」语义相邻便于定位。
+    addCtxItem('打开所在文件夹', () => revealInFolder(node.rel));
+    /* V219_B6_DOCCTX_REVEAL_END */
     addCtxItem('重命名', () => renameEntry(node.rel, node.name));
     // v2.14 M3：文档版本快照入口（在「重命名」之后、「导出为 HTML」之前）
     addCtxItem('历史版本…', () => openHistoryPanel(node.rel));
