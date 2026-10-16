@@ -1,5 +1,6 @@
 #!/bin/bash
-cd /d/project/_wt-v219a || exit 1
+# 自定位：切到本脚本所在目录（哪个 worktree 都适用），避免硬编码某个 worktree 路径。
+cd "$(cd "$(dirname "$0")" && pwd)" || exit 1
 pass=0; fail=0; fails=""
 for f in _check_*.js; do
   out=$(env -u ELECTRON_RUN_AS_NODE -u NODE_OPTIONS node "$f" 2>&1)
