@@ -4446,6 +4446,20 @@ async function openFile(rel, keepOverview) {
   updateOverview(); // 统一收口：总览 / 文档区 / #empty-state 归属（keepOverview 时补回接管）
   // v2.11 R-B5：切文档同步刷新 AI 作用域（原先只能等开面板 / 编辑操作时才刷，切文档后标签陈旧）
   if (aiPaneEl && aiPaneEl.classList.contains('open')) renderAiScope();
+  // v2.19 B8 §5.1：切文档 → 作用域自动跟随 + 出**一条系统气泡**（《标题》· 整篇 N 字），让用户可见「现在问的是哪篇」。
+  //   仅在 AI 面板打开时出（面板关着没有气泡落点）；生成中同理保持现状（本轮结果基于切换前文档，慢一拍不影响本轮快照）。
+  if (aiPaneEl && aiPaneEl.classList.contains('open')) aiScopeSwitchedBubble(rel);
+}
+
+// v2.19 B8 §5.1：切文档作用域跟随气泡（AI 面板可见时）
+function aiScopeSwitchedBubble(rel) {
+  try {
+    const meta = flatFiles.find((f) => f.rel === rel);
+    const title = (meta && meta.title) || rel;
+    const n = (currentRaw || '').replace(/\s/g, '').length;
+    const gen = !!aiBusyReqId ? '（AI 生成中：本轮结果基于切换前的文档）' : '';
+    aiAppendBubble('note', '已切换作用域：《' + title + '》· 整篇 ' + n + ' 字' + gen);
+  } catch (_) {}
 }
 
 let lastDocEnterAt = 0; // v2.3 B3：上次进入文档的时刻（800ms 内连续切换取消动画，跨调用保持）
