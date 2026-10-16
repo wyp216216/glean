@@ -32,7 +32,7 @@ const { traceFilePath, appendEvent, readEvents, statsOf, exportText, querySessio
 const {
   SESSION_FORMAT_VERSION, readStore: sessReadStore, writeStore: sessWriteStore,
   mergeSessions: sessMerge, deleteSession: sessDelete, migrateLegacy: sessMigrateLegacy,
-  clearStore: sessClearStore,
+  clearStore: sessClearStore, normalizeSession: sessNormalize,
   statsOfSessions, titleSourceText, fallbackTitle,
 } = require('./session');
 
@@ -1414,10 +1414,28 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
     const sessionFile = () => path.join(userDataDir(), SESSION_FILE);
     const sessOk = (extra) => Object.assign({ ok: true, v: SESSION_FORMAT_VERSION }, extra || {});
 
+    // v2.19 出包前修（修 3）：会话库读取统一走 readSessions —— 损坏时**非静默**告警（坏文件已由
+    //   session.js 改名留档 .corrupt-<时间戳>）；并在「留档失败」时**拒绝一切写入**，杜绝空库覆写坏文件。
+    const SESSION_CORRUPT_CODE = 1009;
+    const SESSION_REJECT_CODE = 1010;
+    const readSessions = () => {
+      const st = sessReadStore(sessionFile());
+      if (st && st.corrupt) {
+        log('会话库文件损坏：' + st.error
+          + (st.corruptPath ? '（坏文件已留档：' + path.basename(st.corruptPath) + '）' : ''));
+      }
+      return st;
+    };
+    const corruptBlocksWrite = (st) => !!(st && st.corrupt && st.moved !== true);
+    const corruptError = () => ({
+      ok: false, v: SESSION_FORMAT_VERSION, code: SESSION_CORRUPT_CODE,
+      error: '会话库文件损坏且留档失败，为避免覆盖损坏数据，本次未做写入（请人工检查 ai-sessions.json 后重试）',
+    });
+
     // ai:session:list —— 列会话（opts.q 关键字 / opts.limit 截断；按 t1 倒序）
     ipcMain.handle('ai:session:list', (_e, opts) => {
       const o = (opts && typeof opts === 'object') ? opts : {};
-      const store = sessReadStore(sessionFile());
+      const store = readSessions();
       const limit = (typeof o.limit === 'number' && o.limit >= 0) ? o.limit : undefined;
       const q = (typeof o.q === 'string' && o.q.trim()) ? o.q : '';
       const list = traceQuery(store.sessions, q ? { q: q, limit: limit } : { limit: limit });
@@ -1430,22 +1448,37 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
 
     // ai:session:get —— 取单会话
     ipcMain.handle('ai:session:get', (_e, id) => {
-      const store = sessReadStore(sessionFile());
+      const store = readSessions();
       const s = store.sessions.find((x) => x.id === id);
       return s ? sessOk({ session: s }) : { ok: false, v: SESSION_FORMAT_VERSION, error: '无该会话：' + String(id) };
     });
 
     // ai:session:save —— upsert（同 id 取新）
     ipcMain.handle('ai:session:save', (_e, session) => {
-      const store = sessReadStore(sessionFile());
-      const merged = sessMerge(store.sessions, [session]);
+      const store = readSessions();
+      if (corruptBlocksWrite(store)) return corruptError();
+      // v2.19 出包前修（修 3b）：拒绝「对已存在会话写入空 messages」—— 旧行为下会把既有全部消息
+      //   **静默截空**（数据丢失）。已 grep 全部调用点：唯一落盘路径 renderer.js:7935 经 aiChatLogTouch
+      //   构造，空历史时**提前返回**、绝不把 msgs 置空（见 renderer.js:5241），故无合法流程依赖旧行为。
+      const inc = sessNormalize(session);
+      if (!inc) return { ok: false, v: SESSION_FORMAT_VERSION, code: SESSION_REJECT_CODE, error: '会话缺少 id，无法保存' };
+      const prev = store.sessions.find((s) => s.id === inc.id);
+      if (prev && prev.msgs.length > 0 && inc.msgs.length === 0) {
+        return {
+          ok: false, v: SESSION_FORMAT_VERSION, code: SESSION_REJECT_CODE,
+          error: '拒绝对已存在会话（' + inc.id + '）写入空消息：会清空既有 ' + prev.msgs.length
+            + ' 条历史。如需清空请用 ai:session:delete / ai:session:clear。',
+        };
+      }
+      const merged = sessMerge(store.sessions, [inc]);
       const w = sessWriteStore(sessionFile(), { sessions: merged });
       return { ok: !!w, v: SESSION_FORMAT_VERSION, count: merged.length };
     });
 
     // ai:session:delete —— 按 id 删除
     ipcMain.handle('ai:session:delete', (_e, id) => {
-      const store = sessReadStore(sessionFile());
+      const store = readSessions();
+      if (corruptBlocksWrite(store)) return corruptError();
       const list = sessDelete(store.sessions, id);
       const w = sessWriteStore(sessionFile(), { sessions: list });
       return { ok: !!w, v: SESSION_FORMAT_VERSION, count: list.length };
@@ -1454,7 +1487,8 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
     // ai:session:migrate —— 迁移既有 localStorage v1 数组（与磁盘现存合并，同 id 取新）
     ipcMain.handle('ai:session:migrate', (_e, legacyList) => {
       const mg = sessMigrateLegacy(legacyList);
-      const store = sessReadStore(sessionFile());
+      const store = readSessions();
+      if (corruptBlocksWrite(store)) return corruptError();
       const merged = sessMerge(store.sessions, mg.sessions);
       const w = sessWriteStore(sessionFile(), { sessions: merged });
       return { ok: !!w, v: SESSION_FORMAT_VERSION, migrated: mg.migrated, source: mg.source, count: merged.length };
@@ -1463,7 +1497,7 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
     // ---------- v2.19 A 批 B · ⑥：会话查询 / 统计 / 标题 ----------
     //   查询（按关键字）由 ai:session:list({q}) 承担；此处补「统计」与「LLM 标题（默认关）」。
     ipcMain.handle('ai:session:stats', (_e, opts) => {
-      const store = sessReadStore(sessionFile());
+      const store = readSessions();
       const sess = statsOfSessions(store.sessions);
       // 轨迹侧汇总（⑤ 的 jsonl 索引）
       let events = 0, failures = 0, denied = 0;
@@ -1483,7 +1517,7 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
       if (o.force !== true && c.autoTitle !== true) {
         return { ok: false, code: 1008, error: '标题生成默认关闭（开启后会额外消耗 token）。请在 AI 设置中开启「自动生成标题」，或显式传 force:true' };
       }
-      const store = sessReadStore(sessionFile());
+      const store = readSessions();
       let session = null;
       if (typeof o.sessionId === 'string') session = store.sessions.find((x) => x.id === o.sessionId) || null;
       if (!session && Array.isArray(o.msgs)) session = { id: 'inline', msgs: o.msgs };
@@ -1525,7 +1559,11 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
 
     // ai:session:clear —— 原子清空全部会话（⑦ 破坏性操作：一次覆盖写空 store，**非逐条删**）
     //   单通道语义完整、可原子断言；渲染层不必用循环重建事务语义（非原子 / 中途失败无回滚）。
+    //   v2.19 出包前修（修 3）：清空前先读一次 —— 若盘上是**损坏文件且留档失败**，拒绝写入，
+    //   否则这次「空库覆盖」会抹掉尚可人工抢救的损坏文件。
     ipcMain.handle('ai:session:clear', () => {
+      const store = readSessions();
+      if (corruptBlocksWrite(store)) return corruptError();
       const w = sessWriteStore(sessionFile(), sessClearStore());
       return { ok: !!w, v: SESSION_FORMAT_VERSION, count: 0 };
     });

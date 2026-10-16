@@ -104,25 +104,60 @@ function upgradeStore(store) {
   return { v: SESSION_FORMAT_VERSION, sessions: mergeSessions([], s.sessions), upgradedFrom: from };
 }
 
-/** readStore(file) -> { v, sessions }（文件不存在 / 损坏 → 空；不抛） */
+/**
+ * readStore(file) -> { v, sessions, corrupt?, corruptPath?, moved?, error? }
+ *   分流三种情形（v2.19 出包前修：区分「首次运行」与「文件损坏」，杜绝损坏静默清库）：
+ *     ① ENOENT（文件不存在）→ **合法空库**（首次运行的正常状态），返回 { v:0, sessions:[] }。
+ *     ② 解析失败 / 结构不符（sessions 非数组）→ **损坏**：把坏文件**改名留档**
+ *        `<file>.corrupt-<时间戳>`（moved=true），返回空库 + corrupt:true + corruptPath。
+ *        —— 坏文件被移走 → 后续写盘落在**新文件**上，**绝不用空库覆写坏文件**（数据可从 .corrupt 找回）。
+ *     ③ 其它读取错误（权限 / IO）→ 空库 + corrupt:false + error（不触盘），同样由调用方非静默告警。
+ *   ★ 本函数只返回信息；**告警由调用方（ai/index.js）经 log() 输出**（本模块约定不写 stdout，见头注）。
+ */
 function readStore(file) {
+  let raw;
   try {
-    const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
-    if (raw && Array.isArray(raw.sessions)) {
-      const up = upgradeStore(raw);
-      return { v: up.v, sessions: up.sessions };
-    }
-    return { v: 0, sessions: [] };
-  } catch (_) { return { v: 0, sessions: [] }; }
+    raw = fs.readFileSync(file, 'utf8');
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return { v: 0, sessions: [] }; // 首次运行：合法空库
+    return { v: 0, sessions: [], corrupt: false, error: '读取失败：' + ((err && err.message) || String(err)) };
+  }
+  let obj = null; let parseErr = null;
+  try { obj = JSON.parse(raw); } catch (e) { parseErr = e; }
+  const structurallyOk = !!(obj && typeof obj === 'object' && Array.isArray(obj.sessions));
+  if (!parseErr && structurallyOk) {
+    const up = upgradeStore(obj);
+    return { v: up.v, sessions: up.sessions };
+  }
+  // 损坏：改名留档（绝不覆写）；成功与否如实回报（moved），供调用方决定是否允许后续写入
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const corruptPath = file + '.corrupt-' + stamp;
+  let moved = false;
+  try { fs.renameSync(file, corruptPath); moved = true; } catch (_) { moved = false; }
+  return {
+    v: 0, sessions: [], corrupt: true, moved: moved, corruptPath: moved ? corruptPath : null,
+    error: (parseErr ? 'JSON 解析失败：' + parseErr.message : '结构不符（sessions 非数组）')
+      + (moved ? '（坏文件已留档）' : '（坏文件留档失败，已拒绝一切写入以免覆盖）'),
+  };
 }
 
-/** writeStore(file, store) -> boolean（自动建目录；失败静默 false） */
+/**
+ * writeStore(file, store) -> boolean（自动建目录；**原子写**：先写 <file>.tmp 再 renameSync 覆盖）
+ *   v2.19 出包前修：裸 writeFileSync 在写一半崩溃/断电时留下半截文件 → 下次 readStore 视为损坏。
+ *   改为 tmp + rename（同目录 rename 在同一文件系统内原子），要么旧版要么新版，不产生半截态。
+ *   失败静默 false（并清理残留 tmp）。
+ */
 function writeStore(file, store) {
+  const tmp = file + '.tmp';
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, JSON.stringify(storeOf((store && store.sessions) || []), null, 1), 'utf8');
+    fs.writeFileSync(tmp, JSON.stringify(storeOf((store && store.sessions) || []), null, 1), 'utf8');
+    fs.renameSync(tmp, file);
     return true;
-  } catch (_) { return false; }
+  } catch (_) {
+    try { fs.rmSync(tmp, { force: true }); } catch (_) {}
+    return false;
+  }
 }
 
 /** fallbackTitle(session) -> string（LLM 关时以首条 user 消息作标题） */

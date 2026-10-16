@@ -243,6 +243,45 @@ section('C. ④ 会话持久化与格式版本化（ai/session.js）');
     // C9：纯模块（不依赖 electron / 不写 stdout）
     ok(!/require\(\s*['"]electron['"]\s*\)/.test(SSRC) && !/console\.(log|error)/.test(SSRC) && !/process\.stdout/.test(SSRC),
       'C9 ★ ai/session.js 不依赖 electron / 不写 stdout');
+
+    // C11（v2.19 出包前修 · 修 3）：损坏文件**改名留档**，绝不静默清库
+    {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'v219b-corrupt-'));
+      const f = path.join(dir, 'ai-sessions.json');
+      S.writeStore(f, { sessions: [{ id: 'keep', t1: 5, msgs: [{ role: 'user', content: '宝贵历史' }] }] });
+      fs.writeFileSync(f, '{ "v": 1, "sessions": [ BROKEN', 'utf8'); // 模拟半截写 / 手工损坏
+      const r1 = S.readStore(f);
+      ok(r1.corrupt === true && r1.sessions.length === 0, 'C11 ★ 损坏文件被识别为 corrupt（非当空库静默）', JSON.stringify({ corrupt: r1.corrupt, n: r1.sessions.length }));
+      ok(r1.moved === true && r1.corruptPath && fs.existsSync(r1.corruptPath), 'C11 ★ 坏文件已改名留档（.corrupt-<时间戳>）', r1.corruptPath ? path.basename(r1.corruptPath) : 'null');
+      ok(!fs.existsSync(f), 'C11 ★ 原路径已让出（后续写入落新文件，不覆写坏文件）');
+      ok(!!(r1.corruptPath && fs.readFileSync(r1.corruptPath, 'utf8').indexOf('BROKEN') >= 0), 'C11 ★ 留档文件保留原始坏字节（可人工抢救）');
+      const r2 = S.readStore(f);
+      ok(!r2.corrupt && r2.sessions.length === 0, 'C11 ★ 留档后再次读 = 合法空库（corrupt 不再触发）');
+      const w2 = S.writeStore(f, { sessions: [{ id: 'new', t1: 9, msgs: [{ role: 'user', content: 'x' }] }] });
+      ok(w2 === true && JSON.parse(fs.readFileSync(f, 'utf8')).sessions.length === 1, 'C11 ★ 留档后写入正常（新文件）');
+      try { fs.rmSync(dir, { recursive: true, force: true }); } catch (_) {}
+    }
+
+    // C12（v2.19 出包前修 · 修 3）：原子写 —— 不残留 .tmp，写完即最终内容
+    {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'v219b-atomic-'));
+      const f = path.join(dir, 'ai-sessions.json');
+      const w = S.writeStore(f, { sessions: [{ id: 'a', t1: 1, msgs: [] }] });
+      ok(w === true && fs.existsSync(f), 'C12 ★ 原子写落盘成功');
+      ok(!fs.existsSync(f + '.tmp'), 'C12 ★ 不残留 <file>.tmp（rename 后已清理）');
+      ok(JSON.parse(fs.readFileSync(f, 'utf8')).v === S.SESSION_FORMAT_VERSION, 'C12 ★ 落盘内容完整可解析');
+      try { fs.rmSync(dir, { recursive: true, force: true }); } catch (_) {}
+    }
+
+    // C13（v2.19 出包前修 · 修 3）：ENOENT（首次运行）→ 合法空库（不标 corrupt、不碰盘）
+    {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'v219b-enoent-'));
+      const f = path.join(dir, 'nope.json');
+      const r = S.readStore(f);
+      ok(r && !r.corrupt && Array.isArray(r.sessions) && r.sessions.length === 0, 'C13 ★ 文件不存在 → 合法空库（corrupt 不触发）');
+      ok(!fs.existsSync(f), 'C13 ★ ENOENT 不创建 / 不占用任何文件');
+      try { fs.rmSync(dir, { recursive: true, force: true }); } catch (_) {}
+    }
   }
 
   // C10：集成 —— 落盘通道 + 通道计数（读 ai/index.js）
@@ -340,6 +379,21 @@ section('D. ⑥ 会话查询 / 统计 / 标题（LLM 标题默认关）');
       'D8 ★ clear 实跑：清空后 list 归零（原子清空）', 'before=' + beforeClear + ' after=' + afterClear);
   } else {
     ok(false, 'D8 ★ ai:session:clear 通道存在');
+  }
+
+  // D9（v2.19 出包前修 · 修 3b）：save 拒绝对已存在会话写入空 messages（旧行为 = 静默截空）
+  if (typeof handlers6['ai:session:save'] === 'function') {
+    const good = handlers6['ai:session:save'](null, { id: 'keepme', t1: 5, msgs: [{ role: 'user', content: 'u' }, { role: 'assistant', content: 'a' }] });
+    ok(good && good.ok === true, 'D9 前置：正常保存带消息会话成功');
+    const blank = handlers6['ai:session:save'](null, { id: 'keepme', t1: 6, msgs: [] });
+    ok(blank && blank.ok === false && blank.code === 1010, 'D9 ★★ 对已存在 id 写空 msgs → 拒绝（code 1010，非静默截空）', JSON.stringify(blank));
+    const got = handlers6['ai:session:get'](null, 'keepme');
+    ok(got && got.ok === true && got.session.msgs.length === 2, 'D9 ★★ 既有消息未被截空（历史仍在）', 'msgs=' + (got && got.session && got.session.msgs.length));
+    // 新 id + 空 msgs 仍允许（不误伤正常流程）
+    const fresh = handlers6['ai:session:save'](null, { id: 'brandnew', t1: 1, msgs: [] });
+    ok(fresh && fresh.ok === true, 'D9 新 id 空 msgs → 正常保存（不误伤）');
+  } else {
+    ok(false, 'D9 ★ ai:session:save 通道存在');
   }
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) {}
 }
@@ -455,6 +509,44 @@ section('F. 有牙自证（⑤④⑥：变异必须翻红）');
         'function clearStore() { return { v: SESSION_FORMAT_VERSION, sessions: [{ id: "x" }] }; }');
       if (m8 === SSRC2) { ok(false, '有牙自证：⑦ clearStore 空集锚唯一', '★ 锚未命中（锚="' + anchorClear + '"）'); }
       else { teeth++; const a = predClear(SSRC2), b = predClear(m8); ok(a && !b, '有牙自证：⑦ clearStore 原子清空（变异翻红）', 'pristine=' + a + ' mutated=' + b); }
+    }
+
+    // F9（v2.19 出包前修 · 修 3）：writeStore 原子写锚 —— 去掉 renameSync 即翻红（残留 .tmp / 目标未生成）
+    {
+      const predAtomic = (src) => {
+        try {
+          const M = evalPure(src);
+          const d = fs.mkdtempSync(path.join(os.tmpdir(), 'v219b-f9-'));
+          const f = path.join(d, 's.json');
+          const w = M.writeStore(f, { sessions: [{ id: 'a', msgs: [] }] });
+          const leftover = fs.existsSync(f + '.tmp');
+          fs.rmSync(d, { recursive: true, force: true });
+          return w === true && !leftover;
+        } catch (_) { return false; }
+      };
+      const m9 = repAll(SSRC2, 'fs.renameSync(tmp, file);', '/* rename removed */;');
+      if (m9 === SSRC2) { ok(false, '有牙自证：修 3 原子写锚唯一', '★ 锚未命中'); }
+      else { teeth++; const a = predAtomic(SSRC2), b = predAtomic(m9); ok(a && !b, '有牙自证：修 3 writeStore 原子写（变异翻红）', 'pristine=' + a + ' mutated=' + b); }
+    }
+
+    // F10（v2.19 出包前修 · 修 3）：损坏文件改名留档锚 —— 去掉 rename 留档即翻红
+    {
+      const predQuar = (src) => {
+        try {
+          const M = evalPure(src);
+          const d = fs.mkdtempSync(path.join(os.tmpdir(), 'v219b-f10-'));
+          const f = path.join(d, 's.json');
+          fs.writeFileSync(f, '{ broken', 'utf8');
+          const r = M.readStore(f);
+          const moved = !!(r && r.corrupt === true && r.moved === true && !fs.existsSync(f));
+          fs.rmSync(d, { recursive: true, force: true });
+          return moved;
+        } catch (_) { return false; }
+      };
+      const m10 = repAll(SSRC2, 'try { fs.renameSync(file, corruptPath); moved = true; } catch (_) { moved = false; }',
+        'moved = false;');
+      if (m10 === SSRC2) { ok(false, '有牙自证：修 3 损坏留档锚唯一', '★ 锚未命中'); }
+      else { teeth++; const a = predQuar(SSRC2), b = predQuar(m10); ok(a && !b, '有牙自证：修 3 损坏文件改名留档（变异翻红）', 'pristine=' + a + ' mutated=' + b); }
     }
   } else {
     ok(false, '有牙自证：④ ai/session.js 缺失（无法自证）');
