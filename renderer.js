@@ -7715,8 +7715,14 @@ async function runAi(kind, cmd) {
   if (aiBusyReqId) { toast('AI 正在生成，请等它结束或点「停止」', true); return; }
   if (!aiReady()) { toast('请先配置 AI（接口地址 / 模型；需鉴权的端点还要 ApiKey）', true); openAiConfig(); return; }
   const s = aiScope();
-  // v2.9 P4-B：通用问答（无文档、空上下文）允许空文本；文档作用域仍要求非空
-  if (!s.text.trim() && !(s.readonly && !s.text)) { toast('当前没有可处理的文本', true); return; }
+  // v2.19 B8-a：**守卫降级而非硬拦** —— 文档作用域文本为空（0 字）时不再 toast 拦截，
+  //   而是转「通用问答」口径发送（system 换通用问答提示语、user 不带文档正文），并出提示气泡。
+  //   根因（真机探针定谳）：切到待办视图时 aiScope() 第 1 态无视 currentRel 恒返回空待办文本 →
+  //   即便有打开的文档也判 0 字（旧守卫直接硬拦「当前没有可处理的文本」，用户发不出内容）。
+  //   保留：待办/通用问答等**只读态原本就允许空文本**的行为不变（旧式 `s.readonly && !s.text` 放行）。
+  const scopeEmpty = !s.text.trim();
+  const generalQA = s.readonly && !s.text ? true : (scopeEmpty && !s.readonly); // 只读空 = 原通用问答；文档作用域空 = 降级为通用问答
+  if (scopeEmpty && !s.readonly) aiAppendBubble('note', '当前文档为空，本轮按通用问答处理。');
   // v2.19 B8-c：**意图分流** —— kind 非空 = 来自 AI_ACTIONS 快捷钮 / 右键 AI / 斜杠命令的「编辑动作」；
   //   kind 为空 = 自由输入框。直写（免确认落盘）**只对编辑动作生效**：自由输入即使「直接写入」开着也强制走审阅态，
   //   否则 AI 的反问 / 道歉 / 清单 / 闲聊等非修改意图的回复会整篇替换落盘（缺陷 B8-c）。
@@ -7748,12 +7754,14 @@ async function runAi(kind, cmd) {
   aiToolHandler = (d) => { if (!d || d.reqId !== aiBusyReqId) return; handleAiToolEvent(d); };
   const instr = (kind && AI_ACTIONS[kind]) || (cmd || '请处理下面的内容：');
   // v2.9 P4-B：通用问答（空上下文）不带文档正文，系统提示语换为问答口径；其余沿用文档助手口径
+  // v2.19 B8-a：判据由 `s.readonly && !s.text` 升级为 generalQA —— 文档作用域降级（scopeEmpty && !readonly）
+  //   同样走问答口径（user 文本不带文档正文，见下方 userText）。
   // v2.10 块 A/C：选中专家 → system 换专家人设（四种作用域下选择器都可用）；
   //   引用文档拼进本次请求（单文件 8K 字主进程截断、总量 24K 字渲染层截断）；ai:chat 契约不变（纯文本）。
-  let sys = (s.readonly && !s.text)
+  let sys = generalQA
     ? ('你是通用问答助手，直接回答用户的问题，不要客套、不要包裹代码围栏。' + (aiNetToolsOn() ? AI_NO_NET_ONLINE : AI_NO_NET))
     : (aiNetToolsOn() ? AI_SYSTEM_NET : AI_SYSTEM);
-  let userText = s.text ? (instr + '\n\n---\n\n' + s.text) : instr;
+  let userText = (s.text && !generalQA) ? (instr + '\n\n---\n\n' + s.text) : instr;
   const v210notes = [];
   const agentSys = await buildAiAgentContent(v210notes);
   if (agentSys) sys = agentSys;
