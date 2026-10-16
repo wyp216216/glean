@@ -288,7 +288,10 @@ for (const mm of API_METHODS) {
   };
 }
 const DEFAULT_SETTINGS = {
-  theme: 'paper', fontSize: 16, lineHeight: 2, mode: 'preview', sidebarView: 'tree', syntaxHelp: true, scroll: {},
+  // ★ 故意用**旧值** 'read'：模拟老用户磁盘上的 settings.json。renderer 启动走
+  //   `mode = normalizeMode(settings.mode)` → 'preview'，故 B0 断言 `dataset.mode === 'preview'`
+  //   就是 normalizeMode 向后兼容的**真覆盖**（v2.19 B7）。**请勿「顺手统一」改成 'preview'**，改了等于删掉这条迁移测试。
+  theme: 'paper', fontSize: 16, lineHeight: 2, mode: 'read', sidebarView: 'tree', syntaxHelp: true, scroll: {},
   tagSelection: {}, readingBg: { path: null, enabled: false, opacity: 12, blur: 0 }, previewOn: false,
   panelSections: { theme: true, font: true, reader: true, bg: true },
   // v2.3 D16：主进程默认值（渲染层探针同步注入）
