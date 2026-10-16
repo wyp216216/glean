@@ -32,6 +32,7 @@ const { traceFilePath, appendEvent, readEvents, statsOf, exportText, querySessio
 const {
   SESSION_FORMAT_VERSION, readStore: sessReadStore, writeStore: sessWriteStore,
   mergeSessions: sessMerge, deleteSession: sessDelete, migrateLegacy: sessMigrateLegacy,
+  clearStore: sessClearStore,
   statsOfSessions, titleSourceText, fallbackTitle,
 } = require('./session');
 
@@ -1518,7 +1519,14 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
       }
     });
 
-    log('已挂载（25 通道：config:get / providers / config:set / test / chat / abort / refs:pick / refs:read / mcp:server:get / set / ensureShim / copyConfig / probe / tool:approve / tool:detail / tools:catalog / trace:list / trace:export / session:list / session:get / session:save / session:delete / session:migrate / session:stats / session:title）');
+    // ai:session:clear —— 原子清空全部会话（⑦ 破坏性操作：一次覆盖写空 store，**非逐条删**）
+    //   单通道语义完整、可原子断言；渲染层不必用循环重建事务语义（非原子 / 中途失败无回滚）。
+    ipcMain.handle('ai:session:clear', () => {
+      const w = sessWriteStore(sessionFile(), sessClearStore());
+      return { ok: !!w, v: SESSION_FORMAT_VERSION, count: 0 };
+    });
+
+    log('已挂载（26 通道：config:get / providers / config:set / test / chat / abort / refs:pick / refs:read / mcp:server:get / set / ensureShim / copyConfig / probe / tool:approve / tool:detail / tools:catalog / trace:list / trace:export / session:list / session:get / session:save / session:delete / session:migrate / session:stats / session:title / session:clear）');
   }
 
   // ---------- v2.18 M6（V18-05）：页面发起的工具执行（经审批闸门） ----------

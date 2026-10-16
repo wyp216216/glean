@@ -318,9 +318,29 @@ section('D. ⑥ 会话查询 / 统计 / 标题（LLM 标题默认关）');
   // D7：集成通道计数
   const aiChans3 = (AIX.match(/ipcMain\.handle\('([^']+)'/g) || []).map((s) => s.replace(/^ipcMain\.handle\('/, '').replace(/'$/, ''));
   ok(aiChans3.indexOf('ai:session:stats') >= 0 && aiChans3.indexOf('ai:session:title') >= 0, 'D7 ★ 注册 ai:session:stats / ai:session:title');
-  ok(aiChans3.length === 25, 'D7 ★ AI 通道数 = 25（23 + ⑥ 新增 2）', 'n=' + aiChans3.length);
+  ok(aiChans3.length === 26, 'D7 ★ AI 通道数 = 26（23 + ⑥ 新增 2 + ⑦ clear 1）', 'n=' + aiChans3.length);
   ok((MAIN.match(/ipcMain\.handle\(/g) || []).length === 33, 'D7 ★ main.js 仍 33');
-  ok(/已挂载（25 通道[^）]*session:title/.test(AIX), 'D7 ★ 挂载日志更新为 25 通道且含 session:title');
+  ok(/已挂载（26 通道[^）]*session:title[^）]*session:clear/.test(AIX), 'D7 ★ 挂载日志更新为 26 通道且含 session:title/session:clear');
+
+  // D8：⑦ ai:session:clear —— 破坏性操作用**单一通道原子清空**（非渲染层循环重建事务语义）
+  ok(aiChans3.indexOf('ai:session:clear') >= 0, 'D8 ★ 注册 ai:session:clear');
+  if (typeof S6.clearStore === 'function') {
+    const cs = S6.clearStore();
+    ok(cs && cs.v === S6.SESSION_FORMAT_VERSION && Array.isArray(cs.sessions) && cs.sessions.length === 0,
+      'D8 ★ clearStore 返回空 store（保留格式版本号）', JSON.stringify(cs));
+  } else {
+    ok(false, 'D8 ★ session.js 导出 clearStore');
+  }
+  if (typeof handlers6['ai:session:clear'] === 'function') {
+    handlers6['ai:session:save'](null, { id: 'c1', t1: 1, msgs: [] });
+    const beforeClear = handlers6['ai:session:list']().sessions.length;
+    const cr = handlers6['ai:session:clear']();
+    const afterClear = handlers6['ai:session:list']().sessions.length;
+    ok(beforeClear >= 1 && cr && cr.ok === true && cr.count === 0 && afterClear === 0,
+      'D8 ★ clear 实跑：清空后 list 归零（原子清空）', 'before=' + beforeClear + ' after=' + afterClear);
+  } else {
+    ok(false, 'D8 ★ ai:session:clear 通道存在');
+  }
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) {}
 }
 
@@ -419,6 +439,22 @@ section('F. 有牙自证（⑤④⑥：变异必须翻红）');
       const m7 = repAll(SSRC2, 'return parts.join(\'\\n\').slice(0, cap);', 'return parts.join(\'\\n\');');
       if (m7 === SSRC2) { ok(false, '有牙自证：⑥ titleSourceText 截断锚唯一', '★ 锚未命中'); }
       else { teeth++; const a = predD3(SSRC2), b = predD3(m7); ok(a && !b, '有牙自证：⑥ titleSourceText 长度截断（变异翻红）', 'pristine=' + a + ' mutated=' + b); }
+    }
+
+    // F8：⑦ clearStore 若不再返回空集（退化为保留原会话）→ D8 断言须翻红
+    {
+      const predClear = (src) => {
+        try {
+          const M = evalPure(src);
+          const c = M.clearStore();
+          return !!c && Array.isArray(c.sessions) && c.sessions.length === 0;
+        } catch (_) { return false; }
+      };
+      const anchorClear = 'function clearStore() { return { v: SESSION_FORMAT_VERSION, sessions: [] }; }';
+      const m8 = repAll(SSRC2, 'function clearStore() { return { v: SESSION_FORMAT_VERSION, sessions: [] }; }',
+        'function clearStore() { return { v: SESSION_FORMAT_VERSION, sessions: [{ id: "x" }] }; }');
+      if (m8 === SSRC2) { ok(false, '有牙自证：⑦ clearStore 空集锚唯一', '★ 锚未命中（锚="' + anchorClear + '"）'); }
+      else { teeth++; const a = predClear(SSRC2), b = predClear(m8); ok(a && !b, '有牙自证：⑦ clearStore 原子清空（变异翻红）', 'pristine=' + a + ' mutated=' + b); }
     }
   } else {
     ok(false, '有牙自证：④ ai/session.js 缺失（无法自证）');

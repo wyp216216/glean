@@ -84,6 +84,14 @@ function deleteSession(list, id) {
   return (Array.isArray(list) ? list : []).filter((s) => s && s.id !== id);
 }
 
+/**
+ * clearStore() -> { v, sessions: [] }（⑦ 破坏性清空：返回空 store，供**一次覆盖写**）
+ *   破坏性操作走单一通道原子清空，不逐条删——避免渲染层用循环重建事务语义（非原子 / 中途失败无回滚）。
+ */
+/* v2.19_B_SESSION_CLEAR_BEGIN */
+function clearStore() { return { v: SESSION_FORMAT_VERSION, sessions: [] }; }
+/* v2.19_B_SESSION_CLEAR_END */
+
 /** storeOf(list) -> { v, sessions }（写盘前的规范化载体） */
 function storeOf(list) {
   return { v: SESSION_FORMAT_VERSION, sessions: mergeSessions([], list) };
@@ -165,7 +173,7 @@ function titleSourceText(session, maxChars) {
 
 module.exports = {
   SESSION_FORMAT_VERSION, LEGACY_KEY, SESSION_MAX, MSG_MAX,
-  normalizeSession, migrateLegacy, mergeSessions, deleteSession,
+  normalizeSession, migrateLegacy, mergeSessions, deleteSession, clearStore,
   storeOf, upgradeStore, readStore, writeStore, fallbackTitle,
   statsOfSessions, titleSourceText,
 };
