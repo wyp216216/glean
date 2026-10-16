@@ -2650,7 +2650,11 @@ function bootstrap() {
         trash: (abs) => shell.trashItem(abs),
         diag,
       });
-      diag('sync 模块已挂载（12 通道）');
+      // v2.19 顺手修（历史遗留错误首次被机制暴露）：本串自 v2.7.0（9c36cc7）引入时 sync/index.js
+      //   已是 14 条 handle，即**引入即错、从未对过**（非 v2.19 回归、非「同样陈旧」）。现 sync 为
+      //   16 条（sync:* 11 / image:* 3 / assets:* 2）→ 本次订正为 16 并枚举命名空间（照 cloud :2782 样式）。
+      //   同源性由 _check_v219_diag.js 钉住 —— 三处（模块源码 / main.js 本行 / 启动脚本）漏改任一处都翻红。
+      diag('sync 模块已挂载（16 通道：sync:* 11 / image:* 3 / assets:* 2）');
     } catch (err) {
       diag('sync 模块挂载失败（同步/图床功能不可用）: ' + (err && err.message));
     }

@@ -156,7 +156,10 @@ chk "页面加载完成"                  "页面加载完成 did-finish-load"
 
 echo "  --- 主进程模块挂载（本轮新模块应全部在位）---"
 chk "db 4 通道"        "db 模块已挂载（4 通道"
-chk "sync 12 通道"     "sync 模块已挂载（12 通道"
+# ★ 与 main.js 的「sync 模块已挂载（N 通道）」diag 串同源 —— 改一处必改另一处。
+#   （本处写死是**刻意**的：启动脚本是独立证据链，不从被测源码派生期望值；
+#    同源性由门禁 _check_v219_diag.js 钉住 —— 三处漏改任一处都会翻红。）
+chk "sync 16 通道"     "sync 模块已挂载（16 通道"
 chk "history 4 通道"   "history 模块已挂载（4 通道"
 chk "workbench 8 通道" "workbench 模块已挂载（8 通道"
 chk "prompts 3 通道"   "prompts 模块已挂载（3 通道"

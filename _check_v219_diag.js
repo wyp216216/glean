@@ -25,9 +25,15 @@
  * 未纳入的模块（无法可靠计数，故不为泛化引入脆弱映射）：
  *   · db  ：4 条 stats:* 通道注册在 **main.js 本体**（:2216-2234 statsShell(...)），不在 db/ 模块文件里
  *           → 「diag ⟷ 模块文件」的映射不成立，不纳入。
- *   · sync：sync/index.js 有 **16** 条 handle（sync:* 11 / image:* 3 / assets:* 2），而 main.js 却写
- *           「12 通道」—— 既 ≠16 也 ≠11，属另一种口径（或同样陈旧），与 ai 那条不同源，**另报 team-lead**，
- *           本钉不强行纳入（纳入会引入一个本来就不成立的等式）。
+ *
+ *   ★ sync 已于本批纳入（原先不纳入的由来 + 现状）：
+ *     v2.19 出包前核到 sync/index.js 有 16 条 handle（sync:* 11 / image:* 3 / assets:* 2），
+ *     而 main.js 却写「12 通道」。git log -S 追到该串 **v2.7.0（9c36cc7）引入时 sync 已是 14** →
+ *     **引入即错、从未对过**（历史遗留错误首次被机制暴露，非 v2.19 回归）。本批已订正为 16
+ *     （main.js + 启动脚本 + 本钉三处同源），故 sync 现纳入 MODS。
+ *
+ *   · desktop-bubble：✓ 在 §A（main.js diag ⟷ 模块文件）里钉住；但 _launch_check2190.sh 本就不含它的
+ *     chk（非本批范围），故 §B（启动脚本独立证据链）不纳入，靠 NOT_IN_LAUNCH 显式排除（见下）。
  *
  * 纪律：纯 Node 可跑（env -u ELECTRON_RUN_AS_NODE -u NODE_OPTIONS node _check_v219_diag.js）。
  *   有牙自证必传 boolean（pred 返回 boolean；传对象会因 '[object Object]' 相同而误判牙失效）。
@@ -58,7 +64,7 @@ const repAll = (s, a, b) => String(s == null ? '' : s).split(a).join(b);
 // ★ 扫描类断言先剥注释（模块文件注释里出现 ipcMain.handle( 会被误算）
 const codeOnly = (s) => String(s == null ? '' : s).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
 
-// —— diag 摘要 ⟷ 单一模块文件 的配对表（能可靠计数的；db/sync 见文件头说明，不纳入）——
+// —— diag 摘要 ⟷ 单一模块文件 的配对表（能可靠计数的；db 见文件头说明，不纳入）——
 const MODS = [
   ['ai', 'ai/index.js'],
   ['workbench', 'workbench/index.js'],
@@ -68,7 +74,14 @@ const MODS = [
   ['ai-ext', 'ai-ext/index.js'],
   ['cloud', 'cloud/index.js'],
   ['desktop-bubble', 'desktop-bubble/index.js'],
+  // v2.19 出包前纳入（见文件头 sync 说明）：sync 已订正为 16，等式成立
+  ['sync', 'sync/index.js'],
+  // ai-agents 的 4 条通道注册在 ai/agents.js（createAgents(...).register），非 ai/index.js
+  ['ai-agents', 'ai/agents.js'],
 ];
+
+// —— 启动脚本（_launch_check2190.sh）本就不含 chk 的模块：§B 的独立证据链不覆盖它们 ——
+const NOT_IN_LAUNCH = ['desktop-bubble'];
 
 const MAIN = readSrc('main.js');
 const LAUNCH = readSrc('_launch_check2190.sh');
@@ -109,16 +122,23 @@ for (const [label, file] of MODS) {
  * B. 启动脚本（独立证据链）写死的期望值 == 同一计数
  * ========================================================================== */
 section('B. 启动脚本写死的期望值 == 模块计数（防漏改启动脚本）');
-{
-  const liveAi = liveCount(readSrc('ai/index.js'));
-  const shAi = launchCount(LAUNCH, 'ai');
-  ok(shAi !== null && shAi === liveAi,
-    `B ai：_launch_check2190.sh「${shAi} 通道」== ai/index.js 活代码计数 ${liveAi}`,
-    `sh=${shAi} live=${liveAi}`);
-  // 反向：main.js 的 ai diag 与启动脚本期望必须一致（两处独立来源，值必须相同）
-  ok(diagCount(MAIN, 'ai') === shAi,
-    'B main.js「ai …（N 通道」== 启动脚本「ai …（N 通道」(两处独立来源值一致)',
-    `main=${diagCount(MAIN, 'ai')} sh=${shAi}`);
+for (const [label, file] of MODS) {
+  if (NOT_IN_LAUNCH.includes(label)) continue; // 启动脚本本就不含其 chk（见文件头说明）
+  const live = liveCount(readSrc(file));
+  const sh = launchCount(LAUNCH, label);
+  ok(sh !== null && sh === live,
+    `B ${label}：_launch_check2190.sh「${sh} 通道」== ${file} 活代码计数 ${live}`,
+    `sh=${sh} live=${live}`);
+}
+// 反向：main.js 的 diag 摘要与启动脚本期望必须一致（两处独立来源，值必须相同）
+section('B2. main.js diag 摘要 == 启动脚本期望（两处独立来源值必须一致）');
+for (const [label] of MODS) {
+  if (NOT_IN_LAUNCH.includes(label)) continue;
+  const mainN = diagCount(MAIN, label);
+  const shN = launchCount(LAUNCH, label);
+  ok(mainN !== null && mainN === shN,
+    `B2 ${label}：main.js「${mainN} 通道」== 启动脚本「${shN} 通道」`,
+    `main=${mainN} sh=${shN}`);
 }
 
 /* ==========================================================================
@@ -136,10 +156,24 @@ section('Z. 有牙自证（原样 PASS / 变异 FAIL）');
   hasTeeth('A workbench diag 数 == workbench/index.js 活代码计数',
     (mainSrc) => diagCount(mainSrc, 'workbench') === liveWb,
     MAIN, repAll(MAIN, '（8 通道）', '（9 通道）'));
+  // sync 牙（v2.19 出包前刚订正 12→16，历史遗留错误首次被机制暴露，防下一批再陈旧）
+  const liveSync = liveCount(readSrc('sync/index.js'));
+  hasTeeth('A sync diag 数 == sync/index.js 活代码计数',
+    (mainSrc) => diagCount(mainSrc, 'sync') === liveSync,
+    MAIN, repAll(MAIN, 'sync 模块已挂载（16 通道', 'sync 模块已挂载（17 通道'));
+  // ai-agents 牙（4 条在 ai/agents.js，非 ai/index.js；防误挂到 ai 的计数上）
+  const liveAgents = liveCount(readSrc('ai/agents.js'));
+  hasTeeth('A ai-agents diag 数 == ai/agents.js 活代码计数',
+    (mainSrc) => diagCount(mainSrc, 'ai-agents') === liveAgents,
+    MAIN, repAll(MAIN, 'ai-agents 模块已挂载（4 通道', 'ai-agents 模块已挂载（5 通道'));
   // 启动脚本牙：把启动脚本里的 26 改成 27 → 翻红
   hasTeeth('B 启动脚本 ai 期望数 == ai/index.js 活代码计数',
     (shSrc) => launchCount(shSrc, 'ai') === liveAi,
     LAUNCH, repAll(LAUNCH, 'ai 模块已挂载（26 通道', 'ai 模块已挂载（27 通道'));
+  // 启动脚本 sync 牙：16 改 17 → 翻红
+  hasTeeth('B 启动脚本 sync 期望数 == sync/index.js 活代码计数',
+    (shSrc) => launchCount(shSrc, 'sync') === liveSync,
+    LAUNCH, repAll(LAUNCH, 'sync 模块已挂载（16 通道', 'sync 模块已挂载（17 通道'));
   // ★ codeOnly 正向断言（非翻转型）：往模块源码尾部追加一行「含 ipcMain.handle( 的注释」，
   //    raw 计数会 +1，而 codeOnly 计数必须不变 —— 证明去注释生效（这正是本钉不得不过 codeOnly 的原因）。
   {
