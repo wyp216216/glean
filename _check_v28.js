@@ -561,7 +561,9 @@ const F = (name) => sandbox[name];
   const aiRun = sandbox.runAi('', '测试指令'); // 在途请求（aiChat 挂住不返回）
   await sleep(10);
   const abortBefore = aiAbortCalls.length;
-  elById('btn-ai-topbar').click(); // v2.16 M5-b1：顶栏 ✦ → 态转 hidden → closeAiPane：aiAbortedReqId 记录 + aiAbort
+  // v2.19 B-批1 B4：顶栏 ✦ #btn-ai-topbar 退役 → 该钮原绑定 toggleAiPane()（expanded → hidden）。
+  //   直调同一函数（现役承接 = #ai-rail-ai / Ctrl+Shift+A / 命令面板 'ai' 项），语义等价。
+  F('toggleAiPane')(); // → 态转 hidden → closeAiPane：aiAbortedReqId 记录 + aiAbort
   await sleep(5);
   ok(aiAbortCalls.length > abortBefore, '#2/S2 关面板确实向主进程发了 aiAbort', 'before=' + abortBefore + ' after=' + aiAbortCalls.length);
   ok(elById('ai-pane').classList.contains('open') === false, '#2/S2 关面板后 .open 已摘（hidden 态）');

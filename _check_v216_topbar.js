@@ -6,7 +6,8 @@
  *        且三区各一、★ 左区**第一组连续相邻**（brand→npin→tb-sep→lib-select→tb-sidebar-toggle→mode-seg）
  *        + 左区次序（v2.16 M4-1a 起仅此一组的 6 件；第二组 nav/title 已迁出）、右区次序、#topbar-tray 是
  *        .tb-right 末子、#cmd-trigger 子件齐
- *   §2  ★ #btn-ai-topbar 字符串下标 < #btn-theme（回归防线）
+ *   §2  ★ #btn-ai-topbar 已退役（反向钉：index.html/renderer.js 均无）+ 三重承接替身正向钉
+ *        （v2.19 B-批1 B4：原「ai-topbar 下标 < theme」正向顺序钉随钮退役转反向）
  *   §3/§4/§5  btn-more+more-menu（且 more-menu 未进 #topbar）/ btn-topbar-fold+fold-ico / mode-seg（迁左区）
  *   §6  TOPBAR_SECONDARY 的 7 个 id 在 index.html 全部存在（M2-b1 一个都不许删）
  *   §7  ★ 次级 6 钮真搬进托盘：6 个 id 下标都在 #topbar-tray 之后，且全在 .tb-right 段内；
@@ -139,8 +140,10 @@ ok(npinInLeft(H), '1f5 #npin 在 .tb-left 内（品牌右侧计数徽标）');
   ok(midSeg.indexOf('id="cmd-trigger"') >= 0 && !/id="btn-[a-z]/.test(midSeg),
     '1g .tb-mid 只收纳 #cmd-trigger（无其他具名按钮混入）');
 }
-ok(inOrder(RIGHT_SEG, ['id="btn-new-file"', 'id="btn-preview"', 'id="btn-save"', 'id="btn-ai-topbar"', 'id="btn-theme"', 'id="btn-more"', 'id="btn-topbar-fold"', 'id="topbar-tray"']),
-  '1h .tb-right 内部次序：new-file → preview → save → ai-topbar → theme → more → fold → tray（#mode-seg 已迁出）');
+// v2.19 B-批1 B4：#btn-ai-topbar 已退役 → 从次序数组摘除该项（数组余项与 inOrder 断言整体保留）；
+//   退役以 §2 反向钉承接（顶栏不再有 #btn-ai-topbar），能力替身见 §2b。
+ok(inOrder(RIGHT_SEG, ['id="btn-new-file"', 'id="btn-preview"', 'id="btn-save"', 'id="btn-theme"', 'id="btn-more"', 'id="btn-topbar-fold"', 'id="topbar-tray"']),
+  '1h .tb-right 内部次序：new-file → preview → save → theme → more → fold → tray（#mode-seg / #btn-ai-topbar 均已迁出/退役）');
 ok(modeSegNotInRight(H), '★ 1h2 #mode-seg 不在 .tb-right 内（已整块迁入 .tb-left）');
 ok(/id="btn-export"[\s\S]*?<\/button>\s*<\/div>\s*<\/div>\s*<\/div>\s*$/.test(REGION),
   '1i #topbar-tray 是 .tb-right 的末子元素（结构收尾 = 三区闭合）');
@@ -148,15 +151,22 @@ ok(REGION.indexOf('class="tb-cmd-ico"') >= 0 && REGION.indexOf('class="tb-cmd-te
   '1j #cmd-trigger 内含 tb-cmd-ico / tb-cmd-text / tb-cmd-kbd 三件');
 
 // ============================================================================
-section('2. ★ #btn-ai-topbar 字符串下标 < #btn-theme（回归防线）');
+section('2. ★ #btn-ai-topbar 已退役（反向钉）+ 三重承接能力替身（正向钉）');
 // ============================================================================
 {
+  // v2.19 B-批1 B4：原「#btn-ai-topbar 在 #btn-theme 之前」正向顺序钉随该钮退役 → 转反向钉。
+  //   锚用唯一字符串 id="btn-ai-topbar"（禁裸词 btn-ai-topbar，防注释误命中）。
   const iAi = H.indexOf('id="btn-ai-topbar"');
-  const iTh = H.indexOf('id="btn-theme"');
-  ok(iAi > 0 && iTh > 0 && iAi < iTh, '2 ★ #btn-ai-topbar 在 #btn-theme 之前', 'ai=' + iAi + ' theme=' + iTh);
-  // v2.16 M2-b1：原用整文件裸子串 indexOf('btn-ai-topbar')，会被 renderer.js 注释误命中 → 假绿。
-  //   改用唯一形态 /el\('btn-ai-topbar'\)/（真源 renderer.js:4916 const btnAiTopbar = el('btn-ai-topbar');）。
-  ok(/el\('btn-ai-topbar'\)/.test(R), '2b renderer.js 仍有 btn-ai-topbar 引用（唯一形态 el(\'btn-ai-topbar\')）');
+  ok(iAi === -1, '2a ★ 反向:index.html 不再出现 id="btn-ai-topbar"（顶栏 AI 钮已退役）', 'idx=' + iAi);
+  // v2.16 M2-b1 留下的唯一形态探针（renderer.js 真源 const btnAiTopbar = el('btn-ai-topbar')）→ 反向钉。
+  //   「导出缺失但文件里明明有」的历史教训（循环引用）不适用；此处是刻意退役，故钉「不再存在」。
+  ok(!/el\('btn-ai-topbar'\)/.test(R), "2b ★ 反向:renderer.js 不再出现 el('btn-ai-topbar')（唯一形态探针）");
+  // ---- 能力替身正向钉：证明「删了零损失」——AI 入口三重承接各自还在 ----
+  ok(/id="ai-rail-ai"/.test(H), '2c ★ 替身:index.html 仍有 #ai-rail-ai（折叠态 rail 承接入口）');
+  ok(/CMD_ITEMS[\s\S]*?\{[^}]*id:\s*['"]ai['"][\s\S]*?run:\s*\(\)\s*=>\s*toggleAiPane\(\)/.test(R),
+    "2d ★ 替身:renderer.js CMD_ITEMS 含 {id:'ai', … run:()=>toggleAiPane()}（命令面板承接）");
+  ok(/Ctrl\+Shift\+A/.test(R) && /toggleAiPane/.test(R),
+    '2e ★ 替身:renderer.js 仍有 Ctrl+Shift+A → toggleAiPane 快捷键承接');
 }
 
 // ============================================================================
@@ -316,9 +326,11 @@ section('10. ★ 有牙自证（原样 PASS / 变异 FAIL）');
 // ============================================================================
 // v2.16 M6 R2：#topbar 提升为 body 直属首行 → 块缩进由 8 空格改 6 空格。变异锚改成**缩进无关**正则，
 //   否则旧字面（8 空格）不再命中 → 变异 no-op → 该牙假绿（原样真、变异也真）。
-const swapOrder = (src) => src.replace(
-  /([ \t]*)<button id="btn-ai-topbar"([^\n]*)\n([ \t]*)<button id="btn-theme"([^\n]*)/,
-  '$3<button id="btn-theme"$4\n$1<button id="btn-ai-topbar"$2');
+// v2.19 B-批1 B4：#btn-ai-topbar 已退役 → 原「顺序对调」变异锚（btn-ai-topbar/btn-theme 相邻）不复存在。
+//   改为「把退役钮注回 #btn-theme 之前」——真变异：反向钉 2a 必须翻假（有牙自证）。
+const reinjectAiTopbar = (src) => src.replace(
+  /([ \t]*)<button id="btn-theme"/,
+  '$1<button id="btn-ai-topbar" class="tb-ic" title="AI（Ctrl+Shift+A）">✦ AI</button>\n$1<button id="btn-theme"');
 const delTray = (src) => src.replace(/\s*<div id="topbar-tray"[\s\S]*?<\/div>\n/, '\n');
 // ---- v2.16 M2-b2 变异构造（全部在内存字符串上做，不动磁盘 index.html）----
 const injectExtraInFirstGroup = (src) => src.replace('<span id="npin"', '<button id="zzz-injected" title="x">z</button><span id="npin"');
@@ -351,9 +363,9 @@ const moveLibSelectToSidebar = (src) => {
   return without.slice(0, rs) + '        ' + SEL + '\n' + without.slice(rs);
 };
 
-hasTeeth('2 #btn-ai-topbar 先于 #btn-theme',
-  (src) => src.indexOf('id="btn-ai-topbar"') < src.indexOf('id="btn-theme"'),
-  H, swapOrder(H));
+hasTeeth('2 #btn-ai-topbar 已退役（反向钉有牙）',
+  (src) => src.indexOf('id="btn-ai-topbar"') === -1,
+  H, reinjectAiTopbar(H));
 hasTeeth('1 #topbar-tray 存在',
   (src) => topbarRegion(src).indexOf('id="topbar-tray"') >= 0,
   H, delTray(H));

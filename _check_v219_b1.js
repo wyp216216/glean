@@ -164,10 +164,10 @@ section('Z. 有牙自证（原样 PASS / 变异 FAIL）');
   hasTeeth('B2 旧 90/(list.length-1) 已退役',
     (src) => !/90\s*\/\s*\(list\.length\s*-\s*1\)/.test(codeOnly(src)),
     R, repAll(R, 'Math.max(minStep, span / (list.length - 1))', '(list.length > 1 ? 90 / (list.length - 1) : 0)'));
-  // B2-2 牙：把 minStep 读入删除 → 正向钉翻红
+  // B2-2 牙：把 minStep 读入删除 → 正向钉翻红（锚与上牙区分：只改 minStep 参数，不动整体公式）
   hasTeeth('B2 step 用 minStep（较大者取法）',
     (src) => /minStep/.test(codeOnly(src)) && /Math\.max\(\s*minStep/.test(codeOnly(src)),
-    R, repAll(R, 'Math.max(minStep, span / (list.length - 1))', '(span / (list.length - 1))'));
+    R, repAll(R, 'Math.max(minStep, span', 'Math.max(0 * minStep, span'));
   // B2-3c 牙：CSS 最小角距变量改写 → 正向钉翻红
   hasTeeth('B2 styles.css --bubble-step-min 仍 20.73deg',
     (src) => /--bubble-step-min:\s*20\.73deg/.test(src),

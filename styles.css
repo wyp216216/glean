@@ -3029,24 +3029,9 @@ body.ai-narrow #ai-pane .ai-dock-divider { display: none; }
   user-select: none;
 }
 .ai-title { font-size: 13px; font-weight: 500; }
-/* v2.9 P4-B：AI 入口三态（未配置角标 / 生成中标签与光圈）。呼吸动画本体的 keyframes
-   与时长取值在 v2.3 动效区内（搜 ai-breath），此处只放静态形状与颜色。 */
-#btn-ai-topbar {
-  position: relative;
-  padding: 4px 8px;
-  font-size: 12px;
-  -webkit-app-region: no-drag; /* 顶栏是拖拽区，按钮必须显式豁免否则点不到 */
-}
-#btn-ai-topbar.ai-unset::after {
-  content: '';
-  position: absolute;
-  top: 3px;
-  right: 3px;
-  width: 3px;
-  height: 3px;
-  border-radius: 50%;
-  background: var(--warning);
-}
+/* v2.19 B-批1 B4：#btn-ai-topbar（顶栏 AI 钮）连同其 .ai-unset 未配置角标、.generating 呼吸
+   三条规则已随钮退役删除（能力三重承接，见 index.html 顶栏注）。面板头部「生成中…」标签
+   .ai-busy-tag 的呼吸动画仍现役（在下方 §B2 动效区）。 */
 .ai-busy-tag { font-size: 10px; color: var(--accent); flex: none; }
 .ai-model {
   font-size: 10px;
@@ -3761,11 +3746,10 @@ body[data-reduced-motion] .item:focus-visible,
 body[data-reduced-motion] .item:active,
 body[data-reduced-motion] .todo-item:hover { transform: none; }
 
-/* §B2 v2.9 P4-B：AI 生成中呼吸——顶栏 AI 钮与面板头部「生成中…」标签同族。
+/* §B2 v2.9 P4-B：AI 生成中呼吸——面板头部「生成中…」标签（原顶栏 AI 钮同族，钮已随 v2.19 B4 退役）。
    周期取 --motion-breath（氛围类量级），缓动 --ease-inout；形状与颜色见 .ai-head 区。
    reduced-motion 下走体上通配符总闸（时长压 0s → 静止于 opacity 1），本条不另设特例。 */
 @keyframes ai-breath { 0%, 100% { opacity: 1; } 50% { opacity: 0.55; } }
-#btn-ai-topbar.generating { animation: ai-breath var(--motion-breath) var(--ease-inout) infinite; }
 .ai-busy-tag { animation: ai-breath var(--motion-breath) var(--ease-inout) infinite; }
 /* ==================================================================
    v2.3 动效区 end

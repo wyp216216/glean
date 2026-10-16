@@ -10,7 +10,7 @@
  *       MD_SYNTAX memo 不再含 Ctrl+K（且含 Ctrl+Shift+K）
  *   4 FAB_ACTIONS 仍**恰好 12 项**且无 shortcuts（回归防线）
  *   5 TOPBAR_SECONDARY 的 7 个 id 仍全部存在（M2-a 不许动顶栏）
- *   6 #btn-ai-topbar 仍在 #btn-theme 之前（回归防线）
+ *   6 #btn-ai-topbar 已退役（反向钉，v2.19 B-批1 B4）+ #ai-rail-ai 替身正向钉
  *   7 新增 CSS 段零字面色值 + 无新增字号档（15/13/12/11/10px）
  *   8 ★ 有牙自证：① SHORTCUTS「命令面板」keys 变异 → 第 3 条翻红；
  *                  ② index.html 的 id="cmd-palette" 变异 → 第 1 条翻红
@@ -161,12 +161,14 @@ section('5. TOPBAR_SECONDARY 7 个 id 仍全部存在（M2-a 不许动顶栏）'
 }
 
 // ============================================================================
-section('6. #btn-ai-topbar 仍在 #btn-theme 之前（回归防线）');
+section('6. #btn-ai-topbar 已退役（反向钉，v2.19 B-批1 B4）');
 // ============================================================================
 {
+  // v2.19 B-批1 B4：原「#btn-ai-topbar 在 #btn-theme 之前」正向顺序钉随该钮退役 → 转反向钉。
   const iAi = H.indexOf('id="btn-ai-topbar"');
-  const iTh = H.indexOf('id="btn-theme"');
-  ok(iAi > 0 && iTh > 0 && iAi < iTh, '#btn-ai-topbar 在 #btn-theme 之前', 'ai=' + iAi + ' theme=' + iTh);
+  ok(iAi === -1, '★ 反向:index.html 不再出现 id="btn-ai-topbar"（顶栏 AI 钮已退役）', 'idx=' + iAi);
+  // 能力替身正向钉：AI 入口三重承接仍在（index.html rail 存在）。
+  ok(/id="ai-rail-ai"/.test(H), '★ 替身:index.html 仍有 #ai-rail-ai（折叠态 rail 承接入口）');
 }
 
 // ============================================================================

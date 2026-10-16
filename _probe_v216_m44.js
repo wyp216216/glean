@@ -12,7 +12,7 @@
  *        ★ 注：搜宽词「表格」会同时命中「代码块」（因 alias 含分组名「代码块与表格」）→ 探针记录 diag，
  *          断言用精确 label 词以锁定「表格（3 列）」这一条（选中项=首条）。
  *   P4 Ctrl+/ 仍能打开语法参考弹层（证明「保留函数」有效）
- *   P5 #btn-ai-topbar 仍能开合 AI 面板
+ *   P5 #ai-rail-ai（v2.19 B4 替身：#btn-ai-topbar 已退役）仍能开 AI 面板
  *   P6 ★ 编辑态 AI 输入框打 `/img` → #syntax-img-hint 在**新宿主**（.ai-foot / .ai-input-row 前一兄弟）可见
  *   P7 #selbar / #slash 各一条最简断言（确认没被本批打死）
  *   P8 #insert-panel 本体仍在 DOM，但 #btn-insert 不存在（无鼠标入口）
@@ -164,13 +164,15 @@ let TEMP_ABS = '';
   await ev("try{closeModal(null);}catch(_){} 1"); await sleep(200);
 
   // ========================================================================
-  console.log('\n--- P5. #btn-ai-topbar 开合 AI 面板 ---');
+  console.log('\n--- P5. AI 入口（#ai-rail-ai）开合 AI 面板 ---');
+  // v2.19 B-批1 B4：#btn-ai-topbar 退役 → 改用现役折叠态 rail 入口 #ai-rail-ai（rail → expanded）。
   await clearOverlays(); await sleep(150);
+  await ev("(function(){try{setAiPaneState('rail');}catch(_){}}())"); await sleep(250);
   const p5a = await ev("document.getElementById('ai-pane').classList.contains('open')");
-  await ev("(function(){var b=document.getElementById('btn-ai-topbar');if(b)b.click();return 1;})()"); await sleep(300);
+  await ev("(function(){var b=document.getElementById('ai-rail-ai');if(b)b.click();return 1;})()"); await sleep(300);
   const p5b = await ev("document.getElementById('ai-pane').classList.contains('open')");
   console.log('  [diag] P5 open before=' + p5a + ' after=' + p5b);
-  ok(p5b === true && p5b !== p5a, 'P5 ★ #btn-ai-topbar 点击开合 AI 面板（等价入口有效）');
+  ok(p5b === true && p5b !== p5a, 'P5 ★ #ai-rail-ai 点击开 AI 面板（现役等价入口有效，B4 替身）');
 
   // ========================================================================
   console.log('\n--- P6. ★ /img → #syntax-img-hint 在新宿主可见 ---');

@@ -5100,8 +5100,7 @@ const aiModelEl = el('ai-model');
 const aiScopeEl = el('ai-scope');
 const aiSendBtn = el('ai-send');
 const aiStopBtn = el('ai-stop');
-// v2.9 P4-B：顶栏常驻 AI 入口 + 面板头部「生成中…」标签
-const btnAiTopbar = el('btn-ai-topbar');
+// v2.9 P4-B：面板头部「生成中…」标签（原顶栏常驻 AI 入口 #btn-ai-topbar 已随 v2.19 B-批1 B4 退役）
 const aiBusyTagEl = el('ai-busy-tag');
 
 const AI_ACTIONS = {
@@ -5324,22 +5323,21 @@ function aiAppendBubble(cls, text) {
 function setAiBusy(on) {
   if (aiSendBtn) aiSendBtn.classList.toggle('hidden', on);
   if (aiStopBtn) aiStopBtn.classList.toggle('hidden', !on);
-  // v2.9 P4-B：生成中两处联动——面板头部「生成中…」标签、顶栏钮呼吸（原第 3 处「环项光圈」已随悬浮球退役移除）
+  // v2.9 P4-B：生成中联动——面板头部「生成中…」标签（原顶栏钮呼吸、环项光圈均已退役移除）
   if (aiPaneEl) aiPaneEl.classList.toggle('generating', on);
   if (aiBusyTagEl) aiBusyTagEl.classList.toggle('hidden', !on);
-  if (btnAiTopbar) btnAiTopbar.classList.toggle('generating', on);
   syncAiEntry();
 }
-// v2.9 P4-B：AI 入口状态同步——未配置 → 顶栏钮挂角标换提示语（生成中光环已随悬浮球退役移除）
-function syncAiEntry() {
-  if (btnAiTopbar) {
-    btnAiTopbar.classList.toggle('ai-unset', !aiReady());
-    btnAiTopbar.title = aiReady() ? 'AI 助手（Ctrl+Shift+A）' : 'AI 未配置 · 点这里填接口地址';
-  }
-}
+// v2.9 P4-B：AI 入口状态同步——未配置 → 入口挂角标换提示语。
+//   v2.19 B-批1 B4：顶栏钮 #btn-ai-topbar 已退役，本函数暂无可同步的可见入口
+//   （未配置提示已由 AI 面板折叠态 rail #ai-rail-ai / 命令面板 'ai' 项的首句引导承接）。
+//   ★ 保留空函数体 + 两处调用点（:setAiBusy / 配置保存后），避免删函数牵动调用链；
+//     未来若新增带「未配置角标」的 AI 入口，在此处补同步逻辑即可（单一收口）。
+function syncAiEntry() { /* v2.19 B4：顶栏钮退役后暂无角标载体（保留收口） */ }
 function openAiPane() {
-  // v2.16 M5-b1 修复：本函数是 5 处业务入口（askAiAboutDoc / 顶栏未配置分支 / /img / 右键 AI / 选区浮条）
-  // 的收口，处于 rail/hidden 时必须把三态真源一并拉回 expanded —— 否则 .open 变了但
+  // v2.16 M5-b1 修复：本函数是业务入口（askAiAboutDoc / /img / 右键 AI / 选区浮条）的收口
+  //   （v2.19 B-批1 B4：原「顶栏未配置分支」入口随 #btn-ai-topbar 退役，未配置引导改走 rail/命令面板）；
+  //   处于 rail/hidden 时必须把三态真源一并拉回 expanded —— 否则 .open 变了但
   // body[data-ai-state] 未变、面板仍不可见（.open 自 M5-b1 起已无任何 CSS 效果）。
   // 调用点一律保持 openAiPane() 不动（_check_v216_doccard D6 牙锚）。
   // ★ aiPaneStateApplying 守卫：setAiPaneState('rail'/'hidden') 内部也回调本函数，
@@ -5369,7 +5367,7 @@ function closeAiPane() {
 }
 function toggleAiPane() {
   // v2.16 M5-b1：三态语义 —— expanded / rail 都算「已开」，再次触发即全隐藏（设计规范 §1.3 T1–T5）。
-  // 顶栏 ✦ AI / Ctrl+Shift+A / 命令面板 'ai' 项三条入口同走本函数。
+  // v2.19 B-批1 B4：顶栏 ✦ AI 入口退役，现役三重承接 = 折叠态 rail #ai-rail-ai / Ctrl+Shift+A / 命令面板 'ai' 项，同走本函数。
   if (aiPaneStateOf() === 'hidden') setAiPaneState('expanded');
   else setAiPaneState('hidden');
 }
@@ -8140,15 +8138,11 @@ try {
     window.api.onAiTool((d) => { if (aiToolHandler) aiToolHandler(d); });
   }
 } catch (_) {}
-// v2.16 M4-4：`#btn-ai`（条内 AI 钮）已随 #syntax-bar 取消 —— 等价入口只余 #btn-ai-topbar / Ctrl+Shift+A（同一 toggleAiPane）。
-// v2.9 P4-B：顶栏常驻 AI 入口——未配置时开面板并直接弹出配置区（引导态）；已配置则开关面板
-if (btnAiTopbar) btnAiTopbar.addEventListener('click', (e) => {
-  e.stopPropagation();
-  if (!aiReady()) { openAiPane(); openAiConfig(); return; }
-  toggleAiPane();
-});
+// v2.16 M4-4：`#btn-ai`（条内 AI 钮）已随 #syntax-bar 取消 —— 等价入口为 Ctrl+Shift+A（toggleAiPane）。
+// v2.19 B-批1 B4：顶栏常驻 AI 入口 #btn-ai-topbar 及其「未配置 → 开面板并弹配置区」的引导分支已退役；
+//   AI 入口改由 AI 面板折叠态 rail #ai-rail-ai（展开 AI 栏）+ Ctrl+Shift+A + 命令面板 'ai' 项三重承接。
 // v2.16 M5-b1：头部第三钮 ×（#ai-close）退役 → 「折叠成图标条」（设计规范 §3.1/§3.2）。
-//   全隐藏入口 = 顶栏 ✦ AI（#btn-ai-topbar）/ Ctrl+Shift+A / 命令面板 'ai' 项，头部不再放 ×。
+//   全隐藏入口 = #ai-rail-ai / Ctrl+Shift+A / 命令面板 'ai' 项，头部不再放 ×。
 el('ai-collapse').addEventListener('click', () => setAiPaneState('rail'));
 // v2.16 M5-b1：48px 图标条（rail 态）入口——主图标 / 展开钮回 expanded；
 //   💬 / ⚡ 先回 expanded（对应页签选择属 M5-b2 四页签，本批不做）。

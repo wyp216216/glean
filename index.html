@@ -26,13 +26,13 @@
          _check_v216_topbar.js 的 region 头尾判据依赖这两个串的最近邻关系。 -->
   <!-- v2.16 M4-4：#syntax-bar（插入 ▾ / 光标语法提示 / AI / 语法参考 / ×）整条取消（设计稿 :1053）。
        能力拆入：① #selbar 选区浮动工具条（M4-2）② #slash 斜杠命令（M4-3）③ Ctrl+K 命令面板「插入」组（本批）。
-       /img 行内提示迁宿主到 AI 面板 #ai-input 上方；AI 入口走 #btn-ai-topbar；语法参考只留 Ctrl+/（showSyntaxHelp 函数保留）。
+       /img 行内提示迁宿主到 AI 面板 #ai-input 上方；AI 入口走 AI 面板折叠态 rail #ai-rail-ai / Ctrl+Shift+A / 命令面板（v2.19 B-批1 B4 已退役顶栏 #btn-ai-topbar）；语法参考只留 Ctrl+/（showSyntaxHelp 函数保留）。
        （本注置于 #topbar 之前，避免污染 _check_v216_topbar.js topbarRegion 区间尾部的闭合判据。） -->
   <!-- v2.16 M2-b1：顶栏三区化（.tb-left 品牌+导航 / .tb-mid 命令入口 / .tb-right 动作区）。
        ★ 元素只归位、id 一个不删；次级 6 钮（TOPBAR_SECONDARY 中除 #btn-theme 外的 6 个）搬进
          #topbar-tray（默认 hidden，由 #btn-topbar-fold 经 settings.topbarCompact 统一驱动）；
          编辑态动作 #btn-preview / #btn-save 留主行（不随 topbarCompact 隐藏，见右区注释）。
-         #btn-ai-topbar 仍排在 #btn-theme 之前（文件字符串顺序钉住）。 -->
+         （v2.19 B-批1 B4：原「#btn-ai-topbar 仍排在 #btn-theme 之前」顺序钉已随该钮退役 → 转反向钉：顶栏不再有 #btn-ai-topbar。） -->
   <div id="topbar">
     <div class="tb-left">
       <span id="brand" class="brand" title="Glean · 拾穗">Glean<span class="brand-sub">拾穗</span></span>
@@ -77,8 +77,8 @@
            且命令面板 CMD_ITEMS 并未覆盖这两个动作（无处兜底）。保持主行 = 与 M2-b1 前语义逐字一致。 -->
       <button id="btn-preview" class="hidden" title="编辑同步预览（Ctrl+Shift+P）">预览</button>
       <button id="btn-save" class="hidden primary" title="保存（Ctrl+S）">保存</button>
-      <!-- v2.9 P4-B：顶栏常驻 AI 入口（编辑态 btn-ai 之外的常驻入口；未配置角标由 renderer.js syncAiEntry 摘挂） -->
-      <button id="btn-ai-topbar" title="AI 助手（Ctrl+Shift+A）">✦ AI</button>
+      <!-- v2.19 B-批1 B4：顶栏常驻 AI 入口 #btn-ai-topbar 已退役（能力由 AI 面板折叠态 rail
+           #ai-rail-ai + Ctrl+Shift+A + 命令面板 'ai' 项三重承接，零能力损失）。 -->
       <button id="btn-theme" title="切换主题（多套配色）">◐ 主题</button>
       <button id="btn-more" title="更多功能（字号 / 行距 / 大纲 / 脑图 / 导出 / 主题）">⋯</button>
       <!-- v2.6 R12：常驻布局开关（面板折叠图标，CSS 绘制）——收回入口不再依赖「⋯」菜单，任何宽度下不被挤压 -->
