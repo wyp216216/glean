@@ -204,8 +204,9 @@ function mkEl(id) {
   section('E. toggleAiPane 三态语义（hidden?expanded:hidden）与三条全隐藏入口');
   ok(/if \(aiPaneStateOf\(\) === 'hidden'\) setAiPaneState\('expanded'\);\s*\n\s*else setAiPaneState\('hidden'\);/.test(Rs),
     'M5-b1/语义：toggleAiPane —— expanded/rail 都算「已开」，再次触发即 hidden');
-  ok(/if \(btnAiTopbar\) btnAiTopbar\.addEventListener\('click'[\s\S]{0,220}?toggleAiPane\(\)/.test(Rs),
-    'M5-b1/入口：顶栏 ✦ #btn-ai-topbar → toggleAiPane');
+  // v2.19 B-批1 B4：顶栏 ✦ #btn-ai-topbar 退役 → 原正向绑钉转反向钉（能力替身见下两条）。
+  ok(!/btnAiTopbar/.test(Rs),
+    'v2.19-B4/退役：顶栏 ✦ #btn-ai-topbar（btnAiTopbar）引用已清零；入口转由下列三重承接');
   ok(/e\.shiftKey && e\.key\.toLowerCase\(\) === 'a'[\s\S]{0,300}?toggleAiPane\(\)/.test(Rs),
     'M5-b1/入口：Ctrl+Shift+A → 同一 toggleAiPane');
   ok(/\{ id: 'ai',[\s\S]{0,220}?run: \(\) => toggleAiPane\(\) \}/.test(Rs),
@@ -285,11 +286,11 @@ function mkEl(id) {
     st.view = 'todo'; st.todoItems = [{ done: false, text: '甲' }, { done: true, text: '乙' }];
     const todoText = ['- [ ] 甲', '- [x] 乙'].join('\n');
     draw();
-    ok(scopeEl.textContent === '作用域：待办清单（只读） · ' + todoText.length + ' 字',
-      'R-B5/行为：切待办视图 → 清单文本（只读）', scopeEl.textContent);
+    ok(scopeEl.textContent === '作用域：🔒 待办清单（只读） · ' + todoText.length + ' 字',
+      'R-B5/行为：切待办视图 → 清单文本（只读，v2.19 B8 §5.3 加 🔒）', scopeEl.textContent);
     st.view = 'tree'; st.currentRel = '';
     draw();
-    ok(scopeEl.textContent === '作用域：通用问答（无文档上下文） · 0 字', 'R-B5/行为：无文档 → 通用问答', scopeEl.textContent);
+    ok(scopeEl.textContent === '作用域：🔒 通用问答（无文档上下文） · 0 字', 'R-B5/行为：无文档 → 通用问答（v2.19 B8 §5.3 加 🔒）', scopeEl.textContent);
   }
 
   // ==========================================================================

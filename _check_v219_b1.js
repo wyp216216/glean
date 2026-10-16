@@ -1,0 +1,189 @@
+/* ============================================================================
+ * _check_v219_b1.js —— v2.19 B-批1「B3 阅读态遮挡 + B2 球几何 + B4 退役顶栏 AI」专项门禁
+ *
+ * 覆盖（逐条对应需求 B3 / B2 / B4）：
+ *   B3  阅读态浮现条 #zen-bar 过渡同源化（0.2s 字面量 → var(--motion-normal)）
+ *       + z-index==22 反向钉（层级表是既有契约，防误改）
+ *   B2  悬浮球动作环几何：step 公式含 MIN_STEP(20.73°) 且旧 90/(N-1) 已退役
+ *       + --r:132px 反向钉（半径不动）
+ *   B4  退役 #btn-ai-topbar：三文件零残留（唯一形态锚）+ 三重承接替身正向钉
+ *   Z   有牙自证（原样 PASS / 变异 FAIL，repAll 全局替换）
+ *
+ * 纪律：纯 Node 可跑（env -u ELECTRON_RUN_AS_NODE -u NODE_OPTIONS node _check_v219_b1.js）。
+ *   切片一律用 X_BEGIN / X_END 块注释标记区（标记独立整行、说明移下一行）。
+ *   扫描类断言先 codeOnly；反向下钉锚具名常量 / 带引号字面量 / 唯一形态正则。
+ * ========================================================================== */
+'use strict';
+const fs = require('fs');
+const path = require('path');
+
+const ROOT = __dirname;
+const readSrc = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
+
+let pass = 0, fail = 0;
+const fails = [];
+function ok(cond, label, extra) {
+  if (cond) { pass++; console.log('  \u2713 ' + label + (extra ? '  ' + extra : '')); }
+  else { fail++; fails.push(label); console.log('  \u2717 ' + label + (extra ? '  ' + extra : '')); }
+}
+function section(t) { console.log('\n========== ' + t + ' =========='); }
+function hasTeeth(name, pred, pristine, mutated) {
+  let a = false, b = true;
+  try { a = pred(pristine); } catch (_) { a = false; }
+  try { b = pred(mutated); } catch (_) { b = false; }
+  ok(a && !b, '有牙自证：' + name + '（原样 PASS / 变异 FAIL）', 'pristine=' + a + ' mutated=' + b);
+}
+// ★ 变异全局替换（String.replace 只替首处，新增同款字符串会让旧牙静默失效）
+const repAll = (s, a, b) => String(s == null ? '' : s).split(a).join(b);
+const codeOnly = (s) => String(s == null ? '' : s).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+// 取某选择器的规则体（CSS）：从 `sel {` 到其后第一个 `}`（简易，够用）
+function ruleIn(css, sel) {
+  const i = css.indexOf(sel + ' {');
+  if (i < 0) return '';
+  const j = css.indexOf('}', i);
+  return j < 0 ? '' : css.slice(i + sel.length, j);
+}
+// 取 CSS 源里「选择器行 + 其规则体」的原文（含选择器，不含其它规则）
+function ruleRaw(css, sel) {
+  const i = css.indexOf(sel + ' {');
+  if (i < 0) return '';
+  const j = css.indexOf('}', i);
+  return j < 0 ? '' : css.slice(i, j + 1);
+}
+
+const H = readSrc('index.html');
+const R = readSrc('renderer.js');
+const S = readSrc('styles.css');
+const HNC = codeOnly(H);
+const RNC = codeOnly(R);
+const SNC = codeOnly(S);
+
+console.log('===== v2.19 B批1 门禁：B3 阅读态遮挡 + B2 球几何 + B4 退役顶栏 AI =====');
+
+/* ==========================================================================
+ * B3. #zen-bar 过渡同源化
+ * ========================================================================== */
+section('B3. 阅读态浮现条 #zen-bar 过渡同源化 + z-index 反向钉');
+{
+  const zenRaw = ruleRaw(S, '#zen-bar');
+  ok(zenRaw.length > 0, 'B3-0 #zen-bar 规则存在');
+  const zenBody = ruleIn(S, '#zen-bar');
+  // 正向：transition 含 var(--motion-normal) 与 var(--ease-inout)
+  ok(/transition:[\s\S]*var\(--motion-normal\)/.test(zenBody),
+    'B3-1 ★ #zen-bar transition 含 var(--motion-normal)（与 #topbar 收起同源）');
+  ok(/transition:[\s\S]*var\(--ease-inout\)/.test(zenBody),
+    'B3-2 #zen-bar transition 含 var(--ease-inout)');
+  // ★ 反向：transition 内零字面量时长（\d+\.?\d*s）
+  const transLine = (zenBody.match(/transition\s*:[^;]*;?/) || [''])[0];
+  ok(transLine.length > 0 && !/\d+\.?\d*m?s/.test(transLine),
+    'B3-3 ★ #zen-bar transition 零字面量时长（不再出现 0.2s）', transLine.trim());
+  // 反向钉：z-index 仍为 22（层级表既有契约，不得插值）
+  ok(/z-index:\s*22\s*;/.test(zenBody), 'B3-4 ★ 反向钉：#zen-bar z-index 仍为 22（未被误改）');
+}
+
+/* ==========================================================================
+ * B2. 悬浮球动作环几何
+ * ========================================================================== */
+section('B2. 悬浮球动作环几何：step 公式扩角 + 半径反向钉');
+{
+  const RB = '/* V219_B1_B2_GEO_BEGIN */';
+  const RE = '/* V219_B1_B2_GEO_END */';
+  ok(R.indexOf(RB) >= 0 && R.indexOf(RE) > R.indexOf(RB), 'B2-0 几何标记区存在（V219_B1_B2_GEO_BEGIN/END）');
+  const raw = R.slice(R.indexOf(RB), R.indexOf(RE) + RE.length);
+  const reg = codeOnly(raw);
+  ok(reg.length > 0, 'B2-0b 几何区体非空（codeOnly 后）', 'len=' + reg.length);
+  // 反向：旧 90/(N-1) 形态已退役
+  ok(!/90\s*\/\s*\(list\.length\s*-\s*1\)/.test(RNC),
+    'B2-1 ★ 反向:旧 90/(list.length-1) 形态已退役');
+  // 正向：最小不重叠角距 + 「较小者」公式
+  ok(/readBubbleStepMin|minStep/.test(reg) && /Math\.max\(\s*minStep/.test(reg),
+    'B2-2 ★ step = Math.max(minStep, 180/(N-1))（含最小角距读入 + 较大者取法）');
+  ok(/readBubbleStepMin\(\)/.test(reg), 'B2-2b 最小角距来自 readBubbleStepMin()（读 CSS 变量，JS 不写死 132/38）');
+  ok(!/132/.test(reg) && !/\b38\b/.test(reg), 'B2-2c ★ 几何区内不出现字面量 132/38（单源：常量只在 CSS）');
+  ok(/step\s*=\s*list\.length/.test(reg), 'B2-3 step 赋值在标记区内（单元1 落地）');
+  ok(/startA/.test(reg) && /axisA/.test(reg) && /startA\s*=\s*axisA/.test(reg),
+    'B2-3b 起点角 = 轴心角 − span/2（半圆以轴心居中）');
+  // CSS 侧最小角距变量
+  ok(/--bubble-step-min:\s*20\.73deg/.test(S), 'B2-3c ★ styles.css .bubble-ring 定义 --bubble-step-min: 20.73deg（几何真源在 CSS）');
+  // 单元2：方位自适应
+  ok(/function\s+bubbleAxisAngle\s*\(/.test(RNC), 'B2-5 ★ 单元2:bubbleAxisAngle() 存在（轴心随球位）');
+  ok(/Math\.atan2\(\s*dy\s*,\s*dx\s*\)/.test(RNC), 'B2-5b ★ 轴心角 = atan2(球心→视口中心)（非恒定 225°）');
+  ok(!/startA\s*=\s*225\s*-/.test(RNC), 'B2-5c ★ 反向:起点角不再硬写 225（方位自适应已接管）');
+  // 半径反向钉：--r : 132px 仍不动
+  const itemBody = ruleIn(S, '.bubble-item');
+  ok(/--r:\s*132px\s*;/.test(itemBody), 'B2-4 ★ 反向钉:--r:132px 仍不动（半径不增，防出屏）');
+}
+
+/* ==========================================================================
+ * B4. 退役 #btn-ai-topbar
+ * ========================================================================== */
+section('B4. 退役 #btn-ai-topbar：零残留 + 三重承接替身');
+{
+  // 反向（唯一形态锚，禁裸词）
+  ok(!/id="btn-ai-topbar"/.test(HNC), 'B4-1 ★ 反向:index.html 零 id="btn-ai-topbar"');
+  ok(!/el\('btn-ai-topbar'\)/.test(RNC), 'B4-2 ★ 反向:renderer.js 零 el(\'btn-ai-topbar\')');
+  ok(!/#btn-ai-topbar/.test(SNC), 'B4-3 ★ 反向:styles.css 零 #btn-ai-topbar 规则');
+  // 正向替身（三重承接，team-lead 裁定必须真写）
+  ok(/id="ai-rail-ai"/.test(HNC), 'B4-4 ★ 正向替身:index.html 有 #ai-rail-ai（折叠态承接）');
+  ok(/id="ai-pane"/.test(HNC), 'B4-5 ★ 正向替身:index.html 有 #ai-pane（面板本体仍在）');
+  ok(/id:\s*'ai'[\s\S]{0,200}toggleAiPane\(\)/.test(RNC) || /\{\s*id:\s*'ai'[\s\S]*?toggleAiPane/.test(RNC),
+    'B4-6 ★ 正向替身:CMD_ITEMS 含 {id:\'ai\', … run:()=>toggleAiPane()}');
+  ok(/Ctrl\+Shift\+A/i.test(R) && /toggleAiPane/.test(RNC), 'B4-7 ★ 正向替身:Ctrl+Shift+A → toggleAiPane 绑定在');
+}
+
+/* ==========================================================================
+ * Z. 有牙自证
+ * ========================================================================== */
+section('Z. 有牙自证（原样 PASS / 变异 FAIL）');
+{
+  // B3-3 牙：把 #zen-bar 规则内的 transition 换回 0.2s → 字面量检测翻红（变异按规则体定位，跨行安全）
+  const mutateZenTrans = (src) => {
+    const i = src.indexOf('#zen-bar {');
+    if (i < 0) return src;
+    const j = src.indexOf('}', i);
+    const body = src.slice(i, j);
+    const bodyMut = repAll(body, 'var(--motion-normal) var(--ease-inout)', '0.2s ease-out');
+    return src.slice(0, i) + bodyMut + src.slice(j);
+  };
+  hasTeeth('B3 #zen-bar 过渡零字面量时长',
+    (src) => {
+      const b = ruleIn(src, '#zen-bar');
+      const t = (b.match(/transition\s*:[^;]*;?/) || [''])[0];
+      return t.length > 0 && !/\d+\.?\d*m?s/.test(t);
+    },
+    S, mutateZenTrans(S));
+  // B3-1 牙：把 #zen-bar 规则内 var(--motion-normal) 换掉 → 正向钉翻红
+  hasTeeth('B3 #zen-bar transition 含 var(--motion-normal)',
+    (src) => /transition:[\s\S]*var\(--motion-normal\)/.test(ruleIn(src, '#zen-bar')),
+    S, (src) => {
+      const i = src.indexOf('#zen-bar {');
+      const j = src.indexOf('}', i);
+      return src.slice(0, i) + repAll(src.slice(i, j), 'var(--motion-normal)', 'var(--motion-slow)') + src.slice(j);
+    });
+  // B2-1 牙：把新公式还原成 90/(list.length-1) → 反向钉翻红
+  hasTeeth('B2 旧 90/(list.length-1) 已退役',
+    (src) => !/90\s*\/\s*\(list\.length\s*-\s*1\)/.test(codeOnly(src)),
+    R, repAll(R, 'Math.max(minStep, span / (list.length - 1))', '(list.length > 1 ? 90 / (list.length - 1) : 0)'));
+  // B2-2 牙：把 minStep 读入删除 → 正向钉翻红（锚与上牙区分：只改 minStep 参数，不动整体公式）
+  hasTeeth('B2 step 用 minStep（较大者取法）',
+    (src) => /minStep/.test(codeOnly(src)) && /Math\.max\(\s*minStep/.test(codeOnly(src)),
+    R, repAll(R, 'Math.max(minStep, span', 'Math.max(0 * minStep, span'));
+  // B2-3c 牙：CSS 最小角距变量改写 → 正向钉翻红
+  hasTeeth('B2 styles.css --bubble-step-min 仍 20.73deg',
+    (src) => /--bubble-step-min:\s*20\.73deg/.test(src),
+    S, repAll(S, '--bubble-step-min: 20.73deg', '--bubble-step-min: 12deg'));
+  // B2-5 牙：把轴心退回恒定 225 → 单元2 正向钉翻红
+  hasTeeth('B2 轴心角随球位（at2 非恒定 225）',
+    (src) => /Math\.atan2\(\s*dy\s*,\s*dx\s*\)/.test(codeOnly(src)),
+    R, repAll(R, 'Math.atan2(dy, dx) * 180 / Math.PI', 'FALLBACK'));
+  // B4-1 牙：把 id="btn-ai-topbar" 加回 → 反向钉翻红
+  hasTeeth('B4 index.html 零 id="btn-ai-topbar"',
+    (src) => !/id="btn-ai-topbar"/.test(codeOnly(src)),
+    H, repAll(H, '<button id="btn-theme"', '<button id="btn-ai-topbar">&#10022; AI</button>\n      <button id="btn-theme"'));
+}
+
+// ---------- 收尾 ----------
+console.log('\n============================================');
+console.log('TOTAL pass=' + pass + ' fail=' + fail);
+if (fail) { console.log('FAILS:'); fails.forEach((f) => console.log('  - ' + f)); }
+process.exit(fail ? 1 : 0);

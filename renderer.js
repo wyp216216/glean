@@ -667,12 +667,28 @@ function setTypePath(key, p) {
 }
 
 // ===== 设置持久化 =====
-let saveTimer = null;
+// v2.19 B8（捎带 A-5）：原实现用**单个 saveTimer** 去抖 →
+//   短时间内两次 persist **不同字段**时，clearTimeout 抹掉第一次的定时器，
+//   而闭包里的 patch 只带第二次的键 → **前一次写盘被静默丢弃**。
+// 修法（合并待写 patch）：pending patch 累积进一个对象，定时器到点一次性写**合并结果**。
+//   · 调用点签名不变（persist({...}) 单参对象）→ 既有 40+ 处调用零改。
+//   · Object.assign(settings, patch) 仍即时生效（内存态立刻自洽，渲染读得到）。
+//   · 落盘时把 Object.assign({}, 累积 patch) 整份交给主进程 merge（主进程 setSettings 本就是 patch 合并语义）。
+/* V219_B8_PERSIST_BEGIN */
+let pendingSaveTimer = null;
+let pendingSavePatch = null;
 function persist(patch) {
   Object.assign(settings, patch);
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => window.api.setSettings(patch), 400);
+  pendingSavePatch = Object.assign(pendingSavePatch || {}, patch); // 累积待写键（后写覆盖同键，异键互不丢）
+  clearTimeout(pendingSaveTimer);
+  pendingSaveTimer = setTimeout(() => {
+    const merged = pendingSavePatch;
+    pendingSaveTimer = null;
+    pendingSavePatch = null;
+    window.api.setSettings(merged);
+  }, 400);
 }
+/* V219_B8_PERSIST_END */
 
 // ===== 主题 =====
 // id 与 styles.css 里的 body[data-theme='...'] 一一对应
@@ -4430,6 +4446,20 @@ async function openFile(rel, keepOverview) {
   updateOverview(); // 统一收口：总览 / 文档区 / #empty-state 归属（keepOverview 时补回接管）
   // v2.11 R-B5：切文档同步刷新 AI 作用域（原先只能等开面板 / 编辑操作时才刷，切文档后标签陈旧）
   if (aiPaneEl && aiPaneEl.classList.contains('open')) renderAiScope();
+  // v2.19 B8 §5.1：切文档 → 作用域自动跟随 + 出**一条系统气泡**（《标题》· 整篇 N 字），让用户可见「现在问的是哪篇」。
+  //   仅在 AI 面板打开时出（面板关着没有气泡落点）；生成中同理保持现状（本轮结果基于切换前文档，慢一拍不影响本轮快照）。
+  if (aiPaneEl && aiPaneEl.classList.contains('open')) aiScopeSwitchedBubble(rel);
+}
+
+// v2.19 B8 §5.1：切文档作用域跟随气泡（AI 面板可见时）
+function aiScopeSwitchedBubble(rel) {
+  try {
+    const meta = flatFiles.find((f) => f.rel === rel);
+    const title = (meta && meta.title) || rel;
+    const n = (currentRaw || '').replace(/\s/g, '').length;
+    const gen = !!aiBusyReqId ? '（AI 生成中：本轮结果基于切换前的文档）' : '';
+    aiAppendBubble('note', '已切换作用域：《' + title + '》· 整篇 ' + n + ' 字' + gen);
+  } catch (_) {}
 }
 
 let lastDocEnterAt = 0; // v2.3 B3：上次进入文档的时刻（800ms 内连续切换取消动画，跨调用保持）
@@ -5070,8 +5100,7 @@ const aiModelEl = el('ai-model');
 const aiScopeEl = el('ai-scope');
 const aiSendBtn = el('ai-send');
 const aiStopBtn = el('ai-stop');
-// v2.9 P4-B：顶栏常驻 AI 入口 + 面板头部「生成中…」标签
-const btnAiTopbar = el('btn-ai-topbar');
+// v2.9 P4-B：面板头部「生成中…」标签（原顶栏常驻 AI 入口 #btn-ai-topbar 已随 v2.19 B-批1 B4 退役）
 const aiBusyTagEl = el('ai-busy-tag');
 
 const AI_ACTIONS = {
@@ -5202,7 +5231,8 @@ function renderAiScope() {
   const where = s.readonly
     ? (s.text ? s.label : '通用问答（无文档上下文）')
     : (s.selected ? '选中文本' : (mode === 'edit' ? '整篇（未选中）' : '整篇'));
-  aiScopeEl.textContent = '作用域：' + where + ' · ' + s.text.length + ' 字';
+  // v2.19 B8 §5.3：只读作用域加 🔒 标识（纯文案，零风险；只读 = 结果只给复制不给写入）
+  aiScopeEl.textContent = '作用域：' + (s.readonly ? '🔒 ' : '') + where + ' · ' + s.text.length + ' 字';
 }
 function renderAiModel() {
   if (!aiModelEl) return;
@@ -5293,22 +5323,21 @@ function aiAppendBubble(cls, text) {
 function setAiBusy(on) {
   if (aiSendBtn) aiSendBtn.classList.toggle('hidden', on);
   if (aiStopBtn) aiStopBtn.classList.toggle('hidden', !on);
-  // v2.9 P4-B：生成中两处联动——面板头部「生成中…」标签、顶栏钮呼吸（原第 3 处「环项光圈」已随悬浮球退役移除）
+  // v2.9 P4-B：生成中联动——面板头部「生成中…」标签（原顶栏钮呼吸、环项光圈均已退役移除）
   if (aiPaneEl) aiPaneEl.classList.toggle('generating', on);
   if (aiBusyTagEl) aiBusyTagEl.classList.toggle('hidden', !on);
-  if (btnAiTopbar) btnAiTopbar.classList.toggle('generating', on);
   syncAiEntry();
 }
-// v2.9 P4-B：AI 入口状态同步——未配置 → 顶栏钮挂角标换提示语（生成中光环已随悬浮球退役移除）
-function syncAiEntry() {
-  if (btnAiTopbar) {
-    btnAiTopbar.classList.toggle('ai-unset', !aiReady());
-    btnAiTopbar.title = aiReady() ? 'AI 助手（Ctrl+Shift+A）' : 'AI 未配置 · 点这里填接口地址';
-  }
-}
+// v2.9 P4-B：AI 入口状态同步——未配置 → 入口挂角标换提示语。
+//   v2.19 B-批1 B4：顶栏钮 #btn-ai-topbar 已退役，本函数暂无可同步的可见入口
+//   （未配置提示已由 AI 面板折叠态 rail #ai-rail-ai / 命令面板 'ai' 项的首句引导承接）。
+//   ★ 保留空函数体 + 两处调用点（:setAiBusy / 配置保存后），避免删函数牵动调用链；
+//     未来若新增带「未配置角标」的 AI 入口，在此处补同步逻辑即可（单一收口）。
+function syncAiEntry() { /* v2.19 B4：顶栏钮退役后暂无角标载体（保留收口） */ }
 function openAiPane() {
-  // v2.16 M5-b1 修复：本函数是 5 处业务入口（askAiAboutDoc / 顶栏未配置分支 / /img / 右键 AI / 选区浮条）
-  // 的收口，处于 rail/hidden 时必须把三态真源一并拉回 expanded —— 否则 .open 变了但
+  // v2.16 M5-b1 修复：本函数是业务入口（askAiAboutDoc / /img / 右键 AI / 选区浮条）的收口
+  //   （v2.19 B-批1 B4：原「顶栏未配置分支」入口随 #btn-ai-topbar 退役，未配置引导改走 rail/命令面板）；
+  //   处于 rail/hidden 时必须把三态真源一并拉回 expanded —— 否则 .open 变了但
   // body[data-ai-state] 未变、面板仍不可见（.open 自 M5-b1 起已无任何 CSS 效果）。
   // 调用点一律保持 openAiPane() 不动（_check_v216_doccard D6 牙锚）。
   // ★ aiPaneStateApplying 守卫：setAiPaneState('rail'/'hidden') 内部也回调本函数，
@@ -5338,7 +5367,7 @@ function closeAiPane() {
 }
 function toggleAiPane() {
   // v2.16 M5-b1：三态语义 —— expanded / rail 都算「已开」，再次触发即全隐藏（设计规范 §1.3 T1–T5）。
-  // 顶栏 ✦ AI / Ctrl+Shift+A / 命令面板 'ai' 项三条入口同走本函数。
+  // v2.19 B-批1 B4：顶栏 ✦ AI 入口退役，现役三重承接 = 折叠态 rail #ai-rail-ai / Ctrl+Shift+A / 命令面板 'ai' 项，同走本函数。
   if (aiPaneStateOf() === 'hidden') setAiPaneState('expanded');
   else setAiPaneState('hidden');
 }
@@ -6107,7 +6136,17 @@ function openAiChatHistory() {
         });
         body.classList.remove('hidden');
       });
-      mkBtn('继续此会话', '把这段历史载入当前会话，后续提问接着它继续', () => {
+      mkBtn('继续此会话', '把这段历史载入当前会话，后续提问接着它继续', async () => {
+        // v2.19 B8 §5.2：会话**绑定文档**与当前打开文档不一致 → 先确认（避免把 A 的文脉接到 B 上）。
+        //   会话 doc 为空（未绑定）或与 currentRel 相同 → 不打扰，直接继续。
+        if (sess.doc && currentRel && sess.doc !== currentRel) {
+          const okGo = await askConfirm(
+            '会话与当前文档不一致',
+            '该会话绑定《' + sess.doc + '》，当前打开《' + currentRel + '》，继续吗？',
+            '继续'
+          );
+          if (!okGo) return;
+        }
         const msgs = (sess.msgs || []).slice(-AI_HISTORY_MAX_MSGS).map((m) => ({ role: m.role, content: m.content }));
         aiHistory = msgs;
         aiChatSession = { id: sess.id, t0: sess.t0, t1: sess.t1, doc: sess.doc || '', msgs: msgs.map((m) => ({ role: m.role, content: m.content })) };
@@ -7699,8 +7738,28 @@ async function runAi(kind, cmd) {
   if (aiBusyReqId) { toast('AI 正在生成，请等它结束或点「停止」', true); return; }
   if (!aiReady()) { toast('请先配置 AI（接口地址 / 模型；需鉴权的端点还要 ApiKey）', true); openAiConfig(); return; }
   const s = aiScope();
-  // v2.9 P4-B：通用问答（无文档、空上下文）允许空文本；文档作用域仍要求非空
-  if (!s.text.trim() && !(s.readonly && !s.text)) { toast('当前没有可处理的文本', true); return; }
+  // v2.19 B8-a：**守卫降级而非硬拦** —— 文档作用域文本为空（0 字）时不再 toast 拦截，
+  //   而是转「通用问答」口径发送（system 换通用问答提示语、user 不带文档正文），并出提示气泡。
+  //   根因（真机探针四发定谳）：**文档作用域文本为空**时（编辑态 CM 空 / 阅读态 raw 空 / 磁盘上确是空文档）
+  //   旧守卫 `!s.text.trim() && !(s.readonly && !s.text)` 会硬拦并 toast「当前没有可处理的文本」。
+  //   ★ 注意：`view === 'todo'` **不在**被拦之列 —— todo 分支返回 readonly:true，旧守卫第二项
+  //     `!(s.readonly && !s.text)` 为 false 使整个条件短路（探针④ + 谓词矩阵双证）。
+  //     探针②曾把「todo 作用域恒空」这条 aiScope() **语义**断言误当症状定谳，已推翻，勿再沿用。
+  //   （旧式对「待办 / 通用问答」等只读空文本**从未拦截**——非「原本允许」的恩赐，而是第二合取项短路放行。）
+  const scopeEmpty = !s.text.trim();
+  const generalQA = s.readonly && !s.text ? true : (scopeEmpty && !s.readonly); // 只读空 = 原通用问答；文档作用域空 = 降级为通用问答
+  if (scopeEmpty && !s.readonly) aiAppendBubble('note', '当前文档为空，本轮按通用问答处理。');
+  // v2.19 B8-c：**意图分流** —— kind 非空 = 来自 AI_ACTIONS 快捷钮 / 右键 AI / 斜杠命令的「编辑动作」；
+  //   kind 为空 = 自由输入框。直写（免确认落盘）**只对编辑动作生效**：自由输入即使「直接写入」开着也强制走审阅态，
+  //   否则 AI 的反问 / 道歉 / 清单 / 闲聊等非修改意图的回复会整篇替换落盘（缺陷 B8-c）。
+  //   判据说明：AI_ACTIONS 四项（续写/改写/总结/翻译）全部产出替换正文，kind 非空 ↔ 「编辑意图」当前代码库等价且闭合。
+  //   ⚠ 维护须知：`kind 非空 ↔ 编辑意图` 这条等价关系**依赖 AI_ACTIONS 全部成员都是编辑类动作**。
+  //     若未来给 AI_ACTIONS 增加第 5 个 action，请先复核它是否仍产出「替换正文的编辑动作」：
+  //       · 是编辑类 → 维持现判据，无需改动；
+  //       · 非编辑类（如「解释」「问答」等只读生成）→ 该等价关系失效，本判据必须改为按 action 白名单判定，
+  //         否则该动作的回复会被误当编辑结果直写落盘（重蹈 B8-c）。
+  //   同时复核 `runAi(kind, cmd)` 的 kind 非空调用点是否出现非编辑类混入（当前恰三处：AI_ACTIONS 快捷钮 / 右键 AI / 斜杠命令，全为编辑类）。
+  const editIntent = !!kind;
   // 只读作用域（待办清单 / 通用问答）不给写入路径，标注进 user 气泡
   const label = (s.readonly && s.label) || (kind && AI_ACTION_LABEL[kind]) || '自定义指令';
   aiAppendBubble('user', label + ' · ' + (s.readonly ? '只读 · ' : (s.selected ? '选中 ' : '整篇 ')) + s.text.length + ' 字'
@@ -7727,12 +7786,14 @@ async function runAi(kind, cmd) {
   aiToolHandler = (d) => { if (!d || d.reqId !== aiBusyReqId) return; handleAiToolEvent(d); };
   const instr = (kind && AI_ACTIONS[kind]) || (cmd || '请处理下面的内容：');
   // v2.9 P4-B：通用问答（空上下文）不带文档正文，系统提示语换为问答口径；其余沿用文档助手口径
+  // v2.19 B8-a：判据由 `s.readonly && !s.text` 升级为 generalQA —— 文档作用域降级（scopeEmpty && !readonly）
+  //   同样走问答口径（user 文本不带文档正文，见下方 userText）。
   // v2.10 块 A/C：选中专家 → system 换专家人设（四种作用域下选择器都可用）；
   //   引用文档拼进本次请求（单文件 8K 字主进程截断、总量 24K 字渲染层截断）；ai:chat 契约不变（纯文本）。
-  let sys = (s.readonly && !s.text)
+  let sys = generalQA
     ? ('你是通用问答助手，直接回答用户的问题，不要客套、不要包裹代码围栏。' + (aiNetToolsOn() ? AI_NO_NET_ONLINE : AI_NO_NET))
     : (aiNetToolsOn() ? AI_SYSTEM_NET : AI_SYSTEM);
-  let userText = s.text ? (instr + '\n\n---\n\n' + s.text) : instr;
+  let userText = (s.text && !generalQA) ? (instr + '\n\n---\n\n' + s.text) : instr;
   const v210notes = [];
   const agentSys = await buildAiAgentContent(v210notes);
   if (agentSys) sys = agentSys;
@@ -7775,12 +7836,14 @@ async function runAi(kind, cmd) {
       // v2.17：开启「直接写入」且非只读作用域 → 免确认直接落文档（与原文无差异时仍出卡片，不出写入钮）
       // v2.18 M4：非直写 + 非只读 + 有差异 → 走内联审阅态（reviewEnter），不再只出聊天流卡片；
       //   只读作用域 / 无差异仍走 aiAppendDiff（本批不退役 .ai-diff 卡片）
-      if (!s.readonly && aiDirectWriteOn() && !aiDiffIsSame(s.text, text)) {
+      // v2.19 B8-c：直写**仅当编辑动作**（editIntent = kind 非空）—— 自由输入即使开关开也强制走审阅。
+      if (!s.readonly && editIntent && aiDirectWriteOn() && !aiDiffIsSame(s.text, text)) {
         aiWriteEditor(text, 'replace', s.selected);
-        aiAppendBubble('note', '已按「直接写入（免确认）」落文档：' + (s.selected ? '替换选区' : '替换全文'));
+        aiAppendBubble('note', '已按「直接写入」落文档（编辑指令 · 替换全文）' + (s.selected ? '：替换选区' : ''));
       } else if (!s.readonly && !aiDiffIsSame(s.text, text) && reviewEnter(s.text, text, s)) {
         // v2.18 M4：进入内联审阅态（文档内逐块裁决）
-        aiAppendBubble('note', 'AI 变更已进入内联审阅态 · 在文档上方逐块确认 / 放弃');
+        aiAppendBubble('note', 'AI 变更已进入内联审阅态 · 在文档上方逐块确认 / 放弃'
+          + (!editIntent && aiDirectWriteOn() ? '（自由输入不走直写，已进入审阅）' : ''));
       } else {
         aiAppendDiff(s.text, text, s);
       }
@@ -8075,15 +8138,11 @@ try {
     window.api.onAiTool((d) => { if (aiToolHandler) aiToolHandler(d); });
   }
 } catch (_) {}
-// v2.16 M4-4：`#btn-ai`（条内 AI 钮）已随 #syntax-bar 取消 —— 等价入口只余 #btn-ai-topbar / Ctrl+Shift+A（同一 toggleAiPane）。
-// v2.9 P4-B：顶栏常驻 AI 入口——未配置时开面板并直接弹出配置区（引导态）；已配置则开关面板
-if (btnAiTopbar) btnAiTopbar.addEventListener('click', (e) => {
-  e.stopPropagation();
-  if (!aiReady()) { openAiPane(); openAiConfig(); return; }
-  toggleAiPane();
-});
+// v2.16 M4-4：`#btn-ai`（条内 AI 钮）已随 #syntax-bar 取消 —— 等价入口为 Ctrl+Shift+A（toggleAiPane）。
+// v2.19 B-批1 B4：顶栏常驻 AI 入口 #btn-ai-topbar 及其「未配置 → 开面板并弹配置区」的引导分支已退役；
+//   AI 入口改由 AI 面板折叠态 rail #ai-rail-ai（展开 AI 栏）+ Ctrl+Shift+A + 命令面板 'ai' 项三重承接。
 // v2.16 M5-b1：头部第三钮 ×（#ai-close）退役 → 「折叠成图标条」（设计规范 §3.1/§3.2）。
-//   全隐藏入口 = 顶栏 ✦ AI（#btn-ai-topbar）/ Ctrl+Shift+A / 命令面板 'ai' 项，头部不再放 ×。
+//   全隐藏入口 = #ai-rail-ai / Ctrl+Shift+A / 命令面板 'ai' 项，头部不再放 ×。
 el('ai-collapse').addEventListener('click', () => setAiPaneState('rail'));
 // v2.16 M5-b1：48px 图标条（rail 态）入口——主图标 / 展开钮回 expanded；
 //   💬 / ⚡ 先回 expanded（对应页签选择属 M5-b2 四页签，本批不做）。
@@ -13146,12 +13205,61 @@ function bubbleRingOn() { return !!(bubbleEl && bubbleEl.classList.contains('rin
 let bubblePtr = null;
 let bubbleHidePtr = null;
 
+// v2.19 B-批1 B2：读「最小不重叠角距」（度）——真源是 styles.css 的 .bubble-ring `--bubble-step-min`
+//   （与 --r 同处，维持「几何常量只在 CSS」的既有契约）。读不到时兜底 20.73°（=2·asin((38·1.25/2)/132)）。
+function readBubbleStepMin() {
+  try {
+    if (bubbleRingEl && typeof getComputedStyle === 'function') {
+      const v = getComputedStyle(bubbleRingEl).getPropertyValue('--bubble-step-min');
+      const n = parseFloat(v);
+      if (isFinite(n) && n > 0) return n;
+    }
+  } catch (_) { /* 读失败走兜底 */ }
+  return 20.73;
+}
+// v2.19 B-批1 B2 单元2：轴心角 = 球心 → 视口中心的方向（度；CSS transform 坐标系，0°=+x、顺时针增）。
+//   球在右下角 → dx<0、dy<0 → atan2 ≈ 225°（朝左上，与旧固定轴一致）；球在左上 → ≈45°（朝右下）。
+//   ★ 退化保护：球心恰在视口中心时 atan2(0,0)=0，此时回退到 225°（保持旧「朝左上」语义，不抖）。
+function bubbleAxisAngle() {
+  const FALLBACK = 225;
+  try {
+    if (!bubbleEl || typeof bubbleEl.getBoundingClientRect !== 'function') return FALLBACK;
+    const r = bubbleEl.getBoundingClientRect();
+    if (!(r.width > 0)) return FALLBACK;
+    const bcx = r.left + r.width / 2, bcy = r.top + r.height / 2;
+    const vw = window.innerWidth || 0, vh = window.innerHeight || 0;
+    if (!(vw > 0) || !(vh > 0)) return FALLBACK;
+    const dx = vw / 2 - bcx, dy = vh / 2 - bcy;
+    if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) return FALLBACK; // 球在正中 → 不判向
+    return Math.atan2(dy, dx) * 180 / Math.PI;
+  } catch (_) { return FALLBACK; }
+}
 function renderBubbleRing() {
   if (!bubbleRingEl) return;
   bubbleRingEl.innerHTML = '';
   const list = bubbleItems();
-  // 扇形几何：--a 扫 180°(左) → 270°(上) 共 90°，始终朝屏幕内侧展开；半径 --r 在 styles.css（不在 JS）。
-  const step = list.length > 1 ? 90 / (list.length - 1) : 0;
+  /* V219_B1_B2_GEO_BEGIN */
+  // v2.19 B-批1 B2：扇形几何（单元1 = 最小修复）。
+  //   旧式 `step = 90/(N-1)`（固定 90° 扫角）在 6 项时角距仅 18° → 半径 132 上相邻中心弦距
+  //   ≈41.3px，与条目直径 38px 相比净隙仅 ≈3.3px（叠 box-shadow 视觉即「贴死/压住」）。
+  //   新式 = 取「180° 均分角」与「最小不重叠角距」中的**较大者**（step = max(minStep, 180/(N-1))）：
+  //     · 180° 均分：N≤9（含现役 5/6 项）时 180/(N-1) ≥ minStep → 取均分角，扇张角恰 180°、密度舒适。
+  //     · minStep：由条目直径 D、留 1.25 余量、半径 R 反解 —— 2·asin((D·1.25/2)/R) ≈ 20.73°；
+  //       当 N≥10（理论，BUBBLE_CAPS 现为 6）均分角 < minStep 时取 minStep 兜底 → 张角 >180° 仍不重叠。
+  //   ★ 为何取 max 而非常数 minStep：直接固定 minStep 会让 N=5 张角仅 82.9°、远端离球心过近；
+  //     取 max = N≤9 视觉匀称（张角 180°），N 大时自动收紧防重叠。
+  //   ★ 单源纪律：半径/尺寸真源仍在 styles.css（--r + 条目宽高）。JS **不写死 132/38**——
+  //     最小角距改由 CSS 变量 `--bubble-step-min`（写在 .bubble-ring，与 --r 同处）读入，
+  //     保证「几何常量只在 CSS」这条既有注释契约继续成立（JS 只写 --a）。
+  //   扇向（单元2 = 方位自适应）：轴心角不再恒定 225°，而是「球心指向视口中心」的方向 ——
+  //     球在右下 → 轴 ≈225°（朝左上）＝旧行为；球在左上 → 轴 ≈45°（朝右下）；球在上 → 轴朝下；等。
+  //     起点 = 轴心 − span/2（span=step·(N-1)），使扇形以轴心对称铺开、始终朝屏幕内侧。
+  const minStep = readBubbleStepMin(); // 从 CSS 变量 --bubble-step-min 读（缺省兜底 20.73°）
+  const span = 180;                    // 均分预算角（度）
+  const step = list.length > 1 ? Math.max(minStep, span / (list.length - 1)) : 0;
+  const axisA = bubbleAxisAngle();     // 轴心角：球心 → 视口中心（度，CSS 坐标系 0°=+x、顺时针）
+  const startA = axisA - (step * (list.length - 1)) / 2; // 半圆以轴心居中
+  /* V219_B1_B2_GEO_END */
   list.forEach((it, i) => {
     const b = document.createElement('button'); // 语义 <button>（有语义标签就不用 div 承接点击）
     b.type = 'button';
@@ -13160,7 +13268,7 @@ function renderBubbleRing() {
     b.textContent = it.label;        // ★ label 取自 CMD_ITEMS（不复制）
     b.title = it.label + (it.hint ? '（' + it.hint + '）' : '');
     b.setAttribute('aria-label', it.label);
-    b.style.setProperty('--a', (180 + i * step) + 'deg');
+    b.style.setProperty('--a', (startA + i * step) + 'deg');
     b.style.setProperty('--i', String(i));
     b.addEventListener('click', (e) => {
       if (e && e.stopPropagation) e.stopPropagation(); // ★ 环内点击不冒泡到「环外点击收环」的 document 监听
@@ -15303,6 +15411,12 @@ async function openHistoryPanel(rel) {
 // ===== 启动 =====
 (async function init() {
   settings = await window.api.getSettings();
+  // v2.19 B8-b：两 AI 开关的勾选框在**顶层脚本**按 settings 字面默认值渲染（此时 settings.aiDirectWrite /
+  //   aiNetTools 均不在 :537 字面默认里 → undefined → 勾选框按「关」渲染），而磁盘真配置在此处才异步加载。
+  //   加载后若不回写，磁盘 aiDirectWrite:true / aiNetTools:true 的用户重启后「显示未勾、实际开」。
+  //   故在 settings 就绪后**立即重同步**两勾选框（aiDirectCb / aiNetCb 是模块级 const，init 在其后执行 → 可访问）。
+  if (aiDirectCb) aiDirectCb.checked = aiDirectWriteOn();
+  if (aiNetCb) aiNetCb.checked = aiNetToolsOn();
   if (settings.syntaxHelp === undefined) settings.syntaxHelp = true;
   // v2.16 M3-a：侧栏三档折叠状态归一（老配置迁移）——老用户磁盘上只有布尔 sidebarCollapsed、没有
   //   sidebarLevel。首次读到 sidebarLevel 缺失/非法时映射：sidebarCollapsed true → 2（全隐藏）、

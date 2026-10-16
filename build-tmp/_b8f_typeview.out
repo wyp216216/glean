@@ -1,0 +1,27 @@
+样本 = ["2026-09-17_吉檀迦利.md","2026-09-15_苏幕遮怀旧.md"]
+
+===== T1 进 note 类型视图（read）→ 开 A =====
+  [T1a note-read] view=note mode=read rel=2026-09-17_吉檀迦利.md cmLen=0 rawLen=1229 scopeLen=1229 readonly=false ▶guardBlock=false
+  [T1b openA] view=note mode=read rel=2026-09-17_吉檀迦利.md cmLen=0 rawLen=1229 scopeLen=1229 readonly=false ▶guardBlock=false
+
+===== T2 类型视图里进编辑态 =====
+  [T2 note-edit] view=note mode=edit rel=2026-09-17_吉檀迦利.md cmLen=1229 rawLen=1229 scopeLen=1229 readonly=false ▶guardBlock=false
+
+===== T3 编辑态切类型视图 note→meeting =====
+  [T3 meeting-edit] view=meeting mode=edit rel=2026-09-17_吉檀迦利.md cmLen=1229 rawLen=1229 scopeLen=1229 readonly=false ▶guardBlock=false
+
+===== T4 编辑态经 todo 再回 =====
+  [T4a todo-edit] view=todo mode=edit rel=2026-09-17_吉檀迦利.md cmLen=1229 rawLen=1229 scopeLen=0 readonly=true ▶guardBlock=false
+  [T4b tree-edit] view=tree mode=edit rel=2026-09-17_吉檀迦利.md cmLen=1229 rawLen=1229 scopeLen=1229 readonly=false ▶guardBlock=false
+
+===== T5 编辑态下 openFile(B) 后 openFile(A) =====
+  [T5a openB-edit] view=tree mode=edit rel=2026-09-15_苏幕遮怀旧.md cmLen=312 rawLen=312 scopeLen=312 readonly=false ▶guardBlock=false
+  [T5b openA-edit] view=tree mode=edit rel=2026-09-17_吉檀迦利.md cmLen=1229 rawLen=1229 scopeLen=1229 readonly=false ▶guardBlock=false
+
+===== 汇总 =====
+  编辑态下 guardBlock=true 的段数: 0
+  （若 0 → 类型视图/切文档都不产生用户症状）
+
+===== 复原 =====
+
+============================================

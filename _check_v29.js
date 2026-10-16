@@ -511,29 +511,31 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     //   对 #btn-theme 的“提及”误命中（M2-b1 在 :87 的注释即如此）→ 假红。改为先剥 HTML 注释
     //   + 用带引号完整属性值 id="..." 唯一形态比较，严格更强（注释内提及不再影响；注释内伪造
     //   button 也不再能骗过正向断言）。
-    const aiEntryBeforeTheme = (src) => {
-      const s = String(src == null ? '' : src).replace(/<!--[\s\S]*?-->/g, '');
-      const iA = s.indexOf('id="btn-ai-topbar"'), iT = s.indexOf('id="btn-theme"');
-      return /<button id="btn-ai-topbar"[^>]*>/.test(s) && iA >= 0 && iT >= 0 && iA < iT;
-    };
-    ok(aiEntryBeforeTheme(H),
-      '★ §B1 顶栏常驻 AI 钮：#btn-ai-topbar 在 #btn-theme 之前（index.html 顺序；已剔注释防误判）');
-    ok(/-webkit-app-region:\s*no-drag/.test(ruleIn(CSS, '#btn-ai-topbar')),
-      '★ §B1 顶栏 AI 钮挂 no-drag（顶栏是拖拽区，豁免否则点不到）');
-    ok(/\.ai-unset::after/.test(CSS) && /width:\s*3px/.test(ruleIn(CSS, '#btn-ai-topbar.ai-unset::after'))
-      && /var\(--warning\)/.test(ruleIn(CSS, '#btn-ai-topbar.ai-unset::after')),
-      '★ §B2 未配置引导态：3px --warning 圆点角标（.ai-unset::after）');
-    ok(/AI 未配置 · 点这里填接口地址/.test(R) && /openAiPane\(\); openAiConfig\(\)/.test(R),
-      '★ §B2 未配置点击 → 开面板并直接弹配置区（title 文案同步切换）');
+    // v2.19 B-批1 B4：#btn-ai-topbar 退役 → 原 §B1/§B2/§B3-3 正向钉转反向钉，不删断言。
+    ok(!/id="btn-ai-topbar"/.test(String(H).replace(/<!--[\s\S]*?-->/g, '')),
+      '★ §B1（B4 反向钉）顶栏常驻 AI 钮 #btn-ai-topbar 已退役（index.html 无该 id；已剔注释防误判）');
+    // 能力替身正向钉：三重承接（rail / 快捷键 / 命令面板）仍在。
+    ok(/id="ai-rail-ai"/.test(H), '★ §B1（B4 替身钉）折叠态 rail #ai-rail-ai 承接 AI 入口');
+    ok(/-webkit-app-region:\s*no-drag/.test(ruleIn(CSS, '#topbar .no-drag')),
+      '★ §B1（B4 替身钉）顶栏通用 no-drag 豁免仍在（#topbar .no-drag 规则，非仅某个钮）');
+    // 反向钉必须对剥注释后的 CSS 求值（styles.css:3032 的退役留痕注释含 #btn-ai-topbar，否则假红）。
+    ok(!/#btn-ai-topbar\b/.test(stripC(CSS)),
+      '★ §B2（B4 反向钉）styles.css 无 #btn-ai-topbar 活规则（含 .ai-unset::after 角标一并退役；已剔注释）');
+    ok(!/btnAiTopbar\.classList\.toggle\('generating', on\)/.test(R),
+      '★ §B3（B4 反向钉）renderer.js 无 btnAiTopbar.classList.toggle(\'generating\') 残留');
     ok(/aiPaneEl\.classList\.toggle\('generating', on\)/.test(R)
-      && /aiBusyTagEl\.classList\.toggle\('hidden', !on\)/.test(R)
-      && /btnAiTopbar\.classList\.toggle\('generating', on\)/.test(R),
-      '★ §B3 生成中三处联动（面板 generating / 头部标签 / 顶栏钮）由 setAiBusy 统一驱动');
+      && /aiBusyTagEl\.classList\.toggle\('hidden', !on\)/.test(R),
+      '★ §B3 生成中联动收敛为两处（面板 generating / 头部标签），仍由 setAiBusy 统一驱动');
+    // v2.19 B-批1 B4：原「顶栏未配置 title + openAiPane(); openAiConfig()」分支随钮退役 →
+    //   替身钉改判「openAiConfig() 仍存在且被 not-ready 分支/设置入口调达」（未配置引导零损失）。
+    ok(/function openAiConfig\(/.test(R) && /if \(!aiReady\(\)\)[^\n]*openAiConfig\(\);/.test(R)
+      && /el\('ai-cfg'\)\.addEventListener\('click'[\s\S]{0,80}?openAiConfig\(\)/.test(R),
+      '★ §B2（B4 替身钉）未配置引导能力仍在（openAiConfig 可达：not-ready 分支 + #ai-cfg 设置入口）');
     ok(/@keyframes ai-breath/.test(CSS) && /opacity:\s*0\.55/.test(CSS)
       && /var\(--motion-breath\)\s*var\(--ease-inout\)/.test(CSS),
       '★ §B3 呼吸动画走 Token（--motion-breath + --ease-inout，波谷 0.55）');
     ok(/mod && e\.shiftKey && e\.key\.toLowerCase\(\) === 'a'/.test(R) && /toggleAiPane\(\);/.test(R),
-      '★ §B4 Ctrl+Shift+A 注册（与顶栏钮 / btn-ai 同一 toggleAiPane）');
+      '★ §B4（B4 替身钉）Ctrl+Shift+A 注册（与 rail #ai-rail-ai / 命令面板同一 toggleAiPane）');
     // M5-a ★ 反向钉：§B5 原 FAB_ACTIONS 12 项 / AI 项换入 / active 跟随断言随 v2.16 M5-a #fab 退役删除。
     ok(!/const FAB_ACTIONS/.test(R) && !/act\.id === 'ai'\) on = aiPaneEl/.test(R),
       'M5-a §B5：renderer.js 无 FAB_ACTIONS / FAB ai 项 active 残留（#fab 退役）');
@@ -543,15 +545,22 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       '★ §B6 作用域降级②：无文档 → 通用问答（空上下文，只读）');
     ok(/AI 结果（只读）/.test(R) && /复制结果/.test(R) && /navigator\.clipboard\.writeText\(after\)/.test(R),
       '★ §B6 只读结果卡：只给「复制结果」不出「替换 / 插入」（红线：只读作用域无写入路径）');
-    ok(/你是通用问答助手/.test(R) && /s\.text \? \(instr \+ '\\n\\n---\\n\\n' \+ s\.text\) : instr/.test(R),
-      '§B6 通用问答：空上下文不带正文、系统提示语换问答口径');
+    ok(/你是通用问答助手/.test(R) && /\(s\.text && !generalQA\) \? \(instr \+ '\\n\\n---\\n\\n' \+ s\.text\) : instr/.test(R),
+      '§B6 通用问答：空上下文不带正文、系统提示语换问答口径（v2.19 B8-a：generalQA 含文档作用域空降级）');
 
     // ---- 块 A/B 负向对照（同 A-P4 手法：喂错值 → 谓词必须翻假）----
     console.log('  --- A-P4A/B 负向对照（断言非空壳自检） ---');
     negCtrl('软上限 120（红线）', R, (s) => /const FX_SOFT_CAP = 120;/.test(s), 'const FX_SOFT_CAP = 120;', 'const FX_SOFT_CAP = 999;');
     negCtrl('off 档短路', R, (s) => /fxLevelOf\(\) !== 'off'/.test(s), "fxLevelOf() !== 'off'", "fxLevelOf() !== 'rich'");
-    negCtrl('no-drag 豁免', CSS, (s) => /-webkit-app-region:\s*no-drag/.test(ruleIn(s, '#btn-ai-topbar')), 'no-drag', 'drag');
-    negCtrl('角标用 --warning', CSS, (s) => /var\(--warning\)/.test(ruleIn(s, '#btn-ai-topbar.ai-unset::after')), 'var(--warning)', 'var(--accent)');
+    // v2.19 B-批1 B4：#btn-ai-topbar 退役 → 原 no-drag negCtrl 锚改到替身选择器。
+    negCtrl('no-drag 豁免（替身：#topbar .no-drag）', CSS, (s) => /-webkit-app-region:\s*no-drag/.test(ruleIn(s, '#topbar .no-drag')), 'no-drag', 'drag');
+    // 反向钉自证（不用 negCtrl：锚不在源中无法做 split/join 篡改）——注入退役选择器须翻假。
+    {
+      const noAiSel = (s) => !/#btn-ai-topbar\b/.test(stripC(s));
+      const injected = stripC(CSS).replace('#topbar .no-drag {', '#btn-ai-topbar, #topbar .no-drag {');
+      ok(noAiSel(CSS) && !noAiSel(injected),
+        '负向对照·顶栏无 #btn-ai-topbar 残留（B4 反向：原样真 / 注入退役选择器后假）');
+    }
     negCtrl('呼吸波谷 0.55', CSS, (s) => /@keyframes ai-breath[\s\S]{0,120}?opacity:\s*0\.55/.test(s), 'opacity: 0.55', 'opacity: 1');
     // M5-a：negCtrl「FAB shortcuts 复活即红」随 FAB_ACTIONS 退役删除（该数据已不存在）。
     // C-13（走查清单 §1 块 C 收尾项）：入场摘类主体必须是 animationend 事件——
