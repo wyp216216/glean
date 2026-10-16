@@ -4590,7 +4590,13 @@ function syncModeSeg(m) {
 }
 // B8 inFlight 锁：thumb 动画（normal=200ms）期间再触发 → 静默忽略，不弹 toast（§15.4.2）
 let modeInFlight = false;
+// v2.19 B7（step1）：文档 mode 取值域归一 —— 唯一真源；非法值一律回落 'read'（现役二值 read/edit）。
+// 两个入口（requestMode / setMode）首行必经此函数，杜绝裸字符串直落状态。
+function normalizeMode(v) {
+  return v === 'read' || v === 'edit' ? v : 'read';
+}
 async function requestMode(m) {
+  m = normalizeMode(m);
   if (modeInFlight || m === mode) return;
   if (m === 'edit' && !currentRel) {
     toast('先选一篇文档再编辑');
@@ -4606,6 +4612,7 @@ async function requestMode(m) {
   }
 }
 async function setMode(m) {
+  m = normalizeMode(m);
   // v2.18 M4：待审态只允许在编辑态内结束（§H4：切阅读态拦截）
   if (inReview() && m !== 'edit') {
     toast('请先完成或放弃待审改动', true);
