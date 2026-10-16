@@ -23,10 +23,11 @@ const btnRandom = el('btn-random');
 // v2.16 M2-b2：顶栏左区「当前库文档总数」徽标（#npin）；值在 refresh() 里与 #dir-text 同源填。
 const npinEl = el('npin');
 const btnNewFile = el('btn-new-file');
-// v2.3 B8：原「编辑」单钮改为阅读/编辑分段滑块（06 §15.4）
+// v2.3 B8：原「编辑」单钮改为分段滑块（06 §15.4）；v2.19 B7：三段 [编辑, 预览, Markdown]
 const modeSegEl = el('mode-seg');
-const btnModeRead = el('btn-mode-read');
+const btnModePreview = el('btn-mode-preview');
 const btnModeEdit = el('btn-mode-edit');
+const btnModeMarkdown = el('btn-mode-markdown');
 const btnSave = el('btn-save');
 const btnToc = el('btn-toc');
 const btnExport = el('btn-export');
@@ -4580,21 +4581,23 @@ btnRandom.addEventListener('click', () => {
 
 // ===== 编辑模式 =====
 // v2.3 B8（06 §15.4）：分段滑块视觉由 syncModeSeg 呈现；setMode 只管状态与内容（业务零改动）。
+// v2.19 B7：三段 [编辑, 预览, Markdown]；active / title 逐段设（段序 = 位序 0/1/2）。
 function syncModeSeg(m) {
   if (!modeSegEl) return;
   modeSegEl.dataset.mode = m;
-  btnModeRead.classList.toggle('active', m !== 'edit');
-  btnModeEdit.classList.toggle('active', m === 'edit');
-  btnModeRead.title = m !== 'edit' ? '当前：阅读模式' : '切换到阅读模式';
-  btnModeEdit.title = m === 'edit' ? '当前：编辑模式' : '切换到编辑模式（Ctrl+E）';
+  if (btnModeEdit) { btnModeEdit.classList.toggle('active', m === 'edit'); btnModeEdit.title = m === 'edit' ? '当前：编辑模式' : '切换到编辑模式（Ctrl+E）'; }
+  if (btnModePreview) { btnModePreview.classList.toggle('active', m === 'preview'); btnModePreview.title = m === 'preview' ? '当前：预览模式' : '切换到预览模式'; }
+  if (btnModeMarkdown) { btnModeMarkdown.classList.toggle('active', m === 'markdown'); btnModeMarkdown.title = m === 'markdown' ? '当前：Markdown 源码' : '切换到 Markdown 源码（Ctrl+E 循环）'; }
 }
 // B8 inFlight 锁：thumb 动画（normal=200ms）期间再触发 → 静默忽略，不弹 toast（§15.4.2）
 let modeInFlight = false;
 // v2.19 B7（step1）：文档 mode 取值域归一 —— 唯一真源；非法值一律回落 'preview'（现役二值 preview/edit）。
 // 两个入口（requestMode / setMode）首行必经此函数，杜绝裸字符串直落状态。
 function normalizeMode(v) {
-  return v === 'preview' || v === 'edit' ? v : 'preview';
+  return v === 'preview' || v === 'edit' || v === 'markdown' ? v : 'preview';
 }
+// v2.19 B7（step4）：Ctrl+E 三档循环 preview → edit → markdown → preview（裁决 4）。
+const MODE_CYCLE = { preview: 'edit', edit: 'markdown', markdown: 'preview' };
 // v2.19 B7（step3）：文档模式两个具名谓词 —— 全仓禁裸判据（本文件仅此二处直接比较 mode）。
 //   isWritable()  可写档（编辑 / Markdown）：能保存、写入正文、有 CM 编辑器。
 //   isRichEdit()  富编辑档（仅编辑）：在可写之上叠全部「编辑增强」（斜杠 / 选区浮条 / 同步预览 /
@@ -4604,8 +4607,8 @@ function isRichEdit() { return mode === 'edit'; }
 async function requestMode(m) {
   m = normalizeMode(m);
   if (modeInFlight || m === mode) return;
-  if (m === 'edit' && !currentRel) {
-    toast('先选一篇文档再编辑');
+  if (m !== 'preview' && !currentRel) {
+    toast('先选一篇文档再切换编辑 / 源码模式');
     return;
   }
   modeInFlight = true;
@@ -4631,15 +4634,15 @@ async function setMode(m) {
     toast('已退出编辑，打字机定位已关闭');
   }
   mode = m;
-  // v2.9 P3（§E3 边界 3）：进编辑态即让位（Ctrl+E 与点「编辑」是同一路径）；回阅读态不自动抢回，
-  // 用户再点类型入口即重新接管——避免「切模式 / 开关预览」把总览反复弹进弹出。
-  if (m === 'edit' && overviewWant) overviewWant = false;
+  // v2.9 P3（§E3 边界 3）：进可写档（编辑 / Markdown）即让位（Ctrl+E 与点「编辑」是同一路径）；
+  // 回预览档不自动抢回，用户再点类型入口即重新接管——避免「切模式 / 开关预览」把总览反复弹进弹出。
+  if (isWritable() && overviewWant) overviewWant = false;
   syncModeSeg(m);
-  btnSave.classList.toggle('hidden', m !== 'edit');
-  editorEl.classList.toggle('hidden', m !== 'edit');
-  if (m === 'edit') cmRefresh(); // v2.12：CM 容器转可见后重测（display:none 期间量不到尺寸）
-  else closeFindBar(false);      // v2.12：离开编辑态即收起「文档内查找条」（不抢焦点，编辑器已不可见）
-  if (m !== 'edit') {
+  btnSave.classList.toggle('hidden', !isWritable());
+  editorEl.classList.toggle('hidden', !isWritable());
+  if (isWritable()) cmRefresh(); // v2.12：CM 容器转可见后重测（display:none 期间量不到尺寸）
+  else closeFindBar(false);      // v2.12：离开可写档即收起「文档内查找条」（不抢焦点，编辑器已不可见）
+  if (!isWritable()) {
     hideInsertPanel();
   }
   persist({ mode: m, syntaxHelp: settings.syntaxHelp });
@@ -4662,8 +4665,9 @@ async function setMode(m) {
   syncSlash();        // v2.16 M4-3：模式切换收口 / 斜杠菜单（非编辑态自然关闭）
   applyAiNarrow();    // v2.16 M5-b1 C3：模式切换改变「单栏判定量」（#content ↔ #editor）→ 重判窄窗
 }
-btnModeRead.addEventListener('click', (e) => { e.stopPropagation(); requestMode('preview'); });
 btnModeEdit.addEventListener('click', (e) => { e.stopPropagation(); requestMode('edit'); });
+btnModePreview.addEventListener('click', (e) => { e.stopPropagation(); requestMode('preview'); });
+btnModeMarkdown.addEventListener('click', (e) => { e.stopPropagation(); requestMode('markdown'); });
 
 editorEl.addEventListener('input', () => {
   markDirty();
@@ -4886,8 +4890,9 @@ const CMD_ITEMS = [
   { id: 'theme',        group: '顶栏', label: '主题',               hint: '',             alias: '主题 换肤 theme',          run: () => { const b = el('btn-theme'); if (b) b.click(); } },
   { id: 'sidebar',      group: '布局', label: '侧栏 三档切换',       hint: 'Ctrl+\\',      alias: '侧栏 侧边栏 sidebar',      run: () => toggleSidebar() },
   { id: 'topbar-fold',  group: '布局', label: '顶栏功能按钮 收/展', hint: '',             alias: '顶栏 功能按钮 折叠 fold',  run: () => { const b = el('btn-topbar-fold'); if (b) b.click(); } },
-  { id: 'mode-read',    group: '模式', label: '阅读模式',           hint: '',             alias: '阅读 模式 read',           run: () => { const b = el('btn-mode-read'); if (b) b.click(); } },
+  { id: 'mode-preview', group: '模式', label: '预览模式',           hint: '',             alias: '预览 阅读 模式 preview read', run: () => { const b = el('btn-mode-preview'); if (b) b.click(); } },
   { id: 'mode-edit',    group: '模式', label: '编辑模式',           hint: 'Ctrl+E',       alias: '编辑 模式 edit',           run: () => { const b = el('btn-mode-edit'); if (b) b.click(); } },
+  { id: 'mode-markdown', group: '模式', label: 'Markdown 源码',     hint: '',             alias: '源码 markdown md 源码模式', run: () => { const b = el('btn-mode-markdown'); if (b) b.click(); } },
   { id: 'view-tree',    group: '视图', label: '目录树视图',         hint: '',             alias: '目录树 树 tree',           run: () => setView('tree') },
   { id: 'view-list',    group: '视图', label: '列表视图',           hint: '',             alias: '列表 list',                run: () => setView('list') },
   { id: 'view-diary',   group: '视图', label: '日记',               hint: '',             alias: '日记 diary',               run: () => enterTypeView('diary') },
@@ -10517,7 +10522,7 @@ document.addEventListener('keydown', async (e) => {
   if (mod && e.key.toLowerCase() === 'e') {
     e.preventDefault();
     if (!currentRel) toast('先选一篇文档再编辑');
-    else await requestMode(isRichEdit() ? 'preview' : 'edit'); // B8：与点击同路径（§15.4.2）
+    else await requestMode(MODE_CYCLE[mode] || 'edit'); // v2.19 B7：三档循环 preview→edit→markdown→preview（裁决 4；与点击同路径 §15.4.2）
     return;
   }
   if (mod && e.key.toLowerCase() === 'f') {

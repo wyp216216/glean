@@ -262,7 +262,7 @@ ok(ren.indexOf('syncFabItems') < 0 && ren.indexOf('fabPlaceItems') < 0,
   // 块切片取 CMD_ITEMS（不用无锚正则跨块匹配 —— 本项目已踩过「无锚正则跨块匹配到别处同名」的坑）。
   const cmdBlock = (ren.match(/const CMD_ITEMS = \[[\s\S]*?\n\];/) || [''])[0];
   // 原 FAB 12 项动作 → 命令面板里的接替 id（逐条可核，不是「有面板就算数」）。
-  const fabCaps = ['save', 'mode-read', 'sidebar', 'theme', 'search', 'ai', 'diary-today',
+  const fabCaps = ['save', 'mode-preview', 'sidebar', 'theme', 'search', 'ai', 'diary-today',
     'random', 'new-file', 'zen', 'top', 'topbar-fold'];
   const miss = fabCaps.filter((id) => cmdBlock.indexOf("id: '" + id + "'") < 0);
   ok(cmdBlock.length > 0 && miss.length === 0,

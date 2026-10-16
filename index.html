@@ -52,10 +52,11 @@
       <!-- v2.16 M2-b2：列表开关（设计稿 .tb-ic「☰」）→ 点击复用 toggleSidebar()（renderer.js:11243），不复制逻辑 -->
       <button id="tb-sidebar-toggle" class="tb-ic" title="侧栏 三档切换（Ctrl+\）" aria-label="侧栏 三档切换">☰</button>
       <!-- v2.16 M2-b2：mode-seg 整块自 .tb-right 迁入左区第一组（设计稿 :1059「位置移入顶栏左区」），内部一字未动 -->
-      <div id="mode-seg" class="mode-seg" data-mode="preview" role="group" aria-label="阅读 / 编辑模式切换">
+      <div id="mode-seg" class="mode-seg" data-mode="preview" role="group" aria-label="编辑 / 预览 / Markdown 模式切换">
         <span class="mode-thumb"></span>
-        <button id="btn-mode-read" class="mode-opt active" title="阅读模式">阅读</button>
         <button id="btn-mode-edit" class="mode-opt" title="编辑模式（Ctrl+E）">编辑</button>
+        <button id="btn-mode-preview" class="mode-opt active" title="预览模式">预览</button>
+        <button id="btn-mode-markdown" class="mode-opt" title="Markdown 源码（Ctrl+E 循环）">Markdown</button>
       </div>
       <!-- v2.16 M4-1a：#btn-prev/#btn-next/#now-title 与第二个 .tb-sep 已整体迁出——导航/标题职责由
            #zen-bar 既有镜像三件套 #zen-prev/#zen-next/#zen-title 承接（早接线；M4-1a 起为唯一真源）。 -->
@@ -75,7 +76,7 @@
            TOPBAR_SECONDARY —— M2-b1 前「收起顶栏」（topbarCompact）从不隐藏它们。若放进托盘，
            会被托盘开合连带隐藏 → 默认（topbarCompact 默认 true）编辑态看不到「保存 / 预览」= 能力回退，
            且命令面板 CMD_ITEMS 并未覆盖这两个动作（无处兜底）。保持主行 = 与 M2-b1 前语义逐字一致。 -->
-      <button id="btn-preview" class="hidden" title="编辑同步预览（Ctrl+Shift+P）">预览</button>
+      <button id="btn-preview" class="hidden" title="编辑同步预览（Ctrl+Shift+P）">分栏预览</button>
       <button id="btn-save" class="hidden primary" title="保存（Ctrl+S）">保存</button>
       <!-- v2.19 B-批1 B4：顶栏常驻 AI 入口 #btn-ai-topbar 已退役（能力由 AI 面板折叠态 rail
            #ai-rail-ai + Ctrl+Shift+A + 命令面板 'ai' 项三重承接，零能力损失）。 -->

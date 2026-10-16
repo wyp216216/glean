@@ -367,7 +367,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   }
   ok(/overviewWant = isTypeView\(v\);/.test(R), 'setView 置 overviewWant = isTypeView(v)（进类型视图接管 / 回结构视图交还）');
   ok(/if \(!keepOverview\) overviewWant = false;/.test(R), '§E3 边界 1：openFile 用户主动打开 → 让位；keepOverview 内部补开不让位（§E2 启动恢复）');
-  ok(/if \(m === 'edit' && overviewWant\) overviewWant = false;/.test(R), '§E3 边界 3：Ctrl+E 进编辑即让位');
+  ok(/if \(isWritable\(\) && overviewWant\) overviewWant = false;/.test(R), '§E3 边界 3：进可写档（编辑 / Markdown）即让位');
   ok(/updateOverview\(\);\s*\n\s*await renderCurrent\(\)/.test(R) === false, '(信息) 让位先于 renderCurrent 的写法已按同帧合并处理');
   ok(/function ovCardOf\(key\)/.test(R) && !/\.ov-card\[data-key/.test(R),
     '按 key 找卡走 ovCardOf（class + dataset 比对，不依赖属性选择器）');

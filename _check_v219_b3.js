@@ -115,10 +115,42 @@ section('S3. 谓词拆分 isWritable() / isRichEdit()（step3 · 零行为变化
 }
 
 /* ==========================================================================
+ * §S4. 新增 markdown 档（step4）—— 三段 / 三值 / Ctrl+E 循环
+ * ========================================================================== */
+section('S4. 新增 markdown 档（step4 · 三段 / 三值 / 循环）');
+{
+  ok(/function normalizeMode[\s\S]{0,400}?'markdown'/.test(RNC) && /v === 'markdown'/.test(RNC),
+    'S4-0 ★ normalizeMode 白名单含 markdown（三值 edit/preview/markdown）');
+  ok(/id="btn-mode-edit"/.test(H) && /id="btn-mode-preview"/.test(H) && /id="btn-mode-markdown"/.test(H),
+    'S4-1 ★ #mode-seg 三段 button（edit / preview / markdown）');
+  ok(!/id="btn-mode-read"/.test(H), 'S4-2 旧 #btn-mode-read 已退役（无残留 id）');
+  {
+    const s0 = H.indexOf('id="mode-seg"');
+    const seg = H.slice(s0, H.indexOf('</div>', s0));
+    const iE = seg.indexOf('id="btn-mode-edit"'), iP = seg.indexOf('id="btn-mode-preview"'), iM = seg.indexOf('id="btn-mode-markdown"');
+    ok(iE >= 0 && iP > iE && iM > iP, 'S4-3 ★ 段序 = [编辑, 预览, Markdown]', 'e=' + iE + ' p=' + iP + ' m=' + iM);
+  }
+  ok(/\.mode-seg \.mode-thumb \{[\s\S]{0,240}?width:\s*calc\(100% \/ 3 - 2px\)/.test(S),
+    'S4-4 ★ .mode-thumb 宽 = calc(100% / 3 - 2px)（三等分，非 2 位硬编码）');
+  ok(/\.mode-seg\[data-mode='edit'\]\s*\.mode-thumb\s*\{[^}]*translateX\(0\)/.test(S)
+    && /\.mode-seg\[data-mode='preview'\]\s*\.mode-thumb\s*\{[^}]*translateX\(calc\(100% \+ 2px\)\)/.test(S)
+    && /\.mode-seg\[data-mode='markdown'\]\s*\.mode-thumb\s*\{[^}]*translateX\(calc\(200% \+ 4px\)\)/.test(S),
+    'S4-5 ★ .mode-thumb 三位（0=edit / 1=preview / 2=markdown）');
+  ok(!/\.mode-seg \.mode-thumb \{[\s\S]{0,240}?calc\(50% - 2px\)/.test(S),
+    'S4-6 无 2 位硬编码残留（50% - 2px 已退役）');
+  ok(/MODE_CYCLE\s*=\s*\{[^}]*preview:\s*'edit'[^}]*edit:\s*'markdown'[^}]*markdown:\s*'preview'/.test(RNC.replace(/\s+/g, ' ')),
+    'S4-7 ★ Ctrl+E 三档循环 preview→edit→markdown→preview（MODE_CYCLE 表）');
+  ok(/分栏预览/.test(R) || /分栏预览/.test(H), 'S4-8 #preview-pane/#btn-preview 文案改「分栏预览」');
+  ok(/btnPreview\.classList\.toggle\('hidden', !isRichEdit\(\)\)/.test(R),
+    'S4-9 ★ markdown 档隐藏 #btn-preview（判据 isRichEdit）');
+  ok(/id: 'mode-preview'/.test(R) && !/id: 'mode-read'/.test(RNC),
+    'S4-10 CMD_ITEMS 模式项改名 mode-read → mode-preview');
+}
+
+/* ==========================================================================
  * §G. 同名异义守卫 —— 文档 mode 用 preview，AI 风险域仍用 read（正向双钉）
  * ========================================================================== */
-section('G. 同名异义守卫（文档 mode=preview × AI 风险域=read 共存）');
-{
+section('G. 同名异义守卫（文档 mode=preview × AI 风险域=read 共存）');{
   ok(/const AI_TOOL_RISK_LEVELS = \['read', 'write', 'network', 'danger'\];/.test(R),
     'G-0 ★ AI_TOOL_RISK_LEVELS 仍含 \'read\'（禁动）');
   ok(/if \(lv === 'read'\)/.test(R), 'G-1 AI 风险判定 if (lv === \'read\') 保留');
@@ -159,6 +191,17 @@ section('Z. 有牙自证（原样 PASS / 变异 FAIL）');
   hasTeeth('S3-5 全仓零裸 mode-edit 判据',
     (src) => cnt(codeOnly(src), "mode === 'edit'") === 1,
     R, repAll(R, "function isRichEdit() { return mode === 'edit'; }", "function isRichEdit() { return mode === 'edit' || mode === 'edit'; }"));
+
+  // step4：三段 / 三值 / 循环
+  hasTeeth('S4-0 归一白名单含 markdown',
+    (src) => /function normalizeMode[\s\S]{0,400}?'markdown'/.test(codeOnly(src)) && /v === 'markdown'/.test(codeOnly(src)),
+    R, repAll(R, "v === 'markdown'", "v === 'md'"));
+  hasTeeth('S4-5 thumb 三位',
+    (src) => /\.mode-seg\[data-mode='markdown'\]\s*\.mode-thumb\s*\{[^}]*translateX\(calc\(200% \+ 4px\)\)/.test(src),
+    S, repAll(S, "translateX(calc(200% + 4px))", "translateX(calc(100% + 2px))"));
+  hasTeeth('S4-7 Ctrl+E 三档循环',
+    (src) => /MODE_CYCLE\s*=\s*\{[^}]*preview:\s*'edit'[^}]*edit:\s*'markdown'[^}]*markdown:\s*'preview'/.test(codeOnly(src).replace(/\s+/g, ' ')),
+    R, repAll(R, "markdown: 'preview'", "markdown: 'edit'"));
 }
 
 console.log('\n============================================');

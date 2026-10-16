@@ -267,8 +267,8 @@ const Hh = stripHtmlC(HTML);
   ok(/e\.key === 'Enter'\) \{ e\.preventDefault\(\); e\.stopPropagation\(\); findStep\(e\.shiftKey \? -1 : 1\)/.test(Rs),
     'Enter=下一处 / Shift+Enter=上一处');
   ok(/if \(findOpen\) \{ closeFindBar\(\); return; \}/.test(Rs), 'Esc 关闭查找条（document 级统一分支）');
-  ok(/if \(m === 'edit'\) cmRefresh\(\);[\s\S]{0,40}?else closeFindBar\(false\)/.test(Rs),
-    '离开编辑态自动收起（且不抢焦点 —— closeFindBar(false)）');
+  ok(/if \(isWritable\(\)\) cmRefresh\(\);[\s\S]{0,40}?else closeFindBar\(false\)/.test(Rs),
+    '离开可写档自动收起（且不抢焦点 —— closeFindBar(false)）');
   ok(/if \(findOpen\) scheduleFindRun\(\);/.test(Rs), '文档变化时查找命中联动重算');
   ok(/if \(mt\[0\]\.length === 0\) re\.lastIndex\+\+/.test(Rs), '空匹配防死循环（lastIndex 前进）');
   ok(/findMatches\.length >= FIND_MAX/.test(Rs) && /const FIND_MAX = 3000;/.test(Rs), '命中上限保险阀 FIND_MAX');

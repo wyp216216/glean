@@ -299,7 +299,7 @@ function mkEl(id) {
     const GUARD_RE = /if \(aiPaneEl && aiPaneEl\.classList\.contains\('open'\)\) renderAiScope\(\);/;
     const cases = [
       ['setView（切视图）', 'function setView(v) {', 'function enterTypeView(key) {', 800],
-      ['setMode（切编辑/阅读）', 'async function setMode(m) {', 'btnModeRead.addEventListener', 800],
+      ['setMode（切模式）', 'async function setMode(m) {', 'btnModeEdit.addEventListener', 800],
       ['openFile（切文档）', 'async function openFile(rel, keepOverview) {', 'let lastDocEnterAt', 800],
     ];
     for (const [who, a, b, floor] of cases) {

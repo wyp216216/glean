@@ -3583,19 +3583,24 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   top: 1px;
   bottom: 1px;
   left: 1px;
-  width: calc(50% - 2px);
+  width: calc(100% / 3 - 2px); /* v2.19 B7：三段等分（原 2 位 50% - 2px 已退役） */
   background: var(--bg);
   border: 1px solid var(--line);
   border-radius: 5px;
   box-shadow: 0 1px 4px var(--shadow);
   transition: transform var(--motion-normal) var(--ease-inout);
 }
-.mode-seg[data-mode='edit'] .mode-thumb { transform: translateX(calc(100% + 2px)); }
+/* v2.19 B7：thumb 三位（段序 [编辑, 预览, Markdown] = 位序 0/1/2）；步进 = 100% + 2px */
+.mode-seg[data-mode='edit'] .mode-thumb { transform: translateX(0); }
+.mode-seg[data-mode='preview'] .mode-thumb { transform: translateX(calc(100% + 2px)); }
+.mode-seg[data-mode='markdown'] .mode-thumb { transform: translateX(calc(200% + 4px)); }
 .mode-seg .mode-opt {
   position: relative;
   z-index: 1;
-  min-width: 52px;
-  padding: 0 10px;
+  flex: 1 1 0;      /* v2.19 B7：三段等宽（thumb 三等分才能逐段对齐） */
+  min-width: 58px;
+  padding: 0 8px;
+  text-align: center;
   border: none;
   background: transparent;
   color: var(--text-dim);
