@@ -498,6 +498,49 @@ function createToolRegistry(opts) {
     }
   }
 
+  /**
+   * v2.19 出包前修（⑦ 校验误伤 v2.18 行为回归）：**先归一再校验**。
+   *   v2.18 无 schema 校验，handler 自己 Number()/Boolean() 兜底 → 形如 {"limit":"5"} 能跑；
+   *   v2.19 A 批 A 引入严格 typeof 校验后 "5" 被拒 = 行为回归。
+   *   修法：**仅在 schema 声明类型为 number/integer/boolean 时**把对应形态的字符串归一为原值，
+   *   然后对**归一后的值**做严格校验，并把归一后的 args 交给 gate/handler。
+   *   ★ 只放宽「数值/布尔形态的字符串」；string 类型保持严格（{"path":123} 继续拒）。
+   *   ★ 归一放在校验**之前**（而非放宽 matchesType）——否则 "5" 会绕过 enum 等在原值上的判断；
+   *     归一后 enum 在真实值上判，语义正确。
+   */
+  function coerceScalar(v, schema) {
+    const t = (schema && schema.type);
+    const types = (t === undefined) ? [] : (Array.isArray(t) ? t : [t]);
+    if (types.indexOf('number') >= 0 || types.indexOf('integer') >= 0) {
+      if (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v))) return Number(v);
+    }
+    if (types.indexOf('boolean') >= 0) {
+      if (v === 'true') return true;
+      if (v === 'false') return false;
+    }
+    return v;
+  }
+  /** 按 schema 递归归一（object 分支返回**新对象**，不改调用方入参）；无 properties 的 object 分支原样返回 */
+  function coerceNode(v, schema) {
+    if (!schema || typeof schema !== 'object') return v;
+    if (v !== null && typeof v === 'object' && !Array.isArray(v)) {
+      const props = (schema.properties && typeof schema.properties === 'object') ? schema.properties : null;
+      if (!props) return v;
+      const out = Object.assign({}, v);
+      for (const key of Object.keys(out)) {
+        if (Object.prototype.hasOwnProperty.call(props, key)) out[key] = coerceNode(out[key], props[key]);
+      }
+      return out;
+    }
+    return coerceScalar(v, schema);
+  }
+  /** coerceArgs(tool, args) -> 归一后的 args（缺省 paramsSchema 时原样返回，行为与改前逐字节一致） */
+  function coerceArgs(tool, args) {
+    if (!tool || !tool.paramsSchema || typeof tool.paramsSchema !== 'object') return args;
+    if (args === null || typeof args !== 'object' || Array.isArray(args)) return args;
+    return coerceNode(args, tool.paramsSchema);
+  }
+
   /** 递归校验；返回错误说明字符串，或 null 表示通过 */
   function validateNode(v, schema, path) {
     if (!schema || typeof schema !== 'object') return null;
@@ -575,6 +618,9 @@ function createToolRegistry(opts) {
     // v2.19 A 批 A · ⑦：参数 schema 校验（在审批闸门**之前**）——参数不合法直接拒绝执行，
     //   不进 handler、不弹审批（对无效请求不浪费用户一次审批交互）。
     //   缺省 paramsSchema → validateArgs 返回 null（放行，行为与改前一致）。
+    // v2.19 出包前修：先归一再校验 —— 兼容 v2.18「handler 自兜底」宽入（{"limit":"5"} 归一为 5），
+    //   对归一**后**的值严格校验；归一后的 args 一路交给 gate 与 handler。
+    parsed.args = coerceArgs(tool, parsed.args);
     const argErr = validateArgs(tool, parsed.args);
     if (argErr) {
       return { ok: false, error: argErr, denied: false, ms: Date.now() - started };

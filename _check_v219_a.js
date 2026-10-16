@@ -186,6 +186,47 @@ section('A. ⑦ paramsSchema 注册与校验（tools/registry.js）');
     const apBad = await reg2.execute({ function: { name: 'x__append', arguments: '{}' } }, { gate: () => true });
     ok(apBad.ok === false && apCalled === 0, 'A9 ★ 端到端：漏必填 → 拒绝且不进 handler');
   }
+
+  // A10（v2.19 出包前修 · ⑦ 校验误伤回归）：**先归一再校验**
+  //   由来：v2.18 无 schema 校验、handler 自己 Number() 兜底，{"limit":"5"} 能跑；
+  //   v2.19 A 批 A 引入严格 typeof 后 "5" 被拒 = 行为回归。修法 = 归一再校验。
+  {
+    // ① {"limit":"5"}（number schema）须通过，且 handler 拿到的是归一后的 number 5
+    let got = null;
+    const reg = createToolRegistry({ diag: () => {} });
+    reg.register({
+      id: 'mcp.t.coerce', source: 'mcp', serverId: 't',
+      handler: async (a) => { got = a; return { content: [{ type: 'text', text: 'ok' }] }; },
+      paramsSchema: { type: 'object', properties: { limit: { type: 'number' } } },
+    });
+    const r = await reg.execute({ function: { name: 'mcp__t__coerce', arguments: JSON.stringify({ limit: '5' }) } }, GATE);
+    ok(r.ok === true, 'A10 ★ {"limit":"5"} 通过（v2.18 行为回归已修）', JSON.stringify(r.error || ''));
+    ok(got && got.limit === 5 && typeof got.limit === 'number', 'A10 ★ handler 拿到归一后的 number 5', 'got=' + JSON.stringify(got));
+    // ② boolean 形态字符串归一
+    let gb = null;
+    const regb = createToolRegistry({ diag: () => {} });
+    regb.register({
+      id: 'mcp.t.bcoerce', source: 'mcp', serverId: 't',
+      handler: async (a) => { gb = a; return { content: [{ type: 'text', text: 'ok' }] }; },
+      paramsSchema: { type: 'object', properties: { fulltext: { type: 'boolean' } } },
+    });
+    const rb = await regb.execute({ function: { name: 'mcp__t__bcoerce', arguments: JSON.stringify({ fulltext: 'true' }) } }, GATE);
+    ok(rb.ok === true && gb && gb.fulltext === true, 'A10 ★ {"fulltext":"true"} 归一为 boolean true 并通过', 'got=' + JSON.stringify(gb));
+    // ③ 反向钉：object 传给 number 仍拒（归一只放宽字符串形态，不放宽类型）
+    const badObj = await reg.execute({ function: { name: 'mcp__t__coerce', arguments: JSON.stringify({ limit: { a: 1 } }) } }, GATE);
+    ok(badObj.ok === false && /参数/.test(badObj.error), 'A10 ★ object 传给 number 仍拒', JSON.stringify(badObj.error));
+    // ④ 反向钉：非数值字符串传给 number 仍拒
+    const badStr = await reg.execute({ function: { name: 'mcp__t__coerce', arguments: JSON.stringify({ limit: 'abc' }) } }, GATE);
+    ok(badStr.ok === false && /参数/.test(badStr.error), 'A10 ★ "abc" 传给 number 仍拒', JSON.stringify(badStr.error));
+    // ⑤ string 类型保持严格：{"path":123} 继续拒
+    const regs = createToolRegistry({ diag: () => {} });
+    regs.register({
+      id: 'mcp.t.pathstrict', source: 'mcp', serverId: 't', handler: d,
+      paramsSchema: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
+    });
+    const badPath = await regs.execute({ function: { name: 'mcp__t__pathstrict', arguments: JSON.stringify({ path: 123 }) } }, GATE);
+    ok(badPath.ok === false && /参数/.test(badPath.error), 'A10 ★ string 保持严格：{"path":123} 仍拒', JSON.stringify(badPath.error));
+  }
 }
 
 // ==========================================================================
@@ -511,6 +552,9 @@ section('F. 有牙自证（变异必须翻红）');
   // F4：⑦ 拒绝文案带「参数」前缀（去掉前缀即翻红）
   hasTeeth('F4 拒绝文案锚', (s) => /'工具参数不合法：'/.test(s),
     REG, repAll(REG, "'工具参数不合法：'", "'BAD：'"));
+  // F4b（v2.19 出包前修）：先归一再校验的接入锚（去掉 coerceArgs 调用即翻红 → A10 行为亦随之翻红）
+  hasTeeth('F4b execute 接入 coerceArgs（先归一再校验）', (s) => /parsed\.args = coerceArgs\(tool, parsed\.args\);/.test(s),
+    REG, repAll(REG, 'parsed.args = coerceArgs(tool, parsed.args);', '/* coerce removed */;'));
   // F5：⑯ loop 路径接入重试包装（改回裸 streamOnce 即翻红）
   hasTeeth('F5 loop 接入 streamOnceWithRetry', (s) => /streamOnceWithRetry\(reqId, c, key, url, sendMessages/.test(s),
     AIX, repAll(AIX, 'streamOnceWithRetry(reqId, c, key, url, sendMessages', 'streamOnce(reqId, c, key, url, sendMessages'));
