@@ -2274,6 +2274,8 @@ statusShortcutsEl.addEventListener('click', (e) => {
 // 关闭：closeFloat 统一走 .is-closing（fast 档，修正 #2）；状态/Promise 同步先行，动画只管视觉。
 // 环境无 AnimationEvent（探针/老内核）或减弱动效 → 直接隐藏，零等待（探针断言依赖同步可见性）。
 // gen 计数：关闭动画进行中再次打开时旧关闭作废，防「新开的浮层被旧关闭藏掉」。
+// ★ 自增纪律（v2.19 修）：只有**真发起一次新关闭**的调用（及 cancelClose 的真·新开）才配自增 __closeGen；
+//   重入关闭（动画进行中再 closeFloat）**自增前即早返回、不得改 gen**，否则在飞的 finish 因 gen 失配而 return → 遮罩卡留。
 function cancelClose(elm) {
   if (!elm) return;
   elm.__closing = false;
@@ -2287,11 +2289,26 @@ function playOpen(elm, slow) {
   void elm.offsetWidth; // 强制 reflow 重启动画
   elm.classList.add(slow ? 'anim-pop-slow' : 'anim-pop');
 }
+/* v2.19_B8F_CLOSEFLOAT_BEGIN */
 function closeFloat(elm, onDone, extraEls) {
   if (!elm) return;
+  const extras = Array.isArray(extraEls) ? extraEls.filter(Boolean) : [];
+  // 已关闭：幂等收尾（清 is-closing / 补 hidden / 清 extras / 调 onDone），**不占新 gen**。
+  //   原实现依赖 finish() 跑这段；重排到 gen 自增之前后此处拿不到 finish，故把幂等副作用显式写出（onDone 不可漏）。
+  if (elm.classList.contains('hidden')) {
+    elm.__closing = false;
+    elm.classList.remove('is-closing');
+    elm.classList.add('hidden');
+    for (const x of extras) x.classList.remove('is-closing');
+    if (onDone) onDone();
+    return;
+  }
+  // ★ 重入早返回必须早于 __closeGen 自增：__closeGen 是「接管凭据」，只有真发起一次新关闭的调用才配自增。
+  //   重入调用什么都没接管，若先自增会把在飞的 finish 判成「陈旧」（__closeGen !== gen）→ 遮罩永不 .hidden。
+  //   （v2.19 修复的既有缺陷：openModal OK 分支 closeModal() + 调用点再 closeModal() 双关闭触发本重入。）
+  if (elm.__closing) return;
   const gen = (elm.__closeGen || 0) + 1;
   elm.__closeGen = gen;
-  const extras = Array.isArray(extraEls) ? extraEls.filter(Boolean) : [];
   const finish = () => {
     if (elm.__closeGen !== gen) return; // 已被新的打开/关闭接管
     elm.__closing = false;
@@ -2300,8 +2317,6 @@ function closeFloat(elm, onDone, extraEls) {
     for (const x of extras) x.classList.remove('is-closing');
     if (onDone) onDone();
   };
-  if (elm.classList.contains('hidden')) { finish(); return; }
-  if (elm.__closing) return; // 关闭动画进行中防重入（§15.2.4）
   if (typeof window.AnimationEvent !== 'function' || motionReduce()) { finish(); return; }
   elm.__closing = true;
   elm.classList.add('is-closing');
@@ -2316,6 +2331,7 @@ function closeFloat(elm, onDone, extraEls) {
     finish();
   });
 }
+/* v2.19_B8F_CLOSEFLOAT_END */
 // 浮层 transform-origin 四方位（§15.2.4）：按触发钮相对浮层的方位落 origin，使 scale 从触发钮方向展开
 // （钮在浮层下方 → origin 取浮层底边 100%，视觉从钮处长出；无法判定 → 50%/50%）。
 function setOrigin(elm, trigger) {
@@ -4855,12 +4871,30 @@ function showInsertPanel() {
     }
   }
   insertPanelEl.classList.remove('hidden');
-  const r = el('btn-insert').getBoundingClientRect();
+  /* v2.19_B8I_INSERTANCHOR_BEGIN */
+  // ★ v2.19 顺手修（v2.16 M4-4 遗留）：原代码锚在 `el('btn-insert')`（「插入 ▾」钮），该钮已在
+  //   v2.16 M4-4 摘除（能力改由 Ctrl+K 命令面板「插入」组承接）→ `el('btn-insert')` **恒为 null**：
+  //   下一行 `getBoundingClientRect()` 抛 TypeError，`setOrigin(...)` 再抛一次；抛点之后的
+  //   「定位 + origin」整段被跳过 —— 面板能显示，但位置/朝向恒为初始值，且**每次调用都抛**。
+  //   现**已无 DOM 触发钮可锚**，故按 team-lead 裁定取「可判定的回退锚」（不用兜底空对象——
+  //   那会保留一个永远指向不存在节点的假锚，掩盖「触发钮已删」这一事实）：
+  //     ① 优先 `document.activeElement`：经命令面板 / 斜杠菜单触发时焦点仍在触发源上，朝向即指向它；
+  //     ② 焦点缺失（body / html / 零面积）→ `insertAnchor = null`：跳过 setOrigin（其内部本就有
+  //        `!trigger` 早返回，走 CSS 默认 50%/50%），定位退化为视口左上安全区。
+  const insertAnchor = (function () {
+    const ae = document.activeElement;
+    if (!ae || ae === document.body || ae === document.documentElement) return null;
+    if (typeof ae.getBoundingClientRect !== 'function') return null;
+    const ar = ae.getBoundingClientRect();
+    return (ar.width > 0 && ar.height > 0) ? ae : null;
+  })();
+  const r = insertAnchor ? insertAnchor.getBoundingClientRect() : { left: 12, right: 12, bottom: 44 };
   const maxY = window.innerHeight - insertPanelEl.offsetHeight - 10;
   insertPanelEl.style.left = Math.max(10, Math.min(r.left, window.innerWidth - insertPanelEl.offsetWidth - 10)) + 'px';
   insertPanelEl.style.top = Math.max(10, Math.min(r.bottom + 6, maxY)) + 'px';
-  playOpen(insertPanelEl); // B4：浮层级淡入 + origin 对准触发钮
-  setOrigin(insertPanelEl, el('btn-insert'));
+  playOpen(insertPanelEl); // B4：浮层级淡入 + origin 对准触发源（无触发源则走 CSS 默认 origin）
+  if (insertAnchor) setOrigin(insertPanelEl, insertAnchor);
+  /* v2.19_B8I_INSERTANCHOR_END */
 }
 
 // v2.16 M4-4：`#btn-insert`（插入 ▾）鼠标入口已删 —— 能力改由 Ctrl+K 命令面板「插入」组承接（见下方 CMD_ITEMS）。
