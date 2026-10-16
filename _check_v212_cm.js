@@ -210,7 +210,7 @@ const Hh = stripHtmlC(HTML);
   ok(bZ.length > 0 && /toggleZen\(\)/.test(bZ), 'Ctrl+Shift+Z → toggleZen（无干扰新键位）');
   ok(bZ.length > 0 && !/ensureSideToolsOpen/.test(bZ), 'Ctrl+Shift+Z 不兼做全库搜索（职责单一）');
   ok(bF.length > 0 && /openFindBar\(\)/.test(bF), 'Ctrl+F → openFindBar（文档内查找）');
-  ok(bF.length > 0 && /await requestMode\('edit'\)/.test(bF) && /if \(mode !== 'edit'\)/.test(bF),
+  ok(bF.length > 0 && /await requestMode\('edit'\)/.test(bF) && /if \(!isWritable\(\)\)/.test(bF),
     'Ctrl+F 阅读态**自动切编辑态**（§C1：await requestMode(\'edit\')，非「弹提示等用户再按 Ctrl+E」）');
   ok(bF.length > 0 && !/ensureSideToolsOpen/.test(bF), 'Ctrl+F 分支不再回落到侧栏搜索（同键单一心智）');
   ok(/function openFindBar\([\s\S]{0,900}?findInputEl\.focus\(\);[\s\S]{0,40}?findInputEl\.select\(\);/.test(Rs),
@@ -267,8 +267,8 @@ const Hh = stripHtmlC(HTML);
   ok(/e\.key === 'Enter'\) \{ e\.preventDefault\(\); e\.stopPropagation\(\); findStep\(e\.shiftKey \? -1 : 1\)/.test(Rs),
     'Enter=下一处 / Shift+Enter=上一处');
   ok(/if \(findOpen\) \{ closeFindBar\(\); return; \}/.test(Rs), 'Esc 关闭查找条（document 级统一分支）');
-  ok(/if \(m === 'edit'\) cmRefresh\(\);[\s\S]{0,40}?else closeFindBar\(false\)/.test(Rs),
-    '离开编辑态自动收起（且不抢焦点 —— closeFindBar(false)）');
+  ok(/if \(isWritable\(\)\) cmRefresh\(\);[\s\S]{0,40}?else closeFindBar\(false\)/.test(Rs),
+    '离开可写档自动收起（且不抢焦点 —— closeFindBar(false)）');
   ok(/if \(findOpen\) scheduleFindRun\(\);/.test(Rs), '文档变化时查找命中联动重算');
   ok(/if \(mt\[0\]\.length === 0\) re\.lastIndex\+\+/.test(Rs), '空匹配防死循环（lastIndex 前进）');
   ok(/findMatches\.length >= FIND_MAX/.test(Rs) && /const FIND_MAX = 3000;/.test(Rs), '命中上限保险阀 FIND_MAX');

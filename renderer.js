@@ -23,10 +23,11 @@ const btnRandom = el('btn-random');
 // v2.16 M2-b2：顶栏左区「当前库文档总数」徽标（#npin）；值在 refresh() 里与 #dir-text 同源填。
 const npinEl = el('npin');
 const btnNewFile = el('btn-new-file');
-// v2.3 B8：原「编辑」单钮改为阅读/编辑分段滑块（06 §15.4）
+// v2.3 B8：原「编辑」单钮改为分段滑块（06 §15.4）；v2.19 B7：三段 [编辑, 预览, Markdown]
 const modeSegEl = el('mode-seg');
-const btnModeRead = el('btn-mode-read');
+const btnModePreview = el('btn-mode-preview');
 const btnModeEdit = el('btn-mode-edit');
+const btnModeMarkdown = el('btn-mode-markdown');
 const btnSave = el('btn-save');
 const btnToc = el('btn-toc');
 const btnExport = el('btn-export');
@@ -457,7 +458,7 @@ function openFindBar() {
   runFind(false);
 }
 // refocus !== false 时把焦点收回编辑器（Esc / 点 ✕ 关闭的惯例）；
-// 离开编辑态（setMode('read')）由调用点传 false —— 那时编辑器已不可见，抢焦点会打断阅读。
+// 离开编辑态（setMode('preview')）由调用点传 false —— 那时编辑器已不可见，抢焦点会打断阅读。
 function closeFindBar(refocus) {
   if (!findBarEl) return;
   const wasOpen = findOpen;
@@ -536,7 +537,7 @@ window.addEventListener('unhandledrejection', (e) => {
 });
 
 // ===== 状态 =====
-let settings = { theme: 'auto', fontSize: 16, lineHeight: 2, mode: 'read', sidebarView: 'tree', syntaxHelp: true, scroll: {},
+let settings = { theme: 'auto', fontSize: 16, lineHeight: 2, mode: 'preview', sidebarView: 'tree', syntaxHelp: true, scroll: {},
   // v2.2 渲染层新增（真正的默认值由主进程 loadSettings 兜底下发，此处仅为 init 前的访问安全）
   tagSelection: {},                                             // { [libraryId]: tagId | '' } 标签跨库记忆（§14.5）
   sidebarCollapsed: false, topbarCollapsed: false,              // v2.4 C1/C2 界面收纳
@@ -565,7 +566,7 @@ let currentRaw = '';
 let dirty = false;
 // v2.16 M4-1a：当前文档标题的单一真源（原由顶栏 #now-title 承担）。renderCurrent 写、updateZenBar 落到 #zen-title。
 let currentTitle = '';
-let mode = 'read';
+let mode = 'preview';
 let view = 'tree';
 let currentType = '';
 const expanded = new Set();
@@ -1246,7 +1247,7 @@ function renderThemePanel() {
   // 打字机：仅编辑模式（02 §3.2.4）
   secReader.body.appendChild(
     chkControl('打字机定位（仅编辑模式）', settings.typewriter, (v) => setTypewriter(v),
-      mode !== 'edit', '仅编辑模式生效')
+      !isRichEdit(), '仅编辑模式生效')
   );
 
   // 重置链：自定义态才出现（02 §3.2.7）
@@ -1489,7 +1490,7 @@ function setPaperCenter(v) {
 // 阅读形式生效态自检：把当前「维度 → 实际生效值」回报给用户，
 // 避免再出现「点了没反应但也不知道为什么」的黑盒体验（02 §7.4 可见性要求）。
 function reportReadingState() {
-  if (mode !== 'read') {
+  if (isWritable()) {
     toast('阅读形式仅在阅读模式下生效，先切到阅读模式', true);
     return;
   }
@@ -1727,11 +1728,11 @@ function enforcePreviewWidth() {
 }
 function applyPreview() {
   enforcePreviewWidth();
-  const want = mode === 'edit' && !!settings.previewOn && previewAvailable();
+  const want = isRichEdit() && !!settings.previewOn && previewAvailable();
   document.body.dataset.preview = want ? 'on' : 'off';
   previewPaneEl.classList.toggle('hidden', !want);
-  btnPreview.classList.toggle('hidden', mode !== 'edit'); // 仅编辑模式显示（与「保存」同规则）
-  btnPreview.classList.toggle('active', !!settings.previewOn && mode === 'edit');
+  btnPreview.classList.toggle('hidden', !isRichEdit()); // 仅编辑模式显示（与「保存」同规则）
+  btnPreview.classList.toggle('active', !!settings.previewOn && isRichEdit());
   btnPreview.title = previewAvailable()
     ? '编辑同步预览（Ctrl+Shift+P）'
     : '窗口过窄，预览不可用（需阅读区 ≥720px）';
@@ -2793,7 +2794,7 @@ const OV_EMPTY_TEXT = {
 
 // §E3 边界 1/3：接管仅发生在「进入内容类型视图 + 阅读态 + 未主动打开文档 + 非 zen + 非脑图」
 function ovTakeover() {
-  return !!overviewWant && isTypeView(view) && mode === 'read' && !mindmapOpen && !zenActive();
+  return !!overviewWant && isTypeView(view) && !isWritable() && !mindmapOpen && !zenActive();
 }
 function ovVisible() { return !!overviewEl && !overviewEl.classList.contains('hidden'); }
 function ovRangeOf(c) { return ovRangeSel[c.key] || c.def || 0; }
@@ -3213,7 +3214,7 @@ function hideOverview() {
   overviewType = '';
   overviewData = null;
   overviewLoading = false;
-  if (mindmapOpen || mode === 'edit') return; // 编辑 / 脑图通道各管各的右侧，不在此插手
+  if (mindmapOpen || isWritable()) return; // 编辑 / 脑图通道各管各的右侧，不在此插手
   if (currentRel) {
     contentEl.classList.remove('hidden');
     emptyEl.style.display = 'none';
@@ -4475,7 +4476,7 @@ async function renderCurrent() {
   if (!currentRel) { updateMindmapBtn(); return; }
   if (mindmapOpen) closeMindmap(); // v2.4 F2：切换文档/模式时退出脑图，回到正常渲染
 
-  if (mode === 'edit') {
+  if (isWritable()) {
     editorEl.value = currentRaw;
     editorEl.classList.remove('hidden');
     cmRefresh();              // v2.12：CM 容器转可见后重测（与下面 rAF 滚动恢复同帧队列）
@@ -4545,7 +4546,7 @@ function updateStatus() {
     statusCountEl.textContent = '';
     return;
   }
-  const text = mode === 'edit' ? editorEl.value : currentRaw;
+  const text = isWritable() ? editorEl.value : currentRaw;
   const chars = text.replace(/\s/g, '').length;
   const cjk = (text.match(/[\u4e00-\u9fa5]/g) || []).length;
   const lines = text.split('\n').length;
@@ -4580,20 +4581,36 @@ btnRandom.addEventListener('click', () => {
 
 // ===== 编辑模式 =====
 // v2.3 B8（06 §15.4）：分段滑块视觉由 syncModeSeg 呈现；setMode 只管状态与内容（业务零改动）。
+// v2.19 B7：三段 [编辑, 预览, Markdown]；active / title 逐段设（段序 = 位序 0/1/2）。
 function syncModeSeg(m) {
   if (!modeSegEl) return;
   modeSegEl.dataset.mode = m;
-  btnModeRead.classList.toggle('active', m !== 'edit');
-  btnModeEdit.classList.toggle('active', m === 'edit');
-  btnModeRead.title = m !== 'edit' ? '当前：阅读模式' : '切换到阅读模式';
-  btnModeEdit.title = m === 'edit' ? '当前：编辑模式' : '切换到编辑模式（Ctrl+E）';
+  if (btnModeEdit) { btnModeEdit.classList.toggle('active', m === 'edit'); btnModeEdit.title = m === 'edit' ? '当前：编辑模式' : '切换到编辑模式（Ctrl+E）'; }
+  if (btnModePreview) { btnModePreview.classList.toggle('active', m === 'preview'); btnModePreview.title = m === 'preview' ? '当前：预览模式' : '切换到预览模式'; }
+  if (btnModeMarkdown) { btnModeMarkdown.classList.toggle('active', m === 'markdown'); btnModeMarkdown.title = m === 'markdown' ? '当前：Markdown 源码' : '切换到 Markdown 源码（Ctrl+E 循环）'; }
 }
 // B8 inFlight 锁：thumb 动画（normal=200ms）期间再触发 → 静默忽略，不弹 toast（§15.4.2）
 let modeInFlight = false;
+// v2.19 B7（step1）：文档 mode 取值域归一 —— 唯一真源；非法值一律回落 'preview'（现役二值 preview/edit）。
+// 两个入口（requestMode / setMode）首行必经此函数，杜绝裸字符串直落状态。
+function normalizeMode(v) {
+  return v === 'preview' || v === 'edit' || v === 'markdown' ? v : 'preview';
+}
+// v2.19 B7（step4）：Ctrl+E 三档循环 preview → edit → markdown → preview（裁决 4）。
+const MODE_CYCLE = { preview: 'edit', edit: 'markdown', markdown: 'preview' };
+// v2.19 B7（step3）：文档模式两个具名谓词 —— 全仓禁裸判据（本文件仅此二处直接比较档位值）。
+//   isWritable(m = mode)  可写档（编辑 / Markdown）：能保存、写入正文、有 CM 编辑器。
+//     ★ 参数化：入参 m 也走同一真源 —— requestMode 里判「目标档是否可写」时用 isWritable(m)，
+//       将来加第四档只改这一处，不会漏掉入参侧（B7 收口 ③）。
+//   isRichEdit()  富编辑档（仅编辑）：在可写之上叠全部「编辑增强」（斜杠 / 选区浮条 / 同步预览 /
+//                 语法提示 / 打字机 / 脑图对照 / 格式化快捷键）。Markdown 档剥的是编辑增强，不是写入能力。
+function isWritable(m = mode) { return m !== 'preview'; }
+function isRichEdit() { return mode === 'edit'; }
 async function requestMode(m) {
+  m = normalizeMode(m);
   if (modeInFlight || m === mode) return;
-  if (m === 'edit' && !currentRel) {
-    toast('先选一篇文档再编辑');
+  if (isWritable(m) && !currentRel) {
+    toast('先选一篇文档再切换编辑 / 源码模式');
     return;
   }
   modeInFlight = true;
@@ -4606,6 +4623,7 @@ async function requestMode(m) {
   }
 }
 async function setMode(m) {
+  m = normalizeMode(m);
   // v2.18 M4：待审态只允许在编辑态内结束（§H4：切阅读态拦截）
   if (inReview() && m !== 'edit') {
     toast('请先完成或放弃待审改动', true);
@@ -4618,15 +4636,15 @@ async function setMode(m) {
     toast('已退出编辑，打字机定位已关闭');
   }
   mode = m;
-  // v2.9 P3（§E3 边界 3）：进编辑态即让位（Ctrl+E 与点「编辑」是同一路径）；回阅读态不自动抢回，
-  // 用户再点类型入口即重新接管——避免「切模式 / 开关预览」把总览反复弹进弹出。
-  if (m === 'edit' && overviewWant) overviewWant = false;
+  // v2.9 P3（§E3 边界 3）：进可写档（编辑 / Markdown）即让位（Ctrl+E 与点「编辑」是同一路径）；
+  // 回预览档不自动抢回，用户再点类型入口即重新接管——避免「切模式 / 开关预览」把总览反复弹进弹出。
+  if (isWritable() && overviewWant) overviewWant = false;
   syncModeSeg(m);
-  btnSave.classList.toggle('hidden', m !== 'edit');
-  editorEl.classList.toggle('hidden', m !== 'edit');
-  if (m === 'edit') cmRefresh(); // v2.12：CM 容器转可见后重测（display:none 期间量不到尺寸）
-  else closeFindBar(false);      // v2.12：离开编辑态即收起「文档内查找条」（不抢焦点，编辑器已不可见）
-  if (m !== 'edit') {
+  btnSave.classList.toggle('hidden', !isWritable());
+  editorEl.classList.toggle('hidden', !isWritable());
+  if (isWritable()) cmRefresh(); // v2.12：CM 容器转可见后重测（display:none 期间量不到尺寸）
+  else closeFindBar(false);      // v2.12：离开可写档即收起「文档内查找条」（不抢焦点，编辑器已不可见）
+  if (!isWritable()) {
     hideInsertPanel();
   }
   persist({ mode: m, syntaxHelp: settings.syntaxHelp });
@@ -4649,13 +4667,14 @@ async function setMode(m) {
   syncSlash();        // v2.16 M4-3：模式切换收口 / 斜杠菜单（非编辑态自然关闭）
   applyAiNarrow();    // v2.16 M5-b1 C3：模式切换改变「单栏判定量」（#content ↔ #editor）→ 重判窄窗
 }
-btnModeRead.addEventListener('click', (e) => { e.stopPropagation(); requestMode('read'); });
 btnModeEdit.addEventListener('click', (e) => { e.stopPropagation(); requestMode('edit'); });
+btnModePreview.addEventListener('click', (e) => { e.stopPropagation(); requestMode('preview'); });
+btnModeMarkdown.addEventListener('click', (e) => { e.stopPropagation(); requestMode('markdown'); });
 
 editorEl.addEventListener('input', () => {
   markDirty();
   typewriterTick();
-  if (mode === 'edit' && settings.previewOn) schedulePreviewRender(); // 同步预览防抖 300ms（§14.3）
+  if (isRichEdit() && settings.previewOn) schedulePreviewRender(); // 同步预览防抖 300ms（§14.3）
   scheduleMindmapDualRender(); // v2.5 R7：脑图对照实时刷新（防抖 300ms / 大文档 600ms）
 });
 editorEl.addEventListener('click', () => {
@@ -4667,7 +4686,7 @@ editorEl.addEventListener('keyup', () => {
 
 async function save() {
   if (!currentRel) return false;
-  if (mode !== 'edit') return true;
+  if (!isWritable()) return true;
   const res = await window.api.writeFile(currentRel, editorEl.value);
   if (!res.ok) {
     toast('保存失败：' + res.error, true);
@@ -4873,8 +4892,9 @@ const CMD_ITEMS = [
   { id: 'theme',        group: '顶栏', label: '主题',               hint: '',             alias: '主题 换肤 theme',          run: () => { const b = el('btn-theme'); if (b) b.click(); } },
   { id: 'sidebar',      group: '布局', label: '侧栏 三档切换',       hint: 'Ctrl+\\',      alias: '侧栏 侧边栏 sidebar',      run: () => toggleSidebar() },
   { id: 'topbar-fold',  group: '布局', label: '顶栏功能按钮 收/展', hint: '',             alias: '顶栏 功能按钮 折叠 fold',  run: () => { const b = el('btn-topbar-fold'); if (b) b.click(); } },
-  { id: 'mode-read',    group: '模式', label: '阅读模式',           hint: '',             alias: '阅读 模式 read',           run: () => { const b = el('btn-mode-read'); if (b) b.click(); } },
+  { id: 'mode-preview', group: '模式', label: '预览模式',           hint: '',             alias: '预览 阅读 模式 preview read', run: () => { const b = el('btn-mode-preview'); if (b) b.click(); } },
   { id: 'mode-edit',    group: '模式', label: '编辑模式',           hint: 'Ctrl+E',       alias: '编辑 模式 edit',           run: () => { const b = el('btn-mode-edit'); if (b) b.click(); } },
+  { id: 'mode-markdown', group: '模式', label: 'Markdown 源码',     hint: '',             alias: '源码 markdown md 源码模式', run: () => { const b = el('btn-mode-markdown'); if (b) b.click(); } },
   { id: 'view-tree',    group: '视图', label: '目录树视图',         hint: '',             alias: '目录树 树 tree',           run: () => setView('tree') },
   { id: 'view-list',    group: '视图', label: '列表视图',           hint: '',             alias: '列表 list',                run: () => setView('list') },
   { id: 'view-diary',   group: '视图', label: '日记',               hint: '',             alias: '日记 diary',               run: () => enterTypeView('diary') },
@@ -4894,7 +4914,8 @@ const CMD_ITEMS = [
 
 // v2.16 M4-4：承接被删的「插入 ▾」——把 MD_SYNTAX 全部项生成为命令面板「插入」分组条目。
 //   MD_SYNTAX 是唯一数据源（★ 禁止把 insert / tk 字面值抄进 CMD_ITEMS，防双真源）。
-//   needEdit=true：插入只对编辑态有意义 → 非编辑态不列出（见 cmdMatches()；本批裁定的处置方案）。
+//   needEdit=true：插入属**写入能力** → 非写入档（预览档）不列出；编辑 / Markdown 档都列出
+//   （判据 isWritable()，见 cmdMatches()；markdown 剥离的是编辑增强非写入能力，故仍列出）。
 function m44InsertItems() {
   const out = [];
   for (const g of MD_SYNTAX) {
@@ -4917,8 +4938,8 @@ for (const m44It of m44InsertItems()) CMD_ITEMS.push(m44It);
 /** 过滤命令（label + 别名 + 分组，不区分大小写）；空查询返回全集副本 */
 function cmdMatches() {
   const q = String(cmdInputEl ? cmdInputEl.value : '').trim().toLowerCase();
-  // v2.16 M4-4：插入项只在编辑态有意义 → 非编辑态不列出（Ctrl+K 是全局的，阅读态也能开）。
-  const base = mode === 'edit' ? CMD_ITEMS : CMD_ITEMS.filter((it) => !it.needEdit);
+  // v2.16 M4-4：插入项只在**写入档**有意义 → 非写入档（预览）不列出（Ctrl+K 是全局的，预览档也能开）。
+  const base = isWritable() ? CMD_ITEMS : CMD_ITEMS.filter((it) => !it.needEdit);
   if (!q) return base.slice();
   return base.filter((it) => {
     const hay = (it.label + ' ' + (it.alias || '') + ' ' + (it.group || '')).toLowerCase();
@@ -5257,8 +5278,8 @@ function aiScope() {
     return { text: lines.join('\n'), selected: false, readonly: true, label: '待办清单（只读）' };
   }
   if (!currentRel) return { text: '', selected: false, readonly: true, label: '通用问答' };
-  const raw = (mode === 'edit' ? editorEl.value : currentRaw) || '';
-  if (mode === 'edit' && typeof editorEl.selectionStart === 'number'
+  const raw = (isWritable() ? editorEl.value : currentRaw) || '';
+  if (isWritable() && typeof editorEl.selectionStart === 'number'
     && editorEl.selectionEnd > editorEl.selectionStart) {
     return { text: raw.slice(editorEl.selectionStart, editorEl.selectionEnd), selected: true, readonly: false };
   }
@@ -5269,7 +5290,7 @@ function renderAiScope() {
   const s = aiScope();
   const where = s.readonly
     ? (s.text ? s.label : '通用问答（无文档上下文）')
-    : (s.selected ? '选中文本' : (mode === 'edit' ? '整篇（未选中）' : '整篇'));
+    : (s.selected ? '选中文本' : (isWritable() ? '整篇（未选中）' : '整篇'));
   // v2.19 B8 §5.3：只读作用域加 🔒 标识（纯文案，零风险；只读 = 结果只给复制不给写入）
   aiScopeEl.textContent = '作用域：' + (s.readonly ? '🔒 ' : '') + where + ' · ' + s.text.length + ' 字';
 }
@@ -5522,7 +5543,7 @@ const AI_NARROW_DOWN = 480; // 单栏 <480 → 降级
 const AI_NARROW_UP = 512;   // 单栏 ≥512 → 恢复（回滞 32px）
 /** 量「单个可见正文栏」宽（编辑态取 #editor，阅读态取 #content）。 */
 function aiNarrowWidth() {
-  const node = (mode === 'edit') ? editorEl : contentEl;
+  const node = isWritable() ? editorEl : contentEl;
   return (node && node.clientWidth) || 0;
 }
 /** 判定用宽度：把「当前单栏宽」折算回**展开态**再比阈值。
@@ -5710,10 +5731,10 @@ function aiAppendDiff(before, after, scope) {
     acts.appendChild(b);
   };
   const canWrite = () => {
-    if (mode !== 'edit') {
+    if (!isWritable()) {
       // v2.17：阅读态不再直接拒绝（用户反馈「为啥不能直接在 md 文档里改」）→ 自动切编辑态再写
       setMode('edit');
-      if (mode !== 'edit') { toast('请先打开一篇文档再写入', true); return false; }
+      if (!isWritable()) { toast('请先打开一篇文档再写入', true); return false; }
     }
     return true;
   };
@@ -8631,7 +8652,7 @@ function aiErrText(res) {
 // 统一落点：编辑态 → 复用既有插入链路 insertText（光标处插入，保留撤销粒度）；
 //   非编辑态无法定位光标 → 复制到剪贴板并给编辑模式引导（结果不丢，块 G3 的可执行文案）。
 function insertMarkdownOrCopy(md, what) {
-  if (mode === 'edit' && cm) { insertText(md); return true; }
+  if (isWritable() && cm) { insertText(md); return true; }
   try {
     if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
       navigator.clipboard.writeText(md).then(
@@ -9807,7 +9828,7 @@ function pageTurn(dir) {
   pageAnim = requestAnimationFrame(tick);
 }
 function updatePageIndicator() {
-  if (settings.readerMode !== 'paged' || mode !== 'read' || !currentRel) {
+  if (settings.readerMode !== 'paged' || !isWritable() || !currentRel) {
     statusPageEl.classList.add('hidden');
     return;
   }
@@ -9845,7 +9866,7 @@ function tweenScroll(elm, target, dur) {
   twAnim = requestAnimationFrame(tick);
 }
 function typewriterTick() {
-  if (!(settings.typewriter && mode === 'edit')) return;
+  if (!(settings.typewriter && isRichEdit())) return;
   if (Date.now() < twPausedUntil) return;
   const lh = parseFloat(getComputedStyle(editorEl).lineHeight) || 27;
   const line = editorEl.value.slice(0, editorEl.selectionStart).split('\n').length - 1;
@@ -9860,7 +9881,7 @@ function typewriterTick() {
 // ===== 无干扰模式（02 §3.2.3）=====
 let zenHideTimer = null;
 // v2.16 M4-1b：阅读态零 chrome（与 zen 共用 #zen-hotzone / #zen-bar，但独立态、**不写 settings.zen**）
-function readerClean() { return mode === 'read'; }
+function readerClean() { return !isWritable(); }
 
 function syncReaderChrome() {
   const on = readerClean();
@@ -9941,7 +9962,7 @@ function updateZenBar() {
   //   updateNav() 直写，此处不再镜像读已删除的 btnPrev/btnNext（否则本函数静默失效、状态不更新）
   zenTitleEl.textContent = currentTitle || '拾穗';
   zenDirtyEl.classList.toggle('hidden', !dirty);
-  el('zen-save').classList.toggle('hidden', mode !== 'edit');
+  el('zen-save').classList.toggle('hidden', !isWritable());
   // v2.16 M4-1b：阅读态零 chrome 下 #zen-exit（zen 专用语义）隐藏；zen 态仍显示（退出零 chrome = 切编辑态）
   const ex = el('zen-exit');
   if (ex) ex.classList.toggle('hidden', readerClean() && !zenActive());
@@ -10481,7 +10502,7 @@ document.addEventListener('keydown', async (e) => {
     return;
   }
   // v2.16 M2-a：Ctrl+K = 全局命令面板（★ 不限 mode，阅读/编辑均可用；焦点在输入框内也可用）。
-  //   原「插入链接」已迁到 Ctrl+Shift+K（见下方 mode === 'edit' 分支）。
+  //   原「插入链接」已迁到 Ctrl+Shift+K（见下方 isRichEdit() 分支）。
   //   ★ 本分支必须落在文件后段那条 `inInput || mod` 早退守卫**之前**，
   //     否则「输入框内按 / 带修饰键」会被守卫吞掉（命令面板要求全局可用）。
   if (mod && !e.shiftKey && e.key.toLowerCase() === 'k') {
@@ -10500,7 +10521,7 @@ document.addEventListener('keydown', async (e) => {
   if (mod && e.shiftKey && e.key.toLowerCase() === 'p') {
     // 编辑同步预览开关（§14.3）；仅编辑模式有意义
     e.preventDefault();
-    if (mode === 'edit') togglePreview();
+    if (isRichEdit()) togglePreview();
     else toast('先进入编辑模式再开启预览');
     return;
   }
@@ -10541,7 +10562,7 @@ document.addEventListener('keydown', async (e) => {
   if (mod && e.key.toLowerCase() === 'e') {
     e.preventDefault();
     if (!currentRel) toast('先选一篇文档再编辑');
-    else await requestMode(mode === 'edit' ? 'read' : 'edit'); // B8：与点击同路径（§15.4.2）
+    else await requestMode(MODE_CYCLE[mode] || 'edit'); // v2.19 B7：三档循环 preview→edit→markdown→preview（裁决 4；与点击同路径 §15.4.2）
     return;
   }
   if (mod && e.key.toLowerCase() === 'f') {
@@ -10551,9 +10572,9 @@ document.addEventListener('keydown', async (e) => {
     // 切完立刻开查找条 + toast 说明；焦点落在查找输入框（键盘可达性，不停留在编辑器里）。
     e.preventDefault();
     if (!currentRel) { toast('先选一篇文档再查找'); return; }
-    if (mode !== 'edit') {
+    if (!isWritable()) {
       await requestMode('edit');
-      if (mode !== 'edit') return; // 切模式被取消 / 正在切换中（modeInFlight）→ 不硬开
+      if (!isWritable()) return; // 切模式被取消 / 正在切换中（modeInFlight）→ 不硬开
       toast('已切到编辑模式并打开文档内查找');
     }
     openFindBar(); // openFindBar 内部 findInputEl.focus()+select() → 焦点落在查找框
@@ -10569,24 +10590,24 @@ document.addEventListener('keydown', async (e) => {
     await newFile(currentRel ? parentDirOf(currentRel) : '');
     return;
   }
-  if (mod && e.key.toLowerCase() === 'b' && mode === 'edit') {
+  if (mod && e.key.toLowerCase() === 'b' && isRichEdit()) {
     e.preventDefault();
     wrapSelection('**');
     return;
   }
   // ===== v2.15 第 1 件：编辑格式化快捷键补齐（全部与 Ctrl+B 同口径：仅 mode==='edit' + preventDefault）=====
   //   ★ 数字键：Shift 会改变 e.key（Shift+1 → '!'），Ctrl+Shift+数字 一律按物理键位 e.code 判定。
-  if (mod && !e.shiftKey && e.key.toLowerCase() === 'i' && mode === 'edit') {
+  if (mod && !e.shiftKey && e.key.toLowerCase() === 'i' && isRichEdit()) {
     e.preventDefault();
     v215ToggleWrap('*'); // 斜体（toggle）
     return;
   }
-  if (mod && e.shiftKey && e.key.toLowerCase() === 'k' && mode === 'edit') {
+  if (mod && e.shiftKey && e.key.toLowerCase() === 'k' && isRichEdit()) {
     e.preventDefault();
     v215InsertLink(); // v2.16 M2-a：插入链接由 Ctrl+K 迁到 Ctrl+Shift+K（Ctrl+K 让给命令面板）
     return;
   }
-  if (mod && e.shiftKey && !e.altKey && mode === 'edit') {
+  if (mod && e.shiftKey && !e.altKey && isRichEdit()) {
     const dm = /^Digit([1-9])$/.exec(e.code || '');
     const dn = dm ? Number(dm[1]) : 0;
     if (dn >= 1 && dn <= 6) { e.preventDefault(); v215BlockTransform('heading', dn); return; } // 一~六级标题
@@ -10595,7 +10616,7 @@ document.addEventListener('keydown', async (e) => {
     if (dn === 9) { e.preventDefault(); v215BlockTransform('quote'); return; } // 引用
     if (e.key.toLowerCase() === 'c') { e.preventDefault(); v215ToggleCodeFence(); return; } // 代码块
   }
-  if (e.key === '/' && mod && mode === 'edit') {
+  if (e.key === '/' && mod && isRichEdit()) {
     e.preventDefault();
     showSyntaxHelp();
     return;
@@ -10614,7 +10635,7 @@ document.addEventListener('keydown', async (e) => {
   }
   if (inInput || mod) return;
   // 翻页模式键位表（02 §3.4）：仅在阅读态生效，编辑态（编辑器聚焦）↑↓ 始终光标移动
-  if (mode === 'read' && settings.readerMode === 'paged') {
+  if (!isWritable() && settings.readerMode === 'paged') {
     if (e.key === 'ArrowDown' || e.key === 'PageDown') {
       e.preventDefault();
       pageTurn(1);
@@ -10834,7 +10855,7 @@ function v216InsertMathBlock() {
 //   （不整篇——右键是「就地处理这一段」的意图）。复用 aiScope()/runAi()/落盘 diff 链，不另开旁路。
 // ==================================================================
 async function runCtxAi(act) {
-  if (mode !== 'edit' || !currentRel) { toast('请先在编辑态打开一篇文档', true); return; }
+  if (!isWritable() || !currentRel) { toast('请先在编辑态打开一篇文档', true); return; }
   if (!cm) return;
   const r = v215CtxAiRange(editorEl.value || '', editorEl.selectionStart, editorEl.selectionEnd);
   if (r.to <= r.from) { toast('光标所在处没有可处理的段落', true); return; }
@@ -10927,7 +10948,7 @@ function positionSelbar(info) {
 function syncSelbar() {
   if (!selbarEl) return;
   const info = selbarSelection();
-  const show = mode === 'edit' && !!info && !zenActive() && selbarFocused();
+  const show = isRichEdit() && !!info && !zenActive() && selbarFocused();
   if (!show) { selbarEl.classList.add('hidden'); return; }
   selbarEl.classList.remove('hidden'); // 先转可见才能量到 offsetWidth / offsetHeight
   positionSelbar(info);
@@ -11063,7 +11084,7 @@ function positionSlash() {
 
 // 触发判据（R1 行首独占）：返回 {from, cursor, query} 或 null
 function slashDetect() {
-  if (mode !== 'edit' || !cm || zenActive()) return null;
+  if (!isRichEdit() || !cm || zenActive()) return null;
   if (editorEl.selectionEnd !== editorEl.selectionStart) return null; // 选区非空 → 关
   const value = editorEl.value;
   const cursor = editorEl.selectionStart;
@@ -12761,7 +12782,7 @@ function stripFileUrl(src) {
 
 // 编辑态：光标所在行的图片路径（§5.1 入口 1）
 function editorLineImgAtCursor() {
-  if (mode !== 'edit') return null;
+  if (!isWritable()) return null;
   const pos = editorEl.selectionStart;
   const before = editorEl.value.slice(0, pos);
   const lineStart = before.lastIndexOf('\n') + 1;
@@ -12784,7 +12805,7 @@ async function uploadAndReplace(oldPath) {
     if (!r.ok) { toast(syncErrText(r), true); return; }
     const needle = '](' + oldPath + ')';
     const replaced = '](' + r.data.url + ')';
-    if (mode === 'edit') {
+    if (isWritable()) {
       if (editorEl.value.includes(needle)) {
         editorEl.value = editorEl.value.split(needle).join(replaced);
         markDirty();
@@ -12828,7 +12849,7 @@ async function saveToAssets(oldPath) {
       return null;
     };
     let done = false;
-    if (mode === 'edit') {
+    if (isWritable()) {
       const out = applyTo(editorEl.value || '');
       if (out != null) { editorEl.value = out; markDirty(); done = true; }
     } else {
@@ -12858,7 +12879,7 @@ editorEl.addEventListener('contextmenu', (e) => {
     showCtxMenu(e.clientX, e.clientY, { kind: 'sync-image', path: img.path });
     return;
   }
-  if (mode === 'edit' && currentRel) {
+  if (isWritable() && currentRel) {
     e.preventDefault();
     showCtxMenu(e.clientX, e.clientY, { kind: 'editor-ai', rel: currentRel });
   }
@@ -12878,7 +12899,7 @@ contentEl.addEventListener('contextmenu', (e) => {
 // 粘贴图片（v2.14 M1）：默认存进库内 assets 目录（本地图为主，图床降级为右键显式上传）；
 //   占位符原位替换；失败清占位符 + 明确 toast（不静默），图片数据不丢（仍在剪贴板）。
 editorEl.addEventListener('paste', async (e) => {
-  if (mode !== 'edit') return;
+  if (!isWritable()) return;
   const items = e.clipboardData && e.clipboardData.items;
   if (!items) return;
   let imgFile = null;
@@ -13254,7 +13275,9 @@ const bubbleRingEl = el('bubble-ring');
 
 /* v2.18 M9_BUBBLE_CAPS_BEGIN */
 // 悬浮球动作环的**内容清单**：只列 CMD_ITEMS 的 id（★ 不写 label / 不写 run —— 单一真源）。
-//   needEdit 项（如 save）与命令面板同口径：只在编辑态出现，故环内条目数随 mode 浮动。
+//   needEdit 项（如 save）随 isWritable() 出现：**编辑档与 Markdown 档都在，仅预览档隐藏**
+//   —— ★ markdown 剥离的是**编辑增强**（围栏/slash/所见即所得），不是**写入能力**（保存 / 插入源码仍可用）。
+//   故与命令面板同口径用 isWritable() 而非 isRichEdit()（v2.19 B7 裁定 ③/⑥）。
 const BUBBLE_CAPS = ['search', 'save', 'diary-today', 'random', 'theme', 'top'];
 /* v2.18 M9_BUBBLE_CAPS_END */
 
@@ -13264,7 +13287,7 @@ function bubbleItems() {
   for (const id of BUBBLE_CAPS) {
     const it = CMD_ITEMS.find((x) => x.id === id);
     if (!it) continue;                  // id 打错 → 静默跳过（门禁逐 id 钉住，不允许出现）
-    if (it.needEdit && mode !== 'edit') continue;
+    if (it.needEdit && !isWritable()) continue;
     out.push(it);
   }
   return out;
@@ -14310,7 +14333,7 @@ function mindmapAvailable() {
 function updateMindmapBtn() {
   if (!btnMindmap) return;
   const isMd = /\.(md|markdown)$/i.test(currentRel || '');
-  const usable = mindmapOpen || (isMd && !!(currentRaw && currentRaw.trim()) && mode === 'read');
+  const usable = mindmapOpen || (isMd && !!(currentRaw && currentRaw.trim()) && !isWritable());
   btnMindmap.classList.toggle('hidden', !usable);
   btnMindmap.classList.toggle('active', mindmapOpen);
 }
@@ -14409,7 +14432,7 @@ function openMindmap() {
 function closeMindmap() {
   mindmapOpen = false;
   if (mindmapEl) mindmapEl.classList.add('hidden');
-  if (mode === 'read' && currentRel) contentEl.classList.remove('hidden');
+  if (!isWritable() && currentRel) contentEl.classList.remove('hidden');
   updateOverview(); // v2.9 P3：退出脑图 → 重新裁决（若总览应接管则收回右侧）
   updateMindmapBtn();
 }
@@ -14420,7 +14443,7 @@ if (btnMindmap) btnMindmap.addEventListener('click', toggleMindmap);
 let mindmapDualOn = false;
 let mindmapDualTimer = null;
 let mindmapDualSeq = 0;
-function mindmapDualWant() { return mode === 'edit' && mindmapDualOn && !!currentRel && mindmapAvailable(); }
+function mindmapDualWant() { return isRichEdit() && mindmapDualOn && !!currentRel && mindmapAvailable(); }
 function applyMindmapDual() {
   const want = mindmapDualWant();
   document.body.dataset.mindmapDual = want ? 'on' : 'off';
@@ -14504,7 +14527,7 @@ if (btnMmPng) btnMmPng.addEventListener('click', () => exportMindmap('png'));
 if (btnMmSvg) btnMmSvg.addEventListener('click', () => exportMindmap('svg'));
 const statusMmDual = el('status-mmdual');
 if (statusMmDual) statusMmDual.addEventListener('click', () => {
-  if (mode !== 'edit') { toast('切到编辑模式（Ctrl+E）后可用脑图对照'); return; }
+  if (!isRichEdit()) { toast('切到编辑模式（Ctrl+E）后可用脑图对照'); return; }
   setMindmapDual(!mindmapDualOn);
 });
 
@@ -15060,11 +15083,11 @@ function applyTodoScroll(rel, line) {
   if (currentRel !== rel) return;
   const total = (currentRaw || '').split('\n').length || 1;
   const ratio = Math.max(0, Math.min(1, (Number(line) - 1) / total));
-  const target = mode === 'edit' ? editorEl : readerEl;
+  const target = isWritable() ? editorEl : readerEl;
   requestAnimationFrame(() => {
     const max = target.scrollHeight - target.clientHeight;
     if (max > 0) target.scrollTop = ratio * max;
-    const key = (mode === 'edit' ? 'edit:' : '') + activeLibId + ':' + rel;
+    const key = (isWritable() ? 'edit:' : '') + activeLibId + ':' + rel;
     settings.scroll[key] = Math.round(ratio * 1000) / 1000;
     persist({ scroll: settings.scroll });
   });
@@ -15328,7 +15351,7 @@ async function openHistoryPanel(rel) {
 
   // 「当前」侧文本：编辑态且正打开该文档 → 用编辑器内容（含未保存改动）；否则读盘
   async function readCurrent() {
-    if (currentRel === target && mode === 'edit') {
+    if (currentRel === target && isWritable()) {
       st.curText = String(editorEl.value == null ? '' : editorEl.value);
       st.curUnsaved = !!dirty;
     } else {
@@ -15534,14 +15557,14 @@ async function openHistoryPanel(rel) {
   applyFontSlots();
   applyReading();
   // 兼容旧数据：非编辑模式不应残留打字机开关（静默归一，不弹 toast）
-  mode = settings.mode === 'edit' ? 'edit' : 'read';
-  if (mode !== 'edit' && settings.typewriter) {
+  mode = normalizeMode(settings.mode);
+  if (!isRichEdit() && settings.typewriter) {
     settings.typewriter = false;
     persist({ typewriter: false });
   }
   syncModeSeg(mode); // v2.3 B8：分段滑块落位（重开无动画，§15.4.2）
-  btnSave.classList.toggle('hidden', mode !== 'edit');
-  editorEl.classList.toggle('hidden', mode !== 'edit');
+  btnSave.classList.toggle('hidden', !isWritable());
+  editorEl.classList.toggle('hidden', !isWritable());
   syncReaderChrome(); // v2.16 M4-1b：启动即按 mode 落「阅读态零 chrome」初态
   syncSelbar();       // v2.16 M4-2：启动即落选区浮条初态（默认隐藏）
   applyReducedMotion(); // v2.3：减弱动效闸（手动开=强制，手动关=跟随系统，启动读一次系统值）

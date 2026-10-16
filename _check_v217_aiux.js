@@ -151,7 +151,7 @@ section('E. 阅读态不再拒绝写入（问题 3）');
   const fn = (R.match(/function aiAppendDiff\(before, after, scope\) \{[\s\S]*?\n\}/) || [''])[0];
   ok(/setMode\('edit'\);/.test(fn), 'canWrite 阅读态自动切编辑态', '');
   ok(!/toast\('先切到编辑模式（Ctrl\+E）再写入', true\)/.test(fn), '旧的「先切编辑模式」硬拒绝已移除', '');
-  ok(/if \(mode !== 'edit'\) \{ toast\('请先打开一篇文档再写入', true\); return false; \}/.test(fn), '仅在切态失败（无文档）时才拒绝', '');
+  ok(/if \(!isWritable\(\)\) \{ toast\('请先打开一篇文档再写入', true\); return false; \}/.test(fn), '仅在切态失败（无文档）时才拒绝', '');
 }
 
 // ---------- F 问题 4 双保险 ----------
@@ -195,7 +195,7 @@ hasTeeth('#ai-direct-write 勾选框', (s) => s.includes('id="ai-direct-write"')
 hasTeeth('runAi 直接写入分支', (s) => /if \(!s\.readonly && editIntent && aiDirectWriteOn\(\) && !aiDiffIsSame\(s\.text, text\)\)/.test(s),
   R, R.replace('if (!s.readonly && editIntent && aiDirectWriteOn() && !aiDiffIsSame(s.text, text)) {', 'if (false) {'));
 hasTeeth('阅读态自动切编辑态', (s) => /function aiAppendDiff\(before, after, scope\) \{[\s\S]*?setMode\('edit'\);/.test(s),
-  R, R.replace("      setMode('edit');\n      if (mode !== 'edit')", "      if (mode !== 'edit')"));
+  R, R.replace("      setMode('edit');\n      if (!isWritable())", "      if (!isWritable())"));
 hasTeeth('无联网纪律进 system', (s) => /const AI_SYSTEM = '你是 Markdown 文档编辑助手。' \+ AI_NO_NET/.test(s),
   R, R.replace("+ AI_NO_NET\n  + '直接输出处理后的 Markdown 正文", "+ ''\n  + '直接输出处理后的 Markdown 正文"));
 hasTeeth('同内容不出写入钮', (s) => /function aiAppendDiff\(before, after, scope\) \{[\s\S]*?if \(ro \|\| same\) \{/.test(s),

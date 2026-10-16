@@ -110,7 +110,7 @@ function portableLibraryDirs() {
 function loadSettings(userDataDir) {
   const settingsFile = path.join(userDataDir, 'settings.json');
   const defaults = {
-    theme: 'auto', fontSize: 16, lineHeight: 2, mode: 'read', sidebarView: 'tree', syntaxHelp: true,
+    theme: 'auto', fontSize: 16, lineHeight: 2, mode: 'preview', sidebarView: 'tree', syntaxHelp: true,
     lastTemplate: 'blank', libraries: [], activeLibraryId: null, lastFile: null, scroll: {}, excerptDir: null,
     fontBody: null, readerMode: 'scroll', columns: 1, paperCenter: null, contentWidth: null, typewriter: false,
     zen: false, panelSections: { theme: true, font: true, reader: true, bg: true }, tagSelection: {},

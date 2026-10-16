@@ -73,8 +73,8 @@ ok(handlerBody.includes("kind: 'editor-ai', rel: currentRel"), '无图时走 edi
   ok(iSync > 0 && iAi > iSync, 'sync-image 分支在 editor-ai 之前', 'sync=' + iSync + ' ai=' + iAi);
   ok(iRet > iSync && iRet < iAi, 'sync-image 命中后 early-return（不让 AI 组叠加）', 'ret=' + iRet);
 }
-ok(handlerBody.includes("if (mode === 'edit' && currentRel) {"), 'editor-ai 分支有 mode/文档 守卫', '');
-ok(handlerBody.indexOf("if (mode === 'edit' && currentRel) {") > handlerBody.indexOf("if (img) {"), '守卫位于图片分支之后', '');
+ok(handlerBody.includes("if (isWritable() && currentRel) {"), 'editor-ai 分支有 可写档/文档 守卫', '');
+ok(handlerBody.indexOf("if (isWritable() && currentRel) {") > handlerBody.indexOf("if (img) {"), '守卫位于图片分支之后', '');
 
 // ---------- B ----------
 section('B. showCtxMenu 的 editor-ai 分支（恰 4 项）');
@@ -90,7 +90,7 @@ ok(aiBranch.indexOf("'AI：续写'") < aiBranch.indexOf("'AI：改写'")
 // ---------- C ----------
 section('C. runCtxAi 实现');
 ok(runBody.length > 0, 'runCtxAi 存在', 'len=' + runBody.length);
-ok(runBody.includes("if (mode !== 'edit' || !currentRel)"), '守卫：非编辑态 / 未打开文档 直接拦下', '');
+ok(runBody.includes("if (!isWritable() || !currentRel)"), '守卫：非可写档 / 未打开文档 直接拦下', '');
 ok(runBody.includes('v215CtxAiRange(editorEl.value || \'\', editorEl.selectionStart, editorEl.selectionEnd)'), '作用域走纯函数（读实时选区）', '');
 ok(runBody.includes('if (r.to <= r.from)'), '空段落（无选区且光标在空行）拦下', '');
 ok(runBody.includes('if (!r.selected) cm.setSelection(cm.posFromIndex(r.from), cm.posFromIndex(r.to));'), '无选区 → 摆成「光标段落」选区', '');
@@ -189,8 +189,8 @@ hasTeeth('act 键复用 AI_ACTIONS', (s) => {
 
 hasTeeth('仅编辑态+有文档才出菜单', (s) => {
   const hb = sliceBetween(s, HANDLER, "contentEl.addEventListener('contextmenu'");
-  return hb.includes("if (mode === 'edit' && currentRel) {");
-}, R, R.replace("if (mode === 'edit' && currentRel) {", 'if (true) {'));
+  return hb.includes("if (isWritable() && currentRel) {");
+}, R, R.replace("if (isWritable() && currentRel) {", 'if (true) {'));
 
 // ---------- 收口 ----------
 console.log('\n===== 结果：' + pass + ' pass / ' + fail + ' fail =====');

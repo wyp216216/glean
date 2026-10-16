@@ -116,12 +116,12 @@ ok(iCmdBr >= 0 && iGuard > 0 && iCmdBr < iGuard,
   'cmd=' + iCmdBr + ' guard=' + iGuard);
 ok(new RegExp(CMDBR.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*\\n\\s*e\\.preventDefault\\(\\);\\s*\\n\\s*toggleCmdPalette\\(\\);').test(R),
   '3c Ctrl+K 分支调 toggleCmdPalette()');
-ok(!/mod && !e\.shiftKey && e\.key\.toLowerCase\(\) === 'k'[\s\S]{0,40}?mode === 'edit'/.test(R),
-  '3d ★ Ctrl+K 命令面板**不限 mode**（分支内无 mode === \'edit\' 守卫）');
+ok(!/mod && !e\.shiftKey && e\.key\.toLowerCase\(\) === 'k'[\s\S]{0,40}?isRichEdit\(\)/.test(R),
+  '3d ★ Ctrl+K 命令面板**不限 mode**（分支内无 isRichEdit() 守卫）');
 // (2) keydown：Ctrl+Shift+K → v215InsertLink（仅编辑态）
-ok(/if \(mod && e\.shiftKey && e\.key\.toLowerCase\(\) === 'k' && mode === 'edit'\) \{/.test(R),
-  '3e Ctrl+Shift+K 链接分支仍在，且带 mode === \'edit\' 守卫');
-ok(/if \(mod && e\.shiftKey && e\.key\.toLowerCase\(\) === 'k' && mode === 'edit'\) \{[\s\S]{0,120}?v215InsertLink\(\);/.test(R),
+ok(/if \(mod && e\.shiftKey && e\.key\.toLowerCase\(\) === 'k' && isRichEdit\(\)\) \{/.test(R),
+  '3e Ctrl+Shift+K 链接分支仍在，且带 isRichEdit() 守卫');
+ok(/if \(mod && e\.shiftKey && e\.key\.toLowerCase\(\) === 'k' && isRichEdit\(\)\) \{[\s\S]{0,120}?v215InsertLink\(\);/.test(R),
   '3f Ctrl+Shift+K 分支体内调 v215InsertLink()');
 // (3) SHORTCUTS 表：命令面板 = Ctrl K；链接 = Ctrl Shift K
 const SH = sliceBetween(R, 'const SHORTCUTS = [', '];');
