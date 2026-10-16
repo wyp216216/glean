@@ -787,8 +787,8 @@ const SHORTCUTS = [
     { keys: ['Tab'], label: '缩进两格（编辑模式）' },
   ] },
   { group: '导航', items: [
-    { keys: ['↑'], label: '上一篇（阅读模式）' },
-    { keys: ['↓'], label: '下一篇（阅读模式）' },
+    { keys: ['↑'], label: '上一篇（预览）' },
+    { keys: ['↓'], label: '下一篇（预览）' },
   ] },
 ];
 
@@ -1491,7 +1491,7 @@ function setPaperCenter(v) {
 // 避免再出现「点了没反应但也不知道为什么」的黑盒体验（02 §7.4 可见性要求）。
 function reportReadingState() {
   if (isWritable()) {
-    toast('阅读形式仅在阅读模式下生效，先切到阅读模式', true);
+    toast('阅读形式仅在预览模式下生效，先切到预览', true);
     return;
   }
   if (!currentRel) {
