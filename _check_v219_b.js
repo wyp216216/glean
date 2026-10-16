@@ -310,7 +310,7 @@ section('D. ⑥ 会话查询 / 统计 / 标题（LLM 标题默认关）');
   // D6：默认关 —— 未开开关且未 force → 拒绝，且文案提示会花 token
   if (typeof handlers6['ai:session:title'] === 'function') {
     const tr = await handlers6['ai:session:title'](null, { sessionId: 's-x' });
-    ok(tr && tr.ok === false && /token/i.test(tr.error || ''), 'D6 ★ 标题默认关：拒绝并提示会花 token', JSON.stringify(tr));
+    ok(tr && tr.ok === false && tr.code === 1008 && /token/i.test(tr.error || ''), 'D6 ★ 标题默认关：返回 code=1008 且提示会花 token', JSON.stringify(tr));
   } else {
     ok(false, 'D6 ★ ai:session:title 通道存在');
   }
