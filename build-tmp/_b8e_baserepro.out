@@ -1,0 +1,31 @@
+样本 = ["2026-09-17_吉檀迦利.md","2026-09-15_苏幕遮怀旧.md","2026-09-14_秋日_赏析讲解.md"]
+
+===== S1 开 A（read）=====
+  [S1 A-read] rel=2026-09-17_吉檀迦利.md mode=read cmLen=0 editorValLen=0 rawLen=1229 scopeLen=1229 readonly=false ▶guardBlock=false
+
+===== S2 A 进编辑态 =====
+  [S2 A-edit] rel=2026-09-17_吉檀迦利.md mode=edit cmLen=1229 editorValLen=1229 rawLen=1229 scopeLen=1229 readonly=false ▶guardBlock=false
+
+===== S3 编辑态再 openFile(A)（early-return）=====
+  [S3 A-edit-samereclick] rel=2026-09-17_吉檀迦利.md mode=edit cmLen=1229 editorValLen=1229 rawLen=1229 scopeLen=1229 readonly=false ▶guardBlock=false
+
+===== S4 开 B → 进编辑态 =====
+  [S4 B-edit] rel=2026-09-15_苏幕遮怀旧.md mode=edit cmLen=312 editorValLen=312 rawLen=312 scopeLen=312 readonly=false ▶guardBlock=false
+
+===== S5 编辑态再 openFile(B)（early-return）=====
+  [S5 B-edit-samereclick] rel=2026-09-15_苏幕遮怀旧.md mode=edit cmLen=312 editorValLen=312 rawLen=312 scopeLen=312 readonly=false ▶guardBlock=false
+
+===== S6 编辑态 from read：先回 read 再进 edit（跨模式双源一致性）=====
+  [S6a B-read] rel=2026-09-15_苏幕遮怀旧.md mode=read cmLen=312 editorValLen=312 rawLen=312 scopeLen=312 readonly=false ▶guardBlock=false
+  [S6b B-edit-again] rel=2026-09-15_苏幕遮怀旧.md mode=edit cmLen=312 editorValLen=312 rawLen=312 scopeLen=312 readonly=false ▶guardBlock=false
+    → 双源一致性：cmLen=312 vs rawLen=312（一致=true）
+
+===== S7 结论汇总 =====
+  是否有任一段 guardBlock=true（旧守卫会拦截）: false
+  备注：S2/S4/S6 若 cmLen===rawLen 且 >0 → 编辑态双源一致，旧守卫不拦
+
+===== 复原 =====
+
+============================================
+  B8-a 基线复现探针结束
+============================================
