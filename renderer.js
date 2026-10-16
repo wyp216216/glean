@@ -5232,7 +5232,8 @@ function renderAiScope() {
   const where = s.readonly
     ? (s.text ? s.label : '通用问答（无文档上下文）')
     : (s.selected ? '选中文本' : (mode === 'edit' ? '整篇（未选中）' : '整篇'));
-  aiScopeEl.textContent = '作用域：' + where + ' · ' + s.text.length + ' 字';
+  // v2.19 B8 §5.3：只读作用域加 🔒 标识（纯文案，零风险；只读 = 结果只给复制不给写入）
+  aiScopeEl.textContent = '作用域：' + (s.readonly ? '🔒 ' : '') + where + ' · ' + s.text.length + ' 字';
 }
 function renderAiModel() {
   if (!aiModelEl) return;
@@ -6137,7 +6138,17 @@ function openAiChatHistory() {
         });
         body.classList.remove('hidden');
       });
-      mkBtn('继续此会话', '把这段历史载入当前会话，后续提问接着它继续', () => {
+      mkBtn('继续此会话', '把这段历史载入当前会话，后续提问接着它继续', async () => {
+        // v2.19 B8 §5.2：会话**绑定文档**与当前打开文档不一致 → 先确认（避免把 A 的文脉接到 B 上）。
+        //   会话 doc 为空（未绑定）或与 currentRel 相同 → 不打扰，直接继续。
+        if (sess.doc && currentRel && sess.doc !== currentRel) {
+          const okGo = await askConfirm(
+            '会话与当前文档不一致',
+            '该会话绑定《' + sess.doc + '》，当前打开《' + currentRel + '》，继续吗？',
+            '继续'
+          );
+          if (!okGo) return;
+        }
         const msgs = (sess.msgs || []).slice(-AI_HISTORY_MAX_MSGS).map((m) => ({ role: m.role, content: m.content }));
         aiHistory = msgs;
         aiChatSession = { id: sess.id, t0: sess.t0, t1: sess.t1, doc: sess.doc || '', msgs: msgs.map((m) => ({ role: m.role, content: m.content })) };

@@ -130,9 +130,17 @@ section('F. §5.2：继续旧会话跨文档 → 确认弹窗');
 {
   const histBody = RNC.slice(RNC.indexOf('function openAiChatHistory() {'), RNC.indexOf('function aiToolResetRound'));
   ok(/继续此会话/.test(histBody), '「继续此会话」动作仍在');
-  ok(/sess\.doc/.test(histBody) && /currentRel/.test(histBody), '比对 会话.doc 与 currentRel');
+  ok(/sess\.doc && currentRel && sess\.doc !== currentRel/.test(histBody), '★ 比对 会话.doc 与 currentRel（绑定不一致才拦）');
   ok(/askConfirm\(/.test(histBody), '★ 跨文档 → askConfirm 确认弹窗');
   ok(/该会话绑定|当前打开/.test(histBody), '弹窗文案含「该会话绑定《A》，当前打开《B》」语义');
+}
+
+// ---------- E2. §5.3 只读 🔒 标识 ----------
+section('E2. §5.3：只读作用域 🔒 标识 + 会话标签文档名');
+{
+  ok(/s\.readonly \? '🔒 ' : ''/.test(RNC), '★ 只读作用域前缀 🔒（纯文案，零风险）');
+  const histBody = RNC.slice(RNC.indexOf('function openAiChatHistory() {'), RNC.indexOf('function aiToolResetRound'));
+  ok(/dc\.textContent = sess\.doc \|\| '（未绑定文档）'/.test(histBody), '会话标签已显示绑定文档名（既有，无需改）');
 }
 
 // ---------- G. 有牙自证 ----------
@@ -160,9 +168,11 @@ section('G. 有牙自证（原样 PASS / 变异 FAIL）');
   hasTeeth('§5.2 跨文档 askConfirm',
     (s) => {
       const b = s.slice(s.indexOf('function openAiChatHistory() {'), s.indexOf('function aiToolResetRound'));
-      return /askConfirm\(/.test(b) && /sess\.doc/.test(b);
+      return /sess\.doc && currentRel && sess\.doc !== currentRel/.test(b) && /askConfirm\(/.test(b);
     },
-    RNC, repAll(RNC, '该会话绑定', 'X该会话绑定X'));
+    RNC, repAll(RNC, 'sess.doc !== currentRel', 'false'));
+  hasTeeth('§5.3 只读 🔒',
+    (s) => /s\.readonly \? '🔒 ' : ''/.test(s), RNC, repAll(RNC, "s.readonly ? '🔒 ' : ''", "''"));
 }
 
 // ---------- 收口 ----------
