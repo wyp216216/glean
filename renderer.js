@@ -13618,13 +13618,41 @@ function scheduleBubbleHide() {
 
 /* v2.18 M9_BUBBLE_POS_BEGIN */
 // 位置真源 settings.bubblePos = { left, top }（视口坐标，球体左上角）| null（默认右下角，CSS 兜底）
+// v2.19.1 #10：正文阅读列可见区（#reader 与视口求交；取不到 → null = 不设限）
+function bubbleReaderVisibleRect() {
+  const rd = document.getElementById('reader');
+  if (!rd || typeof rd.getBoundingClientRect !== 'function') return null;
+  const r = rd.getBoundingClientRect();
+  if (!r || r.width <= 0 || r.height <= 0) return null;
+  const left = Math.max(0, r.left);
+  const top = Math.max(0, r.top);
+  const right = Math.min(window.innerWidth || 0, r.right);
+  const bottom = Math.min(window.innerHeight || 0, r.bottom);
+  return (right > left && bottom > top) ? { left: left, top: top, right: right, bottom: bottom } : null;
+}
+// v2.19.1 #10：落点是否压住正文阅读列（球体盒 vs 阅读列可见区求交）——
+//   背景见用户反馈「半透明水印压住内容」：bubblePos 是**绝对视口坐标**且只在拖拽时钳制，
+//   窗口最大化/换屏后球会停在正文正中（球体待机 opacity .5 + 呼吸光晕 → 被当成水印遮挡）。
+function bubbleOverReader(left, top) {
+  const rr = bubbleReaderVisibleRect();
+  if (!rr) return false;
+  const w = bubbleEl.offsetWidth || 40;
+  const h = bubbleEl.offsetHeight || 40;
+  return (left < rr.right && (left + w) > rr.left && top < rr.bottom && (top + h) > rr.top);
+}
 function applyBubblePos() {
   if (!bubbleEl) return;
   const p = settings && settings.bubblePos;
   const ok = !!(p && typeof p.left === 'number' && isFinite(p.left) && typeof p.top === 'number' && isFinite(p.top));
   if (!ok) { bubbleEl.style.removeProperty('left'); bubbleEl.style.removeProperty('top'); return; }
-  bubbleEl.style.left = Math.round(p.left) + 'px';
-  bubbleEl.style.top = Math.round(p.top) + 'px';
+  // v2.19.1 #10：① 保存位先钳回视口（旧值可能来自更小的窗口/另一块屏，钳制口径与拖拽一致 4..dim-44）；
+  //   ② 钳完仍压正文阅读列 → 让位默认右下角（只清内联 left/top 走 CSS 兜底，**不覆盖 settings.bubblePos**：
+  //      窗口变回不压正文的尺寸时球自动回原位；用户显式拖放仍以 onBubbleUp 落盘为准）。
+  const left = Math.min(Math.max(4, Math.round(p.left)), Math.max(4, (window.innerWidth || 0) - 44));
+  const top = Math.min(Math.max(4, Math.round(p.top)), Math.max(4, (window.innerHeight || 0) - 44));
+  if (bubbleOverReader(left, top)) { bubbleEl.style.removeProperty('left'); bubbleEl.style.removeProperty('top'); return; }
+  bubbleEl.style.left = left + 'px';
+  bubbleEl.style.top = top + 'px';
 }
 // AI 一等栏展开时它占据右下角 → 球体按**实测栏宽**右移（ResizeObserver 驱动，零侵入既有函数）
 function syncBubbleInset() {
@@ -13737,6 +13765,9 @@ if (typeof window !== 'undefined' && window.addEventListener) {
   window.addEventListener('pointermove', onBubbleMove);
   window.addEventListener('pointerup', onBubbleUp);
   window.addEventListener('blur', onBubbleUp);
+  // v2.19.1 #10：窗口尺寸/分屏变化 → 保存位重钳 + 压正文检测（球不许因窗口变化漂到正文上，
+  //   这是 #10「水印压住内容」的根因路径：bubblePos 绝对坐标 + 无 resize 重钉）
+  window.addEventListener('resize', () => { if (bubbleEl && !bubbleEl.classList.contains('hidden')) applyBubblePos(); });
 }
 document.addEventListener('click', (e) => {
   if (!bubbleRingOn() || !bubbleEl || !e) return;
@@ -13745,7 +13776,8 @@ document.addEventListener('click', (e) => {
 });
 // AI 一等栏宽度/显隐变化 → 球体内缩量跟随（观测 #ai-pane，零侵入既有函数）
 if (typeof ResizeObserver === 'function' && aiPaneEl) {
-  try { new ResizeObserver(() => { syncBubbleInset(); }).observe(aiPaneEl); } catch (_) { /* 观测失败不致命 */ }
+  // v2.19.1 #10：AI 栏宽度变化会同步改 #reader 宽度 → 落位重估（压正文检测随实现搬家，不许删）
+  try { new ResizeObserver(() => { syncBubbleInset(); applyBubblePos(); }).observe(aiPaneEl); } catch (_) { /* 观测失败不致命 */ }
 }
 /* v2.18 M9_BUBBLE_END */
 // ===== v2.18 M2：rail 容器键盘可达性（#activity-rail 的 role="toolbar"，垂直 → ↑/↓ 模型）=====

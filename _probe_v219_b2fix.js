@@ -221,7 +221,9 @@ async function combo(R, n, posName) {
 }
 
 async function setPos(R, expr) {
-  await R.rv('(function(){ try{ settings.bubblePos = ' + expr + '; applyBubblePos(); hideBubbleRing(); showBubbleRing(); }catch(e){} return 1; })()');
+  // v2.19.1 #10 搬家注：applyBubblePos 现带「压正文回落」守卫（_check_v216_rail I31），
+  // 本探针要的是「球必在指定点量环几何」→ applyBubblePos 后按 settings 值强制内联落位。
+  await R.rv('(function(){ try{ settings.bubblePos = ' + expr + '; applyBubblePos(); var be=document.getElementById("bubble"); if(be && settings.bubblePos && typeof settings.bubblePos.left === "number"){ be.style.left = Math.round(settings.bubblePos.left) + "px"; be.style.top = Math.round(settings.bubblePos.top) + "px"; } hideBubbleRing(); showBubbleRing(); }catch(e){} return 1; })()');
   await sleep(200);
 }
 

@@ -967,6 +967,32 @@ const M9CSS = cssNC(M9CSSRAW);
     'n=' + ((M9CODE.match(/persist\(\{ bubblePos: pos \}\);/g) || []).length));
   ok(!/persist\(/.test(M9CODE.replace(/persist\(\{ bubblePos: pos \}\);/, '')),
     'I17 ★ M9 段内除 bubblePos 外无其它持久化调用（不越界改别人的设置键）');
+  // ---- v2.19.1 #10「水印压住内容」回归钉：球不许停在正文阅读列上 ----
+  //   根因：bubblePos 绝对视口坐标 + 只在拖拽时钳制 → 窗口最大化/换屏后球停在正文正中
+  //   （待机 opacity .5 + 呼吸光晕被当成「半透明水印」）。三条防线：钳制 / 压正文回落 / resize+RO 重钉。
+  ok(/function bubbleReaderVisibleRect\(\) \{/.test(M9CODE) && /function bubbleOverReader\(left, top\) \{/.test(M9CODE),
+    'I30 ★★ #10 压正文检测双 helper 在场（bubbleReaderVisibleRect + bubbleOverReader）');
+  ok(/if \(bubbleOverReader\(left, top\)\) \{ bubbleEl\.style\.removeProperty\('left'\); bubbleEl\.style\.removeProperty\('top'\); return; \}/.test(M9CODE),
+    'I31 ★★ #10 applyBubblePos 压正文回落：清内联 left/top 走 CSS 默认右下角（不覆盖 settings.bubblePos）');
+  hasTeeth('I31 有牙：删压正文回落 → 翻红',
+    (src) => /if \(bubbleOverReader\(left, top\)\) \{ bubbleEl\.style\.removeProperty\('left'\); bubbleEl\.style\.removeProperty\('top'\); return; \}/.test(jsNC(sliceBetween(src, M9A, M9B))),
+    R,
+    repAll(R, "if (bubbleOverReader(left, top)) { bubbleEl.style.removeProperty('left'); bubbleEl.style.removeProperty('top'); return; }", ''));
+  ok(/Math\.min\(Math\.max\(4, Math\.round\(p\.left\)\), Math\.max\(4, \(window\.innerWidth \|\| 0\) - 44\)\)/.test(M9CODE)
+    && /Math\.min\(Math\.max\(4, Math\.round\(p\.top\)\), Math\.max\(4, \(window\.innerHeight \|\| 0\) - 44\)\)/.test(M9CODE),
+    'I32 ★ #10 保存位先钳回视口（口径与拖拽一致 4..dim-44，旧值来自更小窗/另一块屏也不出界）');
+  hasTeeth('I32 有牙：钳制改直通（还原漂移）→ 翻红',
+    (src) => /Math\.min\(Math\.max\(4, Math\.round\(p\.left\)\), Math\.max\(4, \(window\.innerWidth \|\| 0\) - 44\)\)/.test(jsNC(sliceBetween(src, M9A, M9B))),
+    R,
+    repAll(R, 'Math.min(Math.max(4, Math.round(p.left)), Math.max(4, (window.innerWidth || 0) - 44))', 'Math.round(p.left)'));
+  ok(/window\.addEventListener\('resize', \(\) => \{ if \(bubbleEl && !bubbleEl\.classList\.contains\('hidden'\)\) applyBubblePos\(\); \}\)/.test(M9CODE),
+    'I33 ★★ #10 resize 重钉：窗口尺寸变化即重估落位（根因路径：绝对坐标无 resize 重钉）');
+  hasTeeth('I33 有牙：删 resize 重钉 → 翻红',
+    (src) => /window\.addEventListener\('resize', \(\) => \{ if \(bubbleEl && !bubbleEl\.classList\.contains\('hidden'\)\) applyBubblePos\(\); \}\)/.test(jsNC(sliceBetween(src, M9A, M9B))),
+    R,
+    repAll(R, "window.addEventListener('resize', () => { if (bubbleEl && !bubbleEl.classList.contains('hidden')) applyBubblePos(); });", 'void 0;'));
+  ok(/new ResizeObserver\(\(\) => \{ syncBubbleInset\(\); applyBubblePos\(\); \}\)/.test(M9CODE),
+    'I34 ★ #10 AI 栏宽度变化（ResizeObserver）同步重估落位（AI 栏收展会改 #reader 宽度）');
 }
 
 // ---- I-E 默认开 + 开关 ----

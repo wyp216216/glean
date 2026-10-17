@@ -191,7 +191,9 @@ async function main() {
       { name: '右下', left: Math.max(40, vw - 80), top: Math.max(40, vh - 80), qd: [-1, -1] },
     ];
     for (const c of corners) {
-      const r = await R.J('(function(){ var save=settings.bubblePos; settings.bubblePos={left:' + c.left + ',top:' + c.top + '}; if(typeof applyBubblePos==="function") applyBubblePos(); var b=document.getElementById("bubble").getBoundingClientRect(); var bcx=b.left+b.width/2, bcy=b.top+b.height/2; var dx=window.innerWidth/2-bcx, dy=window.innerHeight/2-bcy; var axis=(typeof bubbleAxisAngle==="function")?bubbleAxisAngle():null; var exp=(Math.abs(dx)<0.5&&Math.abs(dy)<0.5)?225:(Math.atan2(dy,dx)*180/Math.PI); settings.bubblePos=save; if(typeof applyBubblePos==="function") applyBubblePos(); return JSON.stringify({dx:dx,dy:dy,axis:axis,exp:exp}); })()');
+      // v2.19.1 #10 搬家注：applyBubblePos 现带「压正文回落」守卫（I31），几何测量要的是
+      // 「球必在 P 点」→ applyBubblePos 之后强制内联落位（不写 settings，纯测量放球）。
+      const r = await R.J('(function(){ var save=settings.bubblePos; settings.bubblePos={left:' + c.left + ',top:' + c.top + '}; if(typeof applyBubblePos==="function") applyBubblePos(); var be=document.getElementById("bubble"); be.style.left=' + c.left + '+\'px\'; be.style.top=' + c.top + '+\'px\'; var b=document.getElementById("bubble").getBoundingClientRect(); var bcx=b.left+b.width/2, bcy=b.top+b.height/2; var dx=window.innerWidth/2-bcx, dy=window.innerHeight/2-bcy; var axis=(typeof bubbleAxisAngle==="function")?bubbleAxisAngle():null; var exp=(Math.abs(dx)<0.5&&Math.abs(dy)<0.5)?225:(Math.atan2(dy,dx)*180/Math.PI); settings.bubblePos=save; if(typeof applyBubblePos==="function") applyBubblePos(); return JSON.stringify({dx:dx,dy:dy,axis:axis,exp:exp}); })()');
       const signOk = Math.sign(Math.round(r.dx)) === c.qd[0] && Math.sign(Math.round(r.dy)) === c.qd[1];
       okN(signOk, 'B2 轴角·球在' + c.name + ' → 球心指向视口中心方向正确', 'dx=' + r.dx.toFixed(1) + ' dy=' + r.dy.toFixed(1));
       okN(Math.abs(r.axis - r.exp) < 0.01, 'B2 轴角·球在' + c.name + ' bubbleAxisAngle() == atan2(球心→视口中心)', 'axis=' + r.axis.toFixed(2) + ' exp=' + r.exp.toFixed(2));
