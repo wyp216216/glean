@@ -906,8 +906,41 @@ const M9CSS = cssNC(M9CSSRAW);
     'capIds=' + CAPIDS.length + ' 未命中=' + (missing.join(',') || '无'));
   ok(/CMD_ITEMS\.find\(\(x\) => x\.id === id\)/.test(M9CODE),
     'I8 ★ 渲染期按 id 从 CMD_ITEMS 解析（不复制动作实现）');
-  ok(/b\.textContent = it\.label;/.test(M9CODE),
-    'I9 ★ 环内文案取自 CMD_ITEMS 的 label（不是 CAPS 里写死的第二份文案）');
+  // ★ v2.19.1 迁移（断言随实现搬家，不删断言）：环内条目正文由**中文 label** 改为**内联 SVG 图标**
+  //   （用户反馈：「散开的按钮能用icon的吗，你这个文字都超出按钮范围了」—— 38×38 小圆里塞
+  //   「打开今天日记」这类 label 必然溢出）。原钉 `b.textContent = it.label` 的**语义**不变：
+  //   label 仍必须取自 CMD_ITEMS，只是承载位置从可见文字搬到 aria-label（可访问性由它承担）。
+  ok(/b\.setAttribute\('aria-label', it\.label\);/.test(M9CODE) && !/b\.textContent = it\.label;/.test(M9CODE),
+    'I9 ★ 环内文案取自 CMD_ITEMS 的 label（v2.19.1 搬到 aria-label；可见 textContent 已退役）');
+  ok(/b\.innerHTML = \(typeof iconSvg === 'function'\) \? iconSvg\(BUBBLE_ICONS\[it\.id\] \|\| 'dot'\) : '';/.test(M9CODE),
+    'I9b ★★ 环内正文 = 内联 SVG 图标（BUBBLE_ICONS 纯展示映射 + typeof 守卫静默降级）');
+  {
+    // ★ 能力替身（④ 每条反向钉必配正向钉）：BUBBLE_ICONS 的每个取值必须在 icons.js 里**真有**
+    //   —— 否则映射到幽灵名字 → 全部退化成兜底小圆，而上面两条仍然 PASS（假绿）。
+    let ICON_API = null;
+    try { ICON_API = new Function(readSrc('icons.js') + '\nreturn { iconNames: iconNames };')(); } catch (_) { ICON_API = null; }
+    const mMap = /const BUBBLE_ICONS = \{([^}]*)\};/.exec(M9RAW);
+    let BIMAP = null;
+    try { BIMAP = mMap ? new Function('return ({' + mMap[1] + '});')() : null; } catch (_) { BIMAP = null; }
+    const names = ICON_API ? ICON_API.iconNames() : [];
+    const ghosts = (BIMAP && names.length)
+      ? Object.keys(BIMAP).filter((k) => names.indexOf(BIMAP[k]) < 0).map((k) => k + '→' + BIMAP[k])
+      : ['(icons.js 或 BUBBLE_ICONS 解析失败)'];
+    ok(!!BIMAP && names.length > 0 && ghosts.length === 0,
+      'I9c ★★ 能力替身：BUBBLE_ICONS 逐值在 icons.js 图标集中真有（零幽灵名，否则全退化成兜底）',
+      'ghost=' + (ghosts.join(',') || '无'));
+    // ★ 有牙自证：把图标注入改回「中文 label 直写」→ 本组必须翻红（这就是 38×38 溢出的回归钉）
+    hasTeeth('I9 环内正文必须是图标注入（回退 textContent 须翻红）',
+      (src) => {
+        const s = jsNC(sliceBetween(src, M9A, M9B));
+        return /b\.innerHTML = \(typeof iconSvg === 'function'\) \? iconSvg\(BUBBLE_ICONS\[it\.id\] \|\| 'dot'\) : '';/.test(s)
+          && !/b\.textContent = it\.label;/.test(s);
+      },
+      R,
+      repAll(R,
+        "b.innerHTML = (typeof iconSvg === 'function') ? iconSvg(BUBBLE_ICONS[it.id] || 'dot') : '';",
+        "b.textContent = it.label;"));
+  }
 }
 
 // ---- I-C 关闭逻辑：规避 closeFloat 缺陷，同步显隐、唯一开态 ----

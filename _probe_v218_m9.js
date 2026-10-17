@@ -172,20 +172,31 @@ async function main() {
 
   // ======================================================================
   console.log('\n===== C. ★★ 单一真源动态证（判据②） =====');
+  // ★ v2.19.1 口径迁移（断言随实现搬家，不删判据）：环内条目正文由「可见中文 label」改为
+  //   **内联 SVG 图标**（用户反馈「文字都超出按钮范围了」）。故「label 取自 CMD_ITEMS」这条
+  //   单一真源判据改读 `aria-label`（可访问性由它承担；可见 textContent 现在应是空串）。
+  //   同时新增一条反向读数 `txt`（可见文字）+ `hasSvg`：若条目又出现可见文字或没有 svg，
+  //   说明图标化被回退（溢出会复发）。
   const D = await evj("var its=document.querySelectorAll('#bubble-ring .bubble-item');"
-    + "return Array.prototype.map.call(its,function(e){return {cmd:e.dataset.cmd, txt:e.textContent};});");
+    + "return Array.prototype.map.call(its,function(e){return {cmd:e.dataset.cmd, lbl:e.getAttribute('aria-label'),"
+    + " txt:(e.textContent||''), hasSvg:!!e.querySelector('svg')};});");
   const E = await evj("var out=[];"
     + "for (var i=0;i<BUBBLE_CAPS.length;i++){"
     + " var id=BUBBLE_CAPS[i]; var it=null;"
     + " for (var k=0;k<CMD_ITEMS.length;k++){ if(CMD_ITEMS[k].id===id){ it=CMD_ITEMS[k]; break; } }"
     + " if(!it) continue; if(it.needEdit && mode!=='edit') continue;"
-    + " out.push({cmd:it.id, txt:it.label}); }"
+    + " out.push({cmd:it.id, lbl:it.label}); }"
     + "return out;");
   const sameLen = D.length === E.length;
-  const sameAll = sameLen && D.every((d, i) => d.cmd === E[i].cmd && d.txt === E[i].txt);
-  ok(sameAll, 'C1 ★★ 环内 逐项 cmd/label 与现役 CMD_ITEMS 完全一致（不是第二套动作表）',
-    'dom=[' + D.map((d) => d.cmd + ':' + d.txt).join(' , ') + ']');
+  const sameAll = sameLen && D.every((d, i) => d.cmd === E[i].cmd && d.lbl === E[i].lbl);
+  ok(sameAll, 'C1 ★★ 环内 逐项 cmd/aria-label 与现役 CMD_ITEMS 完全一致（不是第二套动作表）',
+    'dom=[' + D.map((d) => d.cmd + ':' + d.lbl).join(' , ') + ']');
   ok(E.length === CAPN, 'C2 期望条数与 CAPS 解析结果一致', 'n=' + E.length);
+  // ★ v2.19.1 图标化回归钉：每条目内应有 <svg>，且无可见文字（有文字 = 溢出会复发）
+  const svgOk = D.length > 0 && D.every((d) => d.hasSvg === true);
+  const textClean = D.every((d) => String(d.txt || '').trim() === '');
+  ok(svgOk && textClean, 'C1b ★★ 环内条目已图标化（每项含 <svg> 且零可见文字 → 38×38 不再被文字撑破）',
+    'hasSvg=' + D.filter((d) => d.hasSvg).length + '/' + D.length + ' 有文字项=' + D.filter((d) => String(d.txt || '').trim() !== '').length);
   const hasHardCode = await ev("(function(){ return /label\\s*:/.test(JSON.stringify(BUBBLE_CAPS)); })()");
   ok(hasHardCode === false, 'C3 ★ CAPS 里没有第二份 label（纯 id 数组的运行时旁证）');
 

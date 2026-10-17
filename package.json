@@ -28,6 +28,7 @@
       "mcp-server.js",
       "index.html",
       "renderer.js",
+      "icons.js",
       "styles.css",
       "build/icon.ico",
       "build/icon.png",

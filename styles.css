@@ -5120,7 +5120,21 @@ body[data-zen='on'] #bubble { display: none; }
   cursor: pointer;
   box-shadow: 0 2px 8px var(--shadow);
   pointer-events: auto; /* 容器 pointer-events:none → 条目单独开回命中（见 .bubble-ring 注释） */
+  /* v2.19.1：条目正文改为内联 SVG 图标（原先塞中文 label，38×38 小圆里文字严重溢出）。
+     用 grid + place-items:center 让图标在 38 圆内绝对居中（居中只做视觉，几何值一律不动：
+     宽高 / margin / --r / transform 全保持原值，B2 族门禁与真机探针钉着它们）。 */
+  display: grid;
+  place-items: center;
   transform: rotate(var(--a, 180deg)) translateX(var(--r)) rotate(calc(-1 * var(--a, 180deg)));
+}
+/* v2.19.1：图标尺寸真源（20px 落在 38 圆内，四周留 9px 呼吸）。
+   宽度/高度写在这里而不是 SVG 的 width/height 属性上 → 图标集与显示尺寸解耦，
+   主题/密度调整只改这一处。pointer-events:none 让点击始终落在 button 上（svg 不吃事件）。 */
+.bubble-item svg {
+  width: 20px;
+  height: 20px;
+  display: block;
+  pointer-events: none;
 }
 .bubble-item:hover { background: var(--accent-soft); }
 .bubble-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

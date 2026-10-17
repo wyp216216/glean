@@ -13321,6 +13321,13 @@ const bubbleRingEl = el('bubble-ring');
 const BUBBLE_CAPS = ['search', 'save', 'diary-today', 'random', 'theme', 'top'];
 /* v2.18 M9_BUBBLE_CAPS_END */
 
+/* v2.19.1：环内**图标名**映射（纯展示层）。
+   ★ 只做 id → 图标名，**不承载任何动作数据**：label / title / aria-label / run 仍全部取自
+     CMD_ITEMS（单一真源契约不动）—— 故此处**禁止**出现 label / run / hint 字段，
+     也禁止往 CMD_ITEMS 里加 icon 字段（那会把展示细节污染进行为表，命令面板会跟着变）。
+   ★ 缺项兜底 'dot'：映射漏项时 ring 仍可点、可读（aria-label 在），只是图形降级为小圆环。 */
+const BUBBLE_ICONS = { search: 'search', save: 'save', 'diary-today': 'sun', random: 'shuffle', theme: 'palette', top: 'arrow-up' };
+
 // id → CMD_ITEMS 项解析（★ 全部字段取自 CMD_ITEMS，本文件不复制 label / run）
 function bubbleItems() {
   const out = [];
@@ -13503,7 +13510,12 @@ function renderBubbleRing() {
     b.type = 'button';
     b.className = 'bubble-item';
     b.dataset.cmd = it.id;
-    b.textContent = it.label;        // ★ label 取自 CMD_ITEMS（不复制）
+    // ★ v2.19.1：条目正文由「中文 label」改为**内联 SVG 图标**（用户反馈：38×38 小圆里塞
+    //   「打开今天日记」这类 label，文字严重溢出按钮）。图形只负责辨认，语义仍由 title /
+    //   aria-label 承担（两者依旧取 CMD_ITEMS 的 label，单一真源不动）。
+    //   ★ iconSvg 未加载（老包 / 门禁 vm stub 里没有 icons.js）必须**静默降级**为空心按钮，
+    //     不许抛 ReferenceError —— 抛了整条 renderBubbleRing 会中断，环直接不出来。
+    b.innerHTML = (typeof iconSvg === 'function') ? iconSvg(BUBBLE_ICONS[it.id] || 'dot') : '';
     b.title = it.label + (it.hint ? '（' + it.hint + '）' : '');
     b.setAttribute('aria-label', it.label);
     b.style.setProperty('--a', (startA + i * step) + 'deg');
