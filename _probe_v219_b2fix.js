@@ -102,6 +102,52 @@ async function clickAt(R, x, y) {
   await sleep(260);
 }
 
+// 等环稳定：ring-on 为真 + 每条目中心→球心 = R±1.5 + 连续两帧 box 不再变化。
+//   ★ 为什么要等：点完首项会收环，探针随后 showBubbleRing() 重建条目；固定 sleep 会在
+//     条目尚未落位时就去点末项 → 点击落在空处，elementFromPoint 返回编辑器元素，
+//     极易被误读成「命中测试坏了 / dpr 问题」。判断依据必须取**点击当刻**的真实几何。
+//   返回 { ok, on, pe, r, ds[], pos[], sig }；超时记 warn 并照点（失败按命中问题如实记录）。
+async function settleRing(R, tag) {
+  const EXPR = '(function(){'
+    + 'var b=document.getElementById("bubble"); if(!b) return {ok:false,why:"no-bubble"};'
+    + 'var on=b.classList.contains("ring-on");'
+    + 'var ball=document.getElementById("bubble-ball"); if(!ball) return {ok:false,why:"no-ball"};'
+    + 'var br=ball.getBoundingClientRect(); var bcx=br.left+br.width/2, bcy=br.top+br.height/2;'
+    + 'var items=[].slice.call(document.querySelectorAll("#bubble-ring .bubble-item"));'
+    + 'var cs=items[0]?getComputedStyle(items[0]):null;'
+    + 'var r=cs?parseFloat(cs.getPropertyValue("--r"))||132:132;'
+    + 'var ds=[], pos=[], sig=[];'
+    + 'items.forEach(function(el){var q=el.getBoundingClientRect();'
+    + '  var cx=q.left+q.width/2, cy=q.top+q.height/2;'
+    + '  ds.push(Math.hypot(cx-bcx, cy-bcy)); pos.push([cx,cy]);'
+    + '  sig.push([q.left,q.top,q.width,q.height].map(function(v){return Math.round(v*10)/10;}).join(","));});'
+    + 'return {ok:true,on:on,pe:cs?cs.pointerEvents:null,r:r,ds:ds,pos:pos,sig:sig.join("|")};'
+    + '})()';
+  const t0 = Date.now();
+  let prev = null, heals = 0;
+  while (Date.now() - t0 < 2000) {
+    const s = await R.J(EXPR);
+    if (s && s.ok && s.on && s.ds.length) {
+      const near = s.ds.every((d) => Math.abs(d - s.r) <= 1.5);
+      const stable = !!(prev && prev.sig === s.sig && prev.ds.length === s.ds.length
+        && prev.ds.every((d, k) => Math.abs(d - s.ds[k]) <= 0.6));
+      if (near && stable) return s;
+      prev = s;
+    } else if (s && s.ok && !s.on) {
+      // ★ 自愈：上一轮点击后 `#bubble` 的 mouseleave 宽限计时可能**迟到**触发，把刚重开的环又收掉。
+      //   光「开头重开一次」不够 —— 收环可以发生在我们等落位的过程中。故这里发现 off 就再开一次。
+      //   重建有次数上限，避免与迟到计时器互相拉扯打满 2s 预算。
+      if (heals < 6) { heals++; await R.rv('(function(){ try{ showBubbleRing(); }catch(e){} return 1; })()'); }
+      prev = null;
+    } else { prev = null; }
+    await sleep(30);
+  }
+  const last = await R.J(EXPR);
+  warn((tag || '') + '等环稳定超时 2000ms（on=' + (last && last.on) + ' 条目=' + (last && last.ds ? last.ds.length : 0)
+    + ' pe=' + (last && last.pe) + ' 重开=' + heals + '）→ 照点，失败按命中问题如实记录');
+  return last;
+}
+
 // 单个 (N, 球位) 组合的几何 + 点击判据
 async function combo(R, n, posName) {
   const tag = 'N' + n + '|' + posName + ' ';
@@ -144,27 +190,33 @@ async function combo(R, n, posName) {
   }
 
   // ④ 真实点击首项 / 末项 → run() 触发
+  //   ★ 每轮开头先确保环是开着的，并**等几何稳定**（上一轮点击会收环，重建后条目需要落位）；
+  //     点击坐标取「点击当刻」的实测中心，而不是开场时缓存的 M.items（重建后可能微变）。
   const idxs = [0, M.items.length - 1];
   for (const i of idxs) {
+    await R.rv('(function(){ try{ var b=document.getElementById("bubble"); if(b && !b.classList.contains("ring-on")) showBubbleRing(); }catch(e){} return 1; })()');
+    const st = await settleRing(R, tag + 'i' + i + ' ');
+    const fresh = st && st.pos && st.pos[i] ? st.pos[i] : null;
+    const cx = fresh ? fresh[0] : M.items[i].cx;
+    const cy = fresh ? fresh[1] : M.items[i].cy;
     const it = M.items[i];
     const inVp = it.l >= 0 && it.t >= 0 && it.rt <= vw && it.b <= vh;
     if (!inVp) { warn(tag + 'i' + i + ' 不在视口内 → 跳过真实点击（已由 ③/anomaly 记录）'); continue; }
     const before = await R.rv('window.__b2fix.clicked');
-    await clickAt(R, it.cx, it.cy);
+    await clickAt(R, cx, cy);
     const after = await R.rv('window.__b2fix.clicked');
     if (after === before) {
-      const fb = await R.rv('(function(){ var e=document.elementFromPoint(' + Math.round(it.cx) + ',' + Math.round(it.cy) + ');'
-        + 'if(!e) return "no-el"; if(typeof e.click!=="function") return "not-clickable"; var t=(e.className||e.tagName||"?"); e.click(); return "clicked:"+t; })()');
+      const fb = await R.rv('(function(){ var e=document.elementFromPoint(' + Math.round(cx) + ',' + Math.round(cy) + ');'
+        + 'if(!e) return "no-el"; var t=(e.className&&String(e.className).slice(0,24))||e.tagName||"?";'
+        + 'var pe=getComputedStyle(e).pointerEvents;'
+        + 'if(typeof e.click!=="function") return "not-clickable:"+t+"/pe="+pe; e.click(); return "clicked:"+t+"/pe="+pe; })()');
       await sleep(260);
       const after2 = await R.rv('window.__b2fix.clicked');
-      warn(tag + 'i' + i + ' 合成鼠标未触发（dpr 命中缺陷）→ 兜底 ' + fb + ' clicked ' + before + '→' + after2);
-      okN(after2 > before, tag + '\u2463 点击 i' + i + '（' + (i === idxs[0] ? '首项' : '末项') + '）→ run() 触发（兜底通道）', 'clicked=' + after2);
+      warn(tag + 'i' + i + ' 真合成鼠标未触发（环 on=' + (st && st.on) + '，命中点=' + fb + '）clicked ' + before + '→' + after2);
+      okN(after2 > before, tag + '\u2463 点击 i' + i + '（' + (i === idxs[0] ? '首项' : '末项') + '）→ run() 触发（兜底通道：真合成点击未命中，见 warn）', 'clicked=' + after2);
     } else {
       okN(after > before, tag + '\u2463 点击 i' + i + '（' + (i === idxs[0] ? '首项' : '末项') + '）→ run() 触发（真合成鼠标）', 'clicked=' + after);
     }
-    // 环已被点击收起 → 重新展开再测下一条
-    await R.rv('(function(){ try{ showBubbleRing(); }catch(e){} return 1; })()');
-    await sleep(120);
   }
 }
 
