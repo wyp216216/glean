@@ -1176,12 +1176,13 @@ hasTeeth('J10 反注册函数在场（改名须翻红）',
 section('K. ★ v2.18 M9 二期【修订版】：桌面客户端图标（V18-10 · 独立置顶窗体 + 还原主窗）');
 // ============================================================================
 // ★★ 口径变更（用户 2026-10-15 晚 二次拍板，推翻同日早些时候的「动作环」口径）：
-//   ① 样式 = **客户端应用图标**（复用 build/icon.png），不是圆形符号球；
+//   ① 样式 = **正圆小珠**（v2.19.1 快修：56×56 透明窗 + 50px CSS 正圆 + 28px 图标居中 56%；build/icon.png 仍复用）；
 //   ② 作用 = 点击**还原（restore + focus）被最小化的主窗**（原动作环/DBUBBLE_CAPS/CMD_ITEMS 转发整族退役）；
 //   ③ 触发 = **仅主窗最小化时显示**（restore/show/focus/closed → 隐藏），无用户开关（desktopBubbleOn 退役）。
 //   ★ 本段只钉「结构性事实」（存在性 / 计数 / 联动 / 真源唯一），不钉视觉细节（那归真机探针）。
 const DB_MOD = readSrc('desktop-bubble/index.js');
 const DB_HTML = readSrc('desktop-bubble.html');
+const DB_CSS = readSrc('desktop-bubble.css');
 const DB_JS = readSrc('desktop-bubble.js');
 const DB_PRELOAD = readSrc('desktop-bubble-preload.js');
 const PKG_RAW = readSrc('package.json');
@@ -1208,14 +1209,17 @@ ok(/require\('\.\/desktop-bubble\/index'\)\.createDesktopBubble\(/.test(jsNC(M))
     'K4c ★ 无边框 + 透明底（图标自己画）');
   ok(/resizable:\s*false/.test(c) && /movable:\s*true/.test(c),
     'K4d ★ 不可缩放 + 可拖动（图标能拖到任意角落）');
-  // ★★ 窗体边长必须与图标视觉边长同口径（新口径：80 = 64 图标 + 8×2 留白）
-  ok(/const BUBBLE_WIN = 80/.test(c) && /const BUBBLE_ICON = 64/.test(c),
-    'K4e ★★ 几何常量：BUBBLE_WIN = 80 / BUBBLE_ICON = 64（图标 64 + 四周 8 留白）');
+  // ★★ v2.19.1 几何口径：窗 56 = 球 50 + 四周各 3px（hover scale(1.06)=53 < 56 不被窗口裁角）
+  ok(/const BUBBLE_WIN = 56/.test(c) && /const BUBBLE_ICON = 50/.test(c) && /const BUBBLE_ICON_IMG = 28/.test(c),
+    'K4e ★★ 几何常量：BUBBLE_WIN = 56 / BUBBLE_ICON = 50 / BUBBLE_ICON_IMG = 28（图标 = 球体 56%）');
   ok(/width:\s*BUBBLE_WIN/.test(c) && /height:\s*BUBBLE_WIN/.test(c),
     'K4f ★ 窗体 width/height 引用 BUBBLE_WIN（同口径，防两处硬编码漂移）');
   // ★ 旧口径整族退役：无 ignoreMouseEvents 穿透（那是「透明空区不挡桌面」为大窗留的）
   ok(!/setIgnoreMouseEvents/.test(c),
     'K4g ★★ 旧口径整族退役：模块内**无** setIgnoreMouseEvents 穿透（窗口 ≡ 图标，无需穿透）');
+  // ★★ v2.19.1 正圆钉：球体 CSS 必须是 border-radius:50% + aspect-ratio:1/1（方球回归即翻红）
+  ok(/border-radius:\s*50%;/.test(cssNC(DB_CSS)) && /aspect-ratio:\s*1\s*\/\s*1/.test(cssNC(DB_CSS)),
+    'K4h ★★ v2.19.1 正圆钉：desktop-bubble.css 球体 border-radius:50% + aspect-ratio:1/1');
 }
 
 // ---- K5 红线复钉：main.js handle 计数仍 === 33 ----
@@ -1293,8 +1297,8 @@ ok(/desktopBubbleMod\.closeWindow\(\)/.test(jsNC(M)),
   const m = jsNC(M);
   ok(!/desktopBubbleOn/.test(m), 'K11 ★★ 退役钉：main.js 内**无** desktopBubbleOn（显示条件由 minimize 驱动，不走用户设置）');
   ok(/desktopBubblePos:\s*null/.test(m), 'K11b ★ 位置记忆键保留：main.js defaults desktopBubblePos === null（首次默认右下角）');
-  ok(/ipcMain\.on\('desktopBubble:persistPos'/.test(jsNC(DB_MOD)) && /desktopBubblePos = p/.test(jsNC(DB_MOD)),
-    'K11c ★ 拖拽结束 → persistPos 落盘 settings.desktopBubblePos（主进程唯一写点）');
+  ok(/ipcMain\.on\('desktopBubble:persistPos'/.test(jsNC(DB_MOD)) && /desktopBubblePos = clamped \|\| p/.test(jsNC(DB_MOD)),
+    'K11c ★ 拖拽结束 → persistPos 落盘 settings.desktopBubblePos（先按落点所在屏 workArea 夹取，主进程唯一写点）');
   // ★ 渲染层/预加载层不得再有旧开关调用面
   ok(!/bubbleDesktopSet|bubbleDesktopGet|bubbleSync|onBubbleCmd|pushDesktopBubbleSync/.test(jsNC(R)),
     'K11d ★★ 渲染层无旧开关调用面（bubbleDesktopSet/Get/Sync/onBubbleCmd/pushDesktopBubbleSync 全退役）');
@@ -1343,8 +1347,10 @@ ok(/onThemeChanged/.test(jsNC(DB_PRELOAD)) && /applyTheme\(th\)/.test(jsNC(DB_JS
     const c2 = mod.defaultPos({ width: 1000, height: 800 });
     ok(c2 && c2.left === 1000 - mod.BUBBLE_WIN - 24 && c2.top === 800 - mod.BUBBLE_WIN - 24,
       'K15d ★ defaultPos：默认落右下角（margin 24）', JSON.stringify(c2));
-    ok(mod.BUBBLE_WIN === 80 && mod.BUBBLE_ICON === 64,
-      'K15e ★ 导出几何常量（BUBBLE_WIN=80 / BUBBLE_ICON=64）');
+    ok(mod.BUBBLE_WIN === 56 && mod.BUBBLE_ICON === 50 && mod.BUBBLE_ICON_IMG === 28,
+      'K15e ★ 导出几何常量（BUBBLE_WIN=56 / BUBBLE_ICON=50 / BUBBLE_ICON_IMG=28）');
+    ok(Math.round(mod.BUBBLE_ICON_IMG / mod.BUBBLE_ICON * 100) === 56,
+      'K15f ★ 图标占比 = 28/50 = 56%（落在 55–60% 区间）');
   }
 }
 
@@ -1358,9 +1364,12 @@ hasTeeth('K10 主窗 closed → 关闭球窗（删掉即翻红）',
 hasTeeth('K4a 置顶窗体（去掉 alwaysOnTop 即翻红）',
   (src) => /alwaysOnTop:\s*true/.test(jsNC(src)),
   DB_MOD, repAll(DB_MOD, 'alwaysOnTop: true', 'alwaysOnTop: false'));
-hasTeeth('K4e 几何常量 BUBBLE_WIN=80 / BUBBLE_ICON=64（改值即翻红）',
-  (src) => /const BUBBLE_WIN = 80/.test(jsNC(src)) && /const BUBBLE_ICON = 64/.test(jsNC(src)),
-  DB_MOD, repAll(DB_MOD, 'const BUBBLE_WIN = 80;', 'const BUBBLE_WIN = 240;'));
+hasTeeth('K4e 几何常量 BUBBLE_WIN=56 / BUBBLE_ICON=50 / BUBBLE_ICON_IMG=28（改值即翻红）',
+  (src) => /const BUBBLE_WIN = 56/.test(jsNC(src)) && /const BUBBLE_ICON = 50/.test(jsNC(src)) && /const BUBBLE_ICON_IMG = 28/.test(jsNC(src)),
+  DB_MOD, repAll(DB_MOD, 'const BUBBLE_WIN = 56;', 'const BUBBLE_WIN = 240;'));
+hasTeeth('K4h 正圆钉（border-radius 改 14px 方角即翻红）',
+  (src) => /border-radius:\s*50%;/.test(src),
+  DB_CSS, repAll(DB_CSS, 'border-radius: 50%;', 'border-radius: 14px;'));
 hasTeeth('K4g 旧口径穿透退役（加回 setIgnoreMouseEvents 即翻红）',
   (src) => !/setIgnoreMouseEvents/.test(jsNC(src)),
   DB_MOD, repAll(DB_MOD, 'try { bubbleWin.setAlwaysOnTop(true', 'try { bubbleWin.setIgnoreMouseEvents(true, { forward: true }); } catch {}\n    try { bubbleWin.setAlwaysOnTop(true'));
@@ -1391,9 +1400,9 @@ hasTeeth('K6b 白名单含 build/icon.png（去掉即翻红）',
     return ((j.build && j.build.files) || []).indexOf('build/icon.png') >= 0;
   },
   PKG_RAW, repAll(PKG_RAW, '"build/icon.png",', ''));
-hasTeeth('K15c clampPos 下界 = height - BUBBLE_WIN（改成硬编码即翻红）',
-  (src) => /const maxY = Math\.max\(0, \(bounds\.height \|\| 0\) - BUBBLE_WIN\);/.test(jsNC(src)),
-  DB_MOD, repAll(DB_MOD, 'const maxY = Math.max(0, (bounds.height || 0) - BUBBLE_WIN);', 'const maxY = Math.max(0, (bounds.height || 0) - 240);'));
+hasTeeth('K15c clampPos 下界 = 原点 + height - BUBBLE_WIN（改成硬编码即翻红）',
+  (src) => /const maxY = by \+ Math\.max\(0, \(bounds\.height \|\| 0\) - BUBBLE_WIN\);/.test(jsNC(src)),
+  DB_MOD, repAll(DB_MOD, 'const maxY = by + Math.max(0, (bounds.height || 0) - BUBBLE_WIN);', 'const maxY = by + Math.max(0, (bounds.height || 0) - 240);'));
 // ============================================================================
 console.log('\n============================================');
 console.log('  侧栏折叠门禁（v2.16 M3-a + v2.18 M1/M2/M9/M9二期/M10/M11 重基线）：' + pass + ' 通过 / ' + fail + ' 失败（有牙自证 ' + teeth + ' 处，skip ' + skip + '）');

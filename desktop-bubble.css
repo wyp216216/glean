@@ -1,11 +1,14 @@
-/* ===== v2.18 M9 二期【修订版】：桌面客户端图标（#dbubble-icon）=====
-   V18-10 二期：把「Glean 客户端」以**应用图标**形态常驻桌面。
-   · 形态：应用图标（build/icon.png），非圆形符号球。
-   · 作用：点击 = 还原被最小化的主窗（无动作环 / 无快捷动作）。
-   · 显示：仅主窗最小化时（主进程驱动球窗存续，CSS 只管视觉）。
-   · 窗体：80×80（图标 64 + 四周 8 留白）；透明 / 无边框 / 置顶 / 不占任务栏。
-   · 硬约束：零字面色值（全走变量表）；时长/缓动只用 --motion-* / --ease-* Token。
-   · 颜色变量来自 styles.css（本窗 link 了主样式表 → 白拿 18 主题变量表）。
+/* ===== v2.19.1 快修：桌面浮动球改「小圆珠」=====
+   用户反馈：旧 80×80 方形图标球「太大、是方的」→ 对标豆包桌面球（约 44–52px 正圆）。
+
+   几何口径（与 desktop-bubble/index.js 的 BUBBLE_WIN / BUBBLE_ICON / BUBBLE_ICON_IMG 同源）：
+   · 球窗 56×56（透明 / 无边框 / 置顶）；球体 .dbubble-icon = 50×50 正圆（四周各留 3px）。
+     留 3px 的硬理由：hover scale(1.06) → 50×1.06 = 53px，必须 < 窗口 56，否则放大后被
+     窗口边界裁成方角；同时给 box-shadow 留一点外扩余量。
+   · 图标 .dbubble-img = 28×28 = 球体的 56%（落在 55–60% 区间），object-fit: contain。
+   · 形态：border-radius: 50% + aspect-ratio: 1/1 的正圆；背景色随主题（--panel，
+     经 body[data-theme] 18 套色板联动，机制不新增）。
+   · 硬约束不变：零字面色值（全走变量表）；时长/缓动只用 --motion-* / --ease-* Token。
    ============================================================ */
 html, body {
   margin: 0;
@@ -15,47 +18,74 @@ html, body {
   background: transparent; /* 窗体透明（transparent:true）→ 页面底色也必须透明 */
   overflow: hidden;
   user-select: none;
-  display: block;
+  /* flex 居中球体：把 .dbubble-icon 的 transform 全额让给 hover/drag 缩放态 */
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
-/* 图标按钮：窗体正中，64×64 */
+/* 球体按钮：50×50 正圆，背景随主题，圆形柔和投影（色值走 --shadow，各主题自定深浅） */
 .dbubble-icon {
-  position: absolute;
-  left: 8px;
-  top: 8px;
-  z-index: 2;
-  width: 64px;
-  height: 64px;
+  position: relative;
+  width: 50px;
+  height: 50px;
+  aspect-ratio: 1 / 1;
   padding: 0;
   margin: 0;
   border: 0;
-  background: transparent;
-  border-radius: 14px; /* 应用图标常见圆角；图标自带圆角时此处只作焦点/高亮载体 */
+  border-radius: 50%;          /* ★ 正圆：任何方角背景/边框/内描边均不设 */
+  background: var(--panel);    /* 背景随主题（沿用既有主题跟随机制，不新写一套） */
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 4px 14px var(--shadow),
+              0 1px 3px var(--shadow); /* 圆形柔和投影（不外套方形 drop-shadow） */
   cursor: pointer;
   -webkit-app-region: no-drag; /* 不用系统拖拽（无边框窗走主进程 setPosition） */
   transition: transform var(--motion-fast) var(--ease-out),
-              filter var(--motion-fast) var(--ease-out);
+              box-shadow var(--motion-fast) var(--ease-out),
+              background-color var(--motion-fast) var(--ease-out);
 }
-.dbubble-icon:hover { transform: scale(1.06); filter: brightness(1.06); }
-.dbubble-icon:active { transform: scale(0.96); }
-.dbubble-icon:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 
+/* 悬停：轻微放大 + 投影略微加深（blur/offset 加大即「加深」，色仍走 --shadow） */
+.dbubble-icon:hover {
+  transform: scale(1.06);
+  box-shadow: 0 6px 16px var(--shadow),
+              0 2px 4px var(--shadow);
+}
+/* 按下：轻微回缩 */
+.dbubble-icon:active { transform: scale(0.97); }
+.dbubble-icon:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* 拖动中（is-dragging，desktop-bubble.js 拖拽起止加/摘）：
+   不放大、不加深，光标换抓取 —— 拖动时球不变形 */
+.dbubble-icon.is-dragging,
+.dbubble-icon.is-dragging:hover {
+  transform: none;
+  box-shadow: 0 4px 14px var(--shadow),
+              0 1px 3px var(--shadow);
+  cursor: grabbing;
+}
+
+/* 图标：球心居中，28px = 球体 50px 的 56%；万一图标本身带方角也裁成圆 */
 .dbubble-img {
   display: block;
-  width: 64px;
-  height: 64px;
-  border-radius: 14px;
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+  border-radius: 50%;
   pointer-events: none; /* 命中一律落在外层 button 上，避免 img 吃掉事件 */
   -webkit-user-drag: none;
   user-select: none;
 }
 
-/* 待机呼吸光晕（复用既有 --motion-breath；柔和不抢眼，提示「客户端已最小化在此」） */
+/* 待机呼吸光晕（复用既有 --motion-breath；改成正圆贴球缘：-1px 内缩，hover 放大后仍不出窗） */
 .dbubble-icon::after {
   content: '';
   position: absolute;
-  inset: -4px;
-  border-radius: 18px;
+  inset: -1px;
+  border-radius: 50%;
   border: 1px solid var(--accent);
   opacity: 0;
   pointer-events: none;
@@ -66,4 +96,4 @@ html, body {
   50% { opacity: 0.32; }
 }
 body[data-reduced-motion] .dbubble-icon::after { animation: none; }
-/* ===== /v2.18 M9 二期 ===== */
+/* ===== /v2.19.1 快修 ===== */
