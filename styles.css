@@ -5014,8 +5014,9 @@ body[data-reduced-motion] .ai-tool[data-state='call'] .ai-tool-state-ico { anima
    · 命名刻意**不复用 `fab` 词干**（旧悬浮球整族于 v2.16 M5-a 退役，多处门禁把守「源码零 fab* 标识符」，
      故本条注释也**不写带井号的旧 id**，免得被那些按原文扫描的反向钉误判）。
    · 几何：球 40px 贴右下角 22/26（与旧悬浮球同位，见交付包 §8 偏离登记）；
-     环 0×0 挂在球心（left/top = 球半径），条目按 --a(角度, JS 写) / --r(半径, CSS 侧) 扇形展开，
-     扫 180°(左) → 270°(上) 共 90°，即始终朝屏幕内侧展开、不越出视口。
+     环容器 340×340 **以球心为中心**（left/top 50% + 负 margin 半个边长），条目按
+     --a(角度, JS 写) / --r(半径, CSS 侧) 绕**球心**扇形展开；扇向由 renderer 的
+     bubbleAxisAngle() 方位自适应（朝视口中心，张角 180°，B2 单元2），故容器必须**整圈**覆盖条目。
      ★ 半径/尺寸是**CSS 侧几何**，JS 只写 --a —— 不把几何常量落回 JS（旧悬浮球那套 JS 几何常量
        已于 v2.16 M5-a 随整族退役，本条注释也不复述其名字，避免被按原文扫描的反向钉误判）。
    · 显隐：`#bubble.ring-on` 是环的唯一开态；ring-on 进出即 display 切换（同步，无状态机）。
@@ -5072,27 +5073,40 @@ body[data-zen='on'] #bubble { display: none; }
   50% { opacity: 0.45; }
 }
 
-/* 动作环（命中盒）：条目由 transform 甩到半径 132 外，**0×0 容器会把它们裁在命中测试之外**
-   （实测：画得出来、elementFromPoint 也认得，但真实鼠标点击永远落不到条目上 → 动作点不动）。
-   故容器给足「球心为原点、正右下」的尺寸：right/bottom 均归零 → 左上角自动落在球心，
-   w/h = 半径 + 条目半径 + 8 ≈ 168px，90° 扇形（180°→270°，即向左上）全部落在盒内。 */
+/* 动作环（命中盒）：条目由 transform 甩到半径 132 外，**容器必须把条目整圈包住**，否则
+   transform 后的条目落在容器盒之外 → 真实鼠标点击落不到条目上（v2.18 M9 实测过 0×0 容器
+   被裁出命中测试；只盖住半个方向同样会漏）。
+   ★ 原点必须 = 球心：容器以球心为中心**对称**撑大 —— left/top 50% 落在 #bubble(40×40) 的中心，
+     再由负 margin 各回半个边长 → 盒中心恰为球心。
+     边长 = 2×(半径 132 + 条目半宽 19 + 余量 19) = 340px。B2 单元2 的扇向是**方位自适应**的，
+     不能只顾左上，故必须整圈覆盖。
+   ★ 更正（v2.19 实机截图暴露的既存缺陷）：早前注释「right/bottom 归零 → 左上角自动落在球心」
+     在数学上是**错的**（要成立宽高须为球径 20，而非 168）——照此实现时轨道圆心实际落在
+     「球心 −(148,148)」，条目被整体甩到球左上方。现改为上述居中方案。
+   ★ pointer-events:none：容器只做命中兜底，自身**不吞点击**（条目单独 auto）；否则 340 盒会在
+     环展开期间挡掉球周围 170px 内的全部点击（document 的「环外点击收环」也辨认不出）。 */
 .bubble-ring {
   /* v2.19 B-批1 B2：最小不重叠角距（度）——环几何真源（与条目 --r/宽高同处）。
      = 2·asin((条目直径 38 × 1.25 余量 / 2) / 半径 132) ≈ 20.73°。JS 只读不写死（只写 --a）。 */
   --bubble-step-min: 20.73deg;
+  /* v2.19 环几何修正：条目半宽（= .bubble-item 宽 38 的一半）——扇心夹取读它算「整扇不出视口」。
+     与 --bubble-step-min / --r 同属几何真源，JS 只读不写死。 */
+  --bubble-item-half: 19px;
   position: absolute;
-  right: 0;
-  bottom: 0;
-  width: 168px;
-  height: 168px;
+  left: 50%;
+  top: 50%;
+  width: 340px;
+  height: 340px;
+  margin: -170px 0 0 -170px;
   display: none;
+  pointer-events: none;
 }
 #bubble.ring-on .bubble-ring { display: block; }
 .bubble-item {
   --r: 132px; /* 环半径（CSS 侧几何真源） */
   position: absolute;
-  left: 0;
-  top: 0;
+  left: 170px; /* = 容器半边长 → 条目初始中心落在容器中心 = 球心（transform 绕此点转） */
+  top: 170px;
   width: 38px;
   height: 38px;
   margin: -19px 0 0 -19px; /* 自身居中到环原点，再由 --a/--r 摆到扇形位 */
@@ -5105,6 +5119,7 @@ body[data-zen='on'] #bubble { display: none; }
   line-height: 1;
   cursor: pointer;
   box-shadow: 0 2px 8px var(--shadow);
+  pointer-events: auto; /* 容器 pointer-events:none → 条目单独开回命中（见 .bubble-ring 注释） */
   transform: rotate(var(--a, 180deg)) translateX(var(--r)) rotate(calc(-1 * var(--a, 180deg)));
 }
 .bubble-item:hover { background: var(--accent-soft); }

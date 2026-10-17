@@ -557,7 +557,8 @@
     <button type="button" id="bubble-ball" class="bubble-ball"
             aria-label="快捷动作（可拖动移动位置）" aria-haspopup="true" aria-expanded="false"
             title="快捷动作 · 拖动可移动位置">&#10022;</button>
-    <!-- 动作环容器：0×0，圆心即球心；条目按 --a(角度) / --r(半径，CSS 侧) 扇形排布 -->
+    <!-- 动作环容器：340×340 **以球心为中心**（left/top 50% + 负 margin 半个边长），
+         整圈覆盖方位自适应的扇形；条目按 --a(角度) / --r(半径，CSS 侧) 绕球心排布 -->
     <div id="bubble-ring" class="bubble-ring" role="toolbar" aria-label="快捷动作"></div>
   </div>
   <!-- v2.7 R4：粒子动效层（全屏单 canvas，pointer-events:none，z-index 压在浮层之下） -->
