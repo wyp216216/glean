@@ -13346,6 +13346,103 @@ function readBubbleStepMin() {
   } catch (_) { /* 读失败走兜底 */ }
   return 20.73;
 }
+// v2.19 环几何修正：半径与条目半宽的真源**同样在 CSS**（扇心夹取要读入；JS 不写死，同 readBubbleStepMin 口径）。
+//   半径 = .bubble-item 的 --r；条目半宽 = .bubble-ring 的 --bubble-item-half。
+function readBubbleRadiusPx() {
+  try {
+    const it = bubbleRingEl && bubbleRingEl.querySelector('.bubble-item');
+    const v = it && typeof getComputedStyle === 'function'
+      ? parseFloat(getComputedStyle(it).getPropertyValue('--r')) : NaN;
+    if (isFinite(v) && v > 0) return v;
+  } catch (_) { /* 读失败走兜底 */ }
+  return 132;
+}
+function readBubbleItemHalfPx() {
+  try {
+    if (bubbleRingEl && typeof getComputedStyle === 'function') {
+      const v = parseFloat(getComputedStyle(bubbleRingEl).getPropertyValue('--bubble-item-half'));
+      if (isFinite(v) && v > 0) return v;
+    }
+  } catch (_) { /* 读失败走兜底 */ }
+  return 19;
+}
+// ★ 扇心角视口夹取（v2.19 环几何修正 · B2 单元2「扇向自适应」的自然延伸）：
+//   目标：整扇（每条目 38×38 盒）都留在视口内、每边留 FAN_SAFE px 安全边；**半径 / step / span 一律不动**，
+//   只把「球心 → 视口中心」这个理想扇心夹进可行区间。
+//   推导（度；CSS 坐标系 0°=+x、顺时针）：条目角 θ 的中心 = C + R·(cosθ, sinθ)，盒半宽 half ⇒
+//     需 cosθ ∈ [(m−cx)/R, (vw−m−cx)/R]、sinθ ∈ [(m−cy)/R, (vh−m−cy)/R]，其中 m = half + FAN_SAFE。
+//   每条不等式在圆上是一段「违规弧」（圆心固定在 0°/90°/180°/270°）：
+//     cosθ > Xhi → 0° 附近 ±acos(Xhi)            cosθ < Xlo → 180° 附近 ±(180° − acos(Xlo))
+//     sinθ > Yhi → 90° 附近 ±(90° − asin(Yhi))   sinθ < Ylo → 270° 附近 ±(90° + asin(Ylo))
+//   可行角集 = 圆上这些违规弧的补集（若干「空隙」）。扇宽 W = step·(n−1) 必须整段落进某个空隙：
+//   空隙 [g0,g1] 宽 ≥ W 时扇心可取 [g0+W/2, g1−W/2]；在所有可行段里取**离理想扇心最近**的一点。
+//   ★ 无解（所有空隙都比 W 窄：窗口极小，或球离两边都近，或 N 增大使 W > 180°）⇒ **原样返回 rawAxis**
+//     —— 行为与旧版完全一致（不崩、不缩半径、不改 step）。该兜底是**被断言覆盖的明确分支**：
+//     返回值 status='infeasible'，由 dataset.fanFit 暴露给探针，而不是「没走夹取所以没夹」。
+//   ★ 注意：N 增长到 span > 180° 时会静默退回原扇心，届时须重新设计扇宽策略（探针已钉）。
+const FAN_SAFE = 4; // 距视口边的安全余量（px）。纯策略余量，不是几何真源。
+function clampBubbleFanAxis(rawAxis, step, n, R, half) {
+  const vw = (typeof window !== 'undefined' && window.innerWidth) || 0;
+  const vh = (typeof window !== 'undefined' && window.innerHeight) || 0;
+  const W = step * (n - 1); // 扇宽（度）
+  const miss = { axis: rawAxis, status: 'infeasible' };
+  if (!(vw > 0) || !(vh > 0) || !(R > 0) || !(half >= 0) || n < 2 || !(W > 0)) {
+    return { axis: rawAxis, status: 'ok' }; // 单条 / 退化输入：无需夹取
+  }
+  let bcx = 0, bcy = 0;
+  try {
+    const r = bubbleEl.getBoundingClientRect();
+    if (!(r.width > 0)) return miss;
+    bcx = r.left + r.width / 2; bcy = r.top + r.height / 2;
+  } catch (_) { return miss; }
+  const m = half + FAN_SAFE;
+  const Xlo = (m - bcx) / R, Xhi = (vw - m - bcx) / R;
+  const Ylo = (m - bcy) / R, Yhi = (vh - m - bcy) / R;
+  const DEG = 180 / Math.PI;
+  const arcs = []; // 违规弧，[a,b]（度，已展开成不跨 0 的段）
+  const add = (c, hw) => {
+    if (!(hw > 0)) return;
+    if (hw >= 180) { arcs.push({ a: 0, b: 360 }); return; } // 整圆违规 → 必然无解
+    let a = c - hw, b = c + hw;
+    a = ((a % 360) + 360) % 360; b = ((b % 360) + 360) % 360;
+    if (a < b) arcs.push({ a: a, b: b });
+    else { arcs.push({ a: a, b: 360 }); arcs.push({ a: 0, b: b }); } // 跨 0° → 拆两段
+  };
+  if (Xhi < 1) add(0, Xhi <= -1 ? 180 : Math.acos(Xhi) * DEG);
+  if (Xlo > -1) add(180, Xlo >= 1 ? 180 : 180 - Math.acos(Xlo) * DEG);
+  if (Yhi < 1) add(90, Yhi <= -1 ? 180 : 90 - Math.asin(Yhi) * DEG);
+  if (Ylo > -1) add(270, Ylo >= 1 ? 180 : 90 + Math.asin(Ylo) * DEG);
+  arcs.sort((p, q) => p.a - q.a);
+  const merged = [];
+  for (const s of arcs) {
+    const last = merged[merged.length - 1];
+    if (last && s.a <= last.b + 1e-9) { if (s.b > last.b) last.b = s.b; }
+    else merged.push({ a: s.a, b: s.b });
+  }
+  const gaps = [];
+  if (merged.length === 0) gaps.push({ a: 0, b: 360 });
+  else {
+    for (let i = 0; i < merged.length; i++) {
+      const g0 = merged[i].b;
+      const g1 = (i === merged.length - 1) ? merged[0].a + 360 : merged[i + 1].a;
+      if (g1 - g0 > 1e-9) gaps.push({ a: g0, b: g1 });
+    }
+  }
+  let best = null, bestD = Infinity;
+  for (const g of gaps) {
+    if (g.b - g.a < W - 1e-9) continue;
+    const lo = g.a + W / 2, hi = g.b - W / 2;
+    let x = rawAxis;
+    while (x < g.a) x += 360;
+    while (x > g.b) x -= 360;
+    const c = Math.min(hi, Math.max(lo, x));
+    let d = Math.abs(c - rawAxis) % 360; if (d > 180) d = 360 - d;
+    if (d < bestD) { bestD = d; best = c; }
+  }
+  if (best === null) return miss; // ★ 无解兜底：原样返回（见上）
+  const axis = ((best % 360) + 360) % 360;
+  return { axis: axis, status: bestD > 1e-6 ? 'clamped' : 'ok' };
+}
 // v2.19 B-批1 B2 单元2：轴心角 = 球心 → 视口中心的方向（度；CSS transform 坐标系，0°=+x、顺时针增）。
 //   球在右下角 → dx<0、dy<0 → atan2 ≈ 225°（朝左上，与旧固定轴一致）；球在左上 → ≈45°（朝右下）。
 //   ★ 退化保护：球心恰在视口中心时 atan2(0,0)=0，此时回退到 225°（保持旧「朝左上」语义，不抖）。
@@ -13386,8 +13483,14 @@ function renderBubbleRing() {
   const minStep = readBubbleStepMin(); // 从 CSS 变量 --bubble-step-min 读（缺省兜底 20.73°）
   const span = 180;                    // 均分预算角（度）
   const step = list.length > 1 ? Math.max(minStep, span / (list.length - 1)) : 0;
-  const axisA = bubbleAxisAngle();     // 轴心角：球心 → 视口中心（度，CSS 坐标系 0°=+x、顺时针）
-  const startA = axisA - (step * (list.length - 1)) / 2; // 半圆以轴心居中
+  const rawAxis = bubbleAxisAngle();   // 理想扇心：球心 → 视口中心（度，CSS 坐标系 0°=+x、顺时针）
+  // ★ v2.19 环几何修正：整扇必须留在视口内 → 把扇心夹进可行区间（step / span / 半径一律不动；
+  //   推导与「无解兜底」见 clampBubbleFanAxis 上方注释）。夹取状态落 dataset 供探针锚定。
+  const fit = clampBubbleFanAxis(rawAxis, step, list.length, readBubbleRadiusPx(), readBubbleItemHalfPx());
+  const fanA = fit.axis;
+  const startA = fanA - (step * (list.length - 1)) / 2; // 半圆以（夹取后的）扇心居中
+  bubbleRingEl.dataset.fanAxis = String(fanA);
+  bubbleRingEl.dataset.fanFit = fit.status;
   /* V219_B1_B2_GEO_END */
   list.forEach((it, i) => {
     const b = document.createElement('button'); // 语义 <button>（有语义标签就不用 div 承接点击）

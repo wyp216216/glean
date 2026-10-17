@@ -142,7 +142,7 @@ async function main() {
     const savedOrig = await R.rv('(function(){ if(!window.__origBubbleItems) window.__origBubbleItems = bubbleItems; return 1; })()');
 
     for (const n of [1, 2, 3, 6, 12]) {
-      const res = await R.J('(function(){ var N=' + n + '; bubbleItems = function(){ var out=[]; for(var i=0;i<N;i++){ out.push(CMD_ITEMS[i % CMD_ITEMS.length]); } return out; }; hideBubbleRing(); showBubbleRing(); var ring=document.getElementById("bubble-ring"); var items=Array.prototype.slice.call(ring.querySelectorAll(".bubble-item")); var out={ n:N, count:items.length, angles:[], centers:[] }; items.forEach(function(el){ out.angles.push(parseFloat(el.style.getPropertyValue("--a"))); var r=el.getBoundingClientRect(); out.centers.push([r.left+r.width/2, r.top+r.height/2, r.width]); }); out.viewport=[window.innerWidth, window.innerHeight]; out.axis=(typeof bubbleAxisAngle==="function")?bubbleAxisAngle():null; return JSON.stringify(out); })()');
+      const res = await R.J('(function(){ var N=' + n + '; bubbleItems = function(){ var out=[]; for(var i=0;i<N;i++){ out.push(CMD_ITEMS[i % CMD_ITEMS.length]); } return out; }; hideBubbleRing(); showBubbleRing(); var ring=document.getElementById("bubble-ring"); var items=Array.prototype.slice.call(ring.querySelectorAll(".bubble-item")); var out={ n:N, count:items.length, angles:[], centers:[] }; items.forEach(function(el){ out.angles.push(parseFloat(el.style.getPropertyValue("--a"))); var r=el.getBoundingClientRect(); out.centers.push([r.left+r.width/2, r.top+r.height/2, r.width, r.left, r.top, r.right, r.bottom]); }); out.viewport=[window.innerWidth, window.innerHeight]; out.axis=(typeof bubbleAxisAngle==="function")?bubbleAxisAngle():null; out.fanAxis=parseFloat(ring.dataset.fanAxis); out.fanFit=ring.dataset.fanFit||null; return JSON.stringify(out); })()');
       const ang = res.angles;
       log('  [diag] N=' + n + ' count=' + res.count + ' angles=[' + ang.map((x) => x.toFixed(2)).join(', ') + '] axis=' + (res.axis == null ? 'null' : res.axis.toFixed(2)));
       okN(res.count === n, 'B2 N=' + n + ' 条目数 = ' + n, 'count=' + res.count);
@@ -153,7 +153,7 @@ async function main() {
         const uniform = ang.every((a, i) => i === 0 || Math.abs((a - ang[i - 1]) - step) < 1e-6);
         const expectStep = Math.max(minStep, 180 / (n - 1));
         const chord = 2 * Rr * Math.sin((step / 2) * Math.PI / 180);
-        const startA = res.axis - (step * (n - 1)) / 2;
+        const startA = res.fanAxis - (step * (n - 1)) / 2;
         // 实测最小中心距（相邻对）
         let minD = Infinity;
         for (let i = 1; i < res.centers.length; i++) minD = Math.min(minD, dist2(res.centers[i], res.centers[i - 1]));
@@ -162,14 +162,22 @@ async function main() {
         okN(step >= minStep - 1e-9, 'B2 N=' + n + ' \u2605 步进 ≥ minStep(20.73)', 'step=' + step.toFixed(4));
         okN(chord >= D - 0.01, 'B2 N=' + n + ' \u2605 相邻弦距 ≥ 条目直径（不重叠）', 'chord=' + chord.toFixed(2) + ' D=' + D);
         okN(minD >= D - 0.01, 'B2 N=' + n + ' \u2605 实测中心距 ≥ 直径（real DOM 不重叠）', 'minD=' + minD.toFixed(2) + ' D=' + D.toFixed(2));
-        okN(Math.abs(ang[0] - startA) < 0.001, 'B2 N=' + n + ' 起点 = 轴角 − span/2（扇形以轴心对称）', 'a0=' + ang[0].toFixed(3) + ' start=' + startA.toFixed(3));
-        // 扇形中位角 ≈ 轴角
+        okN(Math.abs(ang[0] - startA) < 0.001, 'B2 N=' + n + ' 起点 = 夹取后扇心 − span/2（扇形以扇心对称）', 'a0=' + ang[0].toFixed(3) + ' start=' + startA.toFixed(3));
+        // 扇形中位角 ≈ 夹取后扇心（视口夹取可能偏离「朝视口中心」，以 dataset.fanAxis 为准）
         const mid = ang[0] + step * (n - 1) / 2;
-        okN(Math.abs(mid - res.axis) < 0.001, 'B2 N=' + n + ' 扇形中位 = 轴角（朝屏幕内侧）', 'mid=' + mid.toFixed(3) + ' axis=' + res.axis.toFixed(3));
-        // 越界检查（环是否越出视口）
+        okN(Math.abs(mid - res.fanAxis) < 0.001, 'B2 N=' + n + ' 扇形中位 = 夹取后扇心', 'mid=' + mid.toFixed(3) + ' fanAxis=' + res.fanAxis.toFixed(3) + ' rawAxis=' + (res.axis == null ? 'null' : res.axis.toFixed(3)));
+        // ★ 越界检查（v2.19 环几何修正：由 anomaly 升级为**断言**；不可行兜底档只校验兜底不变量）
         const vw = res.viewport[0], vh = res.viewport[1];
-        const outN = res.centers.filter((c) => c[0] < 0 || c[1] < 0 || c[0] > vw || c[1] > vh).length;
-        if (outN > 0) anomaly('B2 N=' + n + ' 气泡环越出视口：' + outN + '/' + n + ' 条目中心在视口外（vw=' + vw + ',vh=' + vh + '）');
+        const MARGIN = 4; // 与 renderer FAN_SAFE 同口径
+        const outN = res.centers.filter((c) => c[3] < MARGIN - 0.5 || c[4] < MARGIN - 0.5 || c[5] > vw - MARGIN + 0.5 || c[6] > vh - MARGIN + 0.5).length;
+        if (res.fanFit === 'infeasible') {
+          okN(outN === 0 || Math.abs(res.fanAxis - res.axis) < 0.001,
+            'B2 N=' + n + ' \u2605 不可行兜底：扇心 == bubbleAxisAngle() 原值（行为与旧版一致，不静默改进）',
+            'fit=infeasible fanAxis=' + res.fanAxis.toFixed(2) + ' axis=' + (res.axis == null ? 'null' : res.axis.toFixed(2)) + ' 越界=' + outN + '/' + n);
+        } else {
+          okN(outN === 0, 'B2 N=' + n + ' \u2605 整条目在视口内（含 ' + MARGIN + 'px 边；fanFit=' + res.fanFit + '）',
+            outN ? ('越界 ' + outN + '/' + n) : 'ok');
+        }
       }
     }
 

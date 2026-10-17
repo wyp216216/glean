@@ -146,8 +146,8 @@ section('B2. 悬浮球动作环几何：step 公式扩角 + 半径反向钉');
   ok(/readBubbleStepMin\(\)/.test(reg), 'B2-2b 最小角距来自 readBubbleStepMin()（读 CSS 变量，JS 不写死 132/38）');
   ok(!/132/.test(reg) && !/\b38\b/.test(reg), 'B2-2c ★ 几何区内不出现字面量 132/38（单源：常量只在 CSS）');
   ok(/step\s*=\s*list\.length/.test(reg), 'B2-3 step 赋值在标记区内（单元1 落地）');
-  ok(/startA/.test(reg) && /axisA/.test(reg) && /startA\s*=\s*axisA/.test(reg),
-    'B2-3b 起点角 = 轴心角 − span/2（半圆以轴心居中）');
+  ok(/startA/.test(reg) && /rawAxis/.test(reg) && /fanA/.test(reg) && /startA\s*=\s*fanA/.test(reg),
+    'B2-3b 起点角 = 夹取后扇心 − span/2（半圆以扇心居中；v2.19 环几何修正后扇心可被视口夹取）');
   // CSS 侧最小角距变量
   ok(/--bubble-step-min:\s*20\.73deg/.test(S), 'B2-3c ★ styles.css .bubble-ring 定义 --bubble-step-min: 20.73deg（几何真源在 CSS）');
   // 单元2：方位自适应
@@ -157,6 +157,20 @@ section('B2. 悬浮球动作环几何：step 公式扩角 + 半径反向钉');
   // 半径反向钉：--r : 132px 仍不动
   const itemBody = ruleIn(S, '.bubble-item');
   ok(/--r:\s*132px\s*;/.test(itemBody), 'B2-4 ★ 反向钉:--r:132px 仍不动（半径不增，防出屏）');
+  // ★ v2.19 环几何修正：扇心角视口夹取（step=180/(N-1) / span=180 / 半径公式**全部不动**）
+  ok(/function clampBubbleFanAxis\(/.test(RNC),
+    'B2-6 ★ 扇心角视口夹取函数存在（B2 单元2「扇向自适应」的延伸：别把自己甩出视口）');
+  ok(/Math\.acos\(/.test(RNC) && /Math\.asin\(/.test(RNC) && /FAN_SAFE/.test(RNC),
+    'B2-6b ★ 夹取走解析式（acos/asin 反解违规弧 + FAN_SAFE 安全边），非角度搜索');
+  ok(!/for\s*\(\s*(?:let|var)\s+\w+\s*=\s*0\s*;\s*\w+\s*<\s*(?:3[0-9]0|360)/.test(RNC),
+    'B2-6c ★ 反向钉：夹取内无「逐度试角」循环（那种实现会随窗口尺寸抖动、断言无法锚）');
+  ok(/dataset\.fanAxis\s*=\s*String\(fanA\)/.test(reg) && /dataset\.fanFit\s*=\s*fit\.status/.test(reg),
+    'B2-6d ★ 夹取结果（fanAxis）与状态（fanFit）落 dataset → 探针可锚定');
+  ok(/status:\s*'infeasible'/.test(RNC) && /return miss;/.test(RNC),
+    'B2-6e ★ 不可行兜底 = 原样返回 rawAxis（status=infeasible；不崩、不缩半径、不改 step）');
+  // CSS 侧夹取读入的半宽真源（与 --bubble-step-min / --r 同处）
+  ok(/--bubble-item-half:\s*19px/.test(S),
+    'B2-6f ★ styles.css .bubble-ring 定义 --bubble-item-half: 19px（夹取读入的几何真源）');
 }
 
 /* ==========================================================================
