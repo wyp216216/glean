@@ -25,7 +25,7 @@
  *   · stroke-width 1.6 / stroke-linecap round / stroke-linejoin round（圆头圆角）
  *   · fill="none"（个别「实心点/引号」用 fill="currentColor" + stroke="none"）
  *   · 留呼吸：图形一律落在 2.6–21.4 之间，笔画不贴画布边
- *   · 复杂度克制：单图标 ≤ 3 个图形元素，20px 下仍可辨认（rail 与悬浮环的显示尺寸）
+ *   · 复杂度克制：单图标 ≤ 5 个图形元素，20px 下仍可辨认（rail 与悬浮环的显示尺寸）
  *
  * 尺寸策略：`size` 省略 → **不写 width/height**（交给 CSS，便于统一管控与避免拉伸）；
  *           `size` 给数字 → 写死 width/height（像素），供不便走 CSS 的场景用。
@@ -54,12 +54,12 @@ var ICON_PATHS = {
     '<path d="M3.6 7.6h3.3c.9 0 1.8.4 2.4 1.1l5.4 6.6c.6.7 1.5 1.1 2.4 1.1h3.3"/>' +
     '<path d="M3.6 16.4h3.3c.9 0 1.8-.4 2.4-1.1l5.4-6.6c.6-.7 1.5-1.1 2.4-1.1h3.3"/>' +
     '<path d="M18.7 14.3 21 16.4l-2.3 2.1M18.7 5.5 21 7.6l-2.3 2.1"/>',
-  // 调色盘：主题
+  // 调色盘：主题（椭圆调色板 + 拇指孔 + 两粒颜料点）
   'palette':
-    '<path d="M12 3.6c-4.7 0-8.4 3.3-8.4 7.4 0 4.1 3.7 7.4 8.4 7.4h1.3c1.1 0 1.9.8 1.9 1.8 0 .4-.1.8-.4 1.1-.2.3-.4.7-.4 1.1 0 .9.8 1.7 1.9 1.7 4.7 0 8.4-3.3 8.4-7.4 0-4.1-3.7-7.4-8.4-7.4Z"/>' +
-    '<circle cx="8.6" cy="9.2" r="1.2" fill="currentColor" stroke="none"/>' +
-    '<circle cx="12.2" cy="7.5" r="1.2" fill="currentColor" stroke="none"/>' +
-    '<circle cx="15.6" cy="9.8" r="1.2" fill="currentColor" stroke="none"/>',
+    '<ellipse cx="12" cy="12.6" rx="8.4" ry="7" transform="rotate(-18 12 12.6)"/>' +
+    '<circle cx="16.4" cy="15.8" r="1.6"/>' +
+    '<circle cx="8.4" cy="9.8" r="1.25" fill="currentColor" stroke="none"/>' +
+    '<circle cx="12.2" cy="7.6" r="1.25" fill="currentColor" stroke="none"/>',
   // 回到顶部
   'arrow-up':
     '<path d="M12 20V4.6"/>' +
