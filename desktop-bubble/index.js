@@ -2,12 +2,11 @@
 // ============================================================================
 // desktop-bubble/index.js —— v2.18 M9 二期【修订版】：桌面客户端图标（V18-10）
 //
-// ★★ 修订说明（用户 2026-10-15 晚 二次拍板 —— 推翻了同日早些时候的「动作环」口径）：
-//   ① **样式**：桌面球 = **客户端应用图标**（复用 build/icon.png），不是圆形符号球。
-//   ② **作用**：点击 = **还原（restore + focus）被最小化的主窗**。
-//      原「点击展开一圈快捷动作环（搜索/保存/主题…）」**整个去掉** —— 不再有 DBUBBLE_CAPS、
-//      不再有动作转发、不再有 CMD_ITEMS 依赖。
-//   ③ **触发**：**仅主窗最小化时显示**（主窗还原/关闭时自动隐藏）。
+// ★★ 修订说明（v2.19.1 快修，用户 2026 年反馈「球太大、是方的」→ 对标豆包桌面球）：
+//   ① **样式**：桌面球 = **正圆小珠**（56×56 透明窗 + 50px CSS 正圆球体 + 28px 图标居中 56%）。
+//      原「客户端应用图标方形铺满」口径退役；build/icon.png 仍复用，只是收进圆里。
+//   ② **作用**：点击 = **还原（restore + focus）被最小化的主窗**（不变）。
+//   ③ **触发**：**仅主窗最小化时显示**（主窗还原/关闭时自动隐藏）（不变）。
 //      → 不再是一个用户开关（原 desktopBubbleOn 退役）；球窗存续由**主窗 minimize/restore 事件**驱动。
 //
 // 设计要点：
@@ -32,10 +31,12 @@ const path = require('path');
 /* v2.18_M9D_PURE_BEGIN */
 // ---- 纯逻辑区（不依赖 electron 运行时，供门禁 require 真跑 / new Function 抽取）----
 
-/** 球窗边长（px）：客户端图标形态，64px 图标 + 8px 四周留白 = 80 */
-const BUBBLE_WIN = 80;
-/** 图标视觉边长（px，与 desktop-bubble.css 的 .dbubble-icon 同口径） */
-const BUBBLE_ICON = 64;
+/** 球窗边长（px）：v2.19.1 快修正圆小珠 —— 球体 50 + 四周各 3px（给 hover 放大与投影留余量） */
+const BUBBLE_WIN = 56;
+/** 球体视觉直径（px，与 desktop-bubble.css 的 .dbubble-icon 同口径） */
+const BUBBLE_ICON = 50;
+/** 球心图标边长（px，与 desktop-bubble.css 的 .dbubble-img 同口径）= 球体的 56% */
+const BUBBLE_ICON_IMG = 28;
 
 /** 归一位置：只接受 { left, top } 的有限数；其余（null/坏对象/NaN）→ null（= 默认右下角，CSS 兜底） */
 function normalizePos(p) {
@@ -46,15 +47,19 @@ function normalizePos(p) {
 }
 
 /** 球窗几何钳制：把 { left, top } 夹进给定工作区（多屏时用球所在的显示器 bounds）
- *  ★ 窗体边长 = BUBBLE_WIN（80px）—— 与 ensureBubbleWindow 的 width/height 同口径。 */
+ *  ★ 窗体边长 = BUBBLE_WIN（56px）—— 与 ensureBubbleWindow 的 width/height 同口径。
+ *  ★ v2.19.1：支持带 x/y 原点的工作区（screen X Display.workArea）——
+ *    副屏/左置屏的 workArea.x/y 非 0，夹取必须带原点平移，否则球会被夹回主屏象限。 */
 function clampPos(pos, bounds) {
   const p = normalizePos(pos);
   if (!p || !bounds) return p;
-  const maxX = Math.max(0, (bounds.width || 0) - BUBBLE_WIN);
-  const maxY = Math.max(0, (bounds.height || 0) - BUBBLE_WIN);
+  const bx = Number(bounds.x) || 0;
+  const by = Number(bounds.y) || 0;
+  const maxX = bx + Math.max(0, (bounds.width || 0) - BUBBLE_WIN);
+  const maxY = by + Math.max(0, (bounds.height || 0) - BUBBLE_WIN);
   return {
-    left: Math.min(maxX, Math.max(0, p.left)),
-    top: Math.min(maxY, Math.max(0, p.top)),
+    left: Math.min(maxX, Math.max(bx, p.left)),
+    top: Math.min(maxY, Math.max(by, p.top)),
   };
 }
 
@@ -114,9 +119,15 @@ function createDesktopBubble(ctx) {
     }
     const preloadPath = ctx.preloadPath ? ctx.preloadPath() : null;
     let bounds = null;
-    try { bounds = screen.getPrimaryDisplay().workAreaSize; } catch { bounds = null; }
+    try { bounds = screen.getPrimaryDisplay().workArea; } catch { bounds = null; }
     const saved = normalizePos(ctx.settings && ctx.settings.desktopBubblePos);
-    const pos = clampPos(saved, bounds) || defaultPos(bounds);
+    // ★ v2.19.1：首次显示前按「记忆点所在显示器」的工作区重新夹取一次 ——
+    //   旧坐标（80px 时代落盘 / 换屏后分辨率变化）不得把球挤出屏幕；取不到再回落主屏。
+    let clampBounds = bounds;
+    if (saved) {
+      try { clampBounds = screen.getDisplayNearestPoint({ x: saved.left, y: saved.top }).workArea; } catch { clampBounds = bounds; }
+    }
+    const pos = clampPos(saved, clampBounds) || defaultPos(bounds);
     const opts = {
       width: BUBBLE_WIN,
       height: BUBBLE_WIN,
@@ -154,7 +165,7 @@ function createDesktopBubble(ctx) {
     } catch (err) {
       diag('桌面球 loadFile 抛错: ' + (err && err.message));
     }
-    diag('桌面球窗体已创建（应用图标形态 / 置顶 / 不占任务栏）');
+    diag('桌面球窗体已创建（v2.19.1 正圆小珠 56 窗 / 50 球 / 28 图标 / 置顶 / 不占任务栏）');
     return bubbleWin;
   }
 
@@ -193,22 +204,37 @@ function createDesktopBubble(ctx) {
     });
 
     // 球窗无边框（frame:false）→ 无法用系统拖拽；拖拽由球窗渲染层算坐标后调本通道 setPosition。
+    // ★ v2.19.1：拖拽途中也按「窗体中心所在显示器」的工作区夹取 —— 球任何时刻都完整可见。
     ipcMain.handle('desktopBubble:move', (_e, arg) => {
       const a = arg || {};
       const x = Math.round(Number(a.x) || 0);
       const y = Math.round(Number(a.y) || 0);
       const w = bubbleWin;
       if (!w || (typeof w.isDestroyed === 'function' && w.isDestroyed())) return { ok: false, error: '球窗不存在' };
-      try { w.setPosition(x, y, false); } catch (err) { return { ok: false, error: (err && err.message) || 'setPosition 失败' }; }
-      return { ok: true, pos: normalizePos({ left: x, top: y }) };
+      let nx = x, ny = y;
+      try {
+        const { screen } = require('electron');
+        const c = clampPos({ left: x, top: y },
+          screen.getDisplayNearestPoint({ x: x + Math.round(BUBBLE_WIN / 2), y: y + Math.round(BUBBLE_WIN / 2) }).workArea);
+        if (c) { nx = c.left; ny = c.top; }
+      } catch { nx = x; ny = y; }
+      try { w.setPosition(nx, ny, false); } catch (err) { return { ok: false, error: (err && err.message) || 'setPosition 失败' }; }
+      return { ok: true, pos: normalizePos({ left: nx, top: ny }) };
     });
 
     // 拖拽结束落盘位置（fire-and-forget，走 ipcMain.on **不占 handle 计数**）
+    // ★ v2.19.1：落盘前按「落点所在显示器」的工作区夹取 —— 记忆坐标保证球完整在屏内。
     ipcMain.on('desktopBubble:persistPos', (_e, pos) => {
       const p = normalizePos(pos);
       if (!p) return;
       try {
-        ctx.settings.desktopBubblePos = p;
+        let wa = null;
+        try {
+          const { screen } = require('electron');
+          wa = screen.getDisplayNearestPoint({ x: p.left, y: p.top }).workArea;
+        } catch { wa = null; }
+        const clamped = clampPos(p, wa);
+        ctx.settings.desktopBubblePos = clamped || p;
         ctx.saveSettings && ctx.saveSettings();
       } catch (err) { diag('桌面球位置落盘失败: ' + (err && err.message)); }
     });
@@ -241,4 +267,4 @@ function createDesktopBubble(ctx) {
   };
 }
 
-module.exports = { createDesktopBubble, normalizePos, clampPos, defaultPos, BUBBLE_WIN, BUBBLE_ICON };
+module.exports = { createDesktopBubble, normalizePos, clampPos, defaultPos, BUBBLE_WIN, BUBBLE_ICON, BUBBLE_ICON_IMG };

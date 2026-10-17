@@ -45,7 +45,7 @@
     if (!dragging.moved) {
       if (Math.abs(dx) < 4 && Math.abs(dy) < 4) return;
       dragging.moved = true;
-      if (iconEl) iconEl.classList.add('dragging');
+      if (iconEl) iconEl.classList.add('is-dragging');
     }
     const nx = dragging.sx + dx, ny = dragging.sy + dy;
     dragging.lastX = nx; dragging.lastY = ny;
@@ -59,7 +59,7 @@
     const moved = dragging.moved;
     const lx = dragging.lastX, ly = dragging.lastY;
     dragging = null;
-    if (iconEl) iconEl.classList.remove('dragging');
+    if (iconEl) iconEl.classList.remove('is-dragging');
     if (moved) {
       suppressClick = true;
       // 松手落盘位置（主进程侧 normalizePos 归一后再写 settings）
