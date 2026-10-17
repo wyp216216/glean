@@ -1055,6 +1055,16 @@ body.sidebar-collapsed.sidebar-peek .activity-rail { display: flex; }
 .rail-tab:hover { border-color: var(--accent); color: var(--accent); }
 .rail-tab.on,
 .rail-tab.on:hover { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+/* v2.19.1：标签图形 = 内联 SVG（icons.js 同一套图标）。尺寸写在这里（不改 .rail-tab 的 flex 居中布局，
+   也不动 34×34 / gap / padding）：20px 图形落在 34 方框内留 7px 呼吸；margin:0 auto 让它在
+   非 flex 兜底布局下也居中；pointer-events:none 保证点击/键盘事件都落在 button 上。 */
+.rail-tab svg {
+  width: 20px;
+  height: 20px;
+  display: block;
+  margin: 0 auto;
+  pointer-events: none;
+}
 /* 承载原圆标条能力的「文档」标签悬停浮层：位置由 openDocPeek() 用 position:fixed 落位
    （对齐既有浮层族 #ctx-menu / #selbar 的 z-index:30 口径）；圆标按网格流排布（非单列竖排）；
    长列表自身可滚（max-height + overflow-y:auto），不撑破浮层。零字面色值 / 现役 token。 */

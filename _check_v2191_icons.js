@@ -330,6 +330,79 @@ section('C. 接线：index.html 顺序 + build.files 白名单 + 环注入点 + 
 }
 
 /* ------------------------------------------------------------------ *
+ * D. 左侧 rail 八标签改用同一套图标
+ * ------------------------------------------------------------------ */
+section('D. rail 八标签：RAIL_TABS.icon → iconSvg 注入');
+{
+  const RA = railSlice(R);
+  ok(RA.length > 300, 'D1 RAIL_TABS 标记区可定位', 'len=' + RA.length);
+
+  /* 能力替身：8 个 id 逐个在册 + 每个都有约定的 icon 字段 */
+  const EXPECT_RAIL = [
+    ['docs', 'docs'], ['search', 'search'], ['diary', 'sun'], ['note', 'quote'],
+    ['meeting', 'calendar'], ['todo', 'check-box'], ['recent', 'clock'], ['ai', 'spark'],
+  ];
+  const missId = EXPECT_RAIL.filter(([id]) => RA.indexOf("id: '" + id + "'") < 0).map(([id]) => id);
+  ok(missId.length === 0, 'D2 ★ rail 八标签 id 齐备（docs/search/diary/note/meeting/todo/recent/ai）',
+    '缺=' + (missId.join(',') || '无'));
+
+  const RE_RAIL_ITEM = /\{ id: '([a-z-]+)', glyph: '(?:\\u[0-9A-Fa-f]{4}|[^']*)', icon: '([a-z-]+)'/g;
+  const pairs = {};
+  let mm;
+  RE_RAIL_ITEM.lastIndex = 0;
+  while ((mm = RE_RAIL_ITEM.exec(RA)) !== null) pairs[mm[1]] = mm[2];
+  ok(Object.keys(pairs).length === 8,
+    'D3 ★★ 八标签逐项带 icon 字段（glyph 保留在第二字段：既有门禁按 { id: \'x\', glyph: 定位，删不得）',
+    'n=' + Object.keys(pairs).length);
+
+  const wrongMap = EXPECT_RAIL.filter(([id, want]) => pairs[id] !== want)
+    .map(([id, want]) => id + ':期望' + want + '实际' + (pairs[id] || '缺'));
+  ok(wrongMap.length === 0, 'D4 ★★ rail 图标映射逐项符合约定（同一套图标，语义对齐）',
+    wrongMap.join(' ') || 'ok');
+
+  const iconNameSet = ICONS ? ICONS.iconNames() : null;
+  const ghostRail = iconNameSet
+    ? Object.keys(pairs).filter((id) => iconNameSet.indexOf(pairs[id]) < 0).map((id) => id + '→' + pairs[id])
+    : [];
+  ok(!!iconNameSet && ghostRail.length === 0,
+    'D5 ★★ rail 每个 icon 取值都在 icons.js 里真有（防「钉了个不存在的名字」→ 静默兜底小圆）',
+    iconNameSet ? '幽灵=' + (ghostRail.join(',') || '无') : 'n/a');
+
+  ok(/b\.innerHTML = \(typeof iconSvg === 'function'\) \? iconSvg\(t\.icon \|\| 'dot'\) : String\(t\.glyph \|\| ''\);/.test(R),
+    'D6 ★★ rail 标签注入 SVG（typeof 守卫 + 无 icons.js 时回退 glyph 纯文本，静默降级）');
+  ok(!/b\.appendChild\(document\.createTextNode\(t\.glyph\)\);/.test(R),
+    'D7 ★★ 反向钉：rail 不再用 Unicode glyph 拼图标（辨识度差的根因，不许回流）');
+
+  /* 反向钉：rail 的语义 / 交互面一个都没动（只换图形） */
+  ok(/b\.dataset\.tab = t\.id;/.test(R) && /b\.title = t\.title;/.test(R)
+    && /b\.setAttribute\('aria-label', t\.title\);/.test(R),
+    'D8 ★ 反向钉：data-tab / title / aria-label 语义面不动');
+  ok(/b\.tabIndex = \(t\.id === active\) \? 0 : -1;/.test(R),
+    'D9 ★ 反向钉：roving tabindex 逻辑不动');
+  ok(/b\.addEventListener\('click', \(e\) => \{/.test(R) && /onRailTabClick\(t\.id\);/.test(R),
+    'D10 ★ 反向钉：点击逻辑不动（只换图形，不碰行为）');
+
+  /* 尺寸规则：按 .rail-tab 现有 flex 布局补 svg 规则，不推翻布局 */
+  function ruleBody2(css, sel) {
+    const i = css.indexOf('\n' + sel + ' {');
+    if (i < 0) return '';
+    const b = css.indexOf('{', i + 1);
+    const e = css.indexOf('}', b);
+    return (b > 0 && e > b) ? css.slice(b + 1, e) : '';
+  }
+  const tab = ruleBody2(S, '.rail-tab');
+  ok(/display:\s*flex/.test(tab) && /justify-content:\s*center/.test(tab),
+    'D11 ★ 反向钉：.rail-tab 仍是 flex 居中布局（未被图标改造推翻）');
+  ok(/width:\s*34px/.test(tab) && /height:\s*34px/.test(tab),
+    'D12 ★ 反向钉：标签仍 34×34（尺寸不动，只换图形）');
+  const tabSvg = ruleBody2(S, '.rail-tab svg');
+  ok(/width:\s*20px/.test(tabSvg) && /height:\s*20px/.test(tabSvg) && /display:\s*block/.test(tabSvg),
+    'D13 ★ .rail-tab svg 尺寸规则（20×20 + display:block）', tabSvg.trim().slice(0, 48));
+  ok(/pointer-events:\s*none/.test(tabSvg),
+    'D14 ★ svg pointer-events:none（点击与 keyboard 都落在 button 上）');
+}
+
+/* ------------------------------------------------------------------ *
  * E. 有牙自证（每条变异锚唯一；见 _check_audit_coanchor.js）
  * ------------------------------------------------------------------ */
 section('E. 有牙自证（pristine PASS / mutated FAIL）');
@@ -397,6 +470,23 @@ section('E. 有牙自证（pristine PASS / mutated FAIL）');
         "b.textContent = it.label;"));
   }
 
+  /* E6：rail 图标映射有牙 —— 把 search 改成不存在的 'nope' 必须翻红（team-lead 指定的变异 2） */
+  {
+    const pred = (src) => {
+      if (!ICONS) return false;
+      const names = ICONS.iconNames();
+      const ra = railSlice(src);
+      const re = /\{ id: '([a-z-]+)', glyph: '(?:\\u[0-9A-Fa-f]{4}|[^']*)', icon: '([a-z-]+)'/g;
+      const got = {};
+      let m;
+      while ((m = re.exec(ra)) !== null) got[m[1]] = m[2];
+      if (Object.keys(got).length !== 8) return false;
+      return Object.keys(got).every((id) => names.indexOf(got[id]) >= 0);
+    };
+    hasTeeth('E6 rail icon 取值必须是既有图标名',
+      pred, R, repAll(R, "{ id: 'search', glyph: '\\u2315', icon: 'search'", "{ id: 'search', glyph: '\\u2315', icon: 'nope'"));
+  }
+
   /* E7：build.files 白名单有牙 —— 抽掉 icons.js 必须翻红 */
   {
     const pred = (src) => {
@@ -423,6 +513,19 @@ section('E. 有牙自证（pristine PASS / mutated FAIL）');
     ).split('<script src="__ICONS_TMP__"></script>').join('');
     hasTeeth('E8 icons.js 先于 renderer.js',
       pred, IDX, swapped);
+  }
+
+  /* E9：rail 注入点有牙 —— 退回 createTextNode(t.glyph) 必须翻红 */
+  {
+    const pred = (src) => {
+      return /b\.innerHTML = \(typeof iconSvg === 'function'\) \? iconSvg\(t\.icon \|\| 'dot'\) : String\(t\.glyph \|\| ''\);/.test(src)
+        && !/b\.appendChild\(document\.createTextNode\(t\.glyph\)\);/.test(src);
+    };
+    hasTeeth('E9 rail 注入 SVG（不是 Unicode glyph 文本）',
+      pred, R,
+      repAll(R,
+        "b.innerHTML = (typeof iconSvg === 'function') ? iconSvg(t.icon || 'dot') : String(t.glyph || '');",
+        "b.appendChild(document.createTextNode(t.glyph));"));
   }
 }
 

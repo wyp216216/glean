@@ -13157,24 +13157,27 @@ let railKbdRestoreFocus = false;
 // 8 标签：docs / search / diary / note / meeting / todo / recent / ai
 //   （T1「文档」+ T2「搜索」+ 四类内容视图 + T4「最近」+ T6「AI 资源」；v2.18 M3 的 T3「类型速记」已退役）。
 // 白名单归一（init 的 RAIL_TABS.some 判定）自动纳入新增项，无需改。
-// ★ glyph 视觉同族：均为**非 emoji 纯文本符号**，主题安全（随 currentColor 走）——
-//   docs \u25A4（▤ 几何方块）/ search \u2315（⌕ 技术符号）/ diary \u2600（☀）/ note \u275D（❝）/
-//   meeting \u2630（☰）/ todo \u2611（☑）/ recent \u21BB（↻）/ ai \u2699（⚙）。
+// ★ v2.19.1：**视觉真源改为 icon 字段（icons.js 的内联 SVG）** —— 八标签统一同一套图标
+//   （用户反馈：「这些icon有的辨识度不是很高啊」；原先是用 Unicode 符号拼凑：▤ ⌕ ☀ ❝ ☰ ☑ ↻ ⚙，
+//   不同字体里字形/粗细/基线各不相同，一眼就不是一套）。
+//   glyph 字段**保留不删**，承担两件事：① 既有门禁按 `{ id: 'x', glyph:` 定位 RAIL_TABS 各项
+//   （删了会整片翻红，且那套锚是「顺序精确」判据的一部分）；② 无 icons.js 的环境（老包 / vm stub）
+//   由渲染点回退成 glyph 纯文本，静默降级不崩。
+//   ★ icon 取值域必须落在 icons.js 图标集内（_check_v2191_icons.js D5 逐值核对，防「映射到幽灵名」）。
 /* V219_B1B_RAILTABS_BEGIN */
 const RAIL_TABS = [
-  { id: 'docs', glyph: '\u25A4', title: '文档（点击展开 / 收起侧栏）' },
-  { id: 'search', glyph: '\u2315', title: '全库搜索（点击展开 / 收起侧栏）' },
+  { id: 'docs', glyph: '\u25A4', icon: 'docs', title: '文档（点击展开 / 收起侧栏）' },
+  { id: 'search', glyph: '\u2315', icon: 'search', title: '全库搜索（点击展开 / 收起侧栏）' },
   // v2.19 B1（四类内容视图与文档标签解绑）：原 v2.18 M3 的 T3「类型速记」标签 + #type-pane 中间面板退役，
   //   四类内容视图升为**直选标签**（点标签即进对应视图，不再「先点标签再点行」）。
-  //   ★ glyph 视觉同族：均为**非 emoji 纯文本符号**，主题安全（随 currentColor 走）。
-  { id: 'diary', glyph: '\u2600', title: '日记（点击展开 / 收起侧栏）' },
-  { id: 'note', glyph: '\u275D', title: '摘抄笔记（点击展开 / 收起侧栏）' },
-  { id: 'meeting', glyph: '\u2630', title: '会议周报（点击展开 / 收起侧栏）' },
-  { id: 'todo', glyph: '\u2611', title: '待办事项（点击展开 / 收起侧栏）' },
-  { id: 'recent', glyph: '\u21BB', title: '最近（点击展开 / 收起侧栏）' },
+  { id: 'diary', glyph: '\u2600', icon: 'sun', title: '日记（点击展开 / 收起侧栏）' },
+  { id: 'note', glyph: '\u275D', icon: 'quote', title: '摘抄笔记（点击展开 / 收起侧栏）' },
+  { id: 'meeting', glyph: '\u2630', icon: 'calendar', title: '会议周报（点击展开 / 收起侧栏）' },
+  { id: 'todo', glyph: '\u2611', icon: 'check-box', title: '待办事项（点击展开 / 收起侧栏）' },
+  { id: 'recent', glyph: '\u21BB', icon: 'clock', title: '最近（点击展开 / 收起侧栏）' },
   // v2.18 M11（V18-09 二期 · T6）：AI 资源（Skill / MCP）从 #modal-body 迁入 rail 侧栏。
   //   ★ glyph \u2699（⚙ 齿轮）与顶排 #ai-cfg 的 ⚙ 同族但**不同元素**（此处是 rail 标签，标题明确「AI 资源」）。
-  { id: 'ai', glyph: '\u2699', title: 'AI 资源（AI 技能库 / MCP 连接器；点击展开 / 收起侧栏）' },
+  { id: 'ai', glyph: '\u2699', icon: 'spark', title: 'AI 资源（AI 技能库 / MCP 连接器；点击展开 / 收起侧栏）' },
 ];
 /* V219_B1B_RAILTABS_END */
 function renderActivityRail() {
@@ -13209,7 +13212,11 @@ function renderActivityRail() {
     // v2.18 M2：roving tabindex —— 选中项 tabindex=0（Tab 键落点），其余 -1（用 ↑/↓ 在标签间移动焦点）。
     //   焦点移动不改变选中（焦点≠选中）；只有 Enter/Space/点击才切选中（见 onRailKeydown / onRailTabClick）。
     b.tabIndex = (t.id === active) ? 0 : -1;
-    b.appendChild(document.createTextNode(t.glyph));
+    // v2.19.1：标签图形 = icons.js 的内联 SVG（八标签同一套图标 → 视觉同族、辨识度）
+    //   ★ typeof 守卫 + glyph 回退：icons.js 未加载（老包 / 门禁 vm stub）时静默降级成原 Unicode 文本，
+    //     绝不抛 ReferenceError —— 抛了整条 renderActivityRail 中断，rail 会只剩库入口一个按钮。
+    //   ★ 图形的可访问性一律由 title / aria-label 承担（两者仍原样取自 t.title）。
+    b.innerHTML = (typeof iconSvg === 'function') ? iconSvg(t.icon || 'dot') : String(t.glyph || '');
     b.addEventListener('click', (e) => {
       e.stopPropagation();
       // v2.18 M2（R2）：**不再做键盘去重**。键盘 Enter/Space 已由 onRailKeydown 处理并 preventDefault
