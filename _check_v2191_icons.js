@@ -76,11 +76,17 @@ function railSlice(src) {
 const PKGJ = (() => { try { return JSON.parse(PKG); } catch (_) { return null; } })();
 const FILES = (PKGJ && PKGJ.build && PKGJ.build.files) || [];
 
-/* 用户两处反馈对应的图标取值域（团队约定：新增图标先在这里登记） */
+/* 用户两处反馈对应的图标取值域（团队约定：新增图标先在这里登记）
+   v2.19.1 #6：rail「最近」标签 icon 由 clock 改 history（辨识度）→ history 入列；clock 仍是合法图标名，保留登记不放松 */
 const BUBBLE_REQUIRED = ['search', 'save', 'sun', 'shuffle', 'palette', 'arrow-up'];
-const RAIL_REQUIRED = ['docs', 'search', 'quote', 'calendar', 'check-box', 'check-clock', 'clock', 'spark'];
+const RAIL_REQUIRED = ['docs', 'search', 'quote', 'calendar', 'check-box', 'check-clock', 'clock', 'history', 'spark'];
 const SHARED_REQUIRED = ['folder', 'file', 'dot'];
 const ALL_REQUIRED = [...new Set([...BUBBLE_REQUIRED, ...RAIL_REQUIRED, ...SHARED_REQUIRED])];
+/* ★ 图标总数口径（唯一真源 = icons.js ICON_PATHS 键数）：
+     v2.19.1 起批前基线 16（search/save/sun/shuffle/palette/arrow-up + docs/quote/calendar/
+     check-box/check-clock/clock/spark + folder/file/dot）→ 新增 history = **17**。
+     口径变了 → 收紧计数（一律不删断言）；再新增图标须同步本条。 */
+const EXPECT_ICON_TOTAL = 17;
 
 /* ------------------------------------------------------------------ *
  * A. icons.js 本体规格（唯一真源）
@@ -104,8 +110,25 @@ let ICONS = null;
       'n=' + NAMES.length);
 
     const missReq = ALL_REQUIRED.filter((n) => NAMES.indexOf(n) < 0);
-    ok(missReq.length === 0, 'A3 ★ 需求清单逐名在册（悬浮环 6 + rail 8 + 通用 3）',
+    ok(missReq.length === 0, 'A3 ★ 需求清单逐名在册（悬浮环 6 + rail 9（含 v2.19.1 #6 新增 history）+ 通用 3）',
       '缺=' + (missReq.join(',') || '无'));
+
+    /* v2.19.1 #6：数量断言随口径收紧 16 → 17（新增 history）。再新增图标须同步本条与 EXPECT_ICON_TOTAL。 */
+    ok(NAMES.length === EXPECT_ICON_TOTAL, 'A3b ★★ 图标总数恰 ' + EXPECT_ICON_TOTAL + '（v2.19.1 #6：16 → 17，新增 history）',
+      'n=' + NAMES.length);
+
+    /* v2.19.1 #6 正向钉：history 真有非空图形且可产出合规 <svg>（防「只改了映射没加图标」→ 静默兜底小圆） */
+    {
+      const hSvg = ICONS.iconSvg('history');
+      const hBody = ICONS.ICON_PATHS['history'] || '';
+      ok(hSvg.indexOf('<svg viewBox="0 0 24 24"') === 0 && hBody.length > 60
+        && /<(path|circle|rect|line)\b/.test(hBody),
+        'A12 ★ v2.19.1 #6：history 图标在册且产出非空 <svg>（含 viewBox 0 0 24 24 + 图形元素）',
+        'svgLen=' + hSvg.length + ' bodyLen=' + hBody.length);
+      /* 反向钉：与 clock 的区分面 = 「环开不开」——history 必须是断环（A 弧命令画缺口），不许照抄 clock 的完整圆 */
+      ok(/A[0-9.]+ [0-9.]+ 0 1 1/.test(hBody) && !/<circle\b/.test(hBody),
+        'A13 ★ v2.19.1 #6 反向钉：history 用弧命令画断环（不得用完整 <circle>，否则与 clock 无异）');
+    }
 
     /* 外壳规格：一条正则钉死视觉同族参数（改参数必须同步改本门禁 = 有意识变更） */
     const SHELL = /^<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1\.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"(?: width="\d+" height="\d+")?>[\s\S]+<\/svg>$/;
@@ -337,13 +360,14 @@ section('D. rail 八标签：RAIL_TABS.icon → iconSvg 注入');
   const RA = railSlice(R);
   ok(RA.length > 300, 'D1 RAIL_TABS 标记区可定位', 'len=' + RA.length);
 
-  /* 能力替身：8 个 id 逐个在册 + 每个都有约定的 icon 字段 */
+  /* 能力替身：8 个 id 逐个在册 + 每个都有约定的 icon 字段
+     （v2.19.1 #6：recent 的 icon 由 clock 改 history —— 「最近」与「待办」的图形必须一眼分得开） */
   const EXPECT_RAIL = [
     ['docs', 'docs'], ['search', 'search'], ['diary', 'sun'], ['note', 'quote'],
-    ['meeting', 'calendar'], ['todo', 'check-box'], ['recent', 'clock'], ['ai', 'spark'],
+    ['meeting', 'calendar'], ['todo', 'check-box'], ['recent', 'history'], ['ai', 'spark'],
   ];
   const missId = EXPECT_RAIL.filter(([id]) => RA.indexOf("id: '" + id + "'") < 0).map(([id]) => id);
-  ok(missId.length === 0, 'D2 ★ rail 八标签 id 齐备（docs/search/diary/note/meeting/todo/recent/ai）',
+  ok(missId.length === 0, 'D2 ★ rail 八标签 id 齐备（docs/recent/search/diary/note/meeting/todo/ai；v2.19.1 #6 起）',
     '缺=' + (missId.join(',') || '无'));
 
   const RE_RAIL_ITEM = /\{ id: '([a-z-]+)', glyph: '(?:\\u[0-9A-Fa-f]{4}|[^']*)', icon: '([a-z-]+)'/g;
@@ -526,6 +550,41 @@ section('E. 有牙自证（pristine PASS / mutated FAIL）');
       repAll(R,
         "b.innerHTML = (typeof iconSvg === 'function') ? iconSvg(t.icon || 'dot') : String(t.glyph || '');",
         "b.appendChild(document.createTextNode(t.glyph));"));
+  }
+
+  /* E10：v2.19.1 #6 history 正向钉有牙 —— 图标名被改名（映射落空 → 静默兜底 dot）必须翻红 */
+  {
+    const pred = (src) => {
+      let M2 = null;
+      try { M2 = evalIcons(src); } catch (_) { return false; }
+      const b = M2.ICON_PATHS['history'] || '';
+      return M2.iconSvg('history').indexOf('<svg viewBox="0 0 24 24"') === 0
+        && b.length > 60 && /<(path|circle|rect|line)\b/.test(b);
+    };
+    hasTeeth('E10 history 在册且非空（改名即翻红 → 兜底 dot）',
+      pred, ICON_SRC, repAll(ICON_SRC, "'history':", "'historyX':"));
+  }
+
+  /* E11：v2.19.1 #6 反向钉有牙 —— history 的断环（A 弧）被换成完整圆 / 缺口消失必须翻红 */
+  {
+    const pred = (src) => {
+      const m2 = (String(src).match(/'history':\s*'([\s\S]*?)',/) || []);
+      const b = m2[1] || '';
+      return /A[0-9.]+ [0-9.]+ 0 1 1/.test(b) && !/<circle\b/.test(b);
+    };
+    hasTeeth('E11 history 必须是断环（A 弧改成完整圆即翻红）',
+      pred, ICON_SRC, repAll(ICON_SRC, 'A7.4 7.4 0 1 1', 'A7.4 7.4 0 1 0'));
+  }
+
+  /* E12：v2.19.1 #6 数量口径有牙 —— 图标总数掉回 16（少一枚）必须翻红 */
+  {
+    const pred = (src) => {
+      let M2 = null;
+      try { M2 = evalIcons(src); } catch (_) { return false; }
+      return M2.iconNames().length === 17;
+    };
+    hasTeeth('E12 图标总数 17（删一枚即翻红）',
+      pred, ICON_SRC, repAll(ICON_SRC, "'<path d=\"M12.5 8.6v3.9l2.7 1.6\"/>',", "','"));
   }
 }
 

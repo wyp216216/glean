@@ -22,7 +22,7 @@
  *   G 清理：库 / 视图 / 文档 / 档位复原 + **磁盘态复核**（本探针会持久化 → 收尾必须查盘并复原）
  *
  * ★ v2.19 B1 迁移：T3「类型速记」档（#type-pane / #type-dock / .type-row）整族退役 ——
- *   rail 由 5 标签扩为 **8 标签**（docs / search / diary / note / meeting / todo / recent / ai），
+ *   rail 由 5 标签扩为 **8 标签**（v2.19.1 #6 起顺序 = docs / recent / search / diary / note / meeting / todo / ai），
  *   四类内容视图升为 **rail 直选标签**（属 T1 内容档，点标签 = 预置 view = key，不经中间面板）。
  *   本探针随之搬家（一条不删）：X3b / X-E 段改锚 `#type-ops`；X-E 段改为**反向钉**（types 档不可达：
  *   persist({sideTab:'types'}) 被 RAIL_TABS 白名单归一回落 docs）+ 四类标签直选正/反向钉；
@@ -448,10 +448,12 @@ const CTRL_BACKSLASH = "document.dispatchEvent(new KeyboardEvent('keydown',{key:
   const beforeArrow = await sideTabNow();
   const kd = await fireKey('#activity-rail .rail-tab[data-tab="docs"]', 'ArrowDown');
   const afterArrow = await sideTabNow();
-  ok(kd === 'search', 'X15 ★ ↓ 焦点从「文档」移到「搜索」标签（垂直 toolbar 用 ↑/↓，APG 口径）', 'focused=' + kd);
+  // v2.19.1 #6：recent 提到 docs 正下方 → ↓ 焦点从「文档」落到「最近」（迁移项：原期望 search）。
+  ok(kd === 'recent', 'X15 ★ ↓ 焦点从「文档」移到「最近」标签（垂直 toolbar 用 ↑/↓，APG 口径；v2.19.1 #6 顺序随实现搬家）', 'focused=' + kd);
   ok(afterArrow === beforeArrow, 'X15b ★ 焦点移动**不改变选中态**（焦点≠选中）', beforeArrow + ' -> ' + afterArrow);
   const ku = await fireKey('#activity-rail .rail-tab[data-tab="search"]', 'ArrowUp');
-  ok(ku === 'docs', 'X15c ★ ↑ 焦点回到「文档」标签', 'focused=' + ku);
+  // v2.19.1 #6：search 的前一项由 docs 变为 recent（迁移项：原期望 docs）。
+  ok(ku === 'recent', 'X15c ★ ↑ 焦点从「搜索」回到「最近」（v2.19.1 #6 顺序随实现搬家）', 'focused=' + ku);
   const khome = await fireKey('#activity-rail .rail-tab[data-tab="search"]', 'Home');
   const kend = await fireKey('#activity-rail .rail-tab[data-tab="docs"]', 'End');
   // v2.18 M3：RAIL_TABS 增第 3 项 types（原 M2 只有 docs/search 时是 search）。
@@ -484,10 +486,12 @@ const CTRL_BACKSLASH = "document.dispatchEvent(new KeyboardEvent('keydown',{key:
     'R1-① ★ Enter 激活后焦点还原到选中标签（activeElement.dataset.tab === settings.sideTab）',
     'sideTab=' + r1s.tab + ' focusTab=' + r1a.tab + ' isRailTab=' + r1a.isRailTab + ' isBody=' + r1a.isBody);
   // R1-②：激活后 ↑/↓ 仍能移动焦点（焦点没被「锁死」/掉出 rail）
+  //   v2.19.1 #6：recent 提到 docs 正下方 → search 的 ↑ 与 docs 的 ↓ 都落「最近」（迁移项：原期望 docs/search）。
   const r1b = await fireKey('#activity-rail .rail-tab[data-tab="search"]', 'ArrowUp');
   const r1c = await fireKey('#activity-rail .rail-tab[data-tab="docs"]', 'ArrowDown');
-  ok(r1b === 'docs' && r1c === 'search',
-    'R1-② ★ 激活后 ↑/↓ 焦点仍能移动（search→docs→search，键盘流未断）', 'up=' + r1b + ' down=' + r1c);
+  ok(r1b === 'recent' && r1c === 'recent',
+    'R1-② ★ 激活后 ↑/↓ 焦点仍能移动（search→recent→docs→recent，键盘流未断；v2.19.1 #6 顺序随实现搬家）',
+    'up=' + r1b + ' down=' + r1c);
   // P2：焦点不在 rail 时，↓ 与 ↑ **都直接落到选中项**（旧实现 ↓ 落「选中项+1」）
   await setSideTab('search'); await sleep(250); // 选中 = search（index 1）：旧实现 ↓ 会落 docs，最能区分
   const p2d = await fireKeyOnRail('ArrowDown');

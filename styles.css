@@ -846,8 +846,13 @@ body.topbar-secondary-folded #btn-topbar-fold .fold-ico { transform: scaleX(-1);
 /* 左区可收缩（0 1 auto）：窗口变窄时**先让标题让位**，绝不把中区命令入口挤没。
    （若写 flex:none，长标题会把 #cmd-trigger 压到几十 px → 不可用。） */
 .tb-left { flex: 0 1 auto; min-width: 0; }
-/* 中区给一个宽度下限（flex:1 + min-width）：剩余空间给它，且窄窗也不被压扁 */
-.tb-mid { flex: 1; min-width: 200px; justify-content: center; }
+/* v2.19.1（#11）口径更新：中区**不再设 200px 宽度下限**（原 min-width:200px 退役，改 min-width:0）。
+   ★ 退役理由（验收口径）：min-width 下限让 .tb-mid 在窄窗下「顶住不缩」，把 .tb-right 连同
+     最右常驻折叠钮 #btn-topbar-fold 一起挤出视口右缘（折叠钮被盖/不可点 = 能力回退）。
+     新优先级 = 折叠钮 > 编辑/预览/保存 > 命令面板文字 → 挤压一律先由中区/左区吸收。
+   ★ 能力替身（「命令入口不被挤没」的承接）：#topbar .tb-cmd-text 自带省略三件套（见下）；
+     窄态再按 §v2.19.1 分级降级段（1100/980px）先后收起 kbd / 库管理钮文字 / mode-seg 次要项。 */
+.tb-mid { flex: 1; min-width: 0; justify-content: center; }
 /* 右区定宽；position:relative 作 #topbar-tray 下拉的定位锚 */
 .tb-right { flex: none; position: relative; }
 /* 左区各件定宽不压扁（品牌 / 分隔 / 按钮）；v2.16 M4-1a 起左区已无可收缩的标题，
@@ -994,6 +999,47 @@ body.topbar-secondary-folded #btn-topbar-fold .fold-ico { transform: scaleX(-1);
 #topbar .tb-left > #btn-remove-lib:hover { color: var(--accent); border-color: var(--accent); }
 /* ===== /v2.16 M2-b2 ===== */
 
+/* ===== v2.19.1 #11：顶栏窄态「收起功能按钮」永不遮挡（本批唯一新增样式段）=====
+   验收口径：任何窗口宽度下 #btn-topbar-fold 的 getBoundingClientRect() 宽高 > 0、
+   右边界 ≤ 视口宽、不被任何兄弟元素重叠覆盖。
+   手段（优先级：折叠钮 > 编辑/预览/保存 > 命令面板文字）：
+     ① .tb-right 显式 0 0 auto（永不伸缩）+ #btn-topbar-fold 同理；中区 min-width 归 0（见上）。
+     ② 左区 overflow:hidden——左区各子项多为 flex:none，min-width:0 让整区可缩到 0，
+        超出部分**裁剪在左区内**而不是涂到中区/右区上（重叠遮挡的红线由此堵死）。
+     ③ 窄态分级降级（沿用本仓既有断点体系：无既有宽度断点 → 新设 1100 / 980px 两档）：
+        ≤1100px 先收 .tb-cmd-kbd、库管理两钮收窄形；≤980px 再收 #mode-seg 次要项文字
+        与 #sync-text（云/Git 簇只留状态点）。
+   ★ 零字面色值（全走变量）；不新增字号档；时长/缓动不新增裸值。 */
+#topbar .tb-right { flex: 0 0 auto; }      /* 显式重申（与上方 flex:none 同义），反向钉按本形态核对 */
+#topbar .tb-left { overflow: hidden; }     /* 左区可缩 + 越界裁剪（不外溢到中区/右区） */
+#btn-topbar-fold { flex: 0 0 auto; }       /* 常驻折叠钮：任何宽度下不参与压缩 */
+/* 命令面板文字的省略三件套**已由 v2.16 M2-b1 段的 #topbar .tb-cmd-text 提供**（不再重复声明，
+   单一真源；此处只由 _check_v216_topbar.js §9v1 替身钉核对在场）。 */
+@media (max-width: 1100px) {
+  #topbar .tb-cmd-kbd { display: none; }                       /* 第一级：先收快捷键角标 */
+  #topbar .tb-left > #btn-add-lib,
+  #topbar .tb-left > #btn-remove-lib { padding: 0 5px; }       /* 第二级：库管理两钮收窄形 */
+  #topbar .sync-bar #sync-text { display: none; }              /* 云/Git 簇：窄态只留状态点 */
+}
+@media (max-width: 980px) {
+  #mode-seg .mode-opt:not(.active) { display: none; }          /* 第三级：mode-seg 只留当前项文字 */
+  #mode-seg .mode-thumb { display: none; }                     /*   （滑块依赖三段等宽，一并收起） */
+}
+/* ===== /v2.19.1 #11 ===== */
+
+/* ===== v2.19.1 #5：云 / Git 簇自侧栏 #sync-bar 迁入顶栏 .tb-right（只搬 DOM，id 与 renderer 接线零改动）=====
+   ★ 拖拽区陷阱（必须钉住，别删）：#topbar 是 -webkit-app-region:drag 的标题栏拖拽区，
+     `#topbar button` 的 no-drag 兜底覆盖不了 <div> 形态的 #sync-info → 不写这条点击就没反应。
+   ★ 顶栏语境覆写侧栏基线（.sync-bar 的 border-top / 背景 / padding 属侧栏语境，顶栏内全部归零，
+     高度交给 #topbar 的 8px 上下内边距——与三区化「不设纵向 padding」口径一致）。
+   ★ #sync-info 收成「状态点 + 文字」：flex 由 1 改 0 1 auto + max-width，文字走 .txt 自带省略三件套。 */
+#topbar .sync-bar,
+#topbar .sync-bar #sync-info { -webkit-app-region: no-drag; }
+#topbar .sync-bar { display: flex; align-items: center; gap: 6px; padding: 0; border: none; background: transparent; }
+#topbar .sync-bar #sync-info { flex: 0 1 auto; min-width: 0; max-width: 132px; padding: 2px 6px; }
+#topbar .sync-bar #sync-icon { flex: none; }
+/* ===== /v2.19.1 #5 ===== */
+
 /* ===== v2.16 M3-a：侧栏三档折叠（语义经 v2.18 M1 升级）=====
    ★ v2.18 M1 语义升级：1 档由「面板自身收成 48px 圆标条」改为「**面板整体隐藏**（让出 264px），
      48px 由常驻 rail（#shell-row 首子项 #activity-rail）承担」。随之退役（零残留反向钉见 v2.18 M1 段）：
@@ -1010,7 +1056,7 @@ body.sidebar-rail #sidebar { display: none; }
    rail = #shell-row 首子项（恒宽 --rail 48px），竖排功能标签：点标签切右侧面板；再点已选中标签 = 面板收起（态①）。
    首批 T1「文档」；v2.18 M2 增 T2「搜索」；v2.18 M3 增 T3「类型速记」（#type-pane）；T4 最近 属**独立批次**。
    v2.19 B1：T3「类型速记」退役（#type-pane / #type-dock 整族删除），四类内容视图（diary/note/meeting/todo）
-   升为 rail 直选标签 —— 现为 **8 标签** docs/search/diary/note/meeting/todo/recent/ai（真源 = renderer RAIL_TABS）。
+   升为 rail 直选标签 —— 现为 **8 标签** docs/recent/search/diary/note/meeting/todo/ai（真源 = renderer RAIL_TABS；v2.19.1 #6 起 recent 提到 docs 之后）。
    三态（复用 settings.sidebarLevel，档位值不变、语义升级）：
      态③ 0 = rail + 面板同显（默认）；
      态① 1 = body.sidebar-rail：仅 rail，面板 display:none（让出 264px，**非 width:0**——避免内层 #side-tools 撑破）；
@@ -1893,10 +1939,18 @@ body[data-ai-state='expanded']:not(.ai-narrow) #ai-pane { padding-right: var(--r
 }
 
 /* ---------- 状态栏 ---------- */
+/* v2.19.1（#9 底栏贯通）：#statusbar 已上提为 body 直属的**全宽末行**（与 #topbar 全宽首行对称）。
+   ★ body 是 flex column（#topbar → #shell-row → #statusbar），高度分配真源：
+     #shell-row{flex:1} 吃掉剩余高度（中段滚动）、#statusbar{flex:0 0 auto} 贴底不伸缩。
+     ★ 写 flex:0 0 auto 而不是默认的 0 1 auto：禁止被压缩（内容多时不塌行）。
+   ★ border-top 现横贯全宽（原先关在 #reader-wrap 里时只覆盖正文列）——这正是「贯通」的视觉落点，
+     与 #topbar 的 border-bottom 完全对称。
+   ★ 其余属性一字未动：子元素定位/热区规则（#statusbar .icon-btn 等）不依赖父容器，搬运即生效。 */
 #statusbar {
   display: flex;
   align-items: center;
   gap: 10px;
+  flex: 0 0 auto; /* v2.19.1 #9：底栏贴底、不参与高度伸缩（剩余高度归 #shell-row） */
   padding: 5px 14px;
   border-top: 1px solid var(--line);
   background: var(--panel);

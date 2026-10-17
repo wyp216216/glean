@@ -542,7 +542,7 @@ let settings = { theme: 'auto', fontSize: 16, lineHeight: 2, mode: 'preview', si
   tagSelection: {},                                             // { [libraryId]: tagId | '' } 标签跨库记忆（§14.5）
   sidebarCollapsed: false, topbarCollapsed: false,              // v2.4 C1/C2 界面收纳
   sidebarLevel: 0,                                              // v2.16 M3-a 侧栏三档折叠（0 卡片列 / 1 48px 圆标条 / 2 全隐藏；sidebarCollapsed 是它的派生量）
-  sideTab: 'docs',                                             // v2.19 B1 rail 当前标签（docs/search/diary/note/meeting/todo/recent/ai；白名单归一见 RAIL_TABS.some）
+  sideTab: 'docs',                                             // v2.19 B1 rail 当前标签（v2.19.1 起 docs/recent/search/diary/note/meeting/todo/ai；白名单归一见 RAIL_TABS.some）
   topbarCompact: true,                                          // v2.5 R1 顶栏次级控件收纳（默认极简）
   mindmapStyle: 'mono',                                         // v2.5 R6 脑图风格
   fxLevel: 'standard',                                          // v2.9 P4-A 粒子强度（off/standard/rich，真默认由主进程兜底）
@@ -13154,7 +13154,8 @@ let railKbdRestoreFocus = false;
 // ===== v2.19 B1：常驻功能标签栏（rail）标签渲染与交互 =====
 // rail 恒为 #shell-row 首子项（48px，见 styles.css --rail / .activity-rail）；
 // 点击标签 = 右侧面板整体切到该面板（态③）；再点已选中标签 = 面板收起（态①，仅剩 rail）。
-// 8 标签：docs / search / diary / note / meeting / todo / recent / ai
+// 8 标签：docs / recent / search / diary / note / meeting / todo / ai
+//   （v2.19.1：#6 把 recent 自末段提到 docs 正下方 —— 「最近」与「文档」同属按时间找文档，相邻才顺手）
 //   （T1「文档」+ T2「搜索」+ 四类内容视图 + T4「最近」+ T6「AI 资源」；v2.18 M3 的 T3「类型速记」已退役）。
 // 白名单归一（init 的 RAIL_TABS.some 判定）自动纳入新增项，无需改。
 // ★ v2.19.1：**视觉真源改为 icon 字段（icons.js 的内联 SVG）** —— 八标签统一同一套图标
@@ -13167,6 +13168,11 @@ let railKbdRestoreFocus = false;
 /* V219_B1B_RAILTABS_BEGIN */
 const RAIL_TABS = [
   { id: 'docs', glyph: '\u25A4', icon: 'docs', title: '文档（点击展开 / 收起侧栏）' },
+  // v2.19.1（#6）：「最近」自第 7 位提到「文档」正下方 —— 二者同为「按时间找文档」的入口，相邻才顺手。
+  //   ★ glyph 字段位置不变（仍是对象第二字段）：本仓 5 处既有门禁/探针按「id 后紧跟 glyph」的形态定位。
+  //   ★ icon 由 'clock' 改 'history'：裸时钟与「待办」的 check-clock / check-box 在 20px 下难以分辨，
+  //     history（断环 + 逆时针回环箭头 + 指针）语义直指「回溯最近」。
+  { id: 'recent', glyph: '\u21BB', icon: 'history', title: '最近（点击展开 / 收起侧栏）' },
   { id: 'search', glyph: '\u2315', icon: 'search', title: '全库搜索（点击展开 / 收起侧栏）' },
   // v2.19 B1（四类内容视图与文档标签解绑）：原 v2.18 M3 的 T3「类型速记」标签 + #type-pane 中间面板退役，
   //   四类内容视图升为**直选标签**（点标签即进对应视图，不再「先点标签再点行」）。
@@ -13174,7 +13180,6 @@ const RAIL_TABS = [
   { id: 'note', glyph: '\u275D', icon: 'quote', title: '摘抄笔记（点击展开 / 收起侧栏）' },
   { id: 'meeting', glyph: '\u2630', icon: 'calendar', title: '会议周报（点击展开 / 收起侧栏）' },
   { id: 'todo', glyph: '\u2611', icon: 'check-box', title: '待办事项（点击展开 / 收起侧栏）' },
-  { id: 'recent', glyph: '\u21BB', icon: 'clock', title: '最近（点击展开 / 收起侧栏）' },
   // v2.18 M11（V18-09 二期 · T6）：AI 资源（Skill / MCP）从 #modal-body 迁入 rail 侧栏。
   //   ★ glyph \u2699（⚙ 齿轮）与顶排 #ai-cfg 的 ⚙ 同族但**不同元素**（此处是 rail 标签，标题明确「AI 资源」）。
   { id: 'ai', glyph: '\u2699', icon: 'spark', title: 'AI 资源（AI 技能库 / MCP 连接器；点击展开 / 收起侧栏）' },

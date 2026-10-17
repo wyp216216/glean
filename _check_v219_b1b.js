@@ -2,7 +2,8 @@
  * _check_v219_b1b.js —— v2.19 B-批2 · B1「四类内容视图与文档标签解绑」专项门禁
  *
  * 目标形态（team-lead 裁定 (B)=复用现有 pane + 预置 view；方案③ 四标签 + types 整族退役）：
- *   rail 8 标签，顺序精确 = docs / search / diary / note / meeting / todo / recent / ai
+ *   rail 8 标签，顺序精确 = docs / recent / search / diary / note / meeting / todo / ai
+ *     （v2.19.1 #6 起：recent 自第 7 位提到 docs 之后；原 docs/search/…/recent/ai 口径已随实现搬家）
  *   `types` 整族退役：标签 + #type-pane + #type-dock + .type-row 中间层全部取消
  *   每类新标签 = 进 docs 档（T1 内容可见）+ 预置 view = key（不新建 pane）
  *   老配置 settings.sideTab === 'types' → 必回落 'docs'（防开机白屏）
@@ -65,7 +66,9 @@ const B_OPS = '/* V219_B1B_OPS_BEGIN */';
 const E_OPS = '/* V219_B1B_OPS_END */';
 
 // 目标标签顺序（唯一真源）
-const ORDER = ['docs', 'search', 'diary', 'note', 'meeting', 'todo', 'recent', 'ai'];
+// v2.19.1 #6：recent 自第 7 位提到 docs 之后（「最近」与「文档」同属按时间找文档，相邻才顺手）。
+//   原顺序 docs/search/diary/note/meeting/todo/recent/ai 已退役 —— 断言随实现搬家，本数组只收紧、不放松。
+const ORDER = ['docs', 'recent', 'search', 'diary', 'note', 'meeting', 'todo', 'ai'];
 const TABS_IN = (region) => (region.match(/\{\s*id:\s*'([a-z]+)'/g) || [])
   .map((m) => (m.match(/'([a-z]+)'/) || [])[1]);
 
@@ -74,13 +77,13 @@ console.log('===== v2.19 B批2 门禁：B1 四类内容视图与文档标签解�
 /* ==========================================================================
  * A. RAIL_TABS = 8 项 + 顺序精确
  * ========================================================================== */
-section('A. RAIL_TABS 8 项 + 顺序精确 = docs/search/diary/note/meeting/todo/recent/ai');
+section('A. RAIL_TABS 8 项 + 顺序精确 = docs/recent/search/diary/note/meeting/todo/ai（v2.19.1 #6 起口径）');
 {
   const reg = sliceMark(R, B_RAIL, E_RAIL);
   ok(reg.length > 0, 'A0 RAIL_TABS 标记区存在（V219_B1B_RAILTABS_BEGIN/END）');
   const ids = TABS_IN(reg);
   ok(ids.length === 8, 'A1 ★ RAIL_TABS 恰 8 项', 'n=' + ids.length + ' → ' + ids.join(','));
-  ok(ids.join(',') === ORDER.join(','), 'A2 ★ 顺序精确匹配（docs/search/diary/note/meeting/todo/recent/ai）', ids.join(','));
+  ok(ids.join(',') === ORDER.join(','), 'A2 ★ 顺序精确匹配（docs/recent/search/diary/note/meeting/todo/ai）', ids.join(','));
   ok(!ids.includes('types'), 'A3 ★ 反向：RAIL_TABS 不含 types（退役整族）');
 }
 

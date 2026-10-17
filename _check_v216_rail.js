@@ -7,8 +7,8 @@
  *   renderRailDots / railDotTitle / .rail-dots）、» 恢复钮（#btn-sb-restore）、1 档的 #type-dock
  *   紧凑化 / 底部区竖排。能力迁移：「文档」标签悬停浮层（#doc-peek，renderDocPeek / docDotTitle）承接圆标条。
  *
- * ★ v2.19 B1（四类内容视图与文档标签解绑）：RAIL_TABS 5 → **8**（docs/search/diary/note/meeting/todo/recent/ai，
- *   types 标签退役）；v2.18 M3 的 T3「类型速记」（#type-pane 包 #type-dock）**整族退役** —— 随之：
+ * ★ v2.19 B1（四类内容视图与文档标签解绑）：RAIL_TABS 5 → **8**（v2.19.1 #6 起顺序 = docs/recent/search/
+ *   diary/note/meeting/todo/ai；types 标签退役）；v2.18 M3 的 T3「类型速记」（#type-pane 包 #type-dock）**整族退役** —— 随之：
  *     · E11/E12/E13：原「#type-dock 四行 + 行 className 形态」改锚 **#type-ops 单条操作条**（断言随实现搬家）；
  *     · H1b：原「#type-pane 同级就位」改锚 **#type-ops 操作条就位（hidden 初值）**；H1d 反向钉 #type-pane 零残留；
  *     · H3：8 项计数 + 四类标签；H3b 由「钉 types」换锚「钉 diary」；H3e 反向钉「不含 types」；

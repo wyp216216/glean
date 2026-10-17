@@ -1011,8 +1011,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       const TYPE_IDS = ['diary', 'note', 'meeting', 'todo'];
 
       ok(loaded, 'renderer.js 在 vm 环境完整加载（真 renderer，不是静态锚）');
-      ok(railIds().join('/') === 'docs/search/diary/note/meeting/todo/recent/ai',
-        '★ v2.19 B1：rail 八标签顺序 = docs/search/diary/note/meeting/todo/recent/ai', railIds().join('/'));
+      ok(railIds().join('/') === 'docs/recent/search/diary/note/meeting/todo/ai',
+        '★ v2.19 B1：rail 八标签顺序（v2.19.1 #6 起 recent 提到 docs 正下方；原 docs/search/…/recent/ai 口径随实现搬家）', railIds().join('/'));
       ok(TYPE_IDS.every((id) => !!railTab(id)),
         '★ 四类内容标签齐备（日记 / 摘抄 / 会议 / 待办；原 #type-dock 四行入口搬家到 rail）',
         TYPE_IDS.map((id) => !!railTab(id)).join(','));

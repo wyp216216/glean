@@ -78,6 +78,27 @@
            且命令面板 CMD_ITEMS 并未覆盖这两个动作（无处兜底）。保持主行 = 与 M2-b1 前语义逐字一致。 -->
       <button id="btn-preview" class="hidden" title="编辑同步预览（Ctrl+Shift+P）">分栏预览</button>
       <button id="btn-save" class="hidden primary" title="保存（Ctrl+S）">保存</button>
+      <!-- v2.19.1（#5 云 / Git 迁顶栏）：原侧栏底部 #sync-bar 整簇**只搬 DOM**上提至此，组成「云 / Git」小簇，
+           位置钉在 #btn-save 之后、#btn-theme 之前（§1k2 顺序钉）。
+           ★ 四个 id 一字不动（#sync-info / #sync-text / #btn-sync-now / #btn-git）→ renderer.js 侧
+             的事件接线（syncInfoEl / btnSyncNow / btnGit 各自 addEventListener 绑在**元素自身**，
+             不是原父容器上的事件委托）与刷新 #sync-text 文案的逻辑**零改动**。
+           ★ 事件链复核：① #sync-info 点击 → openSyncSettings()/openConflictPanel()；
+             ② #btn-git 点击 → toggleGitPanel(btnGit)（浮层 #git-panel 以该钮为锚）；
+             ③ #btn-sync-now 点击 → onSyncNow()。三者均绑自身 → 搬父不影响。
+           ★ ★ 拖拽区陷阱（本仓特有，别踩）：#topbar 是 -webkit-app-region:drag 的标题栏拖拽区，
+             #sync-info 是 <div>（不在 `#topbar button` 的 no-drag 兜底清单里）→ 必须由 CSS
+             `#topbar .sync-bar #sync-info{-webkit-app-region:no-drag}` 单独放行，否则点了没反应。
+           ★ 形态：#sync-info 收成「状态点 + 文字」；窄态由样式段降级为只留状态点（文字走 #sync-text 自身省略）。 -->
+      <div id="sync-bar" class="sync-bar">
+        <div id="sync-info" class="sync-info" title="云同步与图床设置">
+          <span id="sync-icon">☁</span>
+          <span id="sync-text" class="txt">云同步未配置</span>
+        </div>
+        <button id="btn-sync-now" title="立即同步">⟳</button>
+        <!-- v2.15 M3：库内 Git 提交 / 推送入口（浮层 #git-panel） -->
+        <button id="btn-git" title="库内 Git 提交 / 推送">Git</button>
+      </div>
       <!-- v2.19 B-批1 B4：顶栏常驻 AI 入口 #btn-ai-topbar 已退役（能力由 AI 面板折叠态 rail
            #ai-rail-ai + Ctrl+Shift+A + 命令面板 'ai' 项三重承接，零能力损失）。 -->
       <button id="btn-theme" title="切换主题（多套配色）">◐ 主题</button>
@@ -104,7 +125,8 @@
            态③（默认，0）rail + 面板同显；态①（1，body.sidebar-rail）仅 rail，面板 display:none 让出 264px；
            态②（2，body.sidebar-collapsed）rail 与面板同隐。
          标签由 renderActivityRail() 渲染。v2.19 B1（四类内容视图与文档标签解绑）后为 **8 标签**：
-         docs / search / diary / note / meeting / todo / recent / ai —— 顺序改由 renderer 的 RAIL_TABS 单一真源定义。
+         docs / recent / search / diary / note / meeting / todo / ai —— 顺序改由 renderer 的 RAIL_TABS 单一真源定义。
+         （v2.19.1 #6：「最近」提到「文档」正下方；本条只描述现状，顺序断言的真源是 RAIL_TABS 与 _check_v219_b1b.js。）
          ★ v2.19 B1：v2.18 M3 的 T3「类型速记」（#type-pane +#type-dock）已整族退役 ——
            四类内容视图（日记 / 摘抄笔记 / 会议周报 / 待办事项）升为 rail 直选标签，不再「先点标签再点行」；
            四类标签与 docs 同档（显 T1 内容：.sidebar-head/#tree/#list/#todo-pane），只预置 view = key，不新建 pane。
@@ -197,15 +219,11 @@
              不再经 openModal → 不再受 closeModal 抽空（治 v2.13 M2.3b 那类「共享单例 modal」问题）。
            初始带 hidden（防 FOUC）。 -->
       <div id="ai-res-pane" class="pane hidden"></div>
-      <div id="sync-bar" class="sync-bar">
-        <div id="sync-info" class="sync-info" title="云同步与图床设置">
-          <span id="sync-icon">☁</span>
-          <span id="sync-text" class="txt">云同步未配置</span>
-        </div>
-        <button id="btn-sync-now" title="立即同步">⟳</button>
-        <!-- v2.15 M3：库内 Git 提交 / 推送入口（浮层 #git-panel） -->
-        <button id="btn-git" title="库内 Git 提交 / 推送">Git</button>
-      </div>
+      <!-- v2.19.1（#5 云 / Git 迁顶栏）：原侧栏底部的「同步状态条」#sync-bar（含 #sync-info / #sync-text /
+           #btn-sync-now / #btn-git 四件）已整簇迁入顶栏 .tb-right（见 #topbar 右区）。
+           ★ 侧栏此处不再保留空壳：syncBarEl 仍非空（#sync-bar 本体随簇迁走，id 未变），
+             renderer.js 的 setSyncBarRunning() / doSyncNow() 对 syncBarEl 的取值与 getBoundingClientRect 零改动。
+           ★ 反向钉：_check_v216_topbar.js §1k2 断言 #sync-bar 不再位于 #sidebar 区间内。 -->
       <div class="dir-hint">
         <span id="dir-text">—</span>
         <button id="btn-random" title="随机打开一篇">随机</button>
@@ -266,20 +284,6 @@
         <!-- 编辑同步预览（§14.3）：仅编辑模式且开关开启时显示，右栏 50% -->
         <div id="preview-pane" class="preview-pane hidden"></div>
       </main>
-      <div id="statusbar">
-        <span id="status-file">—</span>
-        <span class="flex-sp"></span>
-        <span id="status-count"></span>
-        <span id="status-page" class="hidden"></span>
-        <span id="status-dirty" class="dirty hidden">● 未保存</span>
-        <button id="status-cols" class="icon-btn" title="切换双栏">Ⅰ</button>
-        <button id="status-mmdual" class="icon-btn" title="脑图对照（编辑模式，与预览互斥）">❐</button>
-        <!-- v2.12 键位改向：无干扰（禅）模式从 Ctrl+Shift+F 挪到 Ctrl+Shift+Z -->
-        <button id="status-zen" class="icon-btn" title="无干扰模式（Ctrl+Shift+Z）">⛶</button>
-        <button id="status-fullscreen" class="icon-btn" title="沉浸全屏（F11）">⤢</button>
-        <button id="status-shortcuts" class="icon-btn" title="快捷键一览">⌨</button>
-        <button id="status-clock" class="status-clock" title="摘抄日历 · 点击查看"></button>
-      </div>
     </main>
     <aside id="ai-pane" class="ai-pane" aria-label="AI 助手">
       <div class="ai-head">
@@ -362,6 +366,31 @@
         <div id="ai-expand" class="ri" title="展开 AI 栏（»）" aria-label="展开 AI 栏">»</div>
       </div>
     </aside>
+  </div>
+
+  <!-- v2.19.1（#9 底栏贯通）：#statusbar 整块自 #reader-wrap **内部**上提为 body 直属的**全宽末行**
+       —— 与 #topbar（全宽首行）完全对称，横贯到左右边缘，不再被 #sidebar / #ai-pane 夹断。
+       ★ 只搬 #statusbar 本体：三栏结构（#shell-row 内 #sidebar | #reader-wrap | #ai-pane）一个字节未动；
+         `<main id="reader-wrap">` 本身未搬（它仍是三栏中段），故 #reader / #editor 的既有定位规则全部照旧。
+       ★ 子元素 id 一个不删、不改名（status-file / status-count / status-page / status-dirty /
+         status-cols / status-mmdual / status-zen / status-fullscreen / status-shortcuts / status-clock
+         + .flex-sp 弹性占位）→ renderer.js 的 el(...) 引用零改动。
+       ★ 高度分配真源在 styles.css：#shell-row{flex:1} 吃剩余高度、#statusbar{flex:0 0 auto} 贴底；
+         #statusbar 的 border-top 现横贯全宽（原只覆盖正文列）。
+       ★ 门禁：_check_v216_topbar.js §7g（body 直属末行 + 不在 #reader-wrap 内）随实现新增钉。 -->
+  <div id="statusbar">
+    <span id="status-file">—</span>
+    <span class="flex-sp"></span>
+    <span id="status-count"></span>
+    <span id="status-page" class="hidden"></span>
+    <span id="status-dirty" class="dirty hidden">● 未保存</span>
+    <button id="status-cols" class="icon-btn" title="切换双栏">Ⅰ</button>
+    <button id="status-mmdual" class="icon-btn" title="脑图对照（编辑模式，与预览互斥）">❐</button>
+    <!-- v2.12 键位改向：无干扰（禅）模式从 Ctrl+Shift+F 挪到 Ctrl+Shift+Z -->
+    <button id="status-zen" class="icon-btn" title="无干扰模式（Ctrl+Shift+Z）">⛶</button>
+    <button id="status-fullscreen" class="icon-btn" title="沉浸全屏（F11）">⤢</button>
+    <button id="status-shortcuts" class="icon-btn" title="快捷键一览">⌨</button>
+    <button id="status-clock" class="status-clock" title="摘抄日历 · 点击查看"></button>
   </div>
 
   <div id="toc-panel" class="hidden"></div>
