@@ -14,6 +14,7 @@
  *   C  「绝不自动保存」：生成链路零写盘调用；save() 在草稿态走「另存」而非静默丢弃
  *   D  零新通道：不新增 IPC / 不新增 preload 键 / handle 保持 33
  *   E  有牙自证（4 颗，变异锚互不共用）
+ *   F  三面板首次进入即自取数据（走查揪出的缺陷 → 补门禁防回归；含 1 颗牙）
  *
  * 纪律：纯 Node 可跑；纯函数全部沙箱实跑（真实输入 → 真实输出，不看源码形状）。
  * ========================================================================== */
@@ -317,6 +318,28 @@ section('E. 有牙自证（4 颗，变异锚互不共用）');
     patchRegion(R, UI_B, UI_E,
       (b) => repAll(b, 'async function genReportSkeleton(rangeKey) {',
         'async function genReportSkeleton(rangeKey) {\n  window.api.writeFile("", "");')));
+}
+
+/* ==========================================================================
+ * F. 首次进入即自取数据（走查揪出的缺陷 → 补门禁，防回归）
+ * ========================================================================== */
+section('F. 工作族三面板首次进入就自己拉数据（走查揪出：头部曾显示 0，要等点一次生成才对）');
+{
+  const fnBody = (src, name) => {
+    const ui = region(src, UI_B, UI_E);
+    const i = ui.indexOf('function ' + name + '(');
+    return i < 0 ? '' : ui.slice(i, ui.indexOf('\n}', i) + 2);
+  };
+  const F1 = (src) => {
+    if (src.indexOf('function ensureReportTodos(') < 0) return false;
+    return ['renderProjectPane', 'renderTaskPane', 'renderMeetingsPane']
+      .every((n) => /ensureReportTodos\(/.test(fnBody(src, n)));
+  };
+  ok(F1(R), 'F1 ★★ 三个工作族面板的 render 都先 ensureReportTodos(…) —— '
+    + 'reportTodoCache 开局是空的，不主动拉就会显示「计划文件 0 / 计划任务 0 项」并一直不刷新'
+    + '（批 7c 走查真机复现，修后仍要由门禁咬住）');
+  hasTeeth('F1 项目面板漏掉 ensureReportTodos（首次进入显示 0）', F1, R,
+    patchRegion(R, UI_B, UI_E, (b) => repAll(b, "ensureReportTodos('project', renderProjectPane);", '')));
 }
 
 // ---------- 收尾 ----------
