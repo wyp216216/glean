@@ -196,8 +196,11 @@ section('C. 落成计划（不覆盖 / 跳过报数 / 写回标记 / 幂等）')
   ok(rels2.length === 2, 'C7 ★★ R-05 已存在的章不再 create（四章只剩两章要建）', rels2.join(' | '));
   ok(Array.isArray(p2.skips) && p2.skips.length === 2,
     'C8 ★★ 跳过要**报数**（用户得知道「有 2 章早就在了」）', JSON.stringify(p2.skips));
-  ok(String(p2.writeBack || '').indexOf('## 楔子 → [[第1卷-少年游/001-楔子]]') >= 0,
-    'C9 已落成的章在写回时也要补标记（老文件缺标记要能补齐，且补的是带卷路径的新格式）');
+  // ★ C9 严格化：不判「包含」，判**该行逐字等于**新格式标记（弱谓词 `indexOf(...)>=0` 对
+  //   `[[第1卷-少年游/001-楔子]]` 与 `[[第1卷-少年游/1001-楔子]]` 一视同仁，接不住漂移）。
+  const l9 = lineOf(p2.writeBack, /楔子/);
+  ok(l9 === '## 楔子 → [[第1卷-少年游/001-楔子]]',
+    'C9 已落成的章在写回时也要补标记（老文件缺标记要能补齐，且补的是带卷路径的新格式）', l9);
   const p3 = (OL.planOutline ? OL.planOutline(fx(), have.concat(rels2)) : null) || {};
   ok(relsOf(p3).length === 0 && (p3.skips || []).length === 4,
     'C10 ★★ 幂等：全落成后再点一次 → 零 create、四 skip（第二次点只报数不重复建）',
@@ -325,10 +328,19 @@ async function eSection() {
   ok(fs.readFileSync(path.join(lib.path, '第1卷-少年游', '001-楔子.md'), 'utf8') === '用户自己写的楔子，不许动。\n',
     'E8 ★★ R-05 已有文件一字未动（绝不覆盖）');
   const outlineNow = fs.readFileSync(path.join(lib.path, '大纲.md'), 'utf8');
-  ok(outlineNow.indexOf('## 楔子 → [[第1卷-少年游/001-楔子]]') >= 0
-    && outlineNow.indexOf('## 入山 → [[第1卷-少年游/002-入山]]') >= 0,
-    'E9 ★ 大纲被写回：标题行尾都带上了标记，且标记是带卷路径的新格式（第 2 卷另一处同样带目录）',
-    outlineNow.split('\n').filter((l) => /\[\[/.test(l)).join(' / '));
+  // ★ E9 严格化（照 main 的口径）：不用 `/\[\[/` 这种弱谓词，直接**逐条比对四个完整字面**，
+  //   并且要求带标记的章恰好四行、一个不多一个不少（多出来的标记 = 重复追加/串章）。
+  const markedLines = outlineNow.split('\n').filter((l) => /→ \[\[/.test(l));
+  const expect9 = [
+    '## 楔子 → [[第1卷-少年游/001-楔子]]',
+    '## 入山 → [[第1卷-少年游/002-入山]]',
+    '## 出山 → [[第2卷-江湖路/001-出山]]',
+    '## 遇袭 → [[第2卷-江湖路/002-遇袭]]',
+  ];
+  const diff9 = expect9.filter((l, i) => markedLines[i] !== l);
+  ok(markedLines.length === 4 && diff9.length === 0,
+    'E9 ★★ 大纲被写回：四章四行**逐字**等于期望（带卷目录 / 卷内章号 / 无重复），多一行少一行都红',
+    diff9.length ? ('不等：' + diff9.join(' ; ')) : markedLines.join(' / '));
 
   // 直接抛一条「已存在」的 create：必须走 skipped 而不是覆盖
   const before = fs.readFileSync(path.join(lib.path, '第1卷-少年游', '001-楔子.md'), 'utf8');
