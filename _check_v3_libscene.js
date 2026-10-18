@@ -1,0 +1,214 @@
+/* ============================================================================
+ * _check_v3_libscene.js —— v3.0.0 批 1「场景地基」T-02 专项门禁（REQ-2002 library.scene）
+ *
+ * 覆盖（对应开工包批 1 T-02 验收标准 + 第一轮调查底稿 D 节硬约束）：
+ *   A  main.js library:add 可选参 { create: { parentPath?, name, scene? } } 分支：
+ *      签名 (_e, opts) / validateName 校验 / 骨架 writeLibSkeleton（零新机制，纯 fs）/ 场景白名单落库
+ *   A2 ★ 零参路径逐字节不变（弹 showOpenDialog + properties:['openDirectory'] 仍是 fallback 主路径；
+ *      smoke.test.js:162 / _check_v28.js:707 / _probe_v29_view.js:615 三处依赖无参调用）
+ *   B  library:list 投影 map 加 scene 键，缺字段回落 'daily'（第一轮底稿 D5：必改点，漏改=静默失效）
+ *   C  场景 key 白名单双端一致（main.js LIB_SCENE_KEYS ≡ renderer.js SCENE_DEFS 六键）
+ *   D  preload addLibrary 桥可选参透传（零参调用兼容；桥名不变 → API_METHODS 闭集零改动）
+ *   E  渲染层「新建库…」入口：#lib-select 动态 option（不动 index.html → 顶栏结构门禁零翻红）
+ *      + 最小对话框（名称 + 六场景下拉）+ create 调用点过 normalizeSceneKey
+ *   F  有牙自证（5 处，变异锚全部为本批新增字符串，无共锚）
+ *
+ * 取舍说明（批 1 最小侵入路径）：渲染层无目录选择通道 → 新建库对话框只收「名称 + 场景」，
+ *   parentPath 省略时由主进程回落「当前活动库同级目录；无活动库则 userData/libraries」。
+ *   批 2 T-04 重做切换器 UI 时如需目录选择再升级。
+ *
+ * 纪律：纯 Node 可跑（env -u ELECTRON_RUN_AS_NODE node _check_v3_libscene.js）。
+ *   main.js / renderer.js 切片用 V3_LIBADD_CREATE / V3_LIB_NEWLIB 标记区（标记独立整行）。
+ * ========================================================================== */
+'use strict';
+const fs = require('fs');
+const path = require('path');
+
+const ROOT = __dirname;
+const readSrc = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
+
+let pass = 0, fail = 0;
+const fails = [];
+function ok(cond, label, extra) {
+  if (cond) { pass++; console.log('  \u2713 ' + label + (extra ? '  ' + extra : '')); }
+  else { fail++; fails.push(label); console.log('  \u2717 ' + label + (extra ? '  ' + extra : '')); }
+}
+function section(t) { console.log('\n========== ' + t + ' =========='); }
+function hasTeeth(name, pred, pristine, mutated) {
+  let a = false, b = true;
+  try { a = pred(pristine); } catch (_) { a = false; }
+  try { b = pred(mutated); } catch (_) { b = false; }
+  ok(a && !b, '有牙自证：' + name + '（原样 PASS / 变异 FAIL）', 'pristine=' + a + ' mutated=' + b);
+}
+const repAll = (s, a, b) => String(s == null ? '' : s).split(a).join(b);
+function regionRaw(src, begin, end) {
+  const i = src.indexOf(begin);
+  if (i < 0) return '';
+  const j = src.indexOf(end, i + begin.length);
+  return src.slice(i + begin.length, j < 0 ? src.length : j);
+}
+function region(src, begin, end) { return codeOnly(regionRaw(src, begin, end)); }
+const codeOnly = (s) => String(s == null ? '' : s).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+
+const M = readSrc('main.js');        // 原始源码（含标记）
+const P = readSrc('preload.js');
+const R = readSrc('renderer.js');
+const RNC = codeOnly(R);
+
+const CB = '/* V3_LIBADD_CREATE_BEGIN */';
+const CE = '/* V3_LIBADD_CREATE_END */';
+const LIB_SCENE_KEYS_STR = "const LIB_SCENE_KEYS = ['daily', 'collect', 'office', 'project', 'conference', 'write'];";
+
+console.log('===== v3.0 批 1 T-02 门禁：library.scene + 新建库带场景 =====');
+
+// ---------- A. library:add create 分支 ----------
+section('A. library:add 可选 create 分支（mkdir + 登记 + 骨架 + scene 落库）');
+{
+  const iB = M.indexOf(CB);
+  const iE = M.indexOf(CE);
+  ok(iB >= 0 && iE > iB, 'create 分支标记区存在（V3_LIBADD_CREATE_BEGIN/END，标记独立整行）');
+  ok(M.indexOf("ipcMain.handle('library:add', async (_e, opts) => {") >= 0,
+    '★ 签名升级为 async (_e, opts)（零参调用不受影响）');
+  const reg = region(M, CB, CE);
+  ok(reg.length > 0, 'create 区体非空（codeOnly 后）', 'len=' + reg.length);
+  ok(/if \(opts && opts\.create && opts\.create\.name\)/.test(reg),
+    '★ create 分支仅由 opts.create.name 触发（缺省即走零参路径）');
+  ok(/validateName\(/.test(reg), 'create 名称过 validateName（与 file:create 同口径：非法字符/空名拒绝）');
+  ok(/writeLibSkeleton\(/.test(reg), 'create 落骨架（writeLibSkeleton）');
+  ok(/LIB_SCENE_KEYS\.indexOf\(opts\.create\.scene\)/.test(reg),
+    '★ scene 落库前过白名单（非法值回落 daily）');
+  ok(/scene: scene/.test(reg), '登记对象带 scene 字段');
+  // 骨架函数：零新机制，纯 fs
+  const sk = M.indexOf('function writeLibSkeleton(dir)');
+  ok(sk >= 0, 'writeLibSkeleton(dir) 已定义');
+  const skBody = codeOnly(M.slice(sk, sk + 1600));
+  ok(/作品\.md/.test(skBody) && /大纲\.md/.test(skBody) && /设定\.md/.test(skBody)
+    && /正文/.test(skBody) && /glean-ai/.test(skBody) && /README\.md/.test(skBody),
+    '★ 骨架 = 作品.md / 大纲.md / 设定.md / 正文/ / glean-ai/README.md');
+  ok(/fs\.writeFileSync/.test(skBody) && /fs\.mkdirSync/.test(skBody) && !/require\(/.test(skBody),
+    '骨架零新机制（纯 fs.writeFile / mkdirSync，不引依赖不引模块）');
+}
+
+// ---------- A2. 零参路径逐字节不变 ----------
+section('A2. 零参路径不变（弹目录选择器仍是 fallback 主路径）');
+{
+  const h0 = M.indexOf("ipcMain.handle('library:add'");
+  const h1 = M.indexOf("ipcMain.handle('library:remove'");
+  const handler = M.slice(h0, h1);
+  const cEnd = M.indexOf('/* V3_LIBADD_CREATE_END */');
+  const dlgAt = handler.indexOf("dialog.showOpenDialog(win");
+  ok(dlgAt >= 0, '零参路径保留 dialog.showOpenDialog(win, ...)');
+  ok(handler.indexOf("properties: ['openDirectory']") >= 0, "properties 仍为 ['openDirectory']");
+  ok(cEnd > 0 && M.indexOf(CB, h0) > 0 && dlgAt > -1
+    && handler.indexOf("dialog.showOpenDialog(win") > handler.indexOf('/* V3_LIBADD_CREATE_END */') - h0,
+    '★ 选择器调用位于 create 分支之后（create 缺省 → 行为与升级前逐字节一致）');
+  ok(handler.indexOf("path.resolve(l.path) === path.resolve(picked)") >= 0,
+    '零参路径的重复库判定原样保留');
+  ok(handler.indexOf("name: path.basename(picked) || picked") >= 0, '零参路径的库名推导原样保留');
+}
+
+// ---------- B. library:list 投影含 scene ----------
+section('B. library:list 投影 map 加 scene 键（缺省 daily，双端归一的主进程侧）');
+{
+  const l0 = M.indexOf("ipcMain.handle('library:list'");
+  const l1 = M.indexOf("ipcMain.handle('library:add'");
+  const listBody = codeOnly(M.slice(l0, l1));
+  ok(/scene: LIB_SCENE_KEYS\.indexOf\(l\.scene\) >= 0 \? l\.scene : 'daily'/.test(listBody),
+    "★ 投影含 scene: 白名单校验，缺字段/非法值回落 'daily'（不报错）");
+  ok(/id: l\.id/.test(listBody) && /name: l\.name/.test(listBody) && /path: l\.path/.test(listBody)
+    && /exists: fs\.existsSync\(l\.path\)/.test(listBody),
+    '投影原有四键（id/name/path/exists）原样保留');
+}
+
+// ---------- C. 白名单双端一致 ----------
+section('C. 场景 key 白名单双端一致（main.js LIB_SCENE_KEYS ≡ renderer SCENE_DEFS 六键）');
+{
+  ok(M.indexOf(LIB_SCENE_KEYS_STR) >= 0, '★ main.js LIB_SCENE_KEYS 六键精确串存在');
+  const SB = '/* V3_SCENE_DEFS_BEGIN */';
+  const SE = '/* V3_SCENE_DEFS_END */';
+  const reg = region(R, SB, SE);
+  let keys = null;
+  try {
+    keys = new Function(reg + '\nreturn SCENE_DEFS.map((s) => s.key).join(",");')();
+  } catch (_) { keys = null; }
+  ok(keys === 'daily,collect,office,project,conference,write', 'renderer SCENE_DEFS 六键（T-01 真源）', keys || 'eval 失败');
+  ok(keys === 'daily,collect,office,project,conference,write'
+    && M.indexOf(LIB_SCENE_KEYS_STR) >= 0,
+    '★ 双端六键逐一同序（漂移即红）');
+}
+
+// ---------- D. preload 透传 ----------
+section('D. preload addLibrary 桥可选参透传（桥名不变 → API_METHODS 闭集零改动）');
+{
+  ok(P.indexOf("addLibrary: (opts) => ipcRenderer.invoke('library:add', opts),") >= 0,
+    '★ addLibrary: (opts) => invoke(\'library:add\', opts)（透传可选参）');
+  ok(P.indexOf('零参调用') >= 0, '桥注释注明零参调用兼容（约定成文）');
+}
+
+// ---------- E. 渲染层「新建库…」入口 ----------
+section('E. #lib-select 动态「新建库…」option + 最小对话框 + create 调用点');
+{
+  ok((RNC.match(/__newlib__/g) || []).length >= 2,
+    '★ __newlib__ 哨兵值 ≥2 处（option value + change 守卫）', 'n=' + (RNC.match(/__newlib__/g) || []).length);
+  const li = RNC.lastIndexOf("libSelect.addEventListener('change'");
+  const lis = RNC.slice(li, li + 1400);
+  ok(/if \(libSelect\.value === '__newlib__'\)/.test(lis),
+    '★ change 处理器先拦 __newlib__（不进 switchLibrary 切库流程）');
+  ok(lis.indexOf("if (libSelect.value === '__newlib__')") < lis.indexOf('switchLibrary(libSelect.value)'),
+    '★ 拦截先于 switchLibrary 调用（顺序敏感）');
+  const a0 = RNC.indexOf('function askNewLibrary(');
+  ok(a0 >= 0, 'askNewLibrary() 已定义（最小对话框）');
+  const ask = RNC.slice(a0, a0 + 2600);
+  ok(/for \(const s of SCENE_DEFS\)/.test(ask), '★ 场景下拉选项遍历 SCENE_DEFS（六场景，单一真源）');
+  ok(/normalizeSceneKey\(/.test(ask), '★ 对话框返回值过 normalizeSceneKey（渲染层归一）');
+  ok(/openModal\(/.test(ask), '对话框走既有 openModal 外壳（不新造浮层）');
+  ok(RNC.indexOf('window.api.addLibrary({ create: { name: created.name, scene: created.scene } })') >= 0,
+    '★ create 调用点（零参调用点 renderer.js 既有 btn-add-lib 路径不动）');
+  ok(RNC.indexOf('const res = await window.api.addLibrary();') >= 0,
+    '既有「＋库」按钮零参调用原样保留（_check_v28/v28 API_METHODS stub 兼容）');
+}
+
+// ---------- F. 有牙自证 ----------
+section('F. 有牙自证（变异锚全部为本批新增字符串，无共锚）');
+{
+  // 1 create 分支被删/被短路 → 红
+  hasTeeth('create 分支存在性（守卫短路即红）',
+    (s) => {
+      const reg = region(s, '/* V3_LIBADD_CREATE_BEGIN */', '/* V3_LIBADD_CREATE_END */');
+      return /if \(opts && opts\.create && opts\.create\.name\)/.test(reg) && /writeLibSkeleton\(/.test(reg);
+    },
+    M, repAll(M, 'if (opts && opts.create && opts.create.name)', 'if (false)'));
+  // 2 零参路径选择器被动 → 红
+  hasTeeth('零参路径 showOpenDialog/openDirectory 不变',
+    (s) => {
+      const h0 = s.indexOf("ipcMain.handle('library:add'");
+      const handler = s.slice(h0, s.indexOf("ipcMain.handle('library:remove'"));
+      return handler.indexOf("dialog.showOpenDialog(win") >= 0
+        && handler.indexOf("properties: ['openDirectory']") >= 0;
+    },
+    M, repAll(M, "properties: ['openDirectory']", "properties: ['openFile']"));
+  // 3 投影回落被拆 → 红
+  hasTeeth('library:list 投影 scene 回落 daily',
+    (s) => /scene: LIB_SCENE_KEYS\.indexOf\(l\.scene\) >= 0 \? l\.scene : 'daily'/.test(s),
+    M, repAll(M, "scene: LIB_SCENE_KEYS.indexOf(l.scene) >= 0 ? l.scene : 'daily'", 'scene: l.scene'));
+  // 4 白名单双端漂移 → 红
+  hasTeeth('双端六键一致（main 侧漂移即红）',
+    (s) => {
+      const SB = '/* V3_SCENE_DEFS_BEGIN */';
+      const SE = '/* V3_SCENE_DEFS_END */';
+      let keys = null;
+      try { keys = new Function(codeOnly(regionRaw(readSrc('renderer.js'), SB, SE)) + '\nreturn SCENE_DEFS.map((x) => x.key).join(",");')(); } catch (_) {}
+      const mk = s.match(/const LIB_SCENE_KEYS = \[([^\]]*)\];/);
+      return !!keys && !!mk && mk[1].split(',').map((x) => x.trim().replace(/'/g, '')).join(',') === keys;
+    },
+    M, repAll(M, "'conference', 'write'", "'conference', 'writex'"));
+  // 5 create 调用点退化零参 → 红
+  hasTeeth('渲染层 create 调用点（退化零参即红）',
+    (s) => codeOnly(s).indexOf('window.api.addLibrary({ create: { name: created.name, scene: created.scene } })') >= 0,
+    R, repAll(R, 'window.api.addLibrary({ create: { name: created.name, scene: created.scene } })', 'window.api.addLibrary()'));
+}
+
+// ---------- 收口 ----------
+console.log('\n===== 结果：' + pass + ' pass / ' + fail + ' fail =====');
+if (fail) { console.log('失败项：'); for (const f of fails) console.log('  - ' + f); }
+process.exit(fail ? 1 : 0);
