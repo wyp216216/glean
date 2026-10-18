@@ -325,7 +325,7 @@ section('J. 有牙自证（变异必须翻红）');
 
   hasTeeth('D5 闭集漏一个桥名（渲染层调用即 undefined）',
     (s) => /officeImport/.test(s) && /officeConvert/.test(s) && /officeOpenExternal/.test(s),
-    readSrc('_check_v28.js'), repAll(readSrc('_check_v28.js'), "'officeOpenExternal', ", ''));
+    readSrc('_check_v28.js'), repAll(readSrc('_check_v28.js'), ", 'officeOpenExternal'", ''));
 
   hasTeeth('E1 docx 标题不再转 #（结构丢失）',
     (s) => {
