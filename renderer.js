@@ -552,6 +552,7 @@ let settings = { theme: 'auto', fontSize: 16, lineHeight: 2, mode: 'preview', si
   fullscreenHintShown: false,                                   // v2.2 #11：首次进全屏提示只弹一次
   officeHintShown: false,                                      // v3.0 批 4（REQ-2012）：Office 导入降级清单「不再提示」一次性位
   officeExportHintShown: false,                                // v3.0 批 5（REQ-2102）：导出保真边界告知「不再提示」一次性位
+  clipSaveImages: false,                                       // v3.0 批 5（REQ-2106）预留开关：剪藏时保存图片副本到库内（默认关＝仅保留链接）
   aiPaneState: 'expanded',                                      // v2.16 M5-b1：AI 一等栏三态真源（'expanded'|'rail'|'hidden'）
   aiPaneW: 380,                                                 // v2.16 M5-b1：一等栏展开态宽（px，钳制 [300,560]）
   // v2.18 M9（V18-10 悬浮球回归 · 路线 B）：真正的默认值由主进程 loadSettings 兜底下发，此处仅为 init 前的访问安全
