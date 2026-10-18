@@ -5430,10 +5430,11 @@ for (const m44It of m44InsertItems()) CMD_ITEMS.push(m44It);
 function cmdMatches() {
   const q = String(cmdInputEl ? cmdInputEl.value : '').trim().toLowerCase();
   // v2.16 M4-4：插入项只在**写入档**有意义 → 非写入档（预览）不列出（Ctrl+K 是全局的，预览档也能开）。
-  // v3.0 批 5：可见性谓词（officeOn 门控）——在「编辑态过滤」之后统一收口
-  const base = (isWritable() ? CMD_ITEMS : CMD_ITEMS.filter((it) => !it.needEdit)).filter((it) => !it.visible || it.visible());
-  if (!q) return base.slice();
-  return base.filter((it) => {
+  const base = isWritable() ? CMD_ITEMS : CMD_ITEMS.filter((it) => !it.needEdit);
+  // v3.0 批 5：可见性谓词（officeOn 门控）——在「编辑态过滤」之后统一收口，不另建过滤链
+  const vis = base.filter((it) => !it.visible || it.visible());
+  if (!q) return vis.slice();
+  return vis.filter((it) => {
     const hay = (it.label + ' ' + (it.alias || '') + ' ' + (it.group || '')).toLowerCase();
     return hay.indexOf(q) >= 0;
   });
