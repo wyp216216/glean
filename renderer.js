@@ -2479,6 +2479,530 @@ function scheduleWritingSync() {
 }
 try { editorEl.addEventListener('input', () => { scheduleWritingSync(); }); } catch (_) { }
 /* V3_WRITING_UI_END */
+/* V3_SUBMISSION_BEGIN */
+// ===== v3.0 批 6c（REQ-2216 / 2217 / 2218 / 2219；基线 §5.7）：投稿目标 —— 纯函数区 =====
+// ★★★ 本节真正的价值点：格式规则是**卡片里的数据**，不是代码里的分支。
+//   七类（首行缩进 / 引号 / 省略号 / 章节标题 / 文件格式 / 文件命名 / 字数口径）全部由
+//   SUB_RULE_KEYS 这张**数据表**驱动；加一类平台要求 = 改卡片，不改代码。
+//   要是一条 `if (kind === 'journal')` 落进来，明天加第六种 kind 就得改代码 —— 设计就废了。
+//   门禁 D5 反向钉：实现面里出现任何 `kind === 'journal'` / switch(kind) / case 平台分类 即红。
+//
+// ★ 平台名一律**不**出现在 .js 里（门禁 D3 从内嵌卡派生清单再全仓扫）。本区只认「字段名」，
+//   不认哪家平台 —— 「首行缩进」是通用词，「某某文学」不是。
+//
+// ★ 四步闭环 ②③④ 全是「提示 + 生成」：本区返回的都是**新对象**，绝不回写作品正文。
+const SUB_RESOURCE_KIND = 'submission';
+const SUB_STATUS_OK = '在用';
+const SUB_SECTIONS = ['投稿细则', '导出规则', '投稿信模板'];
+const SUB_CARD_KINDS = [
+  { key: 'journal', label: '期刊' },
+  { key: 'platform', label: '平台' },
+  { key: 'wechat', label: '公众号' },
+  { key: 'site', label: '站点' },
+  { key: 'contest', label: '征文比赛' },
+];
+// field = 卡片里写的那个字段名（人话）；key = 程序里的稳定键；kind = 值怎么解释
+const SUB_RULE_KEYS = [
+  { key: 'indent', field: '首行缩进', label: '首行缩进', kind: 'indent' },
+  { key: 'quote', field: '引号', label: '引号', kind: 'text' },
+  { key: 'ellipsis', field: '省略号', label: '省略号', kind: 'text' },
+  { key: 'chapter', field: '章节标题', label: '章节标题格式', kind: 'template' },
+  { key: 'format', field: '文件格式', label: '文件格式', kind: 'text' },
+  { key: 'fileName', field: '文件命名', label: '文件命名', kind: 'template' },
+  { key: 'words', field: '字数', label: '字数口径', kind: 'text' },
+];
+
+/** 「a、b, c」→ 数组（与卡片内核 splitCardList 同口径，但本区自持一份以避免跨区依赖） */
+function splitSubList(v) {
+  const s = String(v == null ? '' : v).replace(/^\[/, '').replace(/\]$/, '');
+  return s.split(/[、,，;；\/]+/).map((x) => x.trim()).filter(Boolean);
+}
+
+/** body → { '投稿细则': '…', '导出规则': '…', '投稿信模板': '…' } */
+function submissionSectionsOf(body) {
+  const lines = String(body == null ? '' : body).replace(/\r\n/g, '\n').split('\n');
+  const buf = {};
+  let cur = '';
+  for (const ln of lines) {
+    const m = /^##\s+(.+?)\s*$/.exec(ln);
+    if (m) { cur = m[1]; if (!buf[cur]) buf[cur] = []; continue; }
+    if (cur) buf[cur].push(ln);
+  }
+  const out = {};
+  for (const k of Object.keys(buf)) out[k] = buf[k].join('\n');
+  return out;
+}
+
+/**
+ * ② 规则解析：`- 字段：值` 逐行读。七类之外的一律进 unsupported（**不静默丢弃**）。
+ * ★ 宽容的边界：认不出的**不猜**，原样端给用户，清单里标「本产品暂不支持」——
+ *   猜错比不做更糟（用户会以为产品已经按那家的要求排好了）。
+ */
+function submissionRulesOf(sectionText) {
+  const lines = String(sectionText == null ? '' : sectionText).replace(/\r\n/g, '\n').split('\n');
+  const rules = [];
+  const unsupported = [];
+  for (const line of lines) {
+    const m = /^\s*[-*+]\s+([^：:]{1,24})[：:]\s*(.+)$/.exec(line);
+    if (!m) continue;
+    const field = m[1].trim();
+    const value = m[2].trim();
+    if (!field || !value) continue;
+    let hit = null;
+    for (const def of SUB_RULE_KEYS) {
+      if (def.field === field) { hit = def; break; }
+    }
+    if (hit) rules.push({ key: hit.key, field: field, label: hit.label, kind: hit.kind, value: value });
+    else unsupported.push({ field: field, value: value });
+  }
+  return { rules: rules, unsupported: unsupported };
+}
+
+/** 一张投稿卡原文 → 卡对象（frontmatter 卡头 + 三段正文 + 规则表） */
+function submissionCardOf(raw) {
+  const text = String(raw == null ? '' : raw).replace(/\r\n/g, '\n');
+  const head = {};
+  let body = text;
+  const m = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/.exec(text);
+  if (m) {
+    for (const line of m[1].split('\n')) {
+      const c = line.indexOf(':');
+      if (c < 0) continue;
+      const k = line.slice(0, c).trim();
+      if (!k) continue;
+      head[k] = line.slice(c + 1).trim();
+    }
+    body = m[2];
+  }
+  const sections = submissionSectionsOf(body);
+  const rr = submissionRulesOf(sections[SUB_SECTIONS[1]] || '');
+  return {
+    name: head.name || '',
+    type: head.type || '',
+    kind: head.kind || '',
+    genres: splitSubList(head.genres),
+    wordMin: parseInt(head.wordMin, 10) || 0,
+    wordMax: parseInt(head.wordMax, 10) || 0,
+    deadline: head.deadline || '',
+    status: head.status || '',
+    source: head.source || '',
+    updated: head.updated || '',
+    sections: sections,
+    body: body,
+    rules: rr.rules,
+    unsupported: rr.unsupported,
+  };
+}
+
+/** 取一条规则（找不到返回 null —— 调用方各自决定兜底，不在这里替用户做主） */
+function ruleOf(rules, key) {
+  const list = Array.isArray(rules) ? rules : [];
+  for (const r of list) if (r && r.key === key) return r;
+  return null;
+}
+
+/** 字数口径：卡片写了「不含标点」才排除标点与空白；没写就按全字符（不替用户改口径） */
+function wordRuleOf(rules) {
+  const r = ruleOf(rules, 'words');
+  if (!r) return null;
+  return { excludePunct: /不含标点|不计标点|不含符号|不计符号/.test(String(r.value || '')), raw: r.value };
+}
+
+/** ① 匹配：genres 交集 + status 过滤（status 不是「在用」的一律不出） */
+function submissionMatch(cards, genre) {
+  const list = Array.isArray(cards) ? cards : [];
+  const g = String(genre == null ? '' : genre).trim();
+  return list.filter((c) => {
+    if (!c) return false;
+    if (String(c.status || '').trim() !== SUB_STATUS_OK) return false;
+    if (!g) return true;
+    const gs = Array.isArray(c.genres) ? c.genres : [];
+    return gs.some((x) => String(x).indexOf(g) >= 0 || g.indexOf(String(x)) >= 0);
+  });
+}
+
+/** ② 校验：字数 vs wordMin / wordMax（只回报，不改正文） */
+function submissionCheck(text, card) {
+  const c = card || {};
+  const raw = String(text == null ? '' : text);
+  const wr = wordRuleOf(c.rules);
+  const chars = Array.from(raw);
+  let words = chars.length;
+  if (wr && wr.excludePunct) words = chars.filter((ch) => !/[\s\p{P}]/u.test(ch)).length;
+  const min = Number(c.wordMin) || 0;
+  const max = Number(c.wordMax) || 0;
+  let verdict = 'unknown';
+  if (min > 0 && words < min) verdict = 'short';
+  else if (max > 0 && words > max) verdict = 'long';
+  else if (min > 0 || max > 0) verdict = 'ok';
+  return { words: words, min: min, max: max, verdict: verdict, caliber: wr ? wr.raw : '全字符' };
+}
+
+/** ③ 清单：规则逐条 + 未支持项显式标注 */
+function submissionChecklist(card) {
+  const c = card || {};
+  const out = [];
+  for (const def of SUB_RULE_KEYS) {
+    const r = ruleOf(c.rules, def.key);
+    out.push({
+      key: def.key,
+      label: def.label,
+      value: r ? r.value : '',
+      supported: true,
+      note: r ? '' : '卡片没写这一条',
+    });
+  }
+  for (const u of (Array.isArray(c.unsupported) ? c.unsupported : [])) {
+    out.push({ key: '', label: u.field, value: u.value, supported: false, note: '本产品暂不支持，请按目标要求人工核对' });
+  }
+  return out;
+}
+
+/** 首行缩进：只在**副本**上施加（原文一字不动 —— 这是 ④ 出包不碰作品的第一道保证） */
+function applyIndent(text, rule) {
+  const src = String(text == null ? '' : text);
+  if (!rule) return src;
+  const m = /^\s*(\d+)/.exec(String(rule.value || ''));
+  const n = m ? Math.max(0, parseInt(m[1], 10)) : 0;
+  if (!n) return src;
+  const pad = '　'.repeat(n);
+  return src.split('\n').map((ln) => {
+    if (!ln.trim()) return ln;
+    if (/^\s*#{1,6}\s/.test(ln)) return ln;          // 标题不缩进
+    return pad + ln;
+  }).join('\n');
+}
+
+/** `{book}-{chapter}` 这类模板：未提供的占位符原样保留（不静默清空） */
+function fillSubTemplate(tpl, vars) {
+  return String(tpl == null ? '' : tpl).replace(/\{([A-Za-z0-9_\u4e00-\u9fa5]+)\}/g, (m0, k) =>
+    (vars && Object.prototype.hasOwnProperty.call(vars, k) && vars[k] != null) ? String(vars[k]) : m0);
+}
+
+/**
+ * ④ 出包：按卡片规则生成**副本**（正文 / 文件名 / 投稿信）。
+ * @returns {{fileName:string, text:string, letter:string}} text 是副本，入参正文不受影响。
+ */
+function submissionPacket(text, card, vars) {
+  const c = card || {};
+  const v = vars || {};
+  const rules = Array.isArray(c.rules) ? c.rules : [];
+  const src = String(text == null ? '' : text);
+  const out = applyIndent(src, ruleOf(rules, 'indent'));
+  const fmt = ruleOf(rules, 'format');
+  const ext = String((fmt && fmt.value) || 'md').replace(/^\./, '');
+  const nm = ruleOf(rules, 'fileName');
+  const nameTpl = (nm && nm.value) || ((c.name || '投稿') + '-{chapter}');
+  const fileName = fillSubTemplate(nameTpl, v) + '.' + ext;
+  const letterTpl = String((c.sections && c.sections[SUB_SECTIONS[2]]) || '').trim();
+  const letter = fillSubTemplate(letterTpl, Object.assign({}, v, { words: submissionCheck(src, c).words }));
+  return { fileName: fileName, text: out, letter: letter };
+}
+/* V3_SUBMISSION_END */
+/* V3_SUBMISSION_UI_BEGIN */
+// ===== v3.0 批 6c（REQ-2216~2219）：投稿目标面板 =====
+// 纪律：本区只读 + 呈现 + 生成副本。**不写作品正文**（门禁 D9 反向钉）——
+//   ② 校验 / ③ 清单 / ④ 出包 全是「告诉你差在哪、给你一份能交的副本」，一个字都不回写文档。
+// 面板复用 openModal 的 #modal-body 作宿主（不新建浮层族）；每次动作整块重建，状态只在 subState 里。
+const SUB_UI_VERDICT = {
+  short: '偏短', ok: '字数合格', long: '偏长', unknown: '卡片没设字数区间',
+};
+let subCards = [];
+let subLoading = false;
+let subHostEl = null;
+// 变量（书名 / 章节 / 作者）也放这里：动作后整块重建 DOM，输入值不能丢
+let subState = { genre: '', picked: '', packet: null, book: null, chapter: null, author: null };
+
+/** 拉投稿目标三层（内嵌 / 用户级 / 库级）→ 渲染层解析成卡对象 */
+async function loadSubmissions() {
+  if (subLoading) return subCards;
+  subLoading = true;
+  let items = [];
+  try {
+    const r = await window.api.listTemplates(SUB_RESOURCE_KIND);
+    if (Array.isArray(r)) items = r;
+  } catch (_) { items = []; }
+  subLoading = false;
+  subCards = items.map((t) => {
+    const c = submissionCardOf(t.raw || '');
+    return Object.assign({}, c, {
+      id: t.id,
+      source: t.source || '',
+      // 卡片自己没写 name 时用文件名兜底（不能显示成空白）
+      name: c.name || t.name || t.id || '',
+    });
+  });
+  return subCards;
+}
+
+function subKindLabel(key) {
+  for (const k of SUB_CARD_KINDS) if (k.key === key) return k.label;
+  return '未分类';
+}
+
+function subPickOf(id) {
+  for (const c of subCards) if (c.id === id) return c;
+  return null;
+}
+
+/** 重画整块面板（动作后调用，单一渲染入口） */
+function renderSubmissionPanel() {
+  if (!subHostEl) return;
+  subHostEl.textContent = '';
+  const mk = (tag, cls, text) => {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = String(text);
+    return n;
+  };
+
+  // ---- 顶栏：题材 + 匹配 + 刷新 / 新建 / 打开目录 ----
+  const bar = mk('div', 'sub-bar');
+  const genre = document.createElement('input');
+  genre.type = 'text';
+  genre.id = 'sub-genre';
+  genre.className = 'sub-input';
+  genre.placeholder = '题材（如 散文 / 小说）';
+  genre.value = subState.genre || '';
+  genre.addEventListener('input', () => { subState.genre = genre.value; });
+  bar.appendChild(genre);
+
+  const btnMatch = mk('button', 'sub-act', '匹配');
+  btnMatch.type = 'button';
+  btnMatch.title = '按 genres 交集 + status 过滤：这个题材能投哪几家';
+  btnMatch.addEventListener('click', () => { renderSubmissionPanel(); });
+  bar.appendChild(btnMatch);
+
+  const btnReload = mk('button', 'sub-act', '刷新');
+  btnReload.type = 'button';
+  btnReload.title = '重扫内嵌 / 用户级 / 库级三层（自己往目录里丢卡后点这里）';
+  btnReload.addEventListener('click', async () => { await loadSubmissions(); renderSubmissionPanel(); });
+  bar.appendChild(btnReload);
+
+  const btnNew = mk('button', 'sub-act', '新建目标');
+  btnNew.type = 'button';
+  btnNew.title = '在用户级目录新建一张投稿目标卡（跨库共享）';
+  btnNew.addEventListener('click', () => { createSubmissionCard(); });
+  bar.appendChild(btnNew);
+
+  const btnDir = mk('button', 'sub-act', '打开目录');
+  btnDir.type = 'button';
+  btnDir.title = '用你自己的编辑器批量改这些卡';
+  btnDir.addEventListener('click', async () => {
+    const r = await window.api.submissionOpenDir();
+    if (!r || !r.ok) toast('打开目录失败：' + ((r && r.error) || '未知错误'), true);
+  });
+  bar.appendChild(btnDir);
+  subHostEl.appendChild(bar);
+
+  if (!subCards.length) {
+    subHostEl.appendChild(mk('div', 'sub-empty',
+      '还没有可用的投稿目标。点「新建目标」写一张，或把现成的 .md 丢进用户级目录（跨库共享）。'));
+    return;
+  }
+
+  // ---- ① 匹配结果 ----
+  const matched = submissionMatch(subCards, subState.genre);
+  const listWrap = mk('div', 'sub-list');
+  listWrap.appendChild(mk('div', 'sub-group',
+    subState.genre ? ('「' + subState.genre + '」能投 ' + matched.length + ' 家') : ('全部 ' + subCards.length + ' 家')));
+  const shown = subState.genre ? matched : subCards;
+  if (!shown.length) {
+    listWrap.appendChild(mk('div', 'sub-empty',
+      '这个题材没有匹配的在用目标。要么题材填得不一样，要么这几家现在是「暂停」状态。'));
+  }
+  for (const c of shown) {
+    const row = mk('div', 'sub-item' + (subState.picked === c.id ? ' on' : ''));
+    row.tabIndex = 0;
+    row.setAttribute('role', 'button');
+    row.appendChild(mk('span', 'si-name', c.name));
+    row.appendChild(mk('span', 'si-tag', subKindLabel(c.kind)));
+    row.appendChild(mk('span', 'si-meta',
+      (c.wordMin && c.wordMax ? (c.wordMin + '~' + c.wordMax + ' 字') : '未设字数') + ' · ' + (c.status || '未标状态')));
+    const go = () => { subState.picked = c.id; subState.packet = null; renderSubmissionPanel(); };
+    row.addEventListener('click', go);
+    row.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); go(); } });
+    listWrap.appendChild(row);
+  }
+  subHostEl.appendChild(listWrap);
+
+  // ---- ②③④ 详情 ----
+  const card = subPickOf(subState.picked);
+  if (!card) {
+    subHostEl.appendChild(mk('div', 'sub-hint', '选一家 → 看字数校验、导出清单、出包预览。这三步都只提示，不改你的正文。'));
+    return;
+  }
+
+  const box = mk('div', 'sub-detail');
+  box.appendChild(mk('div', 'sub-group', card.name + ' · ' + subKindLabel(card.kind)));
+
+  // 出包变量（书名 / 章节 / 作者）—— 默认值来自当前文档与当前库
+  const vars = document.createElement('div');
+  vars.className = 'sub-vars';
+  const mkVar = (id, label, val) => {
+    const w = document.createElement('label');
+    w.className = 'sub-var';
+    w.appendChild(document.createTextNode(label));
+    const inp = document.createElement('input');
+    inp.type = 'text';
+    inp.id = id;
+    inp.className = 'sub-input';
+    inp.value = val;
+    w.appendChild(inp);
+    vars.appendChild(w);
+    return inp;
+  };
+  const docStem = String(currentRel || '').replace(/^.*\//, '').replace(/\.(md|markdown)$/i, '');
+  const libObj = (libraries || []).filter((l) => l.id === activeLibId)[0];
+  const inBook = mkVar('sub-var-book', '书名', subState.book != null ? subState.book : ((libObj && libObj.name) || ''));
+  const inChap = mkVar('sub-var-chapter', '章节', subState.chapter != null ? subState.chapter : docStem);
+  const inAuthor = mkVar('sub-var-author', '作者', subState.author != null ? subState.author : '');
+  inBook.addEventListener('input', () => { subState.book = inBook.value; });
+  inChap.addEventListener('input', () => { subState.chapter = inChap.value; });
+  inAuthor.addEventListener('input', () => { subState.author = inAuthor.value; });
+  box.appendChild(vars);
+  const readVars = () => ({
+    book: inBook.value.trim(),
+    chapter: inChap.value.trim(),
+    author: inAuthor.value.trim(),
+    date: new Date().toISOString().slice(0, 10),
+  });
+
+  // ② 校验
+  const docText = writingDocTextNow();
+  const chk = submissionCheck(docText, card);
+  const chkRow = mk('div', 'sub-check sub-v-' + chk.verdict);
+  chkRow.appendChild(mk('span', 'sc-verdict', SUB_UI_VERDICT[chk.verdict] || chk.verdict));
+  chkRow.appendChild(mk('span', 'sc-num',
+    '本文 ' + chk.words + ' 字（口径：' + chk.caliber + '）· 目标 ' + (chk.min || '—') + '~' + (chk.max || '—') + ' 字'));
+  box.appendChild(chkRow);
+
+  // ③ 清单
+  box.appendChild(mk('div', 'sub-group', '导出清单'));
+  const cl = submissionChecklist(card);
+  const clWrap = mk('div', 'sub-checklist');
+  for (const it of cl) {
+    const line = mk('div', 'sub-cl' + (it.supported ? '' : ' warn'));
+    line.appendChild(mk('span', 'cl-label', it.label));
+    line.appendChild(mk('span', 'cl-value', it.value || '—'));
+    if (it.note) line.appendChild(mk('span', 'cl-note', it.note));
+    clWrap.appendChild(line);
+  }
+  box.appendChild(clWrap);
+
+  // ④ 出包
+  const btnPack = mk('button', 'sub-act primary', '生成出包（副本，不动正文）');
+  btnPack.type = 'button';
+  btnPack.addEventListener('click', () => {
+    const v = readVars();
+    subState.packet = submissionPacket(docText, card, v);
+    renderSubmissionPanel();
+  });
+  box.appendChild(btnPack);
+
+  if (subState.packet) {
+    const pk = subState.packet;
+    box.appendChild(mk('div', 'sub-group', '出包预览'));
+    box.appendChild(mk('div', 'sub-file', '文件名：' + pk.fileName));
+    const letter = document.createElement('pre');
+    letter.className = 'sub-letter';
+    letter.textContent = pk.letter || '（这张卡没写投稿信模板）';
+    box.appendChild(letter);
+    const btnCopy = mk('button', 'sub-act', '复制投稿信');
+    btnCopy.type = 'button';
+    btnCopy.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(pk.letter || '');
+        toast('投稿信已复制');
+      } catch (_) { toast('复制失败，请手动选中复制', true); }
+    });
+    box.appendChild(btnCopy);
+    const btnText = mk('button', 'sub-act', '复制导出版正文');
+    btnText.type = 'button';
+    btnText.title = '带首行缩进的副本；你的原文档一个字都没动';
+    btnText.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(pk.text || '');
+        toast('导出版正文已复制（原文未改动）');
+      } catch (_) { toast('复制失败，请手动选中复制', true); }
+    });
+    box.appendChild(btnText);
+  }
+  box.appendChild(mk('div', 'sub-hint',
+    '四步都在这里：匹配 → 字数校验 → 导出清单 → 出包。②③④ 只提示与生成副本，不会改动你的正文。'
+    + (card.unsupported.length ? '　灰色条目是本产品暂不支持的要求，需要你人工核对。' : '')));
+  subHostEl.appendChild(box);
+}
+
+/** 新建一张投稿目标卡（用户级目录；同名不覆盖的兜底在主进程） */
+async function createSubmissionCard() {
+  const name = await askText('新建投稿目标', '', '卡名 = 平台 / 刊物名（保存为 <库外>/submissions/<卡名>.md，跨库共享）');
+  if (!name) return;
+  const body = [
+    '---',
+    'name: ' + String(name).trim(),
+    'type: 投稿目标',
+    'kind: journal',
+    'genres: [散文]',
+    'wordMin: 1000',
+    'wordMax: 5000',
+    'deadline: ',
+    'status: 在用',
+    'source: ',
+    'updated: ' + new Date().toISOString().slice(0, 10),
+    '---',
+    '## 投稿细则',
+    '',
+    '- 稿酬：',
+    '- 联系方式：',
+    '',
+    '## 导出规则',
+    '',
+    '- 首行缩进：2全角',
+    '- 引号：「」',
+    '- 省略号：……',
+    '- 章节标题：第{n}章 {title}',
+    '- 文件格式：txt',
+    '- 文件命名：{book}-{chapter}-{author}',
+    '- 字数：不含标点',
+    '',
+    '## 投稿信模板',
+    '',
+    '编辑老师您好：',
+    '',
+    '我是{author}，随信附上《{book}》中的《{chapter}》，共约{words}字。',
+    '',
+    '{author}',
+    '{date}',
+    '',
+  ].join('\n');
+  let r = null;
+  try { r = await window.api.submissionSave({ id: String(name).trim(), body: body }); } catch (e) {
+    toast('新建失败：' + ((e && e.message) || e), true); return;
+  }
+  if (!r || !r.ok) { toast('新建失败：' + ((r && r.error) || '未知错误'), true); return; }
+  await loadSubmissions();
+  subState.picked = String(name).trim();
+  renderSubmissionPanel();
+  toast('已新建投稿目标：' + name + '（在面板里点「打开目录」可用编辑器细改）');
+}
+
+/** 入口：打开投稿目标面板（视图入口在 CMD_ITEMS） */
+async function openSubmissionPanel() {
+  await loadSubmissions();
+  const host = document.createElement('div');
+  host.className = 'sub-panel';
+  subHostEl = host;
+  openModal({
+    title: '投稿目标 · 匹配 / 校验 / 清单 / 出包',
+    body: host,
+    hideOk: true,
+    cancelText: '关闭',
+    size: 'l',
+  });
+  renderSubmissionPanel();
+}
+/* V3_SUBMISSION_UI_END */
 /* V3_GRAMMAR_BEGIN */
 // ===== v3.0 批 6b（REQ-2213 四条入口 / REQ-2214 双链补全 / REQ-2215 宽容解析；基线 §5.6）=====
 // ★ 总纲（基线原文，本区所有函数都服从这一条）：
@@ -7364,6 +7888,9 @@ const CMD_ITEMS = [
   { id: 'view-rel',     group: '视图', label: '关系图',             hint: '',             alias: '关系图 人物关系 图谱 relations graph',  run: () => setView('rel') },
   // v3.0 批 6c（T-20）：写作台入口（同上：视图没有入口 = 建了没人能打开）
   { id: 'view-writing', group: '视图', label: '写作台',             hint: '',             alias: '写作台 本章 侧栏 人物 地点 writing desk',  run: () => setView('writing') },
+  // v3.0 批 6c（T-22）：投稿目标面板入口。★ 这是**工具级资源**，不是视图 —— 它不改你的稿件，
+  //   只做「匹配 → 校验 → 清单 → 出包」四步提示与副本生成，所以走命令面板弹面板，不进侧栏视图。
+  { id: 'submission',   group: '工具', label: '投稿目标 匹配/校验/出包', hint: '',         alias: '投稿 投稿目标 投稿信 出包 期刊 公众号 submission',  run: () => openSubmissionPanel() },
   { id: 'zen',          group: '视图', label: '无干扰模式 开/收',   hint: 'Ctrl+Shift+Z', alias: '无干扰 禅 专注 zen',       run: () => toggleZen() },
   { id: 'ai',           group: 'AI',   label: 'AI 助手面板 开/收',  hint: 'Ctrl+Shift+A', alias: 'AI 助手 面板 ai',          run: () => toggleAiPane() },
   // v2.16 M5-a：#fab 退役后，原悬浮球环形菜单（12 项）中命令面板缺失的 5 项入口在此补齐（能力零丢失）。

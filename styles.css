@@ -5436,3 +5436,55 @@ body.scene-switch-fade #sidebar, body.scene-switch-fade #activity-rail { animati
 .card-peek .cp-body { white-space: pre-wrap; word-break: break-word; max-height: 132px; overflow: hidden; }
 .card-peek .cp-line { font-size: 11px; color: var(--text-dim); }
 .card-peek .cp-more { margin-top: 4px; font-size: 10px; color: var(--text-dim); }
+
+/* ===== v3.0 批 6c（T-22）：投稿目标面板 =====
+   工具级资源面板，挂在 openModal 的 #modal-body 里（不新建浮层族、不抢层级）。
+   全部走变量表，零字面量色值 —— 主题切换自动跟随。 */
+.sub-panel { display: flex; flex-direction: column; gap: 10px; font-size: 12px; line-height: 1.6; }
+.sub-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.sub-input { flex: 1 1 160px; min-width: 120px; padding: 3px 8px; font-size: 12px;
+  color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+.sub-input:focus { outline: none; border-color: var(--accent); }
+.sub-act { padding: 3px 9px; font-size: 11px; line-height: 1.5; color: var(--text-dim);
+  background: var(--panel); border: 1px solid var(--line); border-radius: 999px; cursor: pointer; }
+.sub-act:hover { border-color: var(--accent); color: var(--text); }
+.sub-act.primary { color: var(--on-accent); background: var(--accent); border-color: var(--accent); }
+.sub-act.primary:hover { color: var(--on-accent); opacity: .9; }
+.sub-group { padding: 2px 2px; font-size: 11px; letter-spacing: .04em; color: var(--text-dim); }
+.sub-empty { padding: 10px 4px; font-size: 12px; line-height: 1.7; color: var(--text-dim); }
+.sub-hint { padding: 4px 2px 0; font-size: 11px; line-height: 1.6; color: var(--text-dim); }
+
+/* ① 匹配列表 */
+.sub-list { display: flex; flex-direction: column; gap: 2px; max-height: 190px; overflow: auto;
+  border: 1px solid var(--line); border-radius: 8px; padding: 4px; }
+.sub-item { display: flex; align-items: center; gap: 8px; padding: 5px 7px; border-radius: 6px; cursor: pointer; }
+.sub-item:hover, .sub-item:focus { background: var(--panel); outline: none; }
+.sub-item:focus-visible { border: 1px solid var(--accent); }
+.sub-item.on { background: var(--accent-soft); }
+.sub-item .si-name { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sub-item .si-tag { flex: 0 0 auto; padding: 1px 6px; font-size: 10px; border-radius: 999px;
+  color: var(--text-dim); background: var(--panel); border: 1px solid var(--line); }
+.sub-item .si-meta { flex: 0 0 auto; font-size: 10px; color: var(--text-dim); }
+
+/* ②③④ 详情 */
+.sub-detail { display: flex; flex-direction: column; gap: 8px; }
+.sub-vars { display: flex; flex-wrap: wrap; gap: 8px; }
+.sub-var { display: flex; flex: 1 1 180px; align-items: center; gap: 6px; font-size: 11px; color: var(--text-dim); }
+.sub-check { display: flex; align-items: baseline; gap: 8px; padding: 6px 8px; border-radius: 6px;
+  background: var(--panel); border: 1px solid var(--line); }
+.sub-check .sc-verdict { flex: 0 0 auto; font-weight: 600; }
+.sub-check .sc-num { font-size: 11px; color: var(--text-dim); }
+.sub-check.sub-v-short .sc-verdict, .sub-check.sub-v-long .sc-verdict { color: var(--warning); }
+.sub-check.sub-v-ok .sc-verdict { color: var(--accent); }
+.sub-checklist { display: flex; flex-direction: column; gap: 2px; }
+.sub-cl { display: flex; align-items: baseline; gap: 8px; padding: 4px 7px; border-radius: 6px;
+  border: 1px solid transparent; }
+.sub-cl .cl-label { flex: 0 0 92px; color: var(--text-dim); }
+.sub-cl .cl-value { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sub-cl .cl-note { flex: 0 0 auto; font-size: 10px; color: var(--text-dim); }
+.sub-cl.warn { border-color: var(--warning); background: var(--warning-bg); }
+.sub-cl.warn .cl-value { color: var(--warning); }
+.sub-file { font-size: 11px; color: var(--text-dim); }
+.sub-letter { max-height: 160px; overflow: auto; margin: 0; padding: 8px 10px; font-size: 12px;
+  line-height: 1.7; white-space: pre-wrap; word-break: break-word; color: var(--text);
+  background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }

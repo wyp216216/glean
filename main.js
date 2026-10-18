@@ -900,11 +900,17 @@ function bootstrap() {
     diag,
   });
 
-  ipcMain.handle('templates:list', () =>
+  // v3.0 批 6c（REQ-2216）：`kind` 是**可选参 + 默认全量** —— 不传时与升级前逐字节一致。
+  //   传 'submission' → 投稿目标三层（内嵌 / userData/submissions / 库内 .glean-templates/submissions）。
+  ipcMain.handle('templates:list', (_e, kind) => {
     // v2.7 R3：带上 type（diary / note / meeting / ''），渲染层据此做类型归档与模板预选。
     // v2.12：追加 source（builtin/库内/用户级）/ category / variables / degraded（旧字段不变，向后兼容）
-    templates.list()
-  );
+    return templates.list(kind);
+  });
+
+  // 投稿目标的三条编辑通道（save / delete / openDir）：注册在 templates/index.js 的
+  // registerSubmissionIpc 内 —— 不在这里新增顶层句柄（main.js 的句柄计数必须保持 33）。
+  templatesEngine.registerSubmissionIpc(ipcMain, { templates, shell });
 
   // 由模板生成新文档：模板 body 占位符在此替换。
   // 自动变量 {{title}} {{date}} {{time}}；模板自定义变量（front-matter variables 声明）由第 5 参 vars 传入。

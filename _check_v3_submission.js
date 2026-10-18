@@ -47,6 +47,20 @@ function hasTeeth(name, pred, pristine, mutated) {
   ok(a && !b, '有牙自证：' + name + '（原样 PASS / 变异 FAIL）', 'pristine=' + a + ' mutated=' + b);
 }
 
+// templates/index.js 的真源码 + 可注入沙箱：主进程数据层的断言能带牙（改源码 → 行为变 → 谓词红）
+const TPL_SRC = readSrc(path.join('templates', 'index.js'));
+function tplSandbox(src, userData, libPath) {
+  const mod = { exports: {} };
+  const req = (p) => require(p.charAt(0) === '.' ? path.join(ROOT, 'templates', p) : p);
+  new Function('module', 'exports', 'require', '__dirname', src)(mod, mod.exports, req, path.join(ROOT, 'templates'));
+  return mod.exports.createTemplates({
+    legacyTemplates: [],
+    activeLib: () => ({ id: 'lib-x', name: 'X', path: libPath }),
+    userDataDir: () => userData,
+    diag: () => { },
+  });
+}
+
 const R = readSrc('renderer.js');
 const SUB_REGION = (function () {
   const i = R.indexOf('/* V3_SUBMISSION_BEGIN */');
@@ -252,7 +266,8 @@ function cSection() {
   ok(vp.words === 3, 'C7 \u2605\u2605 字数口径按卡片规则算（不含标点：' + '「啊啊啊，。。。」→ 3）', 'words=' + vp.words);
   const noCal = mk('---\nname: 丙\ntype: 投稿目标\nkind: journal\ngenres: [散文]\nwordMin: 1\nwordMax: 9\n---\n\n## 导出规则\n\n- 首行缩进：0\n');
   const vn = fnOf('submissionCheck')(punct, noCal) || {};
-  ok(vn.words === 6, 'C8 卡片没写字数口径 → 按「全字符」算（不替用户做主）', 'words=' + vn.words);
+  ok(vn.words === Array.from(punct).length && vn.words === 7,
+    'C8 卡片没写字数口径 → 按「全字符」算（不替用户做主）', 'words=' + vn.words);
 
   // ③ 清单
   const cl = fnOf('submissionChecklist')(A) || [];
@@ -373,11 +388,37 @@ function dSection() {
   ok(sub.length > 0 && !/window\.api|require\s*\(/.test(sub), 'D10 纯函数区零 IPC / 零 require');
   ok(ui.length > 0 && !/novelRelScan|novelCards/.test(ui),
     'D11 投稿目标不进作品资产链路（不扫设定册、不进关系图）');
+
+  // ★★★ 工具级资源 / 作品模板的分界线（REQ-2216）：新建文档模板池里一条投稿目标都不许出现。
+  //   ★ 分界做在**数据源**（templates/index.js 的 list()，那里能看见 front-matter 的 kind），
+  //     不在渲染层：模板池条目按 A9 不带 kind，渲染层筛不到事实，只能筛空气。
+  const ud2 = path.join(TMP, 'ud2');
+  const tplDir = path.join(ud2, 'templates');
+  fs.mkdirSync(tplDir, { recursive: true });
+  fs.writeFileSync(path.join(tplDir, '普通模板.md'), '---\nname: 普通模板\ntype: doc\n---\n\n正文\n', 'utf-8');
+  fs.writeFileSync(path.join(tplDir, '误放的投稿卡.md'),
+    '---\nname: 误放的投稿卡\nkind: submission\n---\n\n## 投稿细则\n\n- 稿酬：100/千字\n', 'utf-8');
+  const T2 = newTemplates(ud2);
+  const poolAll = T2.list() || [];
+  const poolEmpty = T2.list('') || [];
+  const hasName = (n) => poolAll.some((t) => t.name === n);
+  ok(!hasName('误放的投稿卡') && hasName('普通模板'),
+    'D12 \u2605\u2605\u2605 投稿目标不进新建文档模板池，普通模板照旧在（误丢进 templates/ 的投稿卡也被摘掉）',
+    poolAll.map((t) => t.name).join(","));
+  ok(poolAll.length === poolEmpty.length && poolAll.length > 0,
+    'D13 \u2605\u2605 可选参缺省 = 全量（list() 与 list(\'\') 同集合）—— 老调用点零改动',
+    'list()=' + poolAll.length + ' list(\'\')=' + poolEmpty.length);
 }
 
 // ==========================================================================
 function eSection() {
   section('E. 有牙（变异方向按实现语义推）');
+  // E6 用的真目录：一张普通模板 + 一张被误丢进 templates/ 的投稿卡
+  const tpl3 = path.join(TMP, 'ud3', 'templates');
+  fs.mkdirSync(tpl3, { recursive: true });
+  fs.writeFileSync(path.join(tpl3, '普通模板.md'), '---\nname: 普通模板\ntype: doc\n---\n\n正文\n', 'utf-8');
+  fs.writeFileSync(path.join(tpl3, '误放的投稿卡.md'),
+    '---\nname: 误放的投稿卡\nkind: submission\n---\n\n## 投稿细则\n\n- 稿酬：100/千字\n', 'utf-8');
   hasTeeth('E1 规则解析改回「只认一类」的硬编码（声明式塌成 switch，七类只剩一条能读）',
     (s) => {
       const f = buildSandbox(s);
@@ -422,6 +463,17 @@ function eSection() {
       return r.length === 1 && r[0].name === 'A';
     },
     SUB_REGION, repAll(SUB_REGION, "SUB_STATUS_OK = '在用'", "SUB_STATUS_OK = ''"));
+
+  // ★ 牙的变异方向按实现语义推：这条咬的是「数据源真的在剔」，不是「函数存在」。
+  //   把 kind 判定改成恒假 → 误放的投稿卡冒回模板池 → 新建文档时多出一个「投稿目标」模板。
+  hasTeeth('E6 数据源不再剔除投稿目标（工具级资源混进新建文档模板池）',
+    (s) => {
+      const T = tplSandbox(s, path.join(TMP, 'ud3'), path.join(TMP, 'lib3'));
+      const names = (T.list() || []).map((t) => t.name);
+      return names.indexOf('误放的投稿卡') < 0 && names.indexOf('普通模板') >= 0;
+    },
+    TPL_SRC,
+    repAll(TPL_SRC, 'if (k === KIND_SUBMISSION) return false;', 'if (false) return false;'));
 }
 
 // ==========================================================================

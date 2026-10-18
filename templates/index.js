@@ -26,6 +26,13 @@ const { BUILTIN_AI_TEMPLATES } = require('./builtin');
 // 目录约定（对外可见，写进改造记录与用户文档）
 const PROJECT_DIR = '.glean-templates'; // ① 项目级（库内）
 const USER_DIR = 'templates';           // ② 用户级（userData）
+// v3.0 批 6c（REQ-2216/2217）：投稿目标是**工具级资源**（跟全局模板同类），不是作品资产 ——
+//   所以它有自己的一对目录，绝不混进 templates/（混进去就会出现在「新建文档」模板列表里）。
+//   内嵌兜底放仓库 `templates/submissions/*.md`（build.files 的 `templates/**` 已覆盖，无需改白名单）。
+const SUBMISSIONS_USER_DIR = 'submissions';                  // ② 用户级（userData/submissions）
+const SUBMISSIONS_PROJ_DIR = '.glean-templates/submissions'; // ① 库级覆盖
+const SUBMISSIONS_BUILTIN_DIR = path.join(__dirname, 'submissions');
+const KIND_SUBMISSION = 'submission';
 
 const FILE_EXT_RE = /\.(md|markdown)$/i;
 const DEFAULT_ICON = '📄';
@@ -42,6 +49,14 @@ function createTemplates({ legacyTemplates, activeLib, userDataDir, diag }) {
   function builtins() {
     return [].concat(Array.isArray(legacyTemplates) ? legacyTemplates : [], BUILTIN_AI_TEMPLATES)
       .map((t) => Object.assign({}, t, { variables: normalizeVariables(t.variables) }));
+  }
+
+  // 内嵌投稿卡（仓库 templates/submissions/*.md）：**数据不是代码** —— 平台名只许出现在这里，
+  // 任何 .js 里出现平台名就说明规则被写死了（门禁 E1 反向钉）。
+  // 读不到就返回空数组：出包漏带 → 用户级仍可用，不崩。
+  function builtinSubmissions() {
+    // ★ 不覆盖卡片自己的 `kind`（那是五分类）。资源类别由 list(kind) 的**参数**表达，不塞进条目里。
+    return loadDir(SUBMISSIONS_BUILTIN_DIR, 'builtin');
   }
 
   // ---------- 标量 / 列表解析（与 ai/agents.js 同风格，独立实现以免字段集互相牵制）----------
@@ -111,7 +126,9 @@ function createTemplates({ legacyTemplates, activeLib, userDataDir, diag }) {
     // v3.0 批 3（H6/REQ-2010）：新增可选标量键 scene —— 模板归属的场景模板集
     //   （值域 daily/collect/office/project/conference/write，与 renderer SCENE_DEFS[].templateSet 同源）。
     //   ★ 刻意不复用 type：type 已承载「内容类型 → 归档路径」语义，改成场景值会破坏归档链路。
-    const SCALAR_KEYS = ['id', 'name', 'title', 'desc', 'description', 'icon', 'category', 'type', 'scene'];
+    // v3.0 批 6c（REQ-2216）：加 `kind`（投稿卡的五分类 journal/platform/wechat/site/contest）。
+    //   ★ 只往白名单里加一个标量键，**不动解析器结构**（不加子块解析、不加数组类型）。
+    const SCALAR_KEYS = ['id', 'name', 'title', 'desc', 'description', 'icon', 'category', 'type', 'scene', 'kind'];
     let i = 0;
     while (i < lines.length) {
       const line = lines[i];
@@ -200,14 +217,16 @@ function createTemplates({ legacyTemplates, activeLib, userDataDir, diag }) {
     } catch (err) {
       return {
         id: sanitizeId(base) || 'tpl', name: base, desc: '（文件读取失败）', icon: DEFAULT_ICON,
-        type: '', category: '', scene: '', variables: [], body: '', source, degraded: true, error: err.message, file: abs,
+        type: '', category: '', scene: '', kind: '', variables: [], body: '', raw: String(raw == null ? '' : raw),
+        source, degraded: true, error: err.message, file: abs,
       };
     }
     const r = parseTemplateDoc(raw);
     if (!r.ok) {
       return {
         id: sanitizeId(base) || 'tpl', name: base, desc: '（front-matter 解析失败，按普通 md 模板处理）',
-        icon: DEFAULT_ICON, type: '', category: '', scene: '', variables: [], body: r.body,
+        icon: DEFAULT_ICON, type: '', category: '', scene: '', kind: '', variables: [], body: r.body,
+        raw: stripBom(raw).replace(/\r\n/g, '\n'),
         source, degraded: true, error: r.error, file: abs,
       };
     }
@@ -220,8 +239,12 @@ function createTemplates({ legacyTemplates, activeLib, userDataDir, diag }) {
       type: meta.type || '',
       category: meta.category || '',
       scene: meta.scene || '',
+      // kind 是投稿卡的五分类（journal/platform/wechat/site/contest）；普通模板留空
+      kind: meta.kind || '',
       variables: normalizeVariables(meta.variables),
       body: r.body,
+      // raw = 整篇原文（含 frontmatter）：投稿卡的卡头解析必须在**渲染层**做（主进程再解析 = 第二真源）
+      raw: stripBom(raw).replace(/\r\n/g, '\n'),
       source, degraded: false, file: abs,
     };
   }
@@ -267,12 +290,26 @@ function createTemplates({ legacyTemplates, activeLib, userDataDir, diag }) {
   // 旧字段 id/name/desc/icon/type 逐字段保持，故渲染层无需改动即可继续工作。
   // `preview` = 正文压平后的纯文本摘要（前约 120 字符），供 UI §E2 `.tpl-prev` 预览块用；
   // 刻意**不返回完整 body**，避免 IPC 载荷膨胀。
-  function list() {
+  // v3.0 批 6c（REQ-2216）：`kind` 可选参 —— **不传时行为与升级前逐字节一致**（老调用点零改动）。
+  //   kind === 'submission' → 投稿目标三层（内嵌 / userData/submissions / 库内 .glean-templates/submissions）；
+  //   其它 kind → 按 meta.kind 过滤 templates 三层（当前没有别的 kind，留作扩展位）。
+  function list(kind) {
+    const want = String(kind == null ? '' : kind).trim();
+    if (want === KIND_SUBMISSION) return listSubmissions();
     const r = resolve();
     for (const t of r.list) {
       if (t.degraded) log('降级为普通 md 模板: ' + (t.file || t.id) + '（' + (t.error || '') + '）');
     }
-    return r.list.map((t) => ({
+    // ★★ 工具级资源 / 作品模板的分界：**在这里**（数据源）把 kind=submission 的条目剔出去。
+    //   为什么不在渲染层筛：模板池条目**不带 kind**（缺省载荷逐字节不变，门禁 A9 钉住），
+    //   渲染层拿不到这个事实，只能筛个空气。分界必须做在能看见 front-matter 的那一层。
+    //   这也覆盖了「用户把投稿卡误丢进 <userData>/templates/」的情况 —— 它不会变成新建文档模板。
+    const pool = r.list.filter((t) => {
+      const k = String(t.kind || '');
+      if (k === KIND_SUBMISSION) return false;
+      return want ? k === want : true;
+    });
+    return pool.map((t) => ({
       id: t.id,
       name: t.name,
       desc: t.desc || '',
@@ -285,6 +322,74 @@ function createTemplates({ legacyTemplates, activeLib, userDataDir, diag }) {
       preview: previewOf(t.body),
       degraded: !!t.degraded,
     }));
+  }
+
+  // 投稿目标列表：三层合并（内嵌 < 用户级 < 库级，同名覆盖），
+  // ★ 返回 **body**（投稿卡很短，且规则解析必须在渲染层纯函数区做 —— 主进程解析 = 第二真源）。
+  function listSubmissions() {
+    const map = new Map();
+    for (const t of builtinSubmissions()) map.set(t.id, t);
+    const userDir = userDataDir ? path.join(userDataDir(), SUBMISSIONS_USER_DIR) : '';
+    for (const t of loadDir(userDir, 'user')) map.set(t.id, t);
+    const lib = activeLib ? activeLib() : null;
+    const projDir = lib ? path.join(lib.path, SUBMISSIONS_PROJ_DIR) : '';
+    for (const t of loadDir(projDir, 'project')) map.set(t.id, t);
+    return Array.from(map.values()).map((t) => ({
+      id: t.id,
+      name: t.name,
+      desc: t.desc || '',
+      icon: t.icon || '📮',
+      type: t.type || '',
+      category: t.category || '',
+      scene: t.scene || '',
+      // `kind` 在**列表层**表示「这是哪类资源」= submission；
+      // 卡片自己的五分类走 `cardKind`（避免同一个名字在一层里表示两件事）。
+      kind: KIND_SUBMISSION,
+      cardKind: t.kind || '',
+      source: t.source || 'builtin',
+      variables: [],
+      preview: previewOf(t.body),
+      degraded: !!t.degraded,
+      // 只有投稿目标带 body / raw（≤ 几 KB），模板列表仍不返回 body（避免载荷膨胀）
+      body: t.body || '',
+      raw: t.raw || '',
+      file: t.file || '',
+    }));
+  }
+
+  /**
+   * 写用户级投稿卡（面板内直接增删改，REQ-2216 编辑路①）。
+   * ★ 只写 userData/submissions/：库级覆盖由用户自己在库目录里维护（那是「某本书的特殊要求」）。
+   * ★ 同名不覆盖：同 R-05 精神，已存在就报错，让用户显式改名或先删。
+   */
+  function saveSubmission(id, body) {
+    const name = sanitizeId(id);
+    if (!name) return { ok: false, error: '名字为空或含非法字符' };
+    const dir = userDataDir ? path.join(userDataDir(), SUBMISSIONS_USER_DIR) : '';
+    if (!dir) return { ok: false, error: '用户目录不可用' };
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      const abs = path.join(dir, name + '.md');
+      if (fs.existsSync(abs)) return { ok: false, error: '同名投稿目标已存在：' + name + '（未覆盖）', exists: true };
+      fs.writeFileSync(abs, String(body == null ? '' : body), 'utf-8');
+      return { ok: true, file: abs };
+    } catch (err) { return { ok: false, error: err.message }; }
+  }
+
+  function deleteSubmission(id) {
+    const name = sanitizeId(id);
+    if (!name) return { ok: false, error: '名字为空或含非法字符' };
+    const dir = userDataDir ? path.join(userDataDir(), SUBMISSIONS_USER_DIR) : '';
+    try {
+      const abs = path.join(dir, name + '.md');
+      if (!fs.existsSync(abs)) return { ok: false, error: '用户级没有这张卡（内嵌/库级不可删）' };
+      fs.unlinkSync(abs);
+      return { ok: true };
+    } catch (err) { return { ok: false, error: err.message }; }
+  }
+
+  function submissionsUserDir() {
+    return userDataDir ? path.join(userDataDir(), SUBMISSIONS_USER_DIR) : '';
   }
 
   // 取完整的单模板（含 body）——供 main.js 生成文档时用。
@@ -374,15 +479,44 @@ function createTemplates({ legacyTemplates, activeLib, userDataDir, diag }) {
 
   return {
     list, resolve, resolveOne, builtinFallback, render, missingRequired,
+    listSubmissions, saveSubmission, deleteSubmission, submissionsUserDir,
     // 纯函数一并导出，便于门禁直接做边界单测（无副作用、不牵动 IO）
     previewOf, sanitizeValue,
     parseTemplateDoc, PROJECT_DIR, USER_DIR,
   };
 }
 
+/**
+ * 投稿目标的编辑通道（v3.0 批 6c / REQ-2216 编辑路①②）。
+ * ★ 挂模块内 register，而不是在 main.js 里再写 `ipcMain.handle(` —— main.js 句柄计数必须保持 33。
+ */
+function registerSubmissionIpc(ipcMain, { templates, shell }) {
+  ipcMain.handle('templates:submission:save', (_e, args) => {
+    const a = args || {};
+    return templates.saveSubmission(a.id, a.body);
+  });
+  ipcMain.handle('templates:submission:delete', (_e, args) => {
+    const a = args || {};
+    return templates.deleteSubmission(a.id);
+  });
+  // 「打开目录」——用户想自己用编辑器批量改时的出口（不打字也能改）
+  ipcMain.handle('templates:submission:openDir', async () => {
+    const dir = templates.submissionsUserDir();
+    if (!dir) return { ok: false, error: '用户目录不可用' };
+    try { fs.mkdirSync(dir, { recursive: true }); } catch (_) { }
+    if (!shell || !shell.openPath) return { ok: false, error: '无法打开目录' };
+    const msg = await shell.openPath(dir);
+    return msg ? { ok: false, error: msg } : { ok: true, dir: dir };
+  });
+}
+
 module.exports = {
   createTemplates,
+  registerSubmissionIpc,
   PROJECT_DIR,
   USER_DIR,
+  SUBMISSIONS_USER_DIR,
+  SUBMISSIONS_PROJ_DIR,
+  KIND_SUBMISSION,
   BUILTIN_AI_TEMPLATES,
 };

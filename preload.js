@@ -21,9 +21,14 @@ contextBridge.exposeInMainWorld('api', {
 
   // 模板（v2.12：三层来源由主进程合并并在返回项带 source；createFromTemplate 新增第 5 参 vars
   // —— 模板自定义变量对象；旧 4 参调用不带 vars 时行为与之前完全一致）
-  listTemplates: () => ipcRenderer.invoke('templates:list'),
+  // v3.0 批 6c（REQ-2216）：可选参 kind（'submission' → 投稿目标三层）；不传时与升级前逐字节一致。
+  listTemplates: (kind) => ipcRenderer.invoke('templates:list', kind),
   createFromTemplate: (parentRel, name, templateId, ensureDir, vars) =>
     ipcRenderer.invoke('file:createFromTemplate', parentRel, name, templateId, ensureDir, vars),
+  // v3.0 批 6c（REQ-2216）：投稿目标的编辑三通道（写 userData/submissions；同名不覆盖的兜底在主进程）
+  submissionSave: (args) => ipcRenderer.invoke('templates:submission:save', args),
+  submissionDelete: (args) => ipcRenderer.invoke('templates:submission:delete', args),
+  submissionOpenDir: () => ipcRenderer.invoke('templates:submission:openDir'),
 
   // 文件操作
   readFile: (rel) => ipcRenderer.invoke('file:read', rel),
