@@ -220,8 +220,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     'inListPaneView() 单处定义（列表指示条 / 日期过滤 / 全文搜索 / prev-next 四处共用，不各写一遍）');
   ok((R.match(/inListPaneView\(\)/g) || []).length >= 5,
     'inListPaneView() 调用点 ≥5', 'n=' + (R.match(/inListPaneView\(\)/g) || []).length);
-  ok(/\['list', 'diary', 'note', 'meeting', 'todo'\]\.includes\(settings\.sidebarView\)/.test(R),
-    '启动恢复支持六值（settings.sidebarView 直接容纳新值，无需迁移）');
+  ok(/\['list', 'diary', 'note', 'meeting', 'todo', 'outline', 'cardwall'\]\.includes\(settings\.sidebarView\)/.test(R),
+    '启动恢复支持七值（settings.sidebarView 直接容纳新值，无需迁移；批 6a 加 outline / cardwall）');
   ok(/if \(v === 'note' \|\| v === 'meeting'\) \{[\s\S]{0,220}?currentType = d\.label; setTagMemory\(currentType\);/.test(sv),
     '★ 进 note / meeting 视图时把 currentType 对齐到该类型标签（否则启动恢复时列表会空）');
   ok(/const prev = view;[\s\S]{0,200}?view = v;/.test(sv)

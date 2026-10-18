@@ -148,11 +148,11 @@ console.log('\n  --- A8. #4 待办独立视图（规范五） ---');
 ok(!H.includes('id="btn-view-todo"') && H.includes('id="todo-pane"'),
   '#4/#v2.9 P2 待办入口已迁出 .view-toggle（旧 #btn-view-todo 删除）+ #todo-pane 容器保持');
 ok(/\{ id: 'todo', glyph:/.test(R) && /\{ id: 'diary', glyph:/.test(R)
-  && /enterTypeView\(settings\.sideTab\)/.test(R) && /\['list', 'diary', 'note', 'meeting', 'todo'\]/.test(R),
-  '#4/#v2.19 B1 入口改由 rail 四类直选标签承担（RAIL_TABS 含 todo/diary + applySideTab → enterTypeView），view 值扩为五值含 todo');
+  && /enterTypeView\(settings\.sideTab\)/.test(R) && /\['list', 'diary', 'note', 'meeting', 'todo', 'outline', 'cardwall'\]/.test(R),
+  '#4/#v2.19 B1 入口改由 rail 四类直选标签承担（RAIL_TABS 含 todo/diary + applySideTab → enterTypeView），view 值扩为七值含 todo / 批 6a 的 outline / cardwall');
 ok(/else if \(v === 'todo'\) renderTodo\(\)/.test(R) && /if \(view === 'todo'\) renderTodo\(silent\)/.test(R)
-  && /view = \['list', 'diary', 'note', 'meeting', 'todo'\]\.includes\(settings\.sidebarView\)/.test(R),
-  '#4 视图状态机接入 setView / refresh / init 恢复（阅读区不接管，currentRel 不动；v2.9 P2 view 扩五值）');
+  && /view = \['list', 'diary', 'note', 'meeting', 'todo', 'outline', 'cardwall'\]\.includes\(settings\.sidebarView\)/.test(R),
+  '#4 视图状态机接入 setView / refresh / init 恢复（阅读区不接管，currentRel 不动；批 6a 起 view 扩七值）');
 ok(/if \(view === 'todo' && todoPaneEl[\s\S]{0,140}?setView\('list'\);/.test(R), '#4 全局 Esc → 回列表视图（固定去向）');
 ok(/if \(hadPanel\) return;[\s\S]{0,400}?if \(view === 'todo' && todoPaneEl/.test(R),
   '#4b(S1 复审) 待办 Esc 分支排在「先关浮层」之后（有浮层先关浮层，不抢视图切换）');

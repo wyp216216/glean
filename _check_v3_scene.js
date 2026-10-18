@@ -87,9 +87,11 @@ section('A. 落点与切片安全');
   ok(R.indexOf('const SCENE_DEFS') > R.indexOf('function typeDef'),
     '★ SCENE_DEFS 落在 function typeDef 之后（避开 _check_v27.js:251 切片区间）');
   // 全文 `key: '` 收紧钉：TYPE_DEFS 4 + SCENE_DEFS 6 + SCENE_FAMILIES 3（批 2 三族）= 37
-  //   （批 2 口径收紧：新增合法 key 对象须同步本数，防止「key 误增」被静默吞掉）
-  ok((RNC.match(/key: '/g) || []).length === 37,
-    '★ 全文 key: \u0027 计数 === 37（TYPE_DEFS 4 + SCENE_DEFS 6 + SCENE_FAMILIES 3，收紧钉）',
+  //   ★ 批 6a 设定卡白名单：CARD_TYPES 7 类（character/faction/place/item/system/event/custom）
+  //     + CARD_TYPE_CUSTOM 单例（custom 兜底对象）= 8 → 37 + 8 = 45。
+  //   （口径收紧不变：新增合法 key 对象须同步本数，防止「key 误增」被静默吞掉）
+  ok((RNC.match(/key: '/g) || []).length === 45,
+    '★ 全文 key: \u0027 计数 === 45（TYPE_DEFS 4 + SCENE_DEFS 6 + SCENE_FAMILIES 3 + 批 6a CARD_TYPES 7 + CUSTOM 1，收紧钉）',
     'n=' + (RNC.match(/key: '/g) || []).length);
 }
 
