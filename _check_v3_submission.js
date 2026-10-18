@@ -173,6 +173,14 @@ function skipDirsOf(src) {
 }
 
 /**
+ * 目录列举（不抛）。用于「拒绝之后一个文件都没落盘」这类反向证据 —— 只断言返回码不看磁盘，
+ * 挡不住「先写了再报错」的实现。
+ */
+function listDirSafe(root, rel) {
+  try { return fs.readdirSync(path.join(root, rel)).sort(); } catch (_) { return []; }
+}
+
+/**
  * 牙专用空目录。
  * ★★ 必须每次**清空重建**：E8~E10 三条牙的原始态都会真落盘，不清目录的话「变异后」那条
  *   读到的还是上一次留下的文件 → pristine/mutated 双 true = 假牙（本门禁第一次跑就踩了）。
@@ -682,6 +690,16 @@ function fSection() {
     'F14 format 不在白名单 / 与扩展名矛盾 → 400（不猜：写个真 docx 却叫 .txt 是在骗人）',
     JSON.stringify({ pdf: r5 && r5.code, mismatch: r6 && r6.code }));
 
+  // ---- CHG-17（团队裁决）：卡里声明 pdf 之类 → 不静默降级成「叫 .pdf 的纯文本」 ----
+  // ★ 这条和 E9 是同一类病的**另一个入口**：E9 咬 format 撒谎（说 docx 其实写 txt），
+  //   这两条咬 ext 撒谎（卡说 pdf，产物是 txt 却顶 .pdf 后缀）。内嵌卡全是 txt，夹具碰不到。
+  const r7 = pack({ target: '己刊', fileName: '稿.pdf', format: 'txt', text: 'x', letter: '' });
+  const r8 = pack({ target: '己刊', fileName: '稿.PDF', format: 'txt', text: 'x', letter: '' });
+  ok(r7 && Number(r7.code) === 400 && r8 && Number(r8.code) === 400,
+    'F14b ★★★ 扩展名不是 txt/docx（pdf / 大写 PDF）→ 400，且一个文件都不落盘（双保险的第二道：通道硬拒）',
+    JSON.stringify({ pdf: r7 && r7.code, PDF: r8 && r8.code }) + ' 落盘=' +
+      JSON.stringify(listDirSafe(libRoot, path.join('投稿', '己刊'))));
+
   const skip = skipDirsOf(MAIN_SRC);
   ok(skip.indexOf('投稿') >= 0,
     'F15 \u2605\u2605\u2605 SKIP_DIRS 含 \'投稿\'（产物是输出物不是素材：进列表就污染文档池 / 周报骨架 / 关系图）',
@@ -697,6 +715,24 @@ function fSection() {
   const uiCode = codeOnly(SUBUI_REGION);
   ok(uiCode.indexOf('revealInFolder(') >= 0 && uiCode.indexOf("'投稿/'") < 0 && uiCode.indexOf('"投稿/"') < 0,
     'F18 \u2605\u2605 「打开产物目录」复用既有 workbench:reveal（revealInFolder），渲染层不自己拼 `投稿/`（目录由主进程给）');
+
+  // ---- CHG-17（团队裁决）：格式不支持要「明确拒绝」，不静默降级 ----
+  const mkCard = (raw) => fnOf('submissionCardOf')(raw);
+  const noFmt = mkCard('---\nname: 庚刊\ntype: 投稿目标\nkind: journal\nstatus: 在用\n---\n\n## 导出规则\n\n- 文件命名：{book}\n');
+  const noFmtName = String(fnOf('submissionFileName')(noFmt, { book: '长夜' }) || '');
+  ok(/\.txt$/.test(noFmtName),
+    'F19 \u2605\u2605\u2605 卡没写「文件格式」→ 默认 **.txt**（`md` 是库内原生格式，不是投稿平台接受的稿件格式）',
+    JSON.stringify(noFmtName));
+  const pdfCard = mkCard('---\nname: 辛刊\ntype: 投稿目标\nkind: journal\nstatus: 在用\n---\n\n## 导出规则\n\n- 文件格式：pdf\n- 文件命名：{book}\n');
+  const pdfPkt = fnOf('submissionPacket')('正文', pdfCard, { book: '长夜' }) || {};
+  const txtPkt = fnOf('submissionPacket')('正文', mkCard('---\nname: 壬刊\ntype: 投稿目标\n---\n\n## 导出规则\n\n- 文件格式：txt\n'), {}) || {};
+  ok(pdfPkt.unsupportedFormat === 'pdf' && txtPkt.unsupportedFormat === '',
+    'F20 \u2605\u2605\u2605 卡声明 pdf → submissionPacket 明确报「不支持」（不是静默返回一个 .pdf 的 txt 副本）',
+    JSON.stringify({ pdf: pdfPkt.unsupportedFormat, txt: txtPkt.unsupportedFormat, file: pdfPkt.fileName }));
+  ok(uiCode.indexOf('btnPack.disabled') >= 0 && uiCode.indexOf('unsupportedFormat') >= 0
+    && uiCode.indexOf('导出为 PDF') >= 0,
+    'F21 \u2605\u2605 不支持时出包按钮置灰 + 指一条真能走的路（「导出为 PDF」是既有右键入口，不是我编的文案）',
+    'disabled=' + (uiCode.indexOf('btnPack.disabled') >= 0) + ' hint=' + (uiCode.indexOf('导出为 PDF') >= 0));
 
   // ---- 牙：变异方向按实现语义推 ----
   hasTeeth('E8 出包只提示不落盘（点完什么都没生成，用户以为已经交出去了）',
@@ -731,6 +767,27 @@ function fSection() {
   hasTeeth('E11 SKIP_DIRS 摘掉 \'投稿\'（产物被扫描器当素材：文档列表 / 周报数字凭空多一份）',
     (s) => skipDirsOf(s).indexOf('投稿') >= 0,
     MAIN_SRC, repAll(MAIN_SRC, ", '投稿'])", '])'));
+
+  // ★ CHG-17 的两颗牙。变异方向**容易想反**，按「原样应 PASS 的判据」想：
+  //   E14 咬「拒绝没生效」（原样 = 返回 400 且零落盘）；E15 咬「默认值」（原样 = `.txt`）。
+  hasTeeth('E14 非 txt/docx 扩展名静默写出（用户拿到叫 .pdf 的纯文本，投稿系统打不开）',
+    (s) => {
+      const root = freshDir('teeth14');
+      const r = packOf(s, root)({ target: '牙刊', fileName: '稿.pdf', format: 'txt', text: '正文', letter: '' });
+      return !!(r && r.ok === false) && Number(r.code) === 400
+        && listDirSafe(root, path.join('投稿', '牙刊')).length === 0;
+    },
+    NOVEL_SRC, repAll(NOVEL_SRC, 'if (ext && FORMS.indexOf(ext.toLowerCase()) < 0) {', 'if (false) {'));
+
+  hasTeeth('E15 缺格式规则时默认扩展名退回 md（给投稿平台一个它读不了的原生格式）',
+    (s) => {
+      const f = buildSandbox(s);
+      const c = f.submissionCardOf('---\nname: T\ntype: 投稿目标\n---\n\n## 导出规则\n\n- 文件命名：{book}\n');
+      return /\.txt$/.test(String(f.submissionFileName(c, { book: 'B' }) || ''));
+    },
+    SUB_REGION, repAll(SUB_REGION,
+      "const ext = String((fmt && fmt.value) || 'txt').replace(/^\\./, '').toLowerCase();",
+      "const ext = String((fmt && fmt.value) || 'md').replace(/^\\./, '').toLowerCase();"));
 }
 
 // ==========================================================================
