@@ -297,6 +297,9 @@ async function fSection() {
       animation: false,
       series: [{
         type: 'graph', layout: 'force', roam: false,
+        // ★ label.show 必须开：F6 要按「SVG 文本里有没有这个名字」判渲染结果，
+        //   标签不画就只剩图形元素，名字根本不会进 SVG（那不是产品没画，是这条断言自己看不见）。
+        label: { show: true, position: 'right', fontSize: 12 },
         data: (res.nodes || []).map((n) => ({ name: n.name })),
         links: (res.links || []).map((l) => ({ source: l.source, target: l.target })),
       }],
@@ -315,6 +318,68 @@ async function fSection() {
   ok(String(RNC).indexOf("'graph'") >= 0 || String(RNC).indexOf('"graph"') >= 0,
     'F4 ⑥ 渲染层真的用 series.type = graph（不是只把数据算出来没人画）');
   ok(/echarts\.init\(/.test(RNC), 'F5 ⑥ 渲染层调 echarts.init（全局 echarts 由 index.html 在 renderer.js 之前加载）');
+
+  // ★★★ 这条是本轮补的真缺陷：**悬空边会被 echarts 静默丢弃**。
+  //   实测（SSR，renderer:'svg'）：正常边 + 悬空边并存的 SVG 与「只有正常边」**逐字节相同** ——
+  //   echarts 对 links 里引用不存在节点的边，不报错、不补节点、直接扔掉。
+  //   后果比「看不见」更糟：开关把 links.length 从 4 变 5，图上什么都没多 → 用户以为开关坏了。
+  //   ★ 判据必须是 **SVG 文本里有没有这个名字**，不能用 links.length：
+  //     links.length 回答的是「我传了几条」，不是「画出来几条」——中间任何一步静默丢弃它都察觉不到。
+  ok(svg.indexOf('青崖山') >= 0,
+    'F6 ★★★ 悬空 target（提到但没建卡）真的画出来了 —— SVG 文本里出现「青崖山」'
+    + '（这一条钉死「静默丢弃」；links.length 看不见这个缺陷）',
+    'has=' + (svg.indexOf('青崖山') >= 0));
+}
+
+/**
+ * 「喂给 echarts SSR，看 SVG 文本里有什么」—— F6 与它那条牙共用的一份实现。
+ * ★ 为什么牙也要真渲染一次：只验 `nodes.some(placeholder)` 的话，砍掉「补节点」这条分支
+ *   依然能靠 placeholder 字段过，牙咬不到渲染层；而静默丢弃恰恰发生在渲染层。
+ */
+function svgOfRegion(src) {
+  let svg = '';
+  try {
+    const f = new Function(src + '\nreturn { buildRelations };')();
+    const res = f.buildRelations([cardA()]) || {};
+    const ec = require(path.join(ROOT, 'lib', 'echarts', 'echarts.min.js'));
+    const chart = ec.init(null, null, { renderer: 'svg', ssr: true, width: 480, height: 360 });
+    chart.setOption({
+      animation: false,
+      series: [{
+        type: 'graph', layout: 'force', roam: false,
+        label: { show: true, position: 'right', fontSize: 12 },
+        data: (res.nodes || []).map((n) => ({ name: n.name })),
+        links: (res.links || []).map((l) => ({ source: l.source, target: l.target })),
+      }],
+    });
+    svg = String(chart.renderToSVGString() || '');
+    chart.dispose();
+  } catch (_) { svg = ''; }
+  return svg;
+}
+
+// ==========================================================================
+async function hSection() {
+  section('H. 占位节点（提到但还没建卡：不许被静默丢弃，也不许装成真卡）');
+  const cards = [cardA(),
+    { name: '林清越', rel: '设定/人物/林清越.md', type: 'character', line: 1, bodyLine: 2, body: '### 关系\n\n- [[沈砚舟]] 师门同袍' }];
+  const res = (REL.buildRelations ? REL.buildRelations(cards) : null) || {};
+  const nodes = Array.isArray(res.nodes) ? res.nodes : [];
+  const byName = (n) => nodes.filter((x) => x && x.name === n)[0] || null;
+  const ph = byName('青崖山');
+  ok(!!ph && ph.placeholder === true,
+    'H1 ★★ 悬空 target 产出**占位节点**（`placeholder: true`）—— 有节点 echarts 才肯画这条边',
+    JSON.stringify(ph));
+  ok(!!ph && ph.rel === null && ph.anchorLine === null,
+    'H2 ★ 占位节点的 rel / anchorLine 是 null（它没有源文件，点它不能假装能跳转）',
+    JSON.stringify(ph && { r: ph.rel, a: ph.anchorLine }));
+  const phNames = nodes.filter((x) => x && x.placeholder === true).map((x) => x.name);
+  ok(phNames.length === 2 && phNames.indexOf('天枢阁') >= 0 && phNames.indexOf('青崖山') >= 0,
+    'H3 ★★ 反向钉：**只有**没建卡的名字出占位 —— 林清越有卡就不能是占位'
+    + '（防「一律补占位」把真卡也标成未建卡）', JSON.stringify(phNames));
+  ok(!!ph && ph.type === 'custom',
+    'H4 占位节点 type 归 custom（与 CARD_TYPE_CUSTOM.key 同值，图例/分色按它走）',
+    String(ph && ph.type));
 }
 
 // ==========================================================================
@@ -348,6 +413,20 @@ section('G. 有牙自证（变异必须翻红）');
       return f.REL_VISIBILITY.weak === false && f.relVisibleLinks(ls, f.REL_VISIBILITY).length === 2;
     },
     REL_REGION, repAll(REL_REGION, 'weak: false', 'weak: true'));
+
+  // ★ 这两条牙是「验渲染必须验到画布」的配套：一条咬数据层（placeholder 契约字段），
+  //   一条咬渲染层（SVG 里到底有没有那个名字）。缺任何一条，另一半都能悄悄退化。
+  hasTeeth('H1 占位节点丢了 placeholder 契约字段（渲染层再也分不出「真卡」和「提到过」）',
+    (s) => {
+      const f = new Function(s + '\nreturn { buildRelations };')();
+      const ns = (f.buildRelations([cardA()]) || {}).nodes || [];
+      return ns.some((n) => n && n.name === '青崖山' && n.placeholder === true);
+    },
+    REL_REGION, repAll(REL_REGION, 'placeholder: true', 'placeholder: false'));
+
+  hasTeeth('F6 补占位节点的分支被砍掉（悬空边被 echarts 静默丢弃，开关点了图上什么都不多）',
+    (s) => svgOfRegion(s).indexOf('青崖山') >= 0,
+    REL_REGION, repAll(REL_REGION, 'if (!idx[l.target]) {', 'if (false) {'));
 }
 
 // ==========================================================================
@@ -359,6 +438,7 @@ function finish() {
   process.exit(fail ? 1 : 0);
 }
 fSection()
+  .then(() => hSection())
   .then(() => cSection())
   .then(finish)
   .catch((e) => {
