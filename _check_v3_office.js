@@ -269,10 +269,11 @@ section('H. PDF 挂载（.pdf 独立分支 + binary 位 + 文本消费点全跳�
 section('I. 渲染层：导入入口 / 全局拖放 / 降级弹窗');
 // ==========================================================================
 {
+  // ★ 从**原始源码**取标记区再剥注释：先 codeOnly 会把 /* BEGIN */ 标记本身剥掉 → 恒空区
   const UI = (() => {
-    const i = RNC.indexOf('/* V3_OFFICE_UI_BEGIN */');
-    const j = RNC.indexOf('/* V3_OFFICE_UI_END */');
-    return (i >= 0 && j > i) ? RNC.slice(i, j) : '';
+    const i = R.indexOf('/* V3_OFFICE_UI_BEGIN */');
+    const j = R.indexOf('/* V3_OFFICE_UI_END */');
+    return (i >= 0 && j > i) ? codeOnly(R.slice(i, j)) : '';
   })();
   ok(UI.length > 400, 'I1 渲染层新增 V3_OFFICE_UI 标记区（可被本门禁沙箱/变异精确锚定）', 'bytes=' + UI.length);
   ok(/导入 Office 文档/.test(RNC), 'I2 入口文案「导入 Office 文档…」存在');

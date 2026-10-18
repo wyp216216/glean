@@ -5301,3 +5301,11 @@ body[data-reduced-motion] .bubble-item { animation-delay: 0s; }
 .toast-act { margin-left: 10px; padding: 0 4px; background: transparent; border: 0; color: var(--accent); font-size: 12px; cursor: pointer; text-decoration: underline; }
 body.scene-switch-fade #sidebar, body.scene-switch-fade #activity-rail { animation: scene-fade-in 200ms var(--ease-out); }
 @keyframes scene-fade-in { from { opacity: 0.55; } to { opacity: 1; } }
+
+/* ===== v3.0 批 4（REQ-2012）：Office 导入降级清单弹窗 ===== */
+/* 结构：逐条「文件：特性 ×N（位置）」+ 结语 +「不再提示」勾选；色值全走变量表（02 §5.2） */
+.office-degrade { display: flex; flex-direction: column; gap: 10px; }
+.office-degrade-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.office-degrade-list li { font-size: 13px; line-height: 1.6; color: var(--text); }
+.office-degrade-tip { margin: 0; font-size: 12px; color: var(--text-dim); }
+.office-degrade-hint { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-dim); cursor: pointer; }

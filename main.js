@@ -613,6 +613,7 @@ function bootstrap() {
       readingBg: { path: null, enabled: false, opacity: 12, blur: 0 }, // 阅读背景（§14.2）
       previewOn: false, // 编辑同步预览开关（§14.3）
       fullscreenHintShown: false, // v2.2 #11：首次进入沉浸全屏的一次性提示已弹过？
+      officeHintShown: false, // v3.0 批 4（REQ-2012）：Office 导入降级清单「不再提示」一次性位（Object.assign 兜底即兼容旧配置）
       // ---- v2.3.0 新增（08 PRD §1）：Object.assign 兜底即兼容旧配置，无需迁移 ----
       reducedMotion: false, // 减弱动效开关（§1 拍板 3：手动开=强制减弱，手动关=跟随系统 prefers-reduced-motion）
       syncDialogTab: 'github', // 同步弹窗记忆 Tab（v2.5 R8：github/gitee/common；旧值渲染层回落）

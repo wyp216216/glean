@@ -550,6 +550,7 @@ let settings = { theme: 'auto', fontSize: 16, lineHeight: 2, mode: 'preview', si
   readingBg: { path: null, enabled: false, opacity: 12, blur: 0 }, // 阅读背景（§14.2）
   previewOn: false,                                             // 编辑同步预览开关（§14.3）
   fullscreenHintShown: false,                                   // v2.2 #11：首次进全屏提示只弹一次
+  officeHintShown: false,                                      // v3.0 批 4（REQ-2012）：Office 导入降级清单「不再提示」一次性位
   aiPaneState: 'expanded',                                      // v2.16 M5-b1：AI 一等栏三态真源（'expanded'|'rail'|'hidden'）
   aiPaneW: 380,                                                 // v2.16 M5-b1：一等栏展开态宽（px，钳制 [300,560]）
   // v2.18 M9（V18-10 悬浮球回归 · 路线 B）：真正的默认值由主进程 loadSettings 兜底下发，此处仅为 init 前的访问安全
@@ -3643,6 +3644,129 @@ treeEl.addEventListener('drop', async (e) => {
   if (srcRel) await moveEntry(srcRel, '');
 });
 
+/* V3_OFFICE_UI_BEGIN */
+// ===== v3.0 批 4（REQ-2012/2013）：Office 只读导入（UI 主动路径）=====
+// 三条设计口径：
+//   ① UI 导入**不设审批**（用户显式动作）；AI 工具 office.import_doc 才走既有审批链 —— 两者共用主进程同一实现。
+//   ② 全局拖放**只在系统文件拖进来时**接管（dataTransfer.files.length > 0）；库内拖拽走 text/plain，
+//      一律放行给既有树/行 handler。且必须 capture：既有 dir 行 drop 里 stopPropagation，冒泡阶段收不到。
+//   ③ 降级清单逐条告知（feature / count / where）；「不再提示」= settings.officeHintShown 一次性记忆位。
+const OFFICE_EXT_RE = /\.(docx|xlsx|pptx)$/i;
+
+/** 多文件降级项摊平成一维（弹窗按「文件：特性 ×N（位置）」逐条讲） */
+function officeDegradeRows(files) {
+  const rows = [];
+  for (const f of (files || [])) {
+    for (const d of (f.degrade || [])) {
+      rows.push({ name: f.name || f.docPath || '', feature: d.feature, count: d.count, where: d.where });
+    }
+  }
+  return rows;
+}
+
+/** 降级清单弹窗：丢了什么 / 丢了多少 / 在哪丢的 +「不再提示」 */
+function showOfficeDegrade(rows) {
+  if (!rows || !rows.length || settings.officeHintShown) return Promise.resolve(null);
+  const body = document.createElement('div');
+  body.className = 'office-degrade';
+  const ul = document.createElement('ul');
+  ul.className = 'office-degrade-list';
+  for (const r of rows) {
+    const li = document.createElement('li');
+    li.textContent = (r.name ? r.name + '：' : '') + r.feature + ' ×' + r.count + (r.where ? '（' + r.where + '）' : '');
+    ul.appendChild(li);
+  }
+  body.appendChild(ul);
+  const tip = document.createElement('p');
+  tip.className = 'office-degrade-tip';
+  tip.textContent = '以上内容无法转成 Markdown，已跳过；原文件未改动。';
+  body.appendChild(tip);
+  const label = document.createElement('label');
+  label.className = 'office-degrade-hint';
+  const cb = document.createElement('input');
+  cb.type = 'checkbox';
+  label.appendChild(cb);
+  label.appendChild(document.createTextNode(' 不再提示'));
+  body.appendChild(label);
+  return openModal({
+    title: '导入完成（有内容降级）',
+    body,
+    wide: true,
+    okText: '知道了',
+    cancelText: null,
+    onOk: () => {
+      // 勾了就记一次性位（走 persist 唯一写盘链路，不新增 saveTimer）
+      if (cb.checked) persist({ officeHintShown: true });
+      return true;
+    },
+  });
+}
+
+/** 导入结果统一收口：刷新 + toast + 降级弹窗（两个入口共用，不各写一套） */
+async function afterOfficeImport(res) {
+  if (!res || !res.ok) {
+    toast('导入失败：' + ((res && (res.message || res.error)) || '未知错误'), true);
+    return false;
+  }
+  const d = (res && res.data) || {};
+  if (d.canceled) return false;
+  const files = d.files || [];
+  if (!files.length) return false;
+  await refresh();
+  toast('已导入 ' + files.length + ' 份文档（只读转 Markdown，原文件未改动）');
+  await showOfficeDegrade(officeDegradeRows(files));
+  return true;
+}
+
+/** 入口 A：原生多选对话框（UI 主动导入，不审批） */
+async function importOfficeByDialog(relDir) {
+  if (!window.api || typeof window.api.officeImport !== 'function') { toast('当前版本不支持 Office 导入', true); return false; }
+  let res = null;
+  try { res = await window.api.officeImport({ relDir: relDir || '' }); } catch (e) { toast('导入失败：' + (e && e.message), true); return false; }
+  return afterOfficeImport(res);
+}
+
+/** 入口 B：拖放已拿到绝对路径（AI 工具走注册表通道，不经过这里） */
+async function importOfficePaths(paths, relDir) {
+  const list = (paths || []).filter((p) => typeof p === 'string' && p && OFFICE_EXT_RE.test(p));
+  if (!list.length) return false;
+  if (!window.api || typeof window.api.officeConvert !== 'function') { toast('当前版本不支持 Office 导入', true); return false; }
+  let res = null;
+  try { res = await window.api.officeConvert({ filePaths: list, relDir: relDir || '' }); } catch (e) { toast('导入失败：' + (e && e.message), true); return false; }
+  return afterOfficeImport(res);
+}
+
+/** 全局拖放：只在「系统文件拖进来」时接管（内部拖拽不抢事件） */
+function bindOfficeDrop() {
+  if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+  const hasFiles = (e) => !!(e && e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0);
+  const onDragOver = (e) => {
+    if (!hasFiles(e)) return; // 库内拖拽（text/plain）一律放行
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+  };
+  const onDrop = (e) => {
+    if (!hasFiles(e)) return; // 不抢既有库内移动逻辑
+    e.preventDefault();
+    e.stopPropagation(); // capture 阶段就拦住：不让树/行 handler 再走一遍 moveEntry
+    const files = Array.prototype.slice.call(e.dataTransfer.files || []);
+    const paths = [];
+    for (const f of files) {
+      // Electron ≥32 已移除 File.path（本工程 33）→ 只能走 preload 的 webUtils 桥
+      const p = (typeof window.api.getPathForFile === 'function') ? window.api.getPathForFile(f) : ((f && f.path) || '');
+      if (typeof p === 'string' && p) paths.push(p);
+    }
+    if (!paths.length) { toast('没能读取拖入文件的路径', true); return; }
+    const hit = paths.filter((p) => OFFICE_EXT_RE.test(p));
+    if (!hit.length) { toast('只支持 .docx / .xlsx / .pptx（旧版格式请先另存为新格式）', true); return; }
+    importOfficePaths(hit, '');
+  };
+  window.addEventListener('dragover', onDragOver, { capture: true });
+  window.addEventListener('drop', onDrop, { capture: true });
+}
+bindOfficeDrop();
+/* V3_OFFICE_UI_END */
+
 // ===== 列表模式 =====
 // 标签跨库（§14.5）：settings.tagSelection = { [libraryId]: tagId | '' }，'' = 全部
 const TAG_NONE = '__none__'; // 「未分类」筛选哨兵（it.type === ''）
@@ -5135,6 +5259,8 @@ let cmdActiveIdx = 0;  // 当前选中项索引（相对过滤后列表）
 // run 一律「判空 → 转调既有按钮/函数」，**不复制业务逻辑**；按钮缺失时静默跳过（不抛）。
 const CMD_ITEMS = [
   { id: 'new-file',     group: '文件', label: '新建文档',           hint: 'Ctrl+N',       alias: '新建 文档 new',            run: () => { const b = el('btn-new-file'); if (b) b.click(); } },
+  // v3.0 批 4（REQ-2012）：Office 导入入口（与右键菜单同一函数，不复制逻辑）
+  { id: 'import-office', group: '文件', label: '导入 Office 文档…', hint: '',             alias: '导入 office docx xlsx pptx word excel 幻灯片', run: () => { importOfficeByDialog(''); } },
   { id: 'more',         group: '文件', label: '更多操作菜单',       hint: '',             alias: '更多 菜单 more',           run: () => { const b = el('btn-more'); if (b) b.click(); } },
   { id: 'fs-dec',       group: '顶栏', label: '字号减小',           hint: '',             alias: '字号 减小 font',           run: () => { const b = el('btn-fs-dec'); if (b) b.click(); } },
   { id: 'fs-inc',       group: '顶栏', label: '字号增大',           hint: '',             alias: '字号 增大 font',           run: () => { const b = el('btn-fs-inc'); if (b) b.click(); } },
@@ -10614,6 +10740,8 @@ function showCtxMenu(x, y, node) {
     // v2.10 M2②（§四-11 / §七）：目录不给删除入口——本轮只允许删文件，不做目录删除
     addCtxItem('新建文档', () => newFile(node.rel));
     addCtxItem('新建文件夹', () => newFolder(node.rel));
+    // v3.0 批 4（REQ-2012）：在目录上导入 → 产物落该目录（relDir 由 importFiles 拼进 relPath）
+    addCtxItem('导入 Office 文档…', () => importOfficeByDialog(node.rel));
     addCtxItem('重命名', () => renameEntry(node.rel, node.name));
   } else if (node.rel) {
     addCtxItem('打开', () => openFile(node.rel));
@@ -10630,6 +10758,8 @@ function showCtxMenu(x, y, node) {
   } else {
     addCtxItem('新建文档', () => newFile(''));
     addCtxItem('新建文件夹', () => newFolder(''));
+    // v3.0 批 4（REQ-2012）：库根空白处导入 → 落库根
+    addCtxItem('导入 Office 文档…', () => importOfficeByDialog(''));
   }
   ctxMenuEl.classList.remove('hidden');
   const maxX = window.innerWidth - ctxMenuEl.offsetWidth - 8;
