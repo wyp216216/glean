@@ -79,10 +79,16 @@ const MODS = [
   // ai-agents 的 5 条通道注册在 ai/agents.js（createAgents(...).register），非 ai/index.js
   //   （第 5 条 = v3.0 批 6c 的 ai:agents:skillWrite：设定卡「生成技能」写侧）
   ['ai-agents', 'ai/agents.js'],
+  // ★ v3.0 批 7a 纳入：novel 长期是「diag 串写了 3、模块里实际 4~5 条」的漏网户 ——
+  //   根因就是这张表里从来没有 novel（批 6b 加 relScan 时全靠人肉记得改 main.js，批 7a 又加第 5 条）。
+  //   纳入后：模块里加/删一条 handle 而漏改 main.js → §A 直接翻红，不靠记性。
+  ['novel', 'novel/index.js'],
 ];
 
 // —— 启动脚本（_launch_check2190.sh）本就不含 chk 的模块：§B 的独立证据链不覆盖它们 ——
-const NOT_IN_LAUNCH = ['desktop-bubble'];
+// ★ novel 走**反向钉**（§B3）：启动脚本里确实没有 novel 的 chk，就不该伪造一条；
+//   但「白名单跳过了却其实已经补了 chk」也要红 —— 否则是「该查却跳过」。
+const NOT_IN_LAUNCH = ['desktop-bubble', 'novel'];
 
 const MAIN = readSrc('main.js');
 const LAUNCH = readSrc('_launch_check2190.sh');
@@ -198,6 +204,13 @@ section('Z. 有牙自证（原样 PASS / 变异 FAIL）');
   hasTeeth('B 启动脚本 ai-agents 期望数 == ai/agents.js 活代码计数',
     (shSrc) => launchCount(shSrc, 'ai-agents') === liveAgents,
     LAUNCH, repAll(LAUNCH, '"ai-agents 模块已挂载（5 通道"', '"ai-agents 模块已挂载（6 通道"'));
+  // ★ v3.0 批 7a：novel 是本钉**新纳入**的模块，也是这条钉最典型的受益者 ——
+  //   批 6b 加 novel:relScan（3→4）时没有任何机制提醒改 main.js 的 diag 串，批 7a 再加第 5 条。
+  //   没有这条牙就只是「碰巧写了断言」，证明不了它会红。
+  const liveNovel = liveCount(readSrc('novel/index.js'));
+  hasTeeth('A novel diag 数 == novel/index.js 活代码计数',
+    (mainSrc) => diagCount(mainSrc, 'novel') === liveNovel,
+    MAIN, repAll(MAIN, 'novel 模块已挂载（5 通道', 'novel 模块已挂载（6 通道'));
   // ★ codeOnly 正向断言（非翻转型）：往模块源码尾部追加一行「含 ipcMain.handle( 的注释」，
   //    raw 计数会 +1，而 codeOnly 计数必须不变 —— 证明去注释生效（这正是本钉不得不过 codeOnly 的原因）。
   {

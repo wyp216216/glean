@@ -18,6 +18,13 @@
  *   C 四步闭环（匹配 / 校验 / 清单 / 出包 + 纯函数无副作用）
  *   D 反向钉（平台名只许在 .md / 零 kind 硬编码分支 / 零 fs / 零写盘）
  *   E 有牙（5 处）
+ *   F v3.0 批 7a T-23（REQ-2301）：出包**落盘**（通道在模块内 / 六字段契约 / 复用 docx / 越界拒绝 /
+ *     SKIP_DIRS / 零新增顶层句柄）
+ *   G v3.0 批 7a T-24（REQ-2302）：清单勾选**持久化**（三维键 / _at / _doneAt 不清空 / 90 天惰性清理）
+ *
+ * ★★ 批 7a 的核心风险是**第二真源**：主进程若自己再实现一套文件名清洗或规则渲染，出包产物与
+ *   清单里显示的文件名就会算出两个值（批 6c 的 CHG-16 刚刚栽过一次）。所以 F 段既验「真落盘」，
+ *   也验「docx 复用 office/ooxml + office/mdblocks」（F10）与「渲染层不自己拼产物目录」（F18）。
  *
  * 纪律：纯 Node 可跑，不起 Electron。数据层走真引擎 + 真 fs 临时目录；闭环走源码标记区沙箱。
  * ========================================================================== */
@@ -83,6 +90,81 @@ function buildSandbox(src) {
 let S = {};
 try { S = buildSandbox(SUB_REGION); } catch (e) { S = { __ok: false, __err: String(e && e.message) }; }
 const fnOf = (name) => ((S && typeof S[name] === 'function') ? S[name] : () => undefined);
+
+// ---------- 批 7a 新增纯函数（T-24 勾选持久化）的**独立**沙箱 ----------
+// ★ 不复用上面的 SUB_API：那串一旦带上还没实现的名字，new Function 会整体抛 ReferenceError，
+//   A~D 段 69 条全部连坐变红 —— 红态数字就失去诊断价值了（分不清「没实现」和「实现坏了」）。
+const SUB_API_7A = 'return { SUB_CHECKS_TTL_MS, submissionChecksKey, submissionChecksOf,'
+  + ' submissionChecksWith, submissionChecksDrop, submissionChecksMarkDone, submissionChecksPrune,'
+  + ' submissionChecksDoneLabel };';
+function buildSandbox7a(src) {
+  try {
+    const api = new Function(src + '\n' + SUB_API_7A)();
+    api.__ok = true;
+    return api;
+  } catch (e) { return { __ok: false, __err: String((e && e.message) || e) }; }
+}
+const S7 = buildSandbox7a(SUB_REGION);
+const fn7 = (name) => ((S7 && typeof S7[name] === 'function') ? S7[name] : () => undefined);
+
+// ---------- 批 7a：novel/index.js 的可注入沙箱（真源码 + 假 ipcMain + 真 fs 临时库）----------
+// 与 _check_v3_card.js G 段同范式，差别只在走 new Function 装源码 ——
+// 因为 F 段的牙要**跑变异后的源码**，require 缓存给不了这个能力。
+const NOVEL_SRC = readSrc(path.join('novel', 'index.js'));
+const NOVEL_CODE = codeOnly(NOVEL_SRC);
+const MAIN_SRC = readSrc('main.js');
+const PRELOAD_SRC = readSrc('preload.js');
+
+/** 与 main.js 的 safeJoin 同口径（ctx 注入给沙箱的那一份）：resolve + 前缀判定，越界抛 403 */
+function safeJoinStrict(root, rel) {
+  const base = path.resolve(root);
+  const full = path.resolve(base, String(rel == null ? '' : rel));
+  if (full !== base && !full.startsWith(base + path.sep)) {
+    const e = new Error('路径越界，已拒绝');
+    e.code = 403;
+    throw e;
+  }
+  return full;
+}
+
+/**
+ * 把 novel/index.js 源码装进沙箱并 register 一次。
+ * @returns {{handlers:object, reg:Function, lib:object}}
+ */
+function novelApi(src, libRoot) {
+  const mod = { exports: {} };
+  const handlers = {};
+  const lib = { id: 'lib-sub', name: '创作库', path: libRoot };
+  const req = (p) => (p.charAt(0) === '.' ? require(path.resolve(ROOT, 'novel', p)) : require(p));
+  new Function('module', 'exports', 'require', '__dirname', src)(mod, mod.exports, req, path.join(ROOT, 'novel'));
+  const reg = mod.exports.register;
+  reg({ handle: (ch, fn) => { handlers[ch] = fn; } }, {
+    activeLib: () => lib,
+    findLib: () => lib,
+    safeJoin: safeJoinStrict,
+    scheduleIndex: () => { },
+    diag: () => { },
+  });
+  return { handlers: handlers, reg: reg, lib: lib };
+}
+
+/**
+ * 取「出包落盘」这一段的**同步**出口（register._submissionPacket）。
+ * ★ 红态护栏：没实现时返回一个恒失败的桩，让后续断言逐条红，而不是整段崩掉。
+ */
+function packOf(src, libRoot) {
+  const api = novelApi(src, libRoot);
+  const fn = (api.reg && typeof api.reg._submissionPacket === 'function') ? api.reg._submissionPacket : null;
+  if (!fn) return () => ({ ok: false, code: 'NO_IMPL', message: 'register._submissionPacket 未导出', data: null });
+  return (a) => fn(api.lib, a);
+}
+
+/** main.js 的 SKIP_DIRS 字面量 → 数组（解析数据形态，不是 grep 字符串） */
+function skipDirsOf(src) {
+  const m = /const SKIP_DIRS = new Set\(\[([^\]]*)\]\)/.exec(String(src == null ? '' : src));
+  if (!m) return [];
+  return m[1].split(',').map((x) => x.trim().replace(/^['"]|['"]$/g, '')).filter(Boolean);
+}
 
 // 内嵌投稿卡语料（平台名**只**在这批 .md 里出现；本门禁从数据里派生，不写死任何平台名）
 const SUB_DIR = path.join(ROOT, 'templates', 'submissions');
@@ -509,6 +591,213 @@ function eSection() {
 }
 
 // ==========================================================================
+// F. T-23 出包落盘（v3.0 批 7a / REQ-2301）
+// ==========================================================================
+function fSection() {
+  section('F. T-23 出包落盘（REQ-2301）：模块内通道 / 六字段契约 / 复用 docx / 真落盘 / 越界拒绝');
+  const iReg = NOVEL_CODE.indexOf('function register(ipcMain, ctx)');
+  const iPkt = NOVEL_CODE.indexOf("ipcMain.handle('novel:submissionPacket'");
+  ok(iReg >= 0 && iPkt > iReg,
+    'F1 通道 novel:submissionPacket 注册在 register(ipcMain, ctx) 内（不是 main.js 顶层新增句柄）',
+    'reg@' + iReg + ' handle@' + iPkt);
+  ok(MAIN_SRC.indexOf('submissionPacket') < 0,
+    'F2 main.js 里零 submissionPacket 字样（出包通道完全不碰 main.js）');
+  const mainHandles = (MAIN_SRC.match(/ipcMain\.handle\(/g) || []).length;
+  ok(mainHandles === 33, 'F3 main.js 的 ipcMain.handle( 计数仍是 33（通道挂在模块内，计数不变）', 'n=' + mainHandles);
+
+  // ---- 契约：入参六字段 + 出参形状 ----
+  const iFn = NOVEL_CODE.indexOf('function submissionPacket(lib, a)');
+  const pktBody = (iFn >= 0 && iPkt > iFn) ? NOVEL_CODE.slice(iFn, iPkt) : '';
+  const missFields = ['a.target', 'a.fileName', 'a.format', 'a.text', 'a.letter'].filter((k) => pktBody.indexOf(k) < 0);
+  ok(pktBody.length > 0 && missFields.length === 0,
+    'F4 入参契约：target / fileName / format / text / letter 逐个读（渲染层算内容，主进程只落盘）',
+    missFields.length ? ('缺 ' + missFields.join(',')) : 'bodyLen=' + pktBody.length);
+
+  const body = '第一段。\n\n第二段。';
+  const libRoot = path.join(TMP, 'pkt-lib');
+  fs.mkdirSync(libRoot, { recursive: true });
+  const pack = packOf(NOVEL_SRC, libRoot);
+  const r1 = pack({ target: '甲刊', fileName: '长夜-第一章.txt', format: 'txt', text: body, letter: '编辑老师您好。' });
+  ok(r1 && r1.ok === true && r1.data && r1.data.dir === '投稿/甲刊'
+    && Array.isArray(r1.data.files) && r1.data.files.length === 2,
+    'F5 出参形状 { ok:true, dir:\'投稿/<target>\', files:[{name,bytes}] }（dir 由主进程给，渲染层不再自己拼）',
+    JSON.stringify(r1 && r1.data));
+  const f1 = path.join(libRoot, '投稿', '甲刊', '长夜-第一章.txt');
+  ok(fs.existsSync(f1) && fs.readFileSync(f1, 'utf8') === body,
+    'F6 \u2605\u2605 正文**真落盘**且与入参逐字节相同（主进程不重算内容，也不改一个字）');
+  const letterAbs = path.join(libRoot, '投稿', '甲刊', '投稿信.txt');
+  ok(fs.existsSync(letterAbs) && fs.readFileSync(letterAbs, 'utf8') === '编辑老师您好。',
+    'F7 投稿信非空 → 写 投稿信.txt，内容 == 渲染层 fillSubTemplate 已替换的那份（主进程不再替换一遍）');
+  const r2 = pack({ target: '乙刊', fileName: '稿.txt', format: 'txt', text: body, letter: '   ' });
+  ok(r2 && r2.ok === true && r2.data.files.length === 1
+    && !fs.existsSync(path.join(libRoot, '投稿', '乙刊', '投稿信.txt')),
+    'F8 投稿信为空（或纯空白）→ 不写 投稿信.txt（不留空文件让用户猜）', JSON.stringify(r2 && r2.data && r2.data.files));
+  const r3 = pack({ target: '丙刊', fileName: '长夜.docx', format: 'docx', text: '第一段。\n\n## 小标题\n\n第二段。', letter: '' });
+  const docxAbs = path.join(libRoot, '投稿', '丙刊', '长夜.docx');
+  let docxHead = Buffer.alloc(0), docxSize = -1;
+  try { const b = fs.readFileSync(docxAbs); docxHead = b.slice(0, 4); docxSize = b.length; } catch (_) { }
+  ok(r3 && r3.ok === true && docxHead.length === 4 && docxHead[0] === 0x50 && docxHead[1] === 0x4b
+    && r3.data.files[0].bytes === docxSize,
+    'F9 \u2605\u2605 format=docx → 产物是真 ZIP（首两字节 PK），files[0].bytes == 磁盘大小',
+    'head=' + docxHead.toString('hex') + ' bytes=' + docxSize);
+  ok(pktBody.indexOf("require('../office/ooxml').buildDocx(") >= 0
+    && pktBody.indexOf("require('../office/mdblocks').mdToBlocks(") >= 0,
+    'F10 \u2605\u2605\u2605 docx 复用 office/ooxml.buildDocx + office/mdblocks.mdToBlocks（不写第二套 docx 生成 = 不造第二真源）');
+
+  // ---- 安全：越界先于落盘（一条非法 = 一个文件都不写） ----
+  const r4 = pack({ target: '../evil', fileName: '稿.txt', format: 'txt', text: 'x', letter: '' });
+  const escaped = fs.existsSync(path.join(libRoot, 'evil')) || fs.existsSync(path.join(TMP, 'evil'));
+  ok(r4 && r4.ok === false && Number(r4.code) === 403 && !escaped,
+    'F11 \u2605\u2605 target 含 `../` → 403 且库内外都没有产物（越界拒绝先于落盘）',
+    'code=' + (r4 && r4.code) + ' escaped=' + escaped);
+  const tRes = ['a/b', 'a\\b', '..', '.'].map((t) => pack({ target: t, fileName: '稿.txt', format: 'txt', text: 'x', letter: '' }));
+  ok(tRes.every((r) => r && r.ok === false && Number(r.code) === 403),
+    'F12 \u2605\u2605 target 含 `/` 或 `\\`（或就是 `.` / `..`）→ 403（名字必须是单段，不许借它越层）',
+    JSON.stringify(tRes.map((r) => r && r.code)));
+  const fRes = ['../x.txt', 'a/x.txt', 'a\\x.txt'].map((n) => pack({ target: '丁刊', fileName: n, format: 'txt', text: 'x', letter: '' }));
+  ok(fRes.every((r) => r && r.ok === false && Number(r.code) === 403),
+    'F13 \u2605\u2605 fileName 同上越界 → 403（文件名也不能带路径）',
+    JSON.stringify(fRes.map((r) => r && r.code)));
+  const r5 = pack({ target: '戊刊', fileName: '稿.pdf', format: 'pdf', text: 'x', letter: '' });
+  const r6 = pack({ target: '戊刊', fileName: '稿.txt', format: 'docx', text: 'x', letter: '' });
+  ok(r5 && Number(r5.code) === 400 && r6 && Number(r6.code) === 400,
+    'F14 format 不在白名单 / 与扩展名矛盾 → 400（不猜：写个真 docx 却叫 .txt 是在骗人）',
+    JSON.stringify({ pdf: r5 && r5.code, mismatch: r6 && r6.code }));
+
+  const skip = skipDirsOf(MAIN_SRC);
+  ok(skip.indexOf('投稿') >= 0,
+    'F15 \u2605\u2605\u2605 SKIP_DIRS 含 \'投稿\'（产物是输出物不是素材：进列表就污染文档池 / 周报骨架 / 关系图）',
+    JSON.stringify(skip));
+  ok(pktBody.length > 0 && pktBody.indexOf('scheduleIndex') < 0,
+    'F16 出包不触发索引（产物不该被当成新素材进索引）');
+  ok(PRELOAD_SRC.indexOf("novelSubmissionPacket: (args) => ipcRenderer.invoke('novel:submissionPacket', args)") >= 0,
+    'F17 preload 暴露 novelSubmissionPacket（渲染层经桥调用，不摸 ipcRenderer）');
+  const uiCode = codeOnly(SUBUI_REGION);
+  ok(uiCode.indexOf('revealInFolder(') >= 0 && uiCode.indexOf("'投稿/'") < 0 && uiCode.indexOf('"投稿/"') < 0,
+    'F18 \u2605\u2605 「打开产物目录」复用既有 workbench:reveal（revealInFolder），渲染层不自己拼 `投稿/`（目录由主进程给）');
+
+  // ---- 牙：变异方向按实现语义推 ----
+  hasTeeth('E8 出包只提示不落盘（点完什么都没生成，用户以为已经交出去了）',
+    (s) => {
+      const root = path.join(TMP, 'teeth8');
+      fs.mkdirSync(root, { recursive: true });
+      const r = packOf(s, root)({ target: '牙刊', fileName: '稿.txt', format: 'txt', text: '正文', letter: '' });
+      return !!(r && r.ok === true) && fs.existsSync(path.join(root, '投稿', '牙刊', '稿.txt'));
+    },
+    NOVEL_SRC, repAll(NOVEL_SRC, 'fs.writeFileSync(fileAbs, buf);', 'void (buf);'));
+
+  hasTeeth('E9 format=docx 时偷偷写 txt（产物叫 .docx 其实是纯文本，投稿系统打不开）',
+    (s) => {
+      const root = path.join(TMP, 'teeth9');
+      fs.mkdirSync(root, { recursive: true });
+      const r = packOf(s, root)({ target: '牙刊', fileName: '稿.docx', format: 'docx', text: '正文', letter: '' });
+      if (!r || r.ok !== true) return false;
+      let head = Buffer.alloc(0);
+      try { head = fs.readFileSync(path.join(root, '投稿', '牙刊', '稿.docx')).slice(0, 2); } catch (_) { return false; }
+      return head.length === 2 && head[0] === 0x50 && head[1] === 0x4b;
+    },
+    NOVEL_SRC, repAll(NOVEL_SRC,
+      "? require('../office/ooxml').buildDocx(require('../office/mdblocks').mdToBlocks(text))",
+      '? Buffer.from(text, \'utf8\')'));
+
+  hasTeeth('E10 target 里的 `../` 不被拒（产物跑出投稿目录，越界写到库根甚至库外）',
+    (s) => {
+      const root = path.join(TMP, 'teeth10');
+      fs.mkdirSync(root, { recursive: true });
+      const r = packOf(s, root)({ target: '../evil', fileName: '稿.txt', format: 'txt', text: 'x', letter: '' });
+      return !!(r && r.ok === false) && Number(r.code) === 403;
+    },
+    NOVEL_SRC, repAll(NOVEL_SRC, 'if (!isPlainName(target)) return fail(E.PATH_ESCAPE', 'if (false) return fail(E.PATH_ESCAPE'));
+
+  hasTeeth('E11 SKIP_DIRS 摘掉 \'投稿\'（产物被扫描器当素材：文档列表 / 周报数字凭空多一份）',
+    (s) => skipDirsOf(s).indexOf('投稿') >= 0,
+    MAIN_SRC, repAll(MAIN_SRC, ", '投稿'])", '])'));
+}
+
+// ==========================================================================
+// G. T-24 清单勾选持久化（v3.0 批 7a / REQ-2302）
+// ==========================================================================
+function gSection() {
+  section('G. T-24 清单勾选持久化（REQ-2302）：三维键 / _at / _doneAt 不清空 / 90 天惰性清理');
+  ok(S7 && S7.__ok === true,
+    'G0 批 7a 纯函数已导出（勾选持久化的全部逻辑都在纯函数区，可沙箱测）', (S7 && S7.__err) || '');
+  const keyOf = fn7('submissionChecksKey');
+  const k1 = keyOf('lib1', '甲刊', '正文/第1卷/001-楔子.md');
+  ok(k1 === 'lib1|甲刊|正文/第1卷/001-楔子.md',
+    'G1 \u2605\u2605 键 = `<libId>|<target>|<docRel>` 三维（同一家刊投两篇稿，勾选不能互相串）', String(k1));
+  ok(String(k1).split('|').length === 3,
+    'G2 键确实三段（只拿 target 做键 → 换一篇稿就复用上一篇的清单）', 'n=' + String(k1).split('|').length);
+
+  const withFn = fn7('submissionChecksWith');
+  const k2 = keyOf('lib1', '乙站', '正文/第1卷/001-楔子.md');
+  const t1 = 1000, t2 = 2000;
+  let m = withFn({}, k1, 'indent', true, t1) || {};
+  m = withFn(m, k2, 'quote', true, t2) || {};
+  const round = JSON.parse(JSON.stringify(m));
+  ok(round[k1] && round[k1].indent === true && round[k2] && round[k2].quote === true,
+    'G3 \u2605\u2605 勾选写进 settings 后能原样读回（JSON round-trip 两条都在 —— 刷新页面不会丢）',
+    JSON.stringify(Object.keys(round)));
+  ok(round[k1] && round[k1]._at === t1,
+    'G4 每条带 _at 时间戳（90 天惰性清理的唯一判据）', JSON.stringify(round[k1]));
+  const off = withFn(m, k1, 'indent', false, t2) || {};
+  ok(off[k1] && !('indent' in off[k1]),
+    'G5 取消勾选 = 删键（不在 settings 里留 `indent:false` 这种垃圾）', JSON.stringify(off[k1]));
+  const doneFn = fn7('submissionChecksMarkDone');
+  const done = doneFn(m, k1, t2) || {};
+  ok(done[k1] && done[k1]._doneAt === t2 && done[k1].indent === true,
+    'G6 \u2605\u2605\u2605 出包成功写 _doneAt 而**不清空勾选**（下次接着核同一份清单，不是从零开始）',
+    JSON.stringify(done[k1]));
+
+  const day = 24 * 3600 * 1000;
+  const now = 1000 * day;
+  const oldMap = {};
+  oldMap[keyOf('lib1', '老刊', 'a.md')] = { indent: true, _at: now - 91 * day };
+  oldMap[keyOf('lib1', '新刊', 'a.md')] = { indent: true, _at: now - 89 * day };
+  const pKeys = Object.keys(fn7('submissionChecksPrune')(oldMap, now) || {});
+  ok(pKeys.length === 1 && pKeys[0].indexOf('新刊') >= 0,
+    'G7 \u2605\u2605 惰性清理：_at 超 90 天的条目读时丢弃，89 天的留着', JSON.stringify(pKeys));
+  ok(Object.keys(oldMap).length === 2,
+    'G8 惰性清理**不改入参**（读路径不写盘 —— 只在内存里 prune，不悄悄替用户改 settings）');
+
+  const uiCode = codeOnly(SUBUI_REGION);
+  ok(uiCode.indexOf('persist({ submissionChecks:') >= 0 && !/settings\.submissionChecks\s*=[^=]/.test(uiCode),
+    'G9 \u2605\u2605 勾选走既有 persist → settings:set（零新增通道），且不直接给 settings 赋值');
+  const label = fn7('submissionChecksDoneLabel')(t2);
+  ok(typeof label === 'string' && label.indexOf('上次已出包') >= 0,
+    'G10 出包后 UI 显示「上次已出包（时间）」（看不出出没出过，用户就会重复出包）', String(label));
+  ok(uiCode.indexOf('重置清单') >= 0 && uiCode.indexOf('submissionChecksDrop(') >= 0,
+    'G11 「重置清单」入口存在且走纯函数 submissionChecksDrop（重置 = 删掉这一条三维键）');
+
+  hasTeeth('E12 勾选不持久化（后一次勾选把前一次覆盖掉 → 刷新即丢）',
+    (s) => {
+      const f = buildSandbox7a(s);
+      if (!f.__ok) return false;
+      const kk = (a, b, c) => f.submissionChecksKey(a, b, c);
+      let mm = f.submissionChecksWith({}, kk('lib1', '甲刊', 'a.md'), 'indent', true, 1);
+      mm = f.submissionChecksWith(mm, kk('lib1', '乙刊', 'b.md'), 'quote', true, 2);
+      const rt = JSON.parse(JSON.stringify(mm));
+      return !!(rt[kk('lib1', '甲刊', 'a.md')] && rt[kk('lib1', '甲刊', 'a.md')].indent === true
+        && rt[kk('lib1', '乙刊', 'b.md')] && rt[kk('lib1', '乙刊', 'b.md')].quote === true);
+    },
+    SUB_REGION, repAll(SUB_REGION,
+      'const out = submissionChecksClone(map);\n  const cur = Object.assign({}, out[key] || {});',
+      'const out = {};\n  const cur = Object.assign({}, out[key] || {});'));
+
+  hasTeeth('E13 出包成功把清单清空（用户看不到「这条已经核过了」，只能凭记忆重核一遍）',
+    (s) => {
+      const f = buildSandbox7a(s);
+      if (!f.__ok) return false;
+      const kk = f.submissionChecksKey('lib1', '甲刊', 'a.md');
+      const mm = f.submissionChecksWith({}, kk, 'indent', true, 1);
+      const dd = f.submissionChecksMarkDone(mm, kk, 2) || {};
+      return !!(dd[kk] && dd[kk]._doneAt === 2 && dd[kk].indent === true);
+    },
+    SUB_REGION, repAll(SUB_REGION,
+      'out[key] = Object.assign({}, out[key] || {}, { _doneAt: ts });',
+      'out[key] = { _doneAt: ts };'));
+}
+
+// ==========================================================================
 function finish() {
   try { if (TMP) fs.rmSync(TMP, { recursive: true, force: true }); } catch (_) { }
   console.log('\n----------------------------------------');
@@ -522,6 +811,8 @@ try {
   cSection();
   dSection();
   eSection();
+  fSection();
+  gSection();
   finish();
 } catch (e) {
   fail++;
