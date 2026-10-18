@@ -109,10 +109,10 @@ section('B. 三层优先级：override ?? 库级场景 ?? 全局默认（日常�
   X = makeSandbox(R, { sceneOverrides: {} }, [{ id: 'L1', scene: 'office' }]);
   ok(X && X.resolveSceneValue('L1', 'collapse') === null,
     '★ ②③层均缺席（collapse 批 1 为 null）→ 返回 null（调用方自行兜底）');
-  // B5 库 scene 非法 → 全局默认层 = 日常记录
+  // B5 库 scene 非法 → ② 层缺席（SCENE_DEFS 无此键）→ 全局层 = 日常记录
   X = makeSandbox(R, { sceneOverrides: {} }, [{ id: 'L2', scene: 'bogus' }]);
   ok(X && X.resolveSceneValue('L2', 'agent') === '记录助手',
-    '★ 库 scene 非法 → 归一 daily → 第③层全局默认（代码内置 = 日常记录，基线 §3.6）');
+    '★ 库 scene 非法 → ② 层缺席 → 第③层全局默认（代码内置 = 日常记录，基线 §3.6）');
   // B6 未知库 id（libraries 无此库）→ 同样回落全局默认
   X = makeSandbox(R, { sceneOverrides: {} }, []);
   ok(X && X.resolveSceneValue('nope', 'searchSort') === 'mtime',
@@ -139,7 +139,8 @@ section('C. override 只存合法 diff（非法剔除 / 空条目删除 / 判空
     '★ 首行判空：null → {}（防 Number(null)===0 类坑；数组/非对象同款守卫）');
   const S5 = { sceneOverrides: ['bad'] };
   const V = makeSandbox(R, S5, []);
-  ok(V && JSON.stringify(S5.sceneOverrides) === '{}', '数组形态 → {}（非双层对象一律重置）');
+  ok(V && V.normalizeSceneOverrides() === true && JSON.stringify(S5.sceneOverrides) === '{}',
+    '数组形态 → {}（非双层对象一律重置）');
 }
 
 // ---------- D. 写盘走 persist + 主进程双端归一 ----------

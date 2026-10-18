@@ -554,7 +554,11 @@ let settings = { theme: 'auto', fontSize: 16, lineHeight: 2, mode: 'preview', si
   aiPaneW: 380,                                                 // v2.16 M5-b1：一等栏展开态宽（px，钳制 [300,560]）
   // v2.18 M9（V18-10 悬浮球回归 · 路线 B）：真正的默认值由主进程 loadSettings 兜底下发，此处仅为 init 前的访问安全
   bubbleOn: true,                                               // 悬浮球总开关（默认开；「主题/外观」弹窗里可关）
-  bubblePos: null };                                            // 拖动位置记忆 { left, top }（视口坐标）| null = 默认右下角
+  bubblePos: null,                                              // 拖动位置记忆 { left, top }（视口坐标）| null = 默认右下角
+  // v3.0 T-03（REQ-2003）：场景 override —— 只存 diff 的双层对象 { [libId]: { [维度key]: value } }。
+  //   真默认由主进程 loadSettings 形状守卫兜底（照 cloudTrust 范式），此处仅为 init 前的访问安全；
+  //   归一（形状 + 逐键白名单）见 normalizeSceneOverrides，写盘只走 persist()。
+  sceneOverrides: {} };
 let libraries = [];
 let activeLibId = null;
 let tree = [];
@@ -791,6 +795,52 @@ function normalizeSceneValue(field, raw) {
   return dom.indexOf(raw) >= 0 ? raw : null;
 }
 /* V3_SCENE_DEFS_END */
+
+/* V3_SCENE_RESOLVE_BEGIN */
+// ===== v3.0 T-03（REQ-2003）：场景值三层回退 —— 单点出口 =====
+// 基线 §3.6：最终值 = 用户手改项（overrides） ?? 库级场景默认（SCENE_DEFS[library.scene]）
+//   ?? 全局默认（代码内置 = 日常记录）。批 1 只建解析器 + settings 归一，批 3 场景差异接线
+//   全部走 resolveSceneValue，**禁止第二套解析**（门禁 _check_v3_scene_fallback.js 钉唯一定义）。
+// ★ 写盘纪律：本区零 setTimeout / 零 saveTimer —— settings 落盘只走 persist()（合并去抖，
+//   _check_v219_b8.js:69 反向钉守「无第二 saveTimer」）。
+// normalizeSceneOverrides：sceneOverrides 形状守卫（首行判空，防 Number(null)===0 类坑）+
+//   逐库逐键白名单校验（normalizeSceneValue），非法键值剔除、空库条目整体删除 → 只存合法 diff。
+//   返回 true = 有变化（调用方须 persist 落盘）；false = 已干净（不触发无谓写盘）。
+function normalizeSceneOverrides() {
+  if (!settings.sceneOverrides || typeof settings.sceneOverrides !== 'object' || Array.isArray(settings.sceneOverrides)) {
+    settings.sceneOverrides = {};
+    return true;
+  }
+  let changed = false;
+  for (const libId of Object.keys(settings.sceneOverrides)) {
+    const m = settings.sceneOverrides[libId];
+    if (!m || typeof m !== 'object' || Array.isArray(m)) { delete settings.sceneOverrides[libId]; changed = true; continue; }
+    for (const k of Object.keys(m)) {
+      if (normalizeSceneValue(k, m[k]) === null) { delete m[k]; changed = true; }
+    }
+    if (!Object.keys(m).length) { delete settings.sceneOverrides[libId]; changed = true; }
+  }
+  return changed;
+}
+// resolveSceneValue(libId, key)：三层回退解析。
+//   ① override：settings.sceneOverrides[libId][key]（hasOwnProperty 只认自身键防原型链；值非法视同缺席）
+//   ② 库级：SCENE_DEFS[normalizeSceneKey(该库 scene)][key]（库不在册/scene 非法 → 归一 daily）
+//   ③ 全局：SCENE_DEFS.daily[key]（代码内置 = 日常记录，基线 §3.6）
+//   全部缺席（如 collapse 批 1 统一 null）→ 返回 null，调用方用自己的兜底（不接管）。
+function resolveSceneValue(libId, key) {
+  const ov = settings.sceneOverrides && settings.sceneOverrides[libId];
+  if (ov && Object.prototype.hasOwnProperty.call(ov, key)) {
+    const v = normalizeSceneValue(key, ov[key]);
+    if (v !== null) return v;
+  }
+  const lib = libraries.find((l) => l.id === libId) || null;
+  const def = lib ? SCENE_DEFS.find((s) => s.key === lib.scene) : null; // ② 层：scene 非法/库不在册 → 缺席
+  if (def && def[key] !== null && def[key] !== undefined) return def[key];
+  const base = SCENE_DEFS.find((s) => s.key === 'daily');
+  if (base && base[key] !== null && base[key] !== undefined) return base[key];
+  return null;
+}
+/* V3_SCENE_RESOLVE_END */
 
 // ===== 主题专属排版预设（02 §2.5）=====
 // 预设只动「正文字体 + 行宽 + 纸张居中」三个维度；字号/行距永远是用户全局值（F6）。
@@ -15877,6 +15927,9 @@ async function openHistoryPanel(rel) {
   // v2.18 M1：rail 当前功能标签归一（缺失/空/非空非法值 → 'docs'）——白名单取自 RAIL_TABS（本文件 rail 段，
   //   模块级 const，init() 在其后执行故已初始化）；M2 新增 tab 后自动纳入，无需改此处。旧数据无需迁移。
   if (!RAIL_TABS.some((t) => t.id === settings.sideTab)) settings.sideTab = 'docs';
+  // v3.0 T-03：场景 override 归一（形状守卫 + 逐键白名单，只存合法 diff）——有变化才写盘。
+  //   ★ 写盘必须走 persist()（合并去抖，禁第二 saveTimer，_check_v219_b8.js:69 反向钉）。
+  if (normalizeSceneOverrides()) persist({ sceneOverrides: settings.sceneOverrides });
   // v2.2 主进程通知（userData 迁移回退等）→ toast
   try { window.api.onAppNotice((msg) => toast(msg, true)); } catch (_) {}
   applyTheme();

@@ -703,6 +703,9 @@ function bootstrap() {
     //   阶段一（只读目录）**无写入点**，此处仅预置形状（空对象），避免阶段二接「启用」时再动 settings 归一路径。
     //   ★ 门禁钉住：云端下发的任何字段都不得写进这里 / 更不得写进 mcpGrants。
     if (!s.cloudTrust || typeof s.cloudTrust !== 'object' || Array.isArray(s.cloudTrust)) s.cloudTrust = {};
+    // v3.0 T-03（REQ-2003）：场景 override —— 与 cloudTrust 同款形状守卫（只存 diff 的双层对象）。
+    //   逐键白名单归一在渲染层 normalizeSceneOverrides（init 内，有变化走 persist 落盘）；主进程只保形状。
+    if (!s.sceneOverrides || typeof s.sceneOverrides !== 'object' || Array.isArray(s.sceneOverrides)) s.sceneOverrides = {};
     return s;
   }
 
