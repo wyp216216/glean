@@ -6,12 +6,12 @@
  *   · 卡头双形态：册内卡（L0/L1）用**紧贴标题的 `>` 引用块**；独立卡（L2）用 frontmatter
  *     → **一份解析器**，同一张卡两种形态解析结果必须逐字段相等
  *   · 层级约定与大纲一致：`#` 册名 / `##` 一张卡 / `###` 卡内子段
- *   · CARD_TYPES 白名单 7 类 + R-01（未知归 custom、原值保留 cardRaw）+ R-02（读原值不读兜底）
+ *   · CARD_TYPES 白名单 13 类（批 6a 原 7 类 + 批 7b 工作族 6 类）+ R-01（未知归 custom、原值保留 cardRaw）+ R-02（读原值不读兜底）
  *   · R-03：关系不写进卡头，一律靠正文 `[[双链]]`
  *   · 引用只写卡名 + 同作品内唯一（重名**报错不静默**）
  *
  * 覆盖：
- *   A  CARD_TYPES 白名单与归一（R-01 / R-02 / 别名 / 批 7 扩展点）
+ *   A  CARD_TYPES 白名单与归一（R-01 / R-02 / 别名 / 批 7b 工作族 6 类已落）
  *   B  卡头双形态等价（沙箱实跑，逐字段 + body 相等）
  *   C  三层体量识别（classifyCardFile + splitCards，`###` 不切）
  *   D  卡名唯一性（重名检出，报错不静默）
@@ -64,13 +64,15 @@ function loadCard() {
 try { CARD = loadCard(); } catch (e) { CARD = { err: String(e && e.message) }; }
 
 // ==========================================================================
-section('A. CARD_TYPES 白名单与归一（R-01 / R-02 / 别名 / 批 7 扩展点）');
+section('A. CARD_TYPES 白名单与归一（R-01 / R-02 / 别名 / 批 7b 工作族 6 类已落）');
 // ==========================================================================
 {
   const types = Array.isArray(CARD.CARD_TYPES) ? CARD.CARD_TYPES : [];
   const keys = types.map((t) => t.key);
-  ok(keys.join(',') === 'character,faction,place,item,system,event,custom',
-    'A1 §5.1 原文 7 类且顺序一致（character/faction/place/item/system/event/custom）', keys.join(','));
+  // v3.0 批 7b（REQ-2303）：7 → 13 —— 6 个工作族类（client/project/colleague/supplier/term/contract）
+  //   追加在 custom **之前**（custom 永远是兜底，必须在最后；顺序即契约，牙 F1 钉住）。
+  ok(keys.join(',') === 'character,faction,place,item,system,event,client,project,colleague,supplier,term,contract,custom',
+    'A1 §5.1 原文 7 类 + 批 7b 工作族 6 类，顺序一致（原 6 类不动 → 工作族 6 类 → custom 收尾）', keys.join(','));
   ok(types.every((t) => t && t.key && t.label), 'A2 每类都有 key + label（渲染层直接取 label，不另建映射表）');
 
   const d1 = CARD.cardTypeDef ? CARD.cardTypeDef('character') : null;
@@ -87,8 +89,12 @@ section('A. CARD_TYPES 白名单与归一（R-01 / R-02 / 别名 / 批 7 扩展�
     'A6 空值归 custom 且 raw 为空（不把 undefined 伪装成「其他」）', JSON.stringify(d4));
   ok(/R-02/.test(CARD_REGION) && /读原值/.test(CARD_REGION),
     'A7 ★ R-02 写进代码注释：归一读原值、不用 `map[k] \\|\\| 其他` 伪装缺 key');
-  ok(/批 7/.test(CARD_REGION) && /client/.test(CARD_REGION) && /contract/.test(CARD_REGION),
-    'A8 批 7 工作族 6 类扩展点已标注（client/project/colleague/supplier/term/contract），本批不加');
+  // v3.0 批 7b：占位断言按约翻转（批 7 只标注「本批不加」→ 批 7b 已加）。
+  //   做法照批 5 的先例（0c0f486）：判据从「注释里有预留字样」改成「白名单里真有这 6 个键」。
+  const workKeys = ['client', 'project', 'colleague', 'supplier', 'term', 'contract'];
+  ok(workKeys.every((k) => keys.indexOf(k) >= 0) && /批 7b/.test(CARD_REGION) && /已加/.test(CARD_REGION),
+    'A8 批 7 工作族 6 类已落进白名单（client/project/colleague/supplier/term/contract），注释按约翻转为「批 7b 已加」',
+    workKeys.filter((k) => keys.indexOf(k) < 0).join(',') || '6 类齐备');
   ok(/R-03/.test(CARD_REGION) && /关系不写进卡头/.test(CARD_REGION.replace(/\s/g, '')),
     'A9 ★ R-03 写进代码注释：关系不写进卡头，一律靠正文 [[双链]]');
 }
@@ -428,7 +434,7 @@ section('H. 有牙自证（变异必须翻红）');
   hasTeeth('A1 白名单删掉 place（地点类卡全落 custom）',
     (s) => {
       const fn = new Function(s + '\nreturn CARD_TYPES;')();
-      return fn.map((t) => t.key).indexOf('place') >= 0 && fn.length === 7;
+      return fn.map((t) => t.key).indexOf('place') >= 0 && fn.length === 13;
     },
     CARD_REGION, repAll(CARD_REGION, "{ key: 'place', label: '地点' },", ''));
 

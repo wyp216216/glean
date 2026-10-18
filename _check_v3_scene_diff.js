@@ -146,8 +146,14 @@ section('B. 沙箱实跑：六场景逐格对齐 §3.5.4 矩阵（H2~H6 + 软差
   ok(h2ok, '★ H2 typeKeys 六场景逐格对齐矩阵', h2bad);
 
   // H3 cardTypes
-  const expH3 = { daily: '', collect: '', office: 'term,client', project: 'project,task,colleague',
-    conference: 'meeting,action', write: 'character,faction,location,item' };
+  //   v3.0 批 7b（REQ-2303）：矩阵三格按裁决收紧 —— 悬空键清空（悬空键 → cardTypeDef 归 custom
+  //   → sceneCardPool 按 key 去重 → 整池塌成一项「其他」）。逐条理由：
+  //     · project 去掉 task      —— A2 的任务是**文件结构**（里程碑→任务→交付物），不是卡片类型
+  //     · conference 去掉 meeting —— meeting 已是文档类型（typeKeys 里有），占两个层级会混淆
+  //     · conference 去掉 action  —— 等 B2（REQ-2401 行动项）做任务卡时再加回来
+  //   空 cardTypes 仍是既有设计：回落 CARD_TYPES 全集（sceneCardPool 的 if (!pool.length) 分支）。
+  const expH3 = { daily: '', collect: '', office: 'term,client', project: 'project,colleague',
+    conference: '', write: 'character,faction,location,item' };
   let h3ok = true, h3bad = '';
   for (const k of Object.keys(expH3)) {
     const X = pick(k);

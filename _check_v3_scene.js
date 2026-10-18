@@ -94,8 +94,14 @@ section('A. 落点与切片安全');
   //     + 清单「最终文件名」行 `{ key: 'fileNameFinal', … }` 1 = 14 → 45 + 14 = 59。
   //     （这两张表是**数据不是分支**，正是 D5「零 kind 硬编码」的前提；数错就是漏表）
   //   （口径收紧不变：新增合法 key 对象须同步本数，防止「key 误增」被静默吞掉）
-  ok((RNC.match(/key: '/g) || []).length === 59,
-    '★ 全文 key: \u0027 计数 === 59（TYPE_DEFS 4 + SCENE_DEFS 6 + SCENE_FAMILIES 3 + 批 6a CARD_TYPES 7 + CUSTOM 1 + 批 6c 投稿五分类 5 + 格式规则 7 + 清单条目 1 + 最终文件名行 1，收紧钉）',
+  //   ★ 批 7b（REQ-2303）工作族 6 类落进 CARD_TYPES：character/faction/place/item/system/event 之后、
+  //     custom 之前 → CARD_TYPES 7 → 13，总数 59 → 65（+6，**纯新增**，无一处 key 对象被合并或删除）。
+  //     ★ 口径诚实说明：上面那串是「批 6a 以来的增量台账」而不是全量拆解（全量 59 里另有若干
+  //       历史区的 key 对象未逐项列出）。本批只按**增量口径**收紧：59 + 6 = 65，牙 F1 钉顺序、
+  //       本数钉条数，两条一起才能挡住「加了一类却改了另一类」。
+  //   （口径收紧不变：新增合法 key 对象须同步本数，防止「key 误增」被静默吞掉）
+  ok((RNC.match(/key: '/g) || []).length === 65,
+    '★ 全文 key: \u0027 计数 === 65（批 6c 收口 59 + 批 7b CARD_TYPES 新增 6 类；增量台账见上行注释，收紧钉）',
     'n=' + (RNC.match(/key: '/g) || []).length);
 }
 

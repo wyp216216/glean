@@ -57,13 +57,18 @@ function extractLegacy() {
   return new Function(code + '\nreturn TEMPLATES;')();
 }
 const LEGACY = extractLegacy();
+// v3.0 批 7b（REQ-2304 A2 计划层）：内置兜底多了一层 `templates/plans/*.md`（数据不是代码，
+//   与 templates/submissions 同口径）。★ 它**不进** BUILTIN_AI_TEMPLATES（那个常量仍是 8 套，
+//   `_` 口径不变），而是由 templates/index.js 的 builtinPlans() 读盘并入 builtins()。
+//   故「无任何模板目录时的总条数」口径迁移：LEGACY + 8 → LEGACY + 8 + PLAN_N（纯新增）。
+const PLAN_N = 2;
 
 (async () => {
   console.log('v2.12 三层模板体系核验');
   console.log('='.repeat(66));
 
   /* ======================= 一、内嵌兜底清单 ======================= */
-  section('一、内嵌兜底层（内容摘抄 7 + AI 文档 8）');
+  section('一、内嵌兜底层（内容摘抄 7 + AI 文档 8 + 批 7b 计划层 ' + PLAN_N + '）');
   // v3.0 批 6a（REQ-2205）：内容摘抄类兜底 7 → 8（新增「设定卡」模板，scene: write）。
   //   只增不改：本条守的是「main.js TEMPLATES 数量」这个结构事实，随本批新增一次性 +1。
   ok(Array.isArray(LEGACY) && LEGACY.length === 8, 'main.js TEMPLATES 为 8 套（内容摘抄类 7 + 批 6a 设定卡）', '实测 ' + (LEGACY ? LEGACY.length : 'n/a'));
@@ -140,8 +145,8 @@ const LEGACY = extractLegacy();
   const listed = engine.list();
   const byId = {}; listed.forEach((t) => { byId[t.id] = t; });
 
-  const expectLen = LEGACY.length + 8 + 3; // 内置 + user-only + my-card + broken
-  ok(listed.length === expectLen, '合并后总数 = 内置 15 + 用户级/项目级新增 3 = ' + expectLen, '实测 ' + listed.length);
+  const expectLen = LEGACY.length + 8 + PLAN_N + 3; // 内置 + 批 7b 计划层 + user-only + my-card + broken
+  ok(listed.length === expectLen, '合并后总数 = 内置 ' + (LEGACY.length + 8 + PLAN_N) + ' + 用户级/项目级新增 3 = ' + expectLen, '实测 ' + listed.length);
   ok(byId['my-card'] && byId['my-card'].source === 'project', '同名 id 项目级覆盖用户级（my-card → source=project）', byId['my-card'] && byId['my-card'].name);
   ok(byId['blank'] && byId['blank'].source === 'project' && byId['blank'].name === '项目·空白文档',
     '同名 id 项目级覆盖内置（blank → 项目覆盖生效）', byId['blank'] && byId['blank'].name);
@@ -227,7 +232,7 @@ const LEGACY = extractLegacy();
   section('五、向后兼容：老库无模板目录时与旧实现一致');
   const legacyEngine = createTemplates({ legacyTemplates: LEGACY, activeLib: () => null, userDataDir: () => path.join(os.tmpdir(), 'v212-nope-' + Date.now()), diag: () => {} });
   const legacyList = legacyEngine.list();
-  ok(legacyList.length === LEGACY.length + 8, '无任何模板目录时 = 内置 15 套', '实测 ' + legacyList.length);
+  ok(legacyList.length === LEGACY.length + 8 + PLAN_N, '无任何模板目录时 = 内置 ' + (LEGACY.length + 8 + PLAN_N) + ' 套（15 + 批 7b 计划层 ' + PLAN_N + '）', '实测 ' + legacyList.length);
   ok(legacyList.every((t) => t.source === 'builtin'), '无任何模板目录时来源全为 builtin');
   ok(legacyList.every((t) => ['id', 'name', 'desc', 'icon', 'type', 'category', 'source', 'variables', 'degraded'].every((k) => k in t)),
     '每项字段集齐（旧 5 字段 + v2.12 4 追加字段）');
@@ -282,7 +287,7 @@ const LEGACY = extractLegacy();
   hasTeeth('main.js 无 path/* 序列', (s) => !/\.glean-templates\/\*|\/templates\/\*/.test(s), M, M + '\n// drop <库>/.glean-templates/*.md here\n');
   hasTeeth('零新增解析依赖', (s) => !/require\(\s*['"](gray-matter|js-yaml|yaml|front-matter)['"]\s*\)/.test(s), IDX, IDX + "\nconst g = require('gray-matter');\n");
   hasTeeth('内置 AI 模板 8 套', (s) => (s.match(/id: 'ai-/g) || []).length === 8, BLD, BLD.replace("id: 'ai-skill'", "id: 'zskill'"));
-  hasTeeth('合并总数 = 内置 + 文件层新增', (o) => o.length === LEGACY.length + 8 + 3,
+  hasTeeth('合并总数 = 内置 + 文件层新增', (o) => o.length === LEGACY.length + 8 + PLAN_N + 3,
     listed, listed.filter((t) => t.source === 'builtin'));
   hasTeeth('项目级覆盖用户级', (o) => o['my-card'] && o['my-card'].source === 'project',
     byId, (() => { const c = Object.assign({}, byId); c['my-card'] = Object.assign({}, byId['my-card'], { source: 'user' }); return c; })());
