@@ -2651,6 +2651,13 @@ async function loadLibraries() {
     libSelect.appendChild(opt);
   }
   if (activeLibId) libSelect.value = activeLibId;
+  // v3.0 T-02（REQ-2002）：下拉尾部常驻「新建库…」入口 —— 动态 option（不动 index.html，
+  //   _check_v216_topbar.js 的左区结构连续性钉 / _check_v216_m4a.js 的 .tb-sep 计数零翻红）。
+  //   '__newlib__' 是哨兵值，change 处理器先拦截再进切库流程；选择后回弹当前库。
+  const newLibOpt = document.createElement('option');
+  newLibOpt.value = '__newlib__';
+  newLibOpt.textContent = '＋ 新建库…';
+  libSelect.appendChild(newLibOpt);
   // v2.18 M2：库列表变化（启动 / 加库 / 移库）后同步 rail 顶部库入口首字（#rail-lib，与 #lib-select 同源）。
   //   renderActivityRail 内 `if (!railEl) return` 自守；此处调用时 railEl 已初始化（模块级 const）。
   renderActivityRail();
@@ -2716,7 +2723,61 @@ async function switchLibrary(id) {
   if (recentPaneShown) renderRecentPane(); // v2.18 T4：切库后两区按新 activeLibId 重新过滤显示
   return true;
 }
+/* V3_LIB_NEWLIB_BEGIN */
+// ===== v3.0 T-02（REQ-2002）：新建文档库（最小对话框：名称 + 六场景） =====
+// 取舍（批 1 最小侵入路径）：渲染层无目录选择通道 → 只收「名称 + 场景」，parentPath 省略由主进程
+//   回落「当前活动库同级；无活动库则 userData/libraries」。批 2 T-04 重做切换器 UI 时再议目录选择。
+//   场景下拉遍历 SCENE_DEFS（单一真源）；返回值过 normalizeSceneKey（渲染层归一，主进程白名单双端兜底）。
+function askNewLibrary() {
+  const body = document.createElement('div');
+  const lbl = document.createElement('div');
+  lbl.textContent = '库场景（决定工作台布局与默认项，之后可改）';
+  const sel = document.createElement('select');
+  for (const s of SCENE_DEFS) {
+    const o = document.createElement('option');
+    o.value = s.key;
+    o.textContent = s.label;
+    sel.appendChild(o);
+  }
+  body.appendChild(lbl);
+  body.appendChild(sel);
+  return openModal({
+    title: '新建文档库',
+    message: '输入库名并选择场景：',
+    input: true,
+    value: '',
+    okText: '创建',
+    body: body,
+    onOk: () => {
+      const name = el('modal-input').value.trim();
+      if (!name) { toast('请输入库名', true); return undefined; } // undefined = 校验未过，弹层保持打开
+      return { name: name, scene: normalizeSceneKey(sel.value) };
+    },
+  });
+}
+/* V3_LIB_NEWLIB_END */
+
 libSelect.addEventListener('change', async () => {
+  // v3.0 T-02：「新建库…」哨兵项拦截 —— 不进切库流程，走创建对话框；取消/失败回弹当前库
+  if (libSelect.value === '__newlib__') {
+    libSelect.value = activeLibId || '';
+    if (!(await guardDirty())) return;
+    const created = await askNewLibrary();
+    if (!created) return;
+    const res = await window.api.addLibrary({ create: { name: created.name, scene: created.scene } });
+    if (!res || !res.ok) { toast((res && res.error) || '新建库失败', true); return; }
+    if (res.reused) { toast('同名目录已在库列表中，已切换过去'); }
+    activeLibId = res.activeId;
+    await loadLibraries();
+    currentRel = null;
+    expanded.clear();
+    await refresh();
+    autoExpandRootDirs();
+    renderTree();
+    if (flatFiles.length) await openFile(resolveInitialFile(), true);
+    if (!res.reused) toast('已新建文档库「' + created.name + '」');
+    return;
+  }
   const done = await switchLibrary(libSelect.value);
   if (!done) libSelect.value = activeLibId; // 放弃切库（guardDirty 取消）→ 下拉回弹到当前库
 });

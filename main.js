@@ -903,17 +903,73 @@ function bootstrap() {
     return findLib(settings.activeLibraryId);
   }
 
+  // ---------- v3.0 T-02：场景 key 白名单（与 renderer.js SCENE_DEFS 六键同源；漂移由 _check_v3_libscene.js 红） ----------
+  const LIB_SCENE_KEYS = ['daily', 'collect', 'office', 'project', 'conference', 'write'];
+
   ipcMain.handle('library:list', () => ({
     libraries: settings.libraries.map((l) => ({
       id: l.id,
       name: l.name,
       path: l.path,
       exists: fs.existsSync(l.path),
+      // v3.0 T-02（REQ-2002）：库场景投影——缺字段/非法值回落 'daily'（边界 8：老库/外部同步库不报错）。
+      //   白名单与 renderer.js SCENE_DEFS 六键同源，门禁 _check_v3_libscene.js 钉两侧逐一同序。
+      scene: LIB_SCENE_KEYS.indexOf(l.scene) >= 0 ? l.scene : 'daily',
     })),
     activeId: settings.activeLibraryId,
   }));
 
-  ipcMain.handle('library:add', async () => {
+  // v3.0 T-02：新建库骨架（零新机制，纯 fs 直写；不引模板引擎 / 不触发索引以外的任何链路）
+  function writeLibSkeleton(dir) {
+    const files = [
+      ['作品.md', '# 作品\n\n'],
+      ['大纲.md', '# 大纲\n\n'],
+      ['设定.md', '# 设定\n\n'],
+    ];
+    for (const [nm, content] of files) {
+      try { fs.writeFileSync(path.join(dir, nm), content, 'utf-8'); } catch (err) { diag('骨架写入失败（忽略）: ' + nm + ' ' + err.message); }
+    }
+    try { fs.mkdirSync(path.join(dir, '正文'), { recursive: true }); } catch (err) { diag('骨架建目录失败（忽略）: 正文 ' + err.message); }
+    try {
+      fs.mkdirSync(path.join(dir, 'glean-ai'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'glean-ai', 'README.md'),
+        // ★ 文案里禁止出现 "/*" 序列（如 agents/*.md）：jsNC 类注释剥离会把 "/*" 当块注释开头，
+        //   一路吞到下一个 "*/"，连 IPC 注册行都会被吞掉 → handle 计数门禁翻红（本批实测踩坑）。
+        '# glean-ai\n\n本目录存放 AI 代理与技能（agents 目录的 .md 与 skills/<名>/SKILL.md）。\n', 'utf-8');
+    } catch (err) { diag('骨架写入失败（忽略）: glean-ai ' + err.message); }
+  }
+
+  ipcMain.handle('library:add', async (_e, opts) => {
+    /* V3_LIBADD_CREATE_BEGIN */
+    // v3.0 T-02（REQ-2002）：可选 create 分支 —— { create: { parentPath?, name, scene? } }。
+    //   ★ 零参调用（不传 opts）走下方既有「弹目录选择器」路径，行为逐字节不变
+    //     （smoke.test.js / _check_v28.js / _probe_v29_view.js 三处无参调用依赖，门禁 _check_v3_libscene.js A2 段守住）。
+    //   parentPath 省略 → 回落「当前活动库同级目录；无活动库则 userData/libraries」（批 1 最小侵入取舍，
+    //     渲染层无目录选择通道；批 2 T-04 重做切换器 UI 时如需目录选择再升级）。
+    if (opts && opts.create && opts.create.name) {
+      const v = validateName(opts.create.name);
+      if (!v.ok) return { ok: false, error: v.error };
+      const name = v.name;
+      const parentPath = (opts.create.parentPath && String(opts.create.parentPath).trim())
+        || (activeLib() ? path.dirname(activeLib().path) : path.join(app.getPath('userData'), 'libraries'));
+      const target = path.join(parentPath, name);
+      const dup = settings.libraries.find((l) => path.resolve(l.path) === path.resolve(target));
+      if (dup) {
+        settings.activeLibraryId = dup.id;
+        saveSettings();
+        return { ok: true, activeId: dup.id, reused: true };
+      }
+      try { fs.mkdirSync(target, { recursive: true }); } catch (err) { return { ok: false, error: '创建目录失败: ' + err.message }; }
+      writeLibSkeleton(target);
+      const scene = LIB_SCENE_KEYS.indexOf(opts.create.scene) >= 0 ? opts.create.scene : 'daily';
+      const lib = { id: 'lib-' + Date.now(), name: name, path: target, scene: scene };
+      settings.libraries.push(lib);
+      settings.activeLibraryId = lib.id;
+      saveSettings();
+      scheduleIndex(lib); // 新库立即入索引（与零参路径同口径）
+      return { ok: true, activeId: lib.id, created: true };
+    }
+    /* V3_LIBADD_CREATE_END */
     const res = await dialog.showOpenDialog(win, {
       title: '选择一个文件夹作为文档库',
       properties: ['openDirectory'],

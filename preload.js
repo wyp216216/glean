@@ -7,7 +7,9 @@ contextBridge.exposeInMainWorld('api', {
 
   // 库
   listLibraries: () => ipcRenderer.invoke('library:list'),
-  addLibrary: () => ipcRenderer.invoke('library:add'),
+  // v3.0 T-02：addLibrary 可选参透传 { create: { parentPath?, name, scene? } }；
+  //   零参调用（不传 opts）与升级前完全一致（仍走主进程弹目录选择器路径）。
+  addLibrary: (opts) => ipcRenderer.invoke('library:add', opts),
   removeLibrary: (id) => ipcRenderer.invoke('library:remove', id),
   setActiveLibrary: (id) => ipcRenderer.invoke('library:setActive', id),
   renameLibrary: (id, name) => ipcRenderer.invoke('library:rename', id, name),
