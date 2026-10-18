@@ -24,6 +24,10 @@ body[data-theme='paper'] {
   --quote-bg: rgba(146, 102, 60, 0.06);
   --danger-bg: rgba(180, 69, 58, 0.12);
   --shadow: rgba(0, 0, 0, 0.15);
+  /* v2.19.1 悬浮球立体感（意见②）：受光面顶部 1px 内高光。与 --shadow 成对的「受光」语义 token，
+     18 套主题各配：浅色组 0.65、深色组 0.22（深色压弱防刺眼白边）。消费方：.bubble-ball / .bubble-item
+     的 inset box-shadow。新增立体感效果一律用它，禁在组件段写字面色值（M9 段门禁口径）。 */
+  --highlight: rgba(255, 255, 255, 0.65);
   /* 滚动条：thumb 由各主题按需覆盖；不覆盖则回落 --text-dim（每套色板都有，保证 15 套主题
      都不会出现"系统默认灰条"这种跳色）。track 恒为透明，交给 --bg 透出。 */
   --scrollbar-thumb: var(--text-dim);
@@ -78,6 +82,7 @@ body[data-theme='dark'] {
   --quote-bg: rgba(201, 143, 86, 0.1);
   --danger-bg: rgba(217, 112, 95, 0.16);
   --shadow: rgba(0, 0, 0, 0.5);
+  --highlight: rgba(255, 255, 255, 0.22);
   --warning: #EDC06B;
   --warning-bg: rgba(224, 169, 62, 0.16);
   /* v2.18 M4：diff 语义变量暗色组覆盖（亮绿 / 珊瑚红 —— 暗底须用亮色文字）
@@ -103,6 +108,7 @@ body[data-theme='sepia'] {
   --quote-bg: rgba(150, 95, 40, 0.07);
   --danger-bg: rgba(180, 69, 58, 0.12);
   --shadow: rgba(0, 0, 0, 0.15);
+  --highlight: rgba(255, 255, 255, 0.65);
 }
 
 /* 护眼绿：低刺激，久看不累 */
@@ -119,6 +125,7 @@ body[data-theme='green'] {
   --quote-bg: rgba(70, 118, 85, 0.09);
   --danger-bg: rgba(179, 74, 60, 0.12);
   --shadow: rgba(0, 0, 0, 0.14);
+  --highlight: rgba(255, 255, 255, 0.65);
 }
 
 /* 青瓷：冷调青灰 */
@@ -135,6 +142,7 @@ body[data-theme='celadon'] {
   --quote-bg: rgba(45, 119, 127, 0.08);
   --danger-bg: rgba(180, 69, 58, 0.12);
   --shadow: rgba(0, 0, 0, 0.14);
+  --highlight: rgba(255, 255, 255, 0.65);
 }
 
 /* 暮蓝：低亮冷蓝，夜间护眼 */
@@ -151,6 +159,7 @@ body[data-theme='night'] {
   --quote-bg: rgba(111, 154, 224, 0.12);
   --danger-bg: rgba(224, 123, 107, 0.16);
   --shadow: rgba(0, 0, 0, 0.5);
+  --highlight: rgba(255, 255, 255, 0.22);
   --warning: #EDC06B;
   --warning-bg: rgba(224, 169, 62, 0.16);
 }
@@ -169,6 +178,7 @@ body[data-theme='ink'] {
   --quote-bg: rgba(201, 162, 39, 0.12);
   --danger-bg: rgba(224, 92, 74, 0.16);
   --shadow: rgba(0, 0, 0, 0.6);
+  --highlight: rgba(255, 255, 255, 0.22);
   --warning: #EDC06B;
   --warning-bg: rgba(224, 169, 62, 0.16);
 }
@@ -199,6 +209,7 @@ body[data-theme='songyan'] {
   --quote-bg: rgba(255, 133, 96, 0.09);
   --danger-bg: rgba(240, 133, 106, 0.17);
   --shadow: rgba(0, 0, 0, 0.5);
+  --highlight: rgba(255, 255, 255, 0.22);
   --warning: #EDC06B;
   --warning-bg: rgba(224, 169, 62, 0.16);
 }
@@ -219,6 +230,7 @@ body[data-theme='sujuan'] {
   --quote-bg: rgba(20, 106, 150, 0.07);
   --danger-bg: rgba(180, 69, 58, 0.12);
   --shadow: rgba(0, 0, 0, 0.14);
+  --highlight: rgba(255, 255, 255, 0.65);
 }
 
 /* 宫墙暮雪（暗）：绛紫底 · 象牙白字 · 赤金点睛
@@ -238,6 +250,7 @@ body[data-theme='gongqiang'] {
   --quote-bg: rgba(212, 168, 67, 0.1);
   --danger-bg: rgba(238, 122, 110, 0.16);
   --shadow: rgba(0, 0, 0, 0.5);
+  --highlight: rgba(255, 255, 255, 0.22);
   --warning: #EDC06B;
   --warning-bg: rgba(224, 169, 62, 0.16);
 }
@@ -259,6 +272,7 @@ body[data-theme='yuguo'] {
   --quote-bg: rgba(31, 111, 104, 0.07);
   --danger-bg: rgba(180, 69, 58, 0.12);
   --shadow: rgba(0, 0, 0, 0.14);
+  --highlight: rgba(255, 255, 255, 0.65);
 }
 
 /* 敦煌飞天（暗）：赭褐底 · 胡粉字 · 朱膘点睛
@@ -279,6 +293,7 @@ body[data-theme='dunhuang'] {
   --quote-bg: rgba(232, 134, 92, 0.1);
   --danger-bg: rgba(224, 128, 128, 0.17);
   --shadow: rgba(0, 0, 0, 0.5);
+  --highlight: rgba(255, 255, 255, 0.22);
   --warning: #EDC06B;
   --warning-bg: rgba(224, 169, 62, 0.16);
 }
@@ -301,6 +316,7 @@ body[data-theme='songci'] {
   --quote-bg: rgba(74, 91, 106, 0.08);
   --danger-bg: rgba(150, 81, 63, 0.13);
   --shadow: rgba(0, 0, 0, 0.15);
+  --highlight: rgba(255, 255, 255, 0.65);
 }
 
 /* 桃夭灼灼（亮）：退红底 · 紫檀字 · 桃红点睛
@@ -321,6 +337,7 @@ body[data-theme='taoyao'] {
   --quote-bg: rgba(168, 58, 74, 0.07);
   --danger-bg: rgba(149, 48, 63, 0.12);
   --shadow: rgba(0, 0, 0, 0.14);
+  --highlight: rgba(255, 255, 255, 0.65);
 }
 
 /* 星汉灿烂（暗）：玄色底 · 月白字 · 赤金点睛
@@ -340,6 +357,7 @@ body[data-theme='xinghan'] {
   --quote-bg: rgba(212, 168, 67, 0.11);
   --danger-bg: rgba(222, 122, 102, 0.17);
   --shadow: rgba(0, 0, 0, 0.55);
+  --highlight: rgba(255, 255, 255, 0.22);
   --warning: #EDC06B;
   --warning-bg: rgba(224, 169, 62, 0.16);
 }
@@ -361,6 +379,7 @@ body[data-theme='mo'] {
   --quote-bg: rgba(216, 210, 196, 0.08);
   --danger-bg: rgba(232, 117, 106, 0.15);
   --shadow: rgba(0, 0, 0, 0.7);
+  --highlight: rgba(255, 255, 255, 0.22);
   --warning: #E0A93E;
   --warning-bg: rgba(224, 169, 62, 0.16);
 }
@@ -377,6 +396,7 @@ body[data-theme='zhi'] {
   --quote-bg: rgba(68, 64, 58, 0.06);
   --danger-bg: rgba(180, 69, 58, 0.12);
   --shadow: rgba(0, 0, 0, 0.12);
+  --highlight: rgba(255, 255, 255, 0.65);
   --warning: #7A5000;
   --warning-bg: rgba(199, 138, 0, 0.12);
 }
@@ -393,6 +413,7 @@ body[data-theme='yan'] {
   --quote-bg: rgba(87, 83, 78, 0.06);
   --danger-bg: rgba(168, 64, 47, 0.12);
   --shadow: rgba(0, 0, 0, 0.14);
+  --highlight: rgba(255, 255, 255, 0.65);
   --warning: #7A5000;
   --warning-bg: rgba(199, 138, 0, 0.12);
 }
@@ -5078,7 +5099,7 @@ body[data-reduced-motion] .ai-tool[data-state='call'] .ai-tool-state-ico { anima
    · 命名刻意**不复用 `fab` 词干**（旧悬浮球整族于 v2.16 M5-a 退役，多处门禁把守「源码零 fab* 标识符」，
      故本条注释也**不写带井号的旧 id**，免得被那些按原文扫描的反向钉误判）。
    · 几何：球 40px 贴右下角 22/26（与旧悬浮球同位，见交付包 §8 偏离登记）；
-     环容器 340×340 **以球心为中心**（left/top 50% + 负 margin 半个边长），条目按
+     环容器 260×260 **以球心为中心**（left/top 50% + 负 margin 半个边长），条目按
      --a(角度, JS 写) / --r(半径, CSS 侧) 绕**球心**扇形展开；扇向由 renderer 的
      bubbleAxisAngle() 方位自适应（朝视口中心，张角 180°，B2 单元2），故容器必须**整圈**覆盖条目。
      ★ 半径/尺寸是**CSS 侧几何**，JS 只写 --a —— 不把几何常量落回 JS（旧悬浮球那套 JS 几何常量
@@ -5105,19 +5126,38 @@ body[data-zen='on'] #bubble { display: none; }
   padding: 0;
   border-radius: 50%;
   border: 1px solid var(--line);
-  background: var(--accent);
+  /* v2.19.1 立体感：顶部受光（--highlight 主题变量区每套已给值）→ 微渐变让球「鼓」起来 */
+  background: linear-gradient(180deg,
+              color-mix(in srgb, var(--accent) 84%, var(--highlight)) 0%,
+              var(--accent) 62%);
   color: var(--on-accent);
   font-size: 15px;
   line-height: 1;
   opacity: 0.5;
   cursor: grab;
-  box-shadow: 0 2px 10px var(--shadow);
+  box-shadow: 0 6px 16px var(--shadow),
+              0 2px 4px var(--shadow),
+              inset 0 1px 0 var(--highlight); /* v2.19.1 意见②：双层投影 + 顶部 1px 内高光（token 派生，零字面色） */
   user-select: none;
   touch-action: none; /* 指针拖动手势 */
+  /* ★ transition 不含 box-shadow（全仓红线 E5/C-12：阴影走静态分层，不做过渡）——
+     抬升/按压的动效由 transform 过渡承担，投影随状态直接切换。 */
   transition: opacity var(--motion-fast) var(--ease-out),
               transform var(--motion-fast) var(--ease-out);
 }
-.bubble-ball:hover { opacity: 1; transform: scale(1.06); }
+/* hover 抬升：放大 + 投影加深拉远（「浮得更高」）；active 按压在下方单独给 */
+.bubble-ball:hover {
+  opacity: 1;
+  transform: scale(1.06);
+  box-shadow: 0 10px 24px var(--shadow),
+              0 3px 8px var(--shadow),
+              inset 0 1px 0 var(--highlight);
+}
+/* 按压反馈：贴回桌面 → 投影收短变实（立体感闭环：静止 → 抬起 → 按下） */
+.bubble-ball:active {
+  box-shadow: 0 1px 3px var(--shadow),
+              inset 0 1px 0 var(--highlight);
+}
 .bubble-ball:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* 拖动跟手：禁过渡 + 抓手光标（同 #ai-pane.ai-dragging 口径） */
 #bubble.dragging .bubble-ball { cursor: grabbing; transform: scale(0.94); transition: none; }
@@ -5137,40 +5177,41 @@ body[data-zen='on'] #bubble { display: none; }
   50% { opacity: 0.45; }
 }
 
-/* 动作环（命中盒）：条目由 transform 甩到半径 132 外，**容器必须把条目整圈包住**，否则
+/* 动作环（命中盒）：条目由 transform 甩到半径 92 外，**容器必须把条目整圈包住**，否则
    transform 后的条目落在容器盒之外 → 真实鼠标点击落不到条目上（v2.18 M9 实测过 0×0 容器
    被裁出命中测试；只盖住半个方向同样会漏）。
    ★ 原点必须 = 球心：容器以球心为中心**对称**撑大 —— left/top 50% 落在 #bubble(40×40) 的中心，
      再由负 margin 各回半个边长 → 盒中心恰为球心。
-     边长 = 2×(半径 132 + 条目半宽 19 + 余量 19) = 340px。B2 单元2 的扇向是**方位自适应**的，
+     边长 = 2×(半径 92 + 条目半宽 19 + 余量 19) = 260px。B2 单元2 的扇向是**方位自适应**的，
      不能只顾左上，故必须整圈覆盖。
    ★ 更正（v2.19 实机截图暴露的既存缺陷）：早前注释「right/bottom 归零 → 左上角自动落在球心」
      在数学上是**错的**（要成立宽高须为球径 20，而非 168）——照此实现时轨道圆心实际落在
      「球心 −(148,148)」，条目被整体甩到球左上方。现改为上述居中方案。
-   ★ pointer-events:none：容器只做命中兜底，自身**不吞点击**（条目单独 auto）；否则 340 盒会在
-     环展开期间挡掉球周围 170px 内的全部点击（document 的「环外点击收环」也辨认不出）。 */
+   ★ pointer-events:none：容器只做命中兜底，自身**不吞点击**（条目单独 auto）；否则 260 盒会在
+     环展开期间挡掉球周围 130px 内的全部点击（document 的「环外点击收环」也辨认不出）。 */
 .bubble-ring {
   /* v2.19 B-批1 B2：最小不重叠角距（度）——环几何真源（与条目 --r/宽高同处）。
-     = 2·asin((条目直径 38 × 1.25 余量 / 2) / 半径 132) ≈ 20.73°。JS 只读不写死（只写 --a）。 */
-  --bubble-step-min: 20.73deg;
+     = 2·asin((条目直径 38 × 1.25 余量 / 2) / 半径 92) ≈ 29.92°。JS 只读不写死（只写 --a）。
+     （v2.19.1 用户反馈「间隙太大、距离太远」→ 半径 132 收紧到 92，本值按公式随之重算。） */
+  --bubble-step-min: 29.92deg;
   /* v2.19 环几何修正：条目半宽（= .bubble-item 宽 38 的一半）——扇心夹取读它算「整扇不出视口」。
      与 --bubble-step-min / --r 同属几何真源，JS 只读不写死。 */
   --bubble-item-half: 19px;
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 340px;
-  height: 340px;
-  margin: -170px 0 0 -170px;
+  width: 260px;
+  height: 260px;
+  margin: -130px 0 0 -130px;
   display: none;
   pointer-events: none;
 }
 #bubble.ring-on .bubble-ring { display: block; }
 .bubble-item {
-  --r: 132px; /* 环半径（CSS 侧几何真源） */
+  --r: 92px; /* 环半径（CSS 侧几何真源；v2.19.1 由 132 收紧——用户反馈「间隙太大、距离太远」） */
   position: absolute;
-  left: 170px; /* = 容器半边长 → 条目初始中心落在容器中心 = 球心（transform 绕此点转） */
-  top: 170px;
+  left: 130px; /* = 容器半边长 → 条目初始中心落在容器中心 = 球心（transform 绕此点转） */
+  top: 130px;
   width: 38px;
   height: 38px;
   margin: -19px 0 0 -19px; /* 自身居中到环原点，再由 --a/--r 摆到扇形位 */
@@ -5182,14 +5223,34 @@ body[data-zen='on'] #bubble { display: none; }
   font-size: 13px;
   line-height: 1;
   cursor: pointer;
-  box-shadow: 0 2px 8px var(--shadow);
+  /* v2.19.1 意见②：条目投影比球弱一档（双层 + 顶部高光，同一套 --highlight token） */
+  box-shadow: 0 3px 10px var(--shadow),
+              0 1px 3px var(--shadow),
+              inset 0 1px 0 var(--highlight);
   pointer-events: auto; /* 容器 pointer-events:none → 条目单独开回命中（见 .bubble-ring 注释） */
   /* v2.19.1：条目正文改为内联 SVG 图标（原先塞中文 label，38×38 小圆里文字严重溢出）。
      用 grid + place-items:center 让图标在 38 圆内绝对居中（居中只做视觉，几何值一律不动：
-     宽高 / margin / --r / transform 全保持原值，B2 族门禁与真机探针钉着它们）。 */
+     宽高 / margin / --r 全保持原值，B2 族门禁与真机探针钉着它们）。 */
   display: grid;
   place-items: center;
   transform: rotate(var(--a, 180deg)) translateX(var(--r)) rotate(calc(-1 * var(--a, 180deg)));
+  /* hover / active 的缩放必须**接在径向定位链末尾**：裸写 translateY 会拆掉
+     rotate→translateX→anti-rotate 组合，条目会从扇形位飞走（--a/--r 定位契约）。
+     ★ transition 不含 box-shadow（全仓红线 E5/C-12）；缩放动效由 transform 过渡承担。 */
+  transition: transform var(--motion-fast) var(--ease-out);
+}
+/* hover 抬升 + active 按压（球同款立体感闭环，幅度弱一档） */
+.bubble-item:hover {
+  background: var(--accent-soft);
+  transform: rotate(var(--a, 180deg)) translateX(var(--r)) rotate(calc(-1 * var(--a, 180deg))) scale(1.06);
+  box-shadow: 0 6px 14px var(--shadow),
+              0 2px 5px var(--shadow),
+              inset 0 1px 0 var(--highlight);
+}
+.bubble-item:active {
+  transform: rotate(var(--a, 180deg)) translateX(var(--r)) rotate(calc(-1 * var(--a, 180deg))) scale(0.96);
+  box-shadow: 0 1px 4px var(--shadow),
+              inset 0 1px 0 var(--highlight);
 }
 /* v2.19.1：图标尺寸真源（20px 落在 38 圆内，四周留 9px 呼吸）。
    宽度/高度写在这里而不是 SVG 的 width/height 属性上 → 图标集与显示尺寸解耦，
@@ -5200,7 +5261,6 @@ body[data-zen='on'] #bubble { display: none; }
   display: block;
   pointer-events: none;
 }
-.bubble-item:hover { background: var(--accent-soft); }
 .bubble-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* 入场：从球心方向弹出（--ease-back 回弹），步长复用 --motion-stagger */
 #bubble.ring-on .bubble-item {

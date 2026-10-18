@@ -337,8 +337,9 @@ section('C. 接线：index.html 顺序 + build.files 白名单 + 环注入点 + 
   ok(/pointer-events:\s*none/.test(svgRule),
     'C17 ★ svg pointer-events:none（点击始终命中 button，不被图形吃掉）');
 
-  /* ★ 几何反向钉：v2.19 B2 族门禁与真机探针钉着这些值，本批只加图标不许顺手改几何 */
-  ok(/--r:\s*132px/.test(item), 'C18 ★ 反向钉：.bubble-item --r 仍 132px（环半径不动）');
+  /* ★ 几何反向钉：v2.19 B2 族门禁与真机探针钉着这些值。v2.19.1 意见①半径收紧（132→92）为
+     用户裁决的独立批次，钉值已随实现搬家（迁移不删除断言，重基线四原则③口径变化→改锚）。 */
+  ok(/--r:\s*92px/.test(item), 'C18 ★ 反向钉：.bubble-item --r 仍 92px（v2.19.1 收紧后防回弹）');
   ok(/width:\s*38px/.test(item) && /height:\s*38px/.test(item),
     'C19 ★ 反向钉：条目仍 38×38（改尺寸会连带 --bubble-item-half / step 全盘失衡）');
   ok(/margin:\s*-19px 0 0 -19px/.test(item),
@@ -346,10 +347,10 @@ section('C. 接线：index.html 顺序 + build.files 白名单 + 环注入点 + 
   ok(/transform:\s*rotate\(var\(--a, 180deg\)\) translateX\(var\(--r\)\) rotate\(calc\(-1 \* var\(--a, 180deg\)\)\)/.test(item),
     'C21 ★ 反向钉：条目 transform 三段式不动（--a / --r 语义）');
   const ring = ruleBody(S, '.bubble-ring');
-  ok(/--bubble-step-min:\s*20\.73deg/.test(ring) && /--bubble-item-half:\s*19px/.test(ring),
-    'C22 ★ 反向钉：--bubble-step-min / --bubble-item-half 两个几何真源不动');
-  ok(/width:\s*340px/.test(ring) && /height:\s*340px/.test(ring) && /margin:\s*-170px 0 0 -170px/.test(ring),
-    'C23 ★ 反向钉：环容器 340×340 + 负 margin 170（圆心 = 球心的唯一实现）');
+  ok(/--bubble-step-min:\s*29\.92deg/.test(ring) && /--bubble-item-half:\s*19px/.test(ring),
+    'C22 ★ 反向钉：--bubble-step-min / --bubble-item-half 两个几何真源不动（29.92=2·asin(23.75/92)）');
+  ok(/width:\s*260px/.test(ring) && /height:\s*260px/.test(ring) && /margin:\s*-130px 0 0 -130px/.test(ring),
+    'C23 ★ 反向钉：环容器 260×260 + 负 margin 130（圆心 = 球心的唯一实现；= 2×(92+19+19)）');
 }
 
 /* ------------------------------------------------------------------ *

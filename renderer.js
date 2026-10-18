@@ -13360,7 +13360,7 @@ let bubblePtr = null;
 let bubbleHidePtr = null;
 
 // v2.19 B-批1 B2：读「最小不重叠角距」（度）——真源是 styles.css 的 .bubble-ring `--bubble-step-min`
-//   （与 --r 同处，维持「几何常量只在 CSS」的既有契约）。读不到时兜底 20.73°（=2·asin((38·1.25/2)/132)）。
+//   （与 --r 同处，维持「几何常量只在 CSS」的既有契约）。读不到时兜底 29.92°（=2·asin((38·1.25/2)/92)）。
 function readBubbleStepMin() {
   try {
     if (bubbleRingEl && typeof getComputedStyle === 'function') {
@@ -13369,7 +13369,7 @@ function readBubbleStepMin() {
       if (isFinite(n) && n > 0) return n;
     }
   } catch (_) { /* 读失败走兜底 */ }
-  return 20.73;
+  return 29.92;
 }
 // v2.19 环几何修正：半径与条目半宽的真源**同样在 CSS**（扇心夹取要读入；JS 不写死，同 readBubbleStepMin 口径）。
 //   半径 = .bubble-item 的 --r；条目半宽 = .bubble-ring 的 --bubble-item-half。
@@ -13380,7 +13380,7 @@ function readBubbleRadiusPx() {
       ? parseFloat(getComputedStyle(it).getPropertyValue('--r')) : NaN;
     if (isFinite(v) && v > 0) return v;
   } catch (_) { /* 读失败走兜底 */ }
-  return 132;
+  return 92;
 }
 function readBubbleItemHalfPx() {
   try {
@@ -13491,11 +13491,11 @@ function renderBubbleRing() {
   const list = bubbleItems();
   /* V219_B1_B2_GEO_BEGIN */
   // v2.19 B-批1 B2：扇形几何（单元1 = 最小修复）。
-  //   旧式 `step = 90/(N-1)`（固定 90° 扫角）在 6 项时角距仅 18° → 半径 132 上相邻中心弦距
-  //   ≈41.3px，与条目直径 38px 相比净隙仅 ≈3.3px（叠 box-shadow 视觉即「贴死/压住」）。
+  //   旧式 `step = 90/(N-1)`（固定 90° 扫角）在 6 项时角距仅 18° → 半径 92 上相邻中心弦距
+  //   仅 ≈28.8px（收紧前 132 时 ≈41.3px），与条目直径 38px 相比净隙更小乃至重叠（叠 box-shadow 视觉即「贴死/压住」）。
   //   新式 = 取「180° 均分角」与「最小不重叠角距」中的**较大者**（step = max(minStep, 180/(N-1))）：
   //     · 180° 均分：N≤9（含现役 5/6 项）时 180/(N-1) ≥ minStep → 取均分角，扇张角恰 180°、密度舒适。
-  //     · minStep：由条目直径 D、留 1.25 余量、半径 R 反解 —— 2·asin((D·1.25/2)/R) ≈ 20.73°；
+  //     · minStep：由条目直径 D、留 1.25 余量、半径 R 反解 —— 2·asin((D·1.25/2)/R)，R=92 时 ≈29.92°；
   //       当 N≥10（理论，BUBBLE_CAPS 现为 6）均分角 < minStep 时取 minStep 兜底 → 张角 >180° 仍不重叠。
   //   ★ 为何取 max 而非常数 minStep：直接固定 minStep 会让 N=5 张角仅 82.9°、远端离球心过近；
   //     取 max = N≤9 视觉匀称（张角 180°），N 大时自动收紧防重叠。
@@ -13505,7 +13505,7 @@ function renderBubbleRing() {
   //   扇向（单元2 = 方位自适应）：轴心角不再恒定 225°，而是「球心指向视口中心」的方向 ——
   //     球在右下 → 轴 ≈225°（朝左上）＝旧行为；球在左上 → 轴 ≈45°（朝右下）；球在上 → 轴朝下；等。
   //     起点 = 轴心 − span/2（span=step·(N-1)），使扇形以轴心对称铺开、始终朝屏幕内侧。
-  const minStep = readBubbleStepMin(); // 从 CSS 变量 --bubble-step-min 读（缺省兜底 20.73°）
+  const minStep = readBubbleStepMin(); // 从 CSS 变量 --bubble-step-min 读（缺省兜底 29.92°）
   const span = 180;                    // 均分预算角（度）
   const step = list.length > 1 ? Math.max(minStep, span / (list.length - 1)) : 0;
   const rawAxis = bubbleAxisAngle();   // 理想扇心：球心 → 视口中心（度，CSS 坐标系 0°=+x、顺时针）
@@ -13572,7 +13572,7 @@ function toggleBubbleRing() { if (bubbleRingOn()) hideBubbleRing(); else showBub
 
 /* v2.18 M9_BUBBLE_HIDE_BEGIN */
 // 收环判据（宽限窗 + 指针位置复核）。★ 真机探针抓到的两个缺陷都落在这段：
-//   ① 空白带：条目由 transform 摆到半径 132 处 → 球与条目之间有一段**空白**。鼠标从球移向条目时
+//   ① 空白带：条目由 transform 摆到半径 92 处 → 球与条目之间有一段**空白**。鼠标从球移向条目时
 //      会短暂扫过空白，命中链里没有 #bubble → #bubble 的 mouseleave 触发；若一离开就收环，
 //      **条目永远点不到**。故 mouseleave 不直接收环，只排一个宽限计时。
 //   ② 伪 mouseleave：隐藏窗口 / 合成环境下会派发「指针其实没动」的 mouseleave

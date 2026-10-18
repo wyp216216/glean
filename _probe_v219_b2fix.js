@@ -115,7 +115,7 @@ async function settleRing(R, tag) {
     + 'var br=ball.getBoundingClientRect(); var bcx=br.left+br.width/2, bcy=br.top+br.height/2;'
     + 'var items=[].slice.call(document.querySelectorAll("#bubble-ring .bubble-item"));'
     + 'var cs=items[0]?getComputedStyle(items[0]):null;'
-    + 'var r=cs?parseFloat(cs.getPropertyValue("--r"))||132:132;'
+    + 'var r=cs?parseFloat(cs.getPropertyValue("--r"))||92:92;'
     + 'var ds=[], pos=[], sig=[];'
     + 'items.forEach(function(el){var q=el.getBoundingClientRect();'
     + '  var cx=q.left+q.width/2, cy=q.top+q.height/2;'
@@ -283,8 +283,8 @@ async function main() {
   const ro = RM.items.filter((it) => it.l < MARGIN - 0.5 || it.t < MARGIN - 0.5 || it.rt > RM.vp[0] - MARGIN + 0.5 || it.b > RM.vp[1] - MARGIN + 0.5).length;
   okN(ro === 0, '真实\u2462 整条目在视口内（含 ' + MARGIN + 'px 边）', ro ? ('越界 ' + ro + '/' + RM.items.length) : 'ok');
 
-  /* ---------- 不可行兜底：N=12（span = 20.73×11 = 228° > 180°） ---------- */
-  sec('不可行兜底分支（N=12 → span 228° > 180°）');
+  /* ---------- 不可行兜底：N=12（span = 29.92×11 = 329.1° > 180°） ---------- */
+  sec('不可行兜底分支（N=12 → span 329.1° > 180°）');
   await R.rv('(function(){ window.__b2fix.n=12; if(!window.__b2fixOrig) window.__b2fixOrig=bubbleItems;'
     + 'bubbleItems=function(){ var out=[]; for(var i=0;i<12;i++){ (function(k){ out.push({id:"b2fix-"+k,label:"I"+(k+1),hint:"",run:function(){ window.__b2fix.clicked++; },needEdit:false}); })(i); } return out; };'
     + 'hideBubbleRing(); showBubbleRing(); return 1; })()');

@@ -4,8 +4,8 @@
  * 覆盖（逐条对应需求 B3 / B2 / B4）：
  *   B3  阅读态浮现条 #zen-bar 过渡同源化（0.2s 字面量 → var(--motion-normal)）
  *       + z-index==22 反向钉（层级表是既有契约，防误改）
- *   B2  悬浮球动作环几何：step 公式含 MIN_STEP(20.73°) 且旧 90/(N-1) 已退役
- *       + --r:132px 反向钉（半径不动）
+ *   B2  悬浮球动作环几何：step 公式含 MIN_STEP(29.92°) 且旧 90/(N-1) 已退役
+ *       + --r:92px 反向钉（v2.19.1 半径收紧，钉随实现搬家）
  *   B4  退役 #btn-ai-topbar：三文件零残留（唯一形态锚）+ 三重承接替身正向钉
  *   Z   有牙自证（原样 PASS / 变异 FAIL，repAll 全局替换）
  *
@@ -149,14 +149,14 @@ section('B2. 悬浮球动作环几何：step 公式扩角 + 半径反向钉');
   ok(/startA/.test(reg) && /rawAxis/.test(reg) && /fanA/.test(reg) && /startA\s*=\s*fanA/.test(reg),
     'B2-3b 起点角 = 夹取后扇心 − span/2（半圆以扇心居中；v2.19 环几何修正后扇心可被视口夹取）');
   // CSS 侧最小角距变量
-  ok(/--bubble-step-min:\s*20\.73deg/.test(S), 'B2-3c ★ styles.css .bubble-ring 定义 --bubble-step-min: 20.73deg（几何真源在 CSS）');
+  ok(/--bubble-step-min:\s*29\.92deg/.test(S), 'B2-3c ★ styles.css .bubble-ring 定义 --bubble-step-min: 29.92deg（几何真源在 CSS；v2.19.1 随半径 92 按公式重算）');
   // 单元2：方位自适应
   ok(/function\s+bubbleAxisAngle\s*\(/.test(RNC), 'B2-5 ★ 单元2:bubbleAxisAngle() 存在（轴心随球位）');
   ok(/Math\.atan2\(\s*dy\s*,\s*dx\s*\)/.test(RNC), 'B2-5b ★ 轴心角 = atan2(球心→视口中心)（非恒定 225°）');
   ok(!/startA\s*=\s*225\s*-/.test(RNC), 'B2-5c ★ 反向:起点角不再硬写 225（方位自适应已接管）');
-  // 半径反向钉：--r : 132px 仍不动
+  // 半径反向钉：--r : 92px（v2.19.1 由 132 收紧，钉值随实现搬家，防回弹）
   const itemBody = ruleIn(S, '.bubble-item');
-  ok(/--r:\s*132px\s*;/.test(itemBody), 'B2-4 ★ 反向钉:--r:132px 仍不动（半径不增，防出屏）');
+  ok(/--r:\s*92px\s*;/.test(itemBody), 'B2-4 ★ 反向钉:--r:92px 仍不动（v2.19.1 收紧后防回弹；半径不应再增大）');
   // ★ v2.19 环几何修正：扇心角视口夹取（step=180/(N-1) / span=180 / 半径公式**全部不动**）
   ok(/function clampBubbleFanAxis\(/.test(RNC),
     'B2-6 ★ 扇心角视口夹取函数存在（B2 单元2「扇向自适应」的延伸：别把自己甩出视口）');
@@ -241,9 +241,9 @@ section('Z. 有牙自证（原样 PASS / 变异 FAIL）');
     (src) => /minStep/.test(codeOnly(src)) && /Math\.max\(\s*minStep/.test(codeOnly(src)),
     R, repAll(R, 'Math.max(minStep, span', 'Math.max(0 * minStep, span'));
   // B2-3c 牙：CSS 最小角距变量改写 → 正向钉翻红
-  hasTeeth('B2 styles.css --bubble-step-min 仍 20.73deg',
-    (src) => /--bubble-step-min:\s*20\.73deg/.test(src),
-    S, repAll(S, '--bubble-step-min: 20.73deg', '--bubble-step-min: 12deg'));
+  hasTeeth('B2 styles.css --bubble-step-min 仍 29.92deg',
+    (src) => /--bubble-step-min:\s*29\.92deg/.test(src),
+    S, repAll(S, '--bubble-step-min: 29.92deg', '--bubble-step-min: 12deg'));
   // B2-5 牙：把轴心退回恒定 225 → 单元2 正向钉翻红
   hasTeeth('B2 轴心角随球位（at2 非恒定 225）',
     (src) => /Math\.atan2\(\s*dy\s*,\s*dx\s*\)/.test(codeOnly(src)),

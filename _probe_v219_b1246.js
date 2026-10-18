@@ -134,8 +134,8 @@ async function main() {
     // 先显示默认环，读几何常量
     const base = await R.J('(function(){ hideBubbleRing(); showBubbleRing(); var ring=document.getElementById("bubble-ring"); var it=ring.querySelector(".bubble-item"); var csr=getComputedStyle(ring); var csi=it?getComputedStyle(it):null; return JSON.stringify({ stepMin: parseFloat(csr.getPropertyValue("--bubble-step-min")), r: it?parseFloat(csi.getPropertyValue("--r")):null, w: it?it.getBoundingClientRect().width:null, count: ring.querySelectorAll(".bubble-item").length, isFn: (typeof bubbleItems==="function") }); })()');
     log('  [diag] 几何常量 ' + JSON.stringify(base));
-    okN(Math.abs(base.stepMin - 20.73) < 0.001, 'B2-1 minStep 真源 = CSS --bubble-step-min = 20.73deg', 'stepMin=' + base.stepMin);
-    okN(Math.abs(base.r - 132) < 0.001, 'B2-2 环半径 R 真源 = CSS --r = 132px', 'r=' + base.r);
+    okN(Math.abs(base.stepMin - 29.92) < 0.001, 'B2-1 minStep 真源 = CSS --bubble-step-min = 29.92deg（v2.19.1 半径 92 口径）', 'stepMin=' + base.stepMin);
+    okN(Math.abs(base.r - 92) < 0.001, 'B2-2 环半径 R 真源 = CSS --r = 92px（v2.19.1 收紧）', 'r=' + base.r);
     okN(base.isFn === true, 'B2-0 bubbleItems 为可覆写的全局函数（探针注入合成 N 档用）', '');
 
     const minStep = base.stepMin, Rr = base.r, D = base.w;
@@ -159,7 +159,7 @@ async function main() {
         for (let i = 1; i < res.centers.length; i++) minD = Math.min(minD, dist2(res.centers[i], res.centers[i - 1]));
         okN(uniform, 'B2 N=' + n + ' 步进均匀', 'step=' + step.toFixed(4));
         okN(Math.abs(step - expectStep) < 0.01, 'B2 N=' + n + ' step == max(minStep, 180/(n-1))', 'step=' + step.toFixed(4) + ' expect=' + expectStep.toFixed(4));
-        okN(step >= minStep - 1e-9, 'B2 N=' + n + ' \u2605 步进 ≥ minStep(20.73)', 'step=' + step.toFixed(4));
+        okN(step >= minStep - 1e-9, 'B2 N=' + n + ' \u2605 步进 ≥ minStep(29.92)', 'step=' + step.toFixed(4));
         okN(chord >= D - 0.01, 'B2 N=' + n + ' \u2605 相邻弦距 ≥ 条目直径（不重叠）', 'chord=' + chord.toFixed(2) + ' D=' + D);
         okN(minD >= D - 0.01, 'B2 N=' + n + ' \u2605 实测中心距 ≥ 直径（real DOM 不重叠）', 'minD=' + minD.toFixed(2) + ' D=' + D.toFixed(2));
         okN(Math.abs(ang[0] - startA) < 0.001, 'B2 N=' + n + ' 起点 = 夹取后扇心 − span/2（扇形以扇心对称）', 'a0=' + ang[0].toFixed(3) + ' start=' + startA.toFixed(3));
