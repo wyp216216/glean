@@ -13486,8 +13486,17 @@ function htmlToMd(html) {
   s = s.replace(/\u0000K(\d+)\u0000/g, (m, i) => '\n' + keep[Number(i)] + '\n');
   // 收口：行内空白压紧 + 空行折叠（代码与表格已寄存在 keep，不受这里影响）
   s = s.replace(/[ \t]+\n/g, '\n').split('\n').map((l) => l.trim()).join('\n');
-  s = s.replace(/\n{3,}/g, '\n\n').trim();
-  return s;
+  s = s.replace(/\n{3,}/g, '\n\n');
+  // 列表项之间不留空行：`- 甲\n\n- 乙` 是「松散列表」（各级渲染器会给项包 <p>，
+  // 与本编辑器里的观感不一致）；紧凑化不改 md 语义，剪藏产物更干净。
+  const clipRows = s.split('\n');
+  const isItem = (l) => /^\s*(?:[-*+] |\d+\. )/.test(l);
+  const tight = [];
+  for (let i = 0; i < clipRows.length; i++) {
+    if (clipRows[i] === '' && isItem(tight[tight.length - 1] || '') && isItem(clipRows[i + 1] || '')) continue;
+    tight.push(clipRows[i]);
+  }
+  return tight.join('\n').trim();
 }
 
 /** 来源三元组：标题（title/h1/正文首行） · URL（og:url/base/正文末尾链接） */
