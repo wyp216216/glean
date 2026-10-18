@@ -1,0 +1,446 @@
+/* ============================================================================
+ * _check_v3_submission.js —— v3.0.0 批 6c「T-22 投稿目标」专项门禁
+ *                            （REQ-2216 目标库 / REQ-2217 格式规则 / REQ-2218 四步闭环 / REQ-2219 出包）
+ *
+ * 依据（基线 §5.7）：
+ *   · 投稿目标是**工具级资源**，不是作品资产 —— 不进库内容区、不进关系图、不被 git 同步。
+ *     所以它有自己的一对目录（userData/submissions + <库>/.glean-templates/submissions），
+ *     绝不混进 templates/（混进去就会出现在「新建文档」模板列表里）。
+ *   · 三层解析（复用 templates/index.js 范式）：内嵌兜底 < 用户级 < 库级覆盖。
+ *   · ★★★ 格式规则**声明式**：首行缩进 / 引号 / 省略号 / 章节标题 / 文件格式 / 文件命名 / 字数口径，
+ *     七类全部是**卡片里的数据**，由解析器读出来；代码里一条 `kind === 'journal'` 的分支都不许有。
+ *     这条做成了硬编码 switch，整个设计就废了（任务书原话）。
+ *   · 四步闭环：① 匹配 ② 校验 ③ 清单 ④ 出包 —— ②③④ 全是「提示 + 生成」，**绝不自动改正文**。
+ *
+ * 覆盖：
+ *   A 数据层（内嵌兜底 8~12 张 / 五分类全覆盖 / 三段齐全 / kind 可选参零回归 / 三层覆盖 / 白名单）
+ *   B 声明式规则解析（七类 / 未知 key 宽容 / 规则是数据不是分支）
+ *   C 四步闭环（匹配 / 校验 / 清单 / 出包 + 纯函数无副作用）
+ *   D 反向钉（平台名只许在 .md / 零 kind 硬编码分支 / 零 fs / 零写盘）
+ *   E 有牙（5 处）
+ *
+ * 纪律：纯 Node 可跑，不起 Electron。数据层走真引擎 + 真 fs 临时目录；闭环走源码标记区沙箱。
+ * ========================================================================== */
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+const crypto = require('crypto');
+
+const ROOT = __dirname;
+const readSrc = (p) => { try { return fs.readFileSync(path.join(ROOT, p), 'utf8'); } catch (_) { return ''; } };
+const codeOnly = (s) => String(s == null ? '' : s).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+const repAll = (s, a, b) => String(s == null ? '' : s).split(a).join(b);
+const md5 = (s) => crypto.createHash('md5').update(String(s == null ? '' : s), 'utf8').digest('hex');
+
+let pass = 0, fail = 0;
+const fails = [];
+function ok(cond, label, extra) {
+  if (cond) { pass++; console.log('  \u2713 ' + label + (extra ? '  ' + extra : '')); }
+  else { fail++; fails.push(label); console.log('  \u2717 ' + label + (extra ? '  ' + extra : '')); }
+}
+function section(t) { console.log('\n========== ' + t + ' =========='); }
+function hasTeeth(name, pred, pristine, mutated) {
+  let a = false, b = true;
+  try { a = pred(pristine); } catch (_) { a = false; }
+  try { b = pred(mutated); } catch (_) { b = false; }
+  ok(a && !b, '有牙自证：' + name + '（原样 PASS / 变异 FAIL）', 'pristine=' + a + ' mutated=' + b);
+}
+
+const R = readSrc('renderer.js');
+const SUB_REGION = (function () {
+  const i = R.indexOf('/* V3_SUBMISSION_BEGIN */');
+  const j = R.indexOf('/* V3_SUBMISSION_END */');
+  return (i >= 0 && j > i) ? R.slice(i, j) : '';
+})();
+const SUBUI_REGION = (function () {
+  const i = R.indexOf('/* V3_SUBMISSION_UI_BEGIN */');
+  const j = R.indexOf('/* V3_SUBMISSION_UI_END */');
+  return (i >= 0 && j > i) ? R.slice(i, j) : '';
+})();
+const SUB_API = 'return { SUB_CARD_KINDS, SUB_RULE_KEYS, SUB_SECTIONS, SUB_RESOURCE_KIND,'
+  + ' submissionCardOf, submissionRulesOf, submissionMatch, submissionCheck, submissionChecklist, submissionPacket };';
+function buildSandbox(src) {
+  const api = new Function(src + '\n' + SUB_API)();
+  api.__ok = true;
+  return api;
+}
+let S = {};
+try { S = buildSandbox(SUB_REGION); } catch (e) { S = { __ok: false, __err: String(e && e.message) }; }
+const fnOf = (name) => ((S && typeof S[name] === 'function') ? S[name] : () => undefined);
+
+// 内嵌投稿卡语料（平台名**只**在这批 .md 里出现；本门禁从数据里派生，不写死任何平台名）
+const SUB_DIR = path.join(ROOT, 'templates', 'submissions');
+function builtinFiles() {
+  try {
+    return fs.readdirSync(SUB_DIR).filter((n) => /\.md$/i.test(n) && !n.startsWith('.') && !n.startsWith('_')).sort();
+  } catch (_) { return []; }
+}
+function rawOf(name) { try { return fs.readFileSync(path.join(SUB_DIR, name), 'utf8'); } catch (_) { return ''; } }
+function platformNames() {
+  const out = [];
+  for (const n of builtinFiles()) {
+    const m = /^name:\s*(.+)$/m.exec(rawOf(n));
+    if (!m) continue;
+    const base = String(m[1]).split(/[（(]/)[0].trim();
+    if (base && out.indexOf(base) < 0) out.push(base);
+  }
+  return out;
+}
+
+let TMP = '';
+function newTemplates(userDataPath) {
+  const { createTemplates } = require(path.join(ROOT, 'templates', 'index.js'));
+  return createTemplates({
+    legacyTemplates: [],
+    activeLib: () => ({ id: 'lib-sub', name: '创作库', path: path.join(TMP, 'lib') }),
+    userDataDir: () => userDataPath,
+    diag: () => { },
+  });
+}
+
+// ==========================================================================
+function aSection() {
+  section('A. 数据层（内嵌兜底 / 五分类 / 三段齐全 / kind 可选参零回归 / 三层覆盖 / 白名单）');
+  TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'glean-sub-'));
+  const userData = path.join(TMP, 'userData');
+  const libPath = path.join(TMP, 'lib');
+  fs.mkdirSync(userData, { recursive: true });
+  fs.mkdirSync(path.join(libPath, '正文'), { recursive: true });
+
+  const files = builtinFiles();
+  ok(files.length >= 8 && files.length <= 12,
+    'A1 内嵌兜底 8~12 家（实际 ' + files.length + '）', files.join(' / '));
+
+  const T = newTemplates(userData);
+  const subs = T.list('submission');
+  ok(Array.isArray(subs) && subs.length === files.length && subs.length > 0,
+    'A2 list(\'submission\') 返回内嵌全部投稿卡', 'n=' + (subs || []).length);
+
+  const KINDS = ['journal', 'platform', 'wechat', 'site', 'contest'];
+  const kinds = (subs || []).map((x) => String(x.cardKind || ''));
+  const missingKind = KINDS.filter((k) => kinds.indexOf(k) < 0);
+  ok(missingKind.length === 0, 'A3 \u2605 五种 kind 全覆盖（journal / platform / wechat / site / contest）',
+    '缺=' + JSON.stringify(missingKind));
+  ok(kinds.every((k) => KINDS.indexOf(k) >= 0), 'A4 每张卡的 kind 都在五分类闭集里', JSON.stringify(kinds));
+
+  const badType = (subs || []).filter((x) => {
+    const m = /^type:\s*(.+)$/m.exec(String(x.raw || ''));
+    return !m || String(m[1]).trim() !== '投稿目标';
+  });
+  ok(badType.length === 0, 'A5 每张卡 type 都是「投稿目标」', JSON.stringify(badType.map((x) => x.name)));
+
+  const lackSec = (subs || []).filter((x) => {
+    const raw = String(x.raw || '');
+    return ['## 投稿细则', '## 导出规则', '## 投稿信模板'].some((h) => raw.indexOf(h) < 0);
+  });
+  ok(lackSec.length === 0, 'A6 每张卡正文三段齐全（## 投稿细则 / ## 导出规则 / ## 投稿信模板）',
+    JSON.stringify(lackSec.map((x) => x.name)));
+
+  const withRule = (subs || []).filter((x) => String(x.raw || '').indexOf('## 导出规则') >= 0
+    && String(x.raw || '').indexOf('- ') >= 0);
+  ok(withRule.length === subs.length && subs.length > 0, 'A7 每张卡都写了导出规则条目（规则是数据）');
+
+  // ★ 零参回归：不传 kind 时**不返回 body/raw**，也不返回任何投稿卡（投稿目标不进「新建文档」模板列表）
+  const plain = T.list();
+  ok(Array.isArray(plain) && plain.every((t) => !('body' in t) && !('raw' in t)),
+    'A8 零参 list() 不返回 body / raw（载荷形状与升级前一致）');
+  ok(plain.every((t) => t.kind === undefined), 'A9 零参 list() 不带 kind 字段（缺省行为逐字节不变）');
+
+  // ★★ 真实行为钉：往 userData/submissions 放一张卡，零参 list() 里绝不能出现它
+  const userSub = path.join(userData, 'submissions');
+  fs.mkdirSync(userSub, { recursive: true });
+  fs.writeFileSync(path.join(userSub, '本地小刊.md'),
+    '---\nname: 本地小刊\ntype: 投稿目标\nkind: journal\ngenres: [散文]\nwordMin: 100\nwordMax: 900\nstatus: 在用\n---\n\n## 投稿细则\n\n- 无\n\n## 导出规则\n\n- 首行缩进：2全角\n\n## 投稿信模板\n\n{author} 敬上\n', 'utf8');
+  const plain2 = T.list();
+  ok(plain2.every((t) => t.name !== '本地小刊'),
+    'A10 \u2605\u2605 反向钉：userData/submissions 里的投稿卡**不进** templates:list 零参结果（不进「新建文档」模板列表）');
+  const subs2 = T.list('submission');
+  ok(subs2.some((t) => t.name === '本地小刊') && subs2.length === files.length + 1,
+    'A11 \u2605 三层合并：用户级投稿卡只在 list(\'submission\') 里出现（内嵌 ' + files.length + ' + 用户级 1）');
+
+  // 库级覆盖：同名覆盖用户级
+  const projDir = path.join(libPath, '.glean-templates', 'submissions');
+  fs.mkdirSync(projDir, { recursive: true });
+  fs.writeFileSync(path.join(projDir, '本地小刊.md'),
+    '---\nname: 本地小刊（本书特供）\ntype: 投稿目标\nkind: journal\ngenres: [随笔]\nwordMin: 200\nwordMax: 800\nstatus: 在用\n---\n\n## 投稿细则\n\n- 本书专用\n\n## 导出规则\n\n- 首行缩进：0\n\n## 投稿信模板\n\n{author}\n', 'utf8');
+  const subs3 = T.list('submission');
+  const hit = subs3.filter((t) => t.id === '本地小刊');
+  ok(hit.length === 1 && hit[0].name === '本地小刊（本书特供）' && subs3.length === files.length + 1,
+    'A12 \u2605 库级覆盖优先于用户级（同名只留一条 = 覆盖不叠加）', JSON.stringify(hit.map((t) => t.name)));
+
+  // kind 只往 SCALAR_KEYS 加一个键，解析器结构没动
+  const TPL = readSrc(path.join('templates', 'index.js'));
+  ok(/const SCALAR_KEYS = \[[^\]]*'kind'[^\]]*\]/.test(TPL),
+    'A13 \u2605 SCALAR_KEYS 加 kind（只加标量键，不动解析器结构 —— 不加子块解析 / 不加数组类型）');
+  ok(!/key === 'kind'/.test(codeOnly(TPL)),
+    'A14 kind 走白名单统一分支，没有为它另开一条 if');
+
+  const PKG = JSON.parse(readSrc('package.json'));
+  ok(PKG.build.files.some((p) => p === 'templates/**' || p === 'templates' || /^templates\//.test(p)),
+    'A15 build.files 白名单覆盖 templates/**（内嵌投稿卡随包，出包不静默 404）',
+    JSON.stringify(PKG.build.files.filter((p) => /templates/.test(p))));
+
+  ok(/templates:submission:save/.test(TPL) && /templates:submission:delete/.test(TPL) && /templates:submission:openDir/.test(TPL),
+    'A16 三条编辑通道都在模块内（save / delete / openDir）—— main.js 的 ipcMain.handle 计数不变');
+}
+
+// ==========================================================================
+function bSection() {
+  section('B. 声明式格式规则（七类 / 未知 key 宽容 / 规则是数据不是分支）');
+  ok(S.__ok === true, 'B1 renderer.js 有 `/* V3_SUBMISSION_BEGIN */` … `END */` 纯函数区', S.__ok ? '' : String(S.__err || ''));
+  ok(JSON.stringify((S.SUB_CARD_KINDS || []).map((x) => x.key)) === JSON.stringify(['journal', 'platform', 'wechat', 'site', 'contest']),
+    'B2 SUB_CARD_KINDS = 五分类闭集（顺序即展示顺序）', JSON.stringify((S.SUB_CARD_KINDS || []).map((x) => x.key)));
+  const rk = (S.SUB_RULE_KEYS || []).map((x) => x.key);
+  ok(['indent', 'quote', 'ellipsis', 'chapter', 'format', 'fileName', 'words'].every((k) => rk.indexOf(k) >= 0),
+    'B3 SUB_RULE_KEYS 覆盖七类规则（缩进 / 引号 / 省略号 / 章节标题 / 文件格式 / 文件命名 / 字数）', JSON.stringify(rk));
+
+  const sample = rawOf(builtinFiles()[0] || '');
+  const card = fnOf('submissionCardOf')(sample) || {};
+  ok(card.name && card.name.length > 0 && card.kind === 'journal',
+    'B4 卡头解析：name / kind 从 frontmatter 读出来', JSON.stringify({ n: card.name, k: card.kind }));
+  ok(Array.isArray(card.genres) && card.genres.length > 0, 'B5 genres 解析成数组（匹配步骤要用）', JSON.stringify(card.genres));
+  ok(Number(card.wordMin) > 0 && Number(card.wordMax) >= Number(card.wordMin),
+    'B6 wordMin / wordMax 解析成数字（校验步骤要用）', card.wordMin + '~' + card.wordMax);
+  const rules = card.rules || [];
+  const ruleKeys = rules.map((r) => r.key);
+  ok(['indent', 'quote', 'ellipsis', 'chapter', 'format', 'fileName', 'words'].every((k) => ruleKeys.indexOf(k) >= 0),
+    'B7 \u2605\u2605 七类规则**从卡片数据里读出来**（不是代码里 switch 出来的）', JSON.stringify(ruleKeys));
+  ok(rules.every((r) => r.value !== '' && r.value != null), 'B8 每条规则都带原值（不猜、不改写用户的写法）');
+
+  const tol = fnOf('submissionRulesOf')('## 导出规则\n\n- 首行缩进：2全角\n- 稿件尺寸：A4\n- 什么鬼：随便\n') || {};
+  ok(Array.isArray(tol.rules) && tol.rules.length === 1 && tol.rules[0].key === 'indent',
+    'B9 \u2605 未知 key 宽容：只认七类，其余进 unsupported 不抛', JSON.stringify((tol.rules || []).map((r) => r.key)));
+  ok(Array.isArray(tol.unsupported) && tol.unsupported.length === 2
+    && tol.unsupported.every((u) => u.field && u.value),
+    'B10 \u2605 未支持的规则**不静默丢弃**：原样收进 unsupported（清单里要标「本产品暂不支持」）',
+    JSON.stringify((tol.unsupported || []).map((u) => u.field)));
+  const empty = fnOf('submissionRulesOf')('') || {};
+  ok(Array.isArray(empty.rules) && empty.rules.length === 0, 'B11 空正文 → 空规则表，不抛');
+}
+
+// ==========================================================================
+function cSection() {
+  section('C. 四步闭环（匹配 / 校验 / 清单 / 出包 + 纯函数无副作用）');
+  const mk = (raw) => fnOf('submissionCardOf')(raw);
+  const A = mk('---\nname: 甲刊\ntype: 投稿目标\nkind: journal\ngenres: [散文, 随笔]\nwordMin: 1000\nwordMax: 2000\nstatus: 在用\n---\n\n## 投稿细则\n\n- 稿酬：千字 100\n\n## 导出规则\n\n- 首行缩进：2全角\n- 引号：「」\n- 省略号：……\n- 章节标题：第{n}章 {title}\n- 文件格式：txt\n- 文件命名：{book}-{chapter}\n- 字数：不含标点\n- 稿件尺寸：A4\n\n## 投稿信模板\n\n{author} 敬上，{words}字。\n');
+  const B = mk('---\nname: 乙站\ntype: 投稿目标\nkind: site\ngenres: [小说]\nwordMin: 3000\nwordMax: 99999\nstatus: 暂停\n---\n\n## 投稿细则\n\n- 无\n\n## 导出规则\n\n- 首行缩进：0\n\n## 投稿信模板\n\n{author}\n');
+  const all = [A, B];
+
+  // ① 匹配
+  const m1 = fnOf('submissionMatch')(all, '散文') || [];
+  ok(Array.isArray(m1) && m1.length === 1 && m1[0].name === '甲刊',
+    'C1 \u2460 匹配：按 genres 交集 —— 写散文 → 只出收散文的那家', JSON.stringify((m1 || []).map((x) => x.name)));
+  const m2 = fnOf('submissionMatch')(all, '小说') || [];
+  ok(m2.length === 0, 'C2 \u2460 匹配：status !== 在用 的被过滤掉（乙站是「暂停」）', JSON.stringify((m2 || []).map((x) => x.name)));
+  const m3 = fnOf('submissionMatch')(all, '诗歌') || [];
+  ok(m3.length === 0, 'C3 \u2460 匹配：题材不搭 → 空（不硬凑「都能投」）');
+
+  // ② 校验
+  const shortDoc = '很短。';
+  const okDoc = '这是一段用来凑字数的正文。'.repeat(100);
+  const longDoc = '长'.repeat(4000);
+  const v1 = fnOf('submissionCheck')(shortDoc, A) || {};
+  const v2 = fnOf('submissionCheck')(okDoc, A) || {};
+  const v3 = fnOf('submissionCheck')(longDoc, A) || {};
+  ok(v1.verdict === 'short' && v1.min === 1000, 'C4 \u2461 校验：低于 wordMin → short', JSON.stringify({ v: v1.verdict, n: v1.words }));
+  ok(v2.verdict === 'ok', 'C5 \u2461 校验：在区间内 → ok', 'words=' + v2.words);
+  ok(v3.verdict === 'long' && v3.max === 2000, 'C6 \u2461 校验：超出 wordMax → long', 'words=' + v3.words);
+  // ★ 字数口径来自卡片（「不含标点」）——不是代码里写死的
+  const punct = '啊啊啊，。。。';
+  const vp = fnOf('submissionCheck')(punct, A) || {};
+  ok(vp.words === 3, 'C7 \u2605\u2605 字数口径按卡片规则算（不含标点：' + '「啊啊啊，。。。」→ 3）', 'words=' + vp.words);
+  const noCal = mk('---\nname: 丙\ntype: 投稿目标\nkind: journal\ngenres: [散文]\nwordMin: 1\nwordMax: 9\n---\n\n## 导出规则\n\n- 首行缩进：0\n');
+  const vn = fnOf('submissionCheck')(punct, noCal) || {};
+  ok(vn.words === 6, 'C8 卡片没写字数口径 → 按「全字符」算（不替用户做主）', 'words=' + vn.words);
+
+  // ③ 清单
+  const cl = fnOf('submissionChecklist')(A) || [];
+  ok(Array.isArray(cl) && cl.length >= 8, 'C9 \u2462 清单：规则逐条列成勾选项', 'n=' + (cl || []).length);
+  const unsup = (cl || []).filter((x) => x && x.supported === false);
+  ok(unsup.length === 1 && String(unsup[0].label).indexOf('稿件尺寸') >= 0 && String(unsup[0].note).indexOf('暂不支持') >= 0,
+    'C10 \u2605 清单里未支持的规则显式标「本产品暂不支持」（不假装能做）', JSON.stringify(unsup.map((x) => x.label)));
+  ok((cl || []).every((x) => typeof x.label === 'string' && 'value' in x), 'C11 清单每项都有 label + 原值（可回查卡片原文）');
+
+  // ④ 出包
+  const body = '第一段。\n\n第二段。';
+  const before = md5(body);
+  const pkt = fnOf('submissionPacket')(body, A, { book: '长夜', chapter: '第一章', author: '小王', date: '2026-10-16' }) || {};
+  ok(typeof pkt.fileName === 'string' && /\.txt$/.test(pkt.fileName) && pkt.fileName.indexOf('长夜') >= 0
+    && pkt.fileName.indexOf('第一章') >= 0,
+    'C12 \u2463 出包：文件名按「文件命名 + 文件格式」两条规则渲染', String(pkt.fileName));
+  ok(typeof pkt.letter === 'string' && pkt.letter.indexOf('小王') >= 0 && pkt.letter.indexOf('字') >= 0,
+    'C13 \u2463 出包：投稿信按「投稿信模板」渲染（变量填进去）', String(pkt.letter).slice(0, 30));
+  ok(typeof pkt.text === 'string' && pkt.text.length > 0 && pkt.text.indexOf('第一段') >= 0,
+    'C14 \u2463 出包：导出版正文来自作品正文（不是另编一份）');
+  ok(typeof pkt.text === 'string' && md5(body) === before && pkt.text !== body,
+    'C15 \u2605\u2605 出包产物是**副本**，入参正文一字不动（缩进/规则只作用在副本上）');
+  const pkt2 = fnOf('submissionPacket')(body, A, { book: '长夜', chapter: '第一章', author: '小王' }) || {};
+  ok(typeof pkt.text === 'string' && pkt2.text === pkt.text && pkt2.fileName === pkt.fileName,
+    'C16 纯函数：同一输入两次运行结果逐字节相同（无副作用、无隐藏状态）');
+  // 四步整体跑一遍，入参（作品正文）仍是原来那一份
+  const b0 = md5(body);
+  fnOf('submissionMatch')(all, '散文');
+  fnOf('submissionCheck')(body, A);
+  fnOf('submissionChecklist')(A);
+  fnOf('submissionPacket')(body, A, { book: 'b', chapter: 'c', author: 'a' });
+  ok(md5(body) === b0, 'C17 \u2605\u2605\u2605 四步闭环跑完，作品正文 md5 不变（②③④ 全是提示 + 生成，不改正文）');
+  const noRule = mk('---\nname: 丁\ntype: 投稿目标\nkind: journal\n---\n\n## 导出规则\n\n- 首行缩进：0\n');
+  const pn = fnOf('submissionPacket')(body, noRule, {}) || {};
+  ok(typeof pn.fileName === 'string' && pn.fileName.length > 0,
+    'C18 卡片没写文件命名规则 → 仍出得来文件名（有兜底，不是 undefined.md）', String(pn.fileName));
+}
+
+// ==========================================================================
+function dSection() {
+  section('D. 反向钉（平台名只许在 .md / 零 kind 硬编码分支 / 零 fs / 零写盘）');
+  const names = platformNames();
+  ok(names.length >= 8, 'D1 从内嵌卡里派生出平台名清单（本门禁自身不写死任何平台名）', JSON.stringify(names));
+
+  // 文件名（去扩展名）也是平台名的一种写法
+  const stems = builtinFiles().map((n) => n.replace(/\.md$/i, '')).filter((s) => s.indexOf('-') < 0);
+  const corpus = names.concat(stems).filter(Boolean);
+
+  const jsFiles = [];
+  (function walk(dir, rel) {
+    let ents = [];
+    try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch (_) { return; }
+    for (const e of ents) {
+      if (e.name === 'node_modules' || e.name === '.git' || e.name.startsWith('.')) continue;
+      const r = rel ? rel + '/' + e.name : e.name;
+      if (e.isDirectory()) { walk(path.join(dir, e.name), r); continue; }
+      if (/\.js$/i.test(e.name)) jsFiles.push(r);
+    }
+  })(ROOT, '');
+
+  // 长名（≥4 字）做全局扫：短名（读者 / 收获）是常用词，全局扫会误报，
+  // 但它们在**实现文件**里一个都不许有 —— 那里没有「自然语言语境」做借口。
+  const longNames = corpus.filter((n) => n.length >= 4);
+  const shortNames = corpus.filter((n) => n.length < 4);
+  ok(longNames.length >= 5, 'D2 长名（≥4 字）参与全局扫描', JSON.stringify(longNames));
+
+  const dirty = [];
+  for (const f of jsFiles) {
+    const src = readSrc(f);
+    for (const n of longNames) if (src.indexOf(n) >= 0) dirty.push(f + ' ← ' + n);
+  }
+  ok(dirty.length === 0,
+    'D3 \u2605\u2605\u2605 全仓 .js 里 grep 不到任何平台名（平台名只许出现在 templates/submissions/*.md）',
+    dirty.slice(0, 5).join(' ; ') || '(clean, ' + jsFiles.length + ' js files)');
+
+  // ★ 短名（读者 / 收获）只在**实现面**里查，不在整个 renderer.js 里查 ——
+  //   它们是常用词，正文明文里出现是正常的（「让读者」这种句子不该让门禁红）。
+  //   实现面 = 投稿引擎 + main.js 装配 + renderer 的两个投稿标记区。
+  const implDirty = [];
+  const implChunks = [
+    ['templates/index.js', readSrc(path.join('templates', 'index.js'))],
+    ['main.js', readSrc('main.js')],
+    ['renderer.js#V3_SUBMISSION', SUB_REGION],
+    ['renderer.js#V3_SUBMISSION_UI', SUBUI_REGION],
+  ];
+  for (const pair of implChunks) {
+    for (const n of corpus) if (pair[1].indexOf(n) >= 0) implDirty.push(pair[0] + ' ← ' + n);
+  }
+  ok(implDirty.length === 0,
+    'D4 \u2605\u2605 实现面里连短名都不许有（' + shortNames.join('/') + ' 也不行 —— 那里没有自然语言语境做借口）',
+    implDirty.slice(0, 5).join(' ; ') || '(clean)');
+
+  // ★★★ 本批价值点：格式规则不许写成硬编码分支
+  const hard = [];
+  const regionAll = codeOnly(readSrc('renderer.js')) + '\n' + codeOnly(readSrc(path.join('templates', 'index.js')));
+  const KINDS = ['journal', 'platform', 'wechat', 'site', 'contest'];
+  const hardFiles = ['templates/index.js', 'main.js', 'renderer.js', 'preload.js'];
+  for (const f of hardFiles) {
+    const src = codeOnly(readSrc(f));
+    const re = /kind\s*===?\s*['"]([a-z]+)['"]/g;
+    let m;
+    while ((m = re.exec(src)) !== null) if (KINDS.indexOf(m[1]) >= 0) hard.push(f + ' ← ' + m[0]);
+    if (/switch\s*\(\s*[A-Za-z0-9_.]*kind\s*\)/.test(src)) hard.push(f + ' ← switch(kind)');
+    if (/case\s*['"](journal|platform|wechat|site|contest)['"]/.test(src)) hard.push(f + ' ← case 平台分类');
+  }
+  ok(hard.length === 0,
+    'D5 \u2605\u2605\u2605 零硬编码分类分支（不许 `if (kind === \'journal\')` / switch(kind) / case 平台分类）',
+    hard.slice(0, 4).join(' ; ') || '(clean)');
+  ok(regionAll.indexOf('SUB_RULE_KEYS') >= 0 || codeOnly(readSrc('renderer.js')).indexOf('SUB_RULE_KEYS') >= 0,
+    'D6 规则表是**数据数组**（SUB_RULE_KEYS），不是散落的分支');
+
+  const ui = codeOnly(SUBUI_REGION);
+  ok(!!SUBUI_REGION, 'D7 renderer.js 有 `/* V3_SUBMISSION_UI_BEGIN */` … `END */` 标记区');
+  ok(ui.length > 0 && !/require\s*\(/.test(ui), 'D8 投稿 UI 区零 require（渲染层零 fs）');
+  ok(ui.length > 0 && !/aiWriteEditor|cm\.setValue|window\.api\.writeFile|fileWrite|novelOutlineBuild/.test(ui),
+    'D9 \u2605\u2605 投稿 UI 区零写正文（②③④ 只提示 + 生成；改正文只能走既有链路）');
+  const sub = codeOnly(SUB_REGION);
+  ok(sub.length > 0 && !/window\.api|require\s*\(/.test(sub), 'D10 纯函数区零 IPC / 零 require');
+  ok(ui.length > 0 && !/novelRelScan|novelCards/.test(ui),
+    'D11 投稿目标不进作品资产链路（不扫设定册、不进关系图）');
+}
+
+// ==========================================================================
+function eSection() {
+  section('E. 有牙（变异方向按实现语义推）');
+  hasTeeth('E1 规则解析改回「只认一类」的硬编码（声明式塌成 switch，七类只剩一条能读）',
+    (s) => {
+      const f = buildSandbox(s);
+      const c = f.submissionCardOf(rawOf(builtinFiles()[0] || '')) || {};
+      return Array.isArray(c.rules) && c.rules.length >= 7;
+    },
+    SUB_REGION, repAll(SUB_REGION, "for (const def of SUB_RULE_KEYS) {", "for (const def of SUB_RULE_KEYS.slice(0, 1)) {"));
+
+  hasTeeth('E2 未知规则被静默丢弃（用户写了「稿件尺寸：A4」，清单里看不到，以为已经照顾到了）',
+    (s) => {
+      const f = buildSandbox(s);
+      const r = f.submissionRulesOf('## 导出规则\n\n- 首行缩进：2全角\n- 稿件尺寸：A4\n') || {};
+      return Array.isArray(r.unsupported) && r.unsupported.length === 1;
+    },
+    SUB_REGION, repAll(SUB_REGION, 'unsupported.push(', 'void ('));
+
+  hasTeeth('E3 字数口径不看卡片（「不含标点」被写死成一律按全字符算）',
+    (s) => {
+      const f = buildSandbox(s);
+      const c = f.submissionCardOf('---\nname: T\ntype: 投稿目标\nkind: journal\nwordMin: 1\nwordMax: 99\n---\n\n## 导出规则\n\n- 字数：不含标点\n');
+      return (f.submissionCheck('啊啊啊，。。。', c) || {}).words === 3;
+    },
+    SUB_REGION, repAll(SUB_REGION, 'excludePunct: ', 'excludePunct: false && '));
+
+  // ★ JS 字符串不可变，「把缩进写回原文」根本写不出来 —— 所以这条牙咬的是**另一半**：
+  //   出包产物必须是「按规则处理过的副本」，砍掉规则应用 → pkt.text 变回原文 → C15 立刻红。
+  hasTeeth('E4 出包不应用规则（直接回吐原文，缩进/格式等于没设置）',
+    (s) => {
+      const f = buildSandbox(s);
+      const body = '第一段。\n\n第二段。';
+      const pkt = f.submissionPacket(body, f.submissionCardOf('---\nname: T\ntype: 投稿目标\nkind: journal\n---\n\n## 导出规则\n\n- 首行缩进：2全角\n'), {}) || {};
+      return typeof pkt.text === 'string' && pkt.text !== body;
+    },
+    SUB_REGION, repAll(SUB_REGION, "const out = applyIndent(src, ruleOf(rules, 'indent'));", "const out = src;"));
+
+  hasTeeth('E5 匹配不看 status（「暂停」的投稿目标照样出现在可投列表里）',
+    (s) => {
+      const f = buildSandbox(s);
+      const a = f.submissionCardOf('---\nname: A\ntype: 投稿目标\nkind: journal\ngenres: [散文]\nstatus: 在用\n---\n\n## 导出规则\n\n- 首行缩进：0\n');
+      const b = f.submissionCardOf('---\nname: B\ntype: 投稿目标\nkind: journal\ngenres: [散文]\nstatus: 暂停\n---\n\n- 首行缩进：0\n');
+      const r = f.submissionMatch([a, b], '散文') || [];
+      return r.length === 1 && r[0].name === 'A';
+    },
+    SUB_REGION, repAll(SUB_REGION, "SUB_STATUS_OK = '在用'", "SUB_STATUS_OK = ''"));
+}
+
+// ==========================================================================
+function finish() {
+  try { if (TMP) fs.rmSync(TMP, { recursive: true, force: true }); } catch (_) { }
+  console.log('\n----------------------------------------');
+  if (fail) console.log('FAILED(' + fail + '):\n  - ' + fails.join('\n  - '));
+  console.log('TOTAL pass=' + pass + ' fail=' + fail);
+  process.exit(fail ? 1 : 0);
+}
+try {
+  aSection();
+  bSection();
+  cSection();
+  dSection();
+  eSection();
+  finish();
+} catch (e) {
+  fail++;
+  fails.push('运行期异常：' + ((e && e.message) || String(e)));
+  finish();
+}
