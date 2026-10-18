@@ -762,8 +762,10 @@ for (const t of THEMES) THEME_MAP[t.id] = t;
 //       同一个名字占「文档类型」和「卡片类型」两个层级只会让用户搞不清自己在建什么。
 //     · action 从 conference.cardTypes 移除 —— 等 B2（REQ-2401 行动项）真做任务卡时再加回来，
 //       现在加就是一个指向未来的悬空键。
-//   conference.cardTypes 变空 = 回落 CARD_TYPES 全集（sceneCardPool 的 if (!pool.length) 分支），
-//   这是既有设计，不是缺陷。
+//   ★ CHG-18（7b 验收裁决 1）：conference **不许留空** —— 空不是「没有卡」，而是走
+//     sceneCardPool 的 `if (!pool.length)` 回落 CARD_TYPES **全集**，等于把这格 H3 交还全局默认
+//     （差异矩阵在这一格上失效）。拍板默认集 = 会议场景最常见的三类：
+//     客户（外部参会方）/ 同事（内部参会人）/ 术语（行业黑话）。门禁 B7 钉住「work 三场景非空」。
 // collapse：场景初始侧栏折叠位——批 1 未拍板各场景取值，统一 null = 不接管（回落用户当前值），批 2/3 再填。
 const SCENE_DEFS = [
   { key: 'daily', label: '日常记录', family: 'life',
@@ -788,7 +790,7 @@ const SCENE_DEFS = [
     officeOn: true, exportFormat: 'docx', searchSort: 'due', collapse: null },
   { key: 'conference', label: '会议跟踪', family: 'work',
     railOrder: ['meeting', 'todo', 'docs', 'search', 'recent', 'ai'], railHidden: ['diary', 'note'],
-    defaultTab: 'meeting', typeKeys: ['minutes', 'action'], cardTypes: [], newDefault: 'meeting',
+    defaultTab: 'meeting', typeKeys: ['minutes', 'action'], cardTypes: ['client', 'colleague', 'term'], newDefault: 'meeting',
     workbenchView: 'list', templateSet: 'conference', agent: '会议助手', theme: 'zhi',
     officeOn: true, exportFormat: 'md', searchSort: 'meetingDate', collapse: null },
   { key: 'write', label: '长篇创作', family: 'create',
