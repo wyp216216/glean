@@ -1,0 +1,336 @@
+/* ============================================================================
+ * _check_v3_scene_switch.js —— v3.0.0 批 2「场景切换交互」专项门禁（REQ-2004~2007）
+ *
+ * 覆盖（对应开工包批 2 T-04~T-07 验收标准 + §3 横切硬约束）：
+ *   A  T-04 胶囊 #scene-pill：在 rail 容器内、先于库入口与首个 RAIL_TABS 渲染项（rail 顶部）
+ *   B  T-04 切换面板：openModal 外壳 + 按族分三组（life/work/create 仅视觉分组，禁造数据层级）
+ *   C  T-04 悬停差异预览（D-69）：一行 `rail：…` 格式、隐藏项不列（沙箱实跑六场景逐条）
+ *   D  T-05 临时态：sessionSceneOverride 会话级（不落 settings）+ .is-temp /「临时」/「恢复」
+ *   E  T-06 toastAction(msg,{label,onAct,ms})：toast(msg,isError) 两参签名不动（反向钉）；撤销窗口 5000ms
+ *   F  T-06 六拍：applyScene(sceneKey,{temp,silent}) 读 resolveSceneValue 单点出口 + 淡入 200ms（无骨架屏）
+ *      + toast 文案「已切到「X」：rail … · 你的文档一篇没动」+ 5s 撤销快照回滚
+ *   G  T-07 切库静默跟随：switchLibrary 内 applyScene(...,{silent:true})（不给 toast）；边界 4 询问文案
+ *   H  反向钉：RAIL_TABS 池子保持 8 项不动（隐藏 = 渲染时过滤；数组不得重赋值/增删）
+ *   I  沙箱实跑：applyScene 各路径（silent 无 toast / 非 silent 一次 toastAction / temp 走单点出口 /
+ *      undo 回滚 / setSceneAsLibraryDefault 持久 / sceneSwitchTarget 越界回落）
+ *   J  有牙自证（≥5 处，变异锚全部为本批新增字符串，无共锚）
+ *
+ * 纪律：纯 Node 可跑（env -u ELECTRON_RUN_AS_NODE node _check_v3_scene_switch.js）。
+ *   切片用 V3_SCENE_SWITCH_BEGIN/END 标记区；沙箱 = SCENE 区 + RESOLVE 区 + SWITCH 区拼接
+ *   new Function(依赖注入) —— 与批 1 _check_v3_scene_fallback.js 同范式。
+ * ========================================================================== */
+'use strict';
+const fs = require('fs');
+const path = require('path');
+
+const ROOT = __dirname;
+const readSrc = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
+
+let pass = 0, fail = 0;
+const fails = [];
+function ok(cond, label, extra) {
+  if (cond) { pass++; console.log('  \u2713 ' + label + (extra ? '  ' + extra : '')); }
+  else { fail++; fails.push(label); console.log('  \u2717 ' + label + (extra ? '  ' + extra : '')); }
+}
+function section(t) { console.log('\n========== ' + t + ' =========='); }
+function hasTeeth(name, pred, pristine, mutated) {
+  let a = false, b = true;
+  try { a = pred(pristine); } catch (_) { a = false; }
+  try { b = pred(mutated); } catch (_) { b = false; }
+  ok(a && !b, '有牙自证：' + name + '（原样 PASS / 变异 FAIL）', 'pristine=' + a + ' mutated=' + b);
+}
+const repAll = (s, a, b) => String(s == null ? '' : s).split(a).join(b);
+function regionRaw(src, begin, end) {
+  const i = src.indexOf(begin);
+  if (i < 0) return '';
+  const j = src.indexOf(end, i + begin.length);
+  return src.slice(i + begin.length, j < 0 ? src.length : j);
+}
+function region(src, begin, end) { return codeOnly(regionRaw(src, begin, end)); }
+const codeOnly = (s) => String(s == null ? '' : s).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+
+const R = readSrc('renderer.js');
+const RNC = codeOnly(R);
+
+const SB = '/* V3_SCENE_DEFS_BEGIN */';
+const SE = '/* V3_SCENE_DEFS_END */';
+const RB = '/* V3_SCENE_RESOLVE_BEGIN */';
+const RE = '/* V3_SCENE_RESOLVE_END */';
+const WB = '/* V3_SCENE_SWITCH_BEGIN */';
+const WE = '/* V3_SCENE_SWITCH_END */';
+
+// 最小 DOM stub（沙箱内 buildScenePill 等不调用，仅 toastAction / applyScene 需要）
+function makeDoc() {
+  const node = () => ({
+    type: '', className: '', textContent: '', title: '', id: '', disabled: false, dataset: {},
+    style: {},
+    classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
+    appendChild() {}, addEventListener() {}, setAttribute() {}, removeChild() {}, focus() {},
+  });
+  return {
+    body: { classList: { add() {}, remove() {}, toggle() {} } },
+    createElement: () => node(),
+    createTextNode: () => node(),
+  };
+}
+
+// 沙箱：SCENE 区 + RESOLVE 区 + SWITCH 区；依赖全注入（RAIL_TABS/settings/libraries/activeLibId 等）
+function makeSwitchSandbox(src, opt) {
+  const o = opt || {};
+  try {
+    const body = region(src, SB, SE) + '\n' + region(src, RB, RE) + '\n' + region(src, WB, WE) +
+      '\nreturn { applyScene: applyScene, sceneRailTabIds: sceneRailTabIds, sceneSwitchTarget: sceneSwitchTarget,' +
+      ' sceneRailPreviewLine: sceneRailPreviewLine, sceneRailDiffSummary: sceneRailDiffSummary,' +
+      ' undoSceneSwitch: undoSceneSwitch, setSceneAsLibraryDefault: setSceneAsLibraryDefault,' +
+      ' effectiveLibSceneKey: effectiveLibSceneKey, getSession: () => sessionSceneOverride,' +
+      ' setSession: (v) => { sessionSceneOverride = v; } };';
+    return new Function('RAIL_TABS', 'settings', 'libraries', 'activeLibId', 'persist', 'applyTheme',
+      'applyCollapse', 'document', 'toast', 'dismissToast', 'askConfirm', 'openModal', 'closeModal',
+      'el', 'sceneLabelOfFallback', body)(
+      o.RAIL_TABS, o.settings, o.libraries, o.activeLibId, o.persist || (() => {}), o.applyTheme || (() => {}),
+      o.applyCollapse || (() => {}), o.document || makeDoc(), o.toast || (() => ({ __timer: 0, appendChild() {} })),
+      o.dismissToast || (() => {}), o.askConfirm || (async () => false), () => {}, () => {}, () => ({}), undefined);
+  } catch (_) { return null; }
+}
+const TABS8 = [
+  { id: 'docs', glyph: 'a', icon: 'docs', title: '文档' },
+  { id: 'recent', glyph: 'b', icon: 'history', title: '最近' },
+  { id: 'search', glyph: 'c', icon: 'search', title: '搜索' },
+  { id: 'diary', glyph: 'd', icon: 'sun', title: '日记' },
+  { id: 'note', glyph: 'e', icon: 'quote', title: '摘抄笔记' },
+  { id: 'meeting', glyph: 'f', icon: 'calendar', title: '会议周报' },
+  { id: 'todo', glyph: 'g', icon: 'check-box', title: '待办事项' },
+  { id: 'ai', glyph: 'h', icon: 'ai', title: 'AI' },
+];
+
+console.log('===== v3.0 批 2 门禁：场景切换交互（胶囊 / 面板 / 临时态 / 六拍 / 切库跟随）=====');
+
+// ---------- A. 胶囊在 rail 顶部 ----------
+section('A. T-04 胶囊 #scene-pill 在 rail 容器顶部（先于库入口与首个标签项）');
+{
+  ok(R.indexOf(WB) >= 0 && R.indexOf(WE) > R.indexOf(WB), 'SWITCH 标记区存在（V3_SCENE_SWITCH_BEGIN/END，标记独立整行）');
+  const reg = region(R, WB, WE);
+  ok(reg.length > 0, 'SWITCH 区体非空（codeOnly 后）', 'len=' + reg.length);
+  ok(/wrap\.id = 'scene-pill'/.test(reg), "★ 胶囊 id = 'scene-pill'（新 id，不复用 lib-select / rail-lib）");
+  const railFn = region(R, 'function renderActivityRail() {', '\n}\n');
+  const iPill = railFn.indexOf('railEl.appendChild(scenePill)');
+  const iLib = railFn.indexOf('railEl.appendChild(libBtn)');
+  const iLoop = railFn.indexOf('for (const t of railTabsForRender())');
+  ok(iPill >= 0 && iLib > iPill, '★ 胶囊 append 在库入口之前（rail 顶部，不抢 #rail-lib 的 H6「先于标签循环」）');
+  ok(iLoop > iLib, '★ 标签循环使用 railTabsForRender()（场景过滤/排序），仍位于库入口之后');
+  ok(/const scenePill = buildScenePill\(\)/.test(railFn), 'renderActivityRail 内先 buildScenePill() 再挂载');
+}
+
+// ---------- B. 面板按族分三组 ----------
+section('B. T-04 切换面板：openModal 外壳 + 三族视觉分组（禁造数据层级）');
+{
+  const reg = region(R, WB, WE);
+  ok(/const SCENE_FAMILIES = \[/.test(reg), 'SCENE_FAMILIES 三族定义存在');
+  ok(/\{ key: 'life', label: '生活' \}/.test(reg) && /\{ key: 'work', label: '工作' \}/.test(reg)
+    && /\{ key: 'create', label: '创作' \}/.test(reg), '★ 三族 = 生活 / 工作 / 创作（仅视觉分组）');
+  ok(/for \(const fam of SCENE_FAMILIES\)/.test(reg), '面板遍历 SCENE_FAMILIES 分组渲染');
+  ok(/openModal\(\{/.test(reg), '面板复用既有 openModal 外壳（不新造浮层）');
+  ok(/scene-item-mark/.test(reg) && /=== st\.scene \? '●' : '○'/.test(reg), '★ 每项 ●/○ 选中标记');
+  ok(/scene-set-default/.test(reg) && /设为这个库的默认/.test(reg), '★ 底部「设为这个库的默认」（D-74）');
+}
+
+// ---------- C. 悬停差异预览（D-69） ----------
+section('C. T-04 悬停差异预览：rail 一行、隐藏项不列（沙箱实跑）');
+{
+  const reg = region(R, WB, WE);
+  ok(/scene-item-preview/.test(reg) && /mouseenter/.test(reg) && /mouseleave/.test(reg),
+    '★ 面板项悬停显示/移出隐藏预览行');
+  ok(/'rail：'/.test(reg) && /join\(' · '\)/.test(reg), "★ 预览格式 = `rail：A · B · …`（间隔 · ）");
+  const X = makeSwitchSandbox(R, { RAIL_TABS: TABS8, settings: { sideTab: 'docs', theme: 'paper' }, libraries: [], activeLibId: null });
+  ok(X && X.sceneRailPreviewLine('daily') === 'rail：日记 · 摘抄 · 待办 · 文档 · 搜索 · 最近 · AI',
+    '★ 沙箱：daily 预览行逐字匹配（与矩阵 H1 一致）', X ? X.sceneRailPreviewLine('daily') : '沙箱失败');
+  ok(X && X.sceneRailPreviewLine('collect') === 'rail：摘抄 · 文档 · 搜索 · 最近 · AI',
+    '★ 沙箱：collect 隐藏项（日记/会议/待办）不列', X ? X.sceneRailPreviewLine('collect') : '沙箱失败');
+}
+
+// ---------- D. 临时态（T-05） ----------
+section('D. T-05 临时态：会话级变量不落 settings + .is-temp /「临时」/「恢复」');
+{
+  const reg = region(R, WB, WE);
+  const res = region(R, RB, RE);
+  ok(/let sessionSceneOverride = null;/.test(res), '★ sessionSceneOverride 声明在 RESOLVE 区（会话级，模块内存）');
+  ok(/sessionSceneOverride = o\.temp \? normalizeSceneKey\(sceneKey\) : null;/.test(reg),
+    '★ 临时切 = 写会话变量；非临时 = 清空（不落 settings）');
+  const persistLines = R.split('\n').filter((l) => l.indexOf('persist(') >= 0 && l.indexOf('sessionSceneOverride') >= 0);
+  ok(persistLines.length === 0, '★ 反向钉：sessionSceneOverride 不进任何 persist(...) 参数（会话级不落盘）', 'n=' + persistLines.length);
+  ok(/is-temp/.test(reg) && /scene-pill-tag/.test(reg) && /'临时'/.test(reg), '★ 偏离库默认时胶囊加 .is-temp +「临时」小字');
+  ok(/scene-pill-restore/.test(reg) && /'恢复'/.test(reg) && /function restoreScene\(\)/.test(reg),
+    '★ 内嵌「恢复」按钮 + restoreScene()（清会话 → 回库默认）');
+}
+
+// ---------- E. toastAction（T-06） ----------
+section('E. T-06 toastAction(msg,{label,onAct,ms})：toast 两参签名不动（反向钉）+ 5s 窗口');
+{
+  const reg = region(R, WB, WE);
+  ok(/function toastAction\(msg, opts\)/.test(reg), 'toastAction(msg, opts) 已定义');
+  ok(/function toast\(msg, isError\)/.test(RNC), '★ 反向钉：toast(msg, isError) 两参签名原样不动（既有断言面）');
+  ok(/const UNDO_WINDOW_MS = 5000;/.test(reg), '★ 撤销窗口常量 UNDO_WINDOW_MS = 5000');
+  ok(/const item = toast\(msg\);/.test(reg), 'toastAction 复用两参 toast（视觉/堆叠/去重同族）');
+  ok(/clearTimeout\(item\.__timer\)/.test(reg), 'toastAction 撤原 3s 计时，改撤销窗口时长');
+  ok(/onAct/.test(reg) && /dismissToast\(item, true\)/.test(reg), '动作按钮：点即 dismiss 并执行 onAct');
+  ok(/o\.ms \|\| UNDO_WINDOW_MS/.test(reg), 'ms 可覆盖、缺省 5000');
+}
+
+// ---------- F. 六拍 applyScene ----------
+section('F. T-06 六拍：applyScene 读单点出口 + 淡入 200ms + toast 文案 + 撤销快照');
+{
+  const reg = region(R, WB, WE);
+  ok(/function applyScene\(sceneKey, opts\)/.test(reg), 'applyScene(sceneKey, opts) 已定义（切换引擎）');
+  ok(/resolveSceneValue\(/.test(reg), '★ 切换引擎读 resolveSceneValue 单点出口（不新写解析）');
+  ok(/if \(!o\.silent\)/.test(reg), '★ silent 分支：静默路径不弹 toast（T-07 用）');
+  ok(/已切到「' \+ .*label|已切到「/.test(reg) && /你的文档一篇没动/.test(reg), '★ toast 文案含「已切到「X」…你的文档一篇没动」');
+  ok(/'撤销'/.test(reg), 'toastAction 撤销动作就位');
+  ok(/prevSnap/.test(reg) && /function undoSceneSwitch\(/.test(reg), '★ 切换前存快照 + undoSceneSwitch 回滚');
+  ok(/scene-switch-fade/.test(reg) && /200/.test(reg), '★ 淡入过渡 ~200ms（scene-switch-fade，无骨架屏）');
+  ok(/applyTheme\(\);/.test(reg) && /applyCollapse\(\);/.test(reg), '主题走 applyTheme 既有链路 + applyCollapse 收口重算侧栏');
+}
+
+// ---------- G. 切库静默跟随（T-07）+ 边界 4 ----------
+section('G. T-07 切库静默跟随 + 边界 4 询问');
+{
+  ok(/applyScene\(effectiveLibSceneKey\(\), \{ silent: true \}\);/.test(RNC),
+    '★ switchLibrary 内静默跟随新库场景（单一真源：change 与 #rail-lib 两入口同覆盖）');
+  ok(/临时切到「/.test(RNC) && /还没恢复/.test(RNC), '★ 边界 4 询问文案「临时切到「X」还没恢复，要先恢复吗？」');
+  ok(/sessionSceneOverride && sessionSceneOverride !== sceneOfLib\(id\)/.test(RNC),
+    '★ 询问仅在「当前临时场景 ≠ 目标库场景」时弹（同场景不打扰）');
+}
+
+// ---------- H. 反向钉：RAIL_TABS 池子 8 项不动 ----------
+section('H. 反向钉：RAIL_TABS 池子保持 8 项不动（隐藏 = 渲染时过滤）');
+{
+  const rb = (R.match(/const RAIL_TABS = \[([\s\S]*?)\n\];/) || ['', ''])[1];
+  const ids = [];
+  const re = /\{\s*id:\s*'([a-z]+)'/g;
+  let m;
+  while ((m = re.exec(rb))) ids.push(m[1]);
+  ok(ids.length === 8, '★ RAIL_TABS 仍恰 8 项（3 处 === 8 门禁前提）', 'n=' + ids.length);
+  ok((RNC.match(/RAIL_TABS\s*=\s*\[/g) || []).length === 1, '★ RAIL_TABS 全文唯一定义（无重赋值/无运行时改写）');
+  const reg = region(R, WB, WE);
+  ok(/RAIL_TABS\.map\(\(t\) => t\.id\)/.test(reg), 'scene 非法 → 回落 RAIL_TABS 原序全量（不空 rail）');
+  ok(/sceneRailTabIds\(effectiveLibSceneKey\(\)\)/.test(reg), '渲染集 = sceneRailTabIds(当前场景)（过滤不改数组）');
+}
+
+// ---------- I. 沙箱实跑 ----------
+section('I. 沙箱实跑：applyScene 各路径（silent / toast / temp / undo / 设默认 / 越界回落）');
+{
+  const baseSettings = () => ({ sideTab: 'diary', theme: 'zhi', sidebarLevel: 0, sceneOverrides: {} });
+  const libs = () => [{ id: 'L1', name: '库一', path: '/x', scene: 'daily' }];
+
+  // I1 silent：不弹 toast，但落 sideTab/theme
+  let toasts = [];
+  let patches = [];
+  let S = baseSettings();
+  let X = makeSwitchSandbox(R, {
+    RAIL_TABS: TABS8, settings: S, libraries: libs(), activeLibId: 'L1',
+    persist: (p) => patches.push(p), toast: (msg) => { toasts.push(msg); return { __timer: 0, appendChild() {} }; },
+    applyTheme: () => { S.themeApplied = true; }, applyCollapse: () => { S.collapsed = true; },
+  });
+  if (X) X.applyScene('write', { silent: true }); // 红灯态 X=null → 短路，断言自然落红
+  ok(toasts.length === 0, '★ silent=true → 零 toast（T-07 静默跟随）', 'n=' + toasts.length);
+  ok(S.sideTab === 'docs', '★ 切到 write（daily 的 diary 被隐藏）→ sideTab 回落场景默认 docs', S.sideTab);
+  ok(patches.some((p) => p.sideTab === 'docs'), 'patch 显式携带 sideTab（越界才回落并 persist）');
+  ok(S.themeApplied === true && S.collapsed === true, 'applyTheme / applyCollapse 均被调用（既有链路收口）');
+
+  // I2 非 silent：一次 toastAction，文案含六拍口径 + 撤销
+  toasts = []; patches = [];
+  S = baseSettings();
+  const actionOpts = [];
+  X = makeSwitchSandbox(R, {
+    RAIL_TABS: TABS8, settings: S, libraries: libs(), activeLibId: 'L1',
+    persist: (p) => patches.push(p),
+    toast: (msg) => { toasts.push(msg); return { __timer: 0, appendChild() {} }; },
+  });
+  // toastAction 在区内调用（未注入）→ 直接调 applyScene 观察 toast(msg) 首段
+  if (X) X.applyScene('collect');
+  ok(toasts.length === 1 && /已切到「素材收集」/.test(toasts[0]) && /你的文档一篇没动/.test(toasts[0]),
+    '★ 非 silent → 恰一条 toast，含「已切到「素材收集」…你的文档一篇没动」', toasts[0] || '无');
+
+  // I3 temp：会话变量生效 + resolveSceneValue 单点出口即时反映
+  S = baseSettings();
+  X = makeSwitchSandbox(R, { RAIL_TABS: TABS8, settings: S, libraries: libs(), activeLibId: 'L1' });
+  if (X) X.applyScene('write', { temp: true, silent: true });
+  ok(X && X.getSession() === 'write', '★ temp=true → sessionSceneOverride = write');
+  ok(X && X.effectiveLibSceneKey() === 'write', '有效场景 = 临时场景（库默认仍是 daily）');
+  ok(X && X.sceneRailTabIds(X.effectiveLibSceneKey()).join(',') === 'docs,note,search,recent,ai',
+    '★ 单点出口即时反映临时场景的 rail 顺序', X ? X.sceneRailTabIds(X.effectiveLibSceneKey()).join(',') : '沙箱失败');
+
+  // I4 undo：快照回滚（sideTab / theme / 会话）
+  S = baseSettings();
+  patches = [];
+  X = makeSwitchSandbox(R, { RAIL_TABS: TABS8, settings: S, libraries: libs(), activeLibId: 'L1', persist: (p) => patches.push(p) });
+  if (X) X.applyScene('write', { temp: true, silent: true });
+  if (X) X.undoSceneSwitch({ sideTab: 'diary', theme: 'zhi', sidebarLevel: 0, session: null });
+  ok(X && X.getSession() === null && S.sideTab === 'diary' && S.theme === 'zhi',
+    '★ 撤销 = 回滚 sideTab/theme/会话快照（不残留临时态）');
+
+  // I5 设默认：写 library.scene + 清会话（不落 override）
+  S = baseSettings();
+  patches = [];
+  const L = libs();
+  X = makeSwitchSandbox(R, { RAIL_TABS: TABS8, settings: S, libraries: L, activeLibId: 'L1', persist: (p) => patches.push(p) });
+  if (X) X.setSceneAsLibraryDefault('office');
+  ok(L[0].scene === 'office', '★ 「设为这个库的默认」→ library.scene 持久为 office');
+  ok(patches.some((p) => Array.isArray(p.libraries) && p.libraries[0].scene === 'office'),
+    '★ 持久走 persist({ libraries })（settings.libraries 双端真源，重启保持）');
+  ok(!patches.some((p) => p.sceneOverrides), '★ 设默认不清用户手改 override（§3.6 场景碰不到 override）');
+
+  // I6 越界回落：当前 sideTab 可见 → 保留；隐藏 → 回落 defaultTab
+  S = { sideTab: 'note', theme: 'paper', sidebarLevel: 0, sceneOverrides: {} };
+  X = makeSwitchSandbox(R, { RAIL_TABS: TABS8, settings: S, libraries: libs(), activeLibId: 'L1' });
+  const t1 = X ? X.sceneSwitchTarget('daily') : null;
+  ok(t1 && t1.sideTab === 'note', '★ 当前 sideTab 仍在可见集 → 保留（不强制跳回场景默认）', t1 ? t1.sideTab : '沙箱失败');
+  S = { sideTab: 'note', theme: 'paper', sidebarLevel: 0, sceneOverrides: {} };
+  X = makeSwitchSandbox(R, { RAIL_TABS: TABS8, settings: S, libraries: libs(), activeLibId: 'L1' });
+  const t2 = X ? X.sceneSwitchTarget('write') : null;
+  ok(t2 && t2.sideTab === 'docs', '★ 当前 sideTab 被目标场景隐藏 → 回落场景 defaultTab', t2 ? t2.sideTab : '沙箱失败');
+
+  // I7 注入的 RAIL_TABS 数组不被改写（隐藏=过滤而非删项）
+  const inj = TABS8.map((t) => Object.assign({}, t));
+  S = baseSettings();
+  X = makeSwitchSandbox(R, { RAIL_TABS: inj, settings: S, libraries: libs(), activeLibId: 'L1' });
+  if (X) X.applyScene('collect', { silent: true });
+  ok(inj.length === 8, '★ 切换后注入池子仍 8 项（渲染时过滤，不改数组）', 'n=' + inj.length);
+}
+
+// ---------- J. 有牙自证 ----------
+section('J. 有牙自证（变异锚全部为本批新增字符串，无共锚）');
+{
+  // 1 胶囊落点（替换型：把 pill append 挪到标签循环之后即红）
+  hasTeeth('胶囊先于库入口与标签循环',
+    (s) => {
+      const fn = region(s, 'function renderActivityRail() {', '\n}\n');
+      const i = fn.indexOf('railEl.appendChild(scenePill)');
+      return i >= 0 && i < fn.indexOf('railEl.appendChild(libBtn)');
+    },
+    R, repAll(R, '  railEl.appendChild(scenePill);\n', '  railEl.appendChild(scenePill0);\n'));
+  // 2 toast 两参反向钉（变异成三参即红）
+  hasTeeth('toast(msg, isError) 两参签名不动',
+    (s) => /function toast\(msg, isError\)/.test(codeOnly(s)),
+    RNC, repAll(RNC, 'function toast(msg, isError)', 'function toast(msg, isError, opts)'));
+  // 3 撤销窗口（改成非 5000 即红）
+  hasTeeth('撤销窗口 UNDO_WINDOW_MS = 5000',
+    (s) => /const UNDO_WINDOW_MS = 5000;/.test(region(s, WB, WE)),
+    R, repAll(R, 'const UNDO_WINDOW_MS = 5000;', 'const UNDO_WINDOW_MS = 3000;'));
+  // 4 切库静默跟随（删掉即红）
+  hasTeeth('switchLibrary 静默跟随全整',
+    (s) => /applyScene\(effectiveLibSceneKey\(\), \{ silent: true \}\);/.test(codeOnly(s)),
+    R, repAll(R, 'applyScene(effectiveLibSceneKey(), { silent: true });', 'void 0;'));
+  // 5 会话变量不落盘（变异：把 session 写进 persist 即红）
+  hasTeeth('sessionSceneOverride 不进 persist 参数',
+    (s) => s.split('\n').filter((l) => l.indexOf('persist(') >= 0 && l.indexOf('sessionSceneOverride') >= 0).length === 0,
+    R, repAll(R, 'const o = opts || {};', 'const o = opts || {}; persist({ sceneOverrides: sessionSceneOverride });'));
+  // 6 temp 写会话（变异：temp 分支写 null 即红）
+  hasTeeth('temp 切写会话变量',
+    (s) => /sessionSceneOverride = o\.temp \? normalizeSceneKey\(sceneKey\) : null;/.test(region(s, WB, WE)),
+    R, repAll(R, 'sessionSceneOverride = o.temp ? normalizeSceneKey(sceneKey) : null;', 'sessionSceneOverride = null;'));
+}
+
+// ---------- 收口 ----------
+console.log('\n===== 结果：' + pass + ' pass / ' + fail + ' fail =====');
+if (fail) { console.log('失败项：'); for (const f of fails) console.log('  - ' + f); }
+process.exit(fail ? 1 : 0);
