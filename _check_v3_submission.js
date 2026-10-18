@@ -119,42 +119,28 @@ const fn7 = (name) => ((S7 && typeof S7[name] === 'function') ? S7[name] : () =>
 // ---------- 批 7a：novel/index.js 的可注入沙箱（真源码 + 假 ipcMain + 真 fs 临时库）----------
 // 与 _check_v3_card.js G 段同范式，差别只在走 new Function 装源码 ——
 // 因为 F 段的牙要**跑变异后的源码**，require 缓存给不了这个能力。
+// ★ 批 7c 沉淀：这三段（safeJoinStrict / novelApi / packOf）与 7a 手写过的一模一样，
+//   第二次手写时就该抽 —— 已抽到 tests/kit/novel-channel.js，本文件只保留同形状薄壳
+//   （调用点一个都不改，改的是「实现来自哪」）。
+const novelKit = require(path.join(ROOT, 'tests', 'kit', 'novel-channel'));
 const NOVEL_SRC = readSrc(path.join('novel', 'index.js'));
 const NOVEL_CODE = codeOnly(NOVEL_SRC);
 const MAIN_SRC = readSrc('main.js');
 const PRELOAD_SRC = readSrc('preload.js');
 
 /** 与 main.js 的 safeJoin 同口径（ctx 注入给沙箱的那一份）：resolve + 前缀判定，越界抛 403 */
-function safeJoinStrict(root, rel) {
-  const base = path.resolve(root);
-  const full = path.resolve(base, String(rel == null ? '' : rel));
-  if (full !== base && !full.startsWith(base + path.sep)) {
-    const e = new Error('路径越界，已拒绝');
-    e.code = 403;
-    throw e;
-  }
-  return full;
-}
+const safeJoinStrict = novelKit.safeJoinStrict;
 
 /**
  * 把 novel/index.js 源码装进沙箱并 register 一次。
  * @returns {{handlers:object, reg:Function, lib:object}}
  */
 function novelApi(src, libRoot) {
-  const mod = { exports: {} };
-  const handlers = {};
-  const lib = { id: 'lib-sub', name: '创作库', path: libRoot };
-  const req = (p) => (p.charAt(0) === '.' ? require(path.resolve(ROOT, 'novel', p)) : require(p));
-  new Function('module', 'exports', 'require', '__dirname', src)(mod, mod.exports, req, path.join(ROOT, 'novel'));
-  const reg = mod.exports.register;
-  reg({ handle: (ch, fn) => { handlers[ch] = fn; } }, {
-    activeLib: () => lib,
-    findLib: () => lib,
-    safeJoin: safeJoinStrict,
-    scheduleIndex: () => { },
-    diag: () => { },
+  const api = novelKit.loadNovel(src, libRoot, {
+    root: ROOT,
+    lib: { id: 'lib-sub', name: '创作库', path: libRoot },
   });
-  return { handlers: handlers, reg: reg, lib: lib };
+  return { handlers: api.handlers, reg: api.register, lib: api.lib };
 }
 
 /**
@@ -162,10 +148,10 @@ function novelApi(src, libRoot) {
  * ★ 红态护栏：没实现时返回一个恒失败的桩，让后续断言逐条红，而不是整段崩掉。
  */
 function packOf(src, libRoot) {
-  const api = novelApi(src, libRoot);
-  const fn = (api.reg && typeof api.reg._submissionPacket === 'function') ? api.reg._submissionPacket : null;
-  if (!fn) return () => ({ ok: false, code: 'NO_IMPL', message: 'register._submissionPacket 未导出', data: null });
-  return (a) => fn(api.lib, a);
+  return novelKit.packOf(src, libRoot, {
+    root: ROOT,
+    lib: { id: 'lib-sub', name: '创作库', path: libRoot },
+  });
 }
 
 /** main.js 的 SKIP_DIRS 字面量 → 数组（解析数据形态，不是 grep 字符串） */
