@@ -1615,7 +1615,7 @@ function setPaperCenter(v) {
 // 避免再出现「点了没反应但也不知道为什么」的黑盒体验（02 §7.4 可见性要求）。
 function reportReadingState() {
   if (isWritable()) {
-    toast('阅读形式仅在预览模式下生效，先切到预览', true);
+    toast('阅读形式仅在预览视图下生效，先切到预览', true);
     return;
   }
   if (!currentRel) {
@@ -4812,9 +4812,10 @@ btnRandom.addEventListener('click', () => {
 function syncModeSeg(m) {
   if (!modeSegEl) return;
   modeSegEl.dataset.mode = m;
-  if (btnModeEdit) { btnModeEdit.classList.toggle('active', m === 'edit'); btnModeEdit.title = m === 'edit' ? '当前：编辑模式' : '切换到编辑模式（Ctrl+E）'; }
-  if (btnModePreview) { btnModePreview.classList.toggle('active', m === 'preview'); btnModePreview.title = m === 'preview' ? '当前：预览模式' : '切换到预览模式'; }
-  if (btnModeMarkdown) { btnModeMarkdown.classList.toggle('active', m === 'markdown'); btnModeMarkdown.title = m === 'markdown' ? '当前：Markdown 源码' : '切换到 Markdown 源码（Ctrl+E 循环）'; }
+  // v3.0 批 3（D-77）：用户可见文案统一叫「视图」（三档 = 文档视图），函数名/档位 key 一字不动。
+  if (btnModeEdit) { btnModeEdit.classList.toggle('active', m === 'edit'); btnModeEdit.title = m === 'edit' ? '当前：编辑视图' : '切换到编辑视图（Ctrl+E）'; }
+  if (btnModePreview) { btnModePreview.classList.toggle('active', m === 'preview'); btnModePreview.title = m === 'preview' ? '当前：预览视图' : '切换到预览视图'; }
+  if (btnModeMarkdown) { btnModeMarkdown.classList.toggle('active', m === 'markdown'); btnModeMarkdown.title = m === 'markdown' ? '当前：Markdown 视图' : '切换到 Markdown 视图（Ctrl+E 循环）'; }
 }
 // B8 inFlight 锁：thumb 动画（normal=200ms）期间再触发 → 静默忽略，不弹 toast（§15.4.2）
 let modeInFlight = false;
@@ -4837,7 +4838,7 @@ async function requestMode(m) {
   m = normalizeMode(m);
   if (modeInFlight || m === mode) return;
   if (isWritable(m) && !currentRel) {
-    toast('先选一篇文档再切换编辑 / 源码模式');
+    toast('先选一篇文档再切换编辑 / 源码视图');
     return;
   }
   modeInFlight = true;
@@ -5137,9 +5138,9 @@ const CMD_ITEMS = [
   { id: 'theme',        group: '顶栏', label: '主题',               hint: '',             alias: '主题 换肤 theme',          run: () => { const b = el('btn-theme'); if (b) b.click(); } },
   { id: 'sidebar',      group: '布局', label: '侧栏 三档切换',       hint: 'Ctrl+\\',      alias: '侧栏 侧边栏 sidebar',      run: () => toggleSidebar() },
   { id: 'topbar-fold',  group: '布局', label: '顶栏功能按钮 收/展', hint: '',             alias: '顶栏 功能按钮 折叠 fold',  run: () => { const b = el('btn-topbar-fold'); if (b) b.click(); } },
-  { id: 'mode-preview', group: '模式', label: '预览模式',           hint: '',             alias: '预览 阅读 模式 preview read', run: () => { const b = el('btn-mode-preview'); if (b) b.click(); } },
-  { id: 'mode-edit',    group: '模式', label: '编辑模式',           hint: 'Ctrl+E',       alias: '编辑 模式 edit',           run: () => { const b = el('btn-mode-edit'); if (b) b.click(); } },
-  { id: 'mode-markdown', group: '模式', label: 'Markdown 源码',     hint: '',             alias: '源码 markdown md 源码模式', run: () => { const b = el('btn-mode-markdown'); if (b) b.click(); } },
+  { id: 'mode-preview', group: '视图', label: '预览视图',           hint: '',             alias: '预览 阅读 模式 preview read', run: () => { const b = el('btn-mode-preview'); if (b) b.click(); } },
+  { id: 'mode-edit',    group: '视图', label: '编辑视图',           hint: 'Ctrl+E',       alias: '编辑 模式 edit',           run: () => { const b = el('btn-mode-edit'); if (b) b.click(); } },
+  { id: 'mode-markdown', group: '视图', label: 'Markdown 视图',     hint: '',             alias: '源码 markdown md 源码模式', run: () => { const b = el('btn-mode-markdown'); if (b) b.click(); } },
   { id: 'view-tree',    group: '视图', label: '目录树视图',         hint: '',             alias: '目录树 树 tree',           run: () => setView('tree') },
   { id: 'view-list',    group: '视图', label: '列表视图',           hint: '',             alias: '列表 list',                run: () => setView('list') },
   { id: 'view-diary',   group: '视图', label: '日记',               hint: '',             alias: '日记 diary',               run: () => enterTypeView('diary') },
@@ -8904,13 +8905,13 @@ function insertMarkdownOrCopy(md, what) {
   try {
     if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
       navigator.clipboard.writeText(md).then(
-        function () { toast(what + '已复制到剪贴板（进入编辑模式 Ctrl+E 后可粘贴）'); },
-        function () { toast('请先进入编辑模式（Ctrl+E）再插入' + what, true); }
+        function () { toast(what + '已复制到剪贴板（进入编辑视图 Ctrl+E 后可粘贴）'); },
+        function () { toast('请先进入编辑视图（Ctrl+E）再插入' + what, true); }
       );
     } else {
-      toast('请先进入编辑模式（Ctrl+E）再插入' + what, true);
+      toast('请先进入编辑视图（Ctrl+E）再插入' + what, true);
     }
-  } catch (_) { /* 剪贴板 API 不可用（老内核）：降级为编辑模式引导，不阻断主流程 */ toast('请先进入编辑模式（Ctrl+E）再插入' + what, true); }
+  } catch (_) { /* 剪贴板 API 不可用（老内核）：降级为编辑模式引导，不阻断主流程 */ toast('请先进入编辑视图（Ctrl+E）再插入' + what, true); }
   return false;
 }
 
