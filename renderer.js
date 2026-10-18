@@ -1567,8 +1567,14 @@ function renderCardwall() {
   };
   const tip = mk('div', 'outline-bar');
   tip.appendChild(mk('span', 'outline-tip', cards.length
-    ? ('设定册 ' + cards.length + ' 张卡' + (list.length > cards.length ? '' : ''))
+    ? ('设定册 ' + cards.length + ' 张卡')
     : ('还没建设定册 —— 先显示全库 ' + all.length + ' 篇文档；在「设定」目录下建卡后这里会自动切到卡片墙')));
+  // v3.0 批 6a（REQ-2204 / P-5）：新建卡片入口 —— 类型池来自场景 cardTypes（getSceneCardTypes 消费点）
+  const btnNew = mk('button', 'outline-act', '＋ 新建卡');
+  btnNew.type = 'button';
+  btnNew.title = '新建一张设定卡（类型池跟随当前场景）';
+  btnNew.addEventListener('click', () => { openNewCardPanel(); });
+  tip.appendChild(btnNew);
   cardwallPaneEl.appendChild(tip);
 
   if (!list.length) {
@@ -1594,6 +1600,87 @@ function renderCardwall() {
   cardwallPaneEl.appendChild(grid);
 }
 /* V3_CARDWALL_END */
+/* V3_CARDPOOL_BEGIN */
+// ===== v3.0 批 6a（REQ-2204 / P-5）：新建卡片面板 —— 类型池消费点 =====
+// ★ getSceneCardTypes(libId) 的**唯一消费点**：写场景给 character/faction/location/item，
+//   办公场景给 term/client，采集场景为空（回落 CARD_TYPES 全集）。
+//   值经 cardTypeDef 归一 → 批 1 母表里的 `location` 会正确显示成「地点」（place），不会漏成未注册键。
+// ★ 落地走既有 `createFromTemplate`（有「同名文件已存在」守卫 + ensureDir 递归建目录），
+//   不新开写通道：卡骨架永远只有主进程 `setting-card` 模板一份（避免 UI 侧再抄一遍四段骨架）。
+
+/** 当前场景的卡片类型池（去重后按 CARD_TYPES 顺序；场景为空 → 全集） */
+function sceneCardPool() {
+  const seen = {};
+  const pool = [];
+  for (const raw of getSceneCardTypes(activeLibId)) {
+    const d = cardTypeDef(raw);
+    if (!d || seen[d.key]) continue;
+    seen[d.key] = true;
+    pool.push(d);
+  }
+  if (!pool.length) for (const d of CARD_TYPES) if (!seen[d.key]) { seen[d.key] = true; pool.push(d); }
+  return pool;
+}
+
+/** 新建卡片（类型 + 卡名）——卡名同作品内唯一，重名报错不静默（REQ-2204） */
+async function createCardFromPanel(typeKey, name) {
+  const d = cardTypeDef(typeKey);
+  const label = (d && d.label) || '其他';
+  const cardName = String(name || '').trim();
+  if (!cardName) return;
+  // ① 卡名唯一（同作品内）：novel:cards 是只读真源（含 duplicates 冲突位置）
+  let dup = [];
+  try {
+    const r = await window.api.novelCards({});
+    dup = ((r && r.ok && r.data && r.data.duplicates) || []).filter((x) => x && x.name === cardName);
+  } catch (_) { dup = []; }
+  if (dup.length) {
+    toast('卡名重复：' + cardName + '（已在 ' + (dup[0].rels || []).join(' / ') + '）', true);
+    return;
+  }
+  // ② 落盘：模板通道自带「同名文件已存在」守卫（R-05 同口径），并自动建类型目录
+  let res;
+  try { res = await window.api.createFromTemplate(CARD_ROOT + '/' + label, cardName, 'setting-card', true); } catch (e) {
+    toast('创建失败：' + (e && e.message), true); return;
+  }
+  if (!res || !res.ok) { toast('创建失败：' + ((res && res.error) || '未知错误'), true); return; }
+  toast('已新建卡片：' + cardName);
+  await refresh();
+  renderCardwall();
+  if (res.rel && res.rel !== currentRel) openFile(res.rel);
+}
+
+/** 新建卡片面板（卡名一个输入框 + 类型一个下拉，其余交给模板） */
+function openNewCardPanel() {
+  const pool = sceneCardPool();
+  const body = document.createElement('div');
+  const sel = document.createElement('select');
+  sel.className = 'outline-act';
+  sel.id = 'new-card-type';
+  for (const d of pool) {
+    const o = document.createElement('option');
+    o.value = d.key;
+    o.textContent = d.label;
+    sel.appendChild(o);
+  }
+  body.appendChild(sel);
+  openModal({
+    title: '新建设定卡',
+    message: '类型池跟随当前场景：' + pool.map((d) => d.label).join(' / '),
+    input: true,
+    value: '',
+    okText: '创建',
+    body: body,
+    onOk: () => {
+      const nm = el('modal-input').value.trim();
+      if (!nm) { toast('卡名不能为空', true); return undefined; }  // undefined = 校验未通过，弹层不关
+      const key = sel.value || (pool[0] && pool[0].key) || 'custom';
+      setTimeout(() => { createCardFromPanel(key, nm); }, 0);       // 落地异步，弹层先关
+      return nm;
+    },
+  });
+}
+/* V3_CARDPOOL_END */
 
 
 // ===== 主题专属排版预设（02 §2.5）=====
@@ -10080,8 +10167,19 @@ function renderAiAgentSel() {
     sel.appendChild(o);
   }
   const hit = aiAgents.some((a) => a.rel === aiAgentSel);
-  sel.value = hit ? aiAgentSel : '';
-  if (!hit && aiAgentSel) { aiAgentSel = ''; persist({ aiAgent: '' }); } // 切库后旧专家 rel 失效 → 回通用助手
+  if (!hit) {
+    // 切库后旧专家 rel 失效 → 回通用助手
+    if (aiAgentSel) { aiAgentSel = ''; persist({ aiAgent: '' }); }
+    // v3.0 批 6a（P-5）：getSceneAgent 的**唯一消费点** —— 场景默认专家（写场景 = 责编）。
+    //   ★ 只在「用户没选过」时生效，且只落内存不写 settings：这是「跟随场景的默认」，
+    //     用户一旦自己选专家，aiAgentSel 命中 → 上面 hit 分支直接跳过，绝不抢用户的选择。
+    const want = String(getSceneAgent(activeLibId) || '').trim();
+    if (want) {
+      const m = aiAgents.find((a) => String(a.title || '').trim() === want || String(a.name || '').trim() === want);
+      if (m) aiAgentSel = m.rel;
+    }
+  }
+  sel.value = aiAgentSel || '';
 }
 // A4：组装专家 system —— 人设正文全量 + 挂载 SKILL.md 全量 + 勾选 references（预算内注入，超限截断并提示）
 async function buildAiAgentContent(notes) {

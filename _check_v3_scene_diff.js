@@ -325,18 +325,25 @@ section('F. T-09 collapse：null 不接管（六场景值均为 null，不编默
 }
 
 // ---------- G. 未建维度只做出口，不造空转 ----------
-section('G. 维度消费点：agent / cardTypes 仍零（未接）；officeOn / exportFormat 已接（批 5）');
+section('G. 维度消费点：四维全部已接（officeOn / exportFormat 批 5；agent / cardTypes 批 6a）');
 {
   const cnt = (name) => (RNC.match(new RegExp(name + '\\(', 'g')) || []).length
     - (RNC.match(new RegExp('function ' + name + '\\(', 'g')) || []).length;
-  ok(cnt('getSceneAgent') === 0, '★ getSceneAgent 暂无消费点（批 5 AI 接线时接，不许现在造假消费）', 'n=' + cnt('getSceneAgent'));
+  // v3.0 批 6a：占位断言按约翻转 —— agent 在批 6a 接上消费点（AI 面板默认专家）。
+  //   ★ 必须落在真取值上：renderAiAgentSel 里「用户没选过」时才取场景默认，且只落内存不写 settings，
+  //     不抢用户显式选择（不许为凑数写一次不生效的取值）。
+  ok(cnt('getSceneAgent') >= 1, '★ getSceneAgent 已接消费点（批 6a：AI 面板默认专家 —— 未选过时跟随场景，不写 settings）',
+    'n=' + cnt('getSceneAgent'));
   // v3.0 批 5：占位断言按约翻转 —— officeOn / exportFormat 两维在批 5 接上消费点
   //   （批次约定见本文件头 F 段：批 4/5 接）。此处由「=== 0」改为「已接且落点对」。
   ok(cnt('isOfficeEnabled') >= 3, '★ isOfficeEnabled 已接消费点（批 5：右键导入 + 导出整组 + 面板 visible 谓词）',
     'n=' + cnt('isOfficeEnabled'));
   ok(cnt('getSceneExportFormat') >= 1, '★ getSceneExportFormat 已接消费点（批 5：officeExportDefault 取默认项，不硬映射 doExport）',
     'n=' + cnt('getSceneExportFormat'));
-  ok(cnt('getSceneCardTypes') === 0, '★ getSceneCardTypes 暂无消费点（CARD_TYPES 批 6）', 'n=' + cnt('getSceneCardTypes'));
+  // v3.0 批 6a：同上 —— cardTypes 接在「新建卡片」面板的类型池（sceneCardPool），
+  //   值经 cardTypeDef 归一（批 1 母表的 location → 地点/place，不会漏成未注册键）。
+  ok(cnt('getSceneCardTypes') >= 1, '★ getSceneCardTypes 已接消费点（批 6a：新建卡片面板类型池，location→地点 归一）',
+    'n=' + cnt('getSceneCardTypes'));
 }
 
 // ---------- H. 有牙自证 ----------
