@@ -73,13 +73,17 @@ const CSS_BLK_NC = cssNC(CSS_BLK);
 // 菜单动作表区间（区间级判据，非全文件裸搜）
 const MENU = sliceBetween(R, 'const SLASH_ITEMS = [', '];');
 // #editor 捕获阶段 keydown 监听区间（到 `}, true);` 止）
-const KDBIND = sliceBetween(R, "editorEl.addEventListener('keydown'", '}, true);');
+// ★ 批 6b 起 #editor 上有**两个**捕获阶段 keydown 监听（斜杠菜单 / 双链补全）。
+//   本门禁只认**斜杠那个**：锚到「R2 捕获阶段接管键盘」这条专属注释，不靠「第一个 keydown」碰运气 ——
+//   按第一处取会悄悄指向补全监听，B7 变假红、B4/B6 两条牙变成变异锚命不中（pristine=true mutated=true）。
+const KD_MARK = '// ★ R2：捕获阶段接管键盘';
+const KDBIND = sliceBetween(R, KD_MARK, '}, true);');
 // CM 事件绑定区（复用 M4-2 marker → textarea 同形接口）
 const CMBIND = sliceBetween(R, 'v2.16 M4-2：选区浮动工具条跟随', 'textarea 同形接口');
 const ACT = fnBody(R, 'slashAccept');
 // Esc 分支片段（用于精确钉「Esc 分支本身」含 stopPropagation，而非靠 Enter/Tab 分支的同名调用蒙混）
 function escBranch(src) {
-  const b = sliceBetween(src, "editorEl.addEventListener('keydown'", '}, true);');
+  const b = sliceBetween(src, KD_MARK, '}, true);');
   const i = b.indexOf("if (e.key === 'Escape')");
   return i < 0 ? '' : b.slice(i, b.indexOf('}', i) + 1);
 }
@@ -138,7 +142,9 @@ hasTeeth('B3 菜单表无表格字面值',
   (src) => { const b = sliceBetween(src, 'const SLASH_ITEMS = [', '];'); return b.length > 0 && !/\|\s*列1\s*\|/.test(b); },
   R, R.replace("hint: '/table',", "hint: '/table', demo: '| 列1 | 列2 |',"));
 hasTeeth('B4 捕获阶段监听在位',
-  (src) => /editorEl\.addEventListener\('keydown',[\s\S]*?\}, true\);/.test(src),
+  // ★ 谓词也锚 KD_MARK：批 6b 起有第二个 keydown 监听，用「第一个 }\, true\;）正则」会被补全监听蒙混过关
+  //   （变异落在斜杠监听上、判定却命中补全监听 → 假牙）。这里改判「R2 那一段到 }, true); 之间没有 });」。
+  (src) => { const b = sliceBetween(src, KD_MARK, '}, true);'); return b.length > 0 && b.indexOf('});') < 0; },
   R, R.replace("closeSlash(); return; }\n}, true);", "closeSlash(); return; }\n});"));
 hasTeeth('B6 Esc 分支 stopPropagation',
   (src) => escBranch(src).indexOf('e.stopPropagation()') >= 0,

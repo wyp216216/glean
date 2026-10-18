@@ -58,7 +58,7 @@ const G_REGION = region('/* V3_GRAMMAR_BEGIN */', '/* V3_GRAMMAR_END */');
 const C_REGION = region('/* V3_CARD_BEGIN */', '/* V3_CARD_END */');
 
 const EXPORTS = '\nreturn { GRAMMAR_CARD_HEAD, GRAMMAR_SECTION_HEAD, GRAMMAR_SECTION_RELATION, GRAMMAR_SECTIONS,'
-  + ' grammarCardText, grammarAppendCard, grammarSectionRange, grammarAddRelation, grammarAddSection,'
+  + ' grammarCardText, grammarAppendCard, grammarSectionRange, grammarAddRelation, grammarAddSection, grammarSetType,'
   + ' grammarSlashCardItems, wikiQueryAt, wikiSuggest, wikiApply, cardHeadPlan, toleranceNotes,'
   + ' CARD_TYPES, parseCardHeader, splitCards };';
 
@@ -150,6 +150,30 @@ section('A. 四条入口同构（四条各走一遍 → 同一个解析器读出
   const secsAfter = String(p4.body || '').split('\n').filter((l) => l.indexOf('### ') === 0).length;
   ok(secsAfter === secsBefore + 1,
     'A9 ④ 段数 +1（只加一段，不重排、不动原有序）', secsBefore + ' -> ' + secsAfter);
+
+  // ② 改类型：换卡头那一行的**值**，不是多加一行
+  const retyped = G.grammarSetType ? G.grammarSetType(e1.card, '势力') : '';
+  const p5 = parseOne(retyped) || {};
+  const typeLines = String(retyped).split('\n').filter((l) => l.indexOf('> 类型：') === 0).length;
+  const secsKept = (G.GRAMMAR_SECTIONS || []).filter((s) => String(retyped).indexOf('### ' + s) >= 0).length;
+  // ★ 判 typeRaw（用户写的原值）与归一后的 typeKey 一起看：只判 typeKey 的话，
+  //   万一类型表里将来加个别名（如 location→place），改错值也可能撞出同一个 key。
+  const f5 = (p5.fields || {});
+  ok(f5.typeRaw === '势力' && f5.typeKey === 'faction' && typeLines === 1
+    && secsKept === (G.GRAMMAR_SECTIONS || []).length,
+    'A10 ★★ ② 改类型 = 换卡头那一行的值（不是多长出一行卡头；四段一个不少）',
+    'raw=' + String(f5.typeRaw) + ' key=' + String(f5.typeKey) + ' 类型行=' + typeLines + ' 段=' + secsKept);
+
+  // ★★ 卡头形态不许分叉：语法生成器与主进程 `setting-card` 模板必须是**同一套键**
+  //   （两种卡头 = parseCardHeader 得兼容两套写法，早晚漏一处）。比键集，不比整行字面：
+  //   模板里是「人物」写死的示例值，往后改示例值不该让这条断言假红。
+  const headKeys = (line) => String(line).replace(/^>\s?/, '').split('｜')
+    .map((p) => p.split('：')[0].trim()).filter(Boolean).join('/');
+  const tplHeadLine = String((readSrc('main.js').match(/'>\s*类型：[^']*'/) || [''])[0]).replace(/'/g, '');
+  const genHeadLine = String(e1.card || '').split('\n').filter((l) => l.indexOf('>') === 0)[0] || '';
+  ok(headKeys(tplHeadLine) === '类型/别名/标签/一句话' && headKeys(genHeadLine) === headKeys(tplHeadLine),
+    'A11 ★★ 语法生成的卡头与主进程 `setting-card` 模板**键集全等**（不长出第二套卡头）',
+    '模板 ' + headKeys(tplHeadLine) + ' ｜ 生成 ' + headKeys(genHeadLine));
 }
 
 // ==========================================================================
@@ -201,6 +225,18 @@ section('B. 双链补全（REQ-2214：打「沈」→「沈砚舟（人物）」
     'B9 ★★ 光标后已有 `]]` → **不重复套**（只换名字，不会变成 `[[沈砚舟]]]]`）', JSON.stringify(ap2.text));
   ok(!(G.wikiApply ? G.wikiApply('他说沈', 3, '沈砚舟') : null),
     'B10 不在 `[[…]]` 内 → 补全不动手（交给「检测到提到…」那条提议机制，绝不擅自插语法）');
+
+  // ★★ 拼语法的地方**只能有一处**：wikiApply 把替换区间一起交出来，
+  //    UI 层（V3_GRAMMAR_UI 区）才不用自己拼 `[[` / `]]`。
+  const ap3 = (G.wikiApply ? G.wikiApply('他说[[沈', 5, '沈砚舟') : null) || {};
+  ok(ap3.from === 4 && ap3.to === 5 && ap3.insert === '沈砚舟]]',
+    'B11 ★★ `wikiApply` 带回替换区间（from / to / insert）—— UI 只做区间替换，不拼方括号',
+    JSON.stringify({ from: ap3.from, to: ap3.to, insert: ap3.insert }));
+  const UI_REGION = region('/* V3_GRAMMAR_UI_BEGIN */', '/* V3_GRAMMAR_UI_END */');
+  const UINC = codeOnly(UI_REGION);
+  ok(!!UINC && UINC.indexOf("'[['") < 0 && UINC.indexOf("']]'") < 0,
+    'B12 ★★ UI 接线区**一个双链字面都没有**（`[[` / `]]` 只在纯函数区拼，接线层无从拼错）',
+    'UI 区 ' + UINC.length + ' 字符');
 }
 
 // ==========================================================================
@@ -302,6 +338,16 @@ section('G. 有牙自证（变异必须翻红；方向按实现语义推）');
     },
     G_REGION, repAll(G_REGION, "if (seg.indexOf(']') >= 0 || seg.indexOf('\\n') >= 0) return null;",
       "if (seg.indexOf(']]') >= 0 || seg.indexOf('\\n') >= 0) return null;"));
+
+  // ★ 变异方向按分支语义推：本函数有两条分支 —— 「有卡头就换值」/「没卡头才加行」。
+  //   把「换值」那条关掉，就会掉进加行分支 → 卡头里长出两个「类型：」（用户看到两行类型）。
+  hasTeeth('A10 改类型退化成「多加一行」（卡头里长出两个「类型：」）',
+    (g) => {
+      const f = new Function(g + '\nreturn { grammarCardText, grammarSetType };')();
+      const out = String(f.grammarSetType(f.grammarCardText('甲', '人物', ''), '势力'));
+      return (out.match(/类型：/g) || []).length === 1 && out.indexOf('类型：势力') >= 0;
+    },
+    G_REGION, repAll(G_REGION, 'if (/类型\\s*：/.test(lines[q]))', 'if (false)'));
 
   hasTeeth('A6 加关系追加到卡尾（不在关系段里 → 那条边变 weak，用户白写）',
     (g) => {

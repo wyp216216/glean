@@ -173,7 +173,8 @@ function initCodeMirror() {
   cm.on('scroll', () => { try { editorEl.dispatchEvent(new Event('scroll')); } catch (_) {} });
   // v2.16 M4-2：选区浮动工具条跟随（唯一真源 syncSelbar） + v2.16 M4-3：/ 斜杠菜单跟随（唯一真源 syncSlash）；
   //   滚动用 rAF 合并高频事件，不做全隐
-  cm.on('cursorActivity', () => { syncSelbar(); syncSlash(); });
+  // v3.0 批 6b（REQ-2214）：双链补全跟光标走（与斜杠菜单同源事件，互斥：行首 `/` vs `[[` 内）
+  cm.on('cursorActivity', () => { syncSelbar(); syncSlash(); syncWiki(); });
   cm.on('focus', () => { syncSelbar(); });
   cm.on('blur', () => { syncSelbar(); });
   cm.on('scroll', () => {
@@ -1630,6 +1631,18 @@ function renderCardwall() {
   btnNew.title = '新建一张设定卡（类型池跟随当前场景）';
   btnNew.addEventListener('click', () => { openNewCardPanel(); });
   tip.appendChild(btnNew);
+  // v3.0 批 6b（REQ-2213 ② / REQ-2215 ⑥）：卡片面板（改类型 / 加关系 / 加一段）与语法体检
+  //   ★ 两个入口都只在**用户点了之后**才动文本；语法体检本身只列建议（要动就点头）。
+  const btnPanel = mk('button', 'outline-act', '卡片面板');
+  btnPanel.type = 'button';
+  btnPanel.title = '对光标所在的卡：改类型 / 加关系 / 加一段（不用记 `##` / `###` / `[[]]`）';
+  btnPanel.addEventListener('click', () => { openCardGrammarPanel(); });
+  tip.appendChild(btnPanel);
+  const btnCheck = mk('button', 'outline-act', '语法体检');
+  btnCheck.type = 'button';
+  btnCheck.title = '扫一遍设定卡：忘写卡头 / 提到卡名没加双链 → 只提议，点了才改';
+  btnCheck.addEventListener('click', () => { grammarToleranceCheck(); });
+  tip.appendChild(btnCheck);
   cardwallPaneEl.appendChild(tip);
 
   if (!list.length) {
@@ -1973,6 +1986,248 @@ async function renderRelations() {
   }
 }
 /* V3_RELATIONS_UI_END */
+/* V3_GRAMMAR_BEGIN */
+// ===== v3.0 批 6b（REQ-2213 四条入口 / REQ-2214 双链补全 / REQ-2215 宽容解析；基线 §5.6）=====
+// ★ 总纲（基线原文，本区所有函数都服从这一条）：
+//   **不要让用户「插入模板」，让产品「生成语法」。** 用户只需说意图，`##` / `> ` / `[[ ]]` 由产品落笔。
+//   **语法是产品的实现细节，不是用户的概念。**
+// ★ 四条入口写的是**同一份 md** —— 不是「两种数据要同步」，是「同一个东西的两种看法」：
+//   ① 新建表单（主路径） ② 卡片面板（改卡头 / 加关系） ③ 斜杠命令 ④ 段内补段
+//   四条最终都调用下面同一组生成器，所以产物必然同构（门禁 A 段用同一个 parseCardHeader 验）。
+// 纪律：本区零 DOM / 零 IPC / 零 fs（纯文本生成）。写盘一律走既有通道。
+const GRAMMAR_CARD_HEAD = '## ';
+const GRAMMAR_SECTION_HEAD = '### ';
+const GRAMMAR_SECTION_RELATION = '关系';
+// 新卡骨架四段（顺序即展示顺序）。`关系` 必须在内：三层边里的 strong 就靠这个段存在。
+const GRAMMAR_SECTIONS = ['外貌', '性格', '背景', GRAMMAR_SECTION_RELATION];
+const GRAMMAR_UNNAMED = '未命名';
+
+/** ①③ 一张卡的生成文本（卡头 + 模板骨架）—— **唯一**的卡片生成器 */
+function grammarCardText(name, typeLabel, oneLine) {
+  const nm = String(name == null ? '' : name).trim() || GRAMMAR_UNNAMED;
+  const t = String(typeLabel == null ? '' : typeLabel).trim() || CARD_TYPE_CUSTOM.label;
+  const one = String(oneLine == null ? '' : oneLine).trim();
+  // ★ 卡头**逐项照主进程 `setting-card` 模板的形态**（五项：类型/别名/标签/一句话，全角 `｜` 分隔）。
+  //   不这么写就会长出第二套卡头：模板生成的文件一种、语法生成的一种，parseCardHeader 得兼容两种，
+  //   早晚有一处漏（门禁 A11 直接钉住「两边键集全等」，不许分叉）。
+  const head = '> 类型：' + t + ' ｜ 别名： ｜ 标签： ｜ 一句话：' + one;
+  const out = [GRAMMAR_CARD_HEAD + nm, '', head, ''];
+  for (const s of GRAMMAR_SECTIONS) out.push(GRAMMAR_SECTION_HEAD + s, '');
+  return out.join('\n').replace(/\n+$/, '\n');
+}
+
+/**
+ * ② 改类型（卡头那一行的值，不是加一行）：有卡头 → 只换「类型：」的值；没卡头 → 在卡名后补一行卡头。
+ * ★ 只在用户点了面板才调 —— 「要动就点头」，解析路径（toleranceNotes）永远不会走到这里。
+ */
+function grammarSetType(cardText, typeLabel) {
+  const s = String(cardText == null ? '' : cardText).replace(/\r\n/g, '\n');
+  const t = String(typeLabel == null ? '' : typeLabel).trim();
+  if (!t) return s;
+  const lines = s.split('\n');
+  let h = -1;
+  for (let i = 0; i < lines.length; i++) { if (lines[i].indexOf(GRAMMAR_CARD_HEAD) === 0) { h = i; break; } }
+  let q = -1;
+  for (let i = (h < 0 ? 0 : h + 1); i < lines.length; i++) {
+    if (lines[i].trim() === '') continue;
+    if (lines[i].indexOf('>') === 0) q = i;
+    break;
+  }
+  if (q >= 0) {
+    if (/类型\s*：/.test(lines[q])) lines[q] = lines[q].replace(/(类型\s*：)([^｜]*)/, (_m, k) => k + t);
+    else lines[q] = '> 类型：' + t + ' ｜ ' + lines[q].replace(/^>\s?/, '');
+    return lines.join('\n');
+  }
+  if (h >= 0) {
+    // 卡名后补一行卡头（紧贴卡名，不额外插空行；紧跟空行时直接补在第一行空行之前）
+    const blankNext = h + 1 < lines.length && lines[h + 1].trim() === '';
+    if (blankNext) lines.splice(h + 1, 0, '> 类型：' + t);
+    else lines.splice(h + 1, 0, '', '> 类型：' + t);
+    return lines.join('\n');
+  }
+  lines.splice(0, 0, '> 类型：' + t, '');
+  return lines.join('\n');
+}
+
+/** ① 追加到册末尾（绝不动已有内容；空册自动补册头）—— 用户不需要知道「册」是 `#` */
+function grammarAppendCard(bookText, cardText, bookTitle) {
+  const base = String(bookText == null ? '' : bookText).replace(/\r\n/g, '\n');
+  const card = String(cardText == null ? '' : cardText).replace(/\r\n/g, '\n').replace(/\n+$/, '');
+  if (!card) return base;
+  if (!base.trim()) return '# ' + (String(bookTitle || '').trim() || CARD_ROOT) + '\n\n' + card + '\n';
+  return base.replace(/\n+$/, '') + '\n\n' + card + '\n';
+}
+
+/** 段在卡文本里的行区间（`### 关系` 段：从段标题到下一个 `###`/`##`/`#` 之前） */
+function grammarSectionRange(text, title) {
+  const lines = String(text == null ? '' : text).replace(/\r\n/g, '\n').split('\n');
+  const want = String(title || '').trim();
+  let from = -1;
+  for (let i = 0; i < lines.length; i++) {
+    const t = lines[i].trim();
+    if (t.indexOf(GRAMMAR_SECTION_HEAD) === 0 && t.slice(4).trim() === want) { from = i; break; }
+  }
+  if (from < 0) return null;
+  let to = lines.length;
+  for (let i = from + 1; i < lines.length; i++) {
+    const t = lines[i].trim();
+    if (t.indexOf(GRAMMAR_SECTION_HEAD) === 0 || t.indexOf(GRAMMAR_CARD_HEAD) === 0 || t.indexOf('# ') === 0) { to = i; break; }
+  }
+  return { from: from, to: to, lines: lines };
+}
+
+/**
+ * ② 「+ 添加关系」：在 `### 关系` 段末尾追加一行 `- [[X]] 说明`（没有该段就先建段）。
+ * ★ 只动关系段，不碰其它段、不碰卡头（R-06 单向：改这段不回头改别处）。
+ */
+function grammarAddRelation(cardText, target, note) {
+  const nm = String(target == null ? '' : target).trim().replace(/^\[\[|\]\]$/g, '').replace(/\.md$/i, '');
+  if (!nm) return String(cardText == null ? '' : cardText);
+  const line = '- [[' + nm + ']]' + (String(note == null ? '' : note).trim() ? ' ' + String(note).trim() : '');
+  const r = grammarSectionRange(cardText, GRAMMAR_SECTION_RELATION);
+  if (!r) return grammarAddSection(cardText, GRAMMAR_SECTION_RELATION) + line + '\n';
+  const lines = r.lines.slice();
+  // 段尾插：跳过段尾的空行（插在最后一个非空行之后，保持段内紧凑）
+  let at = r.to;
+  while (at > r.from + 1 && lines[at - 1].trim() === '') at--;
+  lines.splice(at, 0, line);
+  return lines.join('\n');
+}
+
+/** ④ 「+ 加一段」：只写 `### 段落名`（用户不用记几个 `#`） */
+function grammarAddSection(cardText, title) {
+  const t = String(title == null ? '' : title).trim();
+  if (!t) return String(cardText == null ? '' : cardText);
+  const base = String(cardText == null ? '' : cardText).replace(/\r\n/g, '\n').replace(/\n+$/, '');
+  return base + '\n\n' + GRAMMAR_SECTION_HEAD + t + '\n';
+}
+
+/**
+ * ③ 斜杠命令的卡片项：**类型名从 CARD_TYPES 取**，不许在菜单表里抄字面
+ *   （菜单表抄字面 = 加一种卡要改两处，早晚漏一处）。
+ */
+function grammarSlashCardItems() {
+  return CARD_TYPES.map((d) => ({
+    key: d.key,
+    label: d.label,
+    alias: '/' + d.label,
+    insert: grammarCardText(GRAMMAR_UNNAMED, d.label, ''),
+  }));
+}
+
+/**
+ * ⑤ 双链补全的「当前在补谁」（REQ-2214）：
+ *   找光标前最近的 `[[`，中间不能有 `]]` 与换行 → 返回 {from(原文下标), to(光标), query}
+ *   ★ 已在完整 `[[…]]` 内（光标后有 `]]`）也返回，但 endClosed=true → 补全时不再补 `]]`（不重复套）。
+ */
+function wikiQueryAt(text, cursor) {
+  const s = String(text == null ? '' : text);
+  const cur = Math.max(0, Math.min(Number(cursor) || 0, s.length));
+  const before = s.slice(0, cur);
+  const open = before.lastIndexOf('[[');
+  if (open < 0) return null;
+  const seg = before.slice(open + 2);
+  // ★ 判据是「单个 `]`」而不是「`]]`」：光标停在闭合括号**中间**（`[[沈砚舟|]`）也算已闭合。
+  //   只认 `]]` 的话，光标停在 `]` 与 `]` 之间时会拿出一条 `沈砚舟]` 这样的垃圾 query，
+  //   弹窗在用户刚闭合完的瞬间闪一下（满屏乱弹的正是这种）。
+  //   卡名里不可能有 `]`（`]]` 就是这套语法的终止符），所以见 `]` 即终止是安全的。
+  if (seg.indexOf(']') >= 0 || seg.indexOf('\n') >= 0) return null;
+  const after = s.slice(cur);
+  const closeIdx = after.indexOf(']]');
+  const lineEnd = after.indexOf('\n');
+  const endClosed = closeIdx >= 0 && (lineEnd < 0 || closeIdx < lineEnd);
+  return { from: open, to: cur, query: seg, endClosed: endClosed };
+}
+
+/**
+ * ⑤ 候选：前缀匹配优先，其次包含匹配；每项带**类型标签**（`沈砚舟（人物）`），不是裸名字。
+ * @param {Array<{name, category}>} entries category = 卡片所在分类（= 类型的中文名来源）
+ */
+function wikiSuggest(entries, query, limit) {
+  const q = String(query == null ? '' : query).trim();
+  const caps = Number(limit) > 0 ? Number(limit) : 8;
+  const list = (Array.isArray(entries) ? entries : [])
+    .map((e) => ({ name: String((e && e.name) || '').trim(), category: String((e && e.category) || '').trim() }))
+    .filter((e) => !!e.name);
+  const scored = [];
+  for (const e of list) {
+    const at = e.name.toLowerCase().indexOf(q.toLowerCase());
+    if (q && at < 0) continue;
+    scored.push({ e: e, rank: q ? (at === 0 ? 0 : 1) : 2, at: at });
+  }
+  scored.sort((a, b) => (a.rank - b.rank) || (a.at - b.at) || (a.e.name < b.e.name ? -1 : 1));
+  return scored.slice(0, caps).map((x) => ({
+    name: x.e.name,
+    category: x.e.category,
+    label: x.e.name + (x.e.category ? '（' + x.e.category + '）' : ''),
+    insert: '[[' + x.e.name + ']]',
+  }));
+}
+
+/**
+ * ⑤ 回车补成 `[[沈砚舟]]`（`]]` 自动闭合）：
+ *   · 光标后已有 `]]` → 只替换 query，不再补（不重复套）
+ *   · 光标不在 `[[…]]` 内（用户直接打「沈」没打方括号）→ 补全点不动，返回 null（交给提示机制）
+ */
+function wikiApply(text, cursor, name) {
+  const s = String(text == null ? '' : text);
+  const w = wikiQueryAt(s, cursor);
+  if (!w) return null;
+  const nm = String(name == null ? '' : name).trim();
+  if (!nm) return null;
+  const insert = w.endClosed ? nm : nm + ']]';
+  // ★ 除了「换好的全文」，还把**替换区间**带出去（from/to/insert）：
+  //   UI 只需要 `替换 [from,to) 为 insert`，永远不用知道 `[[` / `]]` 是怎么拼的 ——
+  //   拼语法的地方只有这一处，UI 层一个字面都不抄（门禁 B11 钉住）。
+  return {
+    text: s.slice(0, w.from + 2) + insert + s.slice(w.to),
+    cursor: w.from + 2 + insert.length,
+    from: w.from + 2,
+    to: w.to,
+    insert: insert,
+  };
+}
+
+/**
+ * ⑥ 宽容解析（REQ-2215）：「整册只有一级标题 → 就当卡片」；与 `##` 混用 → **只提示不自动改**。
+ * @returns {{head:'## '|'# ', mixed:boolean}}  head = 该用哪个当卡片边界
+ */
+function cardHeadPlan(text) {
+  const lines = String(text == null ? '' : text).replace(/\r\n/g, '\n').split('\n');
+  let h1 = 0, h2 = 0;
+  for (const ln of lines) {
+    if (ln.indexOf('## ') === 0) h2++;
+    else if (ln.indexOf('# ') === 0) h1++;
+  }
+  if (h2 === 0 && h1 > 0) return { head: '# ', mixed: false };
+  return { head: GRAMMAR_CARD_HEAD, mixed: h1 > 0 && h2 > 0 };
+}
+
+/**
+ * ⑥ 温和提示清单（**只提议，不产出可写内容**）：
+ *   · 忘写卡头 → 照常识别（类型归 custom），轻提示
+ *   · 写「沈砚舟」没加 `[[]]` → 不自动认作关系，提示「检测到提到『沈砚舟』，加为关系？」→ 用户点头才改
+ * ★ 返回项**刻意不带 content 字段**：没有「改成什么」，自动改写这条路在数据形态上就不存在。
+ * @param {Array<{name, form, body}>} cards  form 来自 parseCardHeader（'none' = 没卡头）
+ * @param {string[]} knownNames 库内已知卡名
+ */
+function toleranceNotes(cards, knownNames) {
+  const notes = [];
+  const names = (Array.isArray(knownNames) ? knownNames : []).map((n) => String(n || '').trim()).filter(Boolean);
+  for (const c of (Array.isArray(cards) ? cards : [])) {
+    const nm = String((c && c.name) || '').trim();
+    const body = String((c && c.body) || '');
+    if (c && c.form === 'none') notes.push({ kind: 'no-header', name: nm, hint: '这张卡没写卡头，已按「其他」识别；补一行 `> 类型：人物` 就能分类' });
+    for (const known of names) {
+      if (!known || known === nm) continue;
+      if (body.indexOf(known) < 0) continue;
+      if (body.indexOf('[[' + known + ']]') >= 0) continue;   // 已经是双链 → 不提示
+      notes.push({ kind: 'plain-mention', name: nm, target: known, hint: '检测到提到「' + known + '」，加为关系？' });
+    }
+  }
+  return notes;
+}
+/* V3_GRAMMAR_END */
 /* V3_CARDPOOL_BEGIN */
 // ===== v3.0 批 6a（REQ-2204 / P-5）：新建卡片面板 —— 类型池消费点 =====
 // ★ getSceneCardTypes(libId) 的**唯一消费点**：写场景给 character/faction/location/item，
@@ -12764,6 +13019,361 @@ const SLASH_ITEMS = [
     run: () => { const it = mdSyntaxItem('待办未完成'); if (it) insertText(it.insert, it); } },
   { icon: '∑', label: '数学公式', hint: '/math', run: () => v216InsertMathBlock() },
 ];
+/* V3_GRAMMAR_UI_BEGIN */
+// ===== v3.0 批 6b（REQ-2213 ②③④ / REQ-2214 ⑤ / REQ-2215 ⑥）：零语法入口 —— UI 接线 =====
+// ★ 本区**只接线**：所有文本一律由 V3_GRAMMAR 区生成，这里既不拼 `##` 也不拼 `[[`。
+//   （四处 `[[` 的语义全在纯函数区，UI 只负责把 from/to/insert 交给 cm 替换 —— 拼语法的地方只有一个。）
+// ★ 纪律（与门禁 D 段同口径）：**没有任何路径会在用户没点头时改文件** ——
+//   ①②③④ 都是点了按钮 / 按了回车才落笔；⑤ 只弹候选（回车才写）；⑥ 只弹提示（点了「加为关系」才写）。
+
+// ★ ③ 斜杠卡片入口：类型名与骨架**全部**来自 grammarSlashCardItems()（源头是 CARD_TYPES）。
+//   菜单表里一个字面都不抄 —— 加一种卡只改母表一处，这里自动多一条。
+//   用户永远不用知道「卡片要打两个 `#`」：他说「我要一张人物卡」，`##` 由产品落笔。
+for (const gi of grammarSlashCardItems()) {
+  SLASH_ITEMS.push({
+    icon: '◆',
+    label: gi.label,
+    hint: gi.alias,
+    run: () => insertCardSkeleton(gi),
+  });
+}
+
+/** 文档全文（优先 editorEl.value —— 与 insertText / slashDetect 取同一份，CM 只作兜底） */
+function grammarDocText() {
+  const v = String(editorEl.value == null ? '' : editorEl.value);
+  if (v) return v.replace(/\r\n/g, '\n');
+  return (cm && cm.getValue) ? String(cm.getValue()).replace(/\r\n/g, '\n') : '';
+}
+
+/** 光标偏移（越界一律夹到 [0, len]，不给后面留负数下标） */
+function grammarCursorPos(len) {
+  const n = Number(editorEl.selectionStart);
+  return Math.max(0, Math.min(isFinite(n) ? n : 0, len));
+}
+
+/**
+ * 光标所在卡的 [from, to) 字符区间 —— ②④ 的局部替换靠它（只换这一张卡，撤销也只回这一步）。
+ * ★ 册内卡按行号切；L2（整篇就是一张卡）取全文。行号 → 偏移用逐行累加，不猜。
+ */
+function grammarCardAtCursor() {
+  const text = grammarDocText();
+  const pos = grammarCursorPos(text.length);
+  const sp = splitCards(text, currentRel || '');
+  const cards = (sp && sp.cards) || [];
+  if (!cards.length) return { text: text, from: 0, to: text.length, card: null };
+  if (sp.level === 2) return { text: text, from: 0, to: text.length, card: cards[0] };
+  const lines = text.split('\n');
+  const off = (i) => { let o = 0; for (let k = 0; k < i && k < lines.length; k++) o += lines[k].length + 1; return o; };
+  for (let n = 0; n < cards.length; n++) {
+    const from = off(cards[n].line - 1);
+    const to = (n + 1 < cards.length) ? off(cards[n + 1].line - 1) : text.length;
+    if (pos >= from && pos <= to) return { text: text, from: from, to: to, card: cards[n] };
+  }
+  return { text: text, from: 0, to: text.length, card: cards[0] };
+}
+
+/** ③ 斜杠插入骨架：插在当前行另起一段，光标选中「未命名」——直接打字就替换，不用先删 */
+function insertCardSkeleton(gi) {
+  if (!cm || !gi || !isRichEdit()) return;
+  const value = grammarDocText();
+  const start = grammarCursorPos(value.length);
+  const end = Math.max(start, Math.min(Number(editorEl.selectionEnd) || start, value.length));
+  const pre = value.slice(0, start);
+  // 另起一段：行中插入补两个换行，行首插入补一个，段首不补（别在文档顶上凭空多出空行）
+  const sep = pre === '' ? '' : (/\n\n$/.test(pre) ? '' : (/\n$/.test(pre) ? '\n' : '\n\n'));
+  const block = sep + String(gi.insert || '');
+  const at = block.indexOf(GRAMMAR_UNNAMED);
+  const selFrom = start + (at >= 0 ? at : block.length);
+  const selTo = at >= 0 ? selFrom + GRAMMAR_UNNAMED.length : selFrom;
+  v215ApplyEdit(start, end, block, selFrom, selTo);
+  toast('已插入「' + gi.label + '」卡骨架 —— 直接打字就替换掉「未命名」');
+}
+
+/** ② 卡片面板：改类型 / 加关系 / 加一段 —— 三件事都只改这张卡，留空的不动 */
+function openCardGrammarPanel() {
+  if (!cm) return;
+  if (!isRichEdit()) { toast('切到编辑视图再用卡片面板'); return; }
+  const range = grammarCardAtCursor();
+  const cardName = (range.card && range.card.name) || '(当前文档)';
+  const curLabel = String((range.card && range.card.fields && range.card.fields.typeLabel) || '');
+
+  const body = document.createElement('div');
+  const row = (labelText, node) => {
+    const d = document.createElement('label');
+    d.className = 'gr-row';
+    const s = document.createElement('span');
+    s.className = 'gr-k';
+    s.textContent = labelText;
+    d.appendChild(s);
+    d.appendChild(node);
+    body.appendChild(d);
+  };
+  const inp = (id, ph) => {
+    const n = document.createElement('input');
+    n.id = id; n.className = 'gr-in'; n.type = 'text'; n.placeholder = ph;
+    return n;
+  };
+  const sel = document.createElement('select');
+  sel.id = 'gr-type';
+  sel.className = 'gr-in';
+  for (const d of CARD_TYPES) {
+    const o = document.createElement('option');
+    o.value = d.label;
+    o.textContent = d.label;
+    sel.appendChild(o);
+  }
+  if (curLabel && CARD_TYPES.some((d) => d.label === curLabel)) sel.value = curLabel;
+  row('类型（改卡头那一行）', sel);
+  const rel = inp('gr-rel', '关系对象卡名，如 林清越');
+  row('加关系', rel);
+  const note = inp('gr-note', '关系说明（可空），如 师门同袍');
+  row('关系说明', note);
+  const sec = inp('gr-sec', '新段落名，如 口癖');
+  row('加一段', sec);
+
+  openModal({
+    title: '卡片面板 · ' + cardName,
+    message: '换类型只改卡头那一行；加关系写进「### 关系」段（带说明的会显示成带标签的实线）；加一段只追加标题。留空的不动。',
+    body: body,
+    okText: '应用到这张卡',
+    size: 'm',
+    onOk: () => {
+      let slice = range.text.slice(range.from, range.to);
+      const before = slice;
+      const tl = String(sel.value || '').trim();
+      if (tl && tl !== curLabel) slice = grammarSetType(slice, tl);
+      const rt = String(rel.value || '').trim();
+      if (rt) slice = grammarAddRelation(slice, rt, String(note.value || '').trim());
+      const st = String(sec.value || '').trim();
+      if (st) slice = grammarAddSection(slice, st);
+      if (slice === before) { toast('没有要改的内容'); return undefined; }
+      v215ApplyEdit(range.from, range.to, slice, range.from, range.from);
+      toast('已改这张卡：' + cardName);
+      return cardName;
+    },
+  });
+}
+
+/* ---------------- ⑤ 双链补全（打「沈」→「沈砚舟（人物）」→ 回车 → `[[沈砚舟]]`） ---------------- */
+let wikiPopEl = null, wikiOpen = false, wikiIdx = 0, wikiList = [], wikiRaf = 0;
+let wikiCache = { at: 0, list: [] };
+const WIKI_LIMIT = 8;
+
+/** 候选源 = 现有目录索引里的设定卡（卡名 + 目录名当类型标签）—— 不新起扫描、不新开通道 */
+function wikiEntries() {
+  const now = Date.now();
+  if (wikiCache.at && now - wikiCache.at < 4000) return wikiCache.list;
+  const out = [];
+  for (const f of (flatFiles || [])) {
+    const relp = String((f && f.rel) || '');
+    if (!classifyCardFile(relp)) continue;
+    const seg = relp.split('/');
+    const base = seg[seg.length - 1] || '';
+    out.push({
+      name: String((f && f.name) || base).replace(/\.(md|markdown)$/i, ''),
+      category: seg.length >= 2 ? seg[seg.length - 2] : '',   // 目录名就是中文类型名（设定/人物/…）
+    });
+  }
+  wikiCache = { at: now, list: out };
+  return out;
+}
+
+function wikiPop() {
+  if (wikiPopEl && document.body.contains(wikiPopEl)) return wikiPopEl;
+  wikiPopEl = document.createElement('div');
+  wikiPopEl.id = 'wiki-pop';
+  wikiPopEl.className = 'hidden';
+  document.body.appendChild(wikiPopEl);
+  return wikiPopEl;
+}
+
+function closeWiki() {
+  wikiOpen = false; wikiList = []; wikiIdx = 0;
+  if (wikiPopEl) wikiPopEl.classList.add('hidden');
+}
+
+function positionWiki() {
+  if (!cm || !wikiPopEl) return;
+  const c = cm.charCoords(cm.getCursor(), 'window');
+  const w = wikiPopEl.offsetWidth || 260;
+  const h = wikiPopEl.offsetHeight || 220;
+  const left = Math.max(8, Math.min(c.left, window.innerWidth - w - 8));
+  const top = Math.max(8, Math.min(c.bottom + 6, window.innerHeight - h - 8));
+  wikiPopEl.style.left = Math.round(left) + 'px';
+  wikiPopEl.style.top = Math.round(top) + 'px';
+}
+
+function renderWiki() {
+  const p = wikiPop();
+  p.textContent = '';
+  const sh = document.createElement('div');
+  sh.className = 'wh';
+  sh.textContent = '补全 · ↑↓ 选 · 回车插入 · Esc 关';
+  p.appendChild(sh);
+  for (let i = 0; i < wikiList.length; i++) {
+    const it = wikiList[i];
+    const row = document.createElement('div');
+    row.className = 'wi' + (i === wikiIdx ? ' on' : '');
+    const nm = document.createElement('span');
+    nm.className = 'wn';
+    nm.textContent = it.name;
+    row.appendChild(nm);
+    if (it.category) {
+      const tg = document.createElement('span');
+      tg.className = 'wt';
+      tg.textContent = '（' + it.category + '）';
+      row.appendChild(tg);
+    }
+    // mousedown 而不是 click：click 之前 textarea 会先失焦，光标位置就丢了
+    row.addEventListener('mousedown', (ev) => { ev.preventDefault(); wikiIdx = i; wikiAccept(); });
+    p.appendChild(row);
+  }
+}
+
+function syncWiki() {
+  if (wikiRaf) return;
+  wikiRaf = requestAnimationFrame(() => { wikiRaf = 0; syncWikiNow(); });
+}
+
+function syncWikiNow() {
+  if (!isRichEdit() || !cm || zenActive()) { closeWiki(); return; }
+  const text = grammarDocText();
+  const info = wikiQueryAt(text, grammarCursorPos(text.length));
+  if (!info) { closeWiki(); return; }
+  const list = wikiSuggest(wikiEntries(), info.query, WIKI_LIMIT);
+  if (!list.length) { closeWiki(); return; }   // 没有候选就整体收起（不留一个空壳在闪）
+  if (!wikiOpen) wikiIdx = 0;
+  if (wikiIdx >= list.length) wikiIdx = 0;
+  wikiList = list;
+  wikiOpen = true;
+  const p = wikiPop();
+  p.classList.remove('hidden');   // 先可见才能量到宽高再定位
+  renderWiki();
+  positionWiki();
+}
+
+function wikiMove(d) {
+  if (!wikiList.length) return;
+  wikiIdx = (wikiIdx + d + wikiList.length) % wikiList.length;
+  renderWiki();
+  positionWiki();
+}
+
+/** 回车 / 点击：交给 wikiApply 算出「换哪一段、换成什么」，本处不拼 `[[` */
+function wikiAccept() {
+  if (!wikiOpen || !wikiList.length) return;
+  const it = wikiList[wikiIdx];
+  const text = grammarDocText();
+  const res = wikiApply(text, grammarCursorPos(text.length), it.name);
+  closeWiki();
+  if (!res) return;
+  v215ApplyEdit(res.from, res.to, res.insert, res.cursor, res.cursor);
+}
+
+editorEl.addEventListener('keydown', (e) => {
+  if (!wikiOpen) return;
+  if (e.isComposing) return;
+  if (e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); wikiMove(1); return; }
+  if (e.key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); wikiMove(-1); return; }
+  if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); e.stopPropagation(); wikiAccept(); return; }
+  if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeWiki(); return; }
+}, true);
+window.addEventListener('blur', closeWiki);
+
+/* ---------------- ⑥ 宽容解析：只提示，不擅自改 ---------------- */
+/**
+ * 语法体检：扫 `设定/` 全部卡，列出「忘写卡头」「写了名字没加 `[[]]`」两类提示。
+ * ★ 提示项**不带要改成的文本**（门禁 D3）：只有 hint 人话 + 两个动作按钮 ——
+ *   「打开这张卡」永远可用；「加为关系」是**用户点了才写**（要动就点头）。
+ */
+async function grammarToleranceCheck() {
+  let sources = [];
+  try {
+    const r = await window.api.novelRelScan({});
+    sources = ((r && r.ok && r.data && r.data.sources) || []);
+  } catch (_) { sources = []; }
+  if (!sources.length) { toast('「设定」目录下还没有卡'); return; }
+  const cards = [];
+  for (const s of sources) {
+    const sp = splitCards(String(s.text || ''), String(s.rel || ''));
+    for (const c of (sp.cards || [])) {
+      cards.push({ name: c.name, form: c.form, body: c.body, rel: String(s.rel || '') });
+    }
+  }
+  const known = cards.map((c) => c.name).filter(Boolean);
+  const notes = toleranceNotes(cards, known);
+
+  const body = document.createElement('div');
+  const head = document.createElement('div');
+  head.className = 'gr-note-head';
+  head.textContent = notes.length
+    ? ('发现 ' + notes.length + ' 条可以补的地方 —— 都是**建议**，点了才改：')
+    : '没发现问题：卡头都在、提到的卡名也都加了双链。';
+  body.appendChild(head);
+  for (const n of notes) {
+    const row = document.createElement('div');
+    row.className = 'gr-note';
+    const tx = document.createElement('div');
+    tx.className = 'gr-note-t';
+    tx.textContent = n.hint;
+    row.appendChild(tx);
+    const open = document.createElement('button');
+    open.type = 'button';
+    open.className = 'outline-act';
+    open.textContent = '打开这张卡';
+    open.addEventListener('click', () => {
+      const card = cards.filter((c) => c.name === n.name)[0];
+      if (card) openFile(card.rel);
+    });
+    row.appendChild(open);
+    if (n.kind === 'plain-mention' && n.target) {
+      const add = document.createElement('button');
+      add.type = 'button';
+      add.className = 'outline-act';
+      add.textContent = '加为关系';
+      add.addEventListener('click', () => { addRelationFromNote(n); });
+      row.appendChild(add);
+    }
+    body.appendChild(row);
+  }
+  openModal({ title: '语法体检', message: '用户是在用的过程中被教会语法的 —— 这里只提议，改不改你说了算。',
+    body: body, okText: '知道了', hideOk: false, size: 'm' });
+}
+
+/** ⑥ 的「一键加」：用户点了才写 —— 正在编辑同一篇时不动盘，改成跳到编辑器里让他自己加 */
+async function addRelationFromNote(n) {
+  const card = (n && n.name) ? n.name : '';
+  const target = (n && n.target) ? n.target : '';
+  if (!card || !target) return;
+  let sources = [];
+  try {
+    const r = await window.api.novelRelScan({});
+    sources = ((r && r.ok && r.data && r.data.sources) || []);
+  } catch (_) { sources = []; }
+  let hit = null;
+  for (const s of sources) {
+    const sp = splitCards(String(s.text || ''), String(s.rel || ''));
+    const idx = (sp.cards || []).findIndex((c) => c.name === card);
+    if (idx >= 0) { hit = { rel: String(s.rel || ''), text: String(s.text || ''), idx: idx }; break; }
+  }
+  if (!hit) return;
+  if (hit.rel === currentRel && dirty) { toast('这张卡正在编辑，先在编辑器里加吧', true); return; }
+  const sp = splitCards(hit.text, hit.rel);
+  const lines = hit.text.split('\n');
+  const cards = sp.cards || [];
+  const fromLine = cards[hit.idx].line - 1;
+  const toLine = (hit.idx + 1 < cards.length) ? cards[hit.idx + 1].line - 1 : lines.length;
+  const before = lines.slice(fromLine, toLine).join('\n');
+  const after = grammarAddRelation(before, target, '');
+  if (after === before) return;
+  const next = lines.slice(0, fromLine).concat(after.split('\n'), lines.slice(toLine)).join('\n');
+  let w;
+  try { w = await window.api.writeFile(hit.rel, next); } catch (e) { toast('写入失败：' + (e && e.message), true); return; }
+  if (!w || !w.ok) { toast('写入失败：' + ((w && w.error) || '未知错误'), true); return; }
+  toast('已加为关系：' + card + ' → ' + target);
+  await refresh();
+}
+/* V3_GRAMMAR_UI_END */
 let slashOpen = false, slashFrom = 0, slashIdx = 0, slashQuery = '', slashRaf = 0;
 
 function buildSlash() {
@@ -12905,7 +13515,7 @@ editorEl.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeSlash(); return; }
 }, true);
 // 输入重算（input 由 CM change 桥接；cursorActivity / scroll 另在 initCodeMirror 挂）
-editorEl.addEventListener('input', () => { syncSlash(); });
+editorEl.addEventListener('input', () => { syncSlash(); syncWiki(); });
 window.addEventListener('blur', closeSlash);
 
 // ===== 外部变更 =====
