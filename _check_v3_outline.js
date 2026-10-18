@@ -361,7 +361,9 @@ section('G. 有牙自证（变异必须翻红）');
       const fn = new Function(s + '\nreturn chapterOrderOf;')();
       return fn('散章.md') === Infinity;
     },
-    OL_REGION, repAll(OL_REGION, 'return Infinity', 'return 0'));
+    // ★ 锚必须落在真实表达式上：原文是 `return m ? Number(m[1]) : Infinity;`，
+    //   只写 'return Infinity' 命不中（indexOf = -1）→ 变异体与原文逐字节相同 → 假牙。
+    OL_REGION, repAll(OL_REGION, '? Number(m[1]) : Infinity', '? Number(m[1]) : 0'));
 
   hasTeeth('C7 已存在的章也 create（R-05 破，覆盖用户正文）',
     (s) => {
@@ -379,20 +381,24 @@ section('G. 有牙自证（变异必须翻红）');
     },
     OL_REGION, repAll(OL_REGION, "' → [['", "' [['"));
 
+  // ★ 谓词里同时需要「解析器」和「判定函数」时，必须一次 new Function 把两个都 return 出来；
+  //   分两次取必然漏一个 —— 上一版把 outlineStateOf 当 parseOutline 调，抛异常被 catch 成 pristine=false，
+  //   牙就永远是红的（假牙的另一种死法：不是恒真，而是恒假）。
   hasTeeth('D3 文件缺失不区分（态③退化成已落成，用户看不见丢文件）',
     (s) => {
-      const fn = new Function(s + '\nreturn outlineStateOf;')();
-      const o = fn('# 卷甲\n\n## 甲 → [[001-甲]]\n\n正文\n');
+      const f = new Function(s + '\nreturn { parseOutline, outlineStateOf };')();
+      const o = f.parseOutline('# 卷甲\n\n## 甲 → [[001-甲]]\n\n正文\n');
       const ch = (o.volumes[0] && o.volumes[0].chapters && o.volumes[0].chapters[0]) || {};
-      return fn(ch, o.volumes, []) === 'missing';
+      return f.outlineStateOf(ch, o.volumes, []) === 'missing';
     },
-    OL_REGION, repAll(OL_REGION, "return 'missing'", "return 'built'"));
+    // ★ 锚落在三元表达式的分支上：原文是 `... ? 'built' : 'missing';`，写 `return 'missing'` 命不中。
+    OL_REGION, repAll(OL_REGION, ": 'missing'", ": 'built'"));
 
   hasTeeth('D5 未列入不检测（外部新建的章永远看不见）',
     (s) => {
-      const fn = new Function(s + '\nreturn unlistedInOutline;')();
-      const o = fn('# 卷甲\n\n## 甲\n\n正文\n');
-      return fn(o.volumes, ['第1卷-卷甲/001-甲.md', '第1卷-卷甲/009-外传.md']).length === 1;
+      const f = new Function(s + '\nreturn { parseOutline, unlistedInOutline };')();
+      const o = f.parseOutline('# 卷甲\n\n## 甲\n\n正文\n');
+      return f.unlistedInOutline(o.volumes, ['第1卷-卷甲/001-甲.md', '第1卷-卷甲/009-外传.md']).length === 1;
     },
     OL_REGION, repAll(OL_REGION, 'unlisted.push', 'void 0 && unlisted.push'));
 
