@@ -116,7 +116,7 @@ section('A. 四条入口同构（四条各走一遍 → 同一个解析器读出
   const p3 = parseOne(e3.item ? e3.item.insert : '') || {};
   const norm = (s) => String(s == null ? '' : s).replace(/未命名/g, NAME);
   ok(!!e3.item && norm(e3.item.insert) === norm(e1.card),
-    'A3 ★★ ①（表单）与 ③（斜杠）对同一卡名/类型产出**逐字相同**的卡文本（四条入口同一份 md）',
+    'A3 ★★ ①（表单）与 ③（斜杠）对同一卡名/类型产出**逐字相同**的卡文本（册内卡形态下逐字相等；① 真机走主进程 setting-card 模板，两边卡头键集由 A11 钉住）',
     e3.item ? JSON.stringify(norm(e3.item.insert).slice(0, 18)) : 'no-item');
   ok(!!e3.items && e3.items.length === (G.CARD_TYPES || []).length
     && e3.items.every((it) => (G.CARD_TYPES || []).some((d) => d.label === it.label)),

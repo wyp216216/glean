@@ -89,6 +89,11 @@ function getJson(url) {
     while (Date.now() - t0 < (ms || 8000)) { let v; try { v = await ev(expr); } catch (_) { v = undefined; } if (v) return true; await sleep(150); }
     return false;
   }
+  // ★ 画布指纹（像素级判据）：getOption() 只说配置变了，说不了画面变了。
+  //   采样 toDataURL 做哈希 —— 力导向有随机初值，所以它只用来证「重画发生了」。
+  const canvasSigExpr = "(function(){var c=document.querySelector('#rel-canvas canvas');"
+    + "if(!c)return 'nocanvas';var s=c.toDataURL();var h=0;"
+    + "for(var i=0;i<s.length;i+=101){h=(h*31+s.charCodeAt(i))|0;}return h+':'+s.length;})()";
   const rectObj = async (sel) => {
     const s = String(await ev("(function(){var e=document.querySelector('" + sel + "');if(!e)return JSON.stringify({miss:1});var r=e.getBoundingClientRect();return JSON.stringify({w:Math.round(r.width),h:Math.round(r.height)});})()"));
     try { return JSON.parse(s); } catch (_) { return { miss: 1 }; }
@@ -136,10 +141,17 @@ function getJson(url) {
   // ======================================================================
   console.log('\n--- 步 3：图数据 = 4 张设定卡 / 5 条边（三层各有） ---');
   {
-    const st = JSON.parse(String(await ev("JSON.stringify({nodes:relState.nodes.map(function(n){return {name:n.name,rel:n.rel,anchorLine:n.anchorLine,type:n.type};}),links:relState.links.map(function(l){return {s:l.source,t:l.target,layer:l.layer,label:l.label,line:l.line};})})")));
+    const st = JSON.parse(String(await ev("JSON.stringify({nodes:relState.nodes.map(function(n){return {name:n.name,rel:n.rel,anchorLine:n.anchorLine,type:n.type,placeholder:!!n.placeholder};}),links:relState.links.map(function(l){return {s:l.source,t:l.target,layer:l.layer,label:l.label,line:l.line};})})")));
     console.log('    [diag] nodes = ' + J(st.nodes.map((n) => n.name)));
     console.log('    [diag] links = ' + J(st.links));
-    ok(st.nodes.length === 4, '步3-1 节点 4 个（四张卡各一个，不多不少）', 'n=' + st.nodes.length);
+    const realN = st.nodes.filter((n) => !n.placeholder);
+    const phN = st.nodes.filter((n) => n.placeholder);
+    ok(realN.length === 4,
+      '步3-1 真卡节点 4 个（四张卡各一个，不多不少）', 'real=' + realN.length);
+    // ★★ 占位节点（提到但还没建卡）：没有它 echarts 会把这条边**静默丢弃**
+    ok(phN.length === 1 && phN[0].name === '青崖山',
+      '步3-1b ★★ 悬空 target「青崖山」产出占位节点（placeholder），不是被悄悄扔掉',
+      J(phN));
     const cnt = { weak: 0, strong: 0, labeled: 0 };
     for (const l of st.links) if (cnt[l.layer] != null) cnt[l.layer]++;
     ok(st.links.length === 5 && cnt.weak === 1 && cnt.strong === 2 && cnt.labeled === 2,
@@ -155,12 +167,15 @@ function getJson(url) {
     const node0 = st.nodes.filter((n) => n.name === '沈砚舟')[0] || {};
     ok(node0.type === 'character' && node0.rel === '设定/人物/沈砚舟.md' && Number(node0.anchorLine) >= 1,
       '步3-5 节点带 {rel, anchorLine, type}（点节点定位 / 分色都靠它）', J(node0));
+    const ph0 = phN[0] || {};
+    ok(ph0.placeholder === true && ph0.rel === null && ph0.anchorLine === null && ph0.type === 'custom',
+      '步3-6 ★ 占位节点 rel/anchorLine 为 null、type=custom（它没有源文件，不能假装能跳转）', J(ph0));
   }
 
   // ======================================================================
   console.log('\n--- 步 4：★★ 反向钉 —— 设定外的 [[沈砚舟]] 不进图 ---');
   {
-    const outside = JSON.parse(String(await ev("JSON.stringify({badNodes:relState.nodes.filter(function(n){return !/^设定\\//.test(n.rel);}).map(function(n){return n.rel;}),badSources:relState.links.filter(function(l){return l.s==='第1章'||l.s==='入山';}).map(function(l){return l.s;})})")));
+    const outside = JSON.parse(String(await ev("JSON.stringify({badNodes:relState.nodes.filter(function(n){return !n.placeholder && !/^设定\\//.test(n.rel);}).map(function(n){return n.rel;}),badSources:relState.links.filter(function(l){return l.s==='第1章'||l.s==='入山';}).map(function(l){return l.s;})})")));
     ok(outside.badNodes.length === 0, '步4-1 ★★ 没有节点来自 `设定/` 之外（正文/大纲是引用，不是关系）', J(outside.badNodes));
     ok(outside.badSources.length === 0, '步4-2 ★★ 没有边以正文/大纲里的卡名作 source', J(outside.badSources));
     const isIn = (await ev("(function(){return document.querySelector('#rel-pane').textContent.indexOf('第1章')>=0;})()"));
@@ -177,15 +192,46 @@ function getJson(url) {
       '步5-2 ★ weak 默认隐藏（图太乱时先关它），strong/labeled 默认显示', J(vis0));
     const shown0 = Number(await ev("relChart.getOption().series[0].links.length"));
     ok(shown0 === 4, '步5-3 ★ 默认只画 4 条边（5 条里那条 weak 收着）', 'shown=' + shown0);
+    // ★★ 配置数只说明「我传了几条」，不说明「画出来几条」——悬空边被 echarts 静默丢弃时
+    //    links.length 照样从 4 变 5，而图上什么都没多。所以要再加一条**画布层**判据。
+    const sig0 = String(await ev(canvasSigExpr));
     await ev("(function(){var b=document.querySelector('#rel-pane .rel-act[data-layer=\\\"weak\\\"]');if(b)b.click();return 1;})()");
-    await sleep(1400);
+    await sleep(1600);
     const shown1 = Number(await ev("relChart.getOption().series[0].links.length"));
     ok(shown1 === 5, '步5-4 ★★ 点「提及」开关后 5 条全画（三层可切换，不是画死的）', 'shown=' + shown1);
+    const sig1 = String(await ev(canvasSigExpr));
+    ok(sig0 !== 'nocanvas' && sig1 !== 'nocanvas' && sig0 !== sig1,
+      '步5-5 ★★ 画布**像素真的变了**（不是只有配置对象变了）—— 力导向有随机初值，这条只证「重画发生了」，'
+      + '「多出来的那条边画得对」由步 5b 的真机 SVG 逐字证明',
+      sig0 + ' -> ' + sig1);
     const onNow = await ev("(function(){var b=document.querySelector('#rel-pane .rel-act[data-layer=\\\"weak\\\"]');return !!(b&&b.className.indexOf('on')>=0);})()");
-    ok(onNow === true, '步5-5 该开关按钮进入 on 态（用户看得出当前开没开）');
-    // 恢复默认，免得后面截图/断言受干扰
-    await ev("(function(){var b=document.querySelector('#rel-pane .rel-act[data-layer=\\\"weak\\\"]');if(b)b.click();return 1;})()");
-    await sleep(900);
+    ok(onNow === true, '步5-6 该开关按钮进入 on 态（用户看得出当前开没开）');
+  }
+
+  // ======================================================================
+  console.log('\n--- 步 5b：★★★ 真机 SVG 复算 —— 悬空边到底画没画出来（生产用 canvas，这里只为看清图形） ---');
+  {
+    // 先把「提及」打开，让那条悬空边进 option（否则它被可见性过滤，验不到丢弃）
+    await ev("(function(){var b=document.querySelector('#rel-pane .rel-act[data-layer=\\\"weak\\\"]');if(b&&b.className.indexOf('on')<0)b.click();return 1;})()");
+    await sleep(1400);
+    // 换 svg 渲染器重画：canvas 看不出「有没有这个节点」，svg 的文本节点能直接读
+    const swapped = await ev("(function(){try{relChart.dispose();}catch(e){}var box=document.getElementById('rel-canvas');"
+      + "if(!box)return 0;relChart=window.echarts.init(box,null,{renderer:'svg'});relChart.setOption(relOption(),true);return 1;})()");
+    await sleep(1400);
+    const svgTxt = String(await ev("(function(){var s=document.querySelector('#rel-canvas svg');return s?s.textContent:'';})()"));
+    const svgPaths = Number(await ev("document.querySelectorAll('#rel-canvas svg path').length"));
+    ok(swapped === 1 && svgPaths > 0, '步5b-1 真机切 svg 渲染器重画成功（这一步只为了能读到图形文本，生产仍用 canvas）', 'paths=' + svgPaths);
+    // ★★★ 这条才真正钉死「静默丢弃」：名字出现在 SVG 文本里 = 这个点真被画了
+    ok(svgTxt.indexOf('青崖山') >= 0,
+      '步5b-2 ★★★ 悬空节点「青崖山」真的画在图上（SVG 文本里有它）—— 修前它会被 echarts 静默丢弃，'
+      + '配置里加了、图上什么都没有', J(svgTxt.slice(0, 60)));
+    ok(svgTxt.indexOf('未建卡') >= 0,
+      '步5b-3 ★★ 标签带「（未建卡）」记号 —— 绝不能让占位点长得像真卡（那是另一种误导）');
+    // 恢复生产口径：关掉「提及」并让 canvas 重画
+    await ev("(function(){var b=document.querySelector('#rel-pane .rel-act[data-layer=\\\"weak\\\"]');if(b&&b.className.indexOf('on')>=0)b.click();return 1;})()");
+    await sleep(1200);
+    ok(Number(await ev("document.querySelectorAll('#rel-canvas canvas').length")) >= 1,
+      '步5b-4 恢复后画布回到 canvas（走查不改变生产渲染口径）');
   }
 
   // ======================================================================

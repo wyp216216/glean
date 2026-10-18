@@ -1688,6 +1688,9 @@ const REL_LAYERS = ['weak', 'strong', 'labeled'];
 const REL_LAYER_LABEL = { weak: '提及', strong: '关系', labeled: '标注' };
 // ★ weak 默认不可见 —— 分层的第一层就是「默认不显示」；三层全开写进开关，不是丢掉数据。
 const REL_VISIBILITY = { weak: false, strong: true, labeled: true };
+// 占位节点的类型键：与 CARD_TYPES 里的 custom 同值（本区零外部依赖，故写常量；
+// 门禁 H4 钉住它 === 'custom'，两边漂了就红）。
+const REL_PLACEHOLDER_TYPE = 'custom';
 const REL_STRONG_TITLE = '关系';
 const REL_LINK_RE = /\[\[([^\]\n|]+)\]\]/g;
 const REL_LIST_RE = /^\s*[-*+]\s+/;
@@ -1780,21 +1783,29 @@ function linksOfBody(body, bodyLine) {
 /**
  * ③ + ⑤ 建节点与边。
  * ★ 自环过滤：卡里写自己的名字不该连一条「自己到自己」（图上是个孤零零的环，纯噪声）。
+ * ★★ 悬空 target 补**占位节点**（v3.0 批 6b 追加）：echarts 对 links 里引用不存在节点的边
+ *   **不报错、不补节点、直接丢弃**（SSR 实测：补/不补占位，SVG 逐字节相同）。后果比「看不见」
+ *   更糟 —— 开关把 links 从 4 变 5，图上什么都没多，用户以为开关坏了。
+ *   `placeholder: true` 是**契约字段**（渲染层要据此画成「未建卡」，后续「加为关系」也要靠它
+ *   区分真卡和提到过），不是可选装饰。
  * @param {Array<{name, rel, type, line, bodyLine, body}>} cards
- * @returns {{nodes:Array<{name, rel, anchorLine, type}>, links:Array<{source, target, layer, label, line, weight}>}}
+ * @returns {{nodes:Array<{name, rel, anchorLine, type, placeholder?}>, links:Array<{source, target, layer, label, line, weight}>}}
  */
 function buildRelations(cards) {
   const list = Array.isArray(cards) ? cards : [];
   const nodes = [];
+  const byName = {};
   for (const c of list) {
     const name = String((c && c.name) || '').trim();
     if (!name) continue;
-    nodes.push({
+    const n = {
       name: name,
       rel: String((c && c.rel) || ''),
       anchorLine: Number(c && c.line) || 1,
       type: String((c && c.type) || ''),
-    });
+    };
+    nodes.push(n);
+    byName[name] = n;
   }
   const links = [];
   for (const c of list) {
@@ -1802,6 +1813,18 @@ function buildRelations(cards) {
     if (!name) continue;
     for (const l of linksOfBody(c && c.body, c && c.bodyLine)) {
       if (l.target === name) continue;
+      // 只给「links 里出现、nodes 里没有」的 target 补占位；有卡的名字永远走真节点（反向钉）
+      if (!byName[l.target]) {
+        const ph = {
+          name: l.target,
+          placeholder: true,
+          rel: null,
+          anchorLine: null,
+          type: REL_PLACEHOLDER_TYPE,
+        };
+        byName[l.target] = ph;
+        nodes.push(ph);
+      }
       links.push({ source: name, target: l.target, layer: l.layer, label: l.label, line: l.line, weight: l.weight });
     }
   }
@@ -1890,7 +1913,16 @@ function relOption() {
   for (const n of relState.nodes) if (n.type && nodeTypes.indexOf(n.type) < 0) nodeTypes.push(n.type);
   return {
     animation: false,
-    tooltip: { show: false },
+    tooltip: {
+      show: true,
+      confine: true,
+      formatter: (p) => {
+        if (!p || p.dataType !== 'node') return '';
+        const d = p.data || {};
+        if (d.placeholder) return d.name + '（未建卡）\n点一下就能建这张卡';
+        return d.name + (Number(d.anchorLine) > 0 ? '　第 ' + d.anchorLine + ' 行' : '');
+      },
+    },
     series: [{
       type: 'graph',
       layout: 'force',
@@ -1898,7 +1930,17 @@ function relOption() {
       symbolSize: 26,
       force: { repulsion: 220, edgeLength: 90, gravity: 0.08 },
       // ★ name 是节点的唯一键（links 的 source/target 按 name 匹配），rel/anchorLine 挂在 data 上供点击定位
-      data: relState.nodes.map((n) => ({ name: n.name, rel: n.rel, anchorLine: n.anchorLine })),
+      // ★★ 占位节点（提到但还没建卡）**不许长得像真卡**：空心虚线灰点 + 标签带「（未建卡）」。
+      //   否则用户以为卡已经建了 —— 那是另一种误导，比不画更坏。
+      data: relState.nodes.map((n) => (n.placeholder
+        ? {
+          name: n.name,
+          placeholder: true,
+          symbolSize: 15,
+          itemStyle: { color: 'transparent', borderColor: '#9aa4b2', borderWidth: 1.5, borderType: 'dashed' },
+          label: { show: true, position: 'right', fontSize: 12, color: '#9aa4b2', formatter: n.name + '（未建卡）' },
+        }
+        : { name: n.name, rel: n.rel, anchorLine: n.anchorLine })),
       links: shown.map((l) => {
         const st = relLinkStyle(l.layer);
         return {
@@ -1962,8 +2004,10 @@ async function renderRelations() {
   const box = mk('div', 'rel-canvas');
   box.id = 'rel-canvas';
   relPaneEl.appendChild(box);
+  const phN = relState.nodes.filter((n) => n && n.placeholder).length;
   relPaneEl.appendChild(mk('div', 'rel-hint',
-    '点节点 → 打开那张卡；点边 → 跳到写这条关系的那一行。虚线 = 正文里提到的（可在上方开关里打开）。'));
+    '点节点 → 打开那张卡；点边 → 跳到写这条关系的那一行。虚线 = 正文里提到的（可在上方开关里打开）。'
+    + (phN ? '　灰色空心点 = 提到过但还没建卡（点它可以直接建）。' : '')));
 
   try {
     if (relChart) { try { relChart.dispose(); } catch (_) { } relChart = null; }
@@ -1973,6 +2017,8 @@ async function renderRelations() {
       if (!p) return;
       if (p.dataType === 'node') {
         const it = p.data || {};
+        // 占位节点没有源文件可跳 —— 直接落到「新建卡」面板并预填卡名（点一下就把它变成真卡）
+        if (it.placeholder) { openNewCardPanel(it.name); return; }
         relJumpTo(it.rel, it.anchorLine);
       } else if (p.dataType === 'edge') {
         const it = p.data || {};
@@ -2279,7 +2325,7 @@ async function createCardFromPanel(typeKey, name) {
 }
 
 /** 新建卡片面板（卡名一个输入框 + 类型一个下拉，其余交给模板） */
-function openNewCardPanel() {
+function openNewCardPanel(presetName) {
   const pool = sceneCardPool();
   const body = document.createElement('div');
   const sel = document.createElement('select');
@@ -2293,10 +2339,12 @@ function openNewCardPanel() {
   }
   body.appendChild(sel);
   openModal({
-    title: '新建设定卡',
-    message: '类型池跟随当前场景：' + pool.map((d) => d.label).join(' / '),
+    title: presetName ? ('新建设定卡 · ' + presetName) : '新建设定卡',
+    message: '类型池跟随当前场景：' + pool.map((d) => d.label).join(' / ')
+      + (presetName ? '。卡名已按关系图里那个未建卡的名字填好，选个类型就行。' : ''),
     input: true,
-    value: '',
+    // ★ 关系图占位节点点进来时预填卡名（用户不用重打一遍那个名字，也就不会打错字连不上）
+    value: String(presetName || ''),
     okText: '创建',
     body: body,
     onOk: () => {

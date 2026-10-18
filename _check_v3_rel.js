@@ -229,8 +229,13 @@ section('D. 字段与行号（nodes 的 rel/anchorLine/type、links 的 line 对
   const nodes = Array.isArray(res.nodes) ? res.nodes : [];
   const ls = Array.isArray(res.links) ? res.links : [];
 
-  ok(nodes.length === 1 && nodes[0] && nodes[0].name === '沈砚舟',
-    'D1 一张卡一个节点（节点名 = 卡名，图上的点就是卡）', JSON.stringify(nodes[0] && nodes[0].name));
+  // ★ 随语义迁移（批 6b 占位节点）：nodes 不再只有「卡」，还有「提到但没建卡」的占位节点。
+  //   本来的不变式是「一张卡一个节点」—— 迁移成「一张卡一个**真卡**节点」，pinning 强度不降：
+  //   占位节点由 H3 反向钉（只有没建卡的名字才许出占位）。
+  const realNodes = nodes.filter((n) => n && !n.placeholder);
+  ok(realNodes.length === 1 && realNodes[0].name === '沈砚舟',
+    'D1 一张卡一个**真卡**节点（节点名 = 卡名；提到但没建卡的另出占位节点，见 H 段）',
+    JSON.stringify(realNodes.map((n) => n.name)));
   ok(nodes[0] && nodes[0].rel === '设定/人物/沈砚舟.md' && nodes[0].anchorLine === 1,
     'D2 ★ 节点带 rel + anchorLine（点节点要能跳回源文件那一行）',
     JSON.stringify(nodes[0] && { r: nodes[0].rel, a: nodes[0].anchorLine }));
@@ -426,7 +431,7 @@ section('G. 有牙自证（变异必须翻红）');
 
   hasTeeth('F6 补占位节点的分支被砍掉（悬空边被 echarts 静默丢弃，开关点了图上什么都不多）',
     (s) => svgOfRegion(s).indexOf('青崖山') >= 0,
-    REL_REGION, repAll(REL_REGION, 'if (!idx[l.target]) {', 'if (false) {'));
+    REL_REGION, repAll(REL_REGION, 'if (!byName[l.target]) {', 'if (false) {'));
 }
 
 // ==========================================================================
