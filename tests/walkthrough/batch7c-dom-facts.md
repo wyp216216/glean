@@ -2,7 +2,9 @@
 
 - 分支：`v3.0/batch7b-workscene-a`（批 7c 沿用同分支，未新开）
 - 启动器：`_launch_b7c.sh`（**PORT 9421**，profile `/d/tmp/b7c-walk-<RUN>`，库 `/d/tmp/b7c-lib-<RUN>`）
-- 探针：`_probe_b7c_walkthrough.js`（9 步 / **80 条断言**；RUN=3 全绿）
+- 探针：`_probe_b7c_walkthrough.js`（9 步 / **83 条断言**；RUN=4 全绿）
+- 收口补丁：主理人裁决「project 场景挂自身主工作台」落地后，步 2 补 3 条（2-7 / 2-8 / 2-9），
+  覆盖缺口「走查只切 office / daily」中的 project 一侧；断言数 80 → 83，全量 86/0 不变
 - 复跑：`RUN=4 PORT=9424 bash _launch_b7c.sh`（**RUN 换新号**：脚本撞目录就 abort，不删旧目录）
 - 工具链：断言计数 / CDP 连接 / 库基线（md5·snapshot·diff）/ 均走 `tests/walkthrough/_probe-kit.js`
 
@@ -32,7 +34,7 @@
 | 步 | 事实（实测值） |
 | --- | --- |
 | 1 | `RAIL_TABS.length=11`，顺序 `docs,recent,search,diary,note,meeting,todo,project,task,meetings,ai`；三新 title 分别含「项目工作台」「任务清单」「会议（工作台）」；**既有 `meeting` 的 title 逐字未变**（`会议周报（点击展开 / 收起侧栏）`）；`iconSvg('progress' / 'check-list' / 'calendar-stack')` 各自出真图形且互不相同、都不是 dot 兜底 |
-| 2 | office 场景 DOM rail = **9** 个（`meeting,docs,todo,project,task,meetings,search,recent,ai`），9/9 都是内联 SVG；切「日常记录」→ **7** 个且不含三个新标签；切回 office 恢复 9 个 |
+| 2 | office 场景 DOM rail = **9** 个（`meeting,docs,todo,project,task,meetings,search,recent,ai`），9/9 都是内联 SVG；切「日常记录」→ **7** 个且不含三个新标签；切回 office 恢复 9 个；**切「项目管理」→ 8 个，排头就是 `project`**（`project,todo,task,docs,meeting,search,recent,ai`），且排头按钮 title 为「项目（项目工作台：计划层 + 报告骨架…）」 |
 | 3 | `#project-pane` 263×448 可见、另两个 0×0；`body.side-tab-project` 在、`side-tab-task` 不在；面板不在 `.sidebar-head` 内；切 task / meetings 时面板互换而前一个归零；切回 docs 三个全 0；**来回切完 `currentType` 仍是「日记」，没被三档污染** |
 | 4 | 区间下拉 `week|本周, month|本月`；面板头部两条 tip = `项目工作台` / `计划文件 1`；点「生成骨架」→ 编辑器首行 `# 项目报告（本周）`、`currentRel=''`、`dirty=true`、toast「…未保存；确认后按 Ctrl+S 另存」；清单含 `正文/新稿.md` 与 `计划/迭代计划-Q4.md`，**不含中稿/旧稿**；任务节 `- [ ] 把出包体积压到 120MB 以内` / `- [x] 门禁全量跑绿`，**不含**「这条不是任务」（风险段）/「正文里的随手勾」（body）/「把走查产物入库」（会议待办）；未完成在前；骨架留「## 三、结论与下一步 →（待填…）」；D-63 对账 `n=4 坏项=[]`（4 = 改动清单 3 个文件 + 附录重复列出的计划文件）；**整库快照 added/removed/changed 全空**、`报告/` 目录都还没建 |
 | 5 | 切「本月」再生成 → 首行 `# 项目报告（本月）`；**中稿进榜、旧稿仍不进**；今天改的仍在；仍零写盘 |
@@ -86,13 +88,14 @@
 ## 六、覆盖面与缺口（如实记）
 
 - **office 挂三入口是我的判断**（裁决 B 授权我定并报知悉）：办公 = 工作总台，三个入口都挂最顺手；
-  `project` 场景只挂 `task`、`conference` 只挂 `meetings`。若产品判断不同，改的是 `SCENE_DEFS` 的
-  `railOrder` 一行，不动任何渲染代码。
-- **`project` 场景的 railOrder 没有 self-reference `project`**（裁决 B 原话「先不加，走查时看效果再定」）。
-  走查里 office 场景下项目面板本身是好用的（步 3/4 全绿），但**「在项目管理场景里点不到项目工作台」
-  仍是缺口** —— 这条按裁决原样上报，不算完成。
-- **走查只覆盖 office / daily 两个场景**（步 2 的过滤反向钉）。`conference` 场景的
-  「meeting 与 meetings 并存」只有门禁 `_check_v3_rail11.js` B 段兜着，没有真机证据。
+  `project` 场景只挂 `task`、`conference` 只挂 `meetings`。主理人已在收口时认可，不动。
+- **~~`project` 场景的 railOrder 没有 self-reference `project`~~ → 已关闭（收口补丁）。**
+  主理人裁决：`railOrder` 改为 `['project','todo','task','docs','meeting','search','recent','ai']`，
+  `project` 放第一位（「切到这个场景，第一眼该看到的就是它的主工作台」），其余相对顺序不动；
+  同步从 `railHidden` 摘掉 `project`（`railHidden` 恒等于 池 − railOrder，门禁 B3 精确补集）。
+  证据侧：门禁 `_check_v3_rail11.js` **B14**（+ 第 6 颗牙）、走查**步 2-7/2-8/2-9**（真机首标签 = project）。
+- **走查只覆盖 office / daily / project 三个场景**（步 2）。`conference` 场景的
+  「meeting 与 meetings 并存」仍只有门禁 `_check_v3_rail11.js` B 段兜着，**没有真机证据**。
   这是抽样与全覆盖的分工：走查证「真机链路通」，门禁证「整类成立」。
 - **报告骨架只验了两个区间档（week / month）**；`REPORT_RANGES` 若以后加「本季」，
   门禁 A2/A3 会跟（区间天数纯函数可跑），但走查这条得补。
