@@ -323,6 +323,8 @@ const TEMPLATES = [
     icon: '🃏',
     type: 'setting',
     scene: 'write', // v3.0 批 3（H6）：场景模板集标记（与 SCENE_DEFS[].templateSet 同源）
+    // 卡片类型由建卡入口下发（新建卡片面板选的那一类），非必填：缺省就留空由用户自己写
+    variables: [{ key: 'type', label: '卡片类型' }],
     body: [
       '# {{title}}',
       '',
@@ -330,6 +332,8 @@ const TEMPLATES = [
       // ★ 批 7b（REQ-2303）：卡头类型必须是**变量** —— 原先硬编码「人物」，
       //   新建卡片面板选「客户」时类型只落进了目录名，卡头仍写「人物」= 13 类白名单在
       //   创建路径上只通一半。形态与 renderer 的 grammarCardText 保持逐字同形（门禁 A13 钉住）。
+      // ★ render() 只替换「自动变量 ∪ variables 里声明过的键」—— 不声明就原样留 {{type}}
+      //   （批 7b 走查第 1 轮就是这么逮到的：卡头真的写成了 `> 类型：{{type}}`）。
       '> 类型：{{type}} ｜ 别名： ｜ 标签： ｜ 一句话：',
       '',
       '### 外貌',

@@ -239,13 +239,25 @@ const PLAN_N = 2;
   // 渲染等价：legacy body 用引擎渲染 == 旧三步 replace
   const oldAlgo = (body, title, date, time) => body.replace(/\{\{title\}\}/g, title).replace(/\{\{date\}\}/g, date).replace(/\{\{time\}\}/g, time);
   const nowVals = { title: '测试-标题', date: '2026-01-01', time: '09:00' };
+  // ★ v3.0 批 7b（REQ-2303）口径迁移：setting-card 的卡头从硬编码「人物」改成 `{{type}}` 并
+  //   **声明了 type 变量** → 引擎会用「未传则空串」替换它，而旧三步 replace 根本不认 type。
+  //   所以等价范围收到「只用自动变量（title/date/time）的模板」上 —— 那才是这条断言要守的东西
+  //   （旧调用点不传 vars 时行为不变）。声明了额外变量的模板另行由 A14 与建卡走查覆盖。
   let equiv = true;
+  let equivN = 0;
   for (const t of LEGACY) {
+    const extra = (Array.isArray(t.variables) ? t.variables : [])
+      .map((v) => String((v && v.key) || ''))
+      .filter((k) => k && ['title', 'date', 'time'].indexOf(k) < 0);
+    if (extra.length) { console.log('    · 跳过（声明了额外变量 ' + extra.join(',') + '）：' + t.id); continue; }
     const a = legacyEngine.render(t, nowVals, undefined);
     const b = oldAlgo(t.body, nowVals.title, nowVals.date, nowVals.time);
     if (a !== b) { equiv = false; console.log('    · 不等价：' + t.id); }
+    equivN++;
   }
-  ok(equiv, 'legacy 7 套 body 渲染与旧三步 replace 逐字等价（向后兼容行为级证明）');
+  ok(equiv && equivN === 7,
+    'legacy 7 套（只用自动变量的那 7 套）body 渲染与旧三步 replace 逐字等价（向后兼容行为级证明）',
+    'n=' + equivN);
   const legacyFallback = legacyEngine.builtinFallback();
   ok(legacyFallback && LEGACY.some((t) => t.id === legacyFallback.id) && legacyFallback.id === LEGACY[0].id,
     'builtinFallback() = 第一个内置模板（保留 `|| TEMPLATES[0]` 旧语义）', legacyFallback && legacyFallback.id);
