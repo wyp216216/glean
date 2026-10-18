@@ -367,8 +367,12 @@ section('H. 有牙自证（变异锚全部为本批新增字符串，无共锚�
     (s) => /delete\s+m\[k\]/.test(region(s, DB, DE)),
     R, repAll(R, 'delete m[k];', 'void 0;'));
   // 7 H2 落点：syncTagSelection 用场景默认
+  // 批 6a 修：原 pred 用 region(src, 'function syncTagSelection() {', '\n}\n') 切片，但嵌套函数
+  //   的收尾是缩进 `  }`，`'\n}\n'` 锚根本命不中 → 片区一路到文件尾，把 **函数定义行**
+  //   `function sceneDefaultTypeLabel(...)` 也框进来 → 无论怎么变异都返回 true（假牙）。
+  //   改为「精确命中那一行」：该行本身就是「接场景默认」的唯一实现点。
   hasTeeth('H2 syncTagSelection 接场景默认',
-    (s) => /sceneDefaultTypeLabel\(/.test(region(s, 'function syncTagSelection() {', '\n}\n')),
+    (s) => s.indexOf("currentType = hasKey ? '' : sceneDefaultTypeLabel();") >= 0,
     R, repAll(R, "currentType = hasKey ? '' : sceneDefaultTypeLabel();", "currentType = '';"));
   // 8 模板 scene 透传
   hasTeeth('templates:list 透传 scene',
