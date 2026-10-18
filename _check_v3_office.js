@@ -1,0 +1,353 @@
+/* ============================================================================
+ * _check_v3_office.js —— v3.0.0 批 4「办公只读导入 + PDF 挂载」专项门禁（REQ-2012/2013）
+ *
+ * 覆盖（对应开工包 T-12~T-13 验收标准）：
+ *   A  office/index.js 存在 + register(ipcMain, ctx) 范式 + **模块内零 require('electron')**
+ *      + 零第三方依赖（只 fs/path/zlib，禁 jszip/adm-zip）+ zip store/deflate 双分支
+ *   B  main.js 挂载（try/catch 降级 + diag 通道数）+ officeCtx 注入面 + handle 计数仍 33
+ *   C  三通道齐全 + **UI 导入不审批**（反向钉）+ UI / AI 工具共用同一实现函数
+ *   D  preload 三桥 + getPathForFile(webUtils) + 三处 API_METHODS 闭集已补（反向钉删名即红）
+ *   E  真实文件级单测：读 tests/fixtures/*.docx|xlsx|pptx → md 内容逐条断言（不只字符串存在性）
+ *   F  降级清单结构恰 { feature, count, where } + count > 0 + 三格式各自的降级项
+ *   G  package.json build.files 末尾追加 "office/**"
+ *   H  PDF：scanTree 独立分支（原扩展名串不动）+ binary 位 + 四个文本消费点跳过 + 渲染层外部打开
+ *   I  渲染层：导入入口（菜单/命令面板）+ 全局拖放（capture + files.length 判据，不抢内部拖拽）
+ *      + 降级弹窗逐条 + 「不再提示」布尔位（settings.officeHintShown）
+ *   J  有牙自证（≥8 处，变异锚全部为本批新增字符串，无共锚）
+ *
+ * 纪律：纯 Node 可跑（env -u ELECTRON_RUN_AS_NODE node _check_v3_office.js）。
+ * ========================================================================== */
+'use strict';
+const fs = require('fs');
+const path = require('path');
+
+const ROOT = __dirname;
+const readSrc = (p) => {
+  try { return fs.readFileSync(path.join(ROOT, p), 'utf8'); } catch (_) { return ''; }
+};
+
+let pass = 0, fail = 0;
+const fails = [];
+function ok(cond, label, extra) {
+  if (cond) { pass++; console.log('  \u2713 ' + label + (extra ? '  ' + extra : '')); }
+  else { fail++; fails.push(label); console.log('  \u2717 ' + label + (extra ? '  ' + extra : '')); }
+}
+function section(t) { console.log('\n========== ' + t + ' =========='); }
+const repAll = (s, a, b) => String(s == null ? '' : s).split(a).join(b);
+const codeOnly = (s) => String(s == null ? '' : s).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+function hasTeeth(name, pred, pristine, mutated) {
+  let a = false, b = true;
+  try { a = pred(pristine); } catch (_) { a = false; }
+  try { b = pred(mutated); } catch (_) { b = false; }
+  ok(a && !b, '有牙自证：' + name + '（原样 PASS / 变异 FAIL）', 'pristine=' + a + ' mutated=' + b);
+}
+
+const M = readSrc('main.js');
+const P = readSrc('preload.js');
+const R = readSrc('renderer.js');
+const PKGRAW = readSrc('package.json');
+const OFF = readSrc(path.join('office', 'index.js'));
+const MNC = codeOnly(M);
+const PNC = codeOnly(P);
+const RNC = codeOnly(R);
+const OFFNC = codeOnly(OFF);
+
+let PKG = {};
+try { PKG = JSON.parse(PKGRAW); } catch (_) { }
+
+// 真实模块（文件级单测用）
+let OFF_MOD = null;
+try { OFF_MOD = require(path.join(ROOT, 'office', 'index.js')); } catch (_) { }
+
+const FIX = path.join(ROOT, 'tests', 'fixtures');
+const fix = (n) => fs.readFileSync(path.join(FIX, n));
+
+// ==========================================================================
+section('A. office/index.js 存在 + register 范式 + 零依赖 + zip 双分支');
+// ==========================================================================
+{
+  ok(OFF.length > 6000, 'A1 office/index.js 存在且非空壳', 'bytes=' + OFF.length);
+  ok(/function register\(ipcMain, ctx\)\s*\{/.test(OFF), 'A2 范式：单入口 register(ipcMain, ctx)（照 history/index.js）');
+  ok(!/require\(\s*['"]electron['"]\s*\)/.test(OFFNC), 'A3 ★ 模块内零 require(\'electron\')（dialog/shell/getWindow 全 ctx 注入）');
+  ok(/const ok = \(data\) => \(\{ ok: true, code: 0/.test(OFFNC) && /const fail = \(code, message, data\) =>/.test(OFFNC),
+    'A4 ok/fail 封套与其它模块同口径（ok/code/message/data）');
+  ok(/const guard = async \(fn\) =>/.test(OFFNC) && /typeof e\.code === 'number'/.test(OFFNC),
+    'A5 guard 统一兜错（带 code 走业务码，其余 UNKNOWN）');
+  const reqs = (OFFNC.match(/require\(\s*['"][^'"]+['"]\s*\)/g) || []).map((s) => s.replace(/require\(\s*['"]|['"]\s*\)/g, ''));
+  ok(reqs.length === 3 && reqs.slice().sort().join(',') === 'fs,path,zlib',
+    'A6 ★ 零第三方依赖：只 require fs/path/zlib（禁 jszip/adm-zip，_check_v212.js:270 依赖闭集）', reqs.join(',') || '（无）');
+  ok(/zlib\.inflateRawSync/.test(OFFNC) && /method === 0/.test(OFFNC) && /method === 8/.test(OFFNC),
+    'A7 ★ zip 自写：store(0) 直取 / deflate(8) 走 zlib.inflateRawSync');
+  ok(/0x06054b50/.test(OFFNC) && /0x02014b50/.test(OFFNC) && /0x04034b50/.test(OFFNC),
+    'A8 EOCD + 中央目录 + local header 三处签名都解析（不是靠文件名猜）');
+  const ex = /module\.exports = \{([\s\S]*?)\};/.exec(OFFNC);
+  const exKeys = ex ? (ex[1].match(/[a-zA-Z_$][\w$]*/g) || []) : [];
+  ok(['register', 'convertToMd', 'readZip', 'detectFormat', 'parseDocx', 'parseXlsx', 'parsePptx'].every((k) => new RegExp('\\b' + k + '\\b').test(ex ? ex[1] : '')),
+    'A9 导出面齐（register/convertToMd/readZip/detectFormat/三解析器）', exKeys.join(','));
+}
+
+// ==========================================================================
+section('B. main.js 挂载 + officeCtx 注入面 + handle 计数');
+// ==========================================================================
+{
+  ok(/let officeMod = null;/.test(MNC), 'B1 模块句柄 officeMod 与 historyMod 同款声明');
+  ok(/require\(['"]\.\/office\/index['"]\)\.register\(ipcMain, officeCtx\(\)\)/.test(MNC),
+    'B2 ★ 挂载行：require(\'./office/index\').register(ipcMain, officeCtx())');
+  ok(/office 模块挂载失败（Office 导入不可用）/.test(MNC) && /catch \(err\) \{/.test(MNC),
+    'B3 挂载失败只降级不阻塞启动（try/catch + diag）');
+  ok(/diag\('office 模块已挂载（3 通道：导入\/转换\/外部打开）'\)/.test(MNC),
+    'B4 diag 报通道数（与真实注册数同源）');
+  const ctxBody = (() => {
+    const i = MNC.indexOf('function officeCtx()');
+    if (i < 0) return '';
+    const j = MNC.indexOf('\n  }', i);
+    return MNC.slice(i, j < 0 ? i + 800 : j);
+  })();
+  ok(/activeLib/.test(ctxBody) && /findLib/.test(ctxBody) && /safeJoin/.test(ctxBody) && /diag/.test(ctxBody),
+    'B5 officeCtx 注入 activeLib/findLib/safeJoin/diag');
+  ok(/dialog/.test(ctxBody) && /shell/.test(ctxBody) && /getWindow: \(\) => win/.test(ctxBody) && /scheduleIndex/.test(ctxBody),
+    'B6 officeCtx 另注入 dialog/shell/getWindow/scheduleIndex（模块内零 electron 依赖的前提）');
+  ok((M.match(/ipcMain\.handle\(/g) || []).length === 33, 'B7 ★ main.js ipcMain.handle 计数仍 33（三通道全在模块内 register）',
+    'n=' + (M.match(/ipcMain\.handle\(/g) || []).length);
+}
+
+// ==========================================================================
+section('C. 三通道 + UI 导入不审批（反向钉）+ 单一实现');
+// ==========================================================================
+{
+  ok(/ipcMain\.handle\('office:import'/.test(OFFNC), 'C1a 通道 office:import（UI 主动，弹原生选择器）');
+  ok(/ipcMain\.handle\('office:convert'/.test(OFFNC), 'C1b 通道 office:convert（无对话框，拖放/AI 工具复用）');
+  ok(/ipcMain\.handle\('office:openExternal'/.test(OFFNC), 'C1c 通道 office:openExternal（PDF 交系统默认程序）');
+
+  const impBody = (() => {
+    const i = OFFNC.indexOf("ipcMain.handle('office:import'");
+    if (i < 0) return '';
+    const j = OFFNC.indexOf("ipcMain.handle('office:convert'", i);
+    return OFFNC.slice(i, j < 0 ? i + 1600 : j);
+  })();
+  ok(impBody.length > 200 && !/approve|Approval|approval|待确认|needConfirm/i.test(impBody),
+    'C2 ★ 反向钉：office:import 体内零审批关键字（用户显式动作，塞审批=体验灾难）');
+  ok(/register\._importFiles = importFiles;/.test(OFFNC) && /const r = await importFiles\(lib, picked\.filePaths/.test(OFFNC),
+    'C3 ★ UI 通道与 AI 工具共用同一实现（importFiles 单点，导出挂 register._importFiles）');
+  ok(/ctx\.dialog\.showOpenDialog\(/.test(OFFNC) && /multiSelections/.test(OFFNC) && /extensions: \['docx', 'xlsx', 'pptx'\]/.test(OFFNC),
+    'C4 选择器限定三格式 + 多选（旧版 doc/xls/ppt 不列，避免用户误选后必然失败）');
+  ok(/ctx\.safeJoin\(lib\.path, relPath\)/.test(OFFNC), 'C5 写库路径走 ctx.safeJoin（越界即 fail 403）');
+  ok(/原文件未改动/.test(OFFNC), 'C6 ★ 导入产物落库内 md，头部注明「原文件未改动」（只读转换，绝不回写源文件）');
+}
+
+// ==========================================================================
+section('D. preload 三桥 + getPathForFile(webUtils) + 三处 API_METHODS 闭集');
+// ==========================================================================
+{
+  ok(/officeImport:\s*\(args\)\s*=>\s*ipcRenderer\.invoke\('office:import'/.test(PNC), 'D1 桥 officeImport → office:import');
+  ok(/officeConvert:\s*\(args\)\s*=>\s*ipcRenderer\.invoke\('office:convert'/.test(PNC), 'D2 桥 officeConvert → office:convert');
+  ok(/officeOpenExternal:\s*\(args\)\s*=>\s*ipcRenderer\.invoke\('office:openExternal'/.test(PNC), 'D3 桥 officeOpenExternal → office:openExternal');
+  ok(/webUtils/.test(PNC) && /getPathForFile:\s*\(file\)\s*=>/.test(PNC) && /webUtils\.getPathForFile\(file\)/.test(PNC),
+    'D4 ★ 拖放取绝对路径走 webUtils.getPathForFile（Electron ≥32 已移除 File.path，33 上取不到）');
+
+  for (const f of ['_check_v28.js', '_check_v29.js', '_probe_v29_view.js']) {
+    const s = readSrc(f);
+    const has = /officeImport/.test(s) && /officeConvert/.test(s) && /officeOpenExternal/.test(s);
+    ok(has, 'D5 ' + f + ' 的 API_METHODS 闭集已补三桥（否则渲染层初始化触不到 api → 该门禁假绿）');
+  }
+}
+
+// ==========================================================================
+section('E. 真实文件级单测：fixture → md（读完真的能读）');
+// ==========================================================================
+{
+  ok(!!OFF_MOD && typeof OFF_MOD.convertToMd === 'function', 'E0 模块可被 require（无 electron 依赖）');
+  let docx = null, xlsx = null, pptx = null;
+  try { docx = OFF_MOD.convertToMd(fix('min.docx'), 'min.docx'); } catch (e) { docx = { err: String(e && e.message) }; }
+  try { xlsx = OFF_MOD.convertToMd(fix('min.xlsx'), 'min.xlsx'); } catch (e) { xlsx = { err: String(e && e.message) }; }
+  try { pptx = OFF_MOD.convertToMd(fix('min.pptx'), 'min.pptx'); } catch (e) { pptx = { err: String(e && e.message) }; }
+  const dmd = (docx && docx.md) || '';
+  const xmd = (xlsx && xlsx.md) || '';
+  const pmd = (pptx && pptx.md) || '';
+
+  ok(/^# 季度总结$/m.test(dmd), 'E1 docx：pStyle→Heading1 转 # 标题', dmd.slice(0, 12));
+  ok(/^## 背景$/m.test(dmd), 'E2 docx：Heading2 → ## 二级标题');
+  ok(/\*\*加粗片段\*\*与普通文字/.test(dmd), 'E3 docx：w:b 段内加粗保留，加粗与普通文字同一段拼接');
+  ok(/^\*斜体片段\*$/m.test(dmd), 'E4 docx：w:i → *斜体*');
+  ok(/^1\. 有序第一条$/m.test(dmd) && /^- 无序第一条$/m.test(dmd), 'E5 docx：w:numPr（numId=1 有序 / 其余无序）');
+  ok(/\| 指标 \| 数值 \|/.test(dmd) && /\| --- \| --- \|/.test(dmd) && /\| 收入 \| 100 \|/.test(dmd),
+    'E6 docx：w:tbl → md 表格（表头 + 分隔行 + 数据行）');
+  ok(/^结尾段落$/m.test(dmd) && dmd.indexOf('结尾段落') > dmd.indexOf('| 收入 |'), 'E7 docx：表格之后的段落顺序不乱');
+
+  ok(/\| 姓名 \| 部门 \| 工时 \|/.test(xmd), 'E8 xlsx：sharedStrings 解析出表头');
+  ok(/\| 张三 \| 研发部 \| 7\.5 \|/.test(xmd), 'E9 xlsx：t="s" 查共享串 + 数值列按 ref 落位');
+  ok(/\| +\| 产品部 \| 8 \|/.test(xmd), 'E10 xlsx：mergeCell 造成的空 A3 留空格位，B3/C3 不错列');
+
+  ok(/## 第1页/.test(pmd) && /## 第2页/.test(pmd) && /## 第3页/.test(pmd), 'E11 pptx：slideN 数字排序 → 每页一节');
+  ok(/\*\*第一页标题\*\*/.test(pmd) && /- 要点一/.test(pmd) && /- 要点二/.test(pmd),
+    'E12 pptx：首段当页标题、其余当要点（不猜版式）');
+
+  let fmtErr = null;
+  try { OFF_MOD.convertToMd(Buffer.from('not a zip at all'), 'a.txt'); } catch (e) { fmtErr = e; }
+  ok(!!fmtErr && /docx \/ \.xlsx \/ \.pptx|仅支持/.test(String(fmtErr.message)) && fmtErr.code === 415,
+    'E13 非 OOXML → 抛 FORMAT(415)，文案指路「旧版请另存为新格式」', fmtErr && fmtErr.code);
+
+  let fmtGuess = [];
+  try {
+    fmtGuess = [
+      OFF_MOD.detectFormat('whatever.bin', fix('min.docx')),
+      OFF_MOD.detectFormat('', fix('min.xlsx')),
+      OFF_MOD.detectFormat('x.bin', fix('min.pptx')),
+    ];
+  } catch (e) { fmtGuess = ['ERR:' + (e && e.message)]; }
+  ok(fmtGuess.join(',') === 'docx,xlsx,pptx',
+    'E14 detectFormat：扩展名不可信时按包内条目嗅探（word/document.xml / xl/ / ppt/slides/）', fmtGuess.join(','));
+
+  const zr = OFF_MOD.readZip(fix('min.docx'));
+  ok(zr && zr.files && zr.files.get('word/document.xml') && zr.files.get('word/media/image1.png'),
+    'E15 readZip：真解出条目（含二进制 media，不炸）', zr && zr.files ? 'n=' + zr.files.size : '');
+  ok(!/fs\.(readFileSync|writeFileSync)/.test(OFFNC.slice(OFFNC.indexOf('function convertToMd'), OFFNC.indexOf('function safeBaseName'))),
+    'E16 convertToMd 是纯函数（不碰 fs）——门禁/单测喂 buffer 即可，无需临时目录');
+}
+
+// ==========================================================================
+section('F. 降级清单结构 { feature, count, where }');
+// ==========================================================================
+{
+  const all = [];
+  for (const n of ['min.docx', 'min.xlsx', 'min.pptx']) {
+    try { all.push({ n, r: OFF_MOD.convertToMd(fix(n), n) }); } catch (e) { all.push({ n, r: { degrade: [] } }); }
+  }
+  const items = [];
+  for (const a of all) for (const d of (a.r.degrade || [])) items.push({ file: a.n, d });
+  ok(items.length >= 5, 'F1 三格式合计降级项 ≥5（有东西可告知用户）', 'n=' + items.length);
+  const shapeOk = items.every(({ d }) => d && typeof d === 'object'
+    && Object.keys(d).sort().join(',') === 'count,feature,where'
+    && typeof d.feature === 'string' && d.feature.length > 0
+    && typeof d.count === 'number' && d.count > 0
+    && typeof d.where === 'string' && d.where.length > 0);
+  ok(shapeOk, 'F2 ★ 每项键集恰 { feature, count, where }（count > 0、where 指明丢失位置）——渲染层才能逐条讲清');
+  const df = (all.find((a) => a.n === 'min.docx').r.degrade || []).map((d) => d.feature);
+  ok(df.indexOf('页眉页脚') >= 0 && df.indexOf('嵌入图片') >= 0 && df.indexOf('修订痕迹') >= 0,
+    'F3 docx 三项降级：页眉页脚 / 嵌入图片 / 修订痕迹', df.join('/'));
+  const xf = (all.find((a) => a.n === 'min.xlsx').r.degrade || []).map((d) => d.feature);
+  ok(xf.some((t) => /合并单元格/.test(t)), 'F4 xlsx 合并单元格进降级（where 带 ref）', xf.join('/'));
+  const pf = (all.find((a) => a.n === 'min.pptx').r.degrade || []).map((d) => d.feature);
+  ok(pf.some((t) => /演讲者备注/.test(t)), 'F5 pptx 演讲者备注进降级', pf.join('/'));
+}
+
+// ==========================================================================
+section('G. package.json build.files 末尾追加 office/**');
+// ==========================================================================
+{
+  const files = (PKG.build && Array.isArray(PKG.build.files)) ? PKG.build.files : [];
+  ok(files.indexOf('office/**') >= 0, 'G1 build.files 含 "office/**"（纯白名单无兜底，漏加 = 打包后静默 404）');
+  const iOff = files.indexOf('office/**');
+  const iBub = files.indexOf('desktop-bubble-preload.js');
+  ok(iBub >= 0 && iOff > iBub, 'G2 "office/**" 追加在既有条目之后（不插队、不改既有顺序）', 'idx=' + iOff + '/' + files.length);
+  ok(files.indexOf('tests/**') < 0 && files.indexOf('tests/fixtures/**') < 0,
+    'G3 反向钉：tests/ 不进安装包（fixture 是测试资产，不是运行时依赖）');
+}
+
+// ==========================================================================
+section('H. PDF 挂载（.pdf 独立分支 + binary 位 + 文本消费点全跳过）');
+// ==========================================================================
+{
+  ok(/\\\.\(md\|markdown\|txt\)\$\/i\.test\(e\.name\)/.test(MNC), 'H1 原扩展名分支逐字未动（不把 pdf 塞进 md 串）');
+  const scanSeg = (() => {
+    const i = MNC.indexOf('function scanTree(');
+    if (i < 0) return '';
+    const j = MNC.indexOf('function flatten(', i);
+    return MNC.slice(i, j < 0 ? i + 2400 : j);
+  })();
+  ok(/else if \(\/\\\.pdf\$\/i\.test\(e\.name\)\)/.test(scanSeg), 'H2 ★ scanTree 追加 .pdf 独立分支（原串不动，独立 else-if）');
+  ok(/binary: true/.test(scanSeg), 'H3 PDF 节点带 binary: true（下游一律靠这个位跳过文本解析）');
+  const skipCount = (MNC.match(/f\.binary/g) || []).length;
+  ok(skipCount >= 4, 'H4 ★ 四个文本消费点都跳过 binary（excerpts:list / 全文搜索 / todo:scan / 索引）', 'hits=' + skipCount);
+  ok(/if \(!f\.binary\) \{/.test(MNC), 'H5 excerpts:list 对 binary 不读 utf8（否则 PDF 字节被当正文解析）');
+  ok(/binary: \!\!f\.binary/.test(MNC), 'H6 列表出参带 binary 位（「可见不可编辑」的判据下发到渲染层）');
+  ok(/\\\.pdf\$\/i\.test\(String\(rel/.test(RNC) && /officeOpenExternal\(\{ rel:/.test(RNC),
+    'H7 ★ 渲染层 openFile 入口判 .pdf → officeOpenExternal（唯一收口点：树/列表/wikilink 全覆盖）');
+}
+
+// ==========================================================================
+section('I. 渲染层：导入入口 / 全局拖放 / 降级弹窗');
+// ==========================================================================
+{
+  const UI = (() => {
+    const i = RNC.indexOf('/* V3_OFFICE_UI_BEGIN */');
+    const j = RNC.indexOf('/* V3_OFFICE_UI_END */');
+    return (i >= 0 && j > i) ? RNC.slice(i, j) : '';
+  })();
+  ok(UI.length > 400, 'I1 渲染层新增 V3_OFFICE_UI 标记区（可被本门禁沙箱/变异精确锚定）', 'bytes=' + UI.length);
+  ok(/导入 Office 文档/.test(RNC), 'I2 入口文案「导入 Office 文档…」存在');
+  ok(/addCtxItem\('导入 Office 文档…'/.test(RNC), 'I3 右键菜单入口（库根 + 目录两处，目录导入落该目录）');
+  ok(/id: 'import-office'/.test(RNC), 'I4 命令面板入口（Ctrl+K 可搜到）');
+  ok(/addEventListener\('drop'[\s\S]{0,120}capture: true|capture: true[\s\S]{0,120}addEventListener\('drop'/.test(UI),
+    'I5 ★ 全局 drop 走 capture 阶段（先于既有树/行 handler，避免被 stopPropagation 吞掉）');
+  ok(/dataTransfer\.files\.length > 0/.test(UI), 'I6 ★ 判据：dataTransfer.files.length > 0 才算外部文件（内部拖拽走 text/plain，不抢事件）');
+  ok(/getPathForFile/.test(UI), 'I7 拖放路径走 api.getPathForFile（webUtils），不读已废弃的 File.path');
+  ok(/OFFICE_EXT_RE/.test(UI) && /docx\|xlsx\|pptx/.test(UI), 'I8 只接三格式扩展名，别的文件不打扰用户');
+  ok(/degrade/.test(UI) && /feature/.test(UI) && /count/.test(UI) && /where/.test(UI),
+    'I9 降级弹窗逐条渲染 { feature, count, where }');
+  ok(/officeHintShown/.test(UI) && /不再提示/.test(UI), 'I10 「不再提示」勾选位 + settings.officeHintShown 记忆位');
+  ok(/officeHintShown: false/.test(MNC) && /officeHintShown: false/.test(RNC),
+    'I11 布尔位在主进程默认值 + 渲染层兜底各一处（Object.assign 兼容旧配置，无需迁移）');
+  ok(/persist\(\{ officeHintShown: true \}\)/.test(RNC), 'I12 勾选后走 persist 唯一写盘链路（不新增 saveTimer）');
+}
+
+// ==========================================================================
+section('J. 有牙自证（变异必须翻红）');
+// ==========================================================================
+{
+  hasTeeth('A3 模块内混入 require(\'electron\')',
+    (s) => !/require\(\s*['"]electron['"]\s*\)/.test(codeOnly(s)),
+    OFF, OFF.replace("const zlib = require('zlib');", "const zlib = require('zlib');\nconst { dialog } = require('electron');"));
+
+  hasTeeth('C2 UI 导入被塞审批',
+    (s) => {
+      const nc = codeOnly(s);
+      const i = nc.indexOf("ipcMain.handle('office:import'");
+      const j = nc.indexOf("ipcMain.handle('office:convert'", i);
+      const b = i < 0 ? '' : nc.slice(i, j < 0 ? i + 1600 : j);
+      return b.length > 200 && !/approve|approval/i.test(b);
+    },
+    OFF, OFF.replace("const lib = libOf(args.libId);\n    if (!lib) return fail(E.LOCAL_IO, '未选择文档库');\n    let picked;",
+      "const lib = libOf(args.libId);\n    if (!lib) return fail(E.LOCAL_IO, '未选择文档库');\n    await ctx.approve('office:import');\n    let picked;"));
+
+  hasTeeth('B2 挂载行被删（模块不生效）',
+    (s) => /require\(['"]\.\/office\/index['"]\)\.register\(ipcMain, officeCtx\(\)\)/.test(codeOnly(s)),
+    M, repAll(M, "officeMod = require('./office/index').register(ipcMain, officeCtx());", 'officeMod = null;'));
+
+  hasTeeth('G2 office/** 未进 build.files',
+    (s) => {
+      let p = {};
+      try { p = JSON.parse(s); } catch (_) { return false; }
+      const fl = (p.build && p.build.files) || [];
+      return fl.indexOf('office/**') >= 0 && fl.indexOf('office/**') > fl.indexOf('desktop-bubble-preload.js');
+    },
+    PKGRAW, PKGRAW.replace(/\s*"office\/\*\*",?\r?\n/, '\n'));
+
+  hasTeeth('D5 闭集漏一个桥名（渲染层调用即 undefined）',
+    (s) => /officeImport/.test(s) && /officeConvert/.test(s) && /officeOpenExternal/.test(s),
+    readSrc('_check_v28.js'), repAll(readSrc('_check_v28.js'), "'officeOpenExternal', ", ''));
+
+  hasTeeth('E1 docx 标题不再转 #（结构丢失）',
+    (s) => {
+      const m = { exports: {} };
+      try { new Function('module', 'exports', 'require', '__dirname', s)(m, m.exports, require, path.join(ROOT, 'office')); } catch (_) { return false; }
+      try { return /^# 季度总结$/m.test(m.exports.convertToMd(fix('min.docx'), 'min.docx').md); } catch (_) { return false; }
+    },
+    OFF, repAll(OFF, "lines.push('# ' + plain)", 'lines.push(plain)'));
+
+  hasTeeth('H2 PDF 分支被删（PDF 不进库）',
+    (s) => /else if \(\/\\\.pdf\$\/i\.test\(e\.name\)\)/.test(codeOnly(s)),
+    M, repAll(M, '} else if (/\\.pdf$/i.test(e.name)) {', '} else if (/__NOPE__/.test(e.name)) {'));
+
+  hasTeeth('I6 拖放判据被改成「有 text/plain 也拦」（抢内部拖拽）',
+    (s) => /dataTransfer\.files\.length > 0/.test(s),
+    R, repAll(R, 'dataTransfer.files.length > 0', 'true'));
+}
+
+// ==========================================================================
+console.log('\n----------------------------------------');
+if (fail) {
+  console.log('FAILED(' + fail + '):\n  - ' + fails.join('\n  - '));
+}
+console.log('TOTAL pass=' + pass + ' fail=' + fail);
+process.exit(fail ? 1 : 0);
