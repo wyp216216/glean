@@ -352,6 +352,13 @@ let CLIP = null;
   ok(/\*\*重点\*\*/.test(H('<p>这是<strong>重点</strong></p>')), 'H2 strong → **粗**');
   ok(/\*斜\*/.test(H('<p><em>斜</em></p>')), 'H3 em → *斜*');
   ok(/- 甲\n- 乙/.test(H('<ul><li>甲</li><li>乙</li></ul>')), 'H4 ul/li → 无序列表', JSON.stringify(H('<ul><li>甲</li><li>乙</li></ul>')));
+  ok(H('<ol><li>甲</li><li>乙</li></ol>').indexOf('1. 甲\n2. 乙') >= 0,
+    'H4b ★ ol/li → 有序编号 1./2.（不降级成「- 」，顺序语义不丢）', JSON.stringify(H('<ol><li>甲</li><li>乙</li></ol>')));
+  ok(/- 甲\n\n1. 乙/.test(H('<ul><li>甲</li></ul><ol><li>乙</li></ol>')),
+    'H4c 无序紧接有序之间保留空行（否则两个列表被读成一个）', JSON.stringify(H('<ul><li>甲</li></ul><ol><li>乙</li></ol>')));
+  ok(H('<html><head><title>站点名 - 栏目</title></head><body><h1>正文标题</h1></body></html>').indexOf('站点名') < 0,
+    'H4d ★ 整段 <head> 丢弃（<title> 文字不漏进正文首行）',
+    JSON.stringify(H('<html><head><title>站点名 - 栏目</title></head><body><h1>正文标题</h1></body></html>')));
   ok(/\[官网\]\(https:\/\/example\.com\)/.test(H('<a href="https://example.com">官网</a>')), 'H5 a → [文本](url)');
   ok(/\| 列一 \| 列二 \|/.test(H('<table><tr><td>列一</td><td>列二</td></tr><tr><td>1</td><td>2</td></tr></table>')),
     'H6 table → md 表格（首行当表头）');
@@ -459,6 +466,20 @@ section('K. 有牙自证（变异必须翻红）');
       return fn('<p>前<img src="data:image/png;base64,AAAA">后</p>') === '前后';
     },
     CLIP_REGION, repAll(CLIP_REGION, "if (!src || /^data:/i.test(src)) return '';", "if (!src) return '';"));
+
+  hasTeeth('H4b 有序列表编号被拆掉（有序降级成无序）',
+    (s) => {
+      const fn = new Function(s + '\nreturn htmlToMd;')();
+      return fn('<ol><li>甲</li><li>乙</li></ol>').indexOf('1. 甲\n2. 乙') >= 0;
+    },
+    CLIP_REGION, repAll(CLIP_REGION, "(n + 1) + '. ' + li", "'- ' + li"));
+
+  hasTeeth('H4d <head> 不再整段丢弃（<title> 文字漏进正文）',
+    (s) => {
+      const fn = new Function(s + '\nreturn htmlToMd;')();
+      return fn('<html><head><title>站点名</title></head><body><h1>正文标题</h1></body></html>').indexOf('站点名') < 0;
+    },
+    CLIP_REGION, repAll(CLIP_REGION, "  s = s.replace(/<head(\\s[^>]*)?>[\\s\\S]*?<\\/head>/gi, '');\n", ''));
 
   hasTeeth('I1 剪藏区混入图片落盘调用',
     (s) => !/assetsSave|\bfetch\(/.test(s), CLIP_REGION,
