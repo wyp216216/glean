@@ -156,7 +156,7 @@ function getJson(url) {
     ok(r.w > 0 && r.h > 0, '步2-1 ★★ #outline-pane 可见（getBoundingClientRect 宽高 > 0，不是查 display）', J(r));
     ok(String(await ev('view')) === 'outline', '步2-2 view === outline');
     const n = Number(await ev("document.querySelectorAll('#outline-pane .outline-row').length"));
-    ok(n >= 3, '步2-3 大纲行已渲染（每章一行）', 'rows=' + n);
+    ok(n === 5, '步2-3 大纲行已渲染（四章各一行 + 「未列入」一行）', 'rows=' + n);
   }
 
   console.log('\n--- 步 3：其余面板此时尺寸为 0（隐形且不抢空间） ---');
@@ -176,11 +176,19 @@ function getJson(url) {
     const arr = JSON.parse(states);
     console.log('    [diag] 态清单 = ' + states);
     ok(arr.indexOf('planned') >= 0, '步4-1 态① planned 出现（入山：无标记无文件）');
-    ok(arr.indexOf('built') >= 0, '步4-2 态② built 出现（楔子：有标记 + 文件在）');
-    ok(arr.indexOf('missing') >= 0, '步4-3 ★ 态③ missing 出现（出山：有标记 + 文件不在）');
+    ok(arr.indexOf('built') >= 0, '步4-2 态② built 出现');
+    ok(arr.indexOf('missing') >= 0, '步4-3 ★ 态③ missing 出现（出山：新格式标记 + 文件不在）');
     ok(arr.indexOf('unlisted') >= 0, '步4-4 ★ 态④ unlisted 出现（009-外传：文件在、大纲没提）');
     ok(String(await ev("(function(){var t=document.querySelector('#outline-pane').textContent;return t.indexOf('⚠')>=0?1:0;})()")) === '1',
       '步4-5 ★ 态③ 在 DOM 文本里带 ⚠ 记号（§5.4 原文要求的可见警示）');
+    // ★ 步4-6：built 必须**老格式与新格式各一行** —— 兼容分支与全路径分支要真机同证同一结论
+    const builtRows = JSON.parse(String(await ev("JSON.stringify(Array.prototype.map.call(document.querySelectorAll('#outline-pane .outline-row'),function(r){var s=r.querySelector('.st');return {st:s?s.className.replace('st ',''):'',nm:(r.querySelector('.nm')||{}).textContent};}).filter(function(x){return x.st==='built';}))")));
+    // ★ 用集合判定，不依赖 sort 顺序：`['拜师','楔子'].sort()` 按码点是 拜师 在前（拜 U+62DC < 楔 U+6954），
+    //   写成字符串相等会因排序假红 —— 断言只该钉「有哪两行」，不该钉「按什么序排」。
+    const hasBuilt = (nm) => builtRows.some((x) => x.nm === nm);
+    ok(builtRows.length === 2 && hasBuilt('楔子') && hasBuilt('拜师'),
+      '步4-6 ★★ built 两行：楔子（**老格式**标记，走 hasDir 兼容分支）+ 拜师（**新格式**标记，走全路径分支）',
+      builtRows.map((x) => x.nm).join(','));
   }
 
   // ======================================================================
@@ -206,11 +214,11 @@ function getJson(url) {
     ok(/## 楔子 → \[\[001-楔子\]\]/.test(ol) && !/## 楔子 → \[\[第1卷-少年游\/001-楔子\]\]/.test(ol),
       '步5-6b ★★ 老格式标记原样保留（幂等：既不重复追加，也不被改写成新格式）',
       (ol.split('\n').find((l) => /楔子/.test(l)) || ''));
-    ok((ol.match(/→ \[\[/g) || []).length === 3, '步5-7 ★ 三章各一个标记（已有标记不重复追加）', 'n=' + (ol.match(/→ \[\[/g) || []).length);
+    ok((ol.match(/→ \[\[/g) || []).length === 4, '步5-7 ★ 四章各一个标记（已有标记不重复追加）', 'n=' + (ol.match(/→ \[\[/g) || []).length);
     const t = String(await toasts());
     console.log('    [diag] toast = ' + t);
     ok(/已落成 2 章/.test(t), '步5-8 toast 报「已落成 2 章」（入山 + 出山）', t);
-    ok(/跳过 1 章/.test(t), '步5-9 ★ toast 报「跳过 1 章」（楔子本来就在，用户得知道）', t);
+    ok(/跳过 2 章/.test(t), '步5-9 ★ toast 报「跳过 2 章」（楔子老标记 + 拜师新标记，本来就在，用户得知道）', t);
     const rows = Number(await ev("document.querySelectorAll('#outline-pane .outline-row .st.planned,#outline-pane .outline-row .st.missing').length"));
     ok(rows === 0, '步5-10 ★ 落成后 DOM 里不再有 planned / missing 行（视图随磁盘刷新）', 'n=' + rows);
   }
@@ -227,7 +235,7 @@ function getJson(url) {
     const nums = JSON.parse(String(await ev("(function(){var all=(flatFiles||[]).filter(function(f){return f&&/\\.md$/i.test(String(f.rel||''));});var cards=all.filter(function(f){return classifyCardFile(String(f.rel||''))!==null;});var expect=cards.length?cards.length:all.length;return JSON.stringify({dom:document.querySelectorAll('#cardwall-pane .cardwall .cw').length,expect:expect,allMd:all.length,setup:cards.length});})()")));
     console.log('    [diag] 卡片墙数量 = ' + J(nums));
     ok(nums.dom === nums.expect, '步6-2 ★★ 卡片数 === 按同口径从 flatFiles 现算的期望值（不是「有内容就算过」）', J(nums));
-    ok(nums.allMd === 6, '步6-3 索引内 .md 共 6 篇（大纲 / 作品 / 4 章：001 003 009 + 落成的 002）', 'allMd=' + nums.allMd);
+    ok(nums.allMd === 7, '步6-3 索引内 .md 共 7 篇（大纲 / 作品 / 5 篇章：001 004 009 + 落成的 002 003）', 'allMd=' + nums.allMd);
     const titles = String(await ev("Array.prototype.map.call(document.querySelectorAll('#cardwall-pane .cardwall .cw .t'),function(n){return n.textContent;}).join(' / ')"));
     ok(titles.length > 0, '步6-4 卡片标题已渲染', titles.slice(0, 80));
   }
