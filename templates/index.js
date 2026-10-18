@@ -108,7 +108,10 @@ function createTemplates({ legacyTemplates, activeLib, userDataDir, diag }) {
   function parseFrontmatter(block) {
     const lines = block.split('\n');
     const out = { variables: [] };
-    const SCALAR_KEYS = ['id', 'name', 'title', 'desc', 'description', 'icon', 'category', 'type'];
+    // v3.0 批 3（H6/REQ-2010）：新增可选标量键 scene —— 模板归属的场景模板集
+    //   （值域 daily/collect/office/project/conference/write，与 renderer SCENE_DEFS[].templateSet 同源）。
+    //   ★ 刻意不复用 type：type 已承载「内容类型 → 归档路径」语义，改成场景值会破坏归档链路。
+    const SCALAR_KEYS = ['id', 'name', 'title', 'desc', 'description', 'icon', 'category', 'type', 'scene'];
     let i = 0;
     while (i < lines.length) {
       const line = lines[i];
@@ -197,14 +200,14 @@ function createTemplates({ legacyTemplates, activeLib, userDataDir, diag }) {
     } catch (err) {
       return {
         id: sanitizeId(base) || 'tpl', name: base, desc: '（文件读取失败）', icon: DEFAULT_ICON,
-        type: '', category: '', variables: [], body: '', source, degraded: true, error: err.message, file: abs,
+        type: '', category: '', scene: '', variables: [], body: '', source, degraded: true, error: err.message, file: abs,
       };
     }
     const r = parseTemplateDoc(raw);
     if (!r.ok) {
       return {
         id: sanitizeId(base) || 'tpl', name: base, desc: '（front-matter 解析失败，按普通 md 模板处理）',
-        icon: DEFAULT_ICON, type: '', category: '', variables: [], body: r.body,
+        icon: DEFAULT_ICON, type: '', category: '', scene: '', variables: [], body: r.body,
         source, degraded: true, error: r.error, file: abs,
       };
     }
@@ -216,6 +219,7 @@ function createTemplates({ legacyTemplates, activeLib, userDataDir, diag }) {
       icon: meta.icon || DEFAULT_ICON,
       type: meta.type || '',
       category: meta.category || '',
+      scene: meta.scene || '',
       variables: normalizeVariables(meta.variables),
       body: r.body,
       source, degraded: false, file: abs,
@@ -275,6 +279,7 @@ function createTemplates({ legacyTemplates, activeLib, userDataDir, diag }) {
       icon: t.icon || DEFAULT_ICON,
       type: t.type || '',
       category: t.category || '',
+      scene: t.scene || '',
       source: t.source || 'builtin',
       variables: Array.isArray(t.variables) ? t.variables : [],
       preview: previewOf(t.body),

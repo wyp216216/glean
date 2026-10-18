@@ -58,6 +58,11 @@ const RB = '/* V3_SCENE_RESOLVE_BEGIN */';
 const RE = '/* V3_SCENE_RESOLVE_END */';
 const WB = '/* V3_SCENE_SWITCH_BEGIN */';
 const WE = '/* V3_SCENE_SWITCH_END */';
+// v3.0 批 3：applyScene 尾部新增「工作台视图 / 折叠态」两处场景接管（DIFF 区）→ 沙箱必须同步注入，
+//   否则 applyScene 在沙箱里 ReferenceError（本文件 I 段实跑依赖）。DIFF 区对 view/setView/TYPE_DEFS
+//   的引用全部带 typeof 守卫 / 仅在其内部函数被调用时求值 → 注入后不影响既有 I 段断言。
+const DB = '/* V3_SCENE_DIFF_BEGIN */';
+const DE = '/* V3_SCENE_DIFF_END */';
 
 // 最小 DOM stub（沙箱内 buildScenePill 等不调用，仅 toastAction / applyScene 需要）
 function makeDoc() {
@@ -79,6 +84,7 @@ function makeSwitchSandbox(src, opt) {
   const o = opt || {};
   try {
     const body = region(src, SB, SE) + '\n' + region(src, RB, RE) + '\n' + region(src, WB, WE) +
+      '\n' + region(src, DB, DE) +
       '\nreturn { applyScene: applyScene, sceneRailTabIds: sceneRailTabIds, sceneSwitchTarget: sceneSwitchTarget,' +
       ' sceneRailPreviewLine: sceneRailPreviewLine, sceneRailDiffSummary: sceneRailDiffSummary,' +
       ' undoSceneSwitch: undoSceneSwitch, setSceneAsLibraryDefault: setSceneAsLibraryDefault,' +
@@ -133,6 +139,10 @@ section('B. T-04 切换面板：openModal 外壳 + 三族视觉分组（禁造�
   ok(/openModal\(\{/.test(reg), '面板复用既有 openModal 外壳（不新造浮层）');
   ok(/scene-item-mark/.test(reg) && /=== st\.scene \? '●' : '○'/.test(reg), '★ 每项 ●/○ 选中标记');
   ok(/scene-set-default/.test(reg) && /设为这个库的默认/.test(reg), '★ 底部「设为这个库的默认」（D-74）');
+  // v3.0 批 3（T-10）：面板底部再加「恢复预设」——与「设为默认」并列，但语义相反（删 override / 写场景）
+  ok(/scene-reset-presets/.test(reg) && /恢复预设/.test(reg), '★ 底部「恢复预设」入口（T-10：删本库 override 回落矩阵值）');
+  ok(reg.indexOf('scene-set-default') < reg.indexOf('scene-reset-presets'),
+    '「设为默认」在前、「恢复预设」在后（写入动作 → 撤销动作，视觉次序固定）');
 }
 
 // ---------- C. 悬停差异预览（D-69） ----------

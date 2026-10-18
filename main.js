@@ -110,6 +110,7 @@ const TEMPLATES = [
     desc: '书名 / 作者 / 原文 / 感想',
     icon: '❝',
     type: 'note', // v2.7 R3：类型归属（笔记类 → 默认归档 <库>/笔记）
+    scene: 'collect', // v3.0 批 3（H6）：场景模板集标记（与 SCENE_DEFS[].templateSet 同源）
     body: [
       '# {{title}}',
       '',
@@ -135,6 +136,7 @@ const TEMPLATES = [
     desc: '书籍信息 + 核心观点 + 金句 + 行动',
     icon: '📖',
     type: 'note', // v2.7 R3
+    scene: 'collect', // v3.0 批 3（H6）：场景模板集标记（与 SCENE_DEFS[].templateSet 同源）
     body: [
       '# {{title}}',
       '',
@@ -170,6 +172,7 @@ const TEMPLATES = [
     desc: '日期 + 流水 + 心情 + 明日待办',
     icon: '☀',
     type: 'diary', // v2.7 R3：与「日记」类型工具列同组（默认归档 <库>/日记）
+    scene: 'daily', // v3.0 批 3（H6）：场景模板集标记（与 SCENE_DEFS[].templateSet 同源）
     body: [
       '# {{date}} {{title}}',
       '',
@@ -197,6 +200,7 @@ const TEMPLATES = [
     desc: '时间 / 参与人 / 议题 / 决议 / 待办',
     icon: '👥',
     type: 'meeting', // v2.7 R3：会议/周报类（默认归档 <库>/会议）
+    scene: 'conference', // v3.0 批 3（H6）：场景模板集标记（与 SCENE_DEFS[].templateSet 同源）
     body: [
       '# {{title}}',
       '',
@@ -240,6 +244,7 @@ const TEMPLATES = [
     desc: '背景 / 方案 / 代码 / 踩坑 / 参考',
     icon: '⌘',
     type: 'note', // v2.7 R3：与摘抄卡片/读书笔记同组（同组必须打同一个标签才能归到一列）
+    scene: 'office', // v3.0 批 3（H6）：场景模板集标记（与 SCENE_DEFS[].templateSet 同源）
     body: [
       '# {{title}}',
       '',
@@ -279,6 +284,7 @@ const TEMPLATES = [
     desc: '复选框清单，勾完自动进已完成组',
     icon: '☑',
     type: 'todo',
+    scene: 'project', // v3.0 批 3（H6）：场景模板集标记（与 SCENE_DEFS[].templateSet 同源）
     body: [
       '# {{title}}',
       '',

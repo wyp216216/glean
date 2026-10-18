@@ -199,14 +199,19 @@ section('B. 沙箱实跑：六场景逐格对齐 §3.5.4 矩阵（H2~H6 + 软差
 // ---------- C. override 优先 / 老库不接管 ----------
 section('C. override 优先（场景碰不到用户手改）+ 老库不接管（D-76 口径）');
 {
-  const S = { sceneOverrides: { L1: { newDefault: 'todo', workbenchView: 'tree', agent: '办公助手' } } };
+  // ★ override 只存「值域内的合法值」（normalizeSceneValue 白名单）——测试数据必须取值域内，
+  //   否则被归一剔除（这正是 T-03 的设计：脏 override 存不进）。值域见 SCENE_DEFS 全表展平。
+  const S = { sceneOverrides: { L1: { typeKeys: 'chapter', agent: '项目助手', newDefault: 'meeting' } } };
   const X = makeSandbox(R, { settings: S, libraries: [lib('L1', 'daily')], TYPE_DEFS: TYPES4 });
-  ok(X && X.getSceneNewDefault('L1') === 'todo', '★ override 优先：newDefault 被用户改成 todo（场景 daily 的 diary 不覆盖）',
-    X ? X.getSceneNewDefault('L1') : '沙箱失败');
-  ok(X && X.getSceneWorkbenchView('L1') === 'tree', '★ override 优先：workbenchView 被改成 tree（不被 daily 的 list 覆盖）',
-    X ? X.getSceneWorkbenchView('L1') : '沙箱失败');
-  ok(X && X.getSceneTypeKeys('L1').join(',') === 'diary,note,todo', 'override 未涉维度仍取场景值（typeKeys）',
+  ok(X && X.getSceneTypeKeys('L1').join(',') === 'chapter',
+    '★ override 优先：typeKeys 被改成 chapter（daily 的 diary,note,todo 不覆盖）',
     X ? X.getSceneTypeKeys('L1').join(',') : '沙箱失败');
+  ok(X && X.getSceneAgent('L1') === '项目助手', '★ override 优先：agent 被改成项目助手（daily 的记录助手不覆盖）',
+    X ? X.getSceneAgent('L1') : '沙箱失败');
+  ok(X && X.getSceneNewDefault('L1') === 'meeting', '★ override 优先：newDefault 被改成 meeting（daily 的 diary 不覆盖）',
+    X ? X.getSceneNewDefault('L1') : '沙箱失败');
+  ok(X && X.getSceneWorkbenchView('L1') === 'list', 'override 未涉维度仍取场景值（workbenchView = daily 的 list）',
+    X ? X.getSceneWorkbenchView('L1') : '沙箱失败');
 
   const Xold = makeSandbox(R, { settings: { sceneOverrides: {} }, libraries: [lib('L1', 'daily', false)], TYPE_DEFS: TYPES4 });
   ok(Xold && Xold.sceneTakesOver('L1') === false, '★ 老库（sceneDeclared=false）→ sceneTakesOver 为 false（界面层不接管）');
@@ -303,15 +308,15 @@ section('F. T-09 collapse：null 不接管（六场景值均为 null，不编默
   });
   if (X) X.applySceneCollapse('L1');
   ok(called === 0, '★ collapse 全为 null → 不调用 applyCollapse（不接管用户当前折叠态）', 'called=' + called);
-  // 有值才应用（override 造一个合法值：sidebarLevel 值域 0/1/2 → collapse 用同一值域）
-  const S2 = { sceneOverrides: { L1: { collapse: 2 } } };
+  // 有值才应用（机制验证：collapse 值域现役为空集 → 用 explicitValue 入参下发，见 DIFF 区注释）
+  const S2 = { sceneOverrides: {} };
   let applied = null;
   const X2 = makeSandbox(R, {
     settings: S2, libraries: [lib('L1', 'daily', true)], TYPE_DEFS: TYPES4,
     applyCollapse: () => { applied = 'called'; },
   });
-  if (X2) X2.applySceneCollapse('L1');
-  ok(applied === 'called', '★ 有 collapse 值 → 应用（机制在位，只是现役无值可用）', String(applied));
+  if (X2) X2.applySceneCollapse('L1', 2);
+  ok(applied === 'called', '★ 有 collapse 值 → 应用（机制在位；母表填值后无需改本函数）', String(applied));
 
   // 六场景 collapse 值必须仍全为 null（母表未拍板前禁止编默认值）
   const nNull = (region(R, SB, SE).match(/collapse: null/g) || []).length;
@@ -360,7 +365,7 @@ section('H. 有牙自证（变异锚全部为本批新增字符串，无共锚�
   // 7 H2 落点：syncTagSelection 用场景默认
   hasTeeth('H2 syncTagSelection 接场景默认',
     (s) => /sceneDefaultTypeLabel\(/.test(region(s, 'function syncTagSelection() {', '\n}\n')),
-    R, repAll(R, 'currentType = sceneDefaultTypeLabel();', 'currentType = \'\';'));
+    R, repAll(R, "currentType = hasKey ? '' : sceneDefaultTypeLabel();", "currentType = '';"));
   // 8 模板 scene 透传
   hasTeeth('templates:list 透传 scene',
     (s) => /scene: t\.scene \|\| ''/.test(s),

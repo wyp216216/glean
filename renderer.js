@@ -2553,8 +2553,13 @@ function askConfirm(title, message, okText) {
 // ===== 新建文档：模板选择器 =====
 // 返回 { name, templateId } 或 null；先在弹层里选模板+填标题，再真正建文件
 function askNewDoc(defaultName, presetType) {
+  // v3.0 批 3（H6/REQ-2010）：模板池按场景模板集置顶 —— scene 标记来自模板 front-matter 的可选键 scene
+  //   （templates:list 透传；旧模板无该键 → '' → 原序不动，零回归）。无匹配时 orderTemplatesForScene
+  //   原样返回，不隐藏任何模板（不空转）。
+  const ordered = orderTemplatesForScene(templates, activeLibId);
+  const sceneSet = getSceneTemplateSet(activeLibId);
   // v2.7 R3：从类型工具列进来时预选该类型的首选模板（日记→diary / 摘抄笔记→excerpt / 会议周报→meeting）
-  const inType = presetType ? templates.filter((t) => t.type === presetType) : [];
+  const inType = presetType ? ordered.filter((t) => t.type === presetType) : [];
   const prefTpl = presetType ? ((typeDef(presetType) || {}).tpl || '') : '';
   const preferred = inType.find((t) => t.id === prefTpl) || inType[0];
   let picked = preferred ? preferred.id
@@ -2578,9 +2583,11 @@ function askNewDoc(defaultName, presetType) {
 
   function refreshGrid() {
     grid.innerHTML = '';
-    for (const t of templates) {
+    for (const t of ordered) {
       const card = document.createElement('div');
       card.className = 'tpl-card' + (picked === t.id ? ' active' : '');
+      // 场景模板集命中 → 视觉标记（置顶由 orderTemplatesForScene 负责，这里只标「本场景」）
+      if (sceneSet && t.scene === sceneSet) card.classList.add('tpl-scene');
       const ic = document.createElement('span');
       ic.className = 'ic';
       ic.textContent = t.icon || '·';
@@ -2593,6 +2600,12 @@ function askNewDoc(defaultName, presetType) {
       ds.className = 'ds';
       ds.textContent = t.desc || '';
       meta.appendChild(nm);
+      if (sceneSet && t.scene === sceneSet) {
+        const tag = document.createElement('div');
+        tag.className = 'ds tpl-scene-tag';
+        tag.textContent = '本场景模板';
+        meta.appendChild(tag);
+      }
       meta.appendChild(ds);
       card.appendChild(ic);
       card.appendChild(meta);
@@ -3645,8 +3658,13 @@ function setTagMemory(tagId) {
 }
 // 切库规则：新库存在同名标签 → 自动选中同名；不存在 → 回落「全部」并覆写记忆为 ''（不留幽灵意图）
 function syncTagSelection() {
+  const m = settings.tagSelection || {};
+  // ★ v3.0 批 3（H2/REQ-2008）：区分「用户主动选了全部（键存在且为空）」与「本库从未选过（无键）」。
+  //   无键 → 用场景默认类型（typeKeys 里第一个已建类型）；有键且空 → 尊重用户「全部」，不再回弹场景默认。
+  //   （若不区分，用户点「全部」后每次渲染都会被场景默认拽回去 —— 交互死锁。）
+  const hasKey = Object.prototype.hasOwnProperty.call(m, activeLibId);
   const remembered = currentTagMemory();
-  if (!remembered) { currentType = ''; return; }
+  if (!remembered) { currentType = hasKey ? '' : sceneDefaultTypeLabel(); return; }
   // v2.9 P2：存在性判定走类型匹配集——否则「摘抄笔记」的记忆会在只有作者分类档的库里被误清
   const exists = items.some((it) => typeMatches(it, remembered));
   if (exists) currentType = remembered;
@@ -10255,7 +10273,10 @@ async function newFile(parentRel, opts) {
       templates = (await window.api.listTemplates()) || [];
     } catch {}
   }
-  const typeKey = (opts && opts.typeKey) || '';
+  // v3.0 批 3（H4/REQ-2009）：新建默认类型 —— 显式 typeKey 优先，缺省取场景 newDefault。
+  //   未建类型键（doc/task/chapter…）照原值下发：askNewDoc 里 typeDef 找不到 → 自动回落 lastTemplate，
+  //   不会造出假的模板预选（不造假筛选）。
+  const typeKey = (opts && opts.typeKey) || getSceneNewDefault(activeLibId) || '';
   const picked = await askNewDoc('', typeKey);
   if (!picked) return;
   const tpl = templates.find((t) => t.id === picked.templateId);
@@ -13495,16 +13516,17 @@ function applyScene(sceneKey, opts) {
   if (settings.sideTab !== target.sideTab) patch.sideTab = target.sideTab;
   const theme = resolveSceneValue(activeLibId, 'theme');
   if (theme && settings.theme !== theme) patch.theme = theme;
-  const col = resolveSceneValue(activeLibId, 'collapse');
-  if (col && typeof col.sidebarLevel === 'number' && settings.sidebarLevel !== col.sidebarLevel) {
-    patch.sidebarLevel = col.sidebarLevel;
-    patch.sidebarCollapsed = col.sidebarLevel === 2;
-  }
+  // ★ 批 3 修正：批 2 这里读 col.sidebarLevel 是死代码（collapse 字段本身是 0/1/2 或 null，不是对象），
+  //   折叠态统一由下方 applySceneCollapse 收口（null 不接管 / 有值才应用）。
   Object.assign(settings, patch);
   if (Object.keys(patch).length) persist(patch);
   // 第 3 拍：应用（主题既有链路 + 折叠/rail/面板整链重算；不动任何数据文件）
   applyTheme();
   applyCollapse();
+  // v3.0 批 3（T-08 H5 / T-09 collapse）：工作台视图与折叠态的场景接管 —— 老库不接管（sceneTakesOver）。
+  //   放在 applyCollapse 之后：applyCollapse 已重算 rail/sideTab，这里只补「视图档位」一层。
+  applySceneWorkbenchView(activeLibId);
+  applySceneCollapse(activeLibId);
   // 第 4 拍：轻量淡入 ~200ms（无骨架屏 —— 数据没重载，骨架屏反而像在加载）
   document.body.classList.add('scene-switch-fade');
   setTimeout(() => document.body.classList.remove('scene-switch-fade'), 200);
@@ -13622,6 +13644,19 @@ function openScenePanel(anchor) {
   setDefault.textContent = '设为这个库的默认';
   setDefault.addEventListener('click', () => { closeModal(true); setSceneAsLibraryDefault(st.scene); });
   body.appendChild(setDefault);
+  // T-10（REQ-2011）恢复预设：删该库全部维度 override → 自动回落矩阵值（不动库级 scene 选择）。
+  //   ★ 恢复后立即 applyScene(silent)：让 rail/主题/视图当场回到矩阵口径，不留「值变了界面没变」。
+  const resetPresets = document.createElement('button');
+  resetPresets.type = 'button';
+  resetPresets.className = 'scene-reset-presets';
+  resetPresets.textContent = '恢复预设';
+  resetPresets.title = '删除本库全部场景手改项，回落到场景默认值';
+  resetPresets.addEventListener('click', () => {
+    closeModal(true);
+    restoreScenePresets(activeLibId);
+    applyScene(effectiveLibSceneKey(), { silent: true });
+  });
+  body.appendChild(resetPresets);
   openModal({ title: '切换场景', message: '选择场景：布局与默认项会变，你的文档一篇没动。', body: body, hideOk: true, cancelText: '关闭' });
 }
 // 「设为这个库的默认」= 写 library.scene（settings.libraries 双端真源）+ 清会话临时态。
@@ -13639,6 +13674,114 @@ function setSceneAsLibraryDefault(sceneKey) {
   toast('已把「' + sceneLabelOf(lib.scene) + '」设为该库默认场景'); // 显式动作给反馈（主路径才静默）
 }
 /* V3_SCENE_SWITCH_END */
+/* V3_SCENE_DIFF_BEGIN */
+// ===== v3.0 批 3（REQ-2008~2011）：场景差异消费层 —— 九维取值出口 + 恢复预设 + 接管判据 =====
+// 纪律：本区只做「取值与纯映射」，一切取值经 resolveSceneValue（禁第二套场景解析，门禁 A 段钉）。
+//   · 界面层接管判据统一走 sceneTakesOver()（D-76 裁决：判声明用 sceneDeclared、判取值用 scene）
+//   · 未建能力的维度一律安全回落，不造假（cardwall/outline 视图批 6、due 类排序批 6、卡片池批 6）
+const SCENE_VIEW_FALLBACK = { tree: 'tree', list: 'list', cardwall: 'list', outline: 'list' };
+// 已建搜索排序键（其余 due / meetingDate / chapterOrder 批 6 建 → 回落 mtime）
+const SCENE_SEARCH_SORT_OK = ['mtime'];
+
+// 数组型维度的归一：override 层按 normalizeSceneValue 的「标量值域」存单值（如 typeKeys:'chapter'），
+// 场景层是数组 —— 两种形态统一成数组（否则单值 override 会被 Array.isArray 判掉变成「无值」）。
+function asSceneList(v) { return Array.isArray(v) ? v : (v === null || v === undefined || v === '' ? [] : [v]); }
+function getSceneTypeKeys(libId) { return asSceneList(resolveSceneValue(libId, 'typeKeys')); }
+function getSceneCardTypes(libId) { return asSceneList(resolveSceneValue(libId, 'cardTypes')); }
+function getSceneNewDefault(libId) { return resolveSceneValue(libId, 'newDefault') || ''; }
+function getSceneWorkbenchView(libId) { return SCENE_VIEW_FALLBACK[resolveSceneValue(libId, 'workbenchView')] || 'list'; }
+function getSceneTemplateSet(libId) { return resolveSceneValue(libId, 'templateSet') || ''; }
+function getSceneAgent(libId) { return resolveSceneValue(libId, 'agent') || ''; }
+function isOfficeEnabled(libId) { return resolveSceneValue(libId, 'officeOn') === true; }
+function getSceneExportFormat(libId) { return resolveSceneValue(libId, 'exportFormat') || 'md'; }
+function getSceneSearchSort(libId) {
+  const v = resolveSceneValue(libId, 'searchSort');
+  return SCENE_SEARCH_SORT_OK.indexOf(v) >= 0 ? v : 'mtime';
+}
+// 界面层接管判据（唯一定义）：只认主进程投影的 sceneDeclared（老库/外部同步库不接管）
+function sceneTakesOver(libId) {
+  const id = libId || (typeof activeLibId === 'string' ? activeLibId : '');
+  const lib = libraries.find((l) => l.id === id) || null;
+  return !!(lib && lib.sceneDeclared === true);
+}
+// H2：场景默认类型筛选（返回 label，与 currentType 口径一致；未建类型键自动跳过不造假）
+function sceneDefaultTypeLabel(libId) {
+  if (!sceneTakesOver(libId)) return '';
+  const keys = getSceneTypeKeys(libId);
+  for (const k of keys) {
+    const d = TYPE_DEFS.find((t) => t.key === k);
+    if (d) return d.label;
+  }
+  return '';
+}
+// H6：同场景模板置顶（无匹配则原序不动 —— 不空转、不隐藏任何模板）
+function orderTemplatesForScene(list, libId) {
+  const arr = Array.isArray(list) ? list : [];
+  const set = getSceneTemplateSet(libId);
+  if (!set || !sceneTakesOver(libId)) return arr.slice();
+  const hit = [];
+  const rest = [];
+  for (const t of arr) { if (t && t.scene === set) hit.push(t); else rest.push(t); }
+  return hit.concat(rest);
+}
+// searchSort：只对「已建排序键」动手（mtime 降序），其余保持原序（不造假排序）
+function sortSearchHitsForScene(hits, libId) {
+  const arr = Array.isArray(hits) ? hits.slice() : [];
+  if (getSceneSearchSort(libId) !== 'mtime') return arr;
+  return arr.sort((a, b) => (Number(b && b.mtime) || 0) - (Number(a && a.mtime) || 0));
+}
+// T-09 collapse：null = 不接管（六场景现役全 null）；有值才应用（与 sidebarLevel 同值域 0/1/2）
+//   ★ 第二入参 explicitValue 仅用于「机制验证」与批 6 母表填值后的显式下发；常规调用只传 libId。
+//     加它的原因：六场景 collapse 现役全为 null → normalizeSceneValue 的值域为空集 → override 存不进
+//     任何 collapse 值，若不给显式入口，这条机制将永不可测（门禁 F 段要证「有值时应用」）。
+function applySceneCollapse(libId, explicitValue) {
+  const v = (explicitValue === undefined) ? resolveSceneValue(libId, 'collapse') : explicitValue;
+  if (v === null || v === undefined) return;
+  if (typeof applyCollapse !== 'function') return;
+  if (typeof settings.sidebarLevel === 'number' && settings.sidebarLevel === v) return;
+  settings.sidebarLevel = v;
+  persist({ sidebarLevel: v, sidebarCollapsed: v === 2 });
+  applyCollapse();
+}
+// H5：切场景/切库后应用场景视图（老库不接管；与当前一致则不重复渲染、不动滚动）
+function applySceneWorkbenchView(libId) {
+  if (!sceneTakesOver(libId)) return;
+  const target = getSceneWorkbenchView(libId);
+  if (typeof view === 'string' && view === target) return;
+  if (typeof setView !== 'function') return;
+  setView(target);
+}
+// T-10 恢复预设：逐键删（keys 省略 = 该库全部维度），删后自动回落矩阵值。
+//   ★ 只删目标库、只删 override；库级 scene 与全局默认不动（恢复≠重置场景选择）。
+function restoreScenePresets(libId, keys) {
+  const id = libId || (typeof activeLibId === 'string' ? activeLibId : '');
+  const m = settings.sceneOverrides && settings.sceneOverrides[id];
+  const say = (msg) => { if (typeof toast === 'function') toast(msg); };
+  if (!m || typeof m !== 'object') { say('该库没有场景手改项'); return 0; }
+  let n = 0;
+  if (Array.isArray(keys) && keys.length) {
+    for (const k of keys) {
+      if (Object.prototype.hasOwnProperty.call(m, k)) {
+        delete m[k];
+        n++;
+      }
+    }
+  } else {
+    for (const k of Object.keys(m)) {
+      delete m[k];
+      n++;
+    }
+  }
+  if (!Object.keys(m).length) delete settings.sceneOverrides[id];
+  if (n) {
+    persist({ sceneOverrides: settings.sceneOverrides });
+    say('已恢复 ' + n + ' 项场景预设');
+  } else {
+    say('没有可恢复的维度');
+  }
+  return n;
+}
+/* V3_SCENE_DIFF_END */
 function renderActivityRail() {
   if (!railEl) return; // index.html 未挂载 / vm stub 缺容器 → 静默（不抛）
   const active = (typeof settings.sideTab === 'string' && settings.sideTab) ? settings.sideTab : 'docs';
@@ -14519,8 +14662,10 @@ function renderSearchPane() {
   // 文档名 / 路径搜索（轻量、即时；全库范围 = 当前库 flatFiles）
   const k = kw.toLowerCase();
   const hits = flatFiles.filter((f) => String(f.title || '').toLowerCase().indexOf(k) >= 0
-    || String(f.rel || '').toLowerCase().indexOf(k) >= 0);
-  renderSearchHits(out, hits.map((f) => ({ file: f.rel, title: f.title, snippet: '' })), 'name');
+    || String(f.rel || '').toLowerCase().indexOf(k) >= 0)
+    .map((f) => ({ file: f.rel, title: f.title, snippet: '', mtime: f.mtime || 0 }));
+  // v3.0 批 3（软差异 searchSort）：场景默认排序 —— 只对已建键（mtime）动手，其余保持原序（不造假）
+  renderSearchHits(out, sortSearchHitsForScene(hits, activeLibId), 'name');
 }
 async function searchPaneBody(kw, out) {
   const token = ++searchPaneReq;
