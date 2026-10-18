@@ -198,6 +198,11 @@
       <!-- v3.0 批 6a（P-5）：卡片墙 —— 同级的 .pane；数据源 = 现有索引（flatFiles），
            ★ 不新建索引、不新起扫描（切视图零 IO 增量）。 -->
       <div id="cardwall-pane" class="pane hidden"></div>
+      <!-- v3.0 批 6b（§5.3 / T-18）：关系图 —— 同级的 .pane。
+           数据源 = 主进程 novel:relScan 只扫 `设定/` 子树（正文/大纲里的双链是引用，不进图）。
+           图构建是渲染层纯函数（V3_RELATIONS 区），本面板只做 ⑥ echarts.setOption。
+           ★ 三层边默认只显示「关系 / 标注」两档，正文里随手提的「提及」层默认收起。 -->
+      <div id="rel-pane" class="pane hidden"></div>
       <!-- v2.18 M2：T2「搜索」标签的**全库搜索面板**——与 #tree/#list/#todo-pane **同级**（同一父容器
            #sidebar），复用 .pane 显隐族。显隐唯一真源 = applySideTab()（按 settings.sideTab 互斥：
            搜索档显本面板、隐 T1 内容；互斥而非叠加，提案 §R3 L5）。

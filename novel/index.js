@@ -8,10 +8,18 @@
 //     主进程再写一套 = 第二真源。这里只留「取卡名」的最小规则（novel/cardname.js），
 //     同规则由门禁 G9「同一批 fixture 两侧逐个相等」钉住。
 //
-// 通道（1 条）：novel:cardMove { mode:'promote'|'merge', fromRel, toRel, name, content, fromContent }
-//   promote = 升格（L0→L1 / L1→L2）：写新文件 + 从源册里摘掉该卡
-//   merge   = 并入（L2→L1）：把卡追加到目标册尾 + 删掉单卡文件
-//   ★ 两种 mode 共用**同一段**移动/落盘逻辑，只在前置校验与目标写入形态上分支。
+// 通道（4 条）：
+//   novel:cardMove { mode:'promote'|'merge', fromRel, toRel, name, content, fromContent }
+//     promote = 升格（L0→L1 / L1→L2）：写新文件 + 从源册里摘掉该卡
+//     merge   = 并入（L2→L1）：把卡追加到目标册尾 + 删掉单卡文件
+//     ★ 两种 mode 共用**同一段**移动/落盘逻辑，只在前置校验与目标写入形态上分支。
+//   novel:cards      只读：设定册里有哪些卡（UI 选择器数据源）
+//   novel:outlineBuild 大纲落成（批 6a）
+//   novel:relScan    批 6b（REQ-2206）：关系图**扫库**这一步（唯一需要 IO 的一步）。
+//     ★ 只扫 `设定/` 子树（见 listCardFiles / cardname.isCardFile）：大纲与正文章节里的双链是
+//       「引用」，不进图（那是写作台侧栏的活）。②–⑤ 的图构建是纯函数，在渲染层（见
+//       renderer.js 的 V3_RELATIONS 区）—— 卡片解析器主实现在渲染层，主进程再实现一套
+//       = 第二真源，与 cardname.js 头注释同一口径。
 //
 // 无新增依赖：只用 fs / path。模块内零 require('electron')（ctx 注入，无头可测）。
 
@@ -230,6 +238,26 @@ function register(ipcMain, ctx) {
     const lib = libOf(args.libId);
     if (!lib) return fail(E.LOCAL_IO, '未选择文档库');
     return outlineBuild(lib, args);
+  }));
+
+  /**
+   * 关系图扫库（REQ-2206 的 ①）—— 只返回 `设定/` 子树下的卡片原文。
+   *   ②–⑤（切片 / 建节点 / 建边 / 产出）是纯函数，在渲染层 V3_RELATIONS 区；
+   *   本通道只做两件 IO 的事：**限定范围**（不扫全库）与**读原文**（构建器不再回读磁盘）。
+   * ★ 范围就是这条通道的责任：改成全库扫 = 正文引用也成边 = 图变毛球，门禁 C 段反向钉住。
+   */
+  ipcMain.handle('novel:relScan', (_e, args) => guard(async () => {
+    args = args || {};
+    const lib = libOf(args.libId);
+    if (!lib) return fail(E.LOCAL_IO, '未选择文档库');
+    const sources = [];
+    for (const rel of listCardFiles(lib.path)) {
+      let text = '';
+      try { text = fs.readFileSync(path.join(lib.path, rel), 'utf8'); } catch (_) { continue; }
+      sources.push({ rel: rel, text: text });
+    }
+    diag('关系图扫库：' + sources.length + ' 篇设定文档');
+    return ok({ sources: sources });
   }));
 
   register._cardMove = cardMove;

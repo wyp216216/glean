@@ -18,6 +18,8 @@ const todoPaneEl = el('todo-pane'); // v2.8 #4 待办聚合视图面板（与 #t
 // v3.0 批 6a（§5.4 / P-5）：两个场景视图面板（与 #tree/#list/#todo-pane 同级，.pane 显隐族）
 const outlinePaneEl = el('outline-pane');   // 大纲视图（四态）
 const cardwallPaneEl = el('cardwall-pane'); // 卡片墙（数据源 = flatFiles）
+// v3.0 批 6b（§5.3 / T-18）：关系图面板（同上，.pane 显隐族）
+const relPaneEl = el('rel-pane');           // 关系图（数据源 = 设定/ 子树扫库）
 const dirTextEl = el('dir-text');
 const btnRandom = el('btn-random');
 
@@ -971,9 +973,19 @@ function parseCardHeader(text) {
 
   // ③ 正文：剥掉卡头；再剥掉残留的 `## 卡名` 标题行（卡名已在 fields.name，正文不该自带元信息）
   let rest = lines.slice(headEnd);
+  // ★ bodyOffset（0-based，相对本卡文本）：正文第一行在**原文**里的位置。
+  //   关系图要用它把 `[[双链]]` 的行号换算成源文件真实行号（点边跳回原文那一行）。
+  //   不记录偏移就只能事后按文本反查首行 —— 遇到重复行会跳错位置，属于静默错。
+  let skipped = 0;
   const dropBlank = (arr) => { let i = 0; while (i < arr.length && arr[i].trim() === '') i++; return arr.slice(i); };
+  const before1 = rest.length;
   rest = dropBlank(rest);
-  if (rest.length && rest[0].indexOf(CARD_SPLIT_HEADS[0]) === 0) rest = dropBlank(rest.slice(1));
+  skipped += before1 - rest.length;
+  if (rest.length && rest[0].indexOf(CARD_SPLIT_HEADS[0]) === 0) {
+    const before2 = rest.length;
+    rest = dropBlank(rest.slice(1));
+    skipped += before2 - rest.length + 1;
+  }
 
   const td = cardTypeDef(fields.type);
   // type 归一成**规范键**（已知类型），未知/空则保原值 → 双形态字段可比对，且不丢用户原话
@@ -991,6 +1003,7 @@ function parseCardHeader(text) {
       oneLine: fields.oneLine || '',
     },
     body: rest.join('\n'),
+    bodyOffset: headEnd + skipped,
   };
 }
 
@@ -1025,6 +1038,7 @@ function splitCards(text, rel) {
       level: 2, info: info, cards: [{
         name: one.fields.name || (info && info.name) || '',
         line: 1, fields: one.fields, body: one.body, form: one.form,
+        bodyLine: (one.bodyOffset || 0) + 1,
       }],
     };
   }
@@ -1044,6 +1058,8 @@ function splitCards(text, rel) {
       fields: one.fields,
       body: one.body,
       form: one.form,
+      // ★ 正文首行的**绝对** 1-based 行号（关系图换算 `[[双链]]` 行号要用；见 parseCardHeader 的 bodyOffset）
+      bodyLine: from + (one.bodyOffset || 0) + 1,
     });
   }
   return { level: level, info: info, cards: cards };
@@ -1639,6 +1655,324 @@ function renderCardwall() {
   cardwallPaneEl.appendChild(grid);
 }
 /* V3_CARDWALL_END */
+/* V3_RELATIONS_BEGIN */
+// ===== v3.0 批 6b（REQ-2206 转换链六步 / REQ-2207 边分三层；基线 §5.3）：关系图 —— 纯函数区 =====
+// 纪律：本区**零 DOM、零 IPC、零 fs**。输入 = 已切好的卡 [{name, rel, type, line, bodyLine, body}]，
+//   输出 = {nodes, links}（就是 echarts graph 的直接入参形态，中间不再转一手）。
+//   ★ 建边范围由**调用方**保证（只喂 `设定/` 子树的卡）：本区不判目录 —— 判范围是通道的职责
+//     （novel:relScan），纯函数再判一次就是两个真源。
+//
+// 六步转换（§5.3）：① 扫库 [通道] → ② 按 `##` 切片 [既有 splitCards] → ③ 建节点 → ④ 建边
+//   → ⑤ 产出 {nodes, links} [本区] → ⑥ echarts.setOption [V3_RELATIONS_UI]
+//
+// ★★★ 边分三层（本节核心，不是三种样式）：
+//   weak    = 卡片正文**任意位置**的 `[[X]]`       用户什么都不用写
+//   strong  = `### 关系` 段里的 `[[X]]`            用户写一个段名
+//   labeled = `- [[X]] 一句话`                     用户行内加一句话
+//   分层的目的不是好看，是**责任归位**：全篇都算强边 → 随口提一句也成边 → 图变毛球 →
+//   用户抱怨「这图没法看」。分层后「图太乱」=「你还没写关系段」，不是产品缺陷。
+const REL_LAYERS = ['weak', 'strong', 'labeled'];
+const REL_LAYER_LABEL = { weak: '提及', strong: '关系', labeled: '标注' };
+// ★ weak 默认不可见 —— 分层的第一层就是「默认不显示」；三层全开写进开关，不是丢掉数据。
+const REL_VISIBILITY = { weak: false, strong: true, labeled: true };
+const REL_STRONG_TITLE = '关系';
+const REL_LINK_RE = /\[\[([^\]\n|]+)\]\]/g;
+const REL_LIST_RE = /^\s*[-*+]\s+/;
+
+/**
+ * 标题行分类：`###` 是段（唯一能切段的层级）/ `##` 是卡边界 / `#` 是册边界 / `####` 及更深归正文。
+ * @returns {null|{level:1|2|3, title:string, isRelation:boolean}}
+ */
+function relHeadOf(line) {
+  const t = String(line == null ? '' : line).trim();
+  if (t.indexOf('#### ') === 0) return null;          // 三级就是最深一层，`####` 不切段
+  if (t.indexOf('### ') === 0) {
+    const ti = t.slice(4).trim();
+    // ★ 判据是「段名以『关系』开头」，不是「任何 ###」—— 放宽后三层会塌成两层（门禁 A3 牙钉住）
+    return { level: 3, title: ti, isRelation: ti.indexOf(REL_STRONG_TITLE) === 0 };
+  }
+  if (t.indexOf('## ') === 0) return { level: 2, title: t.slice(3).trim(), isRelation: false };
+  if (t.indexOf('# ') === 0) return { level: 1, title: t.slice(2).trim(), isRelation: false };
+  return null;
+}
+
+/**
+ * 正文切段：`###` 切段；遇到 `##`/`#`（卡边界）保守截断。
+ * @returns {Array<{title, isRelation, line, lines:Array<{text, line}>}>}  首个 `###` 之前归 title:'' 那一段
+ */
+function splitCardSections(body, bodyLine) {
+  const lines = String(body == null ? '' : body).replace(/\r\n/g, '\n').split('\n');
+  const base = Number(bodyLine) || 1;
+  const out = [{ title: '', isRelation: false, line: base, lines: [] }];
+  for (let i = 0; i < lines.length; i++) {
+    const h = relHeadOf(lines[i]);
+    if (h && h.level === 3) {
+      out.push({ title: h.title, isRelation: h.isRelation, line: base + i, lines: [] });
+      continue;
+    }
+    if (h && h.level <= 2) break;
+    out[out.length - 1].lines.push({ text: lines[i], line: base + i });
+  }
+  return out;
+}
+
+/** 双链名归一：去首尾空白与 `.md`（写 `[[甲.md]]` 与 `[[甲]]` 指同一张卡） */
+function relTargetOf(raw) {
+  return String(raw == null ? '' : raw).trim().replace(/\.md$/i, '');
+}
+
+/** 行内双链后面的那句话（labeled 的标签）—— 去掉两侧的标点与空白 */
+function relTailOf(text, endIdx) {
+  return String(text).slice(endIdx)
+    .replace(/^[\s,，。;；:：、]+/, '')
+    .replace(/[\s。!！?？~～]+$/, '')
+    .trim();
+}
+
+/**
+ * ④ 建边：正文里的双链 → 三层边（顺序 = 出现顺序；同一行多条各算一条）。
+ * 层判定优先级：labeled（列表行 + 有尾随说明）> strong（在关系段内）> weak（其它）。
+ * ★ 为什么 labeled 压过 strong：用户写了说明就是想让它显眼，压回 strong 等于那句话白写。
+ * @returns {Array<{target, layer, label, line, weight}>}
+ */
+function linksOfBody(body, bodyLine) {
+  const secs = splitCardSections(body, bodyLine);
+  const out = [];
+  for (const sec of secs) {
+    for (const ln of sec.lines) {
+      const text = String(ln.text == null ? '' : ln.text);
+      if (!text || text.indexOf('[[') < 0) continue;
+      const isList = REL_LIST_RE.test(text);
+      REL_LINK_RE.lastIndex = 0;
+      let m;
+      while ((m = REL_LINK_RE.exec(text)) !== null) {
+        const target = relTargetOf(m[1]);
+        if (!target) continue;
+        const tail = relTailOf(text, m.index + m[0].length);
+        const labeled = isList && !!tail;
+        const layer = labeled ? 'labeled' : (sec.isRelation ? 'strong' : 'weak');
+        out.push({
+          target: target,
+          layer: layer,
+          label: labeled ? tail : '',
+          line: ln.line,
+          weight: layer === 'weak' ? 1 : 2,
+        });
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * ③ + ⑤ 建节点与边。
+ * ★ 自环过滤：卡里写自己的名字不该连一条「自己到自己」（图上是个孤零零的环，纯噪声）。
+ * @param {Array<{name, rel, type, line, bodyLine, body}>} cards
+ * @returns {{nodes:Array<{name, rel, anchorLine, type}>, links:Array<{source, target, layer, label, line, weight}>}}
+ */
+function buildRelations(cards) {
+  const list = Array.isArray(cards) ? cards : [];
+  const nodes = [];
+  for (const c of list) {
+    const name = String((c && c.name) || '').trim();
+    if (!name) continue;
+    nodes.push({
+      name: name,
+      rel: String((c && c.rel) || ''),
+      anchorLine: Number(c && c.line) || 1,
+      type: String((c && c.type) || ''),
+    });
+  }
+  const links = [];
+  for (const c of list) {
+    const name = String((c && c.name) || '').trim();
+    if (!name) continue;
+    for (const l of linksOfBody(c && c.body, c && c.bodyLine)) {
+      if (l.target === name) continue;
+      links.push({ source: name, target: l.target, layer: l.layer, label: l.label, line: l.line, weight: l.weight });
+    }
+  }
+  return { nodes: nodes, links: links };
+}
+
+/** 按可见性过滤（渲染层直接用；不在模板里堆 if 链） */
+function relVisibleLinks(links, visibility) {
+  const vis = visibility || REL_VISIBILITY;
+  return (Array.isArray(links) ? links : []).filter((l) => !!vis[String(l && l.layer)]);
+}
+/* V3_RELATIONS_END */
+/* V3_RELATIONS_UI_BEGIN */
+// ===== v3.0 批 6b（§5.3 六步之 ⑥）：关系图视图 =====
+// 纪律：本区**只读 + 呈现**。扫库走 window.api.novelRelScan（主进程只扫 `设定/` 子树），
+//   图构建走上面 V3_RELATIONS 纯函数区；本区不自己解析卡片、不自己读写文件。
+const REL_LAYER_ORDER = ['labeled', 'strong', 'weak'];
+let relState = { nodes: [], links: [], visibility: { weak: false, strong: true, labeled: true } };
+let relChart = null;
+let relLoading = false;
+
+/** 扫库 → 切片（既有 splitCards，唯一解析器）→ 卡清单（带 bodyLine，供行号换算） */
+function relationCardsOf(sources) {
+  const out = [];
+  for (const s of (Array.isArray(sources) ? sources : [])) {
+    const rel = String((s && s.rel) || '');
+    let sc;
+    try { sc = splitCards(s && s.text, rel); } catch (_) { continue; }
+    for (const c of ((sc && sc.cards) || [])) {
+      out.push({
+        name: c.name,
+        rel: rel,
+        type: (c.fields && c.fields.typeKey) || '',
+        line: c.line,
+        bodyLine: c.bodyLine || ((c.line || 1) + 1),
+        body: c.body || '',
+      });
+    }
+  }
+  return out;
+}
+
+/** 点节点 / 点边 → 跳回源文件那一行（§5.3：边存 line 就是为了这个） */
+async function relJumpTo(rel, line) {
+  const target = String(rel || '');
+  if (!target) return;
+  try { if (currentRel !== target) await openFile(target); } catch (_) { return; }
+  const ln = Math.max(0, (Number(line) || 1) - 1);
+  if (cm) {
+    const line2 = Math.min(ln, cm.lastLine());
+    cm.setCursor({ line: line2, ch: 0 });
+    cm.scrollIntoView({ line: line2, ch: 0 }, 120);
+    cm.focus();
+  }
+}
+
+/** 图数据（不碰 DOM）：卡清单 → {nodes, links} + 当前可见性 */
+async function loadRelations() {
+  if (relLoading) return relState;
+  relLoading = true;
+  let sources = [];
+  try {
+    const r = await window.api.novelRelScan({});
+    if (r && r.ok && r.data && Array.isArray(r.data.sources)) sources = r.data.sources;
+  } catch (_) { sources = []; }
+  relLoading = false;
+  const built = buildRelations(relationCardsOf(sources));
+  relState = {
+    nodes: built.nodes,
+    links: built.links,
+    visibility: relState.visibility || { weak: false, strong: true, labeled: true },
+  };
+  return relState;
+}
+
+/** 按层着色/描边（label 层最显眼，weak 虚线细线） */
+function relLinkStyle(layer) {
+  if (layer === 'labeled') return { color: '#f0a020', width: 2.2, opacity: 0.95, type: 'solid' };
+  if (layer === 'strong') return { color: '#5b8ff9', width: 1.8, opacity: 0.9, type: 'solid' };
+  return { color: '#9aa4b2', width: 1, opacity: 0.55, type: 'dashed' };
+}
+
+function relOption() {
+  const shown = relVisibleLinks(relState.links, relState.visibility);
+  const nodeTypes = [];
+  for (const n of relState.nodes) if (n.type && nodeTypes.indexOf(n.type) < 0) nodeTypes.push(n.type);
+  return {
+    animation: false,
+    tooltip: { show: false },
+    series: [{
+      type: 'graph',
+      layout: 'force',
+      roam: true,
+      symbolSize: 26,
+      force: { repulsion: 220, edgeLength: 90, gravity: 0.08 },
+      // ★ name 是节点的唯一键（links 的 source/target 按 name 匹配），rel/anchorLine 挂在 data 上供点击定位
+      data: relState.nodes.map((n) => ({ name: n.name, rel: n.rel, anchorLine: n.anchorLine })),
+      links: shown.map((l) => {
+        const st = relLinkStyle(l.layer);
+        return {
+          source: l.source, target: l.target, value: l.label || '', relLine: l.line, relLayer: l.layer,
+          lineStyle: { color: st.color, width: st.width, opacity: st.opacity, type: st.type, curveness: 0.08 },
+          label: { show: l.layer === 'labeled', formatter: l.label || '', fontSize: 11 },
+        };
+      }),
+      label: { show: true, position: 'right', fontSize: 12 },
+      edgeSymbol: ['none', 'arrow'],
+      edgeSymbolSize: 6,
+      lineStyle: { color: '#9aa4b2', opacity: 0.6 },
+    }],
+  };
+}
+
+/** 关系图视图（六步之 ⑥） */
+async function renderRelations() {
+  if (!relPaneEl) return;
+  await loadRelations();
+  relPaneEl.textContent = '';
+
+  const mk = (tag, cls, text) => {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  };
+  const bar = mk('div', 'rel-bar');
+  const counts = { weak: 0, strong: 0, labeled: 0 };
+  for (const l of relState.links) if (counts[l.layer] != null) counts[l.layer]++;
+  bar.appendChild(mk('span', 'rel-tip',
+    '节点 ' + relState.nodes.length + ' · 边 ' + relState.links.length
+    + '（标注 ' + counts.labeled + ' / 关系 ' + counts.strong + ' / 提及 ' + counts.weak + '）'));
+  for (const layer of REL_LAYER_ORDER) {
+    const b = mk('button', 'rel-act' + (relState.visibility[layer] ? ' on' : ''), REL_LAYER_LABEL[layer]);
+    b.type = 'button';
+    b.dataset.layer = layer;
+    b.title = layer === 'weak'
+      ? '正文里随手提到的也画出来（默认关闭：全打开图会变毛球）'
+      : (layer === 'strong' ? '关系段里的双链（写一个 ### 关系 段就有）' : '行内写了说明的关系（- [[某人]] 一句话）');
+    b.addEventListener('click', () => {
+      relState.visibility[layer] = !relState.visibility[layer];
+      renderRelations();
+    });
+    bar.appendChild(b);
+  }
+  const btnReload = mk('button', 'rel-act', '刷新');
+  btnReload.type = 'button';
+  btnReload.title = '重新扫库并重算（编辑卡片后用；改名/删除也走这里）';
+  btnReload.addEventListener('click', () => { renderRelations(); });
+  bar.appendChild(btnReload);
+  relPaneEl.appendChild(bar);
+
+  if (!relState.nodes.length) {
+    relPaneEl.appendChild(mk('div', 'rel-empty',
+      '还没有设定卡。关系图的点就是卡：先建几张人物 / 势力 / 地点卡，在卡里写 [[另一个名字]] 就会被连起来。'));
+    return;
+  }
+
+  const box = mk('div', 'rel-canvas');
+  box.id = 'rel-canvas';
+  relPaneEl.appendChild(box);
+  relPaneEl.appendChild(mk('div', 'rel-hint',
+    '点节点 → 打开那张卡；点边 → 跳到写这条关系的那一行。虚线 = 正文里提到的（可在上方开关里打开）。'));
+
+  try {
+    if (relChart) { try { relChart.dispose(); } catch (_) { } relChart = null; }
+    relChart = window.echarts.init(box, null, { renderer: 'canvas' });
+    relChart.setOption(relOption(), true);
+    relChart.on('click', (p) => {
+      if (!p) return;
+      if (p.dataType === 'node') {
+        const it = p.data || {};
+        relJumpTo(it.rel, it.anchorLine);
+      } else if (p.dataType === 'edge') {
+        const it = p.data || {};
+        // 边的 source 是「写这条关系的卡」——跳回那一行才有意义
+        const from = relState.nodes.filter((n) => n.name === it.source)[0];
+        if (from) relJumpTo(from.rel, it.relLine);
+      }
+    });
+  } catch (e) {
+    relPaneEl.appendChild(mk('div', 'rel-empty', '关系图渲染失败：' + ((e && e.message) || e)));
+  }
+}
+/* V3_RELATIONS_UI_END */
 /* V3_CARDPOOL_BEGIN */
 // ===== v3.0 批 6a（REQ-2204 / P-5）：新建卡片面板 —— 类型池消费点 =====
 // ★ getSceneCardTypes(libId) 的**唯一消费点**：写场景给 character/faction/location/item，
@@ -3782,6 +4116,7 @@ function setView(v) {
   // v3.0 批 6a（P-5）：两个场景视图面板各自一档（与 #tree/#list/#todo-pane 同级 .pane 显隐族）
   if (outlinePaneEl) outlinePaneEl.classList.toggle('hidden', v !== 'outline');
   if (cardwallPaneEl) cardwallPaneEl.classList.toggle('hidden', v !== 'cardwall');
+  if (relPaneEl) relPaneEl.classList.toggle('hidden', v !== 'rel'); // 批 6b 关系图
   renderTypeOps(); // v2.19 B1：类型操作条随 view 显隐（view ∈ 四类时显示；承接原 #type-dock 六件套）
   persist({ sidebarView: v });
   applyCollapse(); // v2.9：收起状态下切视图 → 列表条 / 整收形态跟随当前视图重算
@@ -3795,6 +4130,7 @@ function setView(v) {
   // v3.0 批 6a（P-5）：两档场景视图的分派（建了函数没人调 = 死代码，此处是唯一调用点）
   else if (v === 'outline') renderOutline();
   else if (v === 'cardwall') renderCardwall();
+  else if (v === 'rel') renderRelations();
   else renderList();
   updateOverview(); // v2.9 P3：统一裁决右侧归属（总览页 ↔ 文档区）
   // v2.11 R-B5：切视图同步刷新 AI 作用域（原先只在开面板 / 编辑操作时刷，切视图后标签陈旧）
@@ -6271,6 +6607,8 @@ const CMD_ITEMS = [
   { id: 'view-note',    group: '视图', label: '摘抄笔记',           hint: '',             alias: '摘抄 笔记 note',           run: () => enterTypeView('note') },
   { id: 'view-meeting', group: '视图', label: '会议周报',           hint: '',             alias: '会议 周报 meeting',        run: () => enterTypeView('meeting') },
   { id: 'view-todo',    group: '视图', label: '待办事项',           hint: '',             alias: '待办 任务 todo',           run: () => enterTypeView('todo') },
+  // v3.0 批 6b（T-18）：关系图入口。视图没有入口 = 建了没人能打开（与批 6a 的 outline/cardwall 同口径）
+  { id: 'view-rel',     group: '视图', label: '关系图',             hint: '',             alias: '关系图 人物关系 图谱 relations graph',  run: () => setView('rel') },
   { id: 'zen',          group: '视图', label: '无干扰模式 开/收',   hint: 'Ctrl+Shift+Z', alias: '无干扰 禅 专注 zen',       run: () => toggleZen() },
   { id: 'ai',           group: 'AI',   label: 'AI 助手面板 开/收',  hint: 'Ctrl+Shift+A', alias: 'AI 助手 面板 ai',          run: () => toggleAiPane() },
   // v2.16 M5-a：#fab 退役后，原悬浮球环形菜单（12 项）中命令面板缺失的 5 项入口在此补齐（能力零丢失）。
@@ -17728,7 +18066,7 @@ async function openHistoryPanel(rel) {
   await loadLibraries();
   // v3.0 批 6a：八值视图全部可恢复（tree / list / diary / note / meeting / todo / outline / cardwall）
   // v3.0 批 6a：八值视图全部可恢复（tree / list / diary / note / meeting / todo / outline / cardwall）
-  view = ['list', 'diary', 'note', 'meeting', 'todo', 'outline', 'cardwall'].includes(settings.sidebarView) ? settings.sidebarView : 'tree'; // v2.4 F1 日记可恢复；v2.8 #4 待办可恢复；v2.9 P2 摘抄 / 会议可恢复；批 6a 大纲 / 卡片墙可恢复
+  view = ['list', 'diary', 'note', 'meeting', 'todo', 'outline', 'cardwall', 'rel'].includes(settings.sidebarView) ? settings.sidebarView : 'tree'; // v2.4 F1 日记可恢复；v2.8 #4 待办可恢复；v2.9 P2 摘抄 / 会议可恢复；批 6a 大纲 / 卡片墙可恢复
   setView(view);
 
   await refresh();

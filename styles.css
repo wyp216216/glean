@@ -5343,3 +5343,16 @@ body.scene-switch-fade #sidebar, body.scene-switch-fade #activity-rail { animati
   text-overflow: ellipsis; white-space: nowrap; }
 .cardwall .cw .s { margin-top: 4px; font-size: 11px; line-height: 1.4; color: var(--text-dim);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ===== v3.0 批 6b（§5.3 / T-18）：关系图 ===== */
+/* 画布用 flex 撑满面板：echarts 需要**有尺寸**的容器，0 高会让图渲染成空白（且不报错）。 */
+.rel-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 2px 0 6px; }
+.rel-bar .rel-tip { flex: 1 1 100%; font-size: 11px; line-height: 1.5; color: var(--text-dim); }
+.rel-bar .rel-act { padding: 3px 8px; font-size: 11px; line-height: 1.4; color: var(--text-dim);
+  background: var(--panel); border: 1px solid var(--line); border-radius: 999px; cursor: pointer; }
+.rel-bar .rel-act:hover { border-color: var(--accent); color: var(--text); }
+/* 三层开关的「已打开」态：底色与边线颜色同源，用户不用记哪层是哪层 */
+.rel-bar .rel-act.on { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.rel-canvas { width: 100%; height: calc(100vh - 210px); min-height: 260px; }
+.rel-empty { padding: 12px 4px; font-size: 12px; line-height: 1.7; color: var(--text-dim); }
+.rel-hint { padding: 6px 2px 0; font-size: 11px; line-height: 1.6; color: var(--text-dim); }
