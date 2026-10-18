@@ -15,6 +15,9 @@ const typeChipsEl = el('type-chips');
 const treeEl = el('tree');
 const listEl = el('list');
 const todoPaneEl = el('todo-pane'); // v2.8 #4 待办聚合视图面板（与 #tree/#list 同级，不参与工具区折叠）
+// v3.0 批 6a（§5.4 / P-5）：两个场景视图面板（与 #tree/#list/#todo-pane 同级，.pane 显隐族）
+const outlinePaneEl = el('outline-pane');   // 大纲视图（四态）
+const cardwallPaneEl = el('cardwall-pane'); // 卡片墙（数据源 = flatFiles）
 const dirTextEl = el('dir-text');
 const btnRandom = el('btn-random');
 
@@ -1155,7 +1158,10 @@ async function cardPromoteOrMerge(mode) {
   if (!classifyCardFile(currentRel)) { toast('当前文档不在设定册目录下', true); return false; }
   let res;
   try { res = await window.api.readFile(currentRel); } catch (e) { toast('读取失败：' + (e && e.message), true); return false; }
-  const text = (res && (res.ok ? res.data && res.data.content : '')) || (res && res.content) || '';
+  // ★ file:read 的返回体是 { ok, raw, ... }（不是 { data: { content } }）——读错字段会静默拿到空串，
+  //   表现为「这篇里还没有设定卡」的假报错。此处按现役契约取 raw。
+  if (!res || !res.ok) { toast('读取失败：' + ((res && res.error) || '未知错误'), true); return false; }
+  const text = String(res.raw == null ? '' : res.raw);
   const card = cardAtCursor(text, currentRel);
   if (!card) { toast('这篇里还没有设定卡（用「## 卡名」开一张）', true); return false; }
   const level = (classifyCardFile(currentRel) || {}).level;
