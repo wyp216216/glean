@@ -5314,3 +5314,32 @@ body.scene-switch-fade #sidebar, body.scene-switch-fade #activity-rail { animati
 /* 语义：看得见「这是 PDF，不是 0 字的空文档」；只读提示走 title，不占视觉位 */
 .fmt-badge { display: inline-block; padding: 0 5px; border: 1px solid var(--line); border-radius: 4px;
   font-size: 10px; line-height: 15px; letter-spacing: 0.4px; color: var(--text-dim); background: var(--panel); }
+
+/* ===== v3.0 批 6a（§5.4 / P-5）：大纲视图 + 卡片墙 ===== */
+/* 两个面板都是 .pane（与 #tree/#list/#todo-pane 同级），这里只补内部排版。
+   色值/间距一律走变量表，无硬编码（02 规范 §5.2）。 */
+.outline-bar { display: flex; align-items: center; gap: 8px; padding: 4px 2px 8px; }
+.outline-tip { flex: 1; min-width: 0; font-size: 11px; line-height: 1.5; color: var(--text-dim); }
+.outline-empty { padding: 10px 6px; font-size: 12px; line-height: 1.7; color: var(--text-dim); }
+.outline-vol { margin: 10px 2px 2px; font-size: 11px; letter-spacing: 0.5px; color: var(--text-dim); }
+.outline-row { display: flex; align-items: center; gap: 8px; padding: 6px 4px; border-radius: 6px; }
+.outline-row:hover { background: var(--accent-soft); }
+.outline-row .st { flex: 0 0 auto; padding: 0 6px; border: 1px solid var(--line); border-radius: 999px;
+  font-size: 10px; line-height: 16px; color: var(--text-dim); }
+.outline-row .st.built { color: var(--accent); border-color: var(--accent); }
+.outline-row .st.missing { color: var(--warning); border-color: var(--warning); }
+.outline-row .nm { flex: 1; min-width: 0; font-size: 13px; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; }
+.outline-act { flex: 0 0 auto; padding: 0 8px; border: 1px solid var(--line); border-radius: 5px;
+  background: var(--panel); color: var(--text-dim); font-size: 11px; line-height: 20px; cursor: pointer; }
+.outline-act:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.outline-act:disabled { opacity: 0.45; cursor: default; }
+.cardwall { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; padding: 2px; }
+.cardwall .cw { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); cursor: pointer; }
+.cardwall .cw:hover { border-color: var(--accent); }
+.cardwall .cw:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+.cardwall .cw .k { font-size: 10px; line-height: 1.4; color: var(--text-dim); }
+.cardwall .cw .t { margin-top: 2px; font-size: 13px; line-height: 1.5; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; }
+.cardwall .cw .s { margin-top: 4px; font-size: 11px; line-height: 1.4; color: var(--text-dim);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

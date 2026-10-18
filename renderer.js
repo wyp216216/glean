@@ -1546,6 +1546,54 @@ async function renderOutline() {
   }
 }
 /* V3_OUTLINE_UI_END */
+/* V3_CARDWALL_BEGIN */
+// ===== v3.0 批 6a（P-5 / §5.1）：卡片墙（最小实现）=====
+// ★ 数据源 = 现有索引 flatFiles（tree:list 的 flat），**不新建索引、不新起扫描**：
+//   切视图零 IO 增量；卡片正文按需在打开时读（这里只渲染「类型 + 标题 + 副行」）。
+// ★ 筛选口径：设定册目录里有文件 → 只上墙设定册（它的语义就是卡片墙）；
+//   一个都没有 → 退回显示全库文档（不给用户空窗，写场景新库也能用）。
+function renderCardwall() {
+  if (!cardwallPaneEl) return;
+  const all = (flatFiles || []).filter((f) => f && /\.md$/i.test(String(f.rel || '')));
+  const cards = all.filter((f) => classifyCardFile(String(f.rel || '')) !== null);
+  const list = cards.length ? cards : all;
+  cardwallPaneEl.textContent = '';
+
+  const mk = (tag, cls, text) => {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  };
+  const tip = mk('div', 'outline-bar');
+  tip.appendChild(mk('span', 'outline-tip', cards.length
+    ? ('设定册 ' + cards.length + ' 张卡' + (list.length > cards.length ? '' : ''))
+    : ('还没建设定册 —— 先显示全库 ' + all.length + ' 篇文档；在「设定」目录下建卡后这里会自动切到卡片墙')));
+  cardwallPaneEl.appendChild(tip);
+
+  if (!list.length) {
+    cardwallPaneEl.appendChild(mk('div', 'outline-empty', '当前库还没有文档。'));
+    return;
+  }
+  const grid = mk('div', 'cardwall');
+  for (const f of list) {
+    const rel = String(f.rel || '');
+    const level = classifyCardFile(rel);
+    const kind = level ? ('设定 L' + level.level) : '文档';
+    const cell = mk('div', 'cw');
+    cell.tabIndex = 0;
+    cell.appendChild(mk('div', 'k', kind));
+    cell.appendChild(mk('div', 't', String(f.name || rel).replace(/\.(md|markdown)$/i, '')));
+    const sub = String(f.dirRel || '') || String(f.date || '');
+    if (sub) cell.appendChild(mk('div', 's', sub));
+    const go = () => { openFile(rel); };
+    cell.addEventListener('click', go);
+    cell.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); go(); } });
+    grid.appendChild(cell);
+  }
+  cardwallPaneEl.appendChild(grid);
+}
+/* V3_CARDWALL_END */
 
 
 // ===== 主题专属排版预设（02 §2.5）=====
