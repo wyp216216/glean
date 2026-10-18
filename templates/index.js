@@ -33,6 +33,14 @@ const SUBMISSIONS_USER_DIR = 'submissions';                  // ② 用户级（
 const SUBMISSIONS_PROJ_DIR = '.glean-templates/submissions'; // ① 库级覆盖
 const SUBMISSIONS_BUILTIN_DIR = path.join(__dirname, 'submissions');
 const KIND_SUBMISSION = 'submission';
+// v3.0 批 7b（REQ-2304）：计划层模板（工作场景·项目管理）—— **仍属「作品模板」，不是工具级资源**。
+//   所以它不走 kind 扩展位，而是并进 builtins()（内嵌兜底层），照常出现在「新建文档」模板列表里，
+//   靠 front-matter 的 `scene: project` 被渲染层 orderTemplatesForScene 置顶。
+//   ★ 数据不是代码：正文在仓库 `templates/plans/*.md`（build.files 的 `templates/**` 已覆盖，
+//     无需改白名单）—— 与 submissions 同口径，改骨架不用改 js。
+//   ★ 刻意**不**塞进 BUILTIN_AI_TEMPLATES：那个常量的「8 套 AI 文档模板」是另一条契约
+//     （_check_v212.js 钉住，且要求每套 body 含 {{title}}、type 为空），混进去会把两条口径搅在一起。
+const PLANS_BUILTIN_DIR = path.join(__dirname, 'plans');
 
 const FILE_EXT_RE = /\.(md|markdown)$/i;
 const DEFAULT_ICON = '📄';
@@ -43,12 +51,19 @@ const AUTO_VAR_KEYS = ['title', 'date', 'time'];
 function createTemplates({ legacyTemplates, activeLib, userDataDir, diag }) {
   const log = (m) => { try { if (diag) diag('[templates] ' + m); } catch {} };
 
-  // 内嵌兜底全集 = 内容摘抄类（main.js TEMPLATES，7 套）+ AI 文档类（builtin.js，8 套）。
+  // 内嵌兜底全集 = 内容摘抄类（main.js TEMPLATES，7 套）+ AI 文档类（builtin.js，8 套）
+  //   + 计划层（templates/plans/*.md，批 7b / REQ-2304）。
   // 变量一律过 normalizeVariables，保证「内置 / 文件」两类模板的 variables 形状完全一致
   // （否则渲染层要为两种形状写两套分支）。
   function builtins() {
-    return [].concat(Array.isArray(legacyTemplates) ? legacyTemplates : [], BUILTIN_AI_TEMPLATES)
+    return [].concat(Array.isArray(legacyTemplates) ? legacyTemplates : [], BUILTIN_AI_TEMPLATES, builtinPlans())
       .map((t) => Object.assign({}, t, { variables: normalizeVariables(t.variables) }));
+  }
+
+  // 内嵌计划层模板（仓库 templates/plans/*.md）：**数据不是代码** —— 里程碑/任务/交付物三层骨架
+  //   写在这些 md 里，改骨架不用改 js。读不到就返回空数组（出包漏带 → 用户级仍可用，不崩）。
+  function builtinPlans() {
+    return loadDir(PLANS_BUILTIN_DIR, 'builtin');
   }
 
   // 内嵌投稿卡（仓库 templates/submissions/*.md）：**数据不是代码** —— 平台名只许出现在这里，
