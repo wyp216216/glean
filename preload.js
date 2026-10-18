@@ -76,6 +76,10 @@ contextBridge.exposeInMainWorld('api', {
   novelOutlineBuild: (args) => ipcRenderer.invoke('novel:outlineBuild', args),
   // v3.0 批 6b（REQ-2206）：关系图扫库（只读 `设定/` 子树；图构建是渲染层纯函数）
   novelRelScan: (args) => ipcRenderer.invoke('novel:relScan', args),
+  // v3.0 批 7a（REQ-2301）：投稿出包落盘（渲染层算好正文副本 + 文件名 + 投稿信，主进程只写文件）
+  //   ★ 产物落在 <库>/投稿/<target>/，该目录在 main.js 的 SKIP_DIRS 里（不进文档列表）。
+  //   「打开产物目录」不新开通道：渲染层用既有 workbenchReveal 定位产物文件。
+  novelSubmissionPacket: (args) => ipcRenderer.invoke('novel:submissionPacket', args),
   // ★ Electron ≥32 已移除 File.path（本工程 33）：拖放的绝对路径只能走 webUtils.getPathForFile。
   //   同步返回 string；拿不到（非 File / 沙箱拒绝）返回 ''，调用方按空处理，绝不抛到渲染层。
   getPathForFile: (file) => { try { return webUtils.getPathForFile(file); } catch (_) { return ''; } },

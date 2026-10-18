@@ -90,7 +90,11 @@ function portableLibraryDirs() {
 }
 
 const MAX_SCAN_DEPTH = 8;
-const SKIP_DIRS = new Set(['node_modules', '.git', '.workbuddy', '$RECYCLE.BIN']);
+// ★ v3.0 批 7a（REQ-2301）：`投稿` = 投稿出包的**产物目录**（<库>/投稿/<目标>/）。
+//   产物是输出物不是素材 —— 扫进文档列表会污染文档池、周报骨架数字与关系图扫库。
+//   门禁 _check_v3_submission.js F15 钉住（解析这张 Set，不是 grep 字符串），
+//   走查 batch7a「产物不出现在文档列表」端到端再验一次。
+const SKIP_DIRS = new Set(['node_modules', '.git', '.workbuddy', '$RECYCLE.BIN', '投稿']);
 
 // 个别篇目若分类不准，可在此按文件名指定类型覆盖自动判断
 const TYPE_OVERRIDES = {};
@@ -2869,11 +2873,14 @@ function bootstrap() {
       diag('office 模块挂载失败（Office 导入不可用）: ' + (err && err.message));
     }
 
-    // ---------- v3.0 批 6a（REQ-2202/2203/2208/2209）：创作内核写侧（novel/ 模块，3 通道）----------
-    // novel:cardMove（升格/并入，写）/ novel:cards（设定册卡清单，只读）/ novel:outlineBuild（大纲落成，写）。
-    // 文本改写留在渲染层纯函数（splitCards / rewriteCardAs），主进程只做 IO 与守卫：
-    //   路径越界 / 目标已存在不覆盖（R-05 同口径）/ 卡名同作品内唯一（重名报错不静默）。
-    // 2 条通道全在模块内 register → main.js handle 计数不变。
+    // ---------- v3.0 批 6a/7a（REQ-2202/2203/2208/2209/2301）：创作内核写侧（novel/ 模块，5 通道）----------
+    // novel:cardMove（升格/并入，写）/ novel:cards（设定册卡清单，只读）/ novel:outlineBuild（大纲落成，写）
+    // / novel:relScan（关系图扫库，只读，批 6b）/ 投稿出包落盘（批 7a，见 novel/index.js 头注释第 5 条）。
+    // 文本改写留在渲染层纯函数（splitCards / rewriteCardAs / 出包正文与文件名），主进程只做 IO 与守卫：
+    //   路径越界 / 目标已存在不覆盖（R-05 同口径）/ 卡名同作品内唯一（重名报错不静默）/
+    //   出包产物名必须是单段（不许 / \ ..）+ target 与 fileName 双守卫。
+    // 5 条通道全在模块内 register → main.js handle 计数不变（门禁 _check_v3_submission.js F1~F3）。
+    // ★ 出包通道**不受 officeOn 门控**：关掉办公能力的人照样要投稿。
     try {
       require('./novel/index').register(ipcMain, {
         activeLib,
@@ -2882,7 +2889,7 @@ function bootstrap() {
         scheduleIndex: (lib) => { try { scheduleIndex(lib); } catch (_) { } },
         diag,
       });
-      diag('novel 模块已挂载（3 通道：卡清单 / 升格并入 / 大纲落成）');
+      diag('novel 模块已挂载（5 通道：卡清单 / 升格并入 / 大纲落成 / 关系图扫库 / 投稿出包）');
     } catch (err) {
       diag('novel 模块挂载失败（设定卡升格/并入不可用）: ' + (err && err.message));
     }

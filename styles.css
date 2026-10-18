@@ -5484,6 +5484,14 @@ body.scene-switch-fade #sidebar, body.scene-switch-fade #activity-rail { animati
 .sub-cl .cl-note { flex: 0 0 auto; font-size: 10px; color: var(--text-dim); }
 .sub-cl.warn { border-color: var(--warning); background: var(--warning-bg); }
 .sub-cl.warn .cl-value { color: var(--warning); }
+/* v3.0 批 7a（REQ-2302）：清单勾选 + 出包状态行 + 产物路径 */
+.sub-cl .cl-check { flex: 0 0 auto; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.sub-cl.done .cl-value { color: var(--text-dim); }
+.sub-done { display: flex; align-items: center; gap: 8px; padding: 4px 7px; font-size: 11px; color: var(--text-dim); }
+.sub-done .sd-label { flex: 0 0 auto; }
+.sub-done .sd-num { flex: 1 1 auto; }
+.sub-act.small { padding: 1px 7px; font-size: 10px; }
+.sub-saved { font-size: 11px; line-height: 1.6; color: var(--accent); word-break: break-all; }
 .sub-file { font-size: 11px; color: var(--text-dim); }
 .sub-letter { max-height: 160px; overflow: auto; margin: 0; padding: 8px 10px; font-size: 12px;
   line-height: 1.7; white-space: pre-wrap; word-break: break-word; color: var(--text);

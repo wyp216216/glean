@@ -2748,6 +2748,85 @@ function submissionPacket(text, card, vars) {
   return { fileName: fileName, text: out, letter: letter };
 }
 /* V3_SUBMISSION_END */
+/* V3_SUBMISSION_CHECKS_BEGIN */
+// ===== v3.0 批 7a（REQ-2302）：清单勾选持久化 —— 纯函数区，零新增通道 =====
+// 存储形态（settings.submissionChecks，走既有 settings:get / settings:set）：
+//   { "<libId>|<target>|<docRel>": { <ruleKey>: true, _at: <ts>, _doneAt?: <ts> } }
+// ★★ 三维键：同一家刊投两篇稿，勾选不能互相串 —— 只拿 target 做键，换一篇稿就复用上一篇的清单。
+// ★★ 出包成功**不清空**勾选，只写 _doneAt：用户下次接着核同一份清单，而不是从零再核一遍。
+// ★★ 90 天惰性清理：只在**读取时**过滤，不主动写盘 —— 读一份设置不该顺手改用户的设置。
+const SUB_CHECKS_TTL_MS = 90 * 24 * 3600 * 1000;
+
+/** 三维键 `libId|target|docRel`（缺任一段也要能拼出稳定键，不许 undefined 进字符串） */
+function submissionChecksKey(libId, target, docRel) {
+  return [libId, target, docRel].map((x) => (x == null ? '' : String(x))).join('|');
+}
+
+/** 浅拷贝一层（每条记录的字段都是原始值，浅拷贝足够；保持纯函数不改入参） */
+function submissionChecksClone(map) {
+  const out = {};
+  const src = (map && typeof map === 'object') ? map : {};
+  for (const k of Object.keys(src)) out[k] = Object.assign({}, src[k]);
+  return out;
+}
+
+/** 取某一条（找不到返回空对象 —— 调用方不用判 undefined） */
+function submissionChecksOf(map, key) {
+  const m = (map && typeof map === 'object') ? map : {};
+  return Object.assign({}, m[key] || {});
+}
+
+/** 勾 / 取消一条规则；`_at` 每次刷新（90 天清理的判据是「最近一次动过」） */
+function submissionChecksWith(map, key, ruleKey, on, ts) {
+  const out = submissionChecksClone(map);
+  const cur = Object.assign({}, out[key] || {});
+  if (ruleKey) {
+    if (on) cur[ruleKey] = true;
+    else delete cur[ruleKey];
+  }
+  cur._at = ts;
+  out[key] = cur;
+  return out;
+}
+
+/** 重置清单 = 删掉这一条三维键（别的文档 / 别的目标一条都不动） */
+function submissionChecksDrop(map, key) {
+  const out = submissionChecksClone(map);
+  delete out[key];
+  return out;
+}
+
+/** 出包成功：只盖 `_doneAt` 时间戳，**保留全部规则勾选** */
+function submissionChecksMarkDone(map, key, ts) {
+  const out = submissionChecksClone(map);
+  out[key] = Object.assign({}, out[key] || {}, { _doneAt: ts });
+  return out;
+}
+
+/** 惰性清理：`_at` 超 90 天的条目读时丢弃（返回新对象，不写盘） */
+function submissionChecksPrune(map, now) {
+  const out = {};
+  const t = Number(now) || Date.now();
+  const src = (map && typeof map === 'object') ? map : {};
+  for (const k of Object.keys(src)) {
+    const e = src[k] || {};
+    const at = Number(e._at) || 0;
+    if (at && (t - at) > SUB_CHECKS_TTL_MS) continue;
+    out[k] = Object.assign({}, e);
+  }
+  return out;
+}
+
+/** 「上次已出包（2026-10-16 12:30）」；没出过返回空串（UI 自己决定显示什么） */
+function submissionChecksDoneLabel(ts) {
+  const t = Number(ts) || 0;
+  if (!t) return '';
+  const d = new Date(t);
+  const p2 = (n) => (n < 10 ? '0' + n : String(n));
+  return '上次已出包（' + d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate())
+    + ' ' + p2(d.getHours()) + ':' + p2(d.getMinutes()) + '）';
+}
+/* V3_SUBMISSION_CHECKS_END */
 /* V3_SUBMISSION_UI_BEGIN */
 // ===== v3.0 批 6c（REQ-2216~2219）：投稿目标面板 =====
 // 纪律：本区只读 + 呈现 + 生成副本。**不写作品正文**（门禁 D9 反向钉）——
@@ -2932,11 +3011,49 @@ function renderSubmissionPanel() {
   //   两处口径同一函数：清单显示的文件名 === 出包产物的文件名（不各算一遍）。
   const fnName = submissionFileName(card, readVars());
   const cl = submissionChecklist(card, { fileName: fnName });
+  // ---- T-24（REQ-2302）：勾选状态。键 = 库 × 目标 × 文档，各存一份 ----
+  const checkKey = submissionChecksKey(activeLibId, card.name, String(currentRel || ''));
+  const checkNow = () => submissionChecksPrune(settings.submissionChecks, Date.now()); // 惰性清理，不写盘
+  const saveChecks = (next) => { persist({ submissionChecks: next }); };
+  const checkCur = submissionChecksOf(checkNow(), checkKey);
   const clWrap = mk('div', 'sub-checklist');
   let fnValEl = null;
+  // 出包状态行：上次已出包（时间）+ 已核对 N 条 + 重置清单
+  const doneLine = mk('div', 'sub-done');
+  const paintDone = (map) => {
+    doneLine.textContent = '';
+    const cur = submissionChecksOf(map, checkKey);
+    doneLine.appendChild(mk('span', 'sd-label', submissionChecksDoneLabel(cur._doneAt) || '还没出过包'));
+    const nOn = Object.keys(cur).filter((k) => k.charAt(0) !== '_' && cur[k] === true).length;
+    doneLine.appendChild(mk('span', 'sd-num', nOn ? ('已核对 ' + nOn + ' 条') : ''));
+    const btnReset = mk('button', 'sub-act small', '重置清单');
+    btnReset.type = 'button';
+    btnReset.title = '只清掉「这一篇稿 × 这一家目标」的勾选（别的文档 / 别的目标不受影响）';
+    btnReset.addEventListener('click', () => {
+      saveChecks(submissionChecksDrop(checkNow(), checkKey));
+      renderSubmissionPanel();
+    });
+    doneLine.appendChild(btnReset);
+  };
   for (const it of cl) {
     const line = mk('div', 'sub-cl' + (it.supported ? '' : ' warn'));
     line.dataset.k = it.key || '';
+    // ★ 只给「有规则可核对」的行加勾选框：未支持项需要人工核对（打勾是假安心），
+    //   最终文件名是展示行（没有可核对的规则）。
+    if (it.supported && it.key && it.key !== 'fileNameFinal') {
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.className = 'cl-check';
+      cb.checked = checkCur[it.key] === true;
+      cb.title = '勾上 = 这条已核对 / 已处理好（记在本机，按「文档 × 目标」各存一份）';
+      if (cb.checked) line.classList.add('done');
+      cb.addEventListener('change', () => {
+        saveChecks(submissionChecksWith(checkNow(), checkKey, it.key, cb.checked, Date.now()));
+        line.classList.toggle('done', cb.checked);
+        paintDone(settings.submissionChecks);
+      });
+      line.appendChild(cb);
+    }
     line.appendChild(mk('span', 'cl-label', it.label));
     const valEl = mk('span', 'cl-value', it.value || '—');
     line.appendChild(valEl);
@@ -2944,6 +3061,8 @@ function renderSubmissionPanel() {
     if (it.note) line.appendChild(mk('span', 'cl-note', it.note));
     clWrap.appendChild(line);
   }
+  clWrap.appendChild(doneLine);
+  paintDone(settings.submissionChecks);
   box.appendChild(clWrap);
   // 变量改了只更这一格（不整块重画 —— 重画会把焦点从输入框上踢下来）
   const refreshName = () => {
@@ -2952,13 +3071,31 @@ function renderSubmissionPanel() {
   };
   for (const inp of [inBook, inChap, inAuthor]) inp.addEventListener('input', refreshName);
 
-  // ④ 出包
-  const btnPack = mk('button', 'sub-act primary', '生成出包（副本，不动正文）');
+  // ④ 出包：渲染层算内容 → 主进程只落盘（<库>/投稿/<目标>/，不进文档列表）
+  const btnPack = mk('button', 'sub-act primary', '出包并保存到「投稿」目录');
   btnPack.type = 'button';
-  btnPack.addEventListener('click', () => {
+  btnPack.title = '生成副本并写进文档库的「投稿」目录（不进文档列表；你的正文一个字都不动）';
+  btnPack.addEventListener('click', async () => {
     const v = readVars();
-    subState.packet = submissionPacket(docText, card, v);
+    const pkt = submissionPacket(docText, card, v);
+    const format = /\.docx$/i.test(pkt.fileName) ? 'docx' : 'txt';
+    let r = null;
+    try {
+      r = await window.api.novelSubmissionPacket({
+        libId: activeLibId,
+        target: card.name,
+        fileName: pkt.fileName,
+        format: format,
+        text: pkt.text,
+        letter: pkt.letter || '',
+      });
+    } catch (e) { r = { ok: false, message: String((e && e.message) || e) }; }
+    if (!r || !r.ok) { toast('出包失败：' + ((r && (r.message || r.error)) || '未知错误'), true); return; }
+    subState.packet = Object.assign({}, pkt, { saved: r.data });
+    // ★ 出包成功**不清空**勾选，只盖 _doneAt（下次接着核同一份清单）
+    saveChecks(submissionChecksMarkDone(checkNow(), checkKey, Date.now()));
     renderSubmissionPanel();
+    toast('已出包：' + r.data.dir + '（' + r.data.files.length + ' 个文件）');
   });
   box.appendChild(btnPack);
 
@@ -2966,6 +3103,17 @@ function renderSubmissionPanel() {
     const pk = subState.packet;
     box.appendChild(mk('div', 'sub-group', '出包预览'));
     box.appendChild(mk('div', 'sub-file', '文件名：' + pk.fileName));
+    if (pk.saved && pk.saved.files && pk.saved.files.length) {
+      // ★ 目录由主进程回传（pk.saved.dir），渲染层不自己拼 —— 两处各拼一次迟早漂
+      const savedRel = pk.saved.dir + '/' + pk.saved.files[0].name;
+      box.appendChild(mk('div', 'sub-saved',
+        '已保存：' + savedRel + '　（' + pk.saved.files.map((f) => f.name).join(' / ') + '）'));
+      const btnOpen = mk('button', 'sub-act', '打开产物目录');
+      btnOpen.type = 'button';
+      btnOpen.title = '在资源管理器 / Finder 里定位这份产物（复用既有「打开所在文件夹」通道）';
+      btnOpen.addEventListener('click', () => { revealInFolder(savedRel); });
+      box.appendChild(btnOpen);
+    }
     const letter = document.createElement('pre');
     letter.className = 'sub-letter';
     letter.textContent = pk.letter || '（这张卡没写投稿信模板）';
@@ -2992,6 +3140,8 @@ function renderSubmissionPanel() {
   }
   box.appendChild(mk('div', 'sub-hint',
     '四步都在这里：匹配 → 字数校验 → 导出清单 → 出包。②③④ 只提示与生成副本，不会改动你的正文。'
+    + '　勾选按「文档 × 目标」记在本机（90 天没动过的会自动清掉）。'
+    + '　出包产物落在文档库的「投稿」目录里，不进文档列表。'
     + (card.unsupported.length ? '　灰色条目是本产品暂不支持的要求，需要你人工核对。' : '')));
   subHostEl.appendChild(box);
 }

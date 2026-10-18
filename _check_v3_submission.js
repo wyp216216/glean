@@ -79,6 +79,12 @@ const SUBUI_REGION = (function () {
   const j = R.indexOf('/* V3_SUBMISSION_UI_END */');
   return (i >= 0 && j > i) ? R.slice(i, j) : '';
 })();
+// 批 7a 的 T-24 勾选持久化自成一个纯函数区（与 ④ 出包分开：一个管「生成副本」，一个管「核对进度」）
+const CHK_REGION = (function () {
+  const i = R.indexOf('/* V3_SUBMISSION_CHECKS_BEGIN */');
+  const j = R.indexOf('/* V3_SUBMISSION_CHECKS_END */');
+  return (i >= 0 && j > i) ? R.slice(i, j) : '';
+})();
 const SUB_API = 'return { SUB_CARD_KINDS, SUB_RULE_KEYS, SUB_SECTIONS, SUB_RESOURCE_KIND,'
   + ' submissionCardOf, submissionRulesOf, submissionMatch, submissionCheck, submissionChecklist,'
   + ' submissionFileName, tidyFileName, submissionPacket };';
@@ -104,7 +110,7 @@ function buildSandbox7a(src) {
     return api;
   } catch (e) { return { __ok: false, __err: String((e && e.message) || e) }; }
 }
-const S7 = buildSandbox7a(SUB_REGION);
+const S7 = buildSandbox7a(CHK_REGION);
 const fn7 = (name) => ((S7 && typeof S7[name] === 'function') ? S7[name] : () => undefined);
 
 // ---------- 批 7a：novel/index.js 的可注入沙箱（真源码 + 假 ipcMain + 真 fs 临时库）----------
@@ -164,6 +170,18 @@ function skipDirsOf(src) {
   const m = /const SKIP_DIRS = new Set\(\[([^\]]*)\]\)/.exec(String(src == null ? '' : src));
   if (!m) return [];
   return m[1].split(',').map((x) => x.trim().replace(/^['"]|['"]$/g, '')).filter(Boolean);
+}
+
+/**
+ * 牙专用空目录。
+ * ★★ 必须每次**清空重建**：E8~E10 三条牙的原始态都会真落盘，不清目录的话「变异后」那条
+ *   读到的还是上一次留下的文件 → pristine/mutated 双 true = 假牙（本门禁第一次跑就踩了）。
+ */
+function freshDir(name) {
+  const d = path.join(TMP, name);
+  try { fs.rmSync(d, { recursive: true, force: true }); } catch (_) { }
+  fs.mkdirSync(d, { recursive: true });
+  return d;
 }
 
 // 内嵌投稿卡语料（平台名**只**在这批 .md 里出现；本门禁从数据里派生，不写死任何平台名）
@@ -679,8 +697,7 @@ function fSection() {
   // ---- 牙：变异方向按实现语义推 ----
   hasTeeth('E8 出包只提示不落盘（点完什么都没生成，用户以为已经交出去了）',
     (s) => {
-      const root = path.join(TMP, 'teeth8');
-      fs.mkdirSync(root, { recursive: true });
+      const root = freshDir('teeth8');
       const r = packOf(s, root)({ target: '牙刊', fileName: '稿.txt', format: 'txt', text: '正文', letter: '' });
       return !!(r && r.ok === true) && fs.existsSync(path.join(root, '投稿', '牙刊', '稿.txt'));
     },
@@ -688,8 +705,7 @@ function fSection() {
 
   hasTeeth('E9 format=docx 时偷偷写 txt（产物叫 .docx 其实是纯文本，投稿系统打不开）',
     (s) => {
-      const root = path.join(TMP, 'teeth9');
-      fs.mkdirSync(root, { recursive: true });
+      const root = freshDir('teeth9');
       const r = packOf(s, root)({ target: '牙刊', fileName: '稿.docx', format: 'docx', text: '正文', letter: '' });
       if (!r || r.ok !== true) return false;
       let head = Buffer.alloc(0);
@@ -702,8 +718,7 @@ function fSection() {
 
   hasTeeth('E10 target 里的 `../` 不被拒（产物跑出投稿目录，越界写到库根甚至库外）',
     (s) => {
-      const root = path.join(TMP, 'teeth10');
-      fs.mkdirSync(root, { recursive: true });
+      const root = freshDir('teeth10');
       const r = packOf(s, root)({ target: '../evil', fileName: '稿.txt', format: 'txt', text: 'x', letter: '' });
       return !!(r && r.ok === false) && Number(r.code) === 403;
     },
@@ -779,7 +794,7 @@ function gSection() {
       return !!(rt[kk('lib1', '甲刊', 'a.md')] && rt[kk('lib1', '甲刊', 'a.md')].indent === true
         && rt[kk('lib1', '乙刊', 'b.md')] && rt[kk('lib1', '乙刊', 'b.md')].quote === true);
     },
-    SUB_REGION, repAll(SUB_REGION,
+    CHK_REGION, repAll(CHK_REGION,
       'const out = submissionChecksClone(map);\n  const cur = Object.assign({}, out[key] || {});',
       'const out = {};\n  const cur = Object.assign({}, out[key] || {});'));
 
@@ -792,7 +807,7 @@ function gSection() {
       const dd = f.submissionChecksMarkDone(mm, kk, 2) || {};
       return !!(dd[kk] && dd[kk]._doneAt === 2 && dd[kk].indent === true);
     },
-    SUB_REGION, repAll(SUB_REGION,
+    CHK_REGION, repAll(CHK_REGION,
       'out[key] = Object.assign({}, out[key] || {}, { _doneAt: ts });',
       'out[key] = { _doneAt: ts };'));
 }

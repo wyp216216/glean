@@ -8,7 +8,7 @@
 //     主进程再写一套 = 第二真源。这里只留「取卡名」的最小规则（novel/cardname.js），
 //     同规则由门禁 G9「同一批 fixture 两侧逐个相等」钉住。
 //
-// 通道（4 条）：
+// 通道（5 条）：
 //   novel:cardMove { mode:'promote'|'merge', fromRel, toRel, name, content, fromContent }
 //     promote = 升格（L0→L1 / L1→L2）：写新文件 + 从源册里摘掉该卡
 //     merge   = 并入（L2→L1）：把卡追加到目标册尾 + 删掉单卡文件
@@ -20,6 +20,8 @@
 //       「引用」，不进图（那是写作台侧栏的活）。②–⑤ 的图构建是纯函数，在渲染层（见
 //       renderer.js 的 V3_RELATIONS 区）—— 卡片解析器主实现在渲染层，主进程再实现一套
 //       = 第二真源，与 cardname.js 头注释同一口径。
+//   novel:submissionPacket 批 7a（REQ-2301）：投稿出包**落盘**（见下方 submissionPacket）。
+//     ★★ 同样只是「把渲染层算好的东西写到磁盘」：不套缩进、不替换占位符、不清洗文件名。
 //
 // 无新增依赖：只用 fs / path。模块内零 require('electron')（ctx 注入，无头可测）。
 
@@ -260,8 +262,96 @@ function register(ipcMain, ctx) {
     return ok({ sources: sources });
   }));
 
+  // ==================== 投稿出包（批 7a / REQ-2301）====================
+  // 产物目录：`<库>/投稿/<target>/`（target = 投稿目标卡名）。
+  // ★ `投稿/` 已在 main.js 的 SKIP_DIRS 里：产物是**输出物不是素材**，被 scanTree 扫进文档列表
+  //   会污染文档池 / 周报骨架 / 关系图扫库。
+  const LETTER_NAME = '投稿信.txt';
+  const FORMS = ['docx', 'txt'];
+
+  /** 单段名（目标卡名 / 文件名）：不许路径分隔符、不许 `..` —— 越界的第一道闸（先于 safeJoin） */
+  function isPlainName(s) {
+    const v = String(s == null ? '' : s);
+    if (!v || v === '.' || v === '..') return false;
+    if (/[\/\\]/.test(v)) return false;
+    return v.indexOf('..') < 0;
+  }
+
+  /**
+   * 投稿出包：把渲染层算好的「正文副本 + 文件名 + 投稿信」**只落盘**。
+   * ★★ 主进程**不重算任何内容**：不套首行缩进、不替换占位符、不清洗文件名。
+   *   渲染层的 submissionPacket / submissionFileName 是唯一真源 —— 这里再实现一套，
+   *   清单里显示的文件名就会和产物文件名算出两个值（批 6c 的 CHG-16 刚栽过这个坑）。
+   * @param {object} lib 目标库
+   * @param {object} a   { target, fileName, format, text, letter }
+   * @returns {{ok:boolean, data:{dir:string, files:Array<{name:string,bytes:number}>}}}
+   */
+  function submissionPacket(lib, a) {
+    const target = String(a.target == null ? '' : a.target).trim();
+    const fileName = String(a.fileName == null ? '' : a.fileName).trim();
+    const text = String(a.text == null ? '' : a.text);
+    const letter = String(a.letter == null ? '' : a.letter).trim();
+    if (!target) return fail(E.PARAM, '缺少参数（target 必填）');
+    if (!fileName) return fail(E.PARAM, '缺少参数（fileName 必填）');
+    if (!isPlainName(target)) return fail(E.PATH_ESCAPE, '目标名不能含路径分隔符或 `..`：' + target);
+    if (!isPlainName(fileName)) return fail(E.PATH_ESCAPE, '文件名不能含路径分隔符或 `..`：' + fileName);
+
+    const ext = (/\.([A-Za-z0-9]+)$/.exec(fileName) || [])[1];
+    const fmt = String(a.format == null ? '' : a.format).toLowerCase() || String(ext || '').toLowerCase();
+    if (FORMS.indexOf(fmt) < 0) return fail(E.PARAM, '不支持的出包格式：' + (fmt || '(空)') + '（只支持 ' + FORMS.join(' / ') + '）');
+    // 扩展名与格式矛盾 = 交出一份「叫 .txt 的 docx」这种骗人的产物，宁可直接拒
+    if (ext && fmt === 'docx' && ext.toLowerCase() !== 'docx') {
+      return fail(E.PARAM, '文件名扩展名与格式不一致：' + fileName + ' 不是 .docx');
+    }
+    if (ext && fmt === 'txt' && ext.toLowerCase() === 'docx') {
+      return fail(E.PARAM, '文件名扩展名与格式不一致：' + fileName + ' 是 .docx 但格式写成 txt');
+    }
+
+    const dirRel = '投稿/' + target;
+    let dirAbs, fileAbs, letterAbs;
+    try {
+      dirAbs = ctx.safeJoin(lib.path, dirRel);
+      fileAbs = ctx.safeJoin(lib.path, dirRel + '/' + fileName);
+      letterAbs = ctx.safeJoin(lib.path, dirRel + '/' + LETTER_NAME);
+    } catch (_) { return fail(E.PATH_ESCAPE, '路径越界，已拒绝'); }
+
+    let buf = null;
+    try {
+      // ★ 复用既有纯函数（与 office 导出同一套实现）：docx 包由 ooxml 生成、md → 段落块由 mdblocks 解析。
+      //   再写一套 docx 生成器 = 第二个「真源」，导出与出包迟早产出不一样的文件。
+      buf = (fmt === 'docx')
+        ? require('../office/ooxml').buildDocx(require('../office/mdblocks').mdToBlocks(text))
+        : Buffer.from(text, 'utf8');
+    } catch (e) { return fail(E.LOCAL_IO, '出包内容生成失败：' + (e && e.message)); }
+
+    const files = [];
+    try {
+      fs.mkdirSync(dirAbs, { recursive: true });
+      fs.writeFileSync(fileAbs, buf);
+      files.push({ name: fileName, bytes: buf.length });
+      if (letter) {
+        const lbuf = Buffer.from(letter, 'utf8');
+        fs.writeFileSync(letterAbs, lbuf);
+        files.push({ name: LETTER_NAME, bytes: lbuf.length });
+      }
+    } catch (e) { return fail(E.LOCAL_IO, '写入失败：' + (e && e.message)); }
+
+    diag('投稿出包：' + dirRel + ' / ' + fileName + '（' + fmt + '，' + files.length + ' 个文件）');
+    return ok({ dir: dirRel, files: files });
+  }
+
+  // ★ 不受 officeOn 门控：关掉办公能力的人照样要投稿（批 7a 任务书裁决）。
+  //   「打开产物目录」不在这里新开通道 —— 复用 workbench:reveal（渲染层 revealInFolder），
+  //   它已对 activeLib 内的相对路径做越界守卫并调 shell.showItemInFolder。
+  ipcMain.handle('novel:submissionPacket', (_e, args) => guard(async () => {
+    args = args || {};
+    const lib = libOf(args.libId);
+    if (!lib) return fail(E.LOCAL_IO, '未选择文档库');
+    return submissionPacket(lib, args);
+  }));
+
   register._cardMove = cardMove;
   register._outlineBuild = outlineBuild;
+  register._submissionPacket = submissionPacket;
 }
-
 module.exports = { register, E };
