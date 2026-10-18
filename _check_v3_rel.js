@@ -337,11 +337,13 @@ section('G. 有牙自证（变异必须翻红）');
       const lab = ls.filter((l) => l.target === '林清越')[0] || {};
       return lab.layer === 'labeled' && lab.label === '师门同袍';
     },
-    REL_REGION, repAll(REL_REGION, "layer: 'labeled'", "layer: 'strong'"));
+    // ★ 锚必须落在真实表达式上：原文是 `const layer = labeled ? 'labeled' : (...)`，
+    //   写 `layer: 'labeled'` 命不中（对象字面量才有这种写法）→ 变异体逐字等于原文 → 假牙。
+    REL_REGION, repAll(REL_REGION, "? 'labeled' :", "? 'strong' :"));
 
   hasTeeth('B5 weak 默认可见（图立刻变毛球，用户以为产品做坏了）',
     (s) => {
-      const f = new Function(s + '\nreturn { REL_VISIBILITY, relVisibleLinks };')();
+      const f = new Function(s + '\nreturn { REL_VISIBILITY, relVisibleLinks, linksOfBody };')();
       const ls = f.linksOfBody(bodyOfA(), 6) || [];
       return f.REL_VISIBILITY.weak === false && f.relVisibleLinks(ls, f.REL_VISIBILITY).length === 2;
     },
