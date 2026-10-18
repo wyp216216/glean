@@ -84,11 +84,11 @@ section('A. CARD_TYPES 白名单与归一（R-01 / R-02 / 别名 / 批 7 扩展�
   const d4 = CARD.cardTypeDef ? CARD.cardTypeDef('') : null;
   ok(d4 && d4.key === 'custom' && d4.raw === '',
     'A6 空值归 custom 且 raw 为空（不把 undefined 伪装成「其他」）', JSON.stringify(d4));
-  ok(/R-02/.test(CARD_TEXT) && /读原值/.test(CARD_TEXT),
+  ok(/R-02/.test(CARD_REGION) && /读原值/.test(CARD_REGION),
     'A7 ★ R-02 写进代码注释：归一读原值、不用 `map[k] \\|\\| 其他` 伪装缺 key');
-  ok(/批 7/.test(CARD_TEXT) && /client/.test(CARD_TEXT) && /contract/.test(CARD_TEXT),
+  ok(/批 7/.test(CARD_REGION) && /client/.test(CARD_REGION) && /contract/.test(CARD_REGION),
     'A8 批 7 工作族 6 类扩展点已标注（client/project/colleague/supplier/term/contract），本批不加');
-  ok(/R-03/.test(CARD_TEXT) && /关系不写进卡头/.test(CARD_TEXT.replace(/\s/g, '')),
+  ok(/R-03/.test(CARD_REGION) && /关系不写进卡头/.test(CARD_REGION.replace(/\s/g, '')),
     'A9 ★ R-03 写进代码注释：关系不写进卡头，一律靠正文 [[双链]]');
 }
 
@@ -247,8 +247,11 @@ section('F. 有牙自证（变异必须翻红）');
 // ==========================================================================
 {
   hasTeeth('A1 白名单删掉 place（地点类卡全落 custom）',
-    (s) => /place/.test(s) && (s.match(/\{ key: '/g) || []).length >= 7,
-    CARD_TEXT, repAll(CARD_TEXT, "{ key: 'place', label: '地点' },", ''));
+    (s) => {
+      const fn = new Function(s + '\nreturn CARD_TYPES;')();
+      return fn.map((t) => t.key).indexOf('place') >= 0 && fn.length === 7;
+    },
+    CARD_REGION, repAll(CARD_REGION, "{ key: 'place', label: '地点' },", ''));
 
   hasTeeth('A5 别名表删掉 location（批 1 旧译变成未注册键）',
     (s) => {

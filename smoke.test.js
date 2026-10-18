@@ -140,7 +140,8 @@ function call(ch, ...args) {
   const tpls = await call('templates:list');
   const ids = tpls.map((t) => t.id);
   console.log('[3] 模板 %d 套：%s', tpls.length, ids.join(', '));
-  ok(tpls.length === 15, `内嵌兜底模板应 15 套（7 内容 + 8 AI 文档），实际 ${tpls.length}`); // v2.12：v2.8 #4 的 6→7 之后，本批 7→15
+  // v3.0 批 6a：内容类 7 → 8（新增「设定卡」模板）→ 内嵌兜底 15 → 16
+  ok(tpls.length === 16, `内嵌兜底模板应 16 套（8 内容 + 8 AI 文档），实际 ${tpls.length}`); // v2.12：6→7→15；批 6a：15→16
   for (const need of ['blank', 'excerpt', 'reading', 'diary', 'meeting', 'tech', 'todo']) {
     ok(ids.includes(need), `缺少模板 ${need}`);
   }

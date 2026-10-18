@@ -852,6 +852,223 @@ function resolveSceneValue(libId, key) {
 }
 /* V3_SCENE_RESOLVE_END */
 
+/* V3_CARD_BEGIN */
+// ===== v3.0 批 6a（REQ-2201~2205）：设定卡内核（卡头双形态 / 三层体量 / 类型白名单）=====
+// 依据基线 §5.1 原文：三层体量（L0 单册 / L1 分类册 / L2 独立卡）、卡头双形态
+//   （册内卡 = 紧贴标题的 `>` 引用块；独立卡 = frontmatter）、层级约定
+//   `#` 册名 / `##` 一张卡 / `###` 卡内子段、CARD_TYPES 白名单、引用只写卡名。
+// 为什么整块是**渲染层纯函数**：零 fs、零 IPC → 门禁 `new Function` 直接沙箱单测（不起 Electron）。
+const CARD_ROOT = '设定';          // 设定册根目录名（L0/L1/L2 全在这棵子树下）
+// 册内切片点：**只有 `##` 是卡片边界**。`###` 是卡内子段（外貌/性格/关系…），切了就变三张卡。
+const CARD_SPLIT_HEADS = ['## '];
+// §5.1 原文 7 类（数组顺序 = 展示顺序，渲染层直接取 label，不另建映射表）
+// 批 7 工作族 6 类**预留扩展点**（本批不加，REQ-2303 A 组再落）：
+//   client 客户 / project 项目 / colleague 同事 / supplier 供应商 / term 术语 / contract 合同
+const CARD_TYPES = [
+  { key: 'character', label: '人物' },
+  { key: 'faction', label: '势力' },
+  { key: 'place', label: '地点' },
+  { key: 'item', label: '物品' },
+  { key: 'system', label: '体系' },
+  { key: 'event', label: '事件' },
+  { key: 'custom', label: '其他' },
+];
+// 别名表：批 1 的 SCENE_DEFS.write.cardTypes 落的是 'location'（§3.5.4 矩阵中文「地点」的早期英译），
+//   §5.1 原文键名是 place。此处做一次归一，避免场景卡片池里出现未注册键。
+const CARD_TYPE_ALIAS = { location: 'place' };
+const CARD_TYPE_CUSTOM = { key: 'custom', label: '其他' };
+
+// 类型归一：★ R-01 未知类型归 custom 且**原值保留**（写错字不丢信息）；
+// ★ R-02 读原值不读兜底值 —— 不用 `map[k] || '其他'` 那种写法（缺 key 会被伪装成「其他」，
+//   用户永远看不出自己写错了；这里 raw 永远带回用户原值）。
+function cardTypeDef(raw) {
+  const v = (raw === null || raw === undefined) ? '' : String(raw).trim();
+  const k = CARD_TYPE_ALIAS[v] || v;
+  // 同时认 key（character）与 label（人物）—— 引用块形态里人写的是中文，两种都要能归一到同一张卡
+  const hit = CARD_TYPES.find((t) => t.key === k || t.label === k);
+  if (hit) return { key: hit.key, label: hit.label, raw: v };
+  return { key: CARD_TYPE_CUSTOM.key, label: CARD_TYPE_CUSTOM.label, raw: v };
+}
+
+// 「a、b, c」→ ['a','b','c']（中文顿号 / 中英逗号 / 分号 / 斜杠都吃，空项丢弃）
+function splitCardList(v) {
+  return String(v == null ? '' : v).split(/[、,，;；\/]+/).map((x) => x.trim()).filter(Boolean);
+}
+
+/**
+ * 卡头解析（**一份解析器**吃两种形态）。
+ * @param {string} text 一张卡的全文（含标题行；L2 时就是整篇）
+ * @returns {{form:'frontmatter'|'quote'|'none', fields:object, body:string}}
+ *   fields = { name, type, typeKey, typeLabel, typeRaw, aliases[], tags[], oneLine }
+ * ★ 关系不写进卡头（R-03）：卡头只有这五项，关系一律靠正文 `[[双链]]`。
+ */
+function parseCardHeader(text) {
+  const s = String(text == null ? '' : text).replace(/\r\n/g, '\n');
+  const lines = s.split('\n');
+  let form = 'none';
+  let fields = { name: '', type: '', aliases: [], tags: [], oneLine: '' };
+  let headEnd = 0;
+
+  // ① 独立卡形态：frontmatter
+  if (lines.length && lines[0].trim() === '---') {
+    let close = -1;
+    for (let k = 1; k < lines.length; k++) { if (lines[k].trim() === '---') { close = k; break; } }
+    if (close > 0) {
+      form = 'frontmatter';
+      const fm = {};
+      for (let k = 1; k < close; k++) {
+        const c = lines[k].indexOf(':');
+        if (c < 0) continue;
+        fm[lines[k].slice(0, c).trim()] = lines[k].slice(c + 1).trim();
+      }
+      fields = {
+        name: fm.name || '',
+        type: fm.type || '',
+        aliases: splitCardList(fm.aliases),
+        tags: splitCardList(fm.tags),
+        oneLine: fm.summary || fm.oneLine || fm['一句话'] || '',
+      };
+      headEnd = close + 1;
+    }
+  }
+
+  // ② 册内卡形态：紧贴标题的 `>` 引用块（读不到 frontmatter 才走这里）
+  if (form === 'none') {
+    let hIdx = -1;
+    for (let k = 0; k < lines.length; k++) { if (lines[k].indexOf(CARD_SPLIT_HEADS[0]) === 0) { hIdx = k; break; } }
+    let qIdx = -1;
+    for (let k = (hIdx < 0 ? 0 : hIdx + 1); k < lines.length; k++) {
+      if (lines[k].trim() === '') continue;   // 标题与卡头之间允许空行
+      if (lines[k].indexOf('>') === 0) { qIdx = k; }
+      break;                                  // 第一个非空行不是 `>` → 这张卡没有卡头
+    }
+    if (qIdx >= 0) {
+      form = 'quote';
+      const seg = {};
+      for (const part of lines[qIdx].replace(/^>\s?/, '').split('｜')) {
+        const c = part.indexOf('：');
+        if (c < 0) continue;
+        seg[part.slice(0, c).trim()] = part.slice(c + 1).trim();
+      }
+      const q = (k) => seg[k] || '';
+      fields = {
+        name: hIdx >= 0 ? lines[hIdx].replace(/^##\s*/, '').trim() : '',
+        type: q('类型'),
+        aliases: splitCardList(q('别名')),
+        tags: splitCardList(q('标签')),
+        oneLine: q('一句话'),
+      };
+      headEnd = qIdx + 1;
+    } else {
+      // 无卡头：宽容解析（卡名回落标题，正文照旧）—— 温和提示不报错（§5.6 口径）
+      fields = { name: hIdx >= 0 ? lines[hIdx].replace(/^##\s*/, '').trim() : '', type: '', aliases: [], tags: [], oneLine: '' };
+      headEnd = hIdx >= 0 ? hIdx + 1 : 0;
+    }
+  }
+
+  // ③ 正文：剥掉卡头；再剥掉残留的 `## 卡名` 标题行（卡名已在 fields.name，正文不该自带元信息）
+  let rest = lines.slice(headEnd);
+  const dropBlank = (arr) => { let i = 0; while (i < arr.length && arr[i].trim() === '') i++; return arr.slice(i); };
+  rest = dropBlank(rest);
+  if (rest.length && rest[0].indexOf(CARD_SPLIT_HEADS[0]) === 0) rest = dropBlank(rest.slice(1));
+
+  const td = cardTypeDef(fields.type);
+  // type 归一成**规范键**（已知类型），未知/空则保原值 → 双形态字段可比对，且不丢用户原话
+  const typeCanon = td.key === 'custom' ? (td.raw || '') : td.key;
+  return {
+    form: form,
+    fields: {
+      name: fields.name || '',
+      type: typeCanon,
+      typeKey: td.key,
+      typeLabel: td.label,
+      typeRaw: td.raw,
+      aliases: fields.aliases || [],
+      tags: fields.tags || [],
+      oneLine: fields.oneLine || '',
+    },
+    body: rest.join('\n'),
+  };
+}
+
+/**
+ * 三层体量识别（只看路径，不读盘）。
+ * @returns {null|{level:0|1|2, book:string, category:string, name:string, rel:string}}
+ */
+function classifyCardFile(rel) {
+  const r = String(rel == null ? '' : rel).replace(/\\/g, '/');
+  const segs = r.split('/').filter(Boolean);
+  if (!segs.length) return null;
+  const file = segs[segs.length - 1];
+  const stem = file.replace(/\.(md|markdown)$/i, '');
+  if (segs.length === 1) return stem === CARD_ROOT ? { level: 0, book: CARD_ROOT, category: '', name: '', rel: r } : null;
+  if (segs[0] !== CARD_ROOT) return null;
+  if (segs.length === 2) return { level: 1, book: CARD_ROOT, category: stem, name: '', rel: r };
+  if (segs.length === 3) return { level: 2, book: CARD_ROOT, category: segs[1], name: stem, rel: r };
+  return null;
+}
+
+/**
+ * 把一篇设定文档切成卡（L0/L1 按 `##` 切；L2 整篇一张）。
+ * @returns {{level:number, info:object|null, cards:Array<{name,line,fields,body,form}>}}
+ */
+function splitCards(text, rel) {
+  const info = classifyCardFile(rel);
+  const s = String(text == null ? '' : text).replace(/\r\n/g, '\n');
+  const level = info ? info.level : 1;
+  if (level === 2) {
+    const one = parseCardHeader(s);
+    return {
+      level: 2, info: info, cards: [{
+        name: one.fields.name || (info && info.name) || '',
+        line: 1, fields: one.fields, body: one.body, form: one.form,
+      }],
+    };
+  }
+  const lines = s.split('\n');
+  const starts = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (CARD_SPLIT_HEADS.some((h) => lines[i].indexOf(h) === 0)) starts.push(i);
+  }
+  const cards = [];
+  for (let n = 0; n < starts.length; n++) {
+    const from = starts[n];
+    const to = n + 1 < starts.length ? starts[n + 1] : lines.length;
+    const one = parseCardHeader(lines.slice(from, to).join('\n'));
+    cards.push({
+      name: one.fields.name || lines[from].replace(/^#+\s*/, '').trim(),
+      line: from + 1,
+      fields: one.fields,
+      body: one.body,
+      form: one.form,
+    });
+  }
+  return { level: level, info: info, cards: cards };
+}
+
+/**
+ * 卡名唯一性（同作品内）。重名**报错不静默** —— 引用只写卡名，重名等于链路指错卡。
+ * @returns {Array<{name:string, rels:string[]}>} rels 给出**全部冲突位置**，用户才找得到
+ */
+function findCardDuplicates(cards) {
+  const all = {};
+  for (const c of (Array.isArray(cards) ? cards : [])) {
+    const name = String((c && c.name) || '').trim();
+    if (!name) continue;
+    const rel = String((c && c.rel) || '');
+    if (!all[name]) all[name] = [];
+    if (all[name].indexOf(rel) < 0) all[name].push(rel);
+  }
+  const m = {};
+  for (const name of Object.keys(all)) m[name] = all[name].length > 1;
+  const dup = [];
+  for (const name of Object.keys(all)) {
+    if (m[name]) dup.push({ name: name, rels: all[name] });
+  }
+  return dup;
+}
+/* V3_CARD_END */
+
 // ===== 主题专属排版预设（02 §2.5）=====
 // 预设只动「正文字体 + 行宽 + 纸张居中」三个维度；字号/行距永远是用户全局值（F6）。
 // 用户在某维度手动设置后即脱离预设（per-维度覆盖，02 §3.2.7），null = 跟随主题。

@@ -64,7 +64,9 @@ const LEGACY = extractLegacy();
 
   /* ======================= 一、内嵌兜底清单 ======================= */
   section('一、内嵌兜底层（内容摘抄 7 + AI 文档 8）');
-  ok(Array.isArray(LEGACY) && LEGACY.length === 7, 'main.js TEMPLATES 仍为 7 套（内容摘抄类兜底）', '实测 ' + (LEGACY ? LEGACY.length : 'n/a'));
+  // v3.0 批 6a（REQ-2205）：内容摘抄类兜底 7 → 8（新增「设定卡」模板，scene: write）。
+  //   只增不改：本条守的是「main.js TEMPLATES 数量」这个结构事实，随本批新增一次性 +1。
+  ok(Array.isArray(LEGACY) && LEGACY.length === 8, 'main.js TEMPLATES 为 8 套（内容摘抄类 7 + 批 6a 设定卡）', '实测 ' + (LEGACY ? LEGACY.length : 'n/a'));
   ok(LEGACY.every((t) => typeof t.type === 'string'), 'legacy 7 套均带 type 字段（_check_v27 依赖）');
   ok(Array.isArray(BUILTIN_AI_TEMPLATES) && BUILTIN_AI_TEMPLATES.length === 8,
     'templates/builtin.js 含 8 套 AI 文档模板', '实测 ' + BUILTIN_AI_TEMPLATES.length);
