@@ -9,7 +9,7 @@
  *   C  值域对齐基线 §3.5.4 差异矩阵 + 批 1 拍板：
  *      workbenchView ∈ tree/list/cardwall/outline（P-5：时间线/看板砍掉暂存 'list'）；
  *      theme 只从既有 18 套 THEMES 取值（书卷→paper / 清晰→zhi / 墨迹→mo）；
- *      railOrder ⊆ 8 标签池、railHidden = 池 − railOrder（精确补集）；officeOn/exportFormat/searchSort 逐格
+ *      railOrder ⊆ 11 标签池（批 7c：8 → 11）、railHidden = 池 − railOrder（精确补集）；officeOn/exportFormat/searchSort 逐格
  *   D  白名单归一 normalizeSceneKey / normalizeSceneValue 存在且行为正确
  *      （照 settings.sideTab 的 RAIL_TABS.some 范式；四值撞名 / 非法值 → 'daily'，边界 8）
  *   E  命名铁律（基线 §3.9）：family 仅作展示字段、六场景平铺无嵌套层级
@@ -148,14 +148,14 @@ section('C. 值域：workbenchView / theme / rail / officeOn / exportFormat / se
   ok(have && ['daily', 'collect'].every((k) => byKey[k].theme === 'paper')
     && ['office', 'project', 'conference'].every((k) => byKey[k].theme === 'zhi')
     && byKey.write.theme === 'mo', '★ 六场景 theme 逐格对齐矩阵');
-  // C3 rail 顺序 / 默认选中 / 隐藏（8 标签池提取自 RAIL_TABS 真源）
+  // C3 rail 顺序 / 默认选中 / 隐藏（11 标签池提取自 RAIL_TABS 真源；批 7c：8 → 11）
   const rb = (R.match(/const RAIL_TABS = \[([\s\S]*?)\n\];/) || ['', ''])[1];
   const POOL = [];
   const reR = /id: '([^']+)'/g;
   while ((m = reR.exec(rb))) POOL.push(m[1]);
-  ok(POOL.length === 8, 'RAIL_TABS 池提取自洽（8 标签）');
+  ok(POOL.length === 11, 'RAIL_TABS 池提取自洽（11 标签；批 7c）');
   ok(have && S.every((s) => s.railOrder.every((t) => POOL.indexOf(t) >= 0)),
-    '★ 每场景 railOrder ⊆ rail 8 标签池（不做第 9 标签）');
+    '★ 每场景 railOrder ⊆ rail 11 标签池（不引用不存在的标签）');
   ok(have && S.every((s) => s.railOrder.indexOf(s.defaultTab) >= 0),
     '★ 每场景 defaultTab ∈ 自身 railOrder（默认选中必可见）');
   ok(have && S.every((s) => s.railHidden.join(',') === POOL.filter((t) => s.railOrder.indexOf(t) < 0).join(',')),

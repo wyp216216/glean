@@ -17,7 +17,7 @@
  *   B 声明式规则解析（七类 / 未知 key 宽容 / 规则是数据不是分支）
  *   C 四步闭环（匹配 / 校验 / 清单 / 出包 + 纯函数无副作用）
  *   D 反向钉（平台名只许在 .md / 零 kind 硬编码分支 / 零 fs / 零写盘）
- *   E 有牙（5 处）
+ *   E 有牙（原写「5 处」是漂移；批 7c 自述计数牙逮到，实数见 TEETH_COUNT）
  *   F v3.0 批 7a T-23（REQ-2301）：出包**落盘**（通道在模块内 / 六字段契约 / 复用 docx / 越界拒绝 /
  *     SKIP_DIRS / 零新增顶层句柄）
  *   G v3.0 批 7a T-24（REQ-2302）：清单勾选**持久化**（三维键 / _at / _doneAt 不清空 / 90 天惰性清理）
@@ -29,6 +29,9 @@
  * 纪律：纯 Node 可跑，不起 Electron。数据层走真引擎 + 真 fs 临时目录；闭环走源码标记区沙箱。
  * ========================================================================== */
 'use strict';
+/* TEETH_COUNT: 15 —— 本文件 hasTeeth 调用数（Z 段自校验；改牙必改这里，机器会咬）。
+   批 7c 立项：本文件头注释原写「E 有牙（5 处）」，实际 15 处 —— 漂移已经发生过一次，
+   只是当时没人咬。现在由 Z 段自校验兜住。 */
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
@@ -874,6 +877,27 @@ function gSection() {
 }
 
 // ==========================================================================
+// ==========================================================================
+// Z. 自述计数自洽（批 7c 立项：机器咬「文档漂移」）
+// ==========================================================================
+function zSection() {
+  section('Z. 自述计数自洽：TEETH_COUNT 声明 == 实际 hasTeeth 调用数');
+  const SELF = readSrc('_check_v3_submission.js');
+  const CUT = "section('Z. 自述计数自洽";
+  const declaredOf = (src) => { const m = /TEETH_COUNT:\s*(\d+)/.exec(src); return m ? Number(m[1]) : -1; };
+  const actualOf = (src) => {
+    const i = src.indexOf(CUT);
+    const head = i >= 0 ? src.slice(0, i) : src;
+    return (head.match(/^\s*hasTeeth\(/gm) || []).length;
+  };
+  ok(declaredOf(SELF) > 0 && declaredOf(SELF) === actualOf(SELF),
+    'Z1 ★★ 自述牙数 == 实际 hasTeeth 调用数（加牙忘改头注释 → 这里红）',
+    '声明=' + declaredOf(SELF) + ' 实际=' + actualOf(SELF));
+  hasTeeth('Z1 头注释牙数与实现漂移（声明少一颗）',
+    (src) => declaredOf(src) > 0 && declaredOf(src) === actualOf(src),
+    SELF, repAll(SELF, 'TEETH_COUNT: 15', 'TEETH_COUNT: 14'));
+}
+
 function finish() {
   try { if (TMP) fs.rmSync(TMP, { recursive: true, force: true }); } catch (_) { }
   console.log('\n----------------------------------------');
@@ -889,6 +913,7 @@ try {
   eSection();
   fSection();
   gSection();
+  zSection();
   finish();
 } catch (e) {
   fail++;

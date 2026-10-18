@@ -2,15 +2,16 @@
  * _check_v219_b1b.js —— v2.19 B-批2 · B1「四类内容视图与文档标签解绑」专项门禁
  *
  * 目标形态（team-lead 裁定 (B)=复用现有 pane + 预置 view；方案③ 四标签 + types 整族退役）：
- *   rail 8 标签，顺序精确 = docs / recent / search / diary / note / meeting / todo / ai
+ *   rail 11 标签，顺序精确 = docs / recent / search / diary / note / meeting / todo /
+ *                   project / task / meetings / ai（批 7c：8 → 11，工作族三标签相邻、ai 收尾）
  *     （v2.19.1 #6 起：recent 自第 7 位提到 docs 之后；原 docs/search/…/recent/ai 口径已随实现搬家）
  *   `types` 整族退役：标签 + #type-pane + #type-dock + .type-row 中间层全部取消
  *   每类新标签 = 进 docs 档（T1 内容可见）+ 预置 view = key（不新建 pane）
  *   老配置 settings.sideTab === 'types' → 必回落 'docs'（防开机白屏）
  *
  * 覆盖：
- *   A  RAIL_TABS = 8 项 + 顺序精确 + 'types' 零残留
- *   B  applySideTab() 八路分发（四类各自一路，内部走 enterTypeView）
+ *   A  RAIL_TABS = 11 项 + 顺序精确 + 'types' 零残留
+ *   B  applySideTab() 11 路分发（四类内容标签走 enterTypeView；工作族三档各自一路，不碰 currentType）
  *   C  #type-pane / #type-dock / .type-row / side-tab-types 零残留（反向钉，锚唯一字面量）
  *   D  sideTab 'types' 归一 → 'docs'（白名单演算）
  *   E  ★ 丢能力清单替身正向钉 ×5（四类入口 / ＋新建 / 右键改路径 / 计数徽标 / ⚲绑定入口）
@@ -66,36 +67,41 @@ const B_OPS = '/* V219_B1B_OPS_BEGIN */';
 const E_OPS = '/* V219_B1B_OPS_END */';
 
 // 目标标签顺序（唯一真源）
+// ★ 批 7c（REQ-2307）口径迁移：8 → 11。新三项 project/task/meetings 紧跟 todo、ai 收尾
+//   （裁决 B：工作族三标签相邻，ai 永远最后 —— 顺序即契约）。既有 8 项相对次序一字未动。
+//   ★ 为什么不复用既有 meeting：meeting 是「四类内容视图」之一的文档类型（会议周报），
+//     工作族入口必须是独立 id，否则两种语义挤一个标签，门禁与用户都分不清（裁决 A）。
 // v2.19.1 #6：recent 自第 7 位提到 docs 之后（「最近」与「文档」同属按时间找文档，相邻才顺手）。
 //   原顺序 docs/search/diary/note/meeting/todo/recent/ai 已退役 —— 断言随实现搬家，本数组只收紧、不放松。
-const ORDER = ['docs', 'recent', 'search', 'diary', 'note', 'meeting', 'todo', 'ai'];
+const ORDER = ['docs', 'recent', 'search', 'diary', 'note', 'meeting', 'todo',
+  'project', 'task', 'meetings', 'ai'];
 const TABS_IN = (region) => (region.match(/\{\s*id:\s*'([a-z]+)'/g) || [])
   .map((m) => (m.match(/'([a-z]+)'/) || [])[1]);
 
 console.log('===== v2.19 B批2 门禁：B1 四类内容视图与文档标签解绑 =====');
 
 /* ==========================================================================
- * A. RAIL_TABS = 8 项 + 顺序精确
+ * A. RAIL_TABS = 11 项 + 顺序精确
  * ========================================================================== */
-section('A. RAIL_TABS 8 项 + 顺序精确 = docs/recent/search/diary/note/meeting/todo/ai（v2.19.1 #6 起口径）');
+section('A. RAIL_TABS 11 项 + 顺序精确 = …todo/project/task/meetings/ai（批 7c 口径）');
 {
   const reg = sliceMark(R, B_RAIL, E_RAIL);
   ok(reg.length > 0, 'A0 RAIL_TABS 标记区存在（V219_B1B_RAILTABS_BEGIN/END）');
   const ids = TABS_IN(reg);
-  ok(ids.length === 8, 'A1 ★ RAIL_TABS 恰 8 项', 'n=' + ids.length + ' → ' + ids.join(','));
-  ok(ids.join(',') === ORDER.join(','), 'A2 ★ 顺序精确匹配（docs/recent/search/diary/note/meeting/todo/ai）', ids.join(','));
+  ok(ids.length === 11, 'A1 ★ RAIL_TABS 恰 11 项（批 7c：8 → 11）', 'n=' + ids.length + ' → ' + ids.join(','));
+  ok(ids.join(',') === ORDER.join(','), 'A2 ★ 顺序精确匹配（…todo/project/task/meetings/ai；ai 永远最后）', ids.join(','));
   ok(!ids.includes('types'), 'A3 ★ 反向：RAIL_TABS 不含 types（退役整族）');
 }
 
 /* ==========================================================================
- * B. applySideTab() 八路分发
+ * B. applySideTab() 11 路分发
  * ========================================================================== */
-section('B. applySideTab() 八路分发（四类各自一路，内部走 enterTypeView）');
+section('B. applySideTab() 11 路分发（批 7c：8 → 11）');
 {
   const reg = sliceMark(R, B_STAB, E_STAB);
   ok(reg.length > 0, 'B0 applySideTab 分发标记区存在（V219_B1B_SIDETAB_BEGIN/END）');
   const cases = (reg.match(/case\s+'[a-z]+'/g) || []);
-  ok(cases.length === 8, 'B1 ★ applySideTab 分支数 = 8', 'n=' + cases.length + ' → ' + cases.join(','));
+  ok(cases.length === 11, 'B1 ★ applySideTab 分支数 = 11（批 7c：8 → 11）', 'n=' + cases.length + ' → ' + cases.join(','));
   const cn = codeOnly(reg);
   ok(/case\s+'diary'/.test(cn) && /case\s+'note'/.test(cn) && /case\s+'meeting'/.test(cn) && /case\s+'todo'/.test(cn),
     'B2 ★ 四类各自一路（diary/note/meeting/todo 四个 case）');
@@ -191,14 +197,14 @@ section('G. 工作台就地回写目标迁至 #type-ops');
  * ========================================================================== */
 section('Z. 有牙自证（原样 PASS / 变异 FAIL）');
 {
-  hasTeeth('A RAIL_TABS 顺序 8 项',
+  hasTeeth('A RAIL_TABS 顺序 11 项',
     (src) => TABS_IN(sliceMark(src, B_RAIL, E_RAIL)).join(',') === ORDER.join(','),
     R, repAll(R, "{ id: 'diary', glyph:", "{ id: 'diaryX', glyph:"));
   hasTeeth('A RAIL_TABS 不含 types',
     (src) => !TABS_IN(sliceMark(src, B_RAIL, E_RAIL)).includes('types'),
     R, repAll(R, "{ id: 'recent', glyph:", "{ id: 'types', glyph:"));
-  hasTeeth('B applySideTab 八分支',
-    (src) => (sliceMark(src, B_STAB, E_STAB).match(/case\s+'[a-z]+'/g) || []).length === 8,
+  hasTeeth('B applySideTab 11 分支',
+    (src) => (sliceMark(src, B_STAB, E_STAB).match(/case\s+'[a-z]+'/g) || []).length === 11,
     R, repAll(R, "case 'recent':", 'case "recent":'));
   hasTeeth('C index.html 零 id="type-pane"',
     (src) => !/id="type-pane"/.test(htmlCode(src)),

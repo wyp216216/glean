@@ -99,6 +99,7 @@ function makeSwitchSandbox(src, opt) {
       o.dismissToast || (() => {}), o.askConfirm || (async () => false), () => {}, () => {}, () => ({}), undefined);
   } catch (_) { return null; }
 }
+// ★ 批 7c（REQ-2307）口径迁移：8 → 11（夹具必须与真实池同形，否则沙箱实跑是「另一套世界」）
 const TABS8 = [
   { id: 'docs', glyph: 'a', icon: 'docs', title: '文档' },
   { id: 'recent', glyph: 'b', icon: 'history', title: '最近' },
@@ -107,6 +108,9 @@ const TABS8 = [
   { id: 'note', glyph: 'e', icon: 'quote', title: '摘抄笔记' },
   { id: 'meeting', glyph: 'f', icon: 'calendar', title: '会议周报' },
   { id: 'todo', glyph: 'g', icon: 'check-box', title: '待办事项' },
+  { id: 'project', glyph: 'i', icon: 'progress', title: '项目' },
+  { id: 'task', glyph: 'j', icon: 'check-list', title: '任务' },
+  { id: 'meetings', glyph: 'k', icon: 'calendar-stack', title: '会议（工作台）' },
   { id: 'ai', glyph: 'h', icon: 'ai', title: 'AI' },
 ];
 
@@ -211,15 +215,15 @@ section('G. T-07 切库静默跟随 + 边界 4 询问');
     '★ 询问仅在「当前临时场景 ≠ 目标库场景」时弹（同场景不打扰）');
 }
 
-// ---------- H. 反向钉：RAIL_TABS 池子 8 项不动 ----------
-section('H. 反向钉：RAIL_TABS 池子保持 8 项不动（隐藏 = 渲染时过滤）');
+// ---------- H. 反向钉：RAIL_TABS 池子 11 项不动（批 7c：8 → 11） ----------
+section('H. 反向钉：RAIL_TABS 池子保持 11 项不动（隐藏 = 渲染时过滤）');
 {
   const rb = (R.match(/const RAIL_TABS = \[([\s\S]*?)\n\];/) || ['', ''])[1];
   const ids = [];
   const re = /\{\s*id:\s*'([a-z]+)'/g;
   let m;
   while ((m = re.exec(rb))) ids.push(m[1]);
-  ok(ids.length === 8, '★ RAIL_TABS 仍恰 8 项（3 处 === 8 门禁前提）', 'n=' + ids.length);
+  ok(ids.length === 11, '★ RAIL_TABS 恰 11 项（批 7c：8 → 11；改池必须同步本夹具）', 'n=' + ids.length);
   ok((RNC.match(/RAIL_TABS\s*=\s*\[/g) || []).length === 1, '★ RAIL_TABS 全文唯一定义（无重赋值/无运行时改写）');
   const reg = region(R, WB, WE);
   ok(/RAIL_TABS\.map\(\(t\) => t\.id\)/.test(reg), 'scene 非法 → 回落 RAIL_TABS 原序全量（不空 rail）');

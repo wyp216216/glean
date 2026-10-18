@@ -79,14 +79,17 @@ const FILES = (PKGJ && PKGJ.build && PKGJ.build.files) || [];
 /* 用户两处反馈对应的图标取值域（团队约定：新增图标先在这里登记）
    v2.19.1 #6：rail「最近」标签 icon 由 clock 改 history（辨识度）→ history 入列；clock 仍是合法图标名，保留登记不放松 */
 const BUBBLE_REQUIRED = ['search', 'save', 'sun', 'shuffle', 'palette', 'arrow-up'];
-const RAIL_REQUIRED = ['docs', 'search', 'quote', 'calendar', 'check-box', 'check-clock', 'clock', 'history', 'spark'];
+// ★ 批 7c（REQ-2307）：三新标签图标登记 —— progress（项目/进度）/ check-list（任务清单）/ calendar-stack（会议聚合）
+const RAIL_REQUIRED = ['docs', 'search', 'quote', 'calendar', 'check-box', 'check-clock', 'clock', 'history', 'spark',
+  'progress', 'check-list', 'calendar-stack'];
 const SHARED_REQUIRED = ['folder', 'file', 'dot'];
 const ALL_REQUIRED = [...new Set([...BUBBLE_REQUIRED, ...RAIL_REQUIRED, ...SHARED_REQUIRED])];
 /* ★ 图标总数口径（唯一真源 = icons.js ICON_PATHS 键数）：
      v2.19.1 起批前基线 16（search/save/sun/shuffle/palette/arrow-up + docs/quote/calendar/
-     check-box/check-clock/clock/spark + folder/file/dot）→ 新增 history = **17**。
+     check-box/check-clock/clock/spark + folder/file/dot）→ 新增 history = 17。
+     批 7c（REQ-2307）rail 8 → 11 → 新增 progress / check-list / calendar-stack = **20**。
      口径变了 → 收紧计数（一律不删断言）；再新增图标须同步本条。 */
-const EXPECT_ICON_TOTAL = 17;
+const EXPECT_ICON_TOTAL = 20;
 
 /* ------------------------------------------------------------------ *
  * A. icons.js 本体规格（唯一真源）
@@ -363,12 +366,14 @@ section('D. rail 八标签：RAIL_TABS.icon → iconSvg 注入');
 
   /* 能力替身：8 个 id 逐个在册 + 每个都有约定的 icon 字段
      （v2.19.1 #6：recent 的 icon 由 clock 改 history —— 「最近」与「待办」的图形必须一眼分得开） */
+  // ★ 批 7c（REQ-2307）：11 项（新三标签紧跟 todo、ai 收尾；顺序精确归 _check_v3_rail11.js）
   const EXPECT_RAIL = [
     ['docs', 'docs'], ['search', 'search'], ['diary', 'sun'], ['note', 'quote'],
-    ['meeting', 'calendar'], ['todo', 'check-box'], ['recent', 'history'], ['ai', 'spark'],
+    ['meeting', 'calendar'], ['todo', 'check-box'], ['recent', 'history'],
+    ['project', 'progress'], ['task', 'check-list'], ['meetings', 'calendar-stack'], ['ai', 'spark'],
   ];
   const missId = EXPECT_RAIL.filter(([id]) => RA.indexOf("id: '" + id + "'") < 0).map(([id]) => id);
-  ok(missId.length === 0, 'D2 ★ rail 八标签 id 齐备（docs/recent/search/diary/note/meeting/todo/ai；v2.19.1 #6 起）',
+  ok(missId.length === 0, 'D2 ★ rail 11 标签 id 齐备（既有八项 + project/task/meetings；批 7c）',
     '缺=' + (missId.join(',') || '无'));
 
   const RE_RAIL_ITEM = /\{ id: '([a-z-]+)', glyph: '(?:\\u[0-9A-Fa-f]{4}|[^']*)', icon: '([a-z-]+)'/g;
@@ -376,8 +381,8 @@ section('D. rail 八标签：RAIL_TABS.icon → iconSvg 注入');
   let mm;
   RE_RAIL_ITEM.lastIndex = 0;
   while ((mm = RE_RAIL_ITEM.exec(RA)) !== null) pairs[mm[1]] = mm[2];
-  ok(Object.keys(pairs).length === 8,
-    'D3 ★★ 八标签逐项带 icon 字段（glyph 保留在第二字段：既有门禁按 { id: \'x\', glyph: 定位，删不得）',
+  ok(Object.keys(pairs).length === 11,
+    'D3 ★★ 11 标签逐项带 icon 字段（glyph 保留在第二字段：既有门禁按 { id: \'x\', glyph: 定位，删不得）',
     'n=' + Object.keys(pairs).length);
 
   const wrongMap = EXPECT_RAIL.filter(([id, want]) => pairs[id] !== want)

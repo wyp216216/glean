@@ -18,6 +18,8 @@
  * 纪律：纯 Node 可跑；解析器/引擎全部沙箱实跑（不起 Electron，不污染仓库）。
  * ========================================================================== */
 'use strict';
+/* TEETH_COUNT: 7 —— 本文件 F 段 hasTeeth 调用数（G 段自校验；改牙必改这里，机器会咬）。
+   批 7c 立项理由：批 7b 加第 7 颗牙时头注释的「6 颗」漏改，靠人工发现 —— 文档漂移该由机器咬。 */
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
@@ -654,6 +656,30 @@ section('F. 有牙自证（7 颗，变异锚互不共用）');
 
 // ==========================================================================
 try { fs.rmSync(TMP, { recursive: true, force: true }); } catch (_) { }
+/* ==========================================================================
+ * G. 自述计数自洽（批 7c 立项：机器咬「文档漂移」）
+ * ========================================================================== */
+section('G. 自述计数自洽：TEETH_COUNT 声明 == F 段实际 hasTeeth 调用数 == 段标题颗数');
+{
+  const SELF = readSrc('_check_v3_workscene.js');
+  const CUT = "section('G. 自述计数自洽";
+  const declaredOf = (src) => { const m = /TEETH_COUNT:\s*(\d+)/.exec(src); return m ? Number(m[1]) : -1; };
+  const actualOf = (src) => {
+    const i = src.indexOf(CUT);
+    const head = i >= 0 ? src.slice(0, i) : src;
+    return (head.match(/^\s*hasTeeth\(/gm) || []).length;
+  };
+  ok(declaredOf(SELF) > 0 && declaredOf(SELF) === actualOf(SELF),
+    'G1 ★★ 自述牙数 == 实际 hasTeeth 调用数（加牙忘改头注释 → 这里红）',
+    '声明=' + declaredOf(SELF) + ' 实际=' + actualOf(SELF));
+  ok(new RegExp('F\\. 有牙自证（' + declaredOf(SELF) + ' 颗').test(SELF),
+    'G2 ★ 段标题的「N 颗」与声明一致（头注释改了、section 标题忘改也是一次漂移）',
+    'declared=' + declaredOf(SELF));
+  hasTeeth('G1 头注释牙数与实现漂移（声明少一颗）',
+    (src) => declaredOf(src) > 0 && declaredOf(src) === actualOf(src),
+    SELF, repAll(SELF, 'TEETH_COUNT: 7', 'TEETH_COUNT: 6'));
+}
+
 console.log('\n----------------------------------------');
 if (fail) console.log('FAILED(' + fail + '):\n  - ' + fails.join('\n  - '));
 console.log('TOTAL pass=' + pass + ' fail=' + fail);
