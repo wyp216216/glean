@@ -335,6 +335,26 @@ section('G. exportFormat 默认项（只影响默认高亮，不改既有 doExpo
   ok(/addCtxItem\('导出为 HTML', \(\) => doExport\('html', node\.rel\)\)/.test(RNC)
     && /addCtxItem\('导出为 PDF', \(\) => doExport\('pdf', node\.rel\)\)/.test(RNC),
     'G5 反向钉：既有 doExport(html/pdf) 两条逐字未动（不硬映射成 Office 格式）');
+
+  // G6/G7 沙箱实跑门控两侧（不是只看代码形状：真的要调一次拿返回值）
+  const mkApi = (on, fmt) => loadRegion(EXPORT_REGION, {
+    getSceneExportFormat: () => fmt,
+    isOfficeEnabled: () => on,
+    settings: {}, activeLibId: 'a', currentRel: 'x.md', persist: () => {}, toast: () => {},
+    openModal: () => Promise.resolve(true), refresh: async () => {}, window: {}, document: {},
+  }, ['officeExportMenuItems']);
+  let off = null, onItems = null;
+  try {
+    off = mkApi(false, 'docx').officeExportMenuItems('笔记/x.md');
+    onItems = mkApi(true, 'docx').officeExportMenuItems('笔记/x.md');
+  } catch (e) { off = { err: String(e && e.message) }; }
+  ok(Array.isArray(off) && off.length === 0,
+    'G6 ★ 沙箱实跑：officeOn=false → 导出项为空数组（分组标题也一起消失，不是灰显）', JSON.stringify(off));
+  ok(Array.isArray(onItems) && onItems.length === 3
+    && onItems.filter((it) => / · 默认$/.test(it.label)).length === 1
+    && /· 默认$/.test(onItems[0].label),
+    'G7 ★ 沙箱实跑：officeOn=true → 三条导出项且**恰好一条**带「· 默认」（默认落 docx）',
+    JSON.stringify((onItems || []).map((it) => it.label)));
 }
 
 // ==========================================================================
