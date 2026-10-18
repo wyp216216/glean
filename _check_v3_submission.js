@@ -688,6 +688,10 @@ function fSection() {
     JSON.stringify(skip));
   ok(pktBody.length > 0 && pktBody.indexOf('scheduleIndex') < 0,
     'F16 出包不触发索引（产物不该被当成新素材进索引）');
+  // ★ 裁决：出包**不受 officeOn 门控** —— 关掉办公能力的人照样要投稿。
+  //   反向钉：模块活代码里一条 office 判定都不许有（有了就说明出包被挂到办公能力上了）。
+  ok(NOVEL_CODE.indexOf('officeOn') < 0 && NOVEL_CODE.indexOf('officeOff') < 0,
+    'F16b ★★ 出包通道零 officeOn / officeOff 判定（关掉办公能力的人照样能投稿）');
   ok(PRELOAD_SRC.indexOf("novelSubmissionPacket: (args) => ipcRenderer.invoke('novel:submissionPacket', args)") >= 0,
     'F17 preload 暴露 novelSubmissionPacket（渲染层经桥调用，不摸 ipcRenderer）');
   const uiCode = codeOnly(SUBUI_REGION);
