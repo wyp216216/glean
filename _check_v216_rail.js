@@ -716,7 +716,7 @@ const AST = sliceBetween(R, 'function applySideTab() {', '\n}\n');
 {
   const RAILF = sliceBetween(R, 'function renderActivityRail() {', '\n}\n');
   const iLib = RAILF.indexOf('railEl.appendChild(libBtn)');
-  const iLoop = RAILF.indexOf('for (const t of RAIL_TABS)');
+  const iLoop = RAILF.indexOf('for (const t of railTabsForRender())'); // v3.0 批 2 口径迁移：渲染集走场景过滤/排序（RAIL_TABS 池子仍 8 项，_check_v3_scene_switch.js H 段守）
   ok(/libBtn\.id = 'rail-lib'/.test(R) && /libBtn\.className = 'rail-lib'/.test(R)
     && !/'lib-select'/.test(RAILF) && iLib >= 0 && iLoop > iLib,
     'H6 ★ M2-b：库入口 = 新 id #rail-lib + 新 class .rail-lib（不复用 .rail-tab / 不复用 id="lib-select"），且为 rail 首子项（先于标签循环）');

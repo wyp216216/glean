@@ -803,6 +803,10 @@ function normalizeSceneValue(field, raw) {
 //   全部走 resolveSceneValue，**禁止第二套解析**（门禁 _check_v3_scene_fallback.js 钉唯一定义）。
 // ★ 写盘纪律：本区零 setTimeout / 零 saveTimer —— settings 落盘只走 persist()（合并去抖，
 //   _check_v219_b8.js:69 反向钉守「无第二 saveTimer」）。
+// ★ 批 2（T-05）追加：sessionSceneOverride = 会话级临时场景（**不落 settings**）。
+//   会话层挂在②层之上（临时切 = 换「库级场景默认值」，override 照旧最高）；声明放本区最前，
+//   保证 resolveSceneValue 运行时无 TDZ；门禁沙箱（批 1 的 new Function 注入）里同区声明 → 行为不变。
+let sessionSceneOverride = null;
 // normalizeSceneOverrides：sceneOverrides 形状守卫（首行判空，防 Number(null)===0 类坑）+
 //   逐库逐键白名单校验（normalizeSceneValue），非法键值剔除、空库条目整体删除 → 只存合法 diff。
 //   返回 true = 有变化（调用方须 persist 落盘）；false = 已干净（不触发无谓写盘）。
@@ -834,7 +838,10 @@ function resolveSceneValue(libId, key) {
     if (v !== null) return v;
   }
   const lib = libraries.find((l) => l.id === libId) || null;
-  const def = lib ? SCENE_DEFS.find((s) => s.key === lib.scene) : null; // ② 层：scene 非法/库不在册 → 缺席
+  // v3.0 批 2（T-05）：会话级临时场景优先于库默认（不落 settings）；typeof 守卫 → 门禁沙箱
+  //   注入环境下未声明时等同缺席（批 1 的 _check_v3_scene_fallback.js 沙箱兼容不变）。
+  const sceneKey = (typeof sessionSceneOverride === 'string' && sessionSceneOverride) ? sessionSceneOverride : (lib ? lib.scene : null);
+  const def = sceneKey ? SCENE_DEFS.find((s) => s.key === sceneKey) : null; // ② 层：scene 非法/库不在册 → 缺席
   if (def && def[key] !== null && def[key] !== undefined) return def[key];
   const base = SCENE_DEFS.find((s) => s.key === 'daily');
   if (base && base[key] !== null && base[key] !== undefined) return base[key];
@@ -2749,6 +2756,11 @@ btnRemoveLib.addEventListener('click', async () => {
 //   返回 true = 切库已执行；false = 用户在 guardDirty 取消（调用方据此回弹下拉值）。
 async function switchLibrary(id) {
   if (!id) return false;
+  // v3.0 批 2（REQ-2005 + 边界 4）：未恢复的临时场景 → 先问再切（不静默丢弃；同场景不打扰）
+  if (sessionSceneOverride && sessionSceneOverride !== sceneOfLib(id)) {
+    const restore = await askConfirm('临时场景未恢复', '临时切到「' + sceneLabelOf(sessionSceneOverride) + '」还没恢复，要先恢复吗？', '恢复并切换');
+    if (restore) sessionSceneOverride = null; // 恢复 = 丢弃临时态，回库默认
+  }
   if (!(await guardDirty())) return false;
   activeLibId = id;
   // v2.18 M2：切库后回写顶栏 #lib-select.value —— 原先只有 change 事件路径（用户下拉已改 value）无需回写；
@@ -2771,6 +2783,9 @@ async function switchLibrary(id) {
   // v2.9 P3：切库补开不是「用户主动打开文档」→ 传 keepOverview，类型视图下总览继续接管（§E3 边界 1）
   if (flatFiles.length) await openFile(resolveInitialFile(), true);
   if (recentPaneShown) renderRecentPane(); // v2.18 T4：切库后两区按新 activeLibId 重新过滤显示
+  // v3.0 批 2（REQ-2007 / 边界 3）：切库静默跟随新库场景 —— 主路径**不给 toast**（显式动作才反馈）。
+  //   单一真源覆盖两入口（#lib-select change / #rail-lib peek 都走 switchLibrary）；临时态不跨库。
+  applyScene(effectiveLibSceneKey(), { silent: true });
   return true;
 }
 /* V3_LIB_NEWLIB_BEGIN */
@@ -13363,11 +13378,268 @@ const RAIL_TABS = [
   { id: 'ai', glyph: '\u2699', icon: 'spark', title: 'AI 资源（AI 技能库 / MCP 连接器；点击展开 / 收起侧栏）' },
 ];
 /* V219_B1B_RAILTABS_END */
+/* V3_SCENE_SWITCH_BEGIN */
+// ===== v3.0 批 2（REQ-2004~2007）：场景切换交互（胶囊 / 面板 / 临时态 / 六拍 / 切库跟随）=====
+// ★ 池子纪律：RAIL_TABS **保持 8 项不动**（3 处 === 8 门禁前提）；场景只决定「渲染哪些 + 什么顺序」，
+//   隐藏 = 渲染时过滤（railTabsForRender），绝不删数组项、绝不重赋值。
+// ★ 分层：纯函数（sceneRailTabIds / sceneSwitchTarget / sceneRailPreviewLine / sceneRailDiffSummary）
+//   与副作用（applyScene / buildScenePill / openScenePanel）分离 —— 纯函数可直接沙箱实跑（门禁 I 段）。
+const RAIL_SHORT_LABELS = { docs: '文档', recent: '最近', search: '搜索', diary: '日记', note: '摘抄', meeting: '会议', todo: '待办', ai: 'AI' };
+// 场景胶囊短名（48px rail 内放不下全名；面板仍用 SCENE_DEFS 全名）
+const SCENE_SHORT_LABELS = { daily: '日常', collect: '素材', office: '办公', project: '项目', conference: '会议', write: '创作' };
+// 六拍第 6 拍：撤销窗口 5s（远超 toast 默认 3s，故 toastAction 会撤原计时重挂）
+const UNDO_WINDOW_MS = 5000;
+// 族分组仅视觉（D-52：禁造数据层级）——三族顺序固定，族内顺序 = SCENE_DEFS 声明序
+const SCENE_FAMILIES = [
+  { key: 'life', label: '生活' },
+  { key: 'work', label: '工作' },
+  { key: 'create', label: '创作' },
+];
+
+function sceneLabelOf(key) {
+  const d = SCENE_DEFS.find((s) => s.key === normalizeSceneKey(key));
+  return d ? d.label : '日常记录';
+}
+function sceneShortLabelOf(key) {
+  return SCENE_SHORT_LABELS[normalizeSceneKey(key)] || sceneLabelOf(key);
+}
+function sceneOfLib(libId) {
+  const lib = libraries.find((l) => l.id === libId) || null;
+  return normalizeSceneKey(lib ? lib.scene : null);
+}
+
+// —— 纯函数层（无副作用）——
+function sceneRailTabIds(sceneKey) {
+  const def = SCENE_DEFS.find((s) => s.key === normalizeSceneKey(sceneKey));
+  if (!def) return RAIL_TABS.map((t) => t.id); // scene 非法 → 原序全量（不空 rail）
+  const hidden = Array.isArray(def.railHidden) ? def.railHidden : [];
+  return def.railOrder.filter((id) => hidden.indexOf(id) < 0);
+}
+function sceneSwitchTarget(sceneKey) {
+  const tabIds = sceneRailTabIds(sceneKey);
+  const def = SCENE_DEFS.find((s) => s.key === normalizeSceneKey(sceneKey));
+  const cur = (settings && typeof settings.sideTab === 'string') ? settings.sideTab : '';
+  let sideTab = tabIds.indexOf(cur) >= 0 ? cur : ''; // 当前标签仍可见 → 保留（不强制跳回）
+  if (!sideTab) sideTab = (def && tabIds.indexOf(def.defaultTab) >= 0) ? def.defaultTab : (tabIds[0] || 'docs');
+  return { tabIds: tabIds, sideTab: sideTab };
+}
+function sceneRailPreviewLine(sceneKey) {
+  const ids = sceneRailTabIds(sceneKey);
+  return 'rail：' + ids.map((id) => RAIL_SHORT_LABELS[id] || id).join(' · ');
+}
+function sceneRailDiffSummary(fromIds, toIds) {
+  const added = toIds.filter((id) => fromIds.indexOf(id) < 0).map((id) => '「' + (RAIL_SHORT_LABELS[id] || id) + '」');
+  const removed = fromIds.filter((id) => toIds.indexOf(id) < 0).map((id) => '「' + (RAIL_SHORT_LABELS[id] || id) + '」');
+  if (added.length) return '多了' + added.join('、');
+  if (removed.length) return '少了' + removed.join('、');
+  if (fromIds.join(',') !== toIds.join(',')) return '顺序变了';
+  return '布局已更新';
+}
+function effectiveLibSceneKey() {
+  if (typeof sessionSceneOverride === 'string' && sessionSceneOverride) return sessionSceneOverride;
+  return sceneOfLib(activeLibId);
+}
+function railTabsForRender() {
+  const lib = libraries.find((l) => l.id === activeLibId) || null;
+  // ★ v3.0 批 2 迁移策略（取舍，交付说明已标注待裁决）：只有库**显式声明合法 scene** 才按场景过滤 rail；
+  //   无库 / 老库缺 scene（边界 8：值层仍回落日常记录，由 resolveSceneValue 承接主题等）→ 全量 8 标签不接管，
+  //   避免「升级即静默少标签」。用户「设为这个库的默认」或新建库（显式选场景）后即进入场景体系。
+  //   ★ 临时切（sessionSceneOverride）始终生效：用户显式动作，不必等库声明。
+  const hasSession = typeof sessionSceneOverride === 'string' && !!sessionSceneOverride;
+  const declared = !!(lib && SCENE_DEFS.some((s) => s.key === lib.scene));
+  if (!hasSession && !declared) return RAIL_TABS;
+  const ids = sceneRailTabIds(effectiveLibSceneKey());
+  const out = [];
+  for (const id of ids) { const t = RAIL_TABS.find((x) => x.id === id); if (t) out.push(t); }
+  return out.length ? out : RAIL_TABS;
+}
+
+// —— toastAction：复用两参 toast，附动作按钮 + 可配窗口（严禁改 toast 两参签名）——
+function toastAction(msg, opts) {
+  const o = opts || {};
+  const item = toast(msg);
+  clearTimeout(item.__timer); // 撤销窗口 5s > 默认 3s：先撤原计时再重挂
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'toast-act';
+  btn.textContent = o.label || '撤销';
+  btn.addEventListener('click', () => {
+    dismissToast(item, true);
+    if (typeof o.onAct === 'function') o.onAct();
+  });
+  item.appendChild(btn);
+  item.__timer = setTimeout(() => dismissToast(item), o.ms || UNDO_WINDOW_MS);
+  return item;
+}
+
+// —— 切换引擎（六拍）：读 resolveSceneValue 单点出口，只落「最小三项可见差异」——
+//   ① H1 rail 顺序/默认选中/隐藏（railTabsForRender + sceneSwitchTarget）
+//   ② 主题（resolveSceneValue('theme') → applyTheme 既有链路）③ 折叠态（collapse 维度，批 1 全 null 即不接管）
+function applyScene(sceneKey, opts) {
+  const o = opts || {};
+  const prevIds = sceneRailTabIds(effectiveLibSceneKey());
+  const prevSnap = {
+    sideTab: settings.sideTab,
+    theme: settings.theme,
+    sidebarLevel: settings.sidebarLevel,
+    session: (typeof sessionSceneOverride === 'string' ? sessionSceneOverride : null),
+  };
+  // 第 2 拍：写会话层（temp 才写；常规切 = 跟随库默认）
+  sessionSceneOverride = o.temp ? normalizeSceneKey(sceneKey) : null;
+  const target = sceneSwitchTarget(sceneKey);
+  const patch = {};
+  if (settings.sideTab !== target.sideTab) patch.sideTab = target.sideTab;
+  const theme = resolveSceneValue(activeLibId, 'theme');
+  if (theme && settings.theme !== theme) patch.theme = theme;
+  const col = resolveSceneValue(activeLibId, 'collapse');
+  if (col && typeof col.sidebarLevel === 'number' && settings.sidebarLevel !== col.sidebarLevel) {
+    patch.sidebarLevel = col.sidebarLevel;
+    patch.sidebarCollapsed = col.sidebarLevel === 2;
+  }
+  Object.assign(settings, patch);
+  if (Object.keys(patch).length) persist(patch);
+  // 第 3 拍：应用（主题既有链路 + 折叠/rail/面板整链重算；不动任何数据文件）
+  applyTheme();
+  applyCollapse();
+  // 第 4 拍：轻量淡入 ~200ms（无骨架屏 —— 数据没重载，骨架屏反而像在加载）
+  document.body.classList.add('scene-switch-fade');
+  setTimeout(() => document.body.classList.remove('scene-switch-fade'), 200);
+  // 第 5/6 拍：反馈 + 撤销（静默路径不弹）
+  if (!o.silent) {
+    const nextIds = sceneRailTabIds(effectiveLibSceneKey());
+    const diff = sceneRailDiffSummary(prevIds, nextIds);
+    toastAction('已切到「' + sceneLabelOf(sceneKey) + '」：rail ' + diff + ' · 你的文档一篇没动', {
+      label: '撤销',
+      ms: UNDO_WINDOW_MS,
+      onAct: () => undoSceneSwitch(prevSnap),
+    });
+  }
+}
+function undoSceneSwitch(snap) {
+  if (!snap) return;
+  sessionSceneOverride = snap.session || null;
+  settings.sideTab = snap.sideTab;
+  settings.theme = snap.theme;
+  settings.sidebarLevel = snap.sidebarLevel;
+  persist({ sideTab: snap.sideTab, theme: snap.theme, sidebarLevel: snap.sidebarLevel, sidebarCollapsed: snap.sidebarLevel === 2 });
+  applyTheme();
+  applyCollapse();
+}
+
+// —— 胶囊（rail 顶部）：场景短名 + 临时态标记（虚线边框 +「临时」小字 + 内嵌「恢复」）——
+function scenePillState() {
+  const libScene = sceneOfLib(activeLibId);
+  const scene = effectiveLibSceneKey();
+  const temp = !!(typeof sessionSceneOverride === 'string' && sessionSceneOverride && sessionSceneOverride !== libScene);
+  return { libScene: libScene, scene: scene, temp: temp };
+}
+function buildScenePill() {
+  const st = scenePillState();
+  const wrap = document.createElement('div');
+  wrap.id = 'scene-pill';
+  wrap.className = 'scene-pill' + (st.temp ? ' is-temp' : '');
+  const main = document.createElement('button');
+  main.type = 'button';
+  main.className = 'scene-pill-btn';
+  main.title = '切换场景（当前：' + sceneLabelOf(st.scene) + (st.temp ? ' · 临时' : '') + '）';
+  main.setAttribute('aria-label', main.title);
+  main.setAttribute('aria-haspopup', 'true');
+  main.textContent = sceneShortLabelOf(st.scene);
+  main.addEventListener('click', (e) => { e.stopPropagation(); openScenePanel(main); });
+  wrap.appendChild(main);
+  if (st.temp) {
+    const tag = document.createElement('span');
+    tag.className = 'scene-pill-tag';
+    tag.textContent = '临时';
+    wrap.appendChild(tag);
+    // 「恢复」= 清会话覆盖 → 回库默认。独立 <button>（button 不可嵌套 button，胶囊本体是容器 div）
+    const back = document.createElement('button');
+    back.type = 'button';
+    back.className = 'scene-pill-restore';
+    back.textContent = '恢复';
+    back.title = '恢复库默认场景「' + sceneLabelOf(st.libScene) + '」';
+    back.addEventListener('click', (e) => { e.stopPropagation(); restoreScene(); });
+    wrap.appendChild(back);
+  }
+  return wrap;
+}
+function restoreScene() {
+  sessionSceneOverride = null;
+  // 恢复是显式动作：胶囊即时回到「跟随库」实线态即反馈，不再弹六拍 toast
+  applyScene(effectiveLibSceneKey(), { silent: true });
+}
+function openScenePanel(anchor) {
+  const st = scenePillState();
+  const body = document.createElement('div');
+  body.className = 'scene-panel';
+  for (const fam of SCENE_FAMILIES) {
+    const group = document.createElement('div');
+    group.className = 'scene-group';
+    const head = document.createElement('div');
+    head.className = 'scene-group-title';
+    head.textContent = fam.label + '族';
+    group.appendChild(head);
+    for (const s of SCENE_DEFS) {
+      if (s.family !== fam.key) continue;
+      const itemWrap = document.createElement('div');
+      itemWrap.className = 'scene-item-wrap';
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'scene-item' + (s.key === st.scene ? ' on' : '');
+      row.dataset.scene = s.key;
+      const mark = document.createElement('span');
+      mark.className = 'scene-item-mark';
+      mark.textContent = s.key === st.scene ? '●' : '○';
+      const name = document.createElement('span');
+      name.className = 'scene-item-name';
+      name.textContent = s.label;
+      row.appendChild(mark);
+      row.appendChild(name);
+      // 悬停差异预览（D-69）：rail 一行、隐藏项不列 —— 切之前就能预期界面会变成什么样
+      const preview = document.createElement('div');
+      preview.className = 'scene-item-preview hidden';
+      preview.textContent = sceneRailPreviewLine(s.key);
+      row.addEventListener('mouseenter', () => preview.classList.remove('hidden'));
+      row.addEventListener('mouseleave', () => preview.classList.add('hidden'));
+      row.addEventListener('click', () => {
+        closeModal(true);
+        applyScene(s.key, { temp: true }); // 面板内选择 = 临时切（T-05）；「设为默认」才写库
+      });
+      itemWrap.appendChild(row);
+      itemWrap.appendChild(preview);
+      group.appendChild(itemWrap);
+    }
+    body.appendChild(group);
+  }
+  // 底部「设为这个库的默认」（D-74）：写 library.scene 持久 + 清会话临时态
+  const setDefault = document.createElement('button');
+  setDefault.type = 'button';
+  setDefault.className = 'scene-set-default';
+  setDefault.textContent = '设为这个库的默认';
+  setDefault.addEventListener('click', () => { closeModal(true); setSceneAsLibraryDefault(st.scene); });
+  body.appendChild(setDefault);
+  openModal({ title: '切换场景', message: '选择场景：布局与默认项会变，你的文档一篇没动。', body: body, hideOk: true, cancelText: '关闭' });
+}
+// 「设为这个库的默认」= 写 library.scene（settings.libraries 双端真源）+ 清会话临时态。
+//   ★ 不清 settings.sceneOverrides[libId]：override 是用户手改项，场景动作碰不到它（§3.6 不静默覆盖）。
+function setSceneAsLibraryDefault(sceneKey) {
+  const lib = libraries.find((l) => l.id === activeLibId) || null;
+  if (!lib) return;
+  lib.scene = normalizeSceneKey(sceneKey);
+  sessionSceneOverride = null;
+  persist({ libraries: libraries.map((l) => ({ id: l.id, name: l.name, path: l.path, scene: normalizeSceneKey(l.scene) })) });
+  if (typeof renderActivityRail === 'function') renderActivityRail(); // 胶囊回到「跟随库」实线态
+  toast('已把「' + sceneLabelOf(lib.scene) + '」设为该库默认场景'); // 显式动作给反馈（主路径才静默）
+}
+/* V3_SCENE_SWITCH_END */
 function renderActivityRail() {
   if (!railEl) return; // index.html 未挂载 / vm stub 缺容器 → 静默（不抛）
   const active = (typeof settings.sideTab === 'string' && settings.sideTab) ? settings.sideTab : 'docs';
   railEl.innerHTML = '';
-  // v2.18 M2：rail 顶部「库切换」入口（拍板 #5「放」）——#activity-rail **第一个子项**（在标签之上）。
+  // v3.0 批 2（REQ-2004）：场景胶囊 = rail 最顶部（先于库入口与标签循环；位置硬约束同 #rail-lib：只在 #activity-rail 内）
+  const scenePill = buildScenePill();
+  railEl.appendChild(scenePill);
+  // v2.18 M2：rail 顶部「库切换」入口（拍板 #5「放」）——标签之上（场景胶囊之下）。
   //   ★ 位置硬约束：只能放 #activity-rail 内 —— rail 既不在 #topbar 也不在 #sidebar 的 DOM 切片里，
   //     故 _check_v216_topbar.js 的 1f2（左区连续性）/ 1f3（#lib-select 不在侧栏）天然安全（清单 §3.2）。
   //   ★ 新 id #rail-lib（绝不复用 id="lib-select"：重复 id = HTML 非法 + 污染 getElementById 语义）；
@@ -13384,7 +13656,7 @@ function renderActivityRail() {
   libBtn.appendChild(document.createTextNode(curLib && curLib.name ? Array.from(curLib.name)[0] : '\u2261'));
   libBtn.addEventListener('click', (e) => { e.stopPropagation(); toggleLibPeek(libBtn); });
   railEl.appendChild(libBtn);
-  for (const t of RAIL_TABS) {
+  for (const t of railTabsForRender()) {
     // 用 <button> 而非 <div@click>（前端红线：有语义标签就不得用 div 承接点击）
     const b = document.createElement('button');
     b.type = 'button';

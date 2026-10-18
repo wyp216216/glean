@@ -284,7 +284,8 @@ section('I. 沙箱实跑：applyScene 各路径（silent / toast / temp / undo /
   X = makeSwitchSandbox(R, { RAIL_TABS: TABS8, settings: S, libraries: libs(), activeLibId: 'L1' });
   const t1 = X ? X.sceneSwitchTarget('daily') : null;
   ok(t1 && t1.sideTab === 'note', '★ 当前 sideTab 仍在可见集 → 保留（不强制跳回场景默认）', t1 ? t1.sideTab : '沙箱失败');
-  S = { sideTab: 'note', theme: 'paper', sidebarLevel: 0, sceneOverrides: {} };
+  // I6b：被目标场景隐藏 → 回落 defaultTab（write 的 rail = 文档·摘抄·搜索·最近·AI，diary 被隐藏）
+  S = { sideTab: 'diary', theme: 'paper', sidebarLevel: 0, sceneOverrides: {} };
   X = makeSwitchSandbox(R, { RAIL_TABS: TABS8, settings: S, libraries: libs(), activeLibId: 'L1' });
   const t2 = X ? X.sceneSwitchTarget('write') : null;
   ok(t2 && t2.sideTab === 'docs', '★ 当前 sideTab 被目标场景隐藏 → 回落场景 defaultTab', t2 ? t2.sideTab : '沙箱失败');
