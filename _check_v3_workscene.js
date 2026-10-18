@@ -166,6 +166,20 @@ section('A. A1 信息卡体系：CARD_TYPES 13 类（顺序即契约，custom �
     'A9 \u2605 未注册键仍归 custom 且原值保留（R-01 未被本次扩展破坏；「里程碑」是文件结构不是卡）', JSON.stringify(stillCustom));
   ok(/批 7b/.test(CARD_REGION) && /已加/.test(CARD_REGION),
     'A10 扩展点注释按约翻转：批 7 预留 → 批 7b 已加（不留「本批不加」的占位话术）');
+
+  // ★★ A11~A13 建卡路径的类型贯通（写走查时发现）：新建卡片面板选「客户」→ 建出来的卡
+  //   卡头却写「人物」—— 类型只落进了目录名，卡头是模板里硬编码的诗。13 类白名单因此
+  //   在**创建路径上半残**：选客户得到一张读起来是人物、放在 设定/客户/ 下的卡。
+  //   （这类「白名单加了但入口不通」正是「加一行数组项 ≠ 支持一种类型」的典型。）
+  ok(/'> 类型：\{\{type\}\} ｜ 别名： ｜ 标签： ｜ 一句话：'/.test(MAIN_SRC)
+    && MAIN_SRC.indexOf("> 类型：人物 ｜ 别名：") < 0,
+    'A11 ★★ setting-card 模板的卡头改用 `{{type}}` 占位，不再硬编码「人物」（否则选客户会建出人物卡）');
+  ok(/createFromTemplate\(CARD_ROOT \+ '\/' \+ label, cardName, 'setting-card', true, \{ type: label \}\)/.test(R),
+    'A12 ★★ createCardFromPanel 把选中的类型 label 作为 vars 传给模板（类型只落目录名 = 半残）');
+  // ② 与 ③ 同形的前提：模板卡头行去掉占位符后，必须与 grammarCardText 拼出来的那行逐字同形，
+  //   否则「表单建的卡」和「斜杠建的卡」会长出两种卡头（parseCardHeader 早晚漏一种）。
+  ok(/const head = '> 类型：' \+ t \+ ' ｜ 别名： ｜ 标签： ｜ 一句话：' \+ one;/.test(CARD_REGION),
+    'A13 同形钉：grammarCardText 的卡头与该模板行同形（五项 + 全角 ｜，不许分叉出第二套卡头）');
 }
 
 // ==========================================================================
