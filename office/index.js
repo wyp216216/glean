@@ -24,7 +24,12 @@ const path = require('path');
 const zlib = require('zlib');
 
 // ---------- 错误码（与 history 模块口径一致：本地 IO 类） ----------
-const E = { PARAM: 400, PATH_ESCAPE: 403, LOCAL_IO: 500, UNKNOWN: 599, FORMAT: 415 };
+const E = {
+  PARAM: 400, PATH_ESCAPE: 403, LOCAL_IO: 500, UNKNOWN: 599, FORMAT: 415,
+  // v3.0 批 6a 裁决 1：办公能力在该库被关闭（场景 officeOn=false）。字符串码而非数字：
+  // 它不是「参数错/IO 错」这类技术性失败，而是**产品语义上的拒绝**，渲染层要按它单独给文案。
+  OFFICE_OFF: 'OFFICE_OFF',
+};
 
 // ==================== zip 解析（自写，零依赖） ====================
 
@@ -318,6 +323,12 @@ function register(ipcMain, ctx) {
     const lib = (typeof libId === 'string' && libId) ? ctx.findLib(libId) : ctx.activeLib();
     return lib && lib.path ? lib : null;
   };
+  // ★ v3.0 批 6a 裁决 1：「officeOn 关 = 能力关闭」，不是「入口藏起来」。
+  //   判据单点在这里，三条通道（import / convert / export）入口第一刀调用；
+  //   **实现体（importFiles / exportDoc）内不重复判** —— 它们要保持可直接复用的纯粹性。
+  //   ctx.officeOnOf 缺席时按「允许」处理：只为兼容无头单测的老 ctx（主进程恒注入，A5 门禁钉住）。
+  const officeOff = (lib) => (typeof ctx.officeOnOf === 'function' ? ctx.officeOnOf(lib) !== true : false);
+  const OFF_MSG = '该库未开启办公文档能力（场景关闭）';
 
   /**
    * 导入一份文件到库内（**唯一实现**：UI 通道与 AI 工具共用）。
@@ -364,6 +375,7 @@ function register(ipcMain, ctx) {
     args = args || {};
     const lib = libOf(args.libId);
     if (!lib) return fail(E.LOCAL_IO, '未选择文档库');
+    if (officeOff(lib)) return fail(E.OFFICE_OFF, OFF_MSG);
     let picked;
     try {
       picked = await ctx.dialog.showOpenDialog(ctx.getWindow(), {
@@ -386,6 +398,7 @@ function register(ipcMain, ctx) {
     args = args || {};
     const lib = libOf(args.libId);
     if (!lib) return fail(E.LOCAL_IO, '未选择文档库');
+    if (officeOff(lib)) return fail(E.OFFICE_OFF, OFF_MSG);
     const list = Array.isArray(args.filePaths) ? args.filePaths.filter((x) => typeof x === 'string') : [];
     if (!list.length) return fail(E.PARAM, '未提供文件路径');
     const r = await importFiles(lib, list, args.relDir);
@@ -453,6 +466,7 @@ function register(ipcMain, ctx) {
     args = args || {};
     const lib = libOf(args.libId);
     if (!lib) return fail(E.LOCAL_IO, '未选择文档库');
+    if (officeOff(lib)) return fail(E.OFFICE_OFF, OFF_MSG);
     if (!args.rel) return fail(E.PARAM, '缺少 rel（要导出的文档）');
     const r = await exportDoc(lib, String(args.rel), args.format);
     if (!r.ok) return fail(r.error && /路径越界/.test(r.error) ? E.PATH_ESCAPE : E.LOCAL_IO, r.error);

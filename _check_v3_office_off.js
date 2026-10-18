@@ -59,11 +59,16 @@ let OFFICE_ON_MAP = {};
   ok(pairs.length === 6, 'A1 主进程 SCENE_OFFICE_ON 六场景俱全', JSON.stringify(OFFICE_ON_MAP));
 
   // 渲染层 SCENE_DEFS 的 officeOn 列（同一份值的另一侧）
+  // ★ 必须先切 SCENE_DEFS 区间再逐块匹配：全文件直接匹配会把 TYPE_DEFS 的 key 与
+  //   SCENE_DEFS 的 officeOn 错配成 6 条假相等（自造门禁的经典坑，批 4/5 都踩过同类）。
+  const iDefs = R.indexOf('const SCENE_DEFS = [');
+  const iEnd = R.indexOf('];', iDefs);
+  const defsRegion = iDefs >= 0 && iEnd > iDefs ? R.slice(iDefs, iEnd) : '';
   const rows = {};
-  for (const b of (R.match(/\{ key: '[a-z]+',[\s\S]*?collapse: null \}/g) || [])) {
+  for (const b of (defsRegion.match(/\{ key: '[a-z]+',[\s\S]*?collapse: null \}/g) || [])) {
     const k = /key: '([a-z]+)'/.exec(b);
     const o = /officeOn: (true|false)/.exec(b);
-    if (k && o) rows[k[1]] = o[2] === 'true';
+    if (k && o) rows[k[1]] = o[1] === 'true';   // ★ exec 只有一个捕获组，取值是 o[1] 不是 o[2]
   }
   ok(Object.keys(rows).length === 6, 'A2 渲染层 SCENE_DEFS 六场景 officeOn 可解析', JSON.stringify(rows));
   const same = Object.keys(rows).every((k) => OFFICE_ON_MAP[k] === rows[k]) && Object.keys(OFFICE_ON_MAP).length === 6;
@@ -194,6 +199,9 @@ section('D. 有牙自证（变异必须翻红）');
     },
     M, repAll(M, 'write: false };', 'write: true };'));
 
+  // office/index.js 是 CRLF 文件；变异锚统一在归一化文本上做（否则 \n 锚恒不命中 → 无牙假绿）
+  const OFF_N = OFF.replace(/\r\n/g, '\n');
+
   hasTeeth('B6 import 守卫被挪到弹框之后（先弹框再拒）',
     (s) => {
       const c = codeOnly(s);
@@ -204,12 +212,12 @@ section('D. 有牙自证（变异必须翻红）');
       const id = seg.indexOf('showOpenDialog');
       return ig >= 0 && id > ig;
     },
-    OFF, (() => {
-      const c = codeOnly(OFF);
-      const i = c.indexOf("ipcMain.handle('office:import'");
-      const j = c.indexOf('ipcMain.handle(', i + 10);
-      const seg = c.slice(i, j < 0 ? c.length : j);
-      return repAll(OFF, seg, seg.replace('showOpenDialog', 'xNoDialog').replace('officeOff(lib)', 'showOpenDialog').replace('xNoDialog', 'officeOff(lib)'));
+    OFF_N, (() => {
+      // 把 import 的守卫从「弹框前」挪到「importFiles 调用前」（= 弹框之后）
+      let m2 = repAll(OFF_N, "    if (officeOff(lib)) return fail(E.OFFICE_OFF, OFF_MSG);\n    let picked;", "    let picked;");
+      m2 = repAll(m2, "    const r = await importFiles(lib, picked.filePaths, args.relDir);",
+        "    if (officeOff(lib)) return fail(E.OFFICE_OFF, OFF_MSG);\n    const r = await importFiles(lib, picked.filePaths, args.relDir);");
+      return m2;
     })());
 
   hasTeeth('B5 export 通道不判门控（关着的库也能导出）',
@@ -219,7 +227,7 @@ section('D. 有牙自证（变异必须翻红）');
       const j = c.indexOf('ipcMain.handle(', i + 10);
       return /officeOff\(lib\)/.test(c.slice(i, j < 0 ? c.length : j));
     },
-    OFF, repAll(OFF, "    if (officeOff(lib)) return fail(E.OFFICE_OFF, '该库未开启办公文档能力（场景关闭）');\n    if (!args.rel)", '    if (!args.rel)'));
+    OFF_N, repAll(OFF_N, "    if (officeOff(lib)) return fail(E.OFFICE_OFF, OFF_MSG);\n    if (!args.rel)", '    if (!args.rel)'));
 }
 
 // ==========================================================================

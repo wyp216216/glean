@@ -335,8 +335,9 @@ section('J. 有牙自证（变异必须翻红）');
       const b = i < 0 ? '' : nc.slice(i, j < 0 ? i + 1600 : j);
       return b.length > 200 && !/approve|approval/i.test(b);
     },
-    OFF, OFF.replace("const lib = libOf(args.libId);\n    if (!lib) return fail(E.LOCAL_IO, '未选择文档库');\n    let picked;",
-      "const lib = libOf(args.libId);\n    if (!lib) return fail(E.LOCAL_IO, '未选择文档库');\n    await ctx.approve('office:import');\n    let picked;"));
+    // 批 6a 裁决 1 在 import 入口插了 officeOff 守卫 → 原变异锚（跨 guard 的两行）不再命中，
+    // 改为锚「弹框调用前的唯一一行」，语义不变（把审批塞进 UI 导入路径必须被 C2 抓到）。
+    OFF, OFF.replace("\n    let picked;", "\n    await ctx.approve('office:import');\n    let picked;"));
 
   hasTeeth('B2 挂载行被删（模块不生效）',
     (s) => /require\(['"]\.\/office\/index['"]\)\.register\(ipcMain, officeCtx\(\)\)/.test(codeOnly(s)),

@@ -1101,8 +1101,24 @@ function bootstrap() {
       clipboard,     // v3.0 批 5（REQ-2105）：剪藏读剪贴板 HTML（readHTML/readText，只读不写）
       getWindow: () => win,
       scheduleIndex: (lib) => { try { scheduleIndex(lib); } catch (_) { } },
+      // v3.0 批 6a 裁决 1：officeOn 的**主进程侧判据**（模块拿到的是函数，不自己摸 settings）
+      officeOnOf: (lib) => sceneOfficeOn(lib),
       diag,
     };
+  }
+
+  // ---------- v3.0 批 6a 裁决 1：officeOn 主进程侧真源 ----------
+  // 语义：「关就是关」。批 5 只在渲染层藏入口，能力仍在（AI 工具路径 / 直接 IPC 都能导入导出）。
+  // 三层回退与渲染层同口径：settings.sceneOverrides[libId].officeOn ?? SCENE_OFFICE_ON[lib.scene] ?? false。
+  // ★ 这张表必须与 renderer.js SCENE_DEFS[].officeOn **逐场景相等**——
+  //   漂移由 _check_v3_office_off.js A3 直接比对两侧源码判定（不允许两张真源各说各话）。
+  const SCENE_OFFICE_ON = { daily: false, collect: false, office: true, project: true, conference: true, write: false };
+  function sceneOfficeOn(lib) {
+    if (!lib) return false;
+    const m = (settings && settings.sceneOverrides && settings.sceneOverrides[lib.id]) || null;
+    if (m && Object.prototype.hasOwnProperty.call(m, 'officeOn') && typeof m.officeOn === 'boolean') return m.officeOn;
+    const sc = (typeof lib.scene === 'string' && lib.scene) || 'daily';
+    return SCENE_OFFICE_ON[sc] === true;
   }
 
   // ---------- 摘抄元信息（仅 YYYY-MM-DD_篇名.md 具备） ----------
