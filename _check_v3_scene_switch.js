@@ -83,6 +83,7 @@ function makeSwitchSandbox(src, opt) {
       ' sceneRailPreviewLine: sceneRailPreviewLine, sceneRailDiffSummary: sceneRailDiffSummary,' +
       ' undoSceneSwitch: undoSceneSwitch, setSceneAsLibraryDefault: setSceneAsLibraryDefault,' +
       ' effectiveLibSceneKey: effectiveLibSceneKey, getSession: () => sessionSceneOverride,' +
+      ' railTabsForRender: railTabsForRender,' +
       ' setSession: (v) => { sessionSceneOverride = v; } };';
     return new Function('RAIL_TABS', 'settings', 'libraries', 'activeLibId', 'persist', 'applyTheme',
       'applyCollapse', 'document', 'toast', 'dismissToast', 'askConfirm', 'openModal', 'closeModal',
@@ -213,6 +214,15 @@ section('H. 反向钉：RAIL_TABS 池子保持 8 项不动（隐藏 = 渲染时�
   const reg = region(R, WB, WE);
   ok(/RAIL_TABS\.map\(\(t\) => t\.id\)/.test(reg), 'scene 非法 → 回落 RAIL_TABS 原序全量（不空 rail）');
   ok(/sceneRailTabIds\(effectiveLibSceneKey\(\)\)/.test(reg), '渲染集 = sceneRailTabIds(当前场景)（过滤不改数组）');
+  // ★ 批 2 真机回归修正（D-76）：「是否按场景接管 rail」只认主进程下发的 sceneDeclared。
+  //   踩坑实录：原判据是 SCENE_DEFS.some((s) => s.key === lib.scene)，而 library:list 投影已把老库
+  //   缺字段补成 'daily' → 老库恒判为「显式声明」→ 真机升级后 rail 静默少「会议周报」一个标签。
+  //   （vm 门禁 fixture 无 scene 字段才侥幸全绿 —— 教训：门禁桩与真实投影不一致时，绿不代表对。）
+  const declaredLine = (reg.match(/const declared = [^\n]*/) || [''])[0];
+  ok(/lib\.sceneDeclared === true/.test(declaredLine),
+    '★ 迁移策略：declared 只认 lib.sceneDeclared（真·显式声明位）', declaredLine.trim() || '未找到');
+  ok(!/SCENE_DEFS\.some\(\(s\) => s\.key === lib\.scene\)/.test(declaredLine),
+    '★ 禁止用「lib.scene 是否合法」判显式声明（投影已补默认值 → 老库会被误接管）');
 }
 
 // ---------- I. 沙箱实跑 ----------
@@ -296,6 +306,26 @@ section('I. 沙箱实跑：applyScene 各路径（silent / toast / temp / undo /
   X = makeSwitchSandbox(R, { RAIL_TABS: inj, settings: S, libraries: libs(), activeLibId: 'L1' });
   if (X) X.applyScene('collect', { silent: true });
   ok(inj.length === 8, '★ 切换后注入池子仍 8 项（渲染时过滤，不改数组）', 'n=' + inj.length);
+
+  // I8 ★ 迁移策略（D-76）：老库（投影补了 scene:'daily' 但无 sceneDeclared）→ 全量 8 标签，
+  //    显式声明的库 → 场景过滤；老库 + 临时切 → 过滤生效（用户显式动作不等库声明）
+  S = baseSettings();
+  const oldLib = () => [{ id: 'L1', name: '老库', path: '/x', scene: 'daily' }]; // 投影补值，未声明
+  X = makeSwitchSandbox(R, { RAIL_TABS: TABS8, settings: S, libraries: oldLib(), activeLibId: 'L1' });
+  const r8 = X ? X.railTabsForRender() : null;
+  ok(r8 && r8.length === 8, '★ 老库（无 sceneDeclared）→ 8 标签全量，升级不静默少标签',
+    r8 ? r8.map((t) => t.id).join(',') : '沙箱失败');
+  const newLib = () => [{ id: 'L1', name: '新库', path: '/x', scene: 'collect', sceneDeclared: true }];
+  X = makeSwitchSandbox(R, { RAIL_TABS: TABS8, settings: S, libraries: newLib(), activeLibId: 'L1' });
+  const r5 = X ? X.railTabsForRender() : null;
+  ok(r5 && r5.map((t) => t.id).join(',') === 'note,docs,search,recent,ai',
+    '★ 显式声明 collect → 按场景过滤（diary/meeting/todo 隐藏）', r5 ? r5.map((t) => t.id).join(',') : '沙箱失败');
+  X = makeSwitchSandbox(R, { RAIL_TABS: TABS8, settings: S, libraries: oldLib(), activeLibId: 'L1' });
+  if (X) X.setSession('collect');
+  const r5b = X ? X.railTabsForRender() : null;
+  ok(r5b && r5b.length === 5, '★ 老库 + 临时切 collect → 过滤生效（临时态优先于声明位）',
+    r5b ? r5b.map((t) => t.id).join(',') : '沙箱失败');
+  ok(r8 && r5b && r8.length === 8 && r5b.length === 5, '★ 同一函数两种库两种结果（声明位真的在起作用）');
 }
 
 // ---------- J. 有牙自证 ----------
@@ -329,6 +359,11 @@ section('J. 有牙自证（变异锚全部为本批新增字符串，无共锚�
   hasTeeth('temp 切写会话变量',
     (s) => /sessionSceneOverride = o\.temp \? normalizeSceneKey\(sceneKey\) : null;/.test(region(s, WB, WE)),
     R, repAll(R, 'sessionSceneOverride = o.temp ? normalizeSceneKey(sceneKey) : null;', 'sessionSceneOverride = null;'));
+  // 7 ★ 批 2 回归修正（D-76）：声明位判据退回 lib.scene 合法即接管 → 红（真机老库会误接管）
+  hasTeeth('迁移策略 declared 只认 sceneDeclared',
+    (s) => /lib\.sceneDeclared === true/.test(region(s, WB, WE)),
+    R, repAll(R, 'const declared = !!(lib && lib.sceneDeclared === true);',
+      'const declared = !!(lib && SCENE_DEFS.some((s) => s.key === lib.scene));'));
 }
 
 // ---------- 收口 ----------

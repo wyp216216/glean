@@ -118,6 +118,13 @@ section('B. library:list 投影 map 加 scene 键（缺省 daily，双端归一�
   ok(/id: l\.id/.test(listBody) && /name: l\.name/.test(listBody) && /path: l\.path/.test(listBody)
     && /exists: fs\.existsSync\(l\.path\)/.test(listBody),
     '投影原有四键（id/name/path/exists）原样保留');
+  // ★ v3.0 批 2 真机回归修正（D-76）：投影**必须**额外下发「是否显式声明」布尔。
+  //   为什么：scene 投影已把老库缺字段补成 'daily'，渲染层若按「lib.scene 是否合法」判接管，
+  //   则老库（值层本该回落日常记录、界面层不接管）会被误判为「用户显式选了日常记录」→
+  //   rail 静默少一个标签（会议周报），是升级即回归。sceneDeclared 把「真·声明」与「兜底补值」分开。
+  ok(/sceneDeclared: LIB_SCENE_KEYS\.indexOf\(l\.scene\) >= 0/.test(listBody),
+    '★ 投影同时下发 sceneDeclared: 布尔（真·显式声明 = 值是白名单内原值，兜底补的 daily 不算）');
+  ok(!/sceneDeclared:\s*true/.test(listBody), '★ sceneDeclared 不得硬编码 true（否则等于没区分）');
 }
 
 // ---------- C. 白名单双端一致 ----------
@@ -206,6 +213,10 @@ section('F. 有牙自证（变异锚全部为本批新增字符串，无共锚�
   hasTeeth('渲染层 create 调用点（退化零参即红）',
     (s) => codeOnly(s).indexOf('window.api.addLibrary({ create: { name: created.name, scene: created.scene } })') >= 0,
     R, repAll(R, 'window.api.addLibrary({ create: { name: created.name, scene: created.scene } })', 'window.api.addLibrary()'));
+  // 6 ★ 批 2 回归修正（D-76）：显式声明位缺失即红（老库与新建库必须可区分）
+  hasTeeth('投影下发 sceneDeclared（缺失即红）',
+    (s) => /sceneDeclared: LIB_SCENE_KEYS\.indexOf\(l\.scene\) >= 0/.test(s),
+    M, repAll(M, 'sceneDeclared: LIB_SCENE_KEYS.indexOf(l.scene) >= 0', 'sceneDeclared: true'));
 }
 
 // ---------- 收口 ----------
