@@ -414,7 +414,9 @@ const API_METHODS = ['getSettings', 'setSettings', 'listLibraries', 'addLibrary'
   // v3.0 批 5（REQ-2102~2106）：导出 + 剪藏读剪贴板
   'officeExport', 'officeClipboardHtml',
   // v3.0 批 6a（REQ-2202/2203）：设定卡清单（只读）+ 升格并入（写）
-  'novelCards', 'novelCardMove'];
+  'novelCards', 'novelCardMove',
+  // v3.0 批 6a（REQ-2209）：大纲落成（写）
+  'novelOutlineBuild'];
 for (const nm of API_METHODS) apiStub[nm] = (...args) => { apiCalls.push({ name: nm, args }); return Promise.resolve({ ok: true, data: {} }); };
 const DEFAULT_SETTINGS = {
   theme: 'paper', fontSize: 16, lineHeight: 2, mode: 'read', sidebarView: 'tree', syntaxHelp: true,

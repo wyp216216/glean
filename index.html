@@ -191,6 +191,13 @@
            结构：筛选行 + 分组容器（渲染层填充，见 renderTodo）。
            v2.9 P2：入口由 .view-toggle 第四段迁出；v2.19 B1 起为 rail「待办事项」标签，本容器不变。 -->
       <div id="todo-pane" class="pane hidden"></div>
+      <!-- v3.0 批 6a（§5.4 / P-5）：大纲视图 —— 与 #tree/#list / #todo-pane 同级的 .pane。
+           内容全 JS 生成（renderOutline）：「大纲.md」的标题树 × 磁盘比对 = 四态。
+           ★ 与设定册的「三层体量」是同一个思路（都从「一坨」长成「结构」），用户学一次就够。 -->
+      <div id="outline-pane" class="pane hidden"></div>
+      <!-- v3.0 批 6a（P-5）：卡片墙 —— 同级的 .pane；数据源 = 现有索引（flatFiles），
+           ★ 不新建索引、不新起扫描（切视图零 IO 增量）。 -->
+      <div id="cardwall-pane" class="pane hidden"></div>
       <!-- v2.18 M2：T2「搜索」标签的**全库搜索面板**——与 #tree/#list/#todo-pane **同级**（同一父容器
            #sidebar），复用 .pane 显隐族。显隐唯一真源 = applySideTab()（按 settings.sideTab 互斥：
            搜索档显本面板、隐 T1 内容；互斥而非叠加，提案 §R3 L5）。

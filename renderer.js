@@ -1193,6 +1193,359 @@ function cardMoveVisible() {
   return classifyCardFile(currentRel || '') !== null;
 }
 /* V3_CARD_UI_END */
+/* V3_OUTLINE_BEGIN */
+// ===== v3.0 批 6a（REQ-2206~2209 / 基线 §5.4）：大纲四阶段 —— 解析与落成计划（纯函数区）=====
+// 纪律：本区**零 DOM、零 IPC**，全部纯函数（门禁沙箱 new Function 直接实跑）。
+//   落盘一律交主进程 novel:outlineBuild（R-07：write 档走写侧模块），此处只算「该建哪些、该写回什么」。
+//
+// 四个阶段（§5.4 原文）：
+//   ① 一坨想法（自由行）→ 本区什么都不管，parseOutline 返回零卷
+//   ② 开始分组（`#` `##`）→ 读出标题树
+//   ③ 落成 → planOutline 给出 creates / skips / writeBack
+//   ④ 填充（有正文了）→ 视图按「章字数」显示完稿态（读索引，不重解析磁盘）
+//
+// 不引入第二种语法：`#` 卷 / `##` 章 / `###` 小节（**不落成**）。
+//   与设定册（`#` 册名 / `##` 一张卡 / `###` 卡内子段）是同一套层级 —— 用户学一次就够。
+const OUTLINE_FILE = '大纲.md';
+const OUTLINE_MARK = '→';
+const OUTLINE_VOL_HEAD = '# ';
+const OUTLINE_CHAP_HEAD = '## ';
+const OUTLINE_SUB_HEAD = '### ';
+
+/** 去掉行尾落成标记，只留纯标题 */
+function stripOutlineMark(line) {
+  return String(line == null ? '' : line)
+    .replace(/\s*(?:\u2192|->)\s*\[\[[^\]]*\]\]\s*$/, '')
+    .trim();
+}
+/** 取行尾落成标记里的文件名 stem（`→ [[001-楔子]]` → `001-楔子`）；没有返回 null */
+function outlineMarkOf(line) {
+  const m = /(?:\u2192|->)\s*\[\[([^\]]+)\]\]\s*$/.exec(String(line == null ? '' : line).trim());
+  if (!m) return null;
+  return m[1].trim().replace(/\.md$/i, '');
+}
+function outlinePad3(n) { return String(Math.max(1, Number(n) || 1)).padStart(3, '0'); }
+
+/**
+ * 卷目录名：`第1卷-少年游`（阿拉伯数字，排序稳）。
+ * ★ 用户写 `# 第一卷 少年游` 时，编号已在 `第1卷` 里表达过一次 —— 标题里那段「第X卷」要剥掉，
+ *   否则目录会变成 `第1卷-第一卷 少年游`（同一个编号说两遍，还带一个空格）。
+ */
+function volDirName(vol) {
+  const raw = String((vol && vol.title) || '').trim();
+  const clean = raw.replace(/^第[0-9０-９一二三四五六七八九十百千零两]+卷[\s·・、,，:：\-—]*/, '').trim();
+  const n = Number(vol && vol.order) || 1;
+  return '第' + n + '卷' + (clean ? '-' + clean : '');
+}
+/** 章文件名 stem：`001-楔子`（三位零填充）；章文件名加 .md */
+function chapterStem(chap) {
+  const t = String((chap && chap.title) || '').trim();
+  return outlinePad3(chap && chap.order) + (t ? '-' + t : '');
+}
+function chapterFileName(chap) { return chapterStem(chap) + '.md'; }
+
+// ★ R-08：顺序只能有一个真源 = **文件名前缀**。frontmatter `order` 只做冗余，冲突以文件名为准。
+//   无前缀（外部手建的「散章.md」）→ Infinity 排最后，**不猜**它的位置。
+function chapterOrderOf(fileName) {
+  const m = /^(\d{1,4})[-_.\s]/.exec(String(fileName == null ? '' : String(fileName).split('/').pop()));
+  return m ? Number(m[1]) : Infinity;
+}
+
+/**
+ * 解析大纲文本 → 标题树。
+ * @returns {{volumes: Array, loose: Array}}
+ *   volumes[i] = { order, title, line, chapters: [{ order, title, line, mark, subheads, body }] }
+ *   loose = 无卷归属的 `##`（**不落成**：没有卷就没有目录归属，往库根散落文件是脏的）
+ */
+function parseOutline(text) {
+  const lines = String(text == null ? '' : text).replace(/\r\n/g, '\n').split('\n');
+  const out = { volumes: [], loose: [] };
+  let vol = null;
+  let chap = null;
+  for (let i = 0; i < lines.length; i++) {
+    const ln = lines[i];
+    const no = i + 1;
+    if (ln.startsWith(OUTLINE_VOL_HEAD)) {
+      vol = { order: out.volumes.length + 1, title: stripOutlineMark(ln.slice(OUTLINE_VOL_HEAD.length)), line: no, chapters: [] };
+      out.volumes.push(vol);
+      chap = null;
+      continue;
+    }
+    if (ln.startsWith(OUTLINE_CHAP_HEAD)) {
+      const bucket = vol ? vol.chapters : out.loose;
+      chap = {
+        order: bucket.length + 1,
+        title: stripOutlineMark(ln.slice(OUTLINE_CHAP_HEAD.length)),
+        line: no,
+        mark: outlineMarkOf(ln),
+        subheads: [],
+        body: '',
+      };
+      bucket.push(chap);
+      continue;
+    }
+    if (ln.startsWith(OUTLINE_SUB_HEAD)) {
+      // `###` 只入视图层级，**不落成**（§5.4 明文）
+      if (chap) chap.subheads.push({ title: stripOutlineMark(ln.slice(OUTLINE_SUB_HEAD.length)), line: no });
+      continue;
+    }
+    if (chap) chap.body += (chap.body ? '\n' : '') + ln;
+  }
+  const tidy = (c) => { c.body = String(c.body || '').replace(/^\n+|\n+$/g, ''); };
+  for (const v of out.volumes) for (const c of v.chapters) tidy(c);
+  for (const c of out.loose) tidy(c);
+  return out;
+}
+
+/** 章文件相对路径（相对大纲所在目录） */
+function chapterRelOf(chap, vol) {
+  const dir = vol ? volDirName(vol) : '';
+  const stem = chap.mark || chapterStem(chap);
+  return (dir ? dir + '/' : '') + stem + '.md';
+}
+
+/**
+ * 大纲视图**四态**（§5.4）：
+ *   计划（'planned'）：有标题、无落成标记 → 可落成
+ *   已落成（'built'）：有标记 + 文件在 → 打开 / 取消
+ *   文件缺失（'missing'）⚠：有标记 + 文件不在 → 重建 / 清标记
+ *   未列入（'unlisted'）：文件在、大纲没提 → 补写进大纲（由 unlistedInOutline 出清单）
+ * ★ 后两态是把「文件被外部改动」接住 —— 少了它们，用户会认为「产品把我东西弄丢了」。
+ */
+function outlineStateOf(chap, volumes, existingRels) {
+  if (!chap || !chap.mark) return 'planned';
+  const vol = (volumes || []).find((v) => (v.chapters || []).indexOf(chap) >= 0) || null;
+  const rel = chapterRelOf(chap, vol);
+  return (existingRels || []).indexOf(rel) >= 0 ? 'built' : 'missing';
+}
+
+/** 落成用的章文件内容：`# 章名` + 该章梗概（打开就是一章，不用再手写标题） */
+function chapterContentOf(chap) {
+  const head = '# ' + String((chap && chap.title) || '').trim() + '\n';
+  const body = String((chap && chap.body) || '').replace(/^\n+|\n+$/g, '');
+  return body ? head + '\n' + body + '\n' : head;
+}
+
+/**
+ * ③ 落成计划：读大纲 → 比对磁盘 → 给出三样东西。
+ * @param {string} text 大纲全文
+ * @param {string[]} existingRels 库内现有 .md 相对路径（来自索引，不另扫盘）
+ * @returns {{creates: Array<{rel,content}>, skips: string[], states: Array<{rel,state}>, writeBack: string}}
+ *   ★ R-05：已存在即进 skips（**绝不覆盖**），且必须报数 —— 用户得知道「有 N 章早就在了」。
+ *   ★ R-06 单向：writeBack 只给标题行加标记，**不回头改正文**（不为同一份东西设两个真源）。
+ */
+function planOutline(text, existingRels) {
+  const src = String(text == null ? '' : text).replace(/\r\n/g, '\n');
+  const o = parseOutline(src);
+  const have = {};
+  for (const r of (existingRels || [])) have[r] = true;
+  const creates = [];
+  const skips = [];
+  const states = [];
+  const lines = src.split('\n');
+  for (const vol of o.volumes) {
+    for (const chap of vol.chapters) {
+      const rel = chapterRelOf(chap, vol);
+      const state = outlineStateOf(chap, o.volumes, existingRels);
+      states.push({ rel: rel, state: state });
+      if (have[rel]) {
+        skips.push(rel);
+      } else {
+        creates.push({ rel: rel, content: chapterContentOf(chap) });
+      }
+      // 写回：只给「章标题行」行尾补标记；已有标记的不重复追加（幂等键就在标记本身）
+      const idx = chap.line - 1;
+      if (idx >= 0 && idx < lines.length && !chap.mark) {
+        lines[idx] = lines[idx].replace(/\s+$/, '') + ' → [[' + (chap.mark || chapterStem(chap)) + ']]';
+      }
+    }
+  }
+  return { creates: creates, skips: skips, states: states, writeBack: lines.join('\n') };
+}
+
+/**
+ * ④ 态「未列入」：磁盘上有、大纲里没提的章文件（外部新建的章）。
+ * ★ 只认「落在某个卷目录下的、形如章文件的 .md」——大纲自身、设定册、其它笔记都不算，
+ *   否则每次落成都弹一堆噪声，用户会学会无视它。
+ */
+function unlistedInOutline(volumes, existingRels) {
+  const known = {};
+  const dirs = [];
+  for (const vol of (volumes || [])) {
+    const dir = volDirName(vol);
+    dirs.push(dir + '/');
+    for (const c of (vol.chapters || [])) known[chapterRelOf(c, vol)] = true;
+  }
+  const unlisted = [];
+  for (const rel of (existingRels || [])) {
+    const r = String(rel == null ? '' : rel);
+    if (!/\.md$/i.test(r)) continue;
+    if (r === OUTLINE_FILE) continue;
+    if (known[r]) continue;
+    if (!dirs.some((d) => r.indexOf(d) === 0)) continue;   // 不在任何卷目录下 → 不是大纲的产物
+    if (r.slice(r.lastIndexOf('/') + 1).indexOf('-') < 0) continue; // 卷目录下的说明文件（无章号前缀）不算
+    unlisted.push({ rel: r, stem: r.slice(r.lastIndexOf('/') + 1).replace(/\.md$/i, ''), order: chapterOrderOf(r) });
+  }
+  unlisted.sort((a, b) => a.order - b.order);
+  return unlisted;
+}
+/* V3_OUTLINE_END */
+/* V3_OUTLINE_UI_BEGIN */
+// ===== v3.0 批 6a（REQ-2209 / §5.4）：大纲视图（四态）=====
+// 纪律：本区**只读渲染 + 转发写侧通道**。落盘一律 window.api.novelOutlineBuild（R-07）；
+//   本区不自己写卷章文件（否则出现第二个写侧真源）。
+const OUTLINE_STATE_LABEL = { planned: '计划', built: '已落成', missing: '文件缺失 ⚠', unlisted: '未列入' };
+
+/** 索引里的 .md 相对路径（数据源 = flatFiles，不另扫盘） */
+function outlineIndexRels() {
+  return (flatFiles || []).map((f) => String((f && f.rel) || '')).filter((r) => /\.md$/i.test(r));
+}
+
+/** 读大纲全文（不存在/读失败一律返回空串 —— 空 = 阶段①，不弹错） */
+async function readOutlineText() {
+  try {
+    const r = await window.api.readFile(OUTLINE_FILE);
+    return (r && r.ok) ? String(r.raw == null ? '' : r.raw) : '';
+  } catch (_) { return ''; }
+}
+
+/**
+ * ③ 落成（整体、幂等）：算计划 → 交主进程落盘 → 报「建了几章 / 跳过几章」。
+ * ★ 单章「落成 / 重建」也走这里：planOutline 只把缺的放进 creates，已有的一律 skip，
+ *   所以点一次只补缺的，不会覆盖任何人写过的东西（R-05）。
+ */
+async function outlineBuildNow() {
+  const raw = await readOutlineText();
+  if (!raw.trim()) { toast('还没有大纲：先新建「大纲.md」，用 # 卷 / ## 章 分组', true); return; }
+  const plan = planOutline(raw, outlineIndexRels());
+  if (!plan.creates.length) {
+    toast('没有要落成的章（' + plan.skips.length + ' 章早就在了）');
+    return;
+  }
+  let r;
+  try {
+    r = await window.api.novelOutlineBuild({ outlineRel: OUTLINE_FILE, creates: plan.creates, writeBack: plan.writeBack });
+  } catch (e) { toast('落成失败：' + (e && e.message), true); return; }
+  if (!r || !r.ok) { toast((r && r.message) || '落成失败', true); return; }
+  const made = ((r.data && r.data.created) || []).length;
+  const skip = ((r.data && r.data.skipped) || []).length;
+  toast('已落成 ' + made + ' 章' + (skip ? '，跳过 ' + skip + ' 章（已有文件不覆盖）' : ''));
+  await refresh();
+  renderOutline();
+}
+
+/**
+ * ④ 态「未列入」的「补写进大纲」：把该章作为一行 `## 名 → [[文件名]]` 追加到所属卷末尾。
+ * ★ 补的是**标记**不是正文（R-06 单向：大纲只记「这章存在」，不回写章节内容）。
+ */
+async function outlineAdopt(rel) {
+  const target = String(rel || '');
+  if (!target) return;
+  const raw = await readOutlineText();
+  const tree = parseOutline(raw);
+  const stem = target.slice(target.lastIndexOf('/') + 1).replace(/\.md$/i, '');
+  const title = stem.replace(/^\d{1,4}[-_.\s]+/, '') || stem;
+  const vol = (tree.volumes || []).find((v) => target.indexOf(volDirName(v) + '/') === 0) || null;
+  const lines = raw.replace(/\r\n/g, '\n').split('\n');
+  const from = vol ? vol.line - 1 : lines.length - 1;
+  let end = lines.length;
+  for (let i = from + 1; i < lines.length; i++) { if (lines[i].startsWith('# ')) { end = i; break; } }
+  let at = end;
+  while (at > from + 1 && lines[at - 1].trim() === '') at--;
+  lines.splice(at, 0, '', '## ' + title + ' → [[' + stem + ']]');
+  const res = await window.api.writeFile(OUTLINE_FILE, lines.join('\n'));
+  if (!res || !res.ok) { toast('补写失败：' + ((res && res.error) || '未知错误'), true); return; }
+  toast('已补写进大纲：' + title);
+  await refresh();
+  renderOutline();
+}
+
+/** 大纲视图（四态）——数据源：大纲全文 + flatFiles；零落盘 */
+async function renderOutline() {
+  if (!outlinePaneEl) return;
+  const raw = await readOutlineText();
+  const rels = outlineIndexRels();
+  const tree = parseOutline(raw);
+  const plan = planOutline(raw, rels);
+  const unlisted = unlistedInOutline(tree.volumes, rels);
+  outlinePaneEl.textContent = '';
+
+  const mk = (tag, cls, text) => {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  };
+  const bar = mk('div', 'outline-bar');
+  const pending = plan.creates.length;
+  const done = plan.skips.length;
+  bar.appendChild(mk('span', 'outline-tip', raw.trim()
+    ? ('共 ' + (done + pending) + ' 章 · 待落成 ' + pending + ' · 已落成 ' + done + (unlisted.length ? ' · 未列入 ' + unlisted.length : ''))
+    : '还没有「大纲.md」—— 建一个，用 # 卷 / ## 章 分组'));
+  const btnBuild = mk('button', 'outline-act', '落成');
+  btnBuild.type = 'button';
+  btnBuild.title = '把大纲里的章物化成文件：缺的建，已存在的**一律跳过**（绝不覆盖）';
+  btnBuild.disabled = !raw.trim() || pending === 0;
+  btnBuild.addEventListener('click', () => { outlineBuildNow(); });
+  bar.appendChild(btnBuild);
+  outlinePaneEl.appendChild(bar);
+
+  if (!raw.trim()) {
+    outlinePaneEl.appendChild(mk('div', 'outline-empty',
+      '阶段① 随便写：先在「大纲.md」里落下想法。等到想分组时，用 # 卷 / ## 章 分层，这里就会读出标题树。'));
+    return;
+  }
+
+  const row = (chap, vol, state) => {
+    const r = mk('div', 'outline-row');
+    r.appendChild(mk('span', 'st ' + state, OUTLINE_STATE_LABEL[state] || state));
+    r.appendChild(mk('span', 'nm', String((chap && chap.title) || '').trim() || '（未命名章）'));
+    const rel = chapterRelOf(chap, vol);
+    const act = (label, title, fn, disabled) => {
+      const b = mk('button', 'outline-act', label);
+      b.type = 'button';
+      if (title) b.title = title;
+      if (disabled) b.disabled = true;
+      b.addEventListener('click', (ev) => { ev.stopPropagation(); fn(); });
+      r.appendChild(b);
+    };
+    if (state === 'built') {
+      act('打开', '打开该章正文', () => { openFile(rel); });
+    } else if (state === 'planned') {
+      act('落成', '物化成文件（已存在的章不会被覆盖）', () => { outlineBuildNow(); });
+    } else if (state === 'missing') {
+      act('重建', '文件被外部删了：按大纲重建（不动其它章）', () => { outlineBuildNow(); });
+    }
+    r.addEventListener('click', () => { if (state === 'built') openFile(rel); });
+    return r;
+  };
+
+  for (const vol of tree.volumes) {
+    outlinePaneEl.appendChild(mk('div', 'outline-vol', volDirName(vol)));
+    for (const chap of vol.chapters) {
+      outlinePaneEl.appendChild(row(chap, vol, outlineStateOf(chap, tree.volumes, rels)));
+    }
+  }
+  if (unlisted.length) {
+    outlinePaneEl.appendChild(mk('div', 'outline-vol', '未列入（文件在、大纲没提）'));
+    for (const u of unlisted) {
+      const r = mk('div', 'outline-row');
+      r.appendChild(mk('span', 'st unlisted', OUTLINE_STATE_LABEL.unlisted));
+      r.appendChild(mk('span', 'nm', u.stem));
+      const b = mk('button', 'outline-act', '补写');
+      b.type = 'button';
+      b.title = '把这一章补写进大纲（只补标记，不改正文）';
+      b.addEventListener('click', (ev) => { ev.stopPropagation(); outlineAdopt(u.rel); });
+      r.appendChild(b);
+      const bo = mk('button', 'outline-act', '打开');
+      bo.type = 'button';
+      bo.addEventListener('click', (ev) => { ev.stopPropagation(); openFile(u.rel); });
+      r.appendChild(bo);
+      outlinePaneEl.appendChild(r);
+    }
+  }
+}
+/* V3_OUTLINE_UI_END */
 
 
 // ===== 主题专属排版预设（02 §2.5）=====

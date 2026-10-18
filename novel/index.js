@@ -170,7 +170,70 @@ function register(ipcMain, ctx) {
     return ok({ files: files, cards: cards, duplicates: duplicates });
   }));
 
+  /**
+   * 大纲「落成」（基线 §5.4 落成动作 / R-05 / R-07）。
+   *   渲染层算好 creates + writeBack（纯函数 planOutline，主进程不重复实现解析），此处**只落盘**：
+   *     ① 逐条 create：目标已存在 → 进 skipped（**绝不覆盖**，R-05 在通道层兜底，不靠调用方自觉）
+   *     ② writeBack：把加了落成标记的大纲写回（大纲本身是真源，落成动作的一部分）
+   *   ★ 先全量校验 rel 再动手：批量写不能成为越界/半截写入的后门（一条非法 = 整批拒绝，零产出）。
+   * @returns {{created:string[], skipped:string[], wroteBack:boolean}}
+   */
+  async function outlineBuild(lib, a) {
+    const outlineRel = String(a.outlineRel || '');
+    const creates = Array.isArray(a.creates) ? a.creates : [];
+    const writeBack = typeof a.writeBack === 'string' ? a.writeBack : null;
+    if (!outlineRel) return fail(E.PARAM, '缺少参数（outlineRel 必填）');
+
+    let outlineAbs;
+    try { outlineAbs = ctx.safeJoin(lib.path, outlineRel); } catch (_) { return fail(E.PATH_ESCAPE, '路径越界，已拒绝'); }
+
+    // ---- 第一遍：全量校验（任何一条越界 → 整批拒绝，一个文件都不写）----
+    const jobs = [];
+    for (const item of creates) {
+      const rel = String((item && item.rel) || '');
+      const content = String((item && item.content != null) ? item.content : '');
+      if (!rel) return fail(E.PARAM, 'create 缺 rel');
+      let abs;
+      try { abs = ctx.safeJoin(lib.path, rel); } catch (_) { return fail(E.PATH_ESCAPE, '路径越界，已拒绝：' + rel); }
+      jobs.push({ rel: rel, abs: abs, content: content });
+    }
+
+    // ---- 第二遍：落盘（已存在即跳过，绝不覆盖）----
+    const created = [];
+    const skipped = [];
+    try {
+      for (const j of jobs) {
+        const rel = j.rel;
+        const abs = j.abs;
+        if (fs.existsSync(abs)) { skipped.push(rel); continue; }   // ★ R-05：存在即跳过，并计入清单
+        fs.mkdirSync(path.dirname(abs), { recursive: true });
+        fs.writeFileSync(abs, j.content, 'utf8');
+        created.push(rel);
+      }
+    } catch (e) { return fail(E.LOCAL_IO, '写入失败：' + (e && e.message)); }
+
+    let wroteBack = false;
+    if (writeBack !== null) {
+      try {
+        fs.mkdirSync(path.dirname(outlineAbs), { recursive: true });
+        fs.writeFileSync(outlineAbs, writeBack, 'utf8');
+        wroteBack = true;
+      } catch (e) { return fail(E.LOCAL_IO, '大纲写回失败：' + (e && e.message), { created: created, skipped: skipped }); }
+    }
+
+    diag('大纲落成：新建 ' + created.length + ' 章，跳过 ' + skipped.length + ' 章（' + outlineRel + '）');
+    return ok({ created: created, skipped: skipped, wroteBack: wroteBack });
+  }
+
+  ipcMain.handle('novel:outlineBuild', (_e, args) => guard(async () => {
+    args = args || {};
+    const lib = libOf(args.libId);
+    if (!lib) return fail(E.LOCAL_IO, '未选择文档库');
+    return outlineBuild(lib, args);
+  }));
+
   register._cardMove = cardMove;
+  register._outlineBuild = outlineBuild;
 }
 
 module.exports = { register, E };
