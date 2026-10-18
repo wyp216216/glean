@@ -2017,7 +2017,18 @@ function writingSkillDoc(card) {
   const c = card || {};
   const name = writingSkillName(c);
   const td = cardTypeDef(c.type || '');
-  const oneLine = String(c.oneLine || '').replace(/\s+/g, ' ').trim() || (td.label + '：' + name);
+  // description 是技能被 AI 选中的唯一依据（agents 看它决定要不要用这个技能），
+  //   所以优先用卡头 oneLine，**其次取正文首行**（剥掉 `##` 标题符），最后才退回「类型：卡名」。
+  //   ★ 卡头没写 oneLine 时若直接退回类型名，生成的技能描述就是「人物：张三」——
+  //     对 AI 等于没有信息（走查实测第一版就是这样，属真实缺陷不是口味问题）。
+  const firstBodyLine = String(c.body || '')
+    .split('\n')
+    .map((x) => x.trim())
+    .filter((x) => x && !/^#{1,6}\s/.test(x))          // 标题行不是「一句话摘要」，跳过
+    .map((x) => x.replace(/^[-*+]\s+/, '').replace(/\s+/g, ' ').trim())[0] || '';
+  let oneLine = String(c.oneLine || '').replace(/\s+/g, ' ').trim();
+  if (!oneLine) oneLine = firstBodyLine ? (td.label + '：' + firstBodyLine) : (td.label + '：' + name);
+  oneLine = Array.from(oneLine).slice(0, 80).join('');   // frontmatter 一行装得下，且 E7 钉单行
   const fm = [
     '---',
     'name: ' + name,

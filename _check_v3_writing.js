@@ -257,6 +257,16 @@ function eStaticSection() {
   const weird = sdoc({ name: 'a/b:c*d', type: 'character', body: 'x' }) || {};
   ok(typeof weird.name === 'string' && !/[\\/:*?"<>|]/.test(weird.name) && weird.name.length > 0,
     'E8 卡名净化成安全目录名（不净化 = 写到别的目录去）', String(weird.name));
+
+  // ★ E9 走查实测出来的真缺陷：卡头没写 oneLine 时描述退化成「人物：张三」——
+  //   description 是 AI 选技能的唯一依据，退化成类型名等于没写。有正文就该取正文首行。
+  const descOf = (x) => String(String((sdoc(x) || {}).text || '').split('\n')[2] || '');
+  const noOne = descOf({ name: '沈砚舟', type: 'character', body: '## 外貌\n瘦高，左眉有道旧疤。\n' });
+  const withOne = descOf({ name: '沈砚舟', type: 'character', oneLine: '剑修，话少。', body: '## 外貌\n瘦高。\n' });
+  ok(noOne.indexOf('瘦高') >= 0 && noOne.indexOf('#') < 0,
+    'E9 \u2605\u2605 卡头没写 oneLine → description 取正文首行（剥掉 ## 标题符），不退化成「类型：卡名」', noOne);
+  ok(withOne.indexOf('剑修') >= 0 && withOne.indexOf('瘦高') < 0,
+    'E9b 卡头写了 oneLine → 以卡头为准（正文首行不抢）', withOne);
 }
 
 // ==========================================================================
