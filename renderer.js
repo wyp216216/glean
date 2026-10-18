@@ -13446,6 +13446,9 @@ function clipTableToMd(tbl) {
 /** HTML → Markdown（表格/代码块先摘出，再走块级与行内替换，最后剥剩余标签） */
 function htmlToMd(html) {
   let s = String(html == null ? '' : html);
+  // ★ 整段 <head> 先摘掉：剪贴板里可能带 <head>（命令面板走系统剪贴板读整页），
+  //   不摘则 <title> 的文字会漏进正文首行（标签被剥、文字留下）。
+  s = s.replace(/<head(\s[^>]*)?>[\s\S]*?<\/head>/gi, '');
   s = s.replace(/<!--[\s\S]*?-->/g, '');
   s = s.replace(/<(script|style|noscript|svg|iframe)[\s\S]*?<\/\1>/gi, '');
 
@@ -13457,14 +13460,23 @@ function htmlToMd(html) {
     const inner = m.replace(/^<pre[^>]*>/i, '').replace(/<\/pre>$/i, '').replace(/<[^>]+>/g, '');
     return stash('```\n' + clipUnescape(inner).replace(/^\n+|\n+$/g, '') + '\n```');
   });
+  // 有序列表先单独编号：<li> 的通用映射只产出「- 」，会把「第几步」的顺序语义丢掉。
+  // 只处理 <ol> 内的 <li>，行内标签留给后面的行内替换（粗斜/链接照旧生效）。
+  s = s.replace(/<ol(\s[^>]*)?>([\s\S]*?)<\/ol>/gi, (m, attr, inner) => {
+    const lis = inner.match(/<li(\s[^>]*)?>[\s\S]*?<\/li>/gi) || [];
+    if (!lis.length) return inner;
+    const out = lis.map((li, n) => (n + 1) + '. ' + li.replace(/^<li(\s[^>]*)?>/i, '').replace(/<\/li>$/i, '').trim());
+    return '\n\n' + out.join('\n') + '\n\n';
+  });
 
-  // 块级 → 换行 / 前缀
+  // 块级 → 空行分段（段间一律空行；列表项之间的空行在收口处再压掉，
+  // 否则「标题 + 段落」会粘成一行，渲染器认不出段落）
   s = s.replace(/<br\s*\/?>/gi, '\n');
-  s = s.replace(/<\/(p|div|section|article|header|footer|h[1-6]|li|blockquote|tr|ul|ol|figure|figcaption|dd|dt)>/gi, '\n');
-  s = s.replace(/<(h[1-6])(\s[^>]*)?>/gi, (m, tag) => '\n' + new Array(Math.min(3, Number(tag[1])) + 1).join('#') + ' ');
+  s = s.replace(/<\/(p|div|section|article|header|footer|h[1-6]|li|blockquote|tr|ul|ol|figure|figcaption|dd|dt)>/gi, '\n\n');
+  s = s.replace(/<(h[1-6])(\s[^>]*)?>/gi, (m, tag) => '\n\n' + new Array(Math.min(3, Number(tag[1])) + 1).join('#') + ' ');
   s = s.replace(/<li(\s[^>]*)?>/gi, '\n- ');
-  s = s.replace(/<blockquote(\s[^>]*)?>/gi, '\n> ');
-  s = s.replace(/<hr\s*\/?>/gi, '\n---\n');
+  s = s.replace(/<blockquote(\s[^>]*)?>/gi, '\n\n> ');
+  s = s.replace(/<hr\s*\/?>/gi, '\n\n---\n\n');
 
   // 行内
   s = s.replace(/<(strong|b)(\s[^>]*)?>/gi, '**').replace(/<\/(strong|b)>/gi, '**');
@@ -13490,11 +13502,13 @@ function htmlToMd(html) {
   s = s.replace(/\n{3,}/g, '\n\n');
   // 列表项之间不留空行：`- 甲\n\n- 乙` 是「松散列表」（各级渲染器会给项包 <p>，
   // 与本编辑器里的观感不一致）；紧凑化不改 md 语义，剪藏产物更干净。
+  // ★ 只在**同一种列表**之间压：无序接有序必须留空行，否则两个列表会被读成一个。
   const clipRows = s.split('\n');
-  const isItem = (l) => /^\s*(?:[-*+] |\d+\. )/.test(l);
+  const listKind = (l) => (/^\s*\d+\. /.test(l) ? 'o' : (/^\s*[-*+] /.test(l) ? 'u' : ''));
   const tight = [];
   for (let i = 0; i < clipRows.length; i++) {
-    if (clipRows[i] === '' && isItem(tight[tight.length - 1] || '') && isItem(clipRows[i + 1] || '')) continue;
+    const prev = listKind(tight[tight.length - 1] || '');
+    if (clipRows[i] === '' && prev && prev === listKind(clipRows[i + 1] || '')) continue;
     tight.push(clipRows[i]);
   }
   return tight.join('\n').trim();
