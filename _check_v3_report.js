@@ -108,7 +108,8 @@ if (API) {
   // A6/A7 mtime 过滤：只留 (from, to] 内、剔二进制
   const picked = API.reportPickFiles(FLAT, w.from, w.to);
   const rels = picked.map((f) => f.rel).sort();
-  ok(rels.join(',') === ['正文/第1卷/001-楔子.md', '项目/项目计划.md', '设定/人物/林清越.md'].join(','),
+  const want = ['正文/第1卷/001-楔子.md', '项目/项目计划.md', '设定/人物/林清越.md'].sort();
+  ok(rels.join('|') === want.join('|'),
     'A6 ★★ reportPickFiles：7 天内 3 个文件（10 天前 / 200 天前的不入榜；mtime === now 的入榜）', rels.join(','));
   ok(picked.every((f) => !f.binary), 'A7 ★★ 二进制（PDF）不入改动清单（二进制没有「改动内容」可汇报）');
   // A8 边界：from 当天（严格早于 from）排除 —— 半开区间口径
@@ -249,9 +250,11 @@ section('D. 零新通道：不新增 IPC / 不新增 preload 键 / handle 保持
   ok(handles === 33, 'D1 ★★ ipcMain.handle( 计数保持 33（报告骨架走既有通道）', 'n=' + handles);
   const ui = region(R, UI_B, UI_E);
   const calls = (ui.match(/window\.api\.([A-Za-z0-9_]+)\(/g) || []).map((s) => s.replace(/window\.api\.|\($/g, ''));
-  const allowed = ['todoScan', 'readFile'];
+  // 只允许**既有**桥：todoScan（任务段）+ readFile（计划文件正文）+ createEntry/writeFile（用户点头后的另存）。
+  // 这条钉的是「不新开桥」—— 新增任何键名都会在这里红，因为 allowed 是白名单。
+  const allowed = ['todoScan', 'readFile', 'createEntry', 'writeFile'];
   const extra = calls.filter((c) => allowed.indexOf(c) < 0);
-  ok(extra.length === 0, 'D2 ★★ 报告 UI 只调既有桥（todoScan / readFile）；新开通道即破 handle 33',
+  ok(extra.length === 0, 'D2 ★★ 报告 UI 只调既有桥（todoScan / readFile / createEntry / writeFile）；新开通道即破 handle 33',
     extra.length ? '额外=' + extra.join(',') : 'ok');
   const pre = codeOnly(PRELOAD);
   ok(!/report/i.test(pre), 'D3 ★ 反向：preload 里零 report 相关键（不新建桥）');
@@ -301,7 +304,7 @@ section('E. 有牙自证（4 颗，变异锚互不共用）');
     return !/undefined/.test(md);
   };
   hasTeeth('A21 骨架拼出 undefined（字段名拼错）', A21, R,
-    patchRegion(R, PURE_B, PURE_E, (b) => repAll(b, 'input.libraryName', 'input.libraryNam')));
+    patchRegion(R, PURE_B, PURE_E, (b) => repAll(b, 'ri.libraryName', 'ri.libraryNam')));
 
   // C2：生成链路偷偷落盘（「绝不自动保存」被破坏）
   const C2 = (src) => {

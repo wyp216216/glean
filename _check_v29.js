@@ -140,7 +140,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   ok(/scanCheckboxLines\(/.test(M), 'scanCheckboxLines 抽取（待办视图与索引层共用同一段解析）');
   ok((M.match(/scanCheckboxLines\(/g) || []).length >= 3, 'scanCheckboxLines 被 todo:scan 与索引层共同调用',
     '调用点 ' + (M.match(/scanCheckboxLines\(/g) || []).length + ' 处');
-  ok(/scope: inSection \? 'meeting_todo_section' : 'body'/.test(M), 'scope 标记：待办小节内 = meeting_todo_section');
+  // ★ 批 7c 口径迁移：加了一层「计划任务段」——优先级 plan_task > meeting_todo_section > body。
+  //   三个语义层各归各位：计划文件的「## 任务」不是会议待办，日记正文的 checkbox 也不是。
+  ok(/scope: inTaskSection \? 'plan_task' : \(inSection \? 'meeting_todo_section' : 'body'\)/.test(M),
+    'scope 标记：计划任务段 = plan_task / 待办小节内 = meeting_todo_section / 其余 body（批 7c 三层）');
   ok(/TODO_SECTION_HEAD_RE = \/\^#\{1,6\}\\s\*\(待办\|待办事项\|Action\|TODO\)\/i/.test(M), '待办小节标题正则（含 Action / TODO）');
   ok(/TODO_DUE_RE = \/截止\\s\*\(\\d\{4\}-\\d\{2\}-\\d\{2\}\)\//.test(M), 'due_date 解析正则（写死口径）');
   ok(/const TODO_MENTION_RE = \/@\(\[\^\\s@/.test(M), '@责任人解析正则');
@@ -1019,8 +1022,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       const TYPE_IDS = ['diary', 'note', 'meeting', 'todo'];
 
       ok(loaded, 'renderer.js 在 vm 环境完整加载（真 renderer，不是静态锚）');
-      ok(railIds().join('/') === 'docs/recent/search/diary/note/meeting/todo/ai',
-        '★ v2.19 B1：rail 八标签顺序（v2.19.1 #6 起 recent 提到 docs 正下方；原 docs/search/…/recent/ai 口径随实现搬家）', railIds().join('/'));
+      // ★ 批 7c（REQ-2307）口径迁移：8 → 11（project / task / meetings 紧跟 todo、ai 收尾）
+      ok(railIds().join('/') === 'docs/recent/search/diary/note/meeting/todo/project/task/meetings/ai',
+        '★ v2.19 B1 + 批 7c：rail 11 标签顺序（工作族三标签相邻、ai 收尾）', railIds().join('/'));
       ok(TYPE_IDS.every((id) => !!railTab(id)),
         '★ 四类内容标签齐备（日记 / 摘抄 / 会议 / 待办；原 #type-dock 四行入口搬家到 rail）',
         TYPE_IDS.map((id) => !!railTab(id)).join(','));

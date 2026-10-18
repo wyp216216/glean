@@ -20,6 +20,10 @@ const outlinePaneEl = el('outline-pane');   // 大纲视图（四态）
 const cardwallPaneEl = el('cardwall-pane'); // 卡片墙（数据源 = flatFiles）
 // v3.0 批 6b（§5.3 / T-18）：关系图面板（同上，.pane 显隐族）
 const relPaneEl = el('rel-pane');           // 关系图（数据源 = 设定/ 子树扫库）
+// v3.0 批 7c（REQ-2307/2308）：工作族三面板（同 .pane 显隐族；内容由三个 render 函数填充）
+const projectPaneEl = el('project-pane');   // 项目工作台（计划文件 + 报告骨架）
+const taskPaneEl = el('task-pane');         // 任务视图（跨计划文件的任务段）
+const meetingsPaneEl = el('meetings-pane'); // 会议（工作台）：会议记录 + 行动项汇总
 const dirTextEl = el('dir-text');
 const btnRandom = el('btn-random');
 
@@ -769,32 +773,42 @@ for (const t of THEMES) THEME_MAP[t.id] = t;
 // collapse：场景初始侧栏折叠位——批 1 未拍板各场景取值，统一 null = 不接管（回落用户当前值），批 2/3 再填。
 const SCENE_DEFS = [
   { key: 'daily', label: '日常记录', family: 'life',
-    railOrder: ['diary', 'note', 'todo', 'docs', 'search', 'recent', 'ai'], railHidden: ['meeting'],
+    railOrder: ['diary', 'note', 'todo', 'docs', 'search', 'recent', 'ai'],
+    railHidden: ['meeting', 'project', 'task', 'meetings'],
     defaultTab: 'diary', typeKeys: ['diary', 'note', 'todo'], cardTypes: [], newDefault: 'diary',
     workbenchView: 'list', templateSet: 'daily', agent: '记录助手', theme: 'paper',
     officeOn: false, exportFormat: 'md', searchSort: 'mtime', collapse: null },
   { key: 'collect', label: '素材收集', family: 'life',
-    railOrder: ['note', 'docs', 'search', 'recent', 'ai'], railHidden: ['diary', 'meeting', 'todo'],
+    railOrder: ['note', 'docs', 'search', 'recent', 'ai'],
+    railHidden: ['diary', 'meeting', 'todo', 'project', 'task', 'meetings'],
     defaultTab: 'note', typeKeys: ['note', 'clip', 'tag'], cardTypes: [], newDefault: 'note',
     workbenchView: 'cardwall', templateSet: 'collect', agent: '采集助手', theme: 'paper',
     officeOn: false, exportFormat: 'md', searchSort: 'mtime', collapse: null },
   { key: 'office', label: '通用办公', family: 'work',
-    railOrder: ['meeting', 'docs', 'todo', 'search', 'recent', 'ai'], railHidden: ['diary', 'note'],
+    // ★ 批 7c：办公 = 工作总台 → protocol 三入口（project/task/meetings）都挂，紧跟 todo
+    railOrder: ['meeting', 'docs', 'todo', 'project', 'task', 'meetings', 'search', 'recent', 'ai'],
+    railHidden: ['diary', 'note'],
     defaultTab: 'meeting', typeKeys: ['meeting', 'doc', 'prd'], cardTypes: ['term', 'client'], newDefault: 'doc',
     workbenchView: 'list', templateSet: 'office', agent: '办公助手', theme: 'zhi',
     officeOn: true, exportFormat: 'docx', searchSort: 'mtime', collapse: null },
   { key: 'project', label: '项目管理', family: 'work',
-    railOrder: ['todo', 'docs', 'meeting', 'search', 'recent', 'ai'], railHidden: ['diary', 'note'],
+    // ★ 批 7c：项目管理场景挂 task（它本来就该有任务视图）。project 标签本身按裁决 B 暂不
+    //   self-reference（走查看效果再定；缺口已如实上报主理人）。
+    railOrder: ['todo', 'task', 'docs', 'meeting', 'search', 'recent', 'ai'],
+    railHidden: ['diary', 'note', 'project', 'meetings'],
     defaultTab: 'todo', typeKeys: ['milestone', 'task', 'stakeholder'], cardTypes: ['project', 'colleague'], newDefault: 'task',
     workbenchView: 'list', templateSet: 'project', agent: '项目助手', theme: 'zhi',
     officeOn: true, exportFormat: 'docx', searchSort: 'due', collapse: null },
   { key: 'conference', label: '会议跟踪', family: 'work',
-    railOrder: ['meeting', 'todo', 'docs', 'search', 'recent', 'ai'], railHidden: ['diary', 'note'],
+    // ★ 批 7c：会议聚合入口 meetings 与既有 meeting（会议周报）相邻并存（裁决 A：两个 id 两种语义）
+    railOrder: ['meeting', 'meetings', 'todo', 'docs', 'search', 'recent', 'ai'],
+    railHidden: ['diary', 'note', 'project', 'task'],
     defaultTab: 'meeting', typeKeys: ['minutes', 'action'], cardTypes: ['client', 'colleague', 'term'], newDefault: 'meeting',
     workbenchView: 'list', templateSet: 'conference', agent: '会议助手', theme: 'zhi',
     officeOn: true, exportFormat: 'md', searchSort: 'meetingDate', collapse: null },
   { key: 'write', label: '长篇创作', family: 'create',
-    railOrder: ['docs', 'note', 'search', 'recent', 'ai'], railHidden: ['diary', 'meeting', 'todo'],
+    railOrder: ['docs', 'note', 'search', 'recent', 'ai'],
+    railHidden: ['diary', 'meeting', 'todo', 'project', 'task', 'meetings'],
     defaultTab: 'docs', typeKeys: ['chapter', 'character', 'setting'], cardTypes: ['character', 'faction', 'location', 'item'], newDefault: 'chapter',
     workbenchView: 'outline', templateSet: 'write', agent: '责编', theme: 'mo',
     officeOn: false, exportFormat: 'docx', searchSort: 'chapterOrder', collapse: null },
@@ -1689,6 +1703,336 @@ function renderCardwall() {
   cardwallPaneEl.appendChild(grid);
 }
 /* V3_CARDWALL_END */
+/* V3_REPORT_PURE_BEGIN */
+// ===== v3.0 批 7c（REQ-2308 报告骨架）：纯函数区 =====
+// 纪律：本区**零 DOM、零 IPC、零 fs**（门禁 _check_v3_report.js A 段沙箱实跑，纯 Node 可跑）。
+//   输入一律由调用方给（flat / todoItems / nowMs），本区不读全局、不取时间 —— 否则沙箱跑不动，
+//   断言只能退化成「看源码形状」，那是最弱的一种验法。
+const REPORT_RANGES = [
+  { key: 'week', label: '本周', days: 7 },
+  { key: 'month', label: '本月', days: 30 },
+];
+
+// 区间：半开区间 (from, to] —— to = now（「到此刻为止」，今天刚改的文件必须入榜），from = now − N 天。
+function reportWindow(rangeKey, nowMs) {
+  const now = (typeof nowMs === 'number' && isFinite(nowMs)) ? nowMs : Date.now();
+  const hit = REPORT_RANGES.find((r) => r.key === rangeKey);
+  const def = hit || REPORT_RANGES[0]; // 未知区间归一为 week（不返回 undefined / 不空窗）
+  return { key: def.key, label: def.label, days: def.days, from: now - def.days * 24 * 3600 * 1000, to: now };
+}
+
+// 改动清单：flat（tree:list 的 flat）按 mtime 落在区间内过滤，剔除二进制；最新在前。
+//   ★ 不重扫库：只吃入参 flat（D-63 对账的成立前提 = 只从 flat 取，不虚构文件）。
+function reportPickFiles(flat, from, to) {
+  const out = [];
+  for (const f of (Array.isArray(flat) ? flat : [])) {
+    if (!f || !f.rel || f.binary) continue;
+    if (!(f.mtime > from && f.mtime <= to)) continue;
+    out.push({ rel: f.rel, title: f.title || f.name || f.rel, mtime: f.mtime, size: f.size || 0 });
+  }
+  out.sort((a, b) => (b.mtime - a.mtime) || a.rel.localeCompare(b.rel, 'zh'));
+  return out;
+}
+
+// 计划任务段：只收 scope = plan_task（主进程 scanCheckboxLines 标注，见批 7c main.js 扩展）。
+//   ★ 不混 body 待办与会议待办：日记里的 checkbox 不是「项目任务」。
+function reportPickTasks(todoItems) {
+  const out = [];
+  for (const it of (Array.isArray(todoItems) ? todoItems : [])) {
+    if (!it || !it.text) continue;
+    const isPlan = (it.scope === 'plan_task');
+    if (!isPlan) continue;
+    out.push({
+      rel: it.rel, text: it.text, done: !!it.done,
+      dueDate: it.dueDate || '', fileTitle: it.fileTitle || it.rel,
+    });
+  }
+  // 未完成在前；同组内保持「文件 + 原文顺序」（稳定排序：只比 done，其余不动）
+  out.sort((a, b) => (a.done === b.done ? 0 : (a.done ? 1 : -1)));
+  return out;
+}
+
+function reportFmtDay(ms) {
+  const d = new Date(ms);
+  const p2 = (n) => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate());
+}
+
+// 骨架文本：只拼、不落盘。每个文件都写成 `行内代码`（可复制 / 可搜索 / 可被 D-63 对账反解）。
+function buildReportSkeleton(input) {
+  const ri = input || {};
+  const files = Array.isArray(ri.files) ? ri.files : [];
+  const tasks = Array.isArray(ri.tasks) ? ri.tasks : [];
+  const planRels = Array.isArray(ri.planRels) ? ri.planRels : [];
+  const rangeLabel = String(ri.rangeLabel || '本周');
+  const out = [];
+  out.push('# 项目报告（' + rangeLabel + '）');
+  out.push('');
+  out.push('> 库：' + ri.libraryName + ' ｜ 区间：' + reportFmtDay(ri.from) + ' ~ ' + reportFmtDay(ri.to)
+    + ' ｜ 生成于 ' + reportFmtDay(ri.nowMs));
+  out.push('> ★ 这是**骨架**：只列事实，结论要你自己写。内容确认后另存，不会自动保存。');
+  out.push('');
+  out.push('## 一、' + rangeLabel + '改动（' + files.length + ' 个文件）');
+  out.push('');
+  if (files.length) {
+    for (const f of files) {
+      const day = f.mtime ? reportFmtDay(f.mtime) : '';
+      out.push('- `' + f.rel + '`' + (day ? '（' + day + '）' : ''));
+    }
+  } else {
+    out.push('_（这段时间没有改动 —— 骨架仍可用于补写人工内容）_');
+  }
+  out.push('');
+  const undone = tasks.filter((t) => !t.done).length;
+  out.push('## 二、计划任务（未完成 ' + undone + ' / 共 ' + tasks.length + '）');
+  out.push('');
+  if (tasks.length) {
+    for (const t of tasks) {
+      out.push('- [' + (t.done ? 'x' : ' ') + '] ' + t.text + ' —— `' + t.rel + '`'
+        + (t.dueDate ? '（截止 ' + t.dueDate + '）' : ''));
+    }
+  } else {
+    out.push('_（计划文件里还没有任务段 —— 在计划文档的「## 任务」下写 `- [ ] 条目` 即可）_');
+  }
+  out.push('');
+  out.push('## 三、结论与下一步');
+  out.push('');
+  out.push('- （待填：这段时间做成了什么 / 卡在哪 / 下周打算）');
+  if (planRels.length) {
+    out.push('');
+    out.push('## 附：本库计划文件（' + planRels.length + '）');
+    out.push('');
+    for (const rel of planRels) out.push('- `' + rel + '`');
+  }
+  out.push('');
+  return out.join('\n');
+}
+/* V3_REPORT_PURE_END */
+/* V3_REPORT_UI_BEGIN */
+// ===== v3.0 批 7c：报告骨架 —— UI 层（数据装配 + 草稿态 + 用户点头才落盘）=====
+// ★ 「提示 + 生成」原则：genReportSkeleton 只生成文本并放进编辑器，**零写盘**；
+//   落盘只发生在 saveReportDraftAs()（用户按 Ctrl+S 并填了文件名之后）。
+let reportDraft = null;              // 非 null = 编辑器里正放着一份**未落盘**的报告骨架
+let reportTodoCache = { at: 0, items: [] };
+
+async function loadReportTodos(force) {
+  const now = Date.now();
+  if (!force && (now - reportTodoCache.at) < 15000) return reportTodoCache.items;
+  let items = [];
+  try {
+    const r = await window.api.todoScan({ libraryId: activeLibId });
+    items = (r && Array.isArray(r.items)) ? r.items : [];
+  } catch (_) { items = []; }
+  reportTodoCache = { at: now, items: items };
+  return items;
+}
+function reportPlanTaskItems() { return reportTodoCache.items.filter((x) => x && x.scope === 'plan_task'); }
+function reportMeetingTaskItems() { return reportTodoCache.items.filter((x) => x && x.scope === 'meeting_todo_section'); }
+function reportPlanRels() {
+  const seen = [];
+  for (const it of reportPlanTaskItems()) if (seen.indexOf(it.rel) < 0) seen.push(it.rel);
+  return seen;
+}
+function reportPaneItem(title, sub, onOpen) {
+  const row = document.createElement('div');
+  row.className = 'item';
+  row.setAttribute('role', 'button');
+  row.tabIndex = 0;
+  const t = document.createElement('div');
+  t.className = 't';
+  t.textContent = title;
+  row.appendChild(t);
+  if (sub) {
+    const d = document.createElement('div');
+    d.className = 'd';
+    d.textContent = sub;
+    row.appendChild(d);
+  }
+  const go = () => { try { onOpen(); } catch (_) { } };
+  row.addEventListener('click', go);
+  row.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); go(); } });
+  return row;
+}
+
+// —— 项目工作台（项目标签）：计划文件 + 报告骨架入口 ——
+function renderProjectPane() {
+  if (!projectPaneEl) return;
+  const flat = Array.isArray(flatFiles) ? flatFiles : [];
+  projectPaneEl.textContent = '';
+  const bar = document.createElement('div');
+  bar.className = 'outline-bar';
+  const tip = document.createElement('span');
+  tip.className = 'outline-tip';
+  tip.textContent = '项目工作台';
+  bar.appendChild(tip);
+  projectPaneEl.appendChild(bar);
+
+  const card = document.createElement('div');
+  card.className = 'rp-card';
+  const h = document.createElement('div');
+  h.className = 'rp-h';
+  h.textContent = '报告骨架';
+  card.appendChild(h);
+  const row = document.createElement('div');
+  row.className = 'rp-row';
+  const sel = document.createElement('select');
+  sel.className = 'rp-range';
+  for (const r of REPORT_RANGES) {
+    const o = document.createElement('option');
+    o.value = r.key;
+    o.textContent = r.label;
+    sel.appendChild(o);
+  }
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'primary rp-gen';
+  btn.textContent = '生成骨架';
+  btn.addEventListener('click', () => { genReportSkeleton(sel.value); });
+  row.appendChild(sel);
+  row.appendChild(btn);
+  card.appendChild(row);
+  const note = document.createElement('div');
+  note.className = 'rp-note';
+  note.textContent = '只列事实（改动清单 + 计划任务），生成后进编辑器、不自动保存；确认后按 Ctrl+S 另存。';
+  card.appendChild(note);
+  projectPaneEl.appendChild(card);
+
+  const plans = reportPlanRels();
+  const head = document.createElement('div');
+  head.className = 'outline-bar';
+  const ht = document.createElement('span');
+  ht.className = 'outline-tip';
+  ht.textContent = '计划文件 ' + plans.length;
+  head.appendChild(ht);
+  projectPaneEl.appendChild(head);
+
+  if (!plans.length) {
+    const empty = document.createElement('div');
+    empty.className = 'empty-tip';
+    empty.textContent = '还没有计划文件 —— 用「项目计划」或「迭代计划」模板建一份，任务写在「## 任务」下，这里与报告骨架都会自动带上。';
+    projectPaneEl.appendChild(empty);
+    return;
+  }
+  for (const rel of plans) {
+    const hit = flat.find((f) => f && f.rel === rel);
+    const title = (hit && (hit.title || hit.name)) || rel;
+    projectPaneEl.appendChild(reportPaneItem(title, rel, () => openFile(rel)));
+  }
+}
+
+// —— 任务视图（任务标签）：跨计划文件的任务段 ——
+function renderTaskPane() {
+  if (!taskPaneEl) return;
+  taskPaneEl.textContent = '';
+  const planTask = reportPlanTaskItems();
+  const bar = document.createElement('div');
+  bar.className = 'outline-bar';
+  const tip = document.createElement('span');
+  tip.className = 'outline-tip';
+  const undone = planTask.filter((x) => !x.done).length;
+  tip.textContent = '计划任务 ' + planTask.length + ' 项（未完成 ' + undone + '）';
+  bar.appendChild(tip);
+  taskPaneEl.appendChild(bar);
+  if (!planTask.length) {
+    const empty = document.createElement('div');
+    empty.className = 'empty-tip';
+    empty.textContent = '还没有计划任务 —— 在计划文档的「## 任务」下写 `- [ ] 条目`，这里会自动汇总（与报告骨架同源）。';
+    taskPaneEl.appendChild(empty);
+    return;
+  }
+  for (const t of planTask) {
+    const sub = (t.done ? '已完成' : '未完成') + ' · ' + (t.fileTitle || t.rel)
+      + (t.dueDate ? ' · 截止 ' + t.dueDate : '');
+    taskPaneEl.appendChild(reportPaneItem((t.done ? '✓ ' : '· ') + t.text, sub, () => openFile(t.rel)));
+  }
+}
+
+// —— 会议（工作台）：会议记录 + 行动项汇总 ——
+function renderMeetingsPane() {
+  if (!meetingsPaneEl) return;
+  meetingsPaneEl.textContent = '';
+  const flat = Array.isArray(flatFiles) ? flatFiles : [];
+  const docs = flat.filter((f) => f && !f.binary && /会议/.test(String(f.title || f.name || '')));
+  const meetingTaskItems = reportMeetingTaskItems();
+
+  const bar = document.createElement('div');
+  bar.className = 'outline-bar';
+  const tip = document.createElement('span');
+  tip.className = 'outline-tip';
+  tip.textContent = '行动项 ' + meetingTaskItems.length + ' 项（未完成 '
+    + meetingTaskItems.filter((x) => !x.done).length + '）· 会议记录 ' + docs.length + ' 篇';
+  bar.appendChild(tip);
+  meetingsPaneEl.appendChild(bar);
+
+  for (const t of meetingTaskItems) {
+    const sub = (t.done ? '已完成' : '未完成') + ' · ' + (t.fileTitle || t.rel)
+      + (t.dueDate ? ' · 截止 ' + t.dueDate : '');
+    meetingsPaneEl.appendChild(reportPaneItem((t.done ? '✓ ' : '· ') + t.text, sub, () => openFile(t.rel)));
+  }
+  for (const f of docs) {
+    const sub = [String(f.dirRel || ''), reportFmtDay(f.mtime || 0)].filter(Boolean).join(' · ');
+    meetingsPaneEl.appendChild(reportPaneItem(f.title || f.name || f.rel, sub, () => openFile(f.rel)));
+  }
+  if (!meetingTaskItems.length && !docs.length) {
+    const empty = document.createElement('div');
+    empty.className = 'empty-tip';
+    empty.textContent = '这里还没有会议记录 —— 会议文档里的 check-box 会汇总到这里（与待办视图同源，不额外扫描）。';
+    meetingsPaneEl.appendChild(empty);
+  }
+}
+
+// —— 生成骨架：只进编辑器，绝不落盘 ——
+async function genReportSkeleton(rangeKey) {
+  const win = reportWindow(rangeKey, Date.now());
+  const flat = Array.isArray(flatFiles) ? flatFiles : [];
+  const todos = await loadReportTodos(true);
+  const files = reportPickFiles(flat, win.from, win.to);
+  const tasks = reportPickTasks(todos);
+  const lib = libraries.find((l) => l.id === activeLibId) || null;
+  const text = buildReportSkeleton({
+    libraryName: (lib && lib.name) || '当前库',
+    rangeLabel: win.label, rangeKey: win.key,
+    from: win.from, to: win.to, nowMs: Date.now(),
+    files: files, tasks: tasks, planRels: reportPlanRels(),
+  });
+  openReportDraft(text, win.label);
+}
+
+// 草稿态：清 currentRel（草稿不属于任何文件 —— 否则 Ctrl+S 会把骨架写进上一份文档！）
+function openReportDraft(text, label) {
+  reportDraft = String(text == null ? '' : text);
+  currentRel = '';
+  currentRaw = '';
+  dirty = true;
+  if (editorEl) editorEl.value = reportDraft;
+  try { if (cm && typeof cm.setValue === 'function') cm.setValue(reportDraft); } catch (_) { }
+  statusDirtyEl.classList.remove('hidden');
+  updateStatus();
+  toast('报告骨架已生成（' + String(label || '本周') + '）—— 未保存；确认后按 Ctrl+S 另存');
+}
+
+// —— 用户点头才落盘：问名字 → 建文件 → 写入 → 打开 ——
+async function saveReportDraftAs() {
+  const text = reportDraft;
+  if (text == null) return false;
+  const suggested = '项目报告-' + reportFmtDay(Date.now());
+  const asked = await askText('保存报告骨架', suggested, '骨架将保存为「报告」目录下的 md 文档');
+  if (!asked) return false;
+  const name = String(asked).replace(/[\\/:*?"<>|]/g, '-').replace(/\.(md|markdown|txt)$/i, '').trim();
+  if (!name) { toast('文件名不能为空', true); return false; }
+  const dirRel = '报告';
+  try { await window.api.createEntry('', dirRel, 'dir'); } catch (_) { /* 已存在即忽略 */ }
+  const made = await window.api.createEntry(dirRel, name, 'file');
+  if (!made || !made.ok) { toast('保存失败：' + ((made && made.error) || '未知错误'), true); return false; }
+  const w = await window.api.writeFile(made.rel, text);
+  if (!w || !w.ok) { toast('保存失败：' + ((w && w.error) || '未知错误'), true); return false; }
+  reportDraft = null;
+  dirty = false;
+  await openFile(made.rel);
+  toast('已保存 ' + made.rel);
+  return true;
+}
+/* V3_REPORT_UI_END */
 /* V3_RELATIONS_BEGIN */
 // ===== v3.0 批 6b（REQ-2206 转换链六步 / REQ-2207 边分三层；基线 §5.3）：关系图 —— 纯函数区 =====
 // 纪律：本区**零 DOM、零 IPC、零 fs**。输入 = 已切好的卡 [{name, rel, type, line, bodyLine, body}]，
@@ -7627,6 +7971,8 @@ function sequence() {
  *   用户主动打开（点条目 / prev-next / 新建 / 随机 / 右键打开…）一律不传，默认让位（§E3 边界 1）。
  */
 async function openFile(rel, keepOverview) {
+  // v3.0 批 7c（REQ-2308）：打开真实文档 = 离开报告草稿态（否则 Ctrl+S 会把骨架写进该文档）。
+  if (reportDraft != null) reportDraft = null;
   // v3.0 批 4（REQ-2013）：PDF 等二进制只读文件 → 交系统默认程序打开，绝不进编辑器/阅读区。
   //   放在唯一收口点：树点击 / 列表点击 / wikilink / 最近文档 / CLI --open-rel 全都经这里。
   if (/\.pdf$/i.test(String(rel || ''))) {
@@ -7910,7 +8256,12 @@ editorEl.addEventListener('keyup', () => {
 });
 
 async function save() {
-  if (!currentRel) return false;
+  if (!currentRel) {
+    // v3.0 批 7c（REQ-2308）：报告骨架草稿态 —— 用户按 Ctrl+S 就是「我确认了，存吧」。
+    //   ★ 不许静默 return false（用户会以为保存了）；走另存（先问名字再落盘）。
+    if (reportDraft != null) return await saveReportDraftAs();
+    return false;
+  }
   if (!isWritable()) return true;
   const res = await window.api.writeFile(currentRel, editorEl.value);
   if (!res.ok) {
@@ -16941,6 +17292,11 @@ let recentPaneShown = false; // 进入 recent 档的边沿判定（仅在 T1→T
 //   #recent-pane 同级，见 index.html v2.18 M11 注释）。承接原挂 #modal-body 的 #res-panel。
 //   显隐唯一真源 = applySideTab()（按 settings.sideTab 五路互斥）。
 const aiResPaneEl = el('ai-res-pane');
+// v3.0 批 7c（REQ-2307）：工作族三档的边沿判定（同 search / recent / ai 范式 —— 每次 applySideTab
+//   都重渲会白烧 IO 并抢焦点；只在「进入该档」的边沿渲一次）。容器常量在上方统一区声明。
+let projectPaneShown = false;
+let taskPaneShown = false;
+let meetingsPaneShown = false;
 // v2.18 M2：rail 顶部库切换入口的库列表浮层（#rail-lib 点击弹出；与 #doc-peek 同族）
 const libPeekEl = el('rail-lib-peek');
 // v2.18 M2：rail 键盘激活的**显式来源标志**（R1 焦点还原）——onRailKeydown 的 Enter/Space 分支置 true，
@@ -16977,6 +17333,13 @@ const RAIL_TABS = [
   { id: 'note', glyph: '\u275D', icon: 'quote', title: '摘抄笔记（点击展开 / 收起侧栏）' },
   { id: 'meeting', glyph: '\u2630', icon: 'calendar', title: '会议周报（点击展开 / 收起侧栏）' },
   { id: 'todo', glyph: '\u2611', icon: 'check-box', title: '待办事项（点击展开 / 收起侧栏）' },
+  // ★ 批 7c（REQ-2307）工作族三标签：紧跟 todo、ai 收尾（顺序即契约，_check_v3_rail11.js A2 钉住）。
+  //   ★ 为什么 meetings 不复用既有 meeting（裁决 A）：meeting 是「四类内容视图」之一的文档类型
+  //     （会议周报），而这里是**工作族聚合入口**（会议记录 + 行动项汇总）。两种语义挤一个 id，
+  //     门禁与用户都分不清 —— 故另立 meetings，title 里带「工作台」字样自证身份。
+  { id: 'project', glyph: '\u25A3', icon: 'progress', title: '项目（项目工作台：计划层 + 报告骨架；点击展开 / 收起侧栏）' },
+  { id: 'task', glyph: '\u2691', icon: 'check-list', title: '任务（跨计划文件的任务清单；点击展开 / 收起侧栏）' },
+  { id: 'meetings', glyph: '\u2637', icon: 'calendar-stack', title: '会议（工作台）（会议记录 + 行动项汇总；点击展开 / 收起侧栏）' },
   // v2.18 M11（V18-09 二期 · T6）：AI 资源（Skill / MCP）从 #modal-body 迁入 rail 侧栏。
   //   ★ glyph \u2699（⚙ 齿轮）与顶排 #ai-cfg 的 ⚙ 同族但**不同元素**（此处是 rail 标签，标题明确「AI 资源」）。
   { id: 'ai', glyph: '\u2699', icon: 'spark', title: 'AI 资源（AI 技能库 / MCP 连接器；点击展开 / 收起侧栏）' },
@@ -16984,11 +17347,12 @@ const RAIL_TABS = [
 /* V219_B1B_RAILTABS_END */
 /* V3_SCENE_SWITCH_BEGIN */
 // ===== v3.0 批 2（REQ-2004~2007）：场景切换交互（胶囊 / 面板 / 临时态 / 六拍 / 切库跟随）=====
-// ★ 池子纪律：RAIL_TABS **保持 8 项不动**（3 处 === 8 门禁前提）；场景只决定「渲染哪些 + 什么顺序」，
+// ★ 池子纪律（批 7c 更新）：RAIL_TABS **11 项**（原 8 项 + 工作族 project/task/meetings）；
+//   场景只决定「渲染哪些 + 什么顺序」，
 //   隐藏 = 渲染时过滤（railTabsForRender），绝不删数组项、绝不重赋值。
 // ★ 分层：纯函数（sceneRailTabIds / sceneSwitchTarget / sceneRailPreviewLine / sceneRailDiffSummary）
 //   与副作用（applyScene / buildScenePill / openScenePanel）分离 —— 纯函数可直接沙箱实跑（门禁 I 段）。
-const RAIL_SHORT_LABELS = { docs: '文档', recent: '最近', search: '搜索', diary: '日记', note: '摘抄', meeting: '会议', todo: '待办', ai: 'AI' };
+const RAIL_SHORT_LABELS = { docs: '文档', recent: '最近', search: '搜索', diary: '日记', note: '摘抄', meeting: '会议', todo: '待办', project: '项目', task: '任务', meetings: '会议台', ai: 'AI' };
 // 场景胶囊短名（48px rail 内放不下全名；面板仍用 SCENE_DEFS 全名）
 const SCENE_SHORT_LABELS = { daily: '日常', collect: '素材', office: '办公', project: '项目', conference: '会议', write: '创作' };
 // 六拍第 6 拍：撤销窗口 5s（远超 toast 默认 3s，故 toastAction 会撤原计时重挂）
@@ -18063,12 +18427,23 @@ function applySideTab() {
   const isRecent = settings.sideTab === 'recent';
   // v2.18 M11（V18-09 二期 · T6）：第五路 ai（AI 资源面板）。
   const isAi = settings.sideTab === 'ai';
+  // v3.0 批 7c（REQ-2307）：工作族三档（project / task / meetings）——
+  //   ★ 三档都**不是内容类型**（不走 enterTypeView，不污染 currentType），各显各的面板。
+  const isProject = settings.sideTab === 'project';
+  const isTask = settings.sideTab === 'task';
+  const isMeetings = settings.sideTab === 'meetings';
   document.body.classList.toggle('side-tab-search', isSearch);
   document.body.classList.toggle('side-tab-recent', isRecent);
   document.body.classList.toggle('side-tab-ai', isAi);
+  document.body.classList.toggle('side-tab-project', isProject);
+  document.body.classList.toggle('side-tab-task', isTask);
+  document.body.classList.toggle('side-tab-meetings', isMeetings);
   if (searchPaneEl) searchPaneEl.classList.toggle('hidden', !isSearch);
   if (recentPaneEl) recentPaneEl.classList.toggle('hidden', !isRecent);
   if (aiResPaneEl) aiResPaneEl.classList.toggle('hidden', !isAi);
+  if (projectPaneEl) projectPaneEl.classList.toggle('hidden', !isProject);
+  if (taskPaneEl) taskPaneEl.classList.toggle('hidden', !isTask);
+  if (meetingsPaneEl) meetingsPaneEl.classList.toggle('hidden', !isMeetings);
   // 仅在「进入搜索档」的边沿重渲结果（切库 / 数据变化后重新进入时取新数据；切回 T1 不重跑）
   if (isSearch && !searchPaneShown) renderSearchPane();
   searchPaneShown = isSearch;
@@ -18077,6 +18452,13 @@ function applySideTab() {
   recentPaneShown = isRecent;
   // v2.18 M11（T6）：同款边沿守卫 —— 进入 ai 档时确保资源面板内容已注入（首次进入时仅 skill 页签按需建）。
   if (isAi && aiResPaneEl && !aiResPaneEl.querySelector('#res-panel')) ensureAiResPanel();
+  // v3.0 批 7c（REQ-2307）：工作族三档同款边沿守卫（进入才渲一次；切回不重跑）
+  if (isProject && !projectPaneShown) renderProjectPane();
+  projectPaneShown = isProject;
+  if (isTask && !taskPaneShown) renderTaskPane();
+  taskPaneShown = isTask;
+  if (isMeetings && !meetingsPaneShown) renderMeetingsPane();
+  meetingsPaneShown = isMeetings;
   /* V219_B1B_SIDETAB_BEGIN */
   // 八路分发（档位副作用）——面板显隐已在上方按三档 body class 收口，此处只做「切档时该做的事」：
   //   四类内容标签（3–6 路）走 enterTypeView（唯一入口）预置 view = key；其余路无额外副作用。
@@ -18095,6 +18477,14 @@ function applySideTab() {
     case 'recent': // 7 最近：上方 isRecent 已收口
       break;
     case 'ai': // 8 AI 资源：上方 isAi 已收口
+      break;
+    // ★ 批 7c（REQ-2307）工作族三档：面板显隐与边沿渲染已在上方收口，
+    //   这里**不许**走 enterTypeView（它们不是内容类型，会把 currentType 改成不存在的类型）。
+    case 'project': // 9 项目工作台（计划文件 + 报告骨架）
+      break;
+    case 'task': // 10 任务视图（跨计划文件任务段）
+      break;
+    case 'meetings': // 11 会议（工作台）：会议记录 + 行动项汇总
       break;
     default:
       break;

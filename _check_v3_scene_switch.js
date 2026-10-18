@@ -319,15 +319,15 @@ section('I. 沙箱实跑：applyScene 各路径（silent / toast / temp / undo /
   S = baseSettings();
   X = makeSwitchSandbox(R, { RAIL_TABS: inj, settings: S, libraries: libs(), activeLibId: 'L1' });
   if (X) X.applyScene('collect', { silent: true });
-  ok(inj.length === 8, '★ 切换后注入池子仍 8 项（渲染时过滤，不改数组）', 'n=' + inj.length);
+  ok(inj.length === 11, '★ 切换后注入池子仍 11 项（渲染时过滤，不改数组；批 7c：8 → 11）', 'n=' + inj.length);
 
-  // I8 ★ 迁移策略（D-76）：老库（投影补了 scene:'daily' 但无 sceneDeclared）→ 全量 8 标签，
+  // I8 ★ 迁移策略（D-76）：老库（投影补了 scene:'daily' 但无 sceneDeclared）→ 全量 11 标签，
   //    显式声明的库 → 场景过滤；老库 + 临时切 → 过滤生效（用户显式动作不等库声明）
   S = baseSettings();
   const oldLib = () => [{ id: 'L1', name: '老库', path: '/x', scene: 'daily' }]; // 投影补值，未声明
   X = makeSwitchSandbox(R, { RAIL_TABS: TABS8, settings: S, libraries: oldLib(), activeLibId: 'L1' });
   const r8 = X ? X.railTabsForRender() : null;
-  ok(r8 && r8.length === 8, '★ 老库（无 sceneDeclared）→ 8 标签全量，升级不静默少标签',
+  ok(r8 && r8.length === 11, '★ 老库（无 sceneDeclared）→ 11 标签全量，升级不静默少标签',
     r8 ? r8.map((t) => t.id).join(',') : '沙箱失败');
   const newLib = () => [{ id: 'L1', name: '新库', path: '/x', scene: 'collect', sceneDeclared: true }];
   X = makeSwitchSandbox(R, { RAIL_TABS: TABS8, settings: S, libraries: newLib(), activeLibId: 'L1' });
@@ -339,7 +339,7 @@ section('I. 沙箱实跑：applyScene 各路径（silent / toast / temp / undo /
   const r5b = X ? X.railTabsForRender() : null;
   ok(r5b && r5b.length === 5, '★ 老库 + 临时切 collect → 过滤生效（临时态优先于声明位）',
     r5b ? r5b.map((t) => t.id).join(',') : '沙箱失败');
-  ok(r8 && r5b && r8.length === 8 && r5b.length === 5, '★ 同一函数两种库两种结果（声明位真的在起作用）');
+  ok(r8 && r5b && r8.length === 11 && r5b.length === 5, '★ 同一函数两种库两种结果（声明位真的在起作用）');
 }
 
 // ---------- J. 有牙自证 ----------

@@ -117,7 +117,7 @@ let ICONS = null;
       '缺=' + (missReq.join(',') || '无'));
 
     /* v2.19.1 #6：数量断言随口径收紧 16 → 17（新增 history）。再新增图标须同步本条与 EXPECT_ICON_TOTAL。 */
-    ok(NAMES.length === EXPECT_ICON_TOTAL, 'A3b ★★ 图标总数恰 ' + EXPECT_ICON_TOTAL + '（v2.19.1 #6：16 → 17，新增 history）',
+    ok(NAMES.length === EXPECT_ICON_TOTAL, 'A3b ★★ 图标总数恰 ' + EXPECT_ICON_TOTAL + '（16 → 17 新增 history → 20 新增 progress/check-list/calendar-stack）',
       'n=' + NAMES.length);
 
     /* v2.19.1 #6 正向钉：history 真有非空图形且可产出合规 <svg>（防「只改了映射没加图标」→ 静默兜底小圆） */
@@ -510,7 +510,7 @@ section('E. 有牙自证（pristine PASS / mutated FAIL）');
       const got = {};
       let m;
       while ((m = re.exec(ra)) !== null) got[m[1]] = m[2];
-      if (Object.keys(got).length !== 8) return false;
+      if (Object.keys(got).length !== 11) return false; // 批 7c：8 → 11
       return Object.keys(got).every((id) => names.indexOf(got[id]) >= 0);
     };
     hasTeeth('E6 rail icon 取值必须是既有图标名',
@@ -582,15 +582,17 @@ section('E. 有牙自证（pristine PASS / mutated FAIL）');
       pred, ICON_SRC, repAll(ICON_SRC, 'A7.4 7.4 0 1 1', 'A7.4 7.4 0 1 0'));
   }
 
-  /* E12：v2.19.1 #6 数量口径有牙 —— 图标总数掉回 16（少一枚）必须翻红 */
+  /* E12：数量口径有牙 —— 图标总数少一枚必须翻红（批 7c：17 → 20）
+     变异方式：把新图标 'progress' 的键改成已存在的 'docs'（对象字面量重复键 → 实际键数 −1），
+     这样「删一枚」是真实发生的，而不是改一个字面量数字。 */
   {
     const pred = (src) => {
       let M2 = null;
       try { M2 = evalIcons(src); } catch (_) { return false; }
-      return M2.iconNames().length === 17;
+      return M2.iconNames().length === 20;
     };
-    hasTeeth('E12 图标总数 17（删一枚即翻红）',
-      pred, ICON_SRC, repAll(ICON_SRC, "'<path d=\"M12.5 8.6v3.9l2.7 1.6\"/>',", "','"));
+    hasTeeth('E12 图标总数 20（少一枚即翻红）',
+      pred, ICON_SRC, repAll(ICON_SRC, "  'progress':", "  'docs':"));
   }
 }
 

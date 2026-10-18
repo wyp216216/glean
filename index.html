@@ -238,6 +238,15 @@
              不再经 openModal → 不再受 closeModal 抽空（治 v2.13 M2.3b 那类「共享单例 modal」问题）。
            初始带 hidden（防 FOUC）。 -->
       <div id="ai-res-pane" class="pane hidden"></div>
+      <!-- v3.0 批 7c（REQ-2307/2308）：工作族三面板 —— 与 #tree/#list/#todo-pane/#search-pane/
+           #recent-pane/#ai-res-pane **同级**（同一父容器 #sidebar），复用 .pane 显隐族。
+           显隐唯一真源 = applySideTab()（三档各自一路：project / task / meetings 档）。
+           ★ 内容全部由渲染层填充（renderProjectPane / renderTaskPane / renderMeetingsPane），
+             数据源只用既有索引（flatFiles + todoScan 出参），**不新起扫描、不新开 IPC**。
+           初始带 hidden（防 FOUC / 防「默认可见」回归，与 H1/H1b/H1c 同口径）。 -->
+      <div id="project-pane" class="pane hidden"></div>
+      <div id="task-pane" class="pane hidden"></div>
+      <div id="meetings-pane" class="pane hidden"></div>
       <!-- v2.19.1（#5 云 / Git 迁顶栏）：原侧栏底部的「同步状态条」#sync-bar（含 #sync-info / #sync-text /
            #btn-sync-now / #btn-git 四件）已整簇迁入顶栏 .tb-right（见 #topbar 右区）。
            ★ 侧栏此处不再保留空壳：syncBarEl 仍非空（#sync-bar 本体随簇迁走，id 未变），

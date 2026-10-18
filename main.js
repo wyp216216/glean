@@ -1925,6 +1925,11 @@ function bootstrap() {
   const TODO_MENTION_RE = /@([^\s@，。、,;；]+)/g;
   // v2.9 P1：待办小节标题（含「待办事项 / 待办 / Action / TODO」），用于给 checkbox 打 scope 标
   const TODO_SECTION_HEAD_RE = /^#{1,6}\s*(待办|待办事项|Action|TODO)/i;
+  // v3.0 批 7c（REQ-2307/2308）：计划文件的「任务」段标记 —— 与「待办」段是两个语义：
+  //   待办 = 会议/日记里的 action item（scope=meeting_todo_section / body）；
+  //   任务 = A2 计划层三层结构（里程碑 → **任务** → 交付物）里的任务段（scope=plan_task）。
+  //   ★ 同一段扫描器、同一份缓存 —— 禁止为「任务视图 / 报告骨架」另写一套解析（第二真源）。
+  const TODO_TASK_SECTION_HEAD_RE = /^#{1,6}\s*(任务|任务清单|Task|Tasks)/i;
   const TODO_HEAD_RE = /^(#{1,6})\s*/;
 
   /**
@@ -1949,6 +1954,8 @@ function bootstrap() {
     const seen = new Set();
     let inSection = false;
     let sectionLevel = 0;
+    let inTaskSection = false;
+    let taskLevel = 0;
     let fence = false; // 只用于「标题识别」——代码围栏里的 ## 不算标题；
     //                  checkbox 抽取仍与 v2.8 完全一致（不跳围栏），保证行为等价
     for (let i = 0; i < all.length; i++) {
@@ -1960,6 +1967,9 @@ function bootstrap() {
           const lv = h[1].length;
           if (TODO_SECTION_HEAD_RE.test(ln)) { inSection = true; sectionLevel = lv; }
           else if (inSection && lv <= sectionLevel) { inSection = false; }
+          // 任务段独立记账（可与待办段并存；同级或更高级标题即结束）
+          if (TODO_TASK_SECTION_HEAD_RE.test(ln)) { inTaskSection = true; taskLevel = lv; }
+          else if (inTaskSection && lv <= taskLevel) { inTaskSection = false; }
           continue;
         }
       }
@@ -1973,7 +1983,8 @@ function bootstrap() {
         done: mm[1].toLowerCase() === 'x',
         // scope 是「标记」不是「过滤条件」：待办视图收录全部 scope，
         // 只有会议闭环率那一处聚合用它过滤（《方案》§3.6「scope 列的使用边界」）
-        scope: inSection ? 'meeting_todo_section' : 'body',
+        // 优先级：计划任务段 > 会议待办段 > 正文（一个 checkbox 只属于一个语义层）
+        scope: inTaskSection ? 'plan_task' : (inSection ? 'meeting_todo_section' : 'body'),
         dueDate: due ? due[1] : null,
       });
       if (o.collectPeople) {

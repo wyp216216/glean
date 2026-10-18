@@ -356,7 +356,7 @@ section('G. 有牙自证（5 颗，变异锚互不共用）');
 
   const C1 = (src) => (region(src, STAB_B, STAB_E).match(/case\s+'[a-z]+'/g) || []).length === 11;
   hasTeeth('C1 applySideTab 少了 task 分支（11 → 10）', C1, R,
-    repAll(R, "    case 'task': // 9 任务视图（跨计划文件任务段）\n", ''));
+    repAll(R, "    case 'task': // 10 任务视图（跨计划文件任务段）\n", ''));
 }
 
 // ---------- 收尾 ----------

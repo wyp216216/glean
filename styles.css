@@ -5501,3 +5501,16 @@ body.scene-switch-fade #sidebar, body.scene-switch-fade #activity-rail { animati
 .sub-letter { max-height: 160px; overflow: auto; margin: 0; padding: 8px 10px; font-size: 12px;
   line-height: 1.7; white-space: pre-wrap; word-break: break-word; color: var(--text);
   background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+
+/* ===== v3.0 批 7c（REQ-2307/2308）：工作族三面板（项目工作台 / 任务视图 / 会议工作台）=====
+   三个面板本身复用 .pane 族与 #list 的 .item 族（列表条目、hover、active 全套零新增）；
+   这里只补「报告骨架」那张卡 —— 它是本批唯一的新 UI 构件。
+   ★ 色值/字号/间距一律走变量表（02 §5.2），零字面色值。 */
+.rp-card { margin: 2px 2px 10px; padding: 8px 9px; border: 1px solid var(--line);
+  border-radius: 8px; background: var(--panel); }
+.rp-h { margin-bottom: 6px; font-size: 12px; font-weight: 600; color: var(--text); }
+.rp-row { display: flex; align-items: center; gap: 8px; }
+.rp-range { flex: 0 0 auto; padding: 2px 6px; font-size: 12px; color: var(--text);
+  background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+.rp-gen { flex: 0 0 auto; }
+.rp-note { margin-top: 6px; font-size: 11px; line-height: 1.6; color: var(--text-dim); }
