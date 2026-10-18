@@ -5309,3 +5309,8 @@ body.scene-switch-fade #sidebar, body.scene-switch-fade #activity-rail { animati
 .office-degrade-list li { font-size: 13px; line-height: 1.6; color: var(--text); }
 .office-degrade-tip { margin: 0; font-size: 12px; color: var(--text-dim); }
 .office-degrade-hint { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-dim); cursor: pointer; }
+
+/* ===== v3.0 批 5（裁决 4）：二进制只读文件的格式徽标（替代字数位） ===== */
+/* 语义：看得见「这是 PDF，不是 0 字的空文档」；只读提示走 title，不占视觉位 */
+.fmt-badge { display: inline-block; padding: 0 5px; border: 1px solid var(--line); border-radius: 4px;
+  font-size: 10px; line-height: 15px; letter-spacing: 0.4px; color: var(--text-dim); background: var(--panel); }

@@ -551,6 +551,7 @@ let settings = { theme: 'auto', fontSize: 16, lineHeight: 2, mode: 'preview', si
   previewOn: false,                                             // 编辑同步预览开关（§14.3）
   fullscreenHintShown: false,                                   // v2.2 #11：首次进全屏提示只弹一次
   officeHintShown: false,                                      // v3.0 批 4（REQ-2012）：Office 导入降级清单「不再提示」一次性位
+  officeExportHintShown: false,                                // v3.0 批 5（REQ-2102）：导出保真边界告知「不再提示」一次性位
   aiPaneState: 'expanded',                                      // v2.16 M5-b1：AI 一等栏三态真源（'expanded'|'rail'|'hidden'）
   aiPaneW: 380,                                                 // v2.16 M5-b1：一等栏展开态宽（px，钳制 [300,560]）
   // v2.18 M9（V18-10 悬浮球回归 · 路线 B）：真正的默认值由主进程 loadSettings 兜底下发，此处仅为 init 前的访问安全
@@ -3759,13 +3760,106 @@ function bindOfficeDrop() {
     if (!paths.length) { toast('没能读取拖入文件的路径', true); return; }
     const hit = paths.filter((p) => OFFICE_EXT_RE.test(p));
     if (!hit.length) { toast('只支持 .docx / .xlsx / .pptx（旧版格式请先另存为新格式）', true); return; }
-    importOfficePaths(hit, '');
+    // v3.0 批 5（裁决 3）：拖到目录行 → 落该目录；空白处 → 落库根（认 data-rel，不猜）
+    const row = (e.target && e.target.closest) ? e.target.closest('[data-rel]') : null;
+    const relDir = (row && row.dataset && row.dataset.kind === 'dir') ? row.dataset.rel : '';
+    importOfficePaths(hit, relDir);
   };
   window.addEventListener('dragover', onDragOver, { capture: true });
   window.addEventListener('drop', onDrop, { capture: true });
 }
 bindOfficeDrop();
 /* V3_OFFICE_UI_END */
+
+/* V3_OFFICE_EXPORT_BEGIN */
+// ===== v3.0 批 5（REQ-2102~2104）：md → docx / xlsx 导出（UI 侧收口）=====
+// 三条口径：
+//   ① **绝不回写原文件**：一律 `xxx-导出.docx`，已存在则递增（命名与判定都在主进程 exportDoc 单点）。
+//   ② **保真边界前置告知**：导出前先把「不会带过去的东西」逐条列清（一次性位 officeExportHintShown）。
+//   ③ 默认格式跟场景走（getSceneExportFormat：md / docx），只影响「默认高亮」，**不改动了既有 doExport(html/pdf)**。
+const OFFICE_EXPORT_LOSSES = [
+  { feature: '页眉页脚 / 页码', why: 'Markdown 没有页面概念' },
+  { feature: '目录（TOC 域）', why: '域代码不参与转换，可在 Word 里一键重新生成' },
+  { feature: '脚注 / 尾注 / 批注 / 修订痕迹', why: '只在导入时作为降级项告知，导出不重建' },
+  { feature: '图片与浮动对象', why: '本地图片不内嵌（避免把二进制塞进 docx，体积不可控）' },
+  { feature: '主题 / 字体方案 / 段落分节', why: '使用内置 Heading1~3 + 正文样式' },
+  { feature: '代码块高亮', why: '导出为等宽段落（颜色与 token 不保留）' },
+  { feature: '引用块样式', why: '导出为左缩进段落，`>` 标记不保留' },
+];
+
+/** 场景默认导出格式 → 只认 md / docx（exportFormat 值域外的值一律回落 docx） */
+function officeExportDefault(libId) {
+  const v = String(getSceneExportFormat(libId) || 'md').toLowerCase();
+  return v === 'md' ? 'md' : 'docx';
+}
+
+/** 保真边界告知（一次性；勾「不再提示」→ persist officeExportHintShown） */
+function showOfficeExportNotice(format) {
+  if (settings.officeExportHintShown) return Promise.resolve(true);
+  const body = document.createElement('div');
+  body.className = 'office-degrade';
+  const head = document.createElement('p');
+  head.className = 'office-degrade-tip';
+  head.textContent = '将导出为 ' + String(format || 'docx').toUpperCase() + '。以下内容不会带过去：';
+  body.appendChild(head);
+  const ul = document.createElement('ul');
+  ul.className = 'office-degrade-list';
+  for (const it of OFFICE_EXPORT_LOSSES) {
+    const li = document.createElement('li');
+    li.textContent = it.feature + ' —— ' + it.why;
+    ul.appendChild(li);
+  }
+  body.appendChild(ul);
+  const label = document.createElement('label');
+  label.className = 'office-degrade-hint';
+  const cb = document.createElement('input');
+  cb.type = 'checkbox';
+  label.appendChild(cb);
+  label.appendChild(document.createTextNode(' 不再提示'));
+  body.appendChild(label);
+  return openModal({
+    title: '导出为 Office 文档',
+    body,
+    wide: true,
+    okText: '继续导出',
+    cancelText: null,
+    onOk: () => {
+      if (cb.checked) persist({ officeExportHintShown: true });
+      return true;
+    },
+  });
+}
+
+/** 导出（唯一入口：菜单与命令面板都转调它；不复制逻辑） */
+async function exportOffice(rel, format) {
+  const target = String(rel || currentRel || '');
+  if (!target) { toast('先打开一篇文档再导出', true); return false; }
+  if (!window.api || typeof window.api.officeExport !== 'function') { toast('当前版本不支持 Office 导出', true); return false; }
+  const fmt = String(format || officeExportDefault(activeLibId));
+  await showOfficeExportNotice(fmt);
+  const r = await window.api.officeExport({ rel: target, format: fmt });
+  if (!r || !r.ok) { toast('导出失败：' + ((r && (r.message || r.error)) || '未知错误'), true); return false; }
+  const d = r.data || {};
+  toast('已导出 ' + (d.rel || '') + '（' + String(d.format || fmt).toUpperCase() + '）');
+  if (d.format === 'md') await refresh(); // md 副本进库 → 列表可见
+  return true;
+}
+
+/** 导出菜单项（含场景默认标记；officeOn=false 时整组不出现） */
+function officeExportMenuItems(rel) {
+  if (!isOfficeEnabled(activeLibId)) return [];
+  const def = officeExportDefault(activeLibId);
+  return [
+    { format: 'docx', label: '导出为 Word（.docx）' },
+    { format: 'xlsx', label: '导出为 Excel（.xlsx）' },
+    { format: 'md', label: '导出为 Markdown 副本' },
+  ].map((it) => ({
+    format: it.format,
+    label: it.label + (it.format === def ? ' · 默认' : ''),
+    run: () => exportOffice(rel, it.format),
+  }));
+}
+/* V3_OFFICE_EXPORT_END */
 
 // ===== 列表模式 =====
 // 标签跨库（§14.5）：settings.tagSelection = { [libraryId]: tagId | '' }，'' = 全部
@@ -4459,8 +4553,19 @@ function renderList(silent) {
     // v2.16 M3-b：设计稿元信息行要「日期 · 字数」——M3-a 起 excerpts:list 已顺带下发 words（3b770f7），
     //   补进 bits（有字数才显示；零/缺失不伪造，与悬停浮层 docDotTitle 同口径）
     const w = Number(it.words);
-    if (w > 0) bits.push(w + ' 字');
-    d.textContent = bits.join(' · ') || it.name;
+    // v3.0 批 5（裁决 4）：二进制节点不显示字数（0 字是伪信息），改显示格式徽标
+    if (!it.binary && w > 0) bits.push(w + ' 字');
+    if (it.binary) {
+      const ext = String(it.file || '').split('.').pop().toUpperCase() || 'FILE';
+      if (bits.length) d.appendChild(document.createTextNode(bits.join(' · ') + ' · '));
+      const badge = document.createElement('span');
+      badge.className = 'fmt-badge';
+      badge.textContent = ext;
+      badge.title = '只读文件，双击用系统程序打开';
+      d.appendChild(badge);
+    } else {
+      d.textContent = bits.join(' · ') || it.name;
+    }
     div.appendChild(t);
     div.appendChild(d);
     // v2.16 M3-b：悬停右下「✦ 问 AI」（设计稿 .doc-card .askai :159-164）—— 用 <button>（与 .doc-dot 同纪律）；
@@ -5260,7 +5365,13 @@ let cmdActiveIdx = 0;  // 当前选中项索引（相对过滤后列表）
 const CMD_ITEMS = [
   { id: 'new-file',     group: '文件', label: '新建文档',           hint: 'Ctrl+N',       alias: '新建 文档 new',            run: () => { const b = el('btn-new-file'); if (b) b.click(); } },
   // v3.0 批 4（REQ-2012）：Office 导入入口（与右键菜单同一函数，不复制逻辑）
-  { id: 'import-office', group: '文件', label: '导入 Office 文档…', hint: '',             alias: '导入 office docx xlsx pptx word excel 幻灯片', run: () => { importOfficeByDialog(''); } },
+  { id: 'import-office', group: '文件', label: '导入 Office 文档…', hint: '',             alias: '导入 office docx xlsx pptx word excel 幻灯片', visible: () => isOfficeEnabled(activeLibId), run: () => { importOfficeByDialog(''); } },
+  // v3.0 批 5（REQ-2102~2104）：导出入口（三个格式各一条；默认项来自场景 exportFormat）
+  { id: 'export-office-docx', group: '文件', label: '导出为 Word（.docx）', hint: '',     alias: '导出 word docx 办公', visible: () => isOfficeEnabled(activeLibId), run: () => { exportOffice(currentRel, 'docx'); } },
+  { id: 'export-office-xlsx', group: '文件', label: '导出为 Excel（.xlsx）', hint: '',     alias: '导出 excel xlsx 表格', visible: () => isOfficeEnabled(activeLibId), run: () => { exportOffice(currentRel, 'xlsx'); } },
+  { id: 'export-office-md',   group: '文件', label: '导出为 Markdown 副本', hint: '',      alias: '导出 markdown md 副本', visible: () => isOfficeEnabled(activeLibId), run: () => { exportOffice(currentRel, 'md'); } },
+  // v3.0 批 5（REQ-2105）：剪藏（无粘贴动作也能用；需要编辑态）
+  { id: 'clip-web', group: '文件', label: '剪藏当前剪贴板网页', hint: '',                  alias: '剪藏 clip 网页 粘贴 html 抓取', needEdit: true, run: () => { clipFromClipboard(); } },
   { id: 'more',         group: '文件', label: '更多操作菜单',       hint: '',             alias: '更多 菜单 more',           run: () => { const b = el('btn-more'); if (b) b.click(); } },
   { id: 'fs-dec',       group: '顶栏', label: '字号减小',           hint: '',             alias: '字号 减小 font',           run: () => { const b = el('btn-fs-dec'); if (b) b.click(); } },
   { id: 'fs-inc',       group: '顶栏', label: '字号增大',           hint: '',             alias: '字号 增大 font',           run: () => { const b = el('btn-fs-inc'); if (b) b.click(); } },
@@ -5318,7 +5429,8 @@ for (const m44It of m44InsertItems()) CMD_ITEMS.push(m44It);
 function cmdMatches() {
   const q = String(cmdInputEl ? cmdInputEl.value : '').trim().toLowerCase();
   // v2.16 M4-4：插入项只在**写入档**有意义 → 非写入档（预览）不列出（Ctrl+K 是全局的，预览档也能开）。
-  const base = isWritable() ? CMD_ITEMS : CMD_ITEMS.filter((it) => !it.needEdit);
+  // v3.0 批 5：可见性谓词（officeOn 门控）——在「编辑态过滤」之后统一收口
+  const base = (isWritable() ? CMD_ITEMS : CMD_ITEMS.filter((it) => !it.needEdit)).filter((it) => !it.visible || it.visible());
   if (!q) return base.slice();
   return base.filter((it) => {
     const hay = (it.label + ' ' + (it.alias || '') + ' ' + (it.group || '')).toLowerCase();
@@ -10741,7 +10853,10 @@ function showCtxMenu(x, y, node) {
     addCtxItem('新建文档', () => newFile(node.rel));
     addCtxItem('新建文件夹', () => newFolder(node.rel));
     // v3.0 批 4（REQ-2012）：在目录上导入 → 产物落该目录（relDir 由 importFiles 拼进 relPath）
-    addCtxItem('导入 Office 文档…', () => importOfficeByDialog(node.rel));
+    // v3.0 批 5（REQ-2101）：入口按场景开关门控 —— officeOn=false 时整组不出现（不灰显，直接不生成）
+    if (isOfficeEnabled(activeLibId)) {
+      addCtxItem('导入 Office 文档…', () => importOfficeByDialog(node.rel));
+    }
     addCtxItem('重命名', () => renameEntry(node.rel, node.name));
   } else if (node.rel) {
     addCtxItem('打开', () => openFile(node.rel));
@@ -10754,12 +10869,18 @@ function showCtxMenu(x, y, node) {
     addCtxItem('历史版本…', () => openHistoryPanel(node.rel));
     addCtxItem('导出为 HTML', () => doExport('html', node.rel));
     addCtxItem('导出为 PDF', () => doExport('pdf', node.rel));
+    // v3.0 批 5（REQ-2102~2104）：导出为 Office —— 与上面 html/pdf（另存/打印）是**两套**，不硬映射
+    const officeExp = officeExportMenuItems(node.rel);
+    if (officeExp.length) {
+      addCtxGroupLabel('导出为 Office');
+      for (const it of officeExp) addCtxItem(it.label, it.run);
+    }
     addCtxItem('删除（移入回收站）', () => deleteEntry(node.rel), true);
   } else {
     addCtxItem('新建文档', () => newFile(''));
     addCtxItem('新建文件夹', () => newFolder(''));
-    // v3.0 批 4（REQ-2012）：库根空白处导入 → 落库根
-    addCtxItem('导入 Office 文档…', () => importOfficeByDialog(''));
+    // v3.0 批 4（REQ-2012）：库根空白处导入 → 落库根；批 5 起按 officeOn 门控
+    if (isOfficeEnabled(activeLibId)) addCtxItem('导入 Office 文档…', () => importOfficeByDialog(''));
   }
   ctxMenuEl.classList.remove('hidden');
   const maxX = window.innerWidth - ctxMenuEl.offsetWidth - 8;
@@ -13288,6 +13409,145 @@ contentEl.addEventListener('contextmenu', (e) => {
   showCtxMenu(e.clientX, e.clientY, { kind: 'sync-image', path: src });
 });
 
+/* V3_CLIP_BEGIN */
+// ===== v3.0 批 5（REQ-2105/2106）：网页剪藏（HTML → Markdown）=====
+// 口径（D-64 已拍板）：
+//   ① **默认只保留图片链接**（不下载、不落盘、不撑库）；`data:` 内联图直接丢弃。
+//   ② 原文快照一律不存；文末只留一行来源（标题 · URL · 剪藏日期）。
+//   ③ 纯文本粘贴**不拦**（交给编辑器默认行为，md 语法照旧），只拦「真的有 HTML 结构」的粘贴。
+const CLIP_TITLE_MAX = 60;
+
+function clipUnescape(s) {
+  return String(s == null ? '' : s)
+    .replace(/&nbsp;/gi, ' ').replace(/&lt;/gi, '<').replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"').replace(/&#39;|&apos;/gi, "'")
+    .replace(/&#(\d+);/g, (m, d) => String.fromCharCode(Number(d)))
+    .replace(/&amp;/gi, '&');
+}
+
+/** 一张 HTML 表 → md 表（首行当表头；单元格内 | 转义） */
+function clipTableToMd(tbl) {
+  const rows = [];
+  for (const tr of (String(tbl || '').match(/<tr[\s\S]*?<\/tr>/gi) || [])) {
+    const cells = (tr.match(/<t[hd](\s[^>]*)?>([\s\S]*?)<\/t[hd]>/gi) || [])
+      .map((c) => clipUnescape(c.replace(/<[^>]+>/g, '')).replace(/\s+/g, ' ').trim().replace(/\|/g, '\\|'));
+    if (cells.length) rows.push(cells);
+  }
+  if (!rows.length) return '';
+  const w = Math.max(...rows.map((r) => r.length));
+  const pad = (r) => { const a = r.slice(); while (a.length < w) a.push(''); return a; };
+  const out = ['| ' + pad(rows[0]).join(' | ') + ' |', '|' + new Array(w).fill(' --- ').join('|') + '|'];
+  for (let i = 1; i < rows.length; i++) out.push('| ' + pad(rows[i]).join(' | ') + ' |');
+  return out.join('\n');
+}
+
+/** HTML → Markdown（表格/代码块先摘出，再走块级与行内替换，最后剥剩余标签） */
+function htmlToMd(html) {
+  let s = String(html == null ? '' : html);
+  s = s.replace(/<!--[\s\S]*?-->/g, '');
+  s = s.replace(/<(script|style|noscript|svg|iframe)[\s\S]*?<\/\1>/gi, '');
+
+  // 产出物先寄存：内部结构不该被通用标签剥离破坏（表格 / 围栏代码）
+  const keep = [];
+  const stash = (md) => { keep.push(md); return '\n\u0000K' + (keep.length - 1) + '\u0000\n'; };
+  s = s.replace(/<table[\s\S]*?<\/table>/gi, (m) => stash(clipTableToMd(m)));
+  s = s.replace(/<pre[\s\S]*?<\/pre>/gi, (m) => {
+    const inner = m.replace(/^<pre[^>]*>/i, '').replace(/<\/pre>$/i, '').replace(/<[^>]+>/g, '');
+    return stash('```\n' + clipUnescape(inner).replace(/^\n+|\n+$/g, '') + '\n```');
+  });
+
+  // 块级 → 换行 / 前缀
+  s = s.replace(/<br\s*\/?>/gi, '\n');
+  s = s.replace(/<\/(p|div|section|article|header|footer|h[1-6]|li|blockquote|tr|ul|ol|figure|figcaption|dd|dt)>/gi, '\n');
+  s = s.replace(/<(h[1-6])(\s[^>]*)?>/gi, (m, tag) => '\n' + new Array(Math.min(3, Number(tag[1])) + 1).join('#') + ' ');
+  s = s.replace(/<li(\s[^>]*)?>/gi, '\n- ');
+  s = s.replace(/<blockquote(\s[^>]*)?>/gi, '\n> ');
+  s = s.replace(/<hr\s*\/?>/gi, '\n---\n');
+
+  // 行内
+  s = s.replace(/<(strong|b)(\s[^>]*)?>/gi, '**').replace(/<\/(strong|b)>/gi, '**');
+  s = s.replace(/<(em|i)(\s[^>]*)?>/gi, '*').replace(/<\/(em|i)>/gi, '*');
+  s = s.replace(/<code(\s[^>]*)?>/gi, '`').replace(/<\/code>/gi, '`');
+  s = s.replace(/<a\s[^>]*href=["']([^"']*)["'][^>]*>([\s\S]*?)<\/a>/gi, (m, href, inner) => {
+    const t = clipUnescape(inner.replace(/<[^>]+>/g, '')).trim();
+    return t ? '[' + t + '](' + href + ')' : String(href || '');
+  });
+  // ★ 图片只留链接：data: 内联图（= 会被落盘的那种）直接丢弃，绝不下载
+  s = s.replace(/<img\s[^>]*>/gi, (m) => {
+    const src = (m.match(/\bsrc=["']([^"']*)["']/i) || ['', ''])[1];
+    if (!src || /^data:/i.test(src)) return '';
+    const alt = (m.match(/\balt=["']([^"']*)["']/i) || ['', ''])[1];
+    return '![' + clipUnescape(alt) + '](' + src + ')';
+  });
+
+  s = s.replace(/<[^>]+>/g, '');
+  s = clipUnescape(s);
+  s = s.replace(/\u0000K(\d+)\u0000/g, (m, i) => '\n' + keep[Number(i)] + '\n');
+  // 收口：行内空白压紧 + 空行折叠（代码与表格已寄存在 keep，不受这里影响）
+  s = s.replace(/[ \t]+\n/g, '\n').split('\n').map((l) => l.trim()).join('\n');
+  s = s.replace(/\n{3,}/g, '\n\n').trim();
+  return s;
+}
+
+/** 来源三元组：标题（title/h1/正文首行） · URL（og:url/base/正文末尾链接） */
+function clipSourceOf(html, text) {
+  const h = String(html || '');
+  let title = (h.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || ['', ''])[1];
+  title = clipUnescape(title.replace(/<[^>]+>/g, '')).replace(/\s+/g, ' ').trim();
+  if (!title) title = clipUnescape(((h.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i) || ['', ''])[1]).replace(/<[^>]+>/g, '')).trim();
+  let url = (h.match(/<meta[^>]+property=["']og:url["'][^>]*content=["']([^"']+)["']/i) || ['', ''])[1]
+    || (h.match(/<base[^>]+href=["']([^"']+)["']/i) || ['', ''])[1];
+  if (!url) {
+    const m = String(text || '').match(/(https?:\/\/[^\s"'）)】]+)\s*$/);
+    if (m) url = m[1];
+  }
+  return { title: String(title || '').slice(0, CLIP_TITLE_MAX), url: String(url || '') };
+}
+
+function clipToday() {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+}
+
+/** 正文 + 一行来源（快照不存，只留来源） */
+function clipMdWithSource(md, src) {
+  const s = src || {};
+  const who = [s.title, s.url].filter(Boolean).join(' · ') || '剪贴板';
+  return String(md == null ? '' : md).replace(/\s+$/, '') + '\n\n> 来源：' + who + '（剪藏于 ' + clipToday() + '）\n';
+}
+
+/** 在光标处插入文本（走 CM，保留撤销粒度；不触发 input 桥，脏标记显式打） */
+function insertAtCursor(text) {
+  const t = String(text == null ? '' : text);
+  if (!t) return;
+  const from = editorEl.selectionStart;
+  const to = editorEl.selectionEnd;
+  cmSilent++;
+  try {
+    cm.replaceRange(t, cm.posFromIndex(from), cm.posFromIndex(to));
+    const caret = from + t.length;
+    cm.setSelection(cm.posFromIndex(caret), cm.posFromIndex(caret));
+  } finally { cmSilent--; }
+  markDirty();
+}
+
+/** 命令面板入口：读剪贴板 → 转 md → 插到光标处（没有粘贴动作也能用） */
+async function clipFromClipboard() {
+  if (!isWritable()) { toast('先切到编辑模式，再剪藏', true); return false; }
+  if (!window.api || typeof window.api.officeClipboardHtml !== 'function') { toast('当前版本不支持剪藏', true); return false; }
+  const r = await window.api.officeClipboardHtml();
+  if (!r || !r.ok) { toast('读取剪贴板失败：' + ((r && (r.message || r.error)) || '未知错误'), true); return false; }
+  const d = r.data || {};
+  const hasHtml = /<[a-z][\s\S]*>/i.test(String(d.html || ''));
+  const md = hasHtml ? htmlToMd(d.html) : String(d.text || '').trim();
+  if (!md) { toast('剪贴板里没有可剪藏的网页内容', true); return false; }
+  insertAtCursor(clipMdWithSource(md, clipSourceOf(d.html, d.text)));
+  toast(hasHtml ? '已剪藏网页片段（图片仅保留链接）' : '已插入剪贴板文本');
+  return true;
+}
+/* V3_CLIP_END */
+
 // 粘贴图片（v2.14 M1）：默认存进库内 assets 目录（本地图为主，图床降级为右键显式上传）；
 //   占位符原位替换；失败清占位符 + 明确 toast（不静默），图片数据不丢（仍在剪贴板）。
 editorEl.addEventListener('paste', async (e) => {
@@ -13298,7 +13558,19 @@ editorEl.addEventListener('paste', async (e) => {
   for (const it of items) {
     if (it.type && it.type.startsWith('image/')) { imgFile = it.getAsFile(); break; }
   }
-  if (!imgFile) return;
+  if (!imgFile) {
+    // v3.0 批 5（REQ-2105）：网页粘贴 → HTML 剪藏。图片优先（上面已分流），此处只处理「有 HTML 结构」的粘贴；
+    //   纯文本（含 md 语法）一律放行给编辑器默认行为，不抢。
+    const rawHtml = (e.clipboardData && e.clipboardData.getData) ? String(e.clipboardData.getData('text/html') || '') : '';
+    if (!/<[a-z][\s\S]*>/i.test(rawHtml)) return;
+    const md = htmlToMd(rawHtml);
+    if (!md) return;
+    e.preventDefault();
+    const plain = (e.clipboardData.getData ? String(e.clipboardData.getData('text/plain') || '') : '');
+    insertAtCursor(clipMdWithSource(md, clipSourceOf(rawHtml, plain)));
+    toast('已剪藏网页片段（图片仅保留链接）');
+    return;
+  }
   e.preventDefault();
   if (!activeLibId) { toast('请先在左侧选择一个文档库，再粘贴图片', true); return; }
   const placeholder = '![保存中…]()';
