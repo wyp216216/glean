@@ -260,6 +260,24 @@ section('B. A1 跨区一致性：SCENE_DEFS.*.cardTypes ⊆ CARD_TYPES（悬空�
   ok(/批 7b/.test(SCENE_REGION) && /(task|meeting|action)/.test(SCENE_REGION),
     'B5 移除理由写进 SCENE_DEFS 区注释（不写理由 = 下一个人会把它加回来）');
 
+  // ★★ B7（CHG-18 裁决 1）：**工作族（family==='work'）三场景的 cardTypes 不允许留空**。
+  //   空的后果不是「没有卡」而是 `sceneCardPool` 的 `if (!pool.length)` 回落 **CARD_TYPES 全集** ——
+  //   等于把这个场景的 H3 格子交还给全局默认，差异矩阵在这一格上就失效了。
+  //   ★ 口径说明（别扩大成「六场景全非空」）：daily / collect 的 H3 格子**本来就是空串**
+  //     （生活场景不收设定卡，矩阵原文），write 本来就非空。只有 work 三场景存在「留空 = 交还默认」这个坑。
+  const workEmpty = [];
+  for (const s2 of SCENE_DEFS) {
+    if (s2.family !== 'work') continue;
+    const arr = Array.isArray(s2.cardTypes) ? s2.cardTypes : [];
+    const keys = arr.map((raw) => (CARD.cardTypeDef ? CARD.cardTypeDef(raw).key : ''));
+    if (!arr.length) workEmpty.push(s2.key + '=空(回落全集)');
+    else if (keys.some((k) => k === 'custom')) workEmpty.push(s2.key + '=含未注册键');
+  }
+  ok(workEmpty.length === 0,
+    'B7 \u2605\u2605 工作族三场景（office/project/conference）cardTypes 非空 —— 留空就会回落 CARD_TYPES 全集，'
+    + '等于把该场景的 H3 格子交还全局默认（daily/collect 的空是矩阵原文，不在本条范围）',
+    workEmpty.length ? '违规=' + workEmpty.join(',') : 'office/project/conference 全非空');
+
   // 消费点仍在：sceneCardPool 用 cardTypeDef 归一（口径只有一份，本次只动配置）
   const iPool = R.indexOf('function sceneCardPool');
   const poolBody = iPool >= 0 ? R.slice(iPool, iPool + 900) : '';
@@ -487,11 +505,14 @@ section('E. A4 交付规格卡：kind=delivery 三层解析 / 数据源剔除 / 
   ok(leak.length === 0,
     'E14 \u2605\u2605 普通模板池零 delivery 漏出（含「误放进 <userData>/templates/」的交付卡）',
     leak.length ? '漏=' + leak.join(',') : '0 漏出');
-  // 口径边界（**待裁决**，不是默许）：剔除只认 front-matter 的 `kind`=资源类别。
-  //   一张只带周期分类（kind: weekly）的交付卡被丢进 templates/ 时**认不出来** ——
+  // 口径（**既有口径钉**，CHG-18 裁决 2 已定：不做 `resource:` 键改造）：
+  //   剔除只认 front-matter 的 `kind` = **资源类别**（submission / delivery）。
+  //   一张只带周期分类（kind: weekly）的交付卡被丢进 templates/ 时认不出来 ——
   //   与投稿卡现状完全一致（既有 D12 夹具也只咬了 kind: submission 这一条窄路径）。
-  //   要更强识别就得给资源卡加显式键（如 `resource: delivery`），那要动 10 张投稿卡 + 门禁，
-  //   本批不做，交主理人裁决；此处先把边界钉成「可见事实」，防止它悄悄漂。
+  //   代价与收益已权衡：用户把资源卡放错目录是边角场景，行为退化成「当普通模板」不丢数据；
+  //   而改造要动 10 张投稿卡 + 三层解析 + 门禁，不成比例。
+  //   ★ 替代手段 = **把目录约定写显性**（见 templates/submissions 与 templates/deliveries
+  //     各自 md 的头注释）。本条断言的作用是让「认不出来」这件事永远可见，不许悄悄漂。
   const UD2 = freshDir('e-user2');
   fs.mkdirSync(path.join(UD2, 'templates'), { recursive: true });
   fs.writeFileSync(path.join(UD2, 'templates', '只带周期分类的交付卡.md'),
@@ -499,8 +520,8 @@ section('E. A4 交付规格卡：kind=delivery 三层解析 / 数据源剔除 / 
   let plain2 = [];
   try { plain2 = tplSandbox(TPL_SRC, UD2, null).list() || []; } catch (_) { plain2 = []; }
   ok(plain2.some((t) => t.name === '只带周期分类的交付卡'),
-    'E14b 口径边界（待裁决）：只带 kind=weekly 的卡认不出是交付卡 → 仍会进普通池。'
-    + '与投稿卡现状同口径；要收紧需加显式 resource 键（本批不做）',
+    'E14b 既有口径（CHG-18）：资源类剔除只认 kind=资源类别 —— 只带 kind=weekly 的卡认不出是交付卡，'
+    + '仍会进普通池（与投稿卡同口径；目录约定见 templates/submissions 与 deliveries 的 md 头注释）',
     'n=' + plain2.length);
 
   ok(plain.filter((t) => t.scene === 'project').length >= 2 && plain.some((t) => t.id === 'plain-tpl')
@@ -554,6 +575,19 @@ section('F. 有牙自证（6 颗，变异锚互不共用）');
     },
     SCENE_REGION,
     repAll(SCENE_REGION, "cardTypes: ['project', 'colleague']", "cardTypes: ['project', 'colleague', 'milestone']"));
+
+  // 牙 7（CHG-18 裁决 1）：把 work 场景的 cardTypes 清空 —— B7「非空」判据必须红
+  hasTeeth('B7 工作场景 cardTypes 被清空（回落 CARD_TYPES 全集 = H3 格子交还默认）',
+    (s) => {
+      const api = sceneApi(s);
+      for (const sc of api.SCENE_DEFS) {
+        if (sc.family !== 'work') continue;
+        if (!Array.isArray(sc.cardTypes) || !sc.cardTypes.length) return false;
+      }
+      return api.SCENE_DEFS.length === 6;
+    },
+    SCENE_REGION,
+    repAll(SCENE_REGION, "cardTypes: ['client', 'colleague', 'term']", 'cardTypes: []'));
 
   // 牙 3：删掉数据源剔除行 —— 误放进 templates/ 的交付卡漏进普通池
   hasTeeth('A4 数据源剔除被删（误放的交付卡变成新建文档模板）',

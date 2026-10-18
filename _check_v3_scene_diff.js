@@ -152,8 +152,11 @@ section('B. 沙箱实跑：六场景逐格对齐 §3.5.4 矩阵（H2~H6 + 软差
   //     · conference 去掉 meeting —— meeting 已是文档类型（typeKeys 里有），占两个层级会混淆
   //     · conference 去掉 action  —— 等 B2（REQ-2401 行动项）做任务卡时再加回来
   //   空 cardTypes 仍是既有设计：回落 CARD_TYPES 全集（sceneCardPool 的 if (!pool.length) 分支）。
+  //   ★ CHG-18（7b 验收裁决 1）：conference **不允许留空** —— 空的后果不是「没有卡」，而是
+  //     sceneCardPool 的 `if (!pool.length)` 回落 CARD_TYPES 全集 = 把这格 H3 交还全局默认。
+  //     拍板默认集：客户（外部参会方）/ 同事（内部参会人）/ 术语（行业黑话）。
   const expH3 = { daily: '', collect: '', office: 'term,client', project: 'project,colleague',
-    conference: '', write: 'character,faction,location,item' };
+    conference: 'client,colleague,term', write: 'character,faction,location,item' };
   let h3ok = true, h3bad = '';
   for (const k of Object.keys(expH3)) {
     const X = pick(k);
