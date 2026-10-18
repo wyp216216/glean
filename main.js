@@ -2863,8 +2863,8 @@ function bootstrap() {
       diag('office 模块挂载失败（Office 导入不可用）: ' + (err && err.message));
     }
 
-    // ---------- v3.0 批 6a（REQ-2202/2203）：创作内核写侧（novel/ 模块，2 通道）----------
-    // novel:cardMove（升格/并入，写）/ novel:cards（设定册卡清单，只读）。
+    // ---------- v3.0 批 6a（REQ-2202/2203/2208/2209）：创作内核写侧（novel/ 模块，3 通道）----------
+    // novel:cardMove（升格/并入，写）/ novel:cards（设定册卡清单，只读）/ novel:outlineBuild（大纲落成，写）。
     // 文本改写留在渲染层纯函数（splitCards / rewriteCardAs），主进程只做 IO 与守卫：
     //   路径越界 / 目标已存在不覆盖（R-05 同口径）/ 卡名同作品内唯一（重名报错不静默）。
     // 2 条通道全在模块内 register → main.js handle 计数不变。
@@ -2876,7 +2876,7 @@ function bootstrap() {
         scheduleIndex: (lib) => { try { scheduleIndex(lib); } catch (_) { } },
         diag,
       });
-      diag('novel 模块已挂载（2 通道：卡清单 / 升格并入）');
+      diag('novel 模块已挂载（3 通道：卡清单 / 升格并入 / 大纲落成）');
     } catch (err) {
       diag('novel 模块挂载失败（设定卡升格/并入不可用）: ' + (err && err.message));
     }

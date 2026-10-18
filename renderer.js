@@ -1194,7 +1194,10 @@ function cardMoveVisible() {
 }
 /* V3_CARD_UI_END */
 /* V3_OUTLINE_BEGIN */
-// ===== v3.0 批 6a（REQ-2206~2209 / 基线 §5.4）：大纲四阶段 —— 解析与落成计划（纯函数区）=====
+// ===== v3.0 批 6a（REQ-2208 / REQ-2209 / 基线 §5.4）：大纲四阶段 —— 解析与落成计划（纯函数区）=====
+// ★ 编号口径（批 6a 验收订正）：2208 = 大纲四阶段 + 落成（不覆盖 / 单向）；2209 = 卷章文件规范
+//   （第1卷-X / 001-X.md，文件名前缀 = 顺序真源）。2206/2207（关系图 / 边分层）与 2210（写作台）
+//   属批 6b 的 T-18 / T-20，本区一行未做。
 // 纪律：本区**零 DOM、零 IPC**，全部纯函数（门禁沙箱 new Function 直接实跑）。
 //   落盘一律交主进程 novel:outlineBuild（R-07：write 档走写侧模块），此处只算「该建哪些、该写回什么」。
 //
@@ -1391,7 +1394,7 @@ function unlistedInOutline(volumes, existingRels) {
 }
 /* V3_OUTLINE_END */
 /* V3_OUTLINE_UI_BEGIN */
-// ===== v3.0 批 6a（REQ-2209 / §5.4）：大纲视图（四态）=====
+// ===== v3.0 批 6a（§5.4 四态 / P-5 工作台视图）：大纲视图 =====
 // 纪律：本区**只读渲染 + 转发写侧通道**。落盘一律 window.api.novelOutlineBuild（R-07）；
 //   本区不自己写卷章文件（否则出现第二个写侧真源）。
 const OUTLINE_STATE_LABEL = { planned: '计划', built: '已落成', missing: '文件缺失 ⚠', unlisted: '未列入' };
