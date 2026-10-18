@@ -1221,7 +1221,14 @@ function stripOutlineMark(line) {
     .replace(/\s*(?:\u2192|->)\s*\[\[[^\]]*\]\]\s*$/, '')
     .trim();
 }
-/** 取行尾落成标记里的文件名 stem（`→ [[001-楔子]]` → `001-楔子`）；没有返回 null */
+/**
+ * 取行尾落成标记里的**章文件相对路径**（`→ [[第1卷-少年游/001-楔子]]` → `第1卷-少年游/001-楔子`）；没有返回 null。
+ * ★ 语义变更（批 6a 后拍板 D-08x，返回值形态从「文件名 stem」扩为「带卷目录的相对路径」，剥 `.md` 的行为不变）：
+ *   双链解析 resolveWikiTarget 是「全路径分支优先 → basename 回落 flatFiles.find 取第一个」，
+ *   跨卷重号（第 2 卷也有 `001-楔子`）时旧写法 `[[001-楔子]]` 会**静默跳到第 1 卷的那一章**。
+ *   标记带卷目录后，全路径分支就能唯一命中。
+ * ★ 老标记（`[[001-楔子]]`，不含 `/`）继续认 —— 兼容分支在 chapterRelOf 的 hasDir。
+ */
 function outlineMarkOf(line) {
   const m = /(?:\u2192|->)\s*\[\[([^\]]+)\]\]\s*$/.exec(String(line == null ? '' : line).trim());
   if (!m) return null;
@@ -1300,11 +1307,24 @@ function parseOutline(text) {
   return out;
 }
 
-/** 章文件相对路径（相对大纲所在目录） */
+/**
+ * 章文件相对路径（相对大纲所在目录）—— 三态：
+ *   ① 无标记（计划态）→ `卷目录/001-章名.md`
+ *   ② 老标记（`[[001-章名]]`，不含 `/`）→ `卷目录/001-章名.md`（**兼容分支**）
+ *   ③ 新标记（`[[第1卷-少年游/001-章名]]`，含 `/`）→ 直接用标记，不再拼 dir
+ * ★ hasDir 这一支是**兼容件，不能省**：本批已交付的大纲里可能存在老格式标记，
+ *   一旦无脑前置 dir，rel 会变成 `第1卷-少年游/第1卷-少年游/001-楔子.md`（双重目录），
+ *   于是大纲里的「已落成」全退化成「文件缺失 ⚠」，用户会以为产品把文件弄丢了 ——
+ *   这正是四态设计要防的事。
+ */
 function chapterRelOf(chap, vol) {
   const dir = vol ? volDirName(vol) : '';
-  const stem = chap.mark || chapterStem(chap);
-  return (dir ? dir + '/' : '') + stem + '.md';
+  const mark = String((chap && chap.mark) || '');
+  if (mark) {
+    const hasDir = mark.indexOf('/') >= 0;
+    return (hasDir || !dir ? '' : dir + '/') + mark + '.md';
+  }
+  return (dir ? dir + '/' : '') + chapterStem(chap) + '.md';
 }
 
 /**
@@ -1357,9 +1377,12 @@ function planOutline(text, existingRels) {
         creates.push({ rel: rel, content: chapterContentOf(chap) });
       }
       // 写回：只给「章标题行」行尾补标记；已有标记的不重复追加（幂等键就在标记本身）
+      // ★ 标记用 chapterRelOf 去掉 `.md` —— 与落成路径**同源同格式**（带卷目录），
+      //   否则生成的 `[[001-楔子]]` 与磁盘 rel 对不上，下次进来全变「文件缺失⚠」。
       const idx = chap.line - 1;
       if (idx >= 0 && idx < lines.length && !chap.mark) {
-        lines[idx] = lines[idx].replace(/\s+$/, '') + ' → [[' + (chap.mark || chapterStem(chap)) + ']]';
+        const markRel = chapterRelOf(chap, vol).replace(/\.md$/i, '');
+        lines[idx] = lines[idx].replace(/\s+$/, '') + ' → [[' + markRel + ']]';
       }
     }
   }
@@ -1387,7 +1410,15 @@ function unlistedInOutline(volumes, existingRels) {
     if (known[r]) continue;
     if (!dirs.some((d) => r.indexOf(d) === 0)) continue;   // 不在任何卷目录下 → 不是大纲的产物
     if (r.slice(r.lastIndexOf('/') + 1).indexOf('-') < 0) continue; // 卷目录下的说明文件（无章号前缀）不算
-    unlisted.push({ rel: r, stem: r.slice(r.lastIndexOf('/') + 1).replace(/\.md$/i, ''), order: chapterOrderOf(r) });
+    // ★ stem 给**带卷目录的相对路径**（`第1卷-少年游/009-外传`），与落成标记同格式 ——
+    //   补写进大纲时直接可用，且跨卷重号不会指向错卷；name 只做视图显示。
+    const markRel = r.replace(/\.md$/i, '');
+    unlisted.push({
+      rel: r,
+      stem: markRel,
+      name: markRel.slice(markRel.lastIndexOf('/') + 1),
+      order: chapterOrderOf(r),
+    });
   }
   unlisted.sort((a, b) => a.order - b.order);
   return unlisted;
@@ -1449,8 +1480,10 @@ async function outlineAdopt(rel) {
   if (!target) return;
   const raw = await readOutlineText();
   const tree = parseOutline(raw);
-  const stem = target.slice(target.lastIndexOf('/') + 1).replace(/\.md$/i, '');
-  const title = stem.replace(/^\d{1,4}[-_.\s]+/, '') || stem;
+  // ★ 补写与落成**同格式**：标记带卷目录（`第1卷-少年游/009-外传`），否则跨卷重号时双链会跳到错卷。
+  const markRel = target.replace(/\.md$/i, '');
+  const base = markRel.slice(markRel.lastIndexOf('/') + 1);
+  const title = base.replace(/^\d{1,4}[-_.\s]+/, '') || base;
   const vol = (tree.volumes || []).find((v) => target.indexOf(volDirName(v) + '/') === 0) || null;
   const lines = raw.replace(/\r\n/g, '\n').split('\n');
   const from = vol ? vol.line - 1 : lines.length - 1;
@@ -1458,7 +1491,7 @@ async function outlineAdopt(rel) {
   for (let i = from + 1; i < lines.length; i++) { if (lines[i].startsWith('# ')) { end = i; break; } }
   let at = end;
   while (at > from + 1 && lines[at - 1].trim() === '') at--;
-  lines.splice(at, 0, '', '## ' + title + ' → [[' + stem + ']]');
+  lines.splice(at, 0, '', '## ' + title + ' → [[' + markRel + ']]');
   const res = await window.api.writeFile(OUTLINE_FILE, lines.join('\n'));
   if (!res || !res.ok) { toast('补写失败：' + ((res && res.error) || '未知错误'), true); return; }
   toast('已补写进大纲：' + title);
@@ -1537,7 +1570,7 @@ async function renderOutline() {
     for (const u of unlisted) {
       const r = mk('div', 'outline-row');
       r.appendChild(mk('span', 'st unlisted', OUTLINE_STATE_LABEL.unlisted));
-      r.appendChild(mk('span', 'nm', u.stem));
+      r.appendChild(mk('span', 'nm', u.name || u.stem));
       const b = mk('button', 'outline-act', '补写');
       b.type = 'button';
       b.title = '把这一章补写进大纲（只补标记，不改正文）';
