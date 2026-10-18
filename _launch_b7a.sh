@@ -79,6 +79,30 @@ status: 在用
 {author}
 EOF
 
+# ---- fixture ③：一张**要求 pdf** 的卡（CHG-17：出包按钮必须置灰，不静默降级）----
+#   内嵌 10 家卡全是 txt，夹具不造这张就永远碰不到「卡说 pdf、产物是 txt」那个入口
+cat > "$PROFILE/submissions/无楷刊.md" <<'CARD'
+---
+name: 无楷刊
+type: 投稿目标
+kind: platform
+genres: [散文]
+wordMin: 10
+wordMax: 99999
+status: 在用
+---
+
+## 投稿细则
+
+- 稿酬：千字 60
+
+## 导出规则
+
+- 首行缩进：2全角
+- 文件格式：pdf
+- 文件命名：{book}-{chapter}
+CARD
+
 # mode=preview：写作台读正文用 currentRaw（与批 6c 同口径，少一个变量）
 cat > "$PROFILE/settings.json" <<'EOF'
 {
@@ -94,7 +118,7 @@ cat > "$PROFILE/settings.json" <<'EOF'
 }
 EOF
 node -e "const fs=require('fs');const p=process.argv[1];fs.writeFileSync(p, fs.readFileSync(p,'utf8').replace('LIB_PATH_PLACEHOLDER', process.argv[2]));" "$PROFILE/settings.json" "$LIB"
-echo "  [setup] RUN=$RUN fixture 就绪：$(cd "$LIB" && find . -name '*.md' | sort | tr '\n' ' ') + 投稿卡 1 张"
+echo "  [setup] RUN=$RUN fixture 就绪：$(cd "$LIB" && find . -name '*.md' | sort | tr '\n' ' ') + 投稿卡 2 张（txt / pdf 各一）"
 
 env -u ELECTRON_RUN_AS_NODE -u NODE_OPTIONS \
   "$ROOT/node_modules/electron/dist/electron.exe" . \

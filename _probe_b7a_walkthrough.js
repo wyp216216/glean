@@ -221,15 +221,19 @@ function getJson(url) {
   // ======================================================================
   console.log('\n--- 步 8：真持久化（读主进程 settings，不看渲染层内存） ---');
   // ★ persist 有 400ms 去抖：不能 sleep 一次就读（偶发假红），轮询到键出现为止
+  const t0Check = Date.now();
+  let hitMs = -1, hitTries = 0;
   const gotCheck = await (async () => {
-    for (let i = 0; i < 20; i++) {
+    for (let i = 1; i <= 20; i++) {
       const v = await ev("(async function(){var s=await window.api.getSettings();"
         + "var m=(s&&s.submissionChecks)||{};return !!(m[" + JSON.stringify(keyNow) + "]);})()");
-      if (v === true) return true;
+      if (v === true) { hitMs = Date.now() - t0Check; hitTries = i; return true; }
       await sleep(250);
     }
     return false;
   })();
+  // ★ 这个数就是「persist 400ms 去抖 + IPC 往返」的实测上界：观察项靠它才能被关闭
+  console.log('  [timing] settings 首次读到该键：' + hitMs + 'ms（第 ' + hitTries + ' 次轮询，间隔 250ms）');
   const persisted = JSON.parse(String(await ev("(async function(){var s=await window.api.getSettings();"
     + "var m=(s&&s.submissionChecks)||{};var k=" + JSON.stringify(keyNow) + ";return JSON.stringify({has:!!m[k],"
     + "entry:m[k]||null, keys:Object.keys(m).length});})()")));
@@ -280,6 +284,29 @@ function getJson(url) {
     BASE_MD5.slice(0, 8) + ' → ' + md5(DOC_REL).slice(0, 8));
   const docTxt = fs.readFileSync(path.join(LIB, DOC_REL), 'utf8');
   ok(docTxt.indexOf('　　') < 0, '步10-2 正文里没有被塞进全角缩进（缩进只加在副本上）');
+
+  // ======================================================================
+  console.log('\n--- 步 11：★★ CHG-17 卡要求 pdf → 按钮置灰，且绕过 UI 也拒（双保险） ---');
+  await ev("openSubmissionPanel(); 1");
+  await poll("!!document.querySelector('.sub-panel .sub-item')", 10000);
+  const pickPdf = String(await ev("(function(){var rows=[].slice.call(document.querySelectorAll('.sub-panel .sub-item'));"
+    + "for(var i=0;i<rows.length;i++){var n=rows[i].querySelector('.si-name');"
+    + "if(n&&n.textContent==='无楷刊'){rows[i].click();return 'ok';}}return 'miss';})()"));
+  ok(pickPdf === 'ok', '步11-1 面板里选得到要求 pdf 的那张卡（用户自建卡的路径）', pickPdf);
+  await poll("!!document.querySelector('.sub-panel .sub-detail')", 8000);
+  const dis = await ev("(function(){var b=document.querySelector('.sub-panel .sub-act.primary');"
+    + "return b?(b.disabled?'disabled':'enabled'):'nobtn';})()");
+  ok(dis === 'disabled', '步11-2 ★★★ 出包按钮 disabled（不是点完报错，是根本不给点）', String(dis));
+  const warn = String(await ev("(function(){var e=document.querySelector('.sub-panel .sub-warn');return e?e.textContent:'';})()"));
+  ok(warn.indexOf('pdf') >= 0 && warn.indexOf('导出为 PDF') >= 0,
+    '步11-3 提示点名 pdf 并指向既有「导出为 PDF」入口（用户知道该走哪条路）', warn.slice(0, 56));
+  const bypass = String(await ev("(async function(){var r=await window.api.novelSubmissionPacket("
+    + "{libId:activeLibId,target:'无楷刊',fileName:'绕过.pdf',format:'txt',text:'x',letter:''});"
+    + "return JSON.stringify({ok:r&&r.ok,code:r&&r.code,msg:r&&r.message});})()"));
+  ok(/"ok":false/.test(bypass) && /400/.test(bypass),
+    '步11-4 ★★★ 绕过 UI 直接调通道 → 400（置灰是体验，通道拒绝才是底线）', bypass.slice(0, 90));
+  ok(listDir('投稿').indexOf('无楷刊') < 0,
+    '步11-5 被拒后磁盘上没有 投稿/无楷刊（拒绝先于落盘，不是「先写再报错」）', JSON.stringify(listDir('投稿')));
 
   console.log('\n----------------------------------------');
   if (fail) console.log('FAILED(' + fail + '):\n  - ' + fails.join('\n  - '));
