@@ -73,7 +73,8 @@ const SUBUI_REGION = (function () {
   return (i >= 0 && j > i) ? R.slice(i, j) : '';
 })();
 const SUB_API = 'return { SUB_CARD_KINDS, SUB_RULE_KEYS, SUB_SECTIONS, SUB_RESOURCE_KIND,'
-  + ' submissionCardOf, submissionRulesOf, submissionMatch, submissionCheck, submissionChecklist, submissionPacket };';
+  + ' submissionCardOf, submissionRulesOf, submissionMatch, submissionCheck, submissionChecklist,'
+  + ' submissionFileName, tidyFileName, submissionPacket };';
 function buildSandbox(src) {
   const api = new Function(src + '\n' + SUB_API)();
   api.__ok = true;
@@ -304,6 +305,27 @@ function cSection() {
   const pn = fnOf('submissionPacket')(body, noRule, {}) || {};
   ok(typeof pn.fileName === 'string' && pn.fileName.length > 0,
     'C18 卡片没写文件命名规则 → 仍出得来文件名（有兜底，不是 undefined.md）', String(pn.fileName));
+
+  // ★★ 裁决 ②（记入基线 CHG-16）：空占位符收边 —— 这不算加工用户规则，算**空值的合理渲染**。
+  //   `{book}-{chapter}-{author}` 在 author 为空时合理渲染是「书-章」，不是「书-章-」。
+  // ★ 必须用**三槽模板**才能验到收边：A 的模板是 `{book}-{chapter}`（两槽），
+  //   作者留空时本来就没有尾随分隔符 → 拿 A 验 C19 是假绿（本门禁自己踩过）。
+  const A3 = mk('---\nname: 丙刊\ntype: 投稿目标\nkind: journal\ngenres: [散文]\nwordMin: 10\nwordMax: 9000\nstatus: 在用\n---\n\n## 投稿细则\n\n- 稿酬：千字 80\n\n## 导出规则\n\n- 首行缩进：2全角\n- 文件格式：txt\n- 文件命名：{book}-{chapter}-{author}\n\n## 投稿信模板\n\n{author} 敬上。\n');
+  const noAuthor = fnOf('submissionPacket')(body, A3, { book: '长夜', chapter: '第一章', author: '' }) || {};
+  const noAuthorFile = String(noAuthor.fileName || '');
+  ok(noAuthorFile === '长夜-第一章.txt',
+    'C19 \u2605\u2605 作者留空 → 文件名收边为「长夜-第一章.txt」（不留尾随 `-`）', noAuthorFile);
+  const withAuthor = String(fnOf('submissionFileName')(A3, { book: '长夜', chapter: '第一章', author: '小王' }) || '');
+  ok(withAuthor === '长夜-第一章-小王.txt',
+    'C19b 作者有值 → 三段照旧（收边只处理空值，不动正常结果）', withAuthor);
+  // ★ 清单必须显示最终文件名，且与出包产物**同一个值**（两处各算一遍就会算出两个结果）
+  const clFull = fnOf('submissionChecklist')(A3, { fileName: noAuthorFile }) || [];
+  const fnRow = clFull.filter((x) => x && x.key === 'fileNameFinal')[0] || {};
+  ok(fnRow.label === '最终文件名' && fnRow.value === noAuthorFile,
+    'C20 \u2605\u2605 清单里显示最终文件名，且与出包产物同值（看得见才不怀疑产品坏了）', JSON.stringify(fnRow));
+  const clNoCtx = fnOf('submissionChecklist')(A3) || [];
+  ok(clNoCtx.every((x) => !x || x.key !== 'fileNameFinal'),
+    'C20b 不给变量时清单不硬塞文件名行（纯函数不猜上下文）', 'n=' + clNoCtx.length);
 }
 
 // ==========================================================================
@@ -463,6 +485,16 @@ function eSection() {
       return r.length === 1 && r[0].name === 'A';
     },
     SUB_REGION, repAll(SUB_REGION, "SUB_STATUS_OK = '在用'", "SUB_STATUS_OK = ''"));
+
+  // ★ 牙的变异方向按实现语义推：这条咬「收边真的在做」，不是「有 tidyFileName 这个函数」。
+  //   把收边从返回链上摘掉 → 作者留空就回吐「B-C-.txt」→ C19 立刻红。
+  hasTeeth('E7 空占位符不收边（作者留空 → 文件名尾随 `-`，用户以为产品坏了）',
+    (s) => {
+      const f = buildSandbox(s);
+      const c = f.submissionCardOf('---\nname: T\ntype: 投稿目标\nkind: journal\n---\n\n## 导出规则\n\n- 文件格式：txt\n- 文件命名：{book}-{chapter}-{author}\n');
+      return (f.submissionFileName(c, { book: 'B', chapter: 'C', author: '' }) || '') === 'B-C.txt';
+    },
+    SUB_REGION, repAll(SUB_REGION, 'return tidyFileName(fillSubTemplate(nameTpl, v)) +', 'return fillSubTemplate(nameTpl, v) +'));
 
   // ★ 牙的变异方向按实现语义推：这条咬的是「数据源真的在剔」，不是「函数存在」。
   //   把 kind 判定改成恒假 → 误放的投稿卡冒回模板池 → 新建文档时多出一个「投稿目标」模板。

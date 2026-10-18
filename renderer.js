@@ -2660,8 +2660,8 @@ function submissionCheck(text, card) {
   return { words: words, min: min, max: max, verdict: verdict, caliber: wr ? wr.raw : '全字符' };
 }
 
-/** ③ 清单：规则逐条 + 未支持项显式标注 */
-function submissionChecklist(card) {
+/** ③ 清单：规则逐条 + 未支持项显式标注 + （给了变量时）最终文件名 */
+function submissionChecklist(card, ctx) {
   const c = card || {};
   const out = [];
   for (const def of SUB_RULE_KEYS) {
@@ -2676,6 +2676,11 @@ function submissionChecklist(card) {
   }
   for (const u of (Array.isArray(c.unsupported) ? c.unsupported : [])) {
     out.push({ key: '', label: u.field, value: u.value, supported: false, note: '本产品暂不支持，请按目标要求人工核对' });
+  }
+  // ★ 裁决 ②：把**最终文件名**摆进清单 —— 用户看见「走查库-001-楔子.txt」不会有疑问，
+  //   看见「走查库-001-楔子-.txt」才会怀疑产品坏了。空占位符收边这件事必须可见。
+  if (ctx && ctx.fileName) {
+    out.push({ key: 'fileNameFinal', label: '最终文件名', value: ctx.fileName, supported: true, note: '空占位符已收边' });
   }
   return out;
 }
@@ -2702,6 +2707,32 @@ function fillSubTemplate(tpl, vars) {
 }
 
 /**
+ * 空占位符收边：`书-章-` → `书-章`。
+ * ★ 这不是「加工用户规则」，是**空值的合理渲染** —— `{book}-{chapter}-{author}` 在 author
+ *   为空时，合理结果是「书-章」，因为「连续分隔符折叠」是模板变量的通用语义。
+ *   （基线未写，team-lead 批 6c 裁决 ② 定为 CHG-16，并要求清单里显示最终文件名让用户看得见。）
+ */
+function tidyFileName(s) {
+  let out = String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
+  out = out.replace(/([-－—_·])\1+/g, '$1');            // 同类分隔符折叠：`a--b` → `a-b`
+  out = out.replace(/([-－—_·]) +/g, '$1').replace(/ +([-－—_·])/g, '$1');
+  out = out.replace(/^[-－—_· ]+/, '').replace(/[-－—_· ]+$/, '');  // 首尾多余分隔符（空占位符留下的）
+  return out;
+}
+
+/** 最终文件名（收边后 + 扩展名）。出包与清单共用这一处，避免两处各算一遍算出两个结果。 */
+function submissionFileName(card, vars) {
+  const c = card || {};
+  const v = vars || {};
+  const rules = Array.isArray(c.rules) ? c.rules : [];
+  const fmt = ruleOf(rules, 'format');
+  const ext = String((fmt && fmt.value) || 'md').replace(/^\./, '');
+  const nm = ruleOf(rules, 'fileName');
+  const nameTpl = (nm && nm.value) || ((c.name || '投稿') + '-{chapter}');
+  return tidyFileName(fillSubTemplate(nameTpl, v)) + '.' + ext;
+}
+
+/**
  * ④ 出包：按卡片规则生成**副本**（正文 / 文件名 / 投稿信）。
  * @returns {{fileName:string, text:string, letter:string}} text 是副本，入参正文不受影响。
  */
@@ -2711,11 +2742,7 @@ function submissionPacket(text, card, vars) {
   const rules = Array.isArray(c.rules) ? c.rules : [];
   const src = String(text == null ? '' : text);
   const out = applyIndent(src, ruleOf(rules, 'indent'));
-  const fmt = ruleOf(rules, 'format');
-  const ext = String((fmt && fmt.value) || 'md').replace(/^\./, '');
-  const nm = ruleOf(rules, 'fileName');
-  const nameTpl = (nm && nm.value) || ((c.name || '投稿') + '-{chapter}');
-  const fileName = fillSubTemplate(nameTpl, v) + '.' + ext;
+  const fileName = submissionFileName(c, v);
   const letterTpl = String((c.sections && c.sections[SUB_SECTIONS[2]]) || '').trim();
   const letter = fillSubTemplate(letterTpl, Object.assign({}, v, { words: submissionCheck(src, c).words }));
   return { fileName: fileName, text: out, letter: letter };
@@ -2901,16 +2928,29 @@ function renderSubmissionPanel() {
 
   // ③ 清单
   box.appendChild(mk('div', 'sub-group', '导出清单'));
-  const cl = submissionChecklist(card);
+  // ★ 裁决 ②：清单里摆**最终文件名**（空占位符收边后的结果）—— 用户看得见才不会怀疑产品坏了。
+  //   两处口径同一函数：清单显示的文件名 === 出包产物的文件名（不各算一遍）。
+  const fnName = submissionFileName(card, readVars());
+  const cl = submissionChecklist(card, { fileName: fnName });
   const clWrap = mk('div', 'sub-checklist');
+  let fnValEl = null;
   for (const it of cl) {
     const line = mk('div', 'sub-cl' + (it.supported ? '' : ' warn'));
+    line.dataset.k = it.key || '';
     line.appendChild(mk('span', 'cl-label', it.label));
-    line.appendChild(mk('span', 'cl-value', it.value || '—'));
+    const valEl = mk('span', 'cl-value', it.value || '—');
+    line.appendChild(valEl);
+    if (it.key === 'fileNameFinal') fnValEl = valEl;
     if (it.note) line.appendChild(mk('span', 'cl-note', it.note));
     clWrap.appendChild(line);
   }
   box.appendChild(clWrap);
+  // 变量改了只更这一格（不整块重画 —— 重画会把焦点从输入框上踢下来）
+  const refreshName = () => {
+    if (!fnValEl) return;
+    try { fnValEl.textContent = submissionFileName(card, readVars()); } catch (_) { }
+  };
+  for (const inp of [inBook, inChap, inAuthor]) inp.addEventListener('input', refreshName);
 
   // ④ 出包
   const btnPack = mk('button', 'sub-act primary', '生成出包（副本，不动正文）');

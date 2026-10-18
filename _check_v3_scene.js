@@ -90,11 +90,12 @@ section('A. 落点与切片安全');
   //   ★ 批 6a 设定卡白名单：CARD_TYPES 7 类（character/faction/place/item/system/event/custom）
   //     + CARD_TYPE_CUSTOM 单例（custom 兜底对象）= 8 → 37 + 8 = 45。
   //   ★ 批 6c 投稿目标（REQ-2216/2217）：SUB_CARD_KINDS 五分类 5
-  //     + SUB_RULE_KEYS 七类格式规则 7 + 清单条目形状 `{ key: '', … }` 1 = 13 → 45 + 13 = 58。
+  //     + SUB_RULE_KEYS 七类格式规则 7 + 清单条目形状 `{ key: '', … }` 1
+  //     + 清单「最终文件名」行 `{ key: 'fileNameFinal', … }` 1 = 14 → 45 + 14 = 59。
   //     （这两张表是**数据不是分支**，正是 D5「零 kind 硬编码」的前提；数错就是漏表）
   //   （口径收紧不变：新增合法 key 对象须同步本数，防止「key 误增」被静默吞掉）
-  ok((RNC.match(/key: '/g) || []).length === 58,
-    '★ 全文 key: \u0027 计数 === 58（TYPE_DEFS 4 + SCENE_DEFS 6 + SCENE_FAMILIES 3 + 批 6a CARD_TYPES 7 + CUSTOM 1 + 批 6c 投稿五分类 5 + 格式规则 7 + 清单条目 1，收紧钉）',
+  ok((RNC.match(/key: '/g) || []).length === 59,
+    '★ 全文 key: \u0027 计数 === 59（TYPE_DEFS 4 + SCENE_DEFS 6 + SCENE_FAMILIES 3 + 批 6a CARD_TYPES 7 + CUSTOM 1 + 批 6c 投稿五分类 5 + 格式规则 7 + 清单条目 1 + 最终文件名行 1，收紧钉）',
     'n=' + (RNC.match(/key: '/g) || []).length);
 }
 
