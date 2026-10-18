@@ -357,6 +357,12 @@ section('D. A3 干系人关系网：客户/同事 **md 文本**走进同一条�
 section('E. A4 交付规格卡：kind=delivery 三层解析 / 数据源剔除 / 不传 kind 零变化');
 // ==========================================================================
 {
+  // ★ 盲区自证：codeOnly 是「朴素正则剥注释」，一旦注释里出现 `/*` 字面量（比如 `templates/submissions/*.md`），
+  //   它会与后面的 `*/` 配对吞掉整段 —— 断言就成了**看不见那块代码的假绿**。
+  //   这里直接量比例：剥注释后不该比源码短一大截（真实教训：本项目 ai/agents.js 踩过同款）。
+  ok(TPL_CODE.length > TPL_SRC.length * 0.7,
+    'E0 codeOnly 未吞段（剥注释后仍 > 源码 70%，否则本段 E4/E5 全是盲区假绿）',
+    'code=' + TPL_CODE.length + ' src=' + TPL_SRC.length);
   // 结构面：三个目录常量与 KIND 常量（与 SUBMISSIONS_* 同构）
   ok(/const KIND_DELIVERY = 'delivery';/.test(TPL_SRC),
     'E1 KIND_DELIVERY 常量 === \'delivery\'（走 list(kind) 的同一扩展位，不新增通道）');
@@ -395,8 +401,11 @@ section('E. A4 交付规格卡：kind=delivery 三层解析 / 数据源剔除 / 
   // 库级：覆盖内嵌的「里程碑交付」+ 一张普通模板（证明普通池三层仍在工作）
   fs.writeFileSync(path.join(LIB, '.glean-templates', 'deliveries', '里程碑交付.md'), delDoc('里程碑交付（库改）', 'milestone'), 'utf-8');
   fs.writeFileSync(path.join(LIB, '.glean-templates', '库级模板.md'), '---\nid: lib-tpl\nname: 库级模板\n---\n# {{title}}\n', 'utf-8');
-  // ★ 误放：把交付卡丢进普通模板目录（用户常犯）→ 绝不能变成「新建文档」模板
-  fs.writeFileSync(path.join(UD, 'templates', '误放的交付卡.md'), delDoc('误放的交付卡', 'weekly'), 'utf-8');
+  // ★ 误放：把交付卡丢进普通模板目录（用户常犯）→ 绝不能变成「新建文档」模板。
+  //   注意声明的是**资源类别** kind: delivery（卡片自己的周期分类走 cardKind）——
+  //   与投稿卡夹具 D12 的 `kind: submission` 完全同口径，别在这里换一套写法。
+  fs.writeFileSync(path.join(UD, 'templates', '误放的交付卡.md'),
+    '---\nname: 误放的交付卡\nkind: delivery\n---\n\n## 汇报对象偏好\n\n- 结论先行\n', 'utf-8');
   fs.writeFileSync(path.join(UD, 'templates', '普通模板.md'), '---\nid: plain-tpl\nname: 普通模板\n---\n# {{title}}\n', 'utf-8');
 
   let E = null;
@@ -436,6 +445,22 @@ section('E. A4 交付规格卡：kind=delivery 三层解析 / 数据源剔除 / 
   ok(leak.length === 0,
     'E14 \u2605\u2605 普通模板池零 delivery 漏出（含「误放进 <userData>/templates/」的交付卡）',
     leak.length ? '漏=' + leak.join(',') : '0 漏出');
+  // 口径边界（**待裁决**，不是默许）：剔除只认 front-matter 的 `kind`=资源类别。
+  //   一张只带周期分类（kind: weekly）的交付卡被丢进 templates/ 时**认不出来** ——
+  //   与投稿卡现状完全一致（既有 D12 夹具也只咬了 kind: submission 这一条窄路径）。
+  //   要更强识别就得给资源卡加显式键（如 `resource: delivery`），那要动 10 张投稿卡 + 门禁，
+  //   本批不做，交主理人裁决；此处先把边界钉成「可见事实」，防止它悄悄漂。
+  const UD2 = freshDir('e-user2');
+  fs.mkdirSync(path.join(UD2, 'templates'), { recursive: true });
+  fs.writeFileSync(path.join(UD2, 'templates', '只带周期分类的交付卡.md'),
+    '---\nname: 只带周期分类的交付卡\nkind: weekly\n---\n\n## 汇报对象偏好\n', 'utf-8');
+  let plain2 = [];
+  try { plain2 = tplSandbox(TPL_SRC, UD2, null).list() || []; } catch (_) { plain2 = []; }
+  ok(plain2.some((t) => t.name === '只带周期分类的交付卡'),
+    'E14b 口径边界（待裁决）：只带 kind=weekly 的卡认不出是交付卡 → 仍会进普通池。'
+    + '与投稿卡现状同口径；要收紧需加显式 resource 键（本批不做）',
+    'n=' + plain2.length);
+
   ok(plain.filter((t) => t.scene === 'project').length >= 2 && plain.some((t) => t.id === 'plain-tpl')
     && plain.some((t) => t.id === 'lib-tpl'),
     'E15 反向钉：普通池本身正常（计划层模板 + 用户级 + 库级都在，剔除没误伤）', 'n=' + plain.length);
