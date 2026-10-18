@@ -752,7 +752,18 @@ for (const t of THEMES) THEME_MAP[t.id] = t;
 // workbenchView 值域：tree / list / cardwall（批 6 建）/ outline（批 6 建）——批 1 只存值不消费。
 // theme 只从既有 18 套 THEMES 取值，矩阵产品名映射：书卷→paper（米白）/ 清晰→zhi（纸）/ 墨迹→mo（墨）。
 // typeKeys/cardTypes/newDefault 中尚未建设的类型键（clip/tag/doc/prd/milestone/task/stakeholder/
-//   term/client/colleague/minutes/action/chapter/character/setting 等）为批 4~6 规划值，批 1 只存不消费。
+//   minutes/action/chapter/character/setting 等）为批 4~6 规划值，批 1 只存不消费。
+// ★★ 批 7b（REQ-2303）cardTypes 悬空键清理 —— 消费链是 sceneCardPool() → cardTypeDef(raw)，
+//   未注册键一律归 custom，而 sceneCardPool 又按 key 去重 → **整个卡片池塌成一项「其他」**。
+//   所以 cardTypes 里每个键都必须是 CARD_TYPES 的真键（门禁 _check_v3_workscene.js B1 钉住）：
+//     · task 从 project.cardTypes 移除 —— A2 的「任务」是**文件结构**（里程碑→任务→交付物），
+//       不是卡片类型；留在这里它会以 custom 身份把池子拽塌。
+//     · meeting 从 conference.cardTypes 移除 —— meeting 已是**文档类型**（typeKeys 里有），
+//       同一个名字占「文档类型」和「卡片类型」两个层级只会让用户搞不清自己在建什么。
+//     · action 从 conference.cardTypes 移除 —— 等 B2（REQ-2401 行动项）真做任务卡时再加回来，
+//       现在加就是一个指向未来的悬空键。
+//   conference.cardTypes 变空 = 回落 CARD_TYPES 全集（sceneCardPool 的 if (!pool.length) 分支），
+//   这是既有设计，不是缺陷。
 // collapse：场景初始侧栏折叠位——批 1 未拍板各场景取值，统一 null = 不接管（回落用户当前值），批 2/3 再填。
 const SCENE_DEFS = [
   { key: 'daily', label: '日常记录', family: 'life',
@@ -772,12 +783,12 @@ const SCENE_DEFS = [
     officeOn: true, exportFormat: 'docx', searchSort: 'mtime', collapse: null },
   { key: 'project', label: '项目管理', family: 'work',
     railOrder: ['todo', 'docs', 'meeting', 'search', 'recent', 'ai'], railHidden: ['diary', 'note'],
-    defaultTab: 'todo', typeKeys: ['milestone', 'task', 'stakeholder'], cardTypes: ['project', 'task', 'colleague'], newDefault: 'task',
+    defaultTab: 'todo', typeKeys: ['milestone', 'task', 'stakeholder'], cardTypes: ['project', 'colleague'], newDefault: 'task',
     workbenchView: 'list', templateSet: 'project', agent: '项目助手', theme: 'zhi',
     officeOn: true, exportFormat: 'docx', searchSort: 'due', collapse: null },
   { key: 'conference', label: '会议跟踪', family: 'work',
     railOrder: ['meeting', 'todo', 'docs', 'search', 'recent', 'ai'], railHidden: ['diary', 'note'],
-    defaultTab: 'meeting', typeKeys: ['minutes', 'action'], cardTypes: ['meeting', 'action'], newDefault: 'meeting',
+    defaultTab: 'meeting', typeKeys: ['minutes', 'action'], cardTypes: [], newDefault: 'meeting',
     workbenchView: 'list', templateSet: 'conference', agent: '会议助手', theme: 'zhi',
     officeOn: true, exportFormat: 'md', searchSort: 'meetingDate', collapse: null },
   { key: 'write', label: '长篇创作', family: 'create',
@@ -868,8 +879,10 @@ const CARD_ROOT = '设定';          // 设定册根目录名（L0/L1/L2 全在�
 // 册内切片点：**只有 `##` 是卡片边界**。`###` 是卡内子段（外貌/性格/关系…），切了就变三张卡。
 const CARD_SPLIT_HEADS = ['## '];
 // §5.1 原文 7 类（数组顺序 = 展示顺序，渲染层直接取 label，不另建映射表）
-// 批 7 工作族 6 类**预留扩展点**（本批不加，REQ-2303 A 组再落）：
+// ★ 批 7b（REQ-2303）工作族 6 类**已加**（原「批 7 预留扩展点」占位结束）：
 //   client 客户 / project 项目 / colleague 同事 / supplier 供应商 / term 术语 / contract 合同
+//   追加位置 = 既有 6 类之后、custom **之前** —— custom 是兜底（未知类型归它），
+//   它一旦不在最后，「兜底」就会被当成普通类型参与去重/回落判断。顺序即契约。
 const CARD_TYPES = [
   { key: 'character', label: '人物' },
   { key: 'faction', label: '势力' },
@@ -877,6 +890,12 @@ const CARD_TYPES = [
   { key: 'item', label: '物品' },
   { key: 'system', label: '体系' },
   { key: 'event', label: '事件' },
+  { key: 'client', label: '客户' },
+  { key: 'project', label: '项目' },
+  { key: 'colleague', label: '同事' },
+  { key: 'supplier', label: '供应商' },
+  { key: 'term', label: '术语' },
+  { key: 'contract', label: '合同' },
   { key: 'custom', label: '其他' },
 ];
 // 别名表：批 1 的 SCENE_DEFS.write.cardTypes 落的是 'location'（§3.5.4 矩阵中文「地点」的早期英译），
