@@ -1067,7 +1067,127 @@ function findCardDuplicates(cards) {
   }
   return dup;
 }
+
+/**
+ * 卡头序列化：把 fields 写回指定形态（升格 / 并入时自动改写卡头用）。
+ * ★ 只写「卡头这五项」，关系一律不写（R-03：关系靠正文 [[双链]]）。
+ */
+function cardHeaderText(fields, form) {
+  const f = fields || {};
+  const aliases = (f.aliases || []).join('、');
+  const tags = (f.tags || []).join('、');
+  if (form === 'frontmatter') {
+    const lines = ['---'];
+    lines.push('name: ' + (f.name || ''));
+    // type 写**规范键**（character），不写中文 label —— 两种形态才能解析出同一张卡
+    if (f.typeKey && f.typeKey !== 'custom') lines.push('type: ' + f.typeKey);
+    else if (f.type) lines.push('type: ' + f.type);
+    if (aliases) lines.push('aliases: ' + aliases);
+    if (tags) lines.push('tags: ' + tags);
+    if (f.oneLine) lines.push('summary: ' + f.oneLine);
+    lines.push('---', '');
+    return lines.join('\n');
+  }
+  return '> 类型：' + (f.typeLabel || f.type || '')
+    + ' ｜ 别名：' + aliases
+    + ' ｜ 标签：' + tags
+    + ' ｜ 一句话：' + (f.oneLine || '') + '\n';
+}
+
+/**
+ * 升格 / 并入的核心：**只改写卡头形态，正文一字不动**。
+ * @param {string} text      一张卡的全文（含标题行）
+ * @param {'frontmatter'|'quote'} targetForm 目标形态（L2 用 frontmatter，册内卡用 quote）
+ * @param {{name?:string}} [opts] 需要改卡名时传（默认沿用原卡名）
+ */
+function rewriteCardAs(text, targetForm, opts) {
+  const o = opts || {};
+  const one = parseCardHeader(text);
+  const name = String(o.name || one.fields.name || '').trim();
+  const fields = Object.assign({}, one.fields, { name: name });
+  const head = cardHeaderText(fields, targetForm === 'frontmatter' ? 'frontmatter' : 'quote');
+  const body = String(one.body || '').replace(/^\n+/, '');
+  if (targetForm === 'frontmatter') return head + '## ' + name + '\n\n' + body;
+  return '## ' + name + '\n' + head + '\n' + body;
+}
 /* V3_CARD_END */
+/* V3_CARD_UI_BEGIN */
+// ===== v3.0 批 6a（REQ-2202/2203）：升格 / 并入的界面入口 =====
+// 设计口径：**不新造选择器** —— 编辑器光标所在的那张卡就是「当前卡」。
+//   理由：设定册是一个文件里多张卡，做卡片选择弹窗等于把「文件内定位」再实现一遍；
+//   用户本来就是「看着哪张卡点哪张」，光标是最诚实的指针。
+/** 光标落在哪张卡上（只有一张卡时直接返回它） */
+function cardAtCursor(text, rel) {
+  const sp = splitCards(text, rel);
+  if (!sp.cards.length) return null;
+  if (sp.cards.length === 1) return sp.cards[0];
+  const pos = (typeof editorEl !== 'undefined' && editorEl) ? Number(editorEl.selectionStart) || 0 : 0;
+  const line = String((typeof editorEl !== 'undefined' && editorEl) ? editorEl.value.slice(0, pos) : '').split('\n').length;
+  let hit = sp.cards[0];
+  for (const c of sp.cards) { if (c.line <= line) hit = c; }
+  return hit;
+}
+/** 目标路径：并入 → 该类型的分类册；升格 → 该类型目录下的独立卡 */
+function cardTargetRel(card, mode) {
+  const cat = (card && card.fields && card.fields.typeLabel) ? card.fields.typeLabel : '其他';
+  return mode === 'merge' ? (CARD_ROOT + '/' + cat + '.md') : (CARD_ROOT + '/' + cat + '/' + card.name + '.md');
+}
+/** 按目标形态拼出一张卡的完整文本（卡头改写，正文一字不动） */
+function composeCardText(card, form) {
+  const fields = Object.assign({}, card.fields, { name: card.name });
+  const head = cardHeaderText(fields, form);
+  const body = String(card.body || '').replace(/^\n+/, '');
+  return form === 'frontmatter' ? (head + '## ' + card.name + '\n\n' + body) : ('## ' + card.name + '\n' + head + '\n' + body);
+}
+/** 从源文本里摘掉这一张卡（其余卡原样保留） */
+function cardSourceWithout(text, rel, card) {
+  const sp = splitCards(text, rel);
+  const idx = sp.cards.indexOf(card);
+  const lines = String(text).replace(/\r\n/g, '\n').split('\n');
+  const start = card.line - 1;
+  const next = (idx >= 0 && idx + 1 < sp.cards.length) ? sp.cards[idx + 1] : null;
+  const end = next ? next.line - 1 : lines.length;
+  return lines.slice(0, start).concat(lines.slice(end)).join('\n');
+}
+/** 升格（进独立卡）/ 并入（回分类册）—— 写侧单点通道是两个 mode 的同一实现 */
+async function cardPromoteOrMerge(mode) {
+  if (!currentRel || !isWritable()) { toast('先打开一篇设定文档（写入档）', true); return false; }
+  if (!classifyCardFile(currentRel)) { toast('当前文档不在设定册目录下', true); return false; }
+  let res;
+  try { res = await window.api.readFile(currentRel); } catch (e) { toast('读取失败：' + (e && e.message), true); return false; }
+  const text = (res && (res.ok ? res.data && res.data.content : '')) || (res && res.content) || '';
+  const card = cardAtCursor(text, currentRel);
+  if (!card) { toast('这篇里还没有设定卡（用「## 卡名」开一张）', true); return false; }
+  const level = (classifyCardFile(currentRel) || {}).level;
+  if (mode === 'merge' && level !== 2) { toast('只有独立卡（L2）才能并入分类册', true); return false; }
+  if (mode === 'promote' && level === 2) { toast('这已经是独立卡了', true); return false; }
+  const toRel = cardTargetRel(card, mode);
+  let r;
+  try {
+    r = await window.api.novelCardMove({
+      mode: mode,
+      fromRel: currentRel,
+      toRel: toRel,
+      name: card.name,
+      content: composeCardText(card, mode === 'merge' ? 'quote' : 'frontmatter'),
+      fromContent: mode === 'merge' ? '' : cardSourceWithout(text, currentRel, card),
+    });
+  } catch (e) { toast('操作失败：' + (e && e.message), true); return false; }
+  if (!r || !r.ok) {
+    const msg = (r && r.message) || '操作失败';
+    toast(msg, true);
+    return false;
+  }
+  await refresh();
+  toast((mode === 'merge' ? '已并入 ' : '已升格为 ') + toRel);
+  return true;
+}
+/** 命令面板可见性：写场景 + 当前是设定册文档 */
+function cardMoveVisible() {
+  return classifyCardFile(currentRel || '') !== null;
+}
+/* V3_CARD_UI_END */
+
 
 // ===== 主题专属排版预设（02 §2.5）=====
 // 预设只动「正文字体 + 行宽 + 纸张居中」三个维度；字号/行距永远是用户全局值（F6）。
@@ -5590,6 +5710,9 @@ const CMD_ITEMS = [
   { id: 'export-office-md',   group: '文件', label: '导出为 Markdown 副本', hint: '',      alias: '导出 markdown md 副本', visible: () => isOfficeEnabled(activeLibId), run: () => { exportOffice(currentRel, 'md'); } },
   // v3.0 批 5（REQ-2105）：剪藏（无粘贴动作也能用；需要编辑态）
   { id: 'clip-web', group: '文件', label: '剪藏当前剪贴板网页', hint: '',                  alias: '剪藏 clip 网页 粘贴 html 抓取', needEdit: true, run: () => { clipFromClipboard(); } },
+  // v3.0 批 6a（REQ-2202/2203）：设定卡升格 / 并入（只对设定册文档可见；光标本就在卡片内）
+  { id: 'card-promote', group: '文件', label: '升格为独立卡（L2）', hint: '',              alias: '升格 卡片 L2 独立卡 promote', visible: () => cardMoveVisible(), run: () => { cardPromoteOrMerge('promote'); } },
+  { id: 'card-merge',   group: '文件', label: '并入分类册（L1）',   hint: '',              alias: '并入 合并 卡片 L1 分类册 merge', visible: () => cardMoveVisible(), run: () => { cardPromoteOrMerge('merge'); } },
   { id: 'more',         group: '文件', label: '更多操作菜单',       hint: '',             alias: '更多 菜单 more',           run: () => { const b = el('btn-more'); if (b) b.click(); } },
   { id: 'fs-dec',       group: '顶栏', label: '字号减小',           hint: '',             alias: '字号 减小 font',           run: () => { const b = el('btn-fs-dec'); if (b) b.click(); } },
   { id: 'fs-inc',       group: '顶栏', label: '字号增大',           hint: '',             alias: '字号 增大 font',           run: () => { const b = el('btn-fs-inc'); if (b) b.click(); } },

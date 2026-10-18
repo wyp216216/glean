@@ -894,7 +894,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // v3.0 批 4（REQ-2012/2013）：Office 只读导入三桥 + 拖放取路径（渲染层初始化会读，缺名即假绿）
   'officeImport', 'officeConvert', 'officeOpenExternal',
   // v3.0 批 5（REQ-2102~2106）：导出 + 剪藏读剪贴板
-  'officeExport', 'officeClipboardHtml'];
+  'officeExport', 'officeClipboardHtml',
+  // v3.0 批 6a（REQ-2202/2203）：设定卡清单（只读）+ 升格并入（写）
+  'novelCards', 'novelCardMove'];
     for (const nm of API_METHODS) apiStub[nm] = (...args) => { apiCalls.push({ name: nm, args }); return Promise.resolve({ ok: true, data: {} }); };
     apiStub.onExcerptsChanged = () => {};
     apiStub.onAppNotice = () => {};

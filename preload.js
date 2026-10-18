@@ -64,6 +64,9 @@ contextBridge.exposeInMainWorld('api', {
   // v3.0 批 5（REQ-2102~2106）：导出 docx/xlsx + 剪藏读剪贴板 HTML
   officeExport: (args) => ipcRenderer.invoke('office:export', args),
   officeClipboardHtml: () => ipcRenderer.invoke('office:clipboardHtml'),
+  // v3.0 批 6a（REQ-2202/2203）：创作内核写侧两桥
+  novelCards: (args) => ipcRenderer.invoke('novel:cards', args),
+  novelCardMove: (args) => ipcRenderer.invoke('novel:cardMove', args),
   // ★ Electron ≥32 已移除 File.path（本工程 33）：拖放的绝对路径只能走 webUtils.getPathForFile。
   //   同步返回 string；拿不到（非 File / 沙箱拒绝）返回 ''，调用方按空处理，绝不抛到渲染层。
   getPathForFile: (file) => { try { return webUtils.getPathForFile(file); } catch (_) { return ''; } },

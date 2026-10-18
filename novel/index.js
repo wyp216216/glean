@@ -1,0 +1,176 @@
+'use strict';
+// novel/index.js —— v3.0 批 6a（REQ-2202/2203）：创作内核写侧（设定卡升格 / 并入）
+//
+// 定位：**文档写操作单点模块**（与 office / history / prompts 同范式）。
+//   渲染层只算「新内容该长什么样」（纯函数，沙箱可测），主进程只做**IO + 守卫**：
+//     ① 路径越界（safeJoin）② 目标已存在不覆盖（R-05 同口径）③ 卡名同作品内唯一（重名报错不静默）
+//   ★ 为什么把文本改写留在渲染层：解析器主实现在 renderer（splitCards / parseCardHeader），
+//     主进程再写一套 = 第二真源。这里只留「取卡名」的最小规则（novel/cardname.js），
+//     同规则由门禁 G9「同一批 fixture 两侧逐个相等」钉住。
+//
+// 通道（1 条）：novel:cardMove { mode:'promote'|'merge', fromRel, toRel, name, content, fromContent }
+//   promote = 升格（L0→L1 / L1→L2）：写新文件 + 从源册里摘掉该卡
+//   merge   = 并入（L2→L1）：把卡追加到目标册尾 + 删掉单卡文件
+//   ★ 两种 mode 共用**同一段**移动/落盘逻辑，只在前置校验与目标写入形态上分支。
+//
+// 无新增依赖：只用 fs / path。模块内零 require('electron')（ctx 注入，无头可测）。
+
+const fs = require('fs');
+const path = require('path');
+const cardname = require('./cardname');
+
+const E = {
+  PARAM: 400,
+  PATH_ESCAPE: 403,
+  LOCAL_IO: 500,
+  CARD_EXISTS: 'CARD_EXISTS',   // 目标已存在（含目标卡名已占用）：不覆盖，交用户处理
+  CARD_DUP: 'CARD_DUP',         // 卡名重复：同作品内唯一，重名必须报错不静默
+  UNKNOWN: 599,
+};
+
+/** 遍历设定册子树下的 .md（只读，用于卡名唯一性判定） */
+function listCardFiles(root) {
+  const out = [];
+  const walk = (abs, rel) => {
+    let ents;
+    try { ents = fs.readdirSync(abs, { withFileTypes: true }); } catch (_) { return; }
+    for (const e of ents) {
+      if (e.name.startsWith('.')) continue;
+      const r = rel ? rel + '/' + e.name : e.name;
+      const a = path.join(abs, e.name);
+      if (e.isDirectory()) { if (e.name === cardname.CARD_ROOT || rel) walk(a, r); continue; }
+      if (/\.(md|markdown)$/i.test(e.name) && cardname.isCardFile(r)) out.push(r);
+    }
+  };
+  walk(root, '');
+  return out;
+}
+
+function register(ipcMain, ctx) {
+  const diag = (msg) => { try { ctx.diag('[novel] ' + msg); } catch (_) { } };
+  const ok = (data) => ({ ok: true, code: 0, message: '成功', data: data === undefined ? null : data });
+  const fail = (code, message, data) => ({ ok: false, code: code, message: message || '失败', data: data === undefined ? null : data });
+  const guard = async (fn) => {
+    try { return await fn(); } catch (e) {
+      if (e && typeof e.code === 'number') return fail(e.code, String(e.message || '失败'));
+      return fail(E.UNKNOWN, String((e && e.message) || e));
+    }
+  };
+  const libOf = (libId) => {
+    const lib = (typeof libId === 'string' && libId) ? ctx.findLib(libId) : ctx.activeLib();
+    return lib && lib.path ? lib : null;
+  };
+
+  /**
+   * 卡名唯一性：扫设定册子树（**排除源文件**——它正被搬走，不该自己跟自己冲突）。
+   * @returns {Array<{name,rels}>} 命中返回冲突清单（含全部位置）
+   */
+  function findDuplicates(lib, name, skipRel) {
+    const target = String(name || '').trim();
+    if (!target) return [];
+    const rels = [];
+    for (const rel of listCardFiles(lib.path)) {
+      if (rel === skipRel) continue;
+      let text = '';
+      try { text = fs.readFileSync(path.join(lib.path, rel), 'utf8'); } catch (_) { continue; }
+      if (cardname.cardNamesIn(text, rel).indexOf(target) >= 0) rels.push(rel);
+    }
+    return rels.length ? [{ name: target, rels: rels }] : [];
+  }
+
+  /**
+   * 升格 / 并入的**唯一实现**。
+   * @param {object} lib  目标库
+   * @param {object} a    { mode, fromRel, toRel, name, content, fromContent }
+   */
+  async function cardMove(lib, a) {
+    const mode = a.mode === 'merge' ? 'merge' : 'promote';
+    const fromRel = String(a.fromRel || '');
+    const toRel = String(a.toRel || '');
+    const name = String(a.name || '').trim();
+    const content = String(a.content == null ? '' : a.content);
+    if (!fromRel || !toRel || !name) return fail(E.PARAM, '缺少参数（fromRel / toRel / name 必填）');
+    if (!content) return fail(E.PARAM, '内容为空');
+    if (fromRel === toRel) return fail(E.PARAM, '源与目标相同');
+
+    let fromAbs, toAbs;
+    try { fromAbs = ctx.safeJoin(lib.path, fromRel); } catch (_) { return fail(E.PATH_ESCAPE, '路径越界，已拒绝'); }
+    try { toAbs = ctx.safeJoin(lib.path, toRel); } catch (_) { return fail(E.PATH_ESCAPE, '路径越界，已拒绝'); }
+    if (!fs.existsSync(fromAbs)) return fail(E.LOCAL_IO, '源文件不存在：' + fromRel);
+
+    // ---- 前置校验（两种 mode 的分支只在这里）----
+    if (mode === 'promote') {
+      // 升格的目标是「一张新卡」：文件已存在 = 已经有这张卡，绝不覆盖
+      if (fs.existsSync(toAbs)) {
+        return fail(E.CARD_EXISTS, '目标已存在，未覆盖：' + toRel, { rels: [toRel] });
+      }
+    } else {
+      // 并入的目标是「已有的册」：册不在就是走错路了（不静默新建，避免把卡丢进一个空册）
+      if (!fs.existsSync(toAbs)) return fail(E.LOCAL_IO, '目标册不存在：' + toRel);
+    }
+    // 卡名唯一（同作品内）：重名报错不静默，位置随错误一起返回
+    const dup = findDuplicates(lib, name, fromRel);
+    if (dup.length) {
+      return fail(E.CARD_DUP, '卡名重复：' + name + '（已在 ' + dup[0].rels.join(' / ') + '）', { rels: dup[0].rels });
+    }
+
+    // ---- 落盘（两种 mode 共用这段）----
+    try {
+      fs.mkdirSync(path.dirname(toAbs), { recursive: true });
+      if (mode === 'merge') {
+        let base = '';
+        try { base = fs.readFileSync(toAbs, 'utf8'); } catch (_) { base = ''; }
+        if (base && !/\n$/.test(base)) base += '\n';
+        fs.writeFileSync(toAbs, base + (base ? '\n' : '') + content, 'utf8');
+      } else {
+        fs.writeFileSync(toAbs, content, 'utf8');
+      }
+    } catch (e) { return fail(E.LOCAL_IO, '写入失败：' + (e && e.message)); }
+
+    // ---- 源侧收尾：并入 = 单卡文件整体搬走（删）；升格 = 写回「摘掉该卡」的册内容 ----
+    try {
+      const fromContent = (typeof a.fromContent === 'string') ? a.fromContent : null;
+      if (mode === 'merge' && fromContent === null) {
+        fs.unlinkSync(fromAbs);
+      } else if (fromContent !== null) {
+        if (fromContent.trim() === '') fs.unlinkSync(fromAbs);   // 册子已被搬空 → 不留空壳
+        else fs.writeFileSync(fromAbs, fromContent, 'utf8');
+      }
+    } catch (e) { return fail(E.LOCAL_IO, '源文件收尾失败：' + (e && e.message)); }
+
+    diag('卡' + (mode === 'merge' ? '并入' : '升格') + '：' + fromRel + ' → ' + toRel + '（' + name + '）');
+    return ok({ mode: mode, from: fromRel, to: toRel, name: name });
+  }
+
+  ipcMain.handle('novel:cardMove', (_e, args) => guard(async () => {
+    args = args || {};
+    const lib = libOf(args.libId);
+    if (!lib) return fail(E.LOCAL_IO, '未选择文档库');
+    return cardMove(lib, args);
+  }));
+
+  // 只读：设定册里现在有哪些卡（含重名冲突清单）—— UI 的「升格/并入」选择器数据源
+  ipcMain.handle('novel:cards', (_e, args) => guard(async () => {
+    args = args || {};
+    const lib = libOf(args.libId);
+    if (!lib) return fail(E.LOCAL_IO, '未选择文档库');
+    const files = listCardFiles(lib.path);
+    const cards = [];
+    const byName = {};
+    for (const rel of files) {
+      let text = '';
+      try { text = fs.readFileSync(path.join(lib.path, rel), 'utf8'); } catch (_) { continue; }
+      for (const name of cardname.cardNamesIn(text, rel)) {
+        cards.push({ name: name, rel: rel });
+        if (!byName[name]) byName[name] = [];
+        if (byName[name].indexOf(rel) < 0) byName[name].push(rel);
+      }
+    }
+    const duplicates = Object.keys(byName).filter((n) => byName[n].length > 1).map((n) => ({ name: n, rels: byName[n] }));
+    return ok({ files: files, cards: cards, duplicates: duplicates });
+  }));
+
+  register._cardMove = cardMove;
+}
+
+module.exports = { register, E };

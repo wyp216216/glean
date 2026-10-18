@@ -371,6 +371,8 @@ async function gSection() {
   ok(fs.readFileSync(l2Abs, 'utf8') === before, 'G14 ★ 拒绝后目标文件一字未动（不是"先写再报错"）');
 
   // ③ 重名：并入到已有同名卡的册 → CARD_DUP，且给冲突位置
+  //   ★ 源卡文件要真实存在（重名判据排在存在性之后，否则测的是另一条分支）
+  fs.writeFileSync(path.join(lib.path, '设定', '人物', '苏молч.md'), '---\nname: 苏молч\ntype: character\n---\n\n### 外貌\n\n红衣。\n', 'utf8');
   const r3 = await handlers['novel:cardMove'](null, {
     mode: 'merge', fromRel: '设定/人物/苏молч.md', toRel: '设定/人物.md',
     name: '苏молч', content: '## 苏молч\n> 类型：人物\n', fromContent: '',
@@ -399,12 +401,14 @@ async function gSection() {
   ok(r5 && r5.ok === false && Number(r5.code) === 403, 'G20 越界路径 403', JSON.stringify({ code: r5 && r5.code }));
 
   // ---- 有牙：拆掉重名判据 / 覆盖判据必须翻红 ----
+  // 变异锚用「代码里的 E.CARD_DUP / E.CARD_EXISTS 使用点」：把错误码换成 LOCAL_IO，
+  //   等价于「判据还在但不再以重名/覆盖码报错」→ 用户侧再也区分不出是冲突还是 IO 失败。
   hasTeeth('G15 重名判据被删（静默合并）',
-    (s) => /CARD_DUP/.test(codeOnly(s)),
-    NVSRC, repAll(NVSRC, 'CARD_DUP', 'CARD_DUP_DISABLED'));
+    (s) => /return fail\(E\.CARD_DUP/.test(codeOnly(s)),
+    NVSRC, repAll(NVSRC, 'return fail(E.CARD_DUP', 'return fail(E.LOCAL_IO'));
   hasTeeth('G13 覆盖判据被删（直接覆盖已有卡）',
-    (s) => /CARD_EXISTS/.test(codeOnly(s)),
-    NVSRC, repAll(NVSRC, 'CARD_EXISTS', 'CARD_EXISTS_DISABLED'));
+    (s) => /return fail\(E\.CARD_EXISTS/.test(codeOnly(s)),
+    NVSRC, repAll(NVSRC, 'return fail(E.CARD_EXISTS', 'return fail(E.LOCAL_IO'));
 }
 
 // ==========================================================================
