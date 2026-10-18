@@ -158,6 +158,22 @@ const OFFICE_ORDER = 'meeting,docs,todo,project,task,meetings,search,recent,ai';
     await sleep(500);
     const backIds = await railIds();
     ok(backIds.join(',') === OFFICE_ORDER, '步2-6 切回 office 后恢复 9 个（场景切换只是过滤，不破坏池子）', backIds.join(','));
+
+    // ★ 批 7c 收口补丁（裁决：缺口 1 关闭）：项目管理场景要挂**自身**且放第一位
+    await ev("applyScene('project',{temp:true,silent:true}); applyCollapse(); 1");
+    await sleep(500);
+    const projIds = await railIds();
+    ok(projIds[0] === 'project' && projIds.indexOf('project') >= 0,
+      '步2-7 ★★★ 项目管理场景 rail **第一个就是「项目工作台」**（场景主入口不再缺席）', projIds.join(','));
+    ok(projIds.join(',') === 'project,todo,task,docs,meeting,search,recent,ai',
+      '步2-8 ★★ 该场景完整顺序 = project 打头 + 其余相对顺序不动（8 个：池 11 − diary/note/meetings）',
+      projIds.join(','));
+    const btn0 = String(await ev("(function(){var b=document.querySelector('#activity-rail .rail-tab');"
+      + "return b?b.dataset.tab+'|'+b.title:'';})()"));
+    ok(/^project\|/.test(btn0) && /项目工作台/.test(btn0),
+      '步2-9 ★★ 排头那个按钮的 title 也确实是「项目（项目工作台…）」（不是顺序对了标签错了）', btn0);
+    await ev("applyScene('office',{temp:true,silent:true}); applyCollapse(); 1");
+    await sleep(500);
   }
 
   // ======================================================================
