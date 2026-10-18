@@ -67,6 +67,8 @@ function region(src, B, E) {
 const CARD_REGION = region(R, '/* V3_CARD_BEGIN */', '/* V3_CARD_END */');
 const SCENE_REGION = region(R, '/* V3_SCENE_DEFS_BEGIN */', '/* V3_SCENE_DEFS_END */');
 const REL_REGION = region(R, '/* V3_RELATIONS_BEGIN */', '/* V3_RELATIONS_END */');
+// 卡片文本生成器 grammarCardText 在语法区（不在卡内核区）—— 同形钉必须读它所在的那一段
+const GRAMMAR_REGION = region(R, '/* V3_GRAMMAR_BEGIN */', '/* V3_GRAMMAR_END */');
 
 // ---------- 沙箱 ----------
 function cardApi(src) {
@@ -178,8 +180,34 @@ section('A. A1 信息卡体系：CARD_TYPES 13 类（顺序即契约，custom �
     'A12 ★★ createCardFromPanel 把选中的类型 label 作为 vars 传给模板（类型只落目录名 = 半残）');
   // ② 与 ③ 同形的前提：模板卡头行去掉占位符后，必须与 grammarCardText 拼出来的那行逐字同形，
   //   否则「表单建的卡」和「斜杠建的卡」会长出两种卡头（parseCardHeader 早晚漏一种）。
-  ok(/const head = '> 类型：' \+ t \+ ' ｜ 别名： ｜ 标签： ｜ 一句话：' \+ one;/.test(CARD_REGION),
+  ok(/const head = '> 类型：' \+ t \+ ' ｜ 别名： ｜ 标签： ｜ 一句话：' \+ one;/.test(GRAMMAR_REGION),
     'A13 同形钉：grammarCardText 的卡头与该模板行同形（五项 + 全角 ｜，不许分叉出第二套卡头）');
+
+  // ★★ A14 一般化反向钉（走查发现）：render() 只替换「自动变量 ∪ 该模板 variables 里声明过的键」，
+  //   所以 body 里写一个没声明的 {{x}}，生成出来的文件里就**留着 {{x}} 字面量**。
+  //   setting-card 改成 {{type}} 却没声明 type 时，走查真建出来的卡头就是 `> 类型：{{type}}`。
+  //   这条覆盖**全部** legacy 模板，以后谁再手写一个未声明占位符都会当场红。
+  const AUTO_VARS = ['title', 'date', 'time'];
+  const LEGACY_ARR = (function () {
+    try {
+      const i = MAIN_SRC.indexOf('const TEMPLATES');
+      const j = MAIN_SRC.indexOf('\n];', i);
+      return new Function(MAIN_SRC.slice(i, j + 3) + '\nreturn TEMPLATES;')();
+    } catch (_) { return []; }
+  })();
+  const undeclared = [];
+  for (const t of LEGACY_ARR) {
+    const declared = new Set((Array.isArray(t.variables) ? t.variables : []).map((v) => String((v && v.key) || '')));
+    const seen = String(t.body || '').match(/\{\{([A-Za-z0-9_]+)\}\}/g) || [];
+    for (const ph of seen) {
+      const k = ph.slice(2, -2);
+      if (AUTO_VARS.indexOf(k) < 0 && !declared.has(k)) undeclared.push(String(t.id) + ':' + k);
+    }
+  }
+  ok(LEGACY_ARR.length === 8 && undeclared.length === 0,
+    'A14 \u2605\u2605 内嵌模板 body 里每个 {{x}} 要么是自动变量、要么在 variables 里声明过'
+    + '（没声明 → render 不替换 → 生成的文件里留着 {{x}} 字面量）',
+    undeclared.length ? '未声明=' + undeclared.join(',') : '8 套全通过');
 }
 
 // ==========================================================================
