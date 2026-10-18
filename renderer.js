@@ -3653,6 +3653,9 @@ function setView(v) {
   // 类型筛选胶囊只属于「列表视图」这一档；它与类型操作条（#type-ops）是两套独立语义
   typeChipsEl.classList.toggle('hidden', v !== 'list');
   if (todoPaneEl) todoPaneEl.classList.toggle('hidden', v !== 'todo'); // v2.8 #4
+  // v3.0 批 6a（P-5）：两个场景视图面板各自一档（与 #tree/#list/#todo-pane 同级 .pane 显隐族）
+  if (outlinePaneEl) outlinePaneEl.classList.toggle('hidden', v !== 'outline');
+  if (cardwallPaneEl) cardwallPaneEl.classList.toggle('hidden', v !== 'cardwall');
   renderTypeOps(); // v2.19 B1：类型操作条随 view 显隐（view ∈ 四类时显示；承接原 #type-dock 六件套）
   persist({ sidebarView: v });
   applyCollapse(); // v2.9：收起状态下切视图 → 列表条 / 整收形态跟随当前视图重算
@@ -3663,6 +3666,9 @@ function setView(v) {
   if (v === 'tree') renderTree();
   else if (v === 'diary') renderDiary();
   else if (v === 'todo') renderTodo(); // v2.8 #4：进视图时全量扫（主进程 mtime 缓存，重扫廉价）
+  // v3.0 批 6a（P-5）：两档场景视图的分派（建了函数没人调 = 死代码，此处是唯一调用点）
+  else if (v === 'outline') renderOutline();
+  else if (v === 'cardwall') renderCardwall();
   else renderList();
   updateOverview(); // v2.9 P3：统一裁决右侧归属（总览页 ↔ 文档区）
   // v2.11 R-B5：切视图同步刷新 AI 作用域（原先只在开面板 / 编辑操作时刷，切视图后标签陈旧）
@@ -14861,7 +14867,10 @@ function setSceneAsLibraryDefault(sceneKey) {
 // 纪律：本区只做「取值与纯映射」，一切取值经 resolveSceneValue（禁第二套场景解析，门禁 A 段钉）。
 //   · 界面层接管判据统一走 sceneTakesOver()（D-76 裁决：判声明用 sceneDeclared、判取值用 scene）
 //   · 未建能力的维度一律安全回落，不造假（cardwall/outline 视图批 6、due 类排序批 6、卡片池批 6）
-const SCENE_VIEW_FALLBACK = { tree: 'tree', list: 'list', cardwall: 'list', outline: 'list' };
+// v3.0 批 6a：cardwall / outline 两档真建（renderCardwall / renderOutline）→ 不再回落 list。
+//   ★ 回落机制本身保留：表里没有 / 值未注册时仍由 getSceneWorkbenchView 的 `|| 'list'` 兜底
+//   （场景 workbenchView 将来加新值而视图没跟上时，宁可给列表也不能白屏）。
+const SCENE_VIEW_FALLBACK = { tree: 'tree', list: 'list', cardwall: 'cardwall', outline: 'outline' };
 // 已建搜索排序键（其余 due / meetingDate / chapterOrder 批 6 建 → 回落 mtime）
 const SCENE_SEARCH_SORT_OK = ['mtime'];
 
@@ -17579,8 +17588,9 @@ async function openHistoryPanel(rel) {
   }
 
   await loadLibraries();
-  // v2.9 P2：六值视图全部可恢复（tree / list / diary / note / meeting / todo）
-  view = ['list', 'diary', 'note', 'meeting', 'todo'].includes(settings.sidebarView) ? settings.sidebarView : 'tree'; // v2.4 F1 日记可恢复；v2.8 #4 待办可恢复；v2.9 P2 摘抄 / 会议可恢复
+  // v3.0 批 6a：八值视图全部可恢复（tree / list / diary / note / meeting / todo / outline / cardwall）
+  // v3.0 批 6a：八值视图全部可恢复（tree / list / diary / note / meeting / todo / outline / cardwall）
+  view = ['list', 'diary', 'note', 'meeting', 'todo', 'outline', 'cardwall'].includes(settings.sidebarView) ? settings.sidebarView : 'tree'; // v2.4 F1 日记可恢复；v2.8 #4 待办可恢复；v2.9 P2 摘抄 / 会议可恢复；批 6a 大纲 / 卡片墙可恢复
   setView(view);
 
   await refresh();

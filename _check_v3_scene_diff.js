@@ -166,11 +166,11 @@ section('B. 沙箱实跑：六场景逐格对齐 §3.5.4 矩阵（H2~H6 + 软差
   }
   ok(h4ok, '★ H4 newDefault 六场景逐格对齐矩阵', h4bad);
 
-  // H5 workbenchView：未建视图（cardwall / outline）回落 list（P-5）
+  // H5 workbenchView：批 6a 两档视图真建（cardwall / outline）→ 按约翻转「回落 list」的旧断言
   const Xc = pick('collect'), Xw = pick('write'), Xd = pick('daily');
-  ok(Xc && Xc.getSceneWorkbenchView('L1') === 'list', '★ H5 collect 的 cardwall → 回落 list（批 6 才建）',
+  ok(Xc && Xc.getSceneWorkbenchView('L1') === 'cardwall', '★ H5 collect 的 cardwall → 直用 cardwall（批 6a 已建）',
     Xc ? Xc.getSceneWorkbenchView('L1') : '沙箱失败');
-  ok(Xw && Xw.getSceneWorkbenchView('L1') === 'list', '★ H5 write 的 outline → 回落 list（批 6 才建）',
+  ok(Xw && Xw.getSceneWorkbenchView('L1') === 'outline', '★ H5 write 的 outline → 直用 outline（批 6a 已建）',
     Xw ? Xw.getSceneWorkbenchView('L1') : '沙箱失败');
   ok(Xd && Xd.getSceneWorkbenchView('L1') === 'list', 'H5 现役 list 直用', Xd ? Xd.getSceneWorkbenchView('L1') : '沙箱失败');
 
@@ -346,10 +346,12 @@ section('H. 有牙自证（变异锚全部为本批新增字符串，无共锚�
   hasTeeth('DIFF 区零 SCENE_DEFS.find',
     (s) => (region(s, DB, DE).match(/SCENE_DEFS\.find/g) || []).length === 0,
     R, repAll(R, 'function getSceneTypeKeys(libId) {', 'function getSceneTypeKeys(libId) { const _x = SCENE_DEFS.find((s) => s.key === "daily");'));
-  // 2 未建视图回落
-  hasTeeth('未建视图回落 list',
-    (s) => /cardwall: 'list'/.test(region(s, DB, DE)) && /outline: 'list'/.test(region(s, DB, DE)),
-    R, repAll(R, "cardwall: 'list', outline: 'list'", "cardwall: 'cardwall', outline: 'outline'"));
+  // 2 视图回落兜底（批 6a 起 cardwall/outline 已建 → 牙改钉「表里没有/值未注册时仍回落 list」的兜底本身，
+  //   回落机制不许因为四档都建好就整个废掉：将来场景加新 workbenchView 值而视图没跟上，宁可给列表也不能白屏）
+  hasTeeth('未注册 workbenchView 回落 list',
+    (s) => /SCENE_VIEW_FALLBACK\[resolveSceneValue\(libId, 'workbenchView'\)\] \|\| 'list'/.test(region(s, DB, DE)),
+    R, repAll(R, "SCENE_VIEW_FALLBACK[resolveSceneValue(libId, 'workbenchView')] || 'list'",
+      "SCENE_VIEW_FALLBACK[resolveSceneValue(libId, 'workbenchView')]"));
   // 3 searchSort 未建键回落
   hasTeeth('searchSort 未建键回落 mtime',
     (s) => /SCENE_SEARCH_SORT_OK\.indexOf\(v\) >= 0 \? v : 'mtime'/.test(region(s, DB, DE)),
