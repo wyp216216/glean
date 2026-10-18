@@ -19,10 +19,7 @@
  * ⚠ 不是 CI 门禁（不叫 _check_*）：需活体 app + 端口。配方见 _launch_b7b.sh。
  * ========================================================================== */
 'use strict';
-const http = require('http');
-const fs = require('fs');
 const path = require('path');
-const crypto = require('crypto');
 
 const ARG = process.argv.slice(2);
 const argOf = (name) => { const i = ARG.indexOf(name); return i >= 0 ? ARG[i + 1] : null; };
@@ -30,80 +27,21 @@ const PORT = Number(argOf('--port') || process.env.PROBE_CDP_PORT || 9411);
 const LIB = argOf('--lib') || '';
 const DOC_REL = '正文/第1卷/001-楔子.md';
 
-let pass = 0, fail = 0;
-const fails = [];
-function ok(c, label, extra) {
-  if (c) { pass++; console.log('  \u2713 ' + label + (extra ? '  ' + extra : '')); }
-  else { fail++; fails.push(label); console.log('  \u2717 ' + label + (extra ? '  ' + extra : '')); }
-}
+// 批 7c 沉淀：断言计数 / CDP 连接 / 库基线 / 分界断言四段全走 kit（第七次手写时抽的）
+const kit = require(path.join(__dirname, 'tests', 'walkthrough', '_probe-kit'));
+const T = kit.reporter();
+const ok = T.ok;
 const J = (v) => { try { return JSON.stringify(v); } catch (_) { return String(v); } };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const md5 = (rel) => {
-  try { return crypto.createHash('md5').update(fs.readFileSync(path.join(LIB, rel))).digest('hex'); }
-  catch (_) { return '(读取失败)'; }
-};
-const readLib = (rel) => { try { return fs.readFileSync(path.join(LIB, rel), 'utf8'); } catch (_) { return ''; } };
-const listLib = (rel) => { try { return fs.readdirSync(path.join(LIB, rel)).sort(); } catch (_) { return []; } };
-
-function getJson(url) {
-  return new Promise((res, rej) => {
-    const req = http.get(url, { agent: false, timeout: 5000 }, (r) => {
-      let d = '';
-      r.on('data', (c) => (d += c));
-      r.on('end', () => { try { res(JSON.parse(d)); } catch (e) { rej(e); } });
-    });
-    req.on('timeout', () => { req.destroy(new Error('连接 ' + url + ' 超时（5s）')); });
-    req.on('error', rej);
-  });
-}
+const sleep = kit.sleep;
+const L = kit.library(LIB);
+const md5 = (rel) => L.md5(rel);
+const readLib = (rel) => L.read(rel);
+const listLib = (rel) => L.list(rel);
 
 (async () => {
-  let list = null, lastErr = null;
-  for (let i = 0; i < 12 && !list; i++) {
-    try { list = await getJson('http://127.0.0.1:' + PORT + '/json/list'); }
-    catch (e) { lastErr = e; await sleep(5000); }
-  }
-  if (!list) throw lastErr || new Error('/json/list 多次超时');
-  const page = (list || []).find((t) => t.type === 'page' && /^file:/.test(String(t.url || '')));
-  if (!page) throw new Error('无 file:// page target');
-  console.log('page url =', page.url);
-
-  const ws = new WebSocket(page.webSocketDebuggerUrl);
-  let id = 0; const pending = new Map();
-  ws.addEventListener('message', (ev) => {
-    let m; try { m = JSON.parse(ev.data); } catch (_) { return; }
-    if (m.id && pending.has(m.id)) { const p = pending.get(m.id); pending.delete(m.id); p(m); }
-  });
-  await new Promise((res, rej) => {
-    const t = setTimeout(() => rej(new Error('WebSocket 连接超时（6s）')), 6000);
-    ws.addEventListener('open', () => { clearTimeout(t); res(); });
-    ws.addEventListener('error', () => { clearTimeout(t); rej(new Error('ws error')); });
-  });
-  const send = (method, params) => new Promise((res, rej) => {
-    const mid = ++id;
-    const t = setTimeout(() => { pending.delete(mid); rej(new Error('CDP 超时（60s）：' + method)); }, 60000);
-    pending.set(mid, (m) => { clearTimeout(t); res(m); });
-    ws.send(JSON.stringify({ id: mid, method, params: params || {} }));
-  });
-  async function ev(expr) {
-    const r = await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true, userGesture: true });
-    if (r.result && r.result.exceptionDetails) {
-      const d = r.result.exceptionDetails;
-      throw new Error('JS error: ' + ((d.exception && d.exception.description) || d.text) + ' :: ' + String(expr).slice(0, 160));
-    }
-    if (!r.result) throw new Error('CDP 无 result');
-    return r.result && r.result.result ? r.result.result.value : undefined;
-  }
-  async function poll(expr, ms) {
-    const t0 = Date.now();
-    while (Date.now() - t0 < (ms || 8000)) { let v; try { v = await ev(expr); } catch (_) { v = undefined; } if (v) return true; await sleep(150); }
-    return false;
-  }
-  const rectOf = async (sel) => {
-    const s = String(await ev("(function(){var e=document.querySelector('" + sel + "');if(!e)return JSON.stringify({miss:1});"
-      + "var r=e.getBoundingClientRect();return JSON.stringify({w:Math.round(r.width),h:Math.round(r.height)});})()"));
-    try { return JSON.parse(s); } catch (_) { return { miss: 1 }; }
-  };
+  const P = await kit.connect({ port: PORT });
+  const ev = P.ev, poll = P.poll, send = P.send;
+  const rectOf = P.rectOf;
   /** 画布指纹：验渲染必须验到画布（批 6b 口径）；空画布 dataURL 明显更短 */
   const canvasSig = async () => String(await ev(
     "(function(){var c=document.querySelector('#rel-canvas canvas');if(!c)return 'nocanvas';"
@@ -133,7 +71,7 @@ function getJson(url) {
     + " && !!document.getElementById('rel-pane') && !!currentRel";
   if (!(await poll(READY, 30000))) {
     console.log('\n[BLOCKED] 卡片池 / 建卡 / 模板选择器 / 关系图 未全部就绪');
-    ws.close(); process.exitCode = 3; return;
+    P.close(); process.exitCode = 3; return;
   }
   console.log('renderer 就绪（卡片池 + 建卡 + 模板选择器 + relState 全可达）');
   await ev("document.body.dataset.reducedMotion='on'; 1");
@@ -195,7 +133,7 @@ function getJson(url) {
   const created = String(await ev("(async function(){ await createCardFromPanel('client','王供'); return 'ok';})()"));
   ok(created === 'ok', '步4-1 createCardFromPanel 走通（真实落盘路径）', created);
   const cardRel = '设定/客户/王供.md';
-  ok(fs.existsSync(path.join(LIB, cardRel)), '步4-2 ★★ 文件落在 设定/客户/王供.md（目录名 = 类型 label）', cardRel);
+  ok(L.exists(cardRel), '步4-2 ★★ 文件落在 设定/客户/王供.md（目录名 = 类型 label）', cardRel);
   const cardTxt = readLib(cardRel);
   ok(cardTxt.indexOf('> 类型：客户') >= 0,
     '步4-3 ★★★ 卡头写的是「客户」而不是「人物」（A11~A13 修的就是这条：类型必须贯通到卡头）',
@@ -250,9 +188,11 @@ function getJson(url) {
   const otherIdx = cards0.map((c, i) => (c.scene ? -1 : i)).filter((i) => i >= 0);
   const sceneNames = cards0.filter((c) => c.scene).map((c) => c.name).sort().join(',');
   console.log('    [diag] 本场景模板 = ' + sceneNames);
-  ok(sceneIdx.length >= 2 && Math.max.apply(null, sceneIdx) < Math.min.apply(null, otherIdx),
+  // ★ 分界断言走 kit.boundary（第七次手写时抽的）：钉「max(hit) < min(others)」，不钉「前两位是谁」
+  const bd = kit.boundary(sceneIdx, otherIdx);
+  ok(sceneIdx.length >= 2 && bd.ok,
     '步6-2 ★★★ 分界成立：本场景模板全排在非本场景模板之前（置顶真的挪了位置，不是只打标记）',
-    'sceneIdx=' + J(sceneIdx) + ' firstOther=' + Math.min.apply(null, otherIdx));
+    'sceneIdx=' + J(sceneIdx) + ' ' + bd.reason);
   ok(sceneNames.indexOf('迭代计划') >= 0 && sceneNames.indexOf('项目计划') >= 0,
     '步6-3 ★★★ 计划层两套都在本场景组里（A2 就是这一批新增的那两张）', sceneNames);
   ok(cards0.filter((c) => c.scene).every((c) => c.tag === '本场景模板'),
@@ -264,7 +204,7 @@ function getJson(url) {
   ok(cards0.length >= 12, '步6-6 模板池条数来自真 IPC（内置 8 AI + 2 计划层 + legacy 8）', 'n=' + cards0.length);
   await ev("closeModal(null); 1");
   await sleep(300);
-  ok(!fs.existsSync(path.join(LIB, '未命名.md')) && listLib('.').indexOf('未命名.md') < 0,
+  ok(!L.exists('未命名.md') && listLib('.').indexOf('未命名.md') < 0,
     '步6-7 只选不建 → 没有多出任何文件（关弹层不等于建文档）');
 
   // ======================================================================
@@ -315,11 +255,10 @@ function getJson(url) {
   ok(listLib('设定/同事').join(',') === '李工.md', '步9-3 同事目录原样（没有被动过）');
 
   // ======================================================================
-  console.log('\n----------------------------------------');
-  if (fail) console.log('FAILED(' + fail + '):\n  - ' + fails.join('\n  - '));
-  console.log('TOTAL pass=' + pass + ' fail=' + fail);
-  ws.close();
-  process.exitCode = fail ? 1 : 0;
+  console.log('\n============================================');
+  console.log('  批 7b 走查（断言计数与收尾走 kit.reporter）');
+  T.done(P);
+  setTimeout(() => process.exit(process.exitCode || 0), 400);
 })().catch((e) => {
   console.log('\n[PROBE ERROR] ' + ((e && e.stack) || e));
   process.exitCode = 2;

@@ -10,6 +10,13 @@
 #   · ★ 本脚本不跑任何 _check_*.js —— 门禁与探针绝不串同一条 bash（抢端口 → 零输出永久挂死）
 #   · ★ 每次走查用**新 RUN tag**（RUN=2/3…）开全新的库与 profile，**绝不 rm 既有目录**
 #   · ★ PORT 不撞既用：9333（批 5）/ 9341（批 6a）/ 9351（批 6a 复跑）/ 9371（批 6a 复跑二）
+#     / 9381·9384（本批）/ 9386~9391（批 7c kit 迁移复验）
+#   · ★ 批 7c 追加三个开关（不是可选项）：CDP 探针下页面 visibilityState = 'hidden'，
+#     Chromium 会**直接暂停 rAF** → 本仓所有「rAF 合并」的 UI（syncWiki / syncSelbar /
+#     syncSlash）永远不落地，步 8 双链浮层那条会稳定假红（实测：HEAD 版同样红）。
+#     加 --disable-backgrounding-occluded-windows / --disable-renderer-backgrounding /
+#     --disable-features=CalculateNativeWinOcclusion 后 visibilityState = 'visible'，
+#     一帧 16ms 正常到达。探针里等帧仍要显式 P.frame()，禁 sleep 等。
 #
 # 用法：RUN=1 PORT=9381 bash _launch_b6b.sh
 # ============================================================================
@@ -122,6 +129,8 @@ echo "  [setup] RUN=$RUN fixture 就绪：$(ls -1 "$LIB" | tr '\n' ' ')"
 env -u ELECTRON_RUN_AS_NODE -u NODE_OPTIONS \
   "$ROOT/node_modules/electron/dist/electron.exe" . \
   --remote-debugging-port="$PORT" --no-sandbox --user-data-dir="$PROFILE" \
+  --disable-backgrounding-occluded-windows --disable-renderer-backgrounding \
+  --disable-features=CalculateNativeWinOcclusion \
   > build-tmp/_b6b_app.out 2>&1 &
 APP_PID=$!
 sleep 9

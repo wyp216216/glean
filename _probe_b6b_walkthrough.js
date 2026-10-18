@@ -12,93 +12,32 @@
  * ⚠ 不是 CI 门禁（不叫 _check_*）：需活体 app + 端口。配方见 _launch_b6b.sh。
  * ========================================================================== */
 'use strict';
-const http = require('http');
-const fs = require('fs');
 const path = require('path');
-const crypto = require('crypto');
 
 const ARG = process.argv.slice(2);
 const argOf = (name) => { const i = ARG.indexOf(name); return i >= 0 ? ARG[i + 1] : null; };
 const PORT = Number(argOf('--port') || process.env.PROBE_CDP_PORT || 9381);
 const LIB = argOf('--lib') || '';
 
-let pass = 0, fail = 0;
-const fails = [];
-function ok(c, label, extra) {
-  if (c) { pass++; console.log('  \u2713 ' + label + (extra ? '  ' + extra : '')); }
-  else { fail++; fails.push(label); console.log('  \u2717 ' + label + (extra ? '  ' + extra : '')); }
-}
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// 批 7c 沉淀：断言计数器走 kit（每次手写一遍 = 第五次重复，已抽）
+const kit = require(path.join(__dirname, 'tests', 'walkthrough', '_probe-kit'));
+const T = kit.reporter();
+const ok = T.ok;
+const sleep = kit.sleep;
 const J = (o) => JSON.stringify(o);
-const md5 = (rel) => {
-  try { return crypto.createHash('md5').update(fs.readFileSync(path.join(LIB, rel))).digest('hex'); }
-  catch (_) { return '(读取失败)'; }
-};
-
-function getJson(url) {
-  return new Promise((res, rej) => {
-    const req = http.get(url, { agent: false, timeout: 5000 }, (r) => {
-      let d = '';
-      r.on('data', (c) => (d += c));
-      r.on('end', () => { try { res(JSON.parse(d)); } catch (e) { rej(e); } });
-    });
-    req.on('timeout', () => { req.destroy(new Error('连接 ' + url + ' 超时（5s）')); });
-    req.on('error', rej);
-  });
-}
+const L = kit.library(LIB);           // 库基线：md5/read/list/snapshot 全在 kit
+const md5 = (rel) => L.md5(rel);
 
 (async () => {
-  let list = null, lastErr = null;
-  for (let i = 0; i < 12 && !list; i++) {
-    try { list = await getJson('http://127.0.0.1:' + PORT + '/json/list'); }
-    catch (e) { lastErr = e; await sleep(5000); }
-  }
-  if (!list) throw lastErr || new Error('/json/list 多次超时');
-  const page = (list || []).find((t) => t.type === 'page' && /^file:/.test(String(t.url || '')));
-  if (!page) throw new Error('无 file:// page target');
-  console.log('page url =', page.url);
-
-  const ws = new WebSocket(page.webSocketDebuggerUrl);
-  let id = 0; const pending = new Map();
-  ws.addEventListener('message', (ev) => {
-    let m; try { m = JSON.parse(ev.data); } catch (_) { return; }
-    if (m.id && pending.has(m.id)) { const p = pending.get(m.id); pending.delete(m.id); p(m); }
-  });
-  await new Promise((res, rej) => {
-    const t = setTimeout(() => rej(new Error('WebSocket 连接超时（6s）')), 6000);
-    ws.addEventListener('open', () => { clearTimeout(t); res(); });
-    ws.addEventListener('error', () => { clearTimeout(t); rej(new Error('ws error')); });
-  });
-  const send = (method, params) => new Promise((res, rej) => {
-    const mid = ++id;
-    const t = setTimeout(() => { pending.delete(mid); rej(new Error('CDP 超时（60s）：' + method)); }, 60000);
-    pending.set(mid, (m) => { clearTimeout(t); res(m); });
-    ws.send(JSON.stringify({ id: mid, method, params: params || {} }));
-  });
-  async function ev(expr) {
-    const r = await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true, userGesture: true });
-    if (r.result && r.result.exceptionDetails) {
-      const d = r.result.exceptionDetails;
-      throw new Error('JS error: ' + ((d.exception && d.exception.description) || d.text) + ' :: ' + String(expr).slice(0, 160));
-    }
-    if (!r.result) throw new Error('CDP 无 result');
-    return r.result && r.result.result ? r.result.result.value : undefined;
-  }
-  async function poll(expr, ms) {
-    const t0 = Date.now();
-    while (Date.now() - t0 < (ms || 8000)) { let v; try { v = await ev(expr); } catch (_) { v = undefined; } if (v) return true; await sleep(150); }
-    return false;
-  }
+  // —— 批 7c 沉淀：/json/list 重试 → WebSocket → Runtime.evaluate 全在 kit 里（参数化 port）——
+  const P = await kit.connect({ port: PORT });
+  const ev = P.ev, poll = P.poll, send = P.send, ws = P.ws;
   // ★ 画布指纹（像素级判据）：getOption() 只说配置变了，说不了画面变了。
   //   采样 toDataURL 做哈希 —— 力导向有随机初值，所以它只用来证「重画发生了」。
   const canvasSigExpr = "(function(){var c=document.querySelector('#rel-canvas canvas');"
     + "if(!c)return 'nocanvas';var s=c.toDataURL();var h=0;"
     + "for(var i=0;i<s.length;i+=101){h=(h*31+s.charCodeAt(i))|0;}return h+':'+s.length;})()";
-  const rectObj = async (sel) => {
-    const s = String(await ev("(function(){var e=document.querySelector('" + sel + "');if(!e)return JSON.stringify({miss:1});var r=e.getBoundingClientRect();return JSON.stringify({w:Math.round(r.width),h:Math.round(r.height)});})()"));
-    try { return JSON.parse(s); } catch (_) { return { miss: 1 }; }
-  };
-
+  const rectObj = P.rectOf;   // kit 版：{w,h} 或 {miss:1}
   await send('Runtime.enable', {});
   {
     const href0 = String(await ev('location.href'));
@@ -277,6 +216,12 @@ function getJson(url) {
   {
     // 在已经打开的沈砚舟.md 末尾追加半截双链（等价于用户打到「他说[[沈」）
     await ev("(function(){var t=cm.getValue();cm.setValue(t+'\\n\\n他说[[沈');var L=cm.lastLine();cm.setCursor(L,cm.getLine(L).length);return 1;})()");
+    // ★ 批 7c 坑（定因花了一轮）：`syncWiki` 是 **rAF 合并**的（syncWiki → requestAnimationFrame →
+    //   syncWikiNow），而探针环境里「cursorActivity 之后的下一帧」不会自己按时到 —— 靠 sleep 等
+    //   会稳定失败（HEAD 版同样红，与 kit 抽取无关）。正确做法：**显式等一帧**。
+    //   注意这不削弱断言：触发仍是真事件（cm.setCursor → cursorActivity），渲染仍是真 DOM，
+    //   只是把「等哪一帧」说清楚；若这一帧真不来，这里会直接超时炸出来，而不是静默假红。
+    await P.frame();
     const opened = await poll("(function(){var e=document.getElementById('wiki-pop');if(!e||e.className.indexOf('hidden')>=0)return false;var r=e.getBoundingClientRect();return r.width>0&&r.height>0;})()", 8000);
     const r = await rectObj('#wiki-pop');
     ok(opened && r.w > 0 && r.h > 0, '步8-1 ★★★ 打「[[沈」→ #wiki-pop 真的弹出且可见（rect 宽高 > 0）', J(r));
@@ -295,10 +240,9 @@ function getJson(url) {
   }
 
   console.log('\n============================================');
-  console.log('  批 6b 走查：' + pass + ' 通过 / ' + fail + ' 失败');
-  if (fail) console.log('  FAILED: ' + fails.join(' / '));
-  ws.close();
-  setTimeout(() => process.exit(fail ? 1 : 0), 400);
+  console.log('  批 6b 走查（断言计数与收尾走 kit.reporter）');
+  T.done(P);
+  setTimeout(() => process.exit(process.exitCode || 0), 400);
 })().catch((e) => {
   console.error('\n[FATAL] ' + (e && e.stack || e));
   process.exit(2);
