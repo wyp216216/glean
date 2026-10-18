@@ -161,8 +161,13 @@ function section(t) { console.log('\n========== ' + t + ' =========='); }
   const dirSeg = /node\.kind === 'dir'\) \{[\s\S]*?\} else if \(node\.rel\)/.exec(Rs);
   ok(!!dirSeg && dirSeg[0].length > 80 && !/删除（移入回收站）/.test(dirSeg[0]),
     'M2②：树右键「目录」分支无删除入口（只留 新建文档/新建文件夹/重命名）');
-  ok(/else if \(node\.rel\) \{[\s\S]{0,400}?addCtxItem\('删除（移入回收站）'/.test(Rs),
-    'M2② 正向对照：文件分支仍保留删除入口（摘错分支即 FAIL）');
+  // v3.0 批 5：文件分支新增「导出为 Office」整组，删除项被推远 → 由「400 字窗口」改为
+  //   「按分支切片」断言（语义不变：删除入口必须在文件分支内，且「打开」也在同一分支）。
+  const fileSeg = /\} else if \(node\.rel\) \{([\s\S]*?)\n\s{2}\} else \{/.exec(Rs);
+  ok(!!fileSeg && fileSeg[1].length > 80
+    && /addCtxItem\('删除（移入回收站）'/.test(fileSeg[1])
+    && /addCtxItem\('打开', /.test(fileSeg[1]),
+    'M2② 正向对照：文件分支仍保留删除入口（按分支切片判定，菜单项增多不失效）');
   // v2.18 M11（V18-09 二期）：入口由顶排迁入 #ai-acts；禁用态字面量随之搬家（b./act./legacy. 三形态任一在场）。
   ok(/function syncAiDocActions\(/.test(Rs)
     && (/(?:b|act|legacy)\.disabled = !currentRel/.test(Rs) || /if \(!currentRel\) b\.disabled = true/.test(Rs)),
