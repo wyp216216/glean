@@ -725,6 +725,73 @@ const THEMES = [
 const THEME_MAP = {};
 for (const t of THEMES) THEME_MAP[t.id] = t;
 
+/* V3_SCENE_DEFS_BEGIN */
+// ===== v3.0 批 1 T-01（REQ-2001）：六场景常量 SCENE_DEFS（场景平台化地基） =====
+// 依据：需求基线 §3.5.4 完整差异矩阵（6 场景 × 12 项）+ 批 1 拍板（P-1 素材收集进首版枚举；
+//   P-5 视图域 = tree / list / cardwall / outline，时间线/看板砍掉 → workbenchView 暂存 'list'）。
+// 字段 17 项：key/label/family/railOrder/railHidden/defaultTab/typeKeys/cardTypes/newDefault/
+//   workbenchView/templateSet/agent/theme/officeOn/exportFormat/searchSort/collapse。
+// 命名铁律（基线 §3.9）：family（life/work/create）仅作展示分组字段，不构成嵌套层级——六场景是
+//   一张平铺数组，消费方不得按 family 聚合出第二真源；门禁 _check_v3_scene.js 钉平铺结构。
+// ★ key 禁用 diary/note/meeting/todo 四值（_check_v29.js 全文件 key 四值计数 ===4 守 TYPE_DEFS 真源；
+//   六键 daily/collect/office/project/conference/write，会议场景用 conference 不用 meeting）。
+// ★ 全文 key: ' 计数收紧钉 = TYPE_DEFS 4 + 本表 6 = 34（_check_v3_scene.js）。
+// workbenchView 值域：tree / list / cardwall（批 6 建）/ outline（批 6 建）——批 1 只存值不消费。
+// theme 只从既有 18 套 THEMES 取值，矩阵产品名映射：书卷→paper（米白）/ 清晰→zhi（纸）/ 墨迹→mo（墨）。
+// typeKeys/cardTypes/newDefault 中尚未建设的类型键（clip/tag/doc/prd/milestone/task/stakeholder/
+//   term/client/colleague/minutes/action/chapter/character/setting 等）为批 4~6 规划值，批 1 只存不消费。
+// collapse：场景初始侧栏折叠位——批 1 未拍板各场景取值，统一 null = 不接管（回落用户当前值），批 2/3 再填。
+const SCENE_DEFS = [
+  { key: 'daily', label: '日常记录', family: 'life',
+    railOrder: ['diary', 'note', 'todo', 'docs', 'search', 'recent', 'ai'], railHidden: ['meeting'],
+    defaultTab: 'diary', typeKeys: ['diary', 'note', 'todo'], cardTypes: [], newDefault: 'diary',
+    workbenchView: 'list', templateSet: 'daily', agent: '记录助手', theme: 'paper',
+    officeOn: false, exportFormat: 'md', searchSort: 'mtime', collapse: null },
+  { key: 'collect', label: '素材收集', family: 'life',
+    railOrder: ['note', 'docs', 'search', 'recent', 'ai'], railHidden: ['diary', 'meeting', 'todo'],
+    defaultTab: 'note', typeKeys: ['note', 'clip', 'tag'], cardTypes: [], newDefault: 'note',
+    workbenchView: 'cardwall', templateSet: 'collect', agent: '采集助手', theme: 'paper',
+    officeOn: false, exportFormat: 'md', searchSort: 'mtime', collapse: null },
+  { key: 'office', label: '通用办公', family: 'work',
+    railOrder: ['meeting', 'docs', 'todo', 'search', 'recent', 'ai'], railHidden: ['diary', 'note'],
+    defaultTab: 'meeting', typeKeys: ['meeting', 'doc', 'prd'], cardTypes: ['term', 'client'], newDefault: 'doc',
+    workbenchView: 'list', templateSet: 'office', agent: '办公助手', theme: 'zhi',
+    officeOn: true, exportFormat: 'docx', searchSort: 'mtime', collapse: null },
+  { key: 'project', label: '项目管理', family: 'work',
+    railOrder: ['todo', 'docs', 'meeting', 'search', 'recent', 'ai'], railHidden: ['diary', 'note'],
+    defaultTab: 'todo', typeKeys: ['milestone', 'task', 'stakeholder'], cardTypes: ['project', 'task', 'colleague'], newDefault: 'task',
+    workbenchView: 'list', templateSet: 'project', agent: '项目助手', theme: 'zhi',
+    officeOn: true, exportFormat: 'docx', searchSort: 'due', collapse: null },
+  { key: 'conference', label: '会议跟踪', family: 'work',
+    railOrder: ['meeting', 'todo', 'docs', 'search', 'recent', 'ai'], railHidden: ['diary', 'note'],
+    defaultTab: 'meeting', typeKeys: ['minutes', 'action'], cardTypes: ['meeting', 'action'], newDefault: 'meeting',
+    workbenchView: 'list', templateSet: 'conference', agent: '会议助手', theme: 'zhi',
+    officeOn: true, exportFormat: 'md', searchSort: 'meetingDate', collapse: null },
+  { key: 'write', label: '长篇创作', family: 'create',
+    railOrder: ['docs', 'note', 'search', 'recent', 'ai'], railHidden: ['diary', 'meeting', 'todo'],
+    defaultTab: 'docs', typeKeys: ['chapter', 'character', 'setting'], cardTypes: ['character', 'faction', 'location', 'item'], newDefault: 'chapter',
+    workbenchView: 'outline', templateSet: 'write', agent: '责编', theme: 'mo',
+    officeOn: false, exportFormat: 'docx', searchSort: 'chapterOrder', collapse: null },
+];
+// 场景 key 白名单归一（照 settings.sideTab 的 RAIL_TABS.some 归一范式）：
+//   缺失 / 空 / 非法值（含四值撞名）→ 'daily'。边界 8：库缺 scene 字段回落日常记录，不报错。
+function normalizeSceneKey(raw) {
+  return SCENE_DEFS.some((s) => s.key === raw) ? raw : 'daily';
+}
+// 场景维度值白名单归一：取值域 = 六场景该字段出现过的全部值（数组展平去重）。
+//   合法返回原值；非法返回 null（调用方视同「该层缺席」，回落下一层）。
+//   批 1 供 T-03 的 override 归一使用；批 3 场景差异接线同样走这里，不得另写第二套白名单。
+function normalizeSceneValue(field, raw) {
+  const dom = [];
+  for (const s of SCENE_DEFS) {
+    const v = s[field];
+    if (Array.isArray(v)) { for (const x of v) if (dom.indexOf(x) < 0) dom.push(x); }
+    else if (v !== null && v !== undefined && dom.indexOf(v) < 0) dom.push(v);
+  }
+  return dom.indexOf(raw) >= 0 ? raw : null;
+}
+/* V3_SCENE_DEFS_END */
+
 // ===== 主题专属排版预设（02 §2.5）=====
 // 预设只动「正文字体 + 行宽 + 纸张居中」三个维度；字号/行距永远是用户全局值（F6）。
 // 用户在某维度手动设置后即脱离预设（per-维度覆盖，02 §3.2.7），null = 跟随主题。
