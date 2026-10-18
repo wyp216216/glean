@@ -314,7 +314,9 @@ const API_METHODS = ['getSettings', 'setSettings', 'listLibraries', 'addLibrary'
   'syncNow', 'getSyncStatus', 'aiGetConfig', 'aiSetConfig', 'aiTest', 'aiChat', 'aiAbort', 'onAiStream',
   'diaryEnsure', 'onOpenRel', 'todoScan', 'todoToggle',
   // v3.0 批 4（REQ-2012/2013）：Office 只读导入三桥 + 拖放取路径（渲染层初始化会读，缺名即假绿）
-  'officeImport', 'officeConvert', 'officeOpenExternal'];
+  'officeImport', 'officeConvert', 'officeOpenExternal',
+  // v3.0 批 5（REQ-2102~2106）：导出 + 剪藏读剪贴板
+  'officeExport', 'officeClipboardHtml'];
 for (const nm of API_METHODS) apiStub[nm] = (...args) => { apiCalls.push({ name: nm, args }); return Promise.resolve({ ok: true, data: {} }); };
 const DEFAULT_SETTINGS = {
   // ★ 故意保留旧值 'read'：模拟老用户磁盘 settings，覆盖 normalizeMode 向后兼容（v2.19 lit-sweep B 类，勿改）

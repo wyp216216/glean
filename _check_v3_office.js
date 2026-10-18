@@ -74,8 +74,14 @@ section('A. office/index.js 存在 + register 范式 + 零依赖 + zip 双分支
   ok(/const guard = async \(fn\) =>/.test(OFFNC) && /typeof e\.code === 'number'/.test(OFFNC),
     'A5 guard 统一兜错（带 code 走业务码，其余 UNKNOWN）');
   const reqs = (OFFNC.match(/require\(\s*['"][^'"]+['"]\s*\)/g) || []).map((s) => s.replace(/require\(\s*['"]|['"]\s*\)/g, ''));
-  ok(reqs.length === 3 && reqs.slice().sort().join(',') === 'fs,path,zlib',
-    'A6 ★ 零第三方依赖：只 require fs/path/zlib（禁 jszip/adm-zip，_check_v212.js:270 依赖闭集）', reqs.join(',') || '（无）');
+  // v3.0 批 5：写侧拆成同目录三个文件（zipw/mdblocks/ooxml）→ **包外** require 仍须只有 fs/path/zlib；
+  //   相对 require 走独立一条断言（并锁死白名单），避免「加个相对 require 就把第三方混进来」。
+  const bare = reqs.filter((n) => !/^\./.test(n));
+  const local = reqs.filter((n) => /^\./.test(n));
+  ok(bare.length === 3 && bare.slice().sort().join(',') === 'fs,path,zlib',
+    'A6 ★ 零第三方依赖：包外 require 只有 fs/path/zlib（禁 jszip/adm-zip，_check_v212.js:270 依赖闭集）', bare.join(',') || '（无）');
+  ok(local.length > 0 && local.every((n) => /^\.\/(zipw|mdblocks|ooxml)$/.test(n)),
+    'A6b 相对 require 只允许写侧三个同目录文件（不引 office/ 之外的工程内模块）', local.join(','));
   ok(/zlib\.inflateRawSync/.test(OFFNC) && /method === 0/.test(OFFNC) && /method === 8/.test(OFFNC),
     'A7 ★ zip 自写：store(0) 直取 / deflate(8) 走 zlib.inflateRawSync');
   ok(/0x06054b50/.test(OFFNC) && /0x02014b50/.test(OFFNC) && /0x04034b50/.test(OFFNC),

@@ -407,6 +407,73 @@ function register(ipcMain, ctx) {
     return ok({ opened: true, rel: String(args.rel || '') });
   }));
 
+  // ---------- 导出（md → docx / xlsx / md 副本，REQ-2102~2104） ----------
+  // ★ 绝不回写原 md、绝不覆盖既有文件：一律新文件名 xxx-导出.ext，存在则递增。
+  // ★ 写侧两个模块**在函数内懒 require**：不导出就不加载 zip 写容器与 OOXML 构建（不占热路径）。
+  async function exportDoc(lib, rel, format) {
+    const fmt = String(format || 'docx').toLowerCase();
+    if (['docx', 'xlsx', 'md'].indexOf(fmt) < 0) return { ok: false, error: '不支持的导出格式：' + fmt };
+    const src = String(rel || '');
+    if (!/\.(md|markdown|txt)$/i.test(src)) return { ok: false, error: '只能导出 Markdown 文档' };
+    let srcAbs;
+    try { srcAbs = ctx.safeJoin(lib.path, src); } catch { return { ok: false, error: '路径越界，已拒绝' }; }
+    let md;
+    try { md = fs.readFileSync(srcAbs, 'utf8'); } catch (e) { return { ok: false, error: '读取失败：' + (e && e.message) }; }
+
+    let buf;
+    try {
+      if (fmt === 'docx') buf = require('./ooxml').buildDocx(require('./mdblocks').mdToBlocks(md));
+      else if (fmt === 'xlsx') buf = require('./ooxml').buildXlsx(require('./mdblocks').mdToBlocks(md));
+      else buf = Buffer.from(md, 'utf8');
+    } catch (e) { return { ok: false, error: '生成失败：' + (e && e.message) }; }
+
+    const slash = src.lastIndexOf('/');
+    const dir = slash < 0 ? '' : src.slice(0, slash + 1);
+    const base = (slash < 0 ? src : src.slice(slash + 1)).replace(/\.(md|markdown|txt)$/i, '') + '-导出';
+    let relPath = dir + base + '.' + fmt;
+    for (let n = 2; n < 1000; n++) {
+      let probe;
+      try { probe = ctx.safeJoin(lib.path, relPath); } catch { return { ok: false, error: '路径越界，已拒绝' }; }
+      if (!fs.existsSync(probe)) break;
+      relPath = dir + base + ' (' + n + ').' + fmt;
+    }
+    let abs;
+    try { abs = ctx.safeJoin(lib.path, relPath); } catch { return { ok: false, error: '路径越界，已拒绝' }; }
+    try {
+      fs.mkdirSync(path.dirname(abs), { recursive: true });
+      fs.writeFileSync(abs, buf);
+    } catch (e) { return { ok: false, error: '写入失败：' + (e && e.message) }; }
+    diag('已导出 ' + src + ' → ' + relPath + '（' + fmt + '，' + buf.length + ' 字节）');
+    return { ok: true, rel: relPath, format: fmt, bytes: buf.length };
+  }
+  register._exportDoc = exportDoc;
+
+  // ---------- office:export（md → docx/xlsx，UI 导出入口） ----------
+  ipcMain.handle('office:export', (_e, args) => guard(async () => {
+    args = args || {};
+    const lib = libOf(args.libId);
+    if (!lib) return fail(E.LOCAL_IO, '未选择文档库');
+    if (!args.rel) return fail(E.PARAM, '缺少 rel（要导出的文档）');
+    const r = await exportDoc(lib, String(args.rel), args.format);
+    if (!r.ok) return fail(r.error && /路径越界/.test(r.error) ? E.PATH_ESCAPE : E.LOCAL_IO, r.error);
+    // md 副本会进库 → 立刻对账；docx/xlsx 不在 scanTree 白名单，无需索引
+    if (r.format === 'md' && typeof ctx.scheduleIndex === 'function') { try { ctx.scheduleIndex(lib); } catch { } }
+    return ok({ rel: r.rel, format: r.format, bytes: r.bytes });
+  }));
+
+  // ---------- office:clipboardHtml（剪藏：读剪贴板里的网页片段，REQ-2105/2106） ----------
+  // 只读不写：不下载图片、不落盘快照（D-64 口径：默认仅保留图片链接）。
+  ipcMain.handle('office:clipboardHtml', () => guard(async () => {
+    if (!ctx.clipboard || typeof ctx.clipboard.readHTML !== 'function') {
+      return fail(E.LOCAL_IO, '剪贴板不可用');
+    }
+    let html = '';
+    let text = '';
+    try { html = String(ctx.clipboard.readHTML() || ''); } catch { /* 空剪贴板 */ }
+    try { text = String(ctx.clipboard.readText() || ''); } catch { /* 同上 */ }
+    return ok({ html, text });
+  }));
+
   return {
     importFiles,
     convertToMd,
