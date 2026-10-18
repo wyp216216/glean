@@ -143,6 +143,20 @@ for (const [label] of MODS) {
 }
 
 /* ==========================================================================
+ * B3. 白名单反向钉：被 §B 跳过的模块，**必须确实没有** chk
+ *   否则「已经补了 chk、白名单没删」= 该查却跳过（§B 静默不覆盖，最难发现）
+ *   ★ 这条是 v3.0 批 6c 真实踩到的同源事故：通道数改了、启动脚本漏改，
+ *     而当时 §B 覆盖 ai-agents 之后才把洞补上 —— 白名单也得钉住。
+ * ========================================================================== */
+section('B3. 反向钉：§B 跳过的模块在启动脚本里确实没有 chk（防「该查却跳过」）');
+for (const label of NOT_IN_LAUNCH) {
+  const shN = launchCount(LAUNCH, label);
+  ok(shN === null,
+    `B3 ${label}：启动脚本里确实没有该模块的 chk（有 chk 却没被 §B 查 = 漏网）`,
+    'sh=' + shN);
+}
+
+/* ==========================================================================
  * Z. 有牙自证
  * ========================================================================== */
 section('Z. 有牙自证（原样 PASS / 变异 FAIL）');
@@ -177,6 +191,13 @@ section('Z. 有牙自证（原样 PASS / 变异 FAIL）');
   hasTeeth('B 启动脚本 sync 期望数 == sync/index.js 活代码计数',
     (shSrc) => launchCount(shSrc, 'sync') === liveSync,
     LAUNCH, repAll(LAUNCH, '"sync 模块已挂载（16 通道"', '"sync 模块已挂载（17 通道"'));
+  // 启动脚本 ai-agents 牙：5 改 6 → 翻红。
+  //   ★ 这条补的是**真实事故**：v3.0 批 6c 把 ai:agents:skillWrite 挂进 ai/agents.js（4 → 5 通道），
+  //     main.js 的 diag 改了、启动脚本漏改。§A 当时只比 main.js ⟷ 模块代码，抓不到启动脚本那一路；
+  //     §B 覆盖 ai-agents 之后才补上。没有这条牙就只是「碰巧写了断言」，证明不了它会红。
+  hasTeeth('B 启动脚本 ai-agents 期望数 == ai/agents.js 活代码计数',
+    (shSrc) => launchCount(shSrc, 'ai-agents') === liveAgents,
+    LAUNCH, repAll(LAUNCH, '"ai-agents 模块已挂载（5 通道"', '"ai-agents 模块已挂载（6 通道"'));
   // ★ codeOnly 正向断言（非翻转型）：往模块源码尾部追加一行「含 ipcMain.handle( 的注释」，
   //    raw 计数会 +1，而 codeOnly 计数必须不变 —— 证明去注释生效（这正是本钉不得不过 codeOnly 的原因）。
   {
