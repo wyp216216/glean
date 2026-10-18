@@ -695,6 +695,65 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
       },
     });
 
+    // v3.0 批 4（REQ-2012）：Office 只读导入（AI 发起路径）。
+    //   ★ 标 write（不是 read）：registry 只对 read 免审 → AI 发起导入**必弹审批卡**；
+    //     UI 主动导入（office:import）不审批 —— 用户显式动作与模型动作必须区别对待。
+    //   ★ handler 只转发给 office/index.js 的 importFiles（register._importFiles 单点），
+    //     绝不在这里写第二套解析：两条路径的产物、降级清单、同名去重完全同源。
+    toolRegistry.register({
+      id: 'office.import_doc',
+      title: '导入 Office 文档',
+      displayName: '导入 Office 文档',
+      summary: '把 docx / xlsx / pptx 转成 Markdown 存进当前库（只读转换、原文件不动，会写盘需你确认）',
+      examples: ['把 D:/季度总结.docx 导入到库里'],
+      version: '1.0.0',
+      origin: 'builtin',
+      description: '把本地 Office 文档（.docx / .xlsx / .pptx）转成 Markdown 写入当前文档库；未支持特性进降级清单回报，原文件不改动。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          files: { type: 'array', items: { type: 'string' }, description: '待导入文件的绝对路径列表' },
+          dir: { type: 'string', description: '库内目标目录（相对路径，缺省库根）' },
+        },
+        required: ['files'],
+      },
+      // v2.19 A 批 A · ⑦：显式补声明参数契约（与 inputSchema 同源）
+      paramsSchema: {
+        type: 'object',
+        properties: {
+          files: { type: 'array', items: { type: 'string' }, description: '待导入文件的绝对路径列表' },
+          dir: { type: 'string', description: '库内目标目录（相对路径，缺省库根）' },
+        },
+        required: ['files'],
+      },
+      source: 'builtin',
+      serverId: null,
+      sideEffect: 'write',
+      timeoutMs: TOOL_TIMEOUT_MS,
+      handler: async (args) => {
+        const mod = require('../office/index');
+        const impl = (mod && mod.register) ? mod.register._importFiles : null;
+        if (typeof impl !== 'function') {
+          return { content: [{ type: 'text', text: 'Office 导入未就绪（office 模块未挂载）' }] };
+        }
+        const lib = (typeof activeLib === 'function') ? activeLib() : null;
+        if (!lib || !lib.path) return { content: [{ type: 'text', text: '未选择文档库' }] };
+        const a = (args && typeof args === 'object') ? args : {};
+        const files = Array.isArray(a.files) ? a.files.filter((x) => typeof x === 'string' && x) : [];
+        if (!files.length) return { content: [{ type: 'text', text: 'files 不能为空（需要文件绝对路径）' }] };
+        const r = await impl(lib, files, typeof a.dir === 'string' ? a.dir : '');
+        if (!r || r.ok !== true) return { content: [{ type: 'text', text: '导入失败：' + ((r && r.error) || '未知原因') }] };
+        if (typeof mod.register._scheduleIndex === 'function') mod.register._scheduleIndex(lib);
+        const lines = r.files.map((f) => '- ' + f.docPath + '（' + f.format + '，降级 ' + ((f.degrade || []).length) + ' 项）');
+        return {
+          content: [{
+            type: 'text',
+            text: '已导入 ' + r.files.length + ' 份（原文件未改动）：\n' + lines.join('\n'),
+          }],
+        };
+      },
+    });
+
     // ★ 测试接缝（test seam）—— 生产调用方**永不传入** extraTools（裁定 2）：
     //   仅门禁用于注册 danger 级工具，端到端验证 §7.2「danger 禁 always / 禁 session」硬规则。
     //   缺省 undefined → 本段不执行，注册表内容与「无此接缝」逐项一致（_check_v213_approve.js 组 I 断言钉住）。

@@ -354,6 +354,10 @@ function register(ipcMain, ctx) {
   }
   // AI 工具路径（走审批链）也调这一份；导出供 tools 层复用
   register._importFiles = importFiles;
+  // 导入落盘后对账索引（与 UI 通道同口径：scheduleIndex 单点，不新增第二条索引链路）
+  register._scheduleIndex = (lib) => {
+    if (typeof ctx.scheduleIndex === 'function') { try { ctx.scheduleIndex(lib); } catch { } }
+  };
 
   // ---------- office:import（UI 主动导入，不设审批） ----------
   ipcMain.handle('office:import', (_e, args) => guard(async () => {

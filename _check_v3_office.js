@@ -293,6 +293,27 @@ section('I. 渲染层：导入入口 / 全局拖放 / 降级弹窗');
 }
 
 // ==========================================================================
+section('K. AI 工具 office.import_doc（走审批链，与 UI 通道共用同一实现）');
+// ==========================================================================
+{
+  const AI = readSrc(path.join('ai', 'index.js'));
+  const AINC = codeOnly(AI);
+  ok(/id: 'office\.import_doc'/.test(AINC), 'K1 注册表工具 id = office.import_doc');
+  const reg = (() => {
+    const i = AINC.indexOf("id: 'office.import_doc'");
+    if (i < 0) return '';
+    return AINC.slice(i, i + 2600);
+  })();
+  ok(/sideEffect: 'write'/.test(reg), 'K2 ★ sideEffect: write（registry 只对 read 免审 → AI 发起必弹审批卡）');
+  ok(/paramsSchema: \{/.test(reg) && /required: \['files'\]/.test(reg), 'K3 显式参数契约（files 必填 / dir 可选）');
+  ok(/register\._importFiles/.test(reg) && !/parseDocx|parseXlsx|parsePptx|convertToMd\(/.test(reg),
+    'K4 ★★ handler 只转发 office 模块的 importFiles（register._importFiles 单点），**不写第二套解析**');
+  ok(/register\._scheduleIndex\(lib\)/.test(reg), 'K5 导入后对账索引走同一 scheduleIndex 单点（不新增第二条索引链路）');
+  ok(/register\._importFiles = importFiles;/.test(OFFNC) && /register\._scheduleIndex = \(lib\) =>/.test(OFFNC),
+    'K6 office 模块导出两个复用接缝（_importFiles / _scheduleIndex）');
+}
+
+// ==========================================================================
 section('J. 有牙自证（变异必须翻红）');
 // ==========================================================================
 {
@@ -343,6 +364,19 @@ section('J. 有牙自证（变异必须翻红）');
   hasTeeth('I6 拖放判据被改成「有 text/plain 也拦」（抢内部拖拽）',
     (s) => /dataTransfer\.files\.length > 0/.test(s),
     R, repAll(R, 'dataTransfer.files.length > 0', 'true'));
+
+  const AI_SRC = readSrc(path.join('ai', 'index.js'));
+  hasTeeth('K4 AI 工具绕过 importFiles 单点（自写第二套解析）',
+    (s) => {
+      const nc = codeOnly(s);
+      const i = nc.indexOf("id: 'office.import_doc'");
+      if (i < 0) return false;
+      const seg = nc.slice(i, i + 2600);
+      return /register\._importFiles/.test(seg) && !/parseDocx|parseXlsx|parsePptx|convertToMd\(/.test(seg);
+    },
+    AI_SRC, repAll(AI_SRC,
+      'const impl = (mod && mod.register) ? mod.register._importFiles : null;',
+      'const impl = null; // mutated：绕过单点'));
 }
 
 // ==========================================================================
