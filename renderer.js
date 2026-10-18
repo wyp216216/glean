@@ -792,10 +792,11 @@ const SCENE_DEFS = [
     workbenchView: 'list', templateSet: 'office', agent: '办公助手', theme: 'zhi',
     officeOn: true, exportFormat: 'docx', searchSort: 'mtime', collapse: null },
   { key: 'project', label: '项目管理', family: 'work',
-    // ★ 批 7c：项目管理场景挂 task（它本来就该有任务视图）。project 标签本身按裁决 B 暂不
-    //   self-reference（走查看效果再定；缺口已如实上报主理人）。
-    railOrder: ['todo', 'task', 'docs', 'meeting', 'search', 'recent', 'ai'],
-    railHidden: ['diary', 'note', 'project', 'meetings'],
+    // ★ 批 7c 收口补丁（主理人裁决，缺口 1 关闭）：项目管理场景**自己挂自己**且放第一位 ——
+    //   「切到这个场景，第一眼该看到的就是它的主工作台」；railOrder 只是顺序数组，self-reference 无技术问题。
+    //   同步把 project 从 railHidden 摘掉（railHidden 必须恒等于 池 − railOrder，门禁 B3 钉住精确补集）。
+    railOrder: ['project', 'todo', 'task', 'docs', 'meeting', 'search', 'recent', 'ai'],
+    railHidden: ['diary', 'note', 'meetings'],
     defaultTab: 'todo', typeKeys: ['milestone', 'task', 'stakeholder'], cardTypes: ['project', 'colleague'], newDefault: 'task',
     workbenchView: 'list', templateSet: 'project', agent: '项目助手', theme: 'zhi',
     officeOn: true, exportFormat: 'docx', searchSort: 'due', collapse: null },
