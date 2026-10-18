@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('api', {
   // 设置
@@ -53,6 +53,17 @@ contextBridge.exposeInMainWorld('api', {
   exportHtml: (rel, fontFamily) => ipcRenderer.invoke('export:html', rel, fontFamily),
   exportPdf: (rel) => ipcRenderer.invoke('export:pdf', rel),
   exportMindmap: (payload) => ipcRenderer.invoke('export:mindmap', payload), // v2.5 R5 脑图导出
+
+  // ---------- v3.0 批 4（REQ-2012/2013）：Office 只读导入 + 不可编辑文件外部打开 ----------
+  // officeImport：UI 主动导入（弹原生多选，**不设审批** —— 用户显式动作）
+  // officeConvert：无对话框版本，供全局拖放（已拿到绝对路径）与 AI 工具复用同一实现
+  // officeOpenExternal：PDF 等二进制只读文件交系统默认程序（库内不解析、不进编辑器）
+  officeImport: (args) => ipcRenderer.invoke('office:import', args),
+  officeConvert: (args) => ipcRenderer.invoke('office:convert', args),
+  officeOpenExternal: (args) => ipcRenderer.invoke('office:openExternal', args),
+  // ★ Electron ≥32 已移除 File.path（本工程 33）：拖放的绝对路径只能走 webUtils.getPathForFile。
+  //   同步返回 string；拿不到（非 File / 沙箱拒绝）返回 ''，调用方按空处理，绝不抛到渲染层。
+  getPathForFile: (file) => { try { return webUtils.getPathForFile(file); } catch (_) { return ''; } },
 
   // ---------- v2.8 #4（规范五：待办聚合视图）----------
   // todo:scan 全库扫 checkbox 行（主进程做 IO + mtime 缓存）；todo:toggle 只改 checkbox 状态位

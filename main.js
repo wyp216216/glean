@@ -32,6 +32,11 @@ const templatesEngine = require('./templates');
 // （未挂载时保存照常工作）；4 条通道全在 history/index.js 内注册 → main.js handle 计数不变。
 let historyMod = null;
 
+// ---------- v3.0 批 4（REQ-2012）：Office 只读导入（office/ 模块）----------
+// 模块级引用：app.whenReady() 里 register 赋值；3 条通道全在 office/index.js 内注册 → main.js handle 计数不变。
+// AI 工具 office.import_doc 复用 register._importFiles（同一实现，不走第二套解析）。
+let officeMod = null;
+
 // ---------- v2.18 M6（V18-05）：云端目录（cloud/ 模块）----------
 // 模块级引用：whenReady 里 register 赋值（4 条通道全在 cloud/index.js 内 → main.js handle 计数不变）。
 // ★ cloud 与 ai 是**双向依赖**（cloud 需注册表的工具 id 集合做 handlerRef 可解析性校验；
@@ -1074,6 +1079,24 @@ function bootstrap() {
       dialog,        // workbench:pick 原生目录选择器
       shell,         // workbench:reveal 原生「定位文件」（v2.19 B6）
       getWindow: () => win,
+      diag,
+    };
+  }
+
+  // ---------- v3.0 批 4（REQ-2012）：office 模块依赖注入 ctx ----------
+  // 与 historyCtx 同口径，另注入 dialog（office:import 原生多选）/ shell（office:openExternal 系统程序）/
+  // getWindow（选择器父窗）/ scheduleIndex（导入落盘后立即对账，不新增第二条索引链路）。
+  // 模块内零 require('electron') → 无头单测可跑（_check_v3_office.js 直接 require 解析内核）。
+  function officeCtx() {
+    return {
+      userDataDir: () => app.getPath('userData'),
+      activeLib,
+      findLib,
+      safeJoin,
+      dialog,
+      shell,
+      getWindow: () => win,
+      scheduleIndex: (lib) => { try { scheduleIndex(lib); } catch (_) { } },
       diag,
     };
   }
@@ -2748,6 +2771,17 @@ function bootstrap() {
       diag('workbench 模块已挂载（8 通道）');
     } catch (err) {
       diag('workbench 模块挂载失败（固定工作台不可用）: ' + (err && err.message));
+    }
+
+    // ---------- v3.0 批 4（REQ-2012）：Office 只读导入（office/ 模块，3 通道）----------
+    // office:import（弹原生选择器，UI 主动导入，**不设审批**）/ office:convert（无对话框，拖放与 AI 工具复用）/
+    // office:openExternal（PDF 交系统默认程序）。3 条通道全在模块内 register → main.js handle 计数不变。
+    // 挂载失败只降级（Office 导入不可用），绝不阻塞窗口创建与任何文件读写。
+    try {
+      officeMod = require('./office/index').register(ipcMain, officeCtx());
+      diag('office 模块已挂载（3 通道：导入/转换/外部打开）');
+    } catch (err) {
+      diag('office 模块挂载失败（Office 导入不可用）: ' + (err && err.message));
     }
 
     // ---------- v2.15 M2：自定义 Prompt 模板（prompts/ 模块，3 通道）----------
