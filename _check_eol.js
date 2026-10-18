@@ -116,11 +116,48 @@ section('C. 有牙：检测函数真能分辨 LF / CRLF / 混合（变异检测�
   // ★ 牙要咬「判别力」而不是「样本」：把本文件里的 eolOf 原文取出来单独求值，
   //   再改坏它的某个 return 分支 —— 若改坏后仍能判对，说明这条断言恒真（假牙）。
   const SELF = readSrc('_check_eol.js');
-  const i = SELF.indexOf('function eolOf(');
-  const j = i >= 0 ? SELF.indexOf('\n}', i) : -1;
-  const EOL_REGION = (i >= 0 && j > i) ? SELF.slice(i, j + 2) : '';
+  /**
+   * 按「结束锚」从 SELF 里切出 eolOf 函数体。抽成函数是为了能被门禁自身变异（C5/C6 两条牙）。
+   * ★ 这个函数的存在本身就是教训：切片器写死 `indexOf('\n}', i)` 时，一旦 eolOf 内部出现
+   *   嵌套块（`if (...) { ... }` 换行写），截断点会落在嵌套块末尾 —— 切到的不是完整函数体。
+   */
+  function selfRegion(self, endAnchor) {
+    const a = String(self == null ? '' : self);
+    const i2 = a.indexOf('function eolOf(');
+    const j2 = i2 >= 0 ? a.indexOf(endAnchor, i2) : -1;
+    return (i2 >= 0 && j2 > i2) ? a.slice(i2, j2 + 2) : '';
+  }
+  /**
+   * 「切到的是完整函数体」的三条不变量（互相独立，任一条不满足即不完整）：
+   *   ① 花括号配平 ② 结尾真的是函数尾的 `}` ③ 四个 return 分支全在
+   * ★ ③ 最直接：它不管你怎么截，只要漏了一条 return 就说明截断了。
+   * ★ 实测记录（改前）：把结束锚从 `'\n}'` 改早成 `'\n  if'` 时，C0 仍然绿（len=162，非空且含函数头），
+   *   而 C1/C2/C3 三条牙集体变红 —— 所以这个洞的真实症状是**误导性假红**（红的标签指着「检测报不准」，
+   *   真因却是「变异面残缺」），不是静默假绿。补上下面三条后，同样变异下 C0 直接红并说清原因。
+   */
+  function regionComplete(reg) {
+    const s = String(reg == null ? '' : reg);
+    if (!s || s.indexOf('function eolOf(') < 0) return false;
+    if ((s.match(/\{/g) || []).length !== (s.match(/\}/g) || []).length) return false;
+    if (!s.trimEnd().endsWith('}')) return false;
+    const RETURNS = ["return 'none';", "return 'lf';", "return 'crlf';", "return 'mixed';"];
+    return RETURNS.every((k) => s.indexOf(k) >= 0);
+  }
+  const END_ANCHOR = '\n}';
+  const EOL_REGION = selfRegion(SELF, END_ANCHOR);
   const loadEol = (src) => new Function(src + '\nreturn eolOf;')();
+
   ok(!!EOL_REGION && /function eolOf\(/.test(EOL_REGION), 'C0 能取到 eolOf 原文（牙的变异面存在）', 'len=' + EOL_REGION.length);
+  const IB = (EOL_REGION.match(/\{/g) || []).length;
+  const RB = (EOL_REGION.match(/\}/g) || []).length;
+  ok(IB === RB,
+    'C0b ★ 切片花括号配平（不配平 = 切到的不是完整函数体）', '{=' + IB + ' }=' + RB);
+  ok(EOL_REGION.trimEnd().endsWith('}'),
+    'C0c ★ 切片收尾真的是函数尾 `}`（早截断的典型症状：结尾停在某个语句中间）',
+    JSON.stringify(EOL_REGION.trimEnd().slice(-24)));
+  ok(["return 'none';", "return 'lf';", "return 'crlf';", "return 'mixed';"].every((k) => EOL_REGION.indexOf(k) >= 0),
+    'C0d ★★ 切片含全部四个 return 分支（少一条即证明截断了；这条最直接，不依赖截断方式）',
+    ["return 'none';", "return 'lf';", "return 'crlf';", "return 'mixed';"].filter((k) => EOL_REGION.indexOf(k) < 0).join(',') || 'all');
 
   hasTeeth('C1 检测能报出整份 CRLF',
     (s) => { const f = loadEol(s); return f('a\r\nb\r\nc\r\n') === 'crlf' && f('a\nb\nc\n') === 'lf'; },
@@ -137,6 +174,23 @@ section('C. 有牙：检测函数真能分辨 LF / CRLF / 混合（变异检测�
   hasTeeth('C4 「零 CRLF」原始正则真的有判别力（B 段用的就是这一条）',
     (s) => (s.match(/\r\n/g) || []).length === 0,
     'const a = 1;\nconst b = 2;\n', 'const a = 1;\r\nconst b = 2;\r\n');
+
+  // ★ C5~C7：把「切片器早截断」做成常驻牙。没有这三条，那个洞只能靠手工实验才发现，
+  //   而且实验完就忘 —— 常驻牙保证它每次跑门禁都被咬一遍。
+  hasTeeth('C5 切片少最后一条 return（早截断的等价症状）→ 完整性判定必红',
+    (reg) => regionComplete(reg),
+    EOL_REGION, EOL_REGION.replace(/return 'mixed';[\s\S]*$/, ''));
+
+  hasTeeth('C6 切片缺尾部 `}`（花括号不配平）→ 完整性判定必红',
+    (reg) => regionComplete(reg),
+    EOL_REGION, EOL_REGION.replace(/\}\s*$/, ''));
+
+  // ★ C7 就是把手工实验（结束锚 `'\n}'` 改成 `'\n  if'`）固化成常驻断言：
+  //   变异的是**锚**，不是样本 —— 它证明「真截断路径」也会被判出来，而不只是
+  //   「我手工切一段残缺字符串也能判出来」。
+  hasTeeth('C7 结束锚改早（\'\n}\' → \'\n  if\'）→ 完整性判定必红',
+    (anchor) => regionComplete(selfRegion(SELF, anchor)),
+    END_ANCHOR, '\n  if');
 }
 
 // ==========================================================================
