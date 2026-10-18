@@ -918,6 +918,11 @@ function bootstrap() {
       // v3.0 T-02（REQ-2002）：库场景投影——缺字段/非法值回落 'daily'（边界 8：老库/外部同步库不报错）。
       //   白名单与 renderer.js SCENE_DEFS 六键同源，门禁 _check_v3_libscene.js 钉两侧逐一同序。
       scene: LIB_SCENE_KEYS.indexOf(l.scene) >= 0 ? l.scene : 'daily',
+      // v3.0 批 2 回归修正（D-76）：**是否真·显式声明过场景**——与上面「兜底补值」分开报。
+      //   为什么必须分：scene 已把老库缺字段补成 'daily'，渲染层无法从值域区分「用户选过日常记录」
+      //   与「老库没这个字段」。若按值域判接管，老库升级后 rail 会静默少「会议周报」一个标签。
+      //   ★ 只认原始值是白名单内原值 —— 新增库 create 分支显式写 scene，老库/同步库一律 false。
+      sceneDeclared: LIB_SCENE_KEYS.indexOf(l.scene) >= 0,
     })),
     activeId: settings.activeLibraryId,
   }));

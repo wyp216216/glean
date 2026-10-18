@@ -13441,12 +13441,16 @@ function effectiveLibSceneKey() {
 }
 function railTabsForRender() {
   const lib = libraries.find((l) => l.id === activeLibId) || null;
-  // ★ v3.0 批 2 迁移策略（取舍，交付说明已标注待裁决）：只有库**显式声明合法 scene** 才按场景过滤 rail；
-  //   无库 / 老库缺 scene（边界 8：值层仍回落日常记录，由 resolveSceneValue 承接主题等）→ 全量 8 标签不接管，
-  //   避免「升级即静默少标签」。用户「设为这个库的默认」或新建库（显式选场景）后即进入场景体系。
+  // ★ v3.0 批 2 迁移策略（D-76 修正后口径）：只有库**真·显式声明过场景**（主进程投影的 sceneDeclared）
+  //   才按场景过滤 rail；无库 / 老库缺 scene（边界 8：值层仍回落日常记录，由 resolveSceneValue 承接
+  //   主题等）→ 全量 8 标签不接管，避免「升级即静默少标签」。用户「设为这个库的默认」或新建库
+  //   （显式选场景）后即进入场景体系。
   //   ★ 临时切（sessionSceneOverride）始终生效：用户显式动作，不必等库声明。
   const hasSession = typeof sessionSceneOverride === 'string' && !!sessionSceneOverride;
-  const declared = !!(lib && SCENE_DEFS.some((s) => s.key === lib.scene));
+  // ★ D-76 真机回归修正：判据从「lib.scene 是否合法」改为「主进程下发的 sceneDeclared」。
+  //   原判据失效原因：library:list 投影已把老库缺 scene 补成 'daily' → lib.scene 恒为合法六值之一
+  //   → declared 恒真 → 老库升级即静默少「会议周报」标签（vm 门禁 fixture 无 scene 字段才侥幸全绿）。
+  const declared = !!(lib && lib.sceneDeclared === true);
   if (!hasSession && !declared) return RAIL_TABS;
   const ids = sceneRailTabIds(effectiveLibSceneKey());
   const out = [];
@@ -13626,6 +13630,9 @@ function setSceneAsLibraryDefault(sceneKey) {
   const lib = libraries.find((l) => l.id === activeLibId) || null;
   if (!lib) return;
   lib.scene = normalizeSceneKey(sceneKey);
+  // ★ D-76：本地对象同步置声明位 —— 否则「设为默认」当场不接管 rail（要等下次 library:list），
+  //   与主进程投影口径一致（写盘后 settings.libraries 有合法 scene → 重启投影亦为 true）。
+  lib.sceneDeclared = true;
   sessionSceneOverride = null;
   persist({ libraries: libraries.map((l) => ({ id: l.id, name: l.name, path: l.path, scene: normalizeSceneKey(l.scene) })) });
   if (typeof renderActivityRail === 'function') renderActivityRail(); // 胶囊回到「跟随库」实线态
