@@ -2956,7 +2956,7 @@ function bootstrap() {
         shell,
         diag,
       }).register(ipcMain);
-      diag('ai-agents 模块已挂载（4 通道）');
+      diag('ai-agents 模块已挂载（5 通道）');
     } catch (err) {
       diag('ai 模块挂载失败（AI 功能不可用）: ' + (err && err.message));
     }

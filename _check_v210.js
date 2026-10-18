@@ -63,8 +63,11 @@ function section(t) { console.log('\n========== ' + t + ' =========='); }
   ok(/HOST_TOOL_KEYWORDS\s*=\s*\[/.test(AGs) && /agent-browser/.test(AG) && /ImageGen/.test(AG),
     '宿主工具关键词表（agent-browser / ImageGen 等）');
   ok(/function detectHostTools\(/.test(AGs) && /hostTools:/.test(AGs), '宿主工具启发式标注（只标注不改写）');
-  ok(/fs.writeFileSync\(readme, README_BODY/.test(AGs) && (AGs.match(/writeFileSync/g) || []).length === 1,
-    'agents.js 全模块唯一写盘 = 骨架 README（专家原文件零改写）');
+  // v3.0 批 6c：写盘点由 1 处变 2 处（骨架 README + 设定卡生成的 SKILL.md）。
+  //   ★ 仍是**精确计数**：多出第三处写盘立刻红 —— 新写盘口必须在这里登记，不能悄悄长出来。
+  ok(/fs.writeFileSync\(readme, README_BODY/.test(AGs) && /fs.writeFileSync\(abs, String\(text/.test(AGs)
+    && (AGs.match(/writeFileSync/g) || []).length === 2,
+    'agents.js 写盘恰 2 处 = 骨架 README + 技能 SKILL.md（专家原文件仍零改写；多第三处即红）');
   ok(/function scanLibrary\(/.test(AGs) && /safeJoin\(libPath, 'glean-ai'\)/.test(AGs),
     'glean-ai/ 扫描 + 根目录 safeJoin 收敛（禁越界）');
   ok(/'agents\/' \+ n/.test(AGs) && /'skills\/' \+ d \+ '\/SKILL\.md'/.test(AGs), 'agents 与 skills（含 SKILL.md）都进扫描');

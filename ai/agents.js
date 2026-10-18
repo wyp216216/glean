@@ -175,6 +175,42 @@ function createAgents({ activeLib, safeJoin, shell, diag }) {
     return String(fileName || '').replace(/\.(md|markdown)$/i, '');
   }
 
+  // AI_SKILL_WRITE_BEGIN
+  // ---------------------------------------------------------------------------
+  // v3.0 批 6c（REQ-2212「设定卡 → 生成技能」）：技能写侧（唯一新增写盘口）
+  //
+  // ★ 只依赖 fs / path（不碰 activeLib / diag / safeJoin）：它是**纯 fs 动作**，
+  //   门禁才能把这一段整块取出来喂真 fs 沙箱单测（同 novel/index.js 的 _cardMove / _outlineBuild）。
+  // ★ 同名**不覆盖**（R-05 同一口径，与 file:createFromTemplate 的守卫对齐）：
+  //   SKILL.md 是用户会手改的文件（加 references、调人设），一次「生成」把它抹掉 = 静默丢内容。
+  //   已存在 → { ok:false, exists:true }，调用方据此提示「去编辑器里改那份」，一个字都不写。
+  // ★ 不建 references/：参考资料是用户自己的东西，产品不替他造空目录。
+  // ★★ 本文件**一律用 // 行注释**：仓里的 stripJs / codeOnly 是朴素正则剥注释
+  //   （README_BODY 里的 `agents/*.md` 会被当成块注释开头），插一个块注释就会把中间整段吃掉，
+  //   让一堆否定断言变成假绿。想加块注释？先改那些 helper，别在这里试。
+  // ---------------------------------------------------------------------------
+  function writeSkill(libPath, name, text) {
+    const dirName = String(name == null ? '' : name).trim();
+    if (!dirName) return { ok: false, code: 400, error: '技能名不能为空' };
+    // 技能名来自卡名（人手打的），必须当不可信输入处理：越界一律拒绝，不做「尽力而为」的清洗
+    if (dirName.indexOf('..') >= 0 || /[\\/]/.test(dirName)) {
+      return { ok: false, code: 403, error: '技能名不合法：' + dirName };
+    }
+    const dir = path.join(libPath, 'glean-ai', 'skills', dirName);
+    const abs = path.join(dir, 'SKILL.md');
+    if (fs.existsSync(abs)) {
+      return { ok: false, code: 'SKILL_EXISTS', exists: true, error: '同名技能已存在：' + dirName + '（不覆盖）' };
+    }
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(abs, String(text == null ? '' : text), 'utf-8');
+    } catch (err) {
+      return { ok: false, code: 500, error: '写入失败：' + (err && err.message) };
+    }
+    return { ok: true, code: 0, rel: 'skills/' + dirName + '/SKILL.md', name: dirName };
+  }
+  // AI_SKILL_WRITE_END
+
   // ---------- glean-ai/ 库扫描 ----------
 
   // 列目录（容错：目录不存在 / 读失败 → 空数组）
@@ -310,10 +346,21 @@ function createAgents({ activeLib, safeJoin, shell, diag }) {
       }
     });
 
-    log('已挂载（4 通道：agents:list / agents:get / agents:reveal / agents:scaffold）');
+    // v3.0 批 6c（REQ-2212）：设定卡「生成技能」的写侧 —— 落 glean-ai/skills/<名>/SKILL.md
+    //   ★ 通道挂本模块 register 内 → main.js 的 `ipcMain.handle(` 计数保持 33（不新增顶层通道）。
+    //   ★ 同名不覆盖的兜底在 writeSkill 里（不靠调用方自觉，同 R-05 口径）。
+    ipcMain.handle('ai:agents:skillWrite', (_e, name, text) => {
+      const lib = activeLib();
+      if (!lib) return { ok: false, error: '未选择文档库' };
+      const r = writeSkill(lib.path, name, text);
+      if (r && r.ok) log('技能已生成: skills/' + r.name + '/SKILL.md');
+      return r;
+    });
+
+    log('已挂载（5 通道：agents:list / agents:get / agents:reveal / agents:scaffold / agents:skillWrite）');
   }
 
-  return { register, parseAgentDoc, scanLibrary };
+  return { register, parseAgentDoc, scanLibrary, writeSkill };
 }
 
 module.exports = { createAgents, HOST_TOOL_KEYWORDS };

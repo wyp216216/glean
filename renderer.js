@@ -1837,6 +1837,209 @@ function relVisibleLinks(links, visibility) {
   return (Array.isArray(links) ? links : []).filter((l) => !!vis[String(l && l.layer)]);
 }
 /* V3_RELATIONS_END */
+/* V3_WRITING_BEGIN */
+// ===== v3.0 批 6c（REQ-2210 / 2211 / 2212；基线 §5.5 / §5.6 / §5.7）：写作台 —— 纯函数区 =====
+// 三层：① 章节侧栏（本章提到的人物 / 地点）② 卡片速查浮层 ③ AI 注入。本区只算「该显示什么」。
+//
+// ★ ① 的扫描面 = **当前文档正文**，不是全库卡片清单。
+//   卡片清单是关系图（T-18）的输入；侧栏的输入是「这一章写了什么」。
+//   反过来做的后果不是「多几条」，是侧栏变成一份卡片目录 —— 跟正在写的这一章没关系。
+//
+// ★★ ② 「正文提到但还没建卡」与 T-18 共用**同一个契约字段** `placeholder: true`
+//   （不是「这边叫 missing、那边叫 placeholder」）。正向钉：未建卡必须带；
+//   反向钉：真卡绝不许带。缺一条，另一半就能悄悄退化而没人发现。
+//
+// ★ ③ 不重做 token 预算：预算与超长折叠的唯一实现在 ai/compact.js（请求前统一折叠会话），
+//   本区只算「这次注入什么、几张、多少字」——也就是 R-09 那个**常驻**数字。
+//   字数走仓里既有的 charLen，不新起计数器（门禁 D9 反向钉）。
+//
+// 纪律：本区零 DOM、零 IPC、零 fs。输入是文本 + 卡清单，输出是数据；落盘/读盘都在调用方。
+const WRITING_SIDEBAR_TYPES = ['character', 'place'];      // 侧栏只收「人物 / 地点」两族
+const WRITING_INJECT_HEAD = '=== 本章设定 ===';
+const WRITING_SKILL_DIR = 'glean-ai/skills';
+// ★★ frontmatter **精确 3 键，一个不多**：ai/agents.js 只认 5 字段、未知字段静默忽略 ——
+//   多写不会报错，但会让人以为「写了就生效」。结构化内容一律渲染进正文（门禁 E2/E3 双向钉）。
+const WRITING_SKILL_KEYS = ['name', 'description', 'displayName'];
+const WRITING_FENCE = '```';
+
+/**
+ * 扫**当前文档正文**里的双链（`[[名]]` / `[[名.md]]`）。
+ * ★ 复用 V3_RELATIONS 的 REL_LINK_RE 与 relTargetOf —— 判定口径只有一份，两处各写一套必漂。
+ * ★ 代码围栏里的 `[[x]]` 是**示例**，不是引用：写在文档里教语法时不该冒出设定项。
+ * @returns {Array<{target:string, line:number}>} line = 1-based 正文行号
+ */
+function writingLinksOfDoc(docText) {
+  const lines = String(docText == null ? '' : docText).replace(/\r\n/g, '\n').split('\n');
+  const out = [];
+  let fenced = false;
+  for (let i = 0; i < lines.length; i++) {
+    const text = lines[i];
+    if (String(text).trim().indexOf(WRITING_FENCE) === 0) { fenced = !fenced; continue; }
+    if (fenced) continue;
+    if (text.indexOf('[') < 0) continue;
+    REL_LINK_RE.lastIndex = 0;
+    let m;
+    while ((m = REL_LINK_RE.exec(text)) !== null) {
+      const target = relTargetOf(m[1]);
+      if (target) out.push({ target: target, line: i + 1 });
+    }
+  }
+  return out;
+}
+
+/**
+ * ① 章节侧栏数据：本章提到的人物 / 地点（含「未建卡」占位项）。
+ * @param {string} docText 当前文档正文
+ * @param {Array<{name,rel,type,line,bodyLine,body,oneLine,aliases,tags}>} cards 全库卡（形态同 relationCardsOf 产出）
+ * @returns {{items:Array, placeholders:Array}} items 按**正文首次出现**排序、同名只出一次（mentions 记次数）
+ */
+function writingChapterCards(docText, cards) {
+  const list = Array.isArray(cards) ? cards : [];
+  const byName = {};
+  for (const c of list) {
+    const n = String((c && c.name) || '').trim();
+    if (!n) continue;
+    if (!byName[n]) byName[n] = c;   // 首见为准；重名由 findCardDuplicates 报错，不在这里再造一套判定
+  }
+  const index = {};
+  const items = [];
+  for (const l of writingLinksOfDoc(docText)) {
+    const seen = index[l.target];
+    if (seen) { seen.mentions += 1; continue; }
+    const c = byName[l.target];
+    if (!c) {
+      // 正文提到、设定册里没有 → 未建卡（类型未知，不瞎猜成「人物」）
+      const it = { name: l.target, typeKey: '', typeLabel: '', rel: '', placeholder: true, line: l.line, mentions: 1 };
+      index[l.target] = it;
+      items.push(it);
+      continue;
+    }
+    const tk = String(c.type || cardTypeDef(c.type).key || '');
+    if (WRITING_SIDEBAR_TYPES.indexOf(tk) < 0) {
+      // 势力 / 物品 / 体系… 不是这个栏目的读者需求（关系图里照样有它们）
+      index[l.target] = { mentions: 1 };
+      continue;
+    }
+    const it = {
+      name: l.target, typeKey: tk, typeLabel: cardTypeDef(tk).label,
+      rel: String(c.rel || ''), placeholder: false, line: l.line, mentions: 1,
+    };
+    index[l.target] = it;
+    items.push(it);
+  }
+  return { items: items, placeholders: items.filter((x) => x.placeholder) };
+}
+
+/**
+ * ② 卡片速查浮层的数据（浮层不是弹窗 —— 不打断正文，鼠标移开即散）。
+ * @returns {{name, found, placeholder, typeLabel, oneLine, lines:string[], clipped:boolean}}
+ *   found === false → UI 出「未建卡，点一下就建」
+ */
+function writingPeekOf(itemName, cards, maxLines) {
+  const want = String(itemName == null ? '' : itemName).trim();
+  const limit = Number(maxLines) > 0 ? Math.floor(Number(maxLines)) : 12;
+  const pool = Array.isArray(cards) ? cards : [];
+  const c = pool.filter((x) => String((x && x.name) || '').trim() === want)[0] || null;
+  if (!c) {
+    return { name: want, found: false, placeholder: true, typeLabel: '', oneLine: '', lines: [], clipped: false };
+  }
+  const all = String(c.body || '').replace(/\r\n/g, '\n').split('\n');
+  return {
+    name: String(c.name || ''),
+    found: true,
+    placeholder: false,
+    typeLabel: cardTypeDef(c.type || '').label,
+    oneLine: String(c.oneLine || ''),
+    lines: all.slice(0, limit),
+    clipped: all.length > limit,
+  };
+}
+
+/**
+ * ③ AI 注入计划：把本章提到的卡拼成一段设定块（真卡给正文，未建卡标出来）。
+ * @returns {{count:number, chars:number, text:string}} count = **真卡**张数（未建卡不算一张卡）
+ * ★ 超长不在这里截断：请求前由 ai/compact.js 统一折叠，写作台不复制第二套预算逻辑。
+ */
+function writingInjectPlan(items, cards) {
+  const list = Array.isArray(items) ? items : [];
+  const pool = Array.isArray(cards) ? cards : [];
+  const byName = {};
+  for (const c of pool) {
+    const n = String((c && c.name) || '').trim();
+    if (n && !byName[n]) byName[n] = c;
+  }
+  const blocks = [];
+  let count = 0;
+  for (const it of list) {
+    const nm = String((it && it.name) || '').trim();
+    if (!nm) continue;
+    const c = byName[nm];
+    if (!c) {
+      blocks.push('【' + nm + '】（未建卡：本章提到了，但设定册里还没有这张卡）');
+      continue;
+    }
+    blocks.push('【' + nm + '】' + cardTypeDef(c.type || '').label + '\n' + String(c.body || '').trim());
+    count += 1;
+  }
+  if (!blocks.length) return { count: 0, chars: 0, text: '' };
+  const text = WRITING_INJECT_HEAD + '\n' + blocks.join('\n\n');
+  return { count: count, chars: charLen(text), text: text };
+}
+
+/**
+ * R-09 常驻文案（**硬要求**：一直显示，不是「发完提示一下」）。
+ * 关闭态也带数字 —— 关掉不等于看不见「本章本来能注入什么」。
+ */
+function writingInjectNote(plan, on) {
+  const p = plan || { count: 0, chars: 0 };
+  const n = Number(p.count) || 0;
+  const c = Number(p.chars) || 0;
+  if (!on) return '未开启注入 · 本章可注入 ' + n + ' 张卡片（约 ' + c + ' 字）';
+  return '本章将注入 ' + n + ' 张卡片（约 ' + c + ' 字）';
+}
+
+/** 卡名 → 安全目录名（卡名是人手打的，含 `/\:*?"<>|` 会写到别的目录去） */
+function writingSkillName(card) {
+  const raw = String((card && card.name) || '').trim();
+  const safe = raw.replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, '-').replace(/^-+|-+$/g, '');
+  return safe || 'card';
+}
+
+/**
+ * REQ-2212：设定卡 → SKILL.md 全文。
+ * ★ frontmatter 只留 name / description / displayName（精确 3 键）；
+ *   类型 / 别名 / 标签与卡正文一律渲染进**正文** —— 这样同一份文件
+ *   ① 被 ai/agents.js 既有扫描直接发现（五字段解析器认得），
+ *   ② 导到 WorkBuddy 里也是合法技能包（不依赖 Glean 私有字段）。
+ * @returns {{name:string, rel:string, text:string, keys:string[]}}
+ */
+function writingSkillDoc(card) {
+  const c = card || {};
+  const name = writingSkillName(c);
+  const td = cardTypeDef(c.type || '');
+  const oneLine = String(c.oneLine || '').replace(/\s+/g, ' ').trim() || (td.label + '：' + name);
+  const fm = [
+    '---',
+    'name: ' + name,
+    'description: ' + oneLine,
+    'displayName: ' + name,
+    '---',
+    '',
+  ];
+  const body = ['# ' + name, '', '- 类型：' + td.label];
+  const al = Array.isArray(c.aliases) ? c.aliases : [];
+  const tg = Array.isArray(c.tags) ? c.tags : [];
+  if (al.length) body.push('- 别名：' + al.join('、'));
+  if (tg.length) body.push('- 标签：' + tg.join('、'));
+  body.push('', String(c.body || '').trim(), '');
+  return {
+    name: name,
+    rel: WRITING_SKILL_DIR + '/' + name + '/SKILL.md',
+    text: fm.join('\n') + body.join('\n'),
+    keys: WRITING_SKILL_KEYS.slice(),
+  };
+}
+/* V3_WRITING_END */
 /* V3_RELATIONS_UI_BEGIN */
 // ===== v3.0 批 6b（§5.3 六步之 ⑥）：关系图视图 =====
 // 纪律：本区**只读 + 呈现**。扫库走 window.api.novelRelScan（主进程只扫 `设定/` 子树），
@@ -2032,6 +2235,250 @@ async function renderRelations() {
   }
 }
 /* V3_RELATIONS_UI_END */
+/* V3_WRITING_UI_BEGIN */
+// ===== v3.0 批 6c（REQ-2210 / 2211 / 2212；基线 §5.5 / §5.6 / §5.7）：写作台视图 =====
+// 纪律：本区**只读 + 呈现**。扫库走 window.api.novelRelScan（与关系图同一条通道，不新开第二个），
+//   卡片解析走既有 splitCards / relationCardsOf；本区不自己解析卡片、不读写文件、不改正文。
+// ★ 三层对应本节三个入口：renderWriting（① 侧栏）/ showCardPeek（② 浮层）/ 注入（③ 由 runAi 读 state）。
+// ★★ 未建卡项点了直接建卡并预填卡名 —— 与关系图占位节点**同一个动作、同一个契约**（openNewCardPanel）。
+// ★ 本区自己的 DOM 助手：renderer.js 里的 `mk` 是**每个渲染函数各自声明的局部 const**，
+//   模块作用域没有 mk（照抄 .rel-* 的写法会在运行时 ReferenceError —— 门禁 F6 静态钉住这条）。
+const wmk = (tag, cls, text) => {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text != null) n.textContent = String(text);
+  return n;
+};
+const writingPaneEl = el('writing-pane');
+const cardPeekEl = el('card-peek');
+let writingCards = [];                                        // 全库卡（relationCardsOf 产出）
+let writingState = { docRel: '', items: [], placeholders: [], plan: { count: 0, chars: 0, text: '' } };
+let writingInjectOn = false;                                  // 会话内开关
+// ★★ R-10：授权是**会话级**。刻意不落 settings —— 重启必须重新确认，
+//   不是「点过一次就永远同意」（把「一次同意」变成「永久同意」是权限设计里最常见的滑坡）。
+let writingInjectAuthorized = false;
+let writingLoading = false;
+let cardPeekFor = '';
+let cardPeekTimer = null;
+
+/** 当前文档正文（唯一口径：可写态取编辑器，只读态取 currentRaw —— 与既有 code 同一判据） */
+function writingDocTextNow() {
+  try {
+    const t = isWritable() ? String(editorEl.value == null ? '' : editorEl.value) : String(currentRaw || '');
+    return t.replace(/\r\n/g, '\n');
+  } catch (_) { return ''; }
+}
+
+/** 扫设定册（与关系图共用 novel:relScan；卡片解析仍走既有唯一解析器） */
+async function loadWritingCards() {
+  if (writingLoading) return writingCards;
+  writingLoading = true;
+  let sources = [];
+  try {
+    const r = await window.api.novelRelScan({});
+    if (r && r.ok && r.data && Array.isArray(r.data.sources)) sources = r.data.sources;
+  } catch (_) { sources = []; }
+  writingLoading = false;
+  writingCards = relationCardsOf(sources);
+  return writingCards;
+}
+
+/** 重算侧栏 + 注入计划（正文变了 / 切了文档 / 重扫了卡片都走这里，单一入口） */
+function syncWriting() {
+  const r = writingChapterCards(writingDocTextNow(), writingCards);
+  writingState = {
+    docRel: currentRel || '',
+    items: r.items,
+    placeholders: r.placeholders,
+    plan: writingInjectPlan(r.items, writingCards),
+  };
+  return writingState;
+}
+
+/** ① 章节侧栏一行 */
+function writingRow(it) {
+  const row = wmk('div', 'writing-item' + (it.placeholder ? ' ph' : ''));
+  row.tabIndex = 0;
+  row.setAttribute('role', 'button');
+  row.dataset.name = it.name;
+  row.appendChild(wmk('span', 'wi-name', it.name));
+  const tag = it.placeholder ? '未建卡' : (it.typeLabel + (it.mentions > 1 ? ' ×' + it.mentions : ''));
+  row.appendChild(wmk('span', 'wi-tag' + (it.placeholder ? ' warn' : ''), tag));
+  const go = () => {
+    // ★★ 未建卡 → 直接建卡并预填卡名（与关系图占位节点同一口径，别在这里另造一条「先创建再改名」的路）
+    if (it.placeholder) { openNewCardPanel(it.name); return; }
+    if (it.rel && it.rel !== currentRel) openFile(it.rel);
+  };
+  row.addEventListener('click', go);
+  row.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); go(); }
+  });
+  // ② 悬停速查（浮层，不打断正文）
+  row.addEventListener('mouseenter', () => { showCardPeek(it, row); });
+  row.addEventListener('mouseleave', () => { hideCardPeek(); });
+  if (!it.placeholder) {
+    const b = wmk('button', 'wi-act', '生成技能');
+    b.type = 'button';
+    b.title = '把这张卡写成 glean-ai/skills/<名>/SKILL.md —— AI 面板的技能库里就能勾选注入（同名不覆盖）';
+    b.addEventListener('click', (ev) => { ev.stopPropagation(); generateSkillForCard(it); });
+    row.appendChild(b);
+  }
+  return row;
+}
+
+/** ① 侧栏整体渲染（唯一调用点 = setView('writing') / 正文变更 / 重扫） */
+function renderWriting() {
+  if (!writingPaneEl) return;
+  if (writingState.docRel !== (currentRel || '')) syncWriting();
+  writingPaneEl.textContent = '';
+
+  const bar = wmk('div', 'writing-bar');
+  const btnReload = wmk('button', 'writing-act', '刷新');
+  btnReload.type = 'button';
+  btnReload.title = '重扫设定册并重算本章侧栏（改了卡 / 改了正文都可以点）';
+  btnReload.addEventListener('click', async () => { await loadWritingCards(); syncWriting(); renderWriting(); });
+  bar.appendChild(btnReload);
+  const btnInject = wmk('button', 'writing-act' + (writingInjectOn ? ' on' : ''), writingInjectOn ? '注入已开' : '注入已关');
+  btnInject.type = 'button';
+  btnInject.id = 'writing-inject-toggle';
+  btnInject.title = '把本章提到的设定卡一并发给 AI（R-09：注入量常驻显示；R-10：首次开启需授权，重启重新确认）';
+  btnInject.addEventListener('click', () => { toggleWritingInject(); });
+  bar.appendChild(btnInject);
+  writingPaneEl.appendChild(bar);
+
+  // ★★ R-09 硬要求：注入量**常驻**在这一行，不是发完提示一下
+  const note = wmk('div', 'writing-inject-note', writingInjectNote(writingState.plan, writingInjectOn));
+  note.id = 'writing-inject-note';
+  writingPaneEl.appendChild(note);
+
+  if (!currentRel) {
+    writingPaneEl.appendChild(wmk('div', 'writing-empty', '先打开一篇文档 —— 这个侧栏看的是「**这一章**提到了谁」。'));
+    return;
+  }
+  const items = writingState.items || [];
+  if (!items.length) {
+    writingPaneEl.appendChild(wmk('div', 'writing-empty',
+      '本章还没提到任何人物 / 地点。在正文里写 [[名字]] 就会出现在这里；名字还没建卡也不要紧，这里会列出来让你一点就建。'));
+    return;
+  }
+  const group = (title, arr) => {
+    if (!arr.length) return;
+    writingPaneEl.appendChild(wmk('div', 'writing-group', title + '（' + arr.length + '）'));
+    for (const it of arr) writingPaneEl.appendChild(writingRow(it));
+  };
+  group('人物', items.filter((x) => !x.placeholder && x.typeKey === 'character'));
+  group('地点', items.filter((x) => !x.placeholder && x.typeKey === 'place'));
+  const ph = items.filter((x) => x.placeholder);
+  if (ph.length) {
+    writingPaneEl.appendChild(wmk('div', 'writing-group', '未建卡（点一下就能建）'));
+    for (const it of ph) writingPaneEl.appendChild(writingRow(it));
+  }
+  writingPaneEl.appendChild(wmk('div', 'writing-hint',
+    '灰色条目 = 正文提到了但还没建卡。点它 = 建卡并预填卡名（不用重打一遍，也就不会打错字连不上）。'
+    + '「生成技能」把这个角色写成 SKILL.md，AI 面板里勾上就带着人设说话。'));
+}
+
+/** ② 卡片速查浮层（鼠标移开即散；不是弹窗，不抢焦点、不挡正文） */
+function renderCardPeek(p) {
+  if (!cardPeekEl) return;
+  cardPeekEl.textContent = '';
+  const head = wmk('div', 'cp-head');
+  head.appendChild(wmk('span', 'cp-name', p.name || '（空）'));
+  head.appendChild(wmk('span', 'cp-tag', p.placeholder ? '未建卡' : (p.typeLabel || '卡')));
+  cardPeekEl.appendChild(head);
+  if (p.placeholder) {
+    cardPeekEl.appendChild(wmk('div', 'cp-line', '正文提到了这个名字，但设定册里还没有这张卡。点侧栏那一行就能建。'));
+    return;
+  }
+  if (p.oneLine) cardPeekEl.appendChild(wmk('div', 'cp-one', p.oneLine));
+  const body = wmk('div', 'cp-body');
+  body.textContent = (p.lines || []).join('\n');
+  cardPeekEl.appendChild(body);
+  if (p.clipped) cardPeekEl.appendChild(wmk('div', 'cp-more', '…点开看全文'));
+}
+
+function showCardPeek(it, anchor) {
+  if (!cardPeekEl || !it) return;
+  clearTimeout(cardPeekTimer);
+  cardPeekFor = it.name;
+  cardPeekTimer = setTimeout(() => {
+    if (cardPeekFor !== it.name) return;
+    renderCardPeek(writingPeekOf(cardPeekFor, writingCards, 12));
+    const r = anchor.getBoundingClientRect();
+    cardPeekEl.classList.remove('hidden');
+    const left = Math.min(Math.max(8, r.right + 8), Math.max(8, window.innerWidth - 300));
+    const top = Math.min(Math.max(8, r.top), Math.max(8, window.innerHeight - 240));
+    cardPeekEl.style.left = Math.round(left) + 'px';
+    cardPeekEl.style.top = Math.round(top) + 'px';
+  }, 180);
+}
+
+function hideCardPeek() {
+  clearTimeout(cardPeekTimer);
+  cardPeekFor = '';
+  if (!cardPeekEl) return;
+  cardPeekEl.classList.add('hidden');
+  cardPeekEl.textContent = '';
+}
+
+/**
+ * REQ-2212：设定卡 → 技能（write 档：落盘前必须过一次**显式审批**）。
+ * 落盘后必须重扫技能库 —— 否则文件写了、AI 面板里还是旧的，用户以为没成功
+ * （门禁只能验文件，这一步的真机效果是走查项）。
+ */
+async function generateSkillForCard(it) {
+  const card = (writingCards || []).filter((c) => String((c && c.name) || '') === String(it && it.name))[0];
+  if (!card) { toast('没找到这张卡（可能刚改名或刚被删）', true); return; }
+  const doc = writingSkillDoc(card);
+  const yes = await askConfirm('生成技能 · ' + doc.name,
+    '将写入 glean-ai/skills/' + doc.name + '/SKILL.md（只写这一个文件）。同名技能已存在时不会覆盖，一个字都不动。');
+  if (!yes) return;
+  let r;
+  try { r = await window.api.aiAgentsSkillWrite(doc.name, doc.text); } catch (e) {
+    toast('生成失败：' + ((e && e.message) || e), true); return;
+  }
+  if (!r || !r.ok) {
+    if (r && r.exists) { toast('同名技能已存在，未覆盖：' + doc.name + '（要改就去编辑器里改那份 SKILL.md）', true); return; }
+    toast('生成失败：' + ((r && r.error) || '未知错误'), true);
+    return;
+  }
+  toast('已生成技能：' + doc.name + '（AI 面板 → 技能库，勾选后注入）');
+  await refreshAiSkillLibrary();
+  try { await refresh(); } catch (_) { }
+}
+
+/** 生成技能之后刷新 AI 面板的技能库（文件写了但面板不刷新 = 用户以为没成功） */
+async function refreshAiSkillLibrary() {
+  await loadAiAgents();
+  if (!resPanelInited) return;                 // 面板还没建过 → 下次打开自然是最新
+  const sp = el('res-pane-skill');
+  if (!sp) return;
+  try { buildAiLibBody(sp); } catch (_) { }
+}
+
+/** R-10：首次开启给一次显式授权（会话级）；关闭不需要审批 */
+async function toggleWritingInject() {
+  if (writingInjectOn) { writingInjectOn = false; renderWriting(); return; }
+  if (!writingInjectAuthorized) {
+    const yes = await askConfirm('开启「本章设定注入」',
+      '开启后，每次 AI 请求都会把本章提到的人物 / 地点设定一并发出。'
+      + '这个授权只在本次运行内有效，重启后需要重新确认。');
+    if (!yes) return;
+    writingInjectAuthorized = true;
+  }
+  writingInjectOn = true;
+  renderWriting();
+}
+
+// 正文一变 → 侧栏与 R-09 那个数字跟着变（★ 只在写作台可见时重算，别在别的视图白跑整个重算）。
+let writingSyncTimer = null;
+function scheduleWritingSync() {
+  if (view !== 'writing') return;
+  clearTimeout(writingSyncTimer);
+  writingSyncTimer = setTimeout(() => { syncWriting(); renderWriting(); }, 260);
+}
+try { editorEl.addEventListener('input', () => { scheduleWritingSync(); }); } catch (_) { }
+/* V3_WRITING_UI_END */
 /* V3_GRAMMAR_BEGIN */
 // ===== v3.0 批 6b（REQ-2213 四条入口 / REQ-2214 双链补全 / REQ-2215 宽容解析；基线 §5.6）=====
 // ★ 总纲（基线原文，本区所有函数都服从这一条）：
@@ -4420,6 +4867,7 @@ function setView(v) {
   if (outlinePaneEl) outlinePaneEl.classList.toggle('hidden', v !== 'outline');
   if (cardwallPaneEl) cardwallPaneEl.classList.toggle('hidden', v !== 'cardwall');
   if (relPaneEl) relPaneEl.classList.toggle('hidden', v !== 'rel'); // 批 6b 关系图
+  if (writingPaneEl) writingPaneEl.classList.toggle('hidden', v !== 'writing'); // 批 6c 写作台
   renderTypeOps(); // v2.19 B1：类型操作条随 view 显隐（view ∈ 四类时显示；承接原 #type-dock 六件套）
   persist({ sidebarView: v });
   applyCollapse(); // v2.9：收起状态下切视图 → 列表条 / 整收形态跟随当前视图重算
@@ -4434,6 +4882,8 @@ function setView(v) {
   else if (v === 'outline') renderOutline();
   else if (v === 'cardwall') renderCardwall();
   else if (v === 'rel') renderRelations();
+  // v3.0 批 6c：写作台（进视图先重扫设定册，避免拿陈旧卡清单算侧栏）
+  else if (v === 'writing') { loadWritingCards().then(() => { syncWriting(); renderWriting(); }); }
   else renderList();
   updateOverview(); // v2.9 P3：统一裁决右侧归属（总览页 ↔ 文档区）
   // v2.11 R-B5：切视图同步刷新 AI 作用域（原先只在开面板 / 编辑操作时刷，切视图后标签陈旧）
@@ -6912,6 +7362,8 @@ const CMD_ITEMS = [
   { id: 'view-todo',    group: '视图', label: '待办事项',           hint: '',             alias: '待办 任务 todo',           run: () => enterTypeView('todo') },
   // v3.0 批 6b（T-18）：关系图入口。视图没有入口 = 建了没人能打开（与批 6a 的 outline/cardwall 同口径）
   { id: 'view-rel',     group: '视图', label: '关系图',             hint: '',             alias: '关系图 人物关系 图谱 relations graph',  run: () => setView('rel') },
+  // v3.0 批 6c（T-20）：写作台入口（同上：视图没有入口 = 建了没人能打开）
+  { id: 'view-writing', group: '视图', label: '写作台',             hint: '',             alias: '写作台 本章 侧栏 人物 地点 writing desk',  run: () => setView('writing') },
   { id: 'zen',          group: '视图', label: '无干扰模式 开/收',   hint: 'Ctrl+Shift+Z', alias: '无干扰 禅 专注 zen',       run: () => toggleZen() },
   { id: 'ai',           group: 'AI',   label: 'AI 助手面板 开/收',  hint: 'Ctrl+Shift+A', alias: 'AI 助手 面板 ai',          run: () => toggleAiPane() },
   // v2.16 M5-a：#fab 退役后，原悬浮球环形菜单（12 项）中命令面板缺失的 5 项入口在此补齐（能力零丢失）。
@@ -9877,6 +10329,18 @@ async function runAi(kind, cmd) {
   if (agentSys) sys = agentSys;
   const refText = await buildAiRefsContent(v210notes);
   if (refText) userText = refText + '\n\n---\n\n' + userText;
+  // v3.0 批 6c（REQ-2211 / R-09 / R-10）：写作台「本章设定注入」。
+  //   ★ 只在**用户开过开关且本次运行已授权**时注入（R-10：授权会话级，重启重新确认）。
+  //   ★ 计划由 syncWriting 现算（正文可能刚改过），不读面板上那份缓存文本。
+  //   ★ 超长不在这里截断 —— 请求前的折叠统一在 ai/compact.js（写作台不复制第二套预算）。
+  if (writingInjectOn && writingInjectAuthorized) {
+    try { syncWriting(); } catch (_) { /* 设定读失败不该阻断写作请求 */ }
+    const wp = writingState.plan || null;
+    if (wp && wp.text) {
+      userText = wp.text + '\n\n---\n\n' + userText;
+      v210notes.push('已注入本章设定：' + wp.count + ' 张卡片（约 ' + wp.chars + ' 字）');
+    }
+  }
   if (v210notes.length) aiAppendBubble('note', '提示：\n' + v210notes.join('\n'));
   // v2.15 第 2 件：带完整会话历史（先剪枝到最近 ≤20 轮，再拼：system → 历史 → 本轮 user）。
   //   历史只含最终文本（user 的最终 prompt + assistant 的最终回复），不含工具轨迹。
@@ -18724,7 +19188,7 @@ async function openHistoryPanel(rel) {
   await loadLibraries();
   // v3.0 批 6a：八值视图全部可恢复（tree / list / diary / note / meeting / todo / outline / cardwall）
   // v3.0 批 6a：八值视图全部可恢复（tree / list / diary / note / meeting / todo / outline / cardwall）
-  view = ['list', 'diary', 'note', 'meeting', 'todo', 'outline', 'cardwall', 'rel'].includes(settings.sidebarView) ? settings.sidebarView : 'tree'; // v2.4 F1 日记可恢复；v2.8 #4 待办可恢复；v2.9 P2 摘抄 / 会议可恢复；批 6a 大纲 / 卡片墙可恢复
+  view = ['list', 'diary', 'note', 'meeting', 'todo', 'outline', 'cardwall', 'rel', 'writing'].includes(settings.sidebarView) ? settings.sidebarView : 'tree'; // v2.4 F1 日记可恢复；v2.8 #4 待办可恢复；v2.9 P2 摘抄 / 会议可恢复；批 6a 大纲 / 卡片墙、批 6b 关系图、批 6c 写作台可恢复
   setView(view);
 
   await refresh();

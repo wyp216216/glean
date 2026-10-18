@@ -177,6 +177,9 @@ contextBridge.exposeInMainWorld('api', {
   aiAgentsGet: (rel) => ipcRenderer.invoke('ai:agents:get', rel),
   aiAgentsReveal: () => ipcRenderer.invoke('ai:agents:reveal'),
   aiAgentsScaffold: () => ipcRenderer.invoke('ai:agents:scaffold'),
+  // v3.0 批 6c（REQ-2212）：设定卡「生成技能」写侧 —— 落 glean-ai/skills/<名>/SKILL.md。
+  //   ★ 同名不覆盖的兜底在主进程（exists:true），不靠调用方自觉。
+  aiAgentsSkillWrite: (name, text) => ipcRenderer.invoke('ai:agents:skillWrite', name, text),
 
   // ---------- v2.10 块 C：附件 / 文件引用（读盘只在主进程） ----------
   aiRefsPick: () => ipcRenderer.invoke('ai:refs:pick'),

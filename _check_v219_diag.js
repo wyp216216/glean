@@ -76,7 +76,8 @@ const MODS = [
   ['desktop-bubble', 'desktop-bubble/index.js'],
   // v2.19 出包前纳入（见文件头 sync 说明）：sync 已订正为 16，等式成立
   ['sync', 'sync/index.js'],
-  // ai-agents 的 4 条通道注册在 ai/agents.js（createAgents(...).register），非 ai/index.js
+  // ai-agents 的 5 条通道注册在 ai/agents.js（createAgents(...).register），非 ai/index.js
+  //   （第 5 条 = v3.0 批 6c 的 ai:agents:skillWrite：设定卡「生成技能」写侧）
   ['ai-agents', 'ai/agents.js'],
 ];
 
@@ -163,11 +164,11 @@ section('Z. 有牙自证（原样 PASS / 变异 FAIL）');
   hasTeeth('A sync diag 数 == sync/index.js 活代码计数',
     (mainSrc) => diagCount(mainSrc, 'sync') === liveSync,
     MAIN, repAll(MAIN, 'sync 模块已挂载（16 通道：sync:* 11', 'sync 模块已挂载（17 通道：sync:* 11'));
-  // ai-agents 牙（4 条在 ai/agents.js，非 ai/index.js；防误挂到 ai 的计数上）
+  // ai-agents 牙（5 条在 ai/agents.js，非 ai/index.js；防误挂到 ai 的计数上）
   const liveAgents = liveCount(readSrc('ai/agents.js'));
   hasTeeth('A ai-agents diag 数 == ai/agents.js 活代码计数',
     (mainSrc) => diagCount(mainSrc, 'ai-agents') === liveAgents,
-    MAIN, repAll(MAIN, 'ai-agents 模块已挂载（4 通道', 'ai-agents 模块已挂载（5 通道'));
+    MAIN, repAll(MAIN, 'ai-agents 模块已挂载（5 通道', 'ai-agents 模块已挂载（6 通道'));
   // 启动脚本牙：把启动脚本里的 26 改成 27 → 翻红
   hasTeeth('B 启动脚本 ai 期望数 == ai/index.js 活代码计数',
     (shSrc) => launchCount(shSrc, 'ai') === liveAi,

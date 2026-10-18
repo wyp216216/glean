@@ -323,13 +323,20 @@ function fSection() {
     'F4 \u2605 写作台不改正文（侧栏 / 速查 / 注入全是只读呈现；改正文只能走既有链路）');
   ok(ui.length > 0 && /novelRelScan/.test(ui) && !/novelCards\s*\(/.test(ui),
     'F5 复用既有扫库通道 novel:relScan（不新开第二个扫库通道，也不改用 novel:cards）');
+  // ★ 这条是**实测踩到的**：renderer.js 里的 `mk(tag,cls,text)` 是每个渲染函数各自声明的
+  //   局部 const（renderCardwall / renderRelations 里各有一份），模块作用域**没有 mk**。
+  //   照抄 .rel-* 的写法直接调 mk() → 运行期 ReferenceError，而所有静态门禁都绿。
+  ok(ui.length > 0 && !/(^|[^A-Za-z0-9_$.])mk\(/.test(ui),
+    'F6 \u2605 写作台 UI 区不调裸 `mk(`（它是各渲染函数的局部 const；模块作用域要用自己的助手）');
 }
 
 // ==========================================================================
 function agWriteRegion() {
   const src = readSrc(path.join('ai', 'agents.js'));
-  const i = src.indexOf('/* AI_SKILL_WRITE_BEGIN */');
-  const j = src.indexOf('/* AI_SKILL_WRITE_END */');
+  // ★ 标记是**行注释**（不是块注释）：ai/agents.js 的 README_BODY 里有 `agents/*.md` 这样的字面量，
+  //   仓里的 stripJs / codeOnly 是朴素正则，插块注释会把中间整段吃掉（本批实测踩到）。
+  const i = src.indexOf('// AI_SKILL_WRITE_BEGIN');
+  const j = src.indexOf('// AI_SKILL_WRITE_END');
   return (i >= 0 && j > i) ? src.slice(i, j) : '';
 }
 

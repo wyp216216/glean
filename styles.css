@@ -5396,3 +5396,43 @@ body.scene-switch-fade #sidebar, body.scene-switch-fade #activity-rail { animati
 .rel-canvas { width: 100%; height: calc(100vh - 210px); min-height: 260px; }
 .rel-empty { padding: 12px 4px; font-size: 12px; line-height: 1.7; color: var(--text-dim); }
 .rel-hint { padding: 6px 2px 0; font-size: 11px; line-height: 1.6; color: var(--text-dim); }
+
+/* ===== v3.0 批 6c（§5.5 / T-20）：写作台 ===== */
+/* 版式照 .rel-* 一族（同一侧栏里的同级视图，用户不该感觉换了个产品）。 */
+.writing-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 2px 0 6px; }
+.writing-bar .writing-act { padding: 3px 8px; font-size: 11px; line-height: 1.4; color: var(--text-dim);
+  background: var(--panel); border: 1px solid var(--line); border-radius: 999px; cursor: pointer; }
+.writing-bar .writing-act:hover { border-color: var(--accent); color: var(--text); }
+.writing-bar .writing-act.on { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+/* R-09：注入量常驻行——它是「状态」不是「提示」，所以给底色和等宽数字，不靠 toast 闪现 */
+.writing-inject-note { margin: 0 0 8px; padding: 5px 8px; font-size: 11px; line-height: 1.5;
+  color: var(--text-dim); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
+.writing-group { padding: 6px 2px 2px; font-size: 11px; letter-spacing: .04em; color: var(--text-dim); }
+.writing-item { display: flex; align-items: center; gap: 6px; padding: 5px 6px; border-radius: 6px;
+  font-size: 12px; color: var(--text); cursor: pointer; }
+.writing-item:hover, .writing-item:focus { background: var(--panel); outline: none; }
+.writing-item:focus-visible { border: 1px solid var(--accent); }
+.writing-item .wi-name { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.writing-item .wi-tag { flex: 0 0 auto; font-size: 10px; color: var(--text-dim); }
+/* 未建卡：虚线 + 降饱和——它长得**不该像一张卡**（与关系图占位节点同一语义） */
+.writing-item.ph { color: var(--text-dim); border: 1px dashed var(--line); }
+.writing-item .wi-tag.warn { color: var(--accent); }
+.writing-item .wi-act { flex: 0 0 auto; padding: 2px 7px; font-size: 10px; line-height: 1.4;
+  color: var(--text-dim); background: var(--panel); border: 1px solid var(--line);
+  border-radius: 999px; cursor: pointer; }
+.writing-item .wi-act:hover { border-color: var(--accent); color: var(--accent); }
+.writing-empty { padding: 12px 4px; font-size: 12px; line-height: 1.7; color: var(--text-dim); }
+.writing-hint { padding: 8px 2px 0; font-size: 11px; line-height: 1.6; color: var(--text-dim); }
+
+/* ② 卡片速查浮层：position:fixed（相对视口，不被侧栏 overflow 裁）+ 不吃鼠标事件以外的交互 */
+.card-peek { position: fixed; z-index: 32; width: 288px; max-height: 232px; overflow: hidden;
+  padding: 8px 10px; font-size: 12px; line-height: 1.6; color: var(--text);
+  background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+  box-shadow: 0 4px 16px var(--shadow); pointer-events: none; }
+.card-peek .cp-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 4px; }
+.card-peek .cp-name { font-size: 13px; font-weight: 600; }
+.card-peek .cp-tag { font-size: 10px; color: var(--text-dim); }
+.card-peek .cp-one { font-size: 11px; color: var(--text-dim); margin-bottom: 4px; }
+.card-peek .cp-body { white-space: pre-wrap; word-break: break-word; max-height: 132px; overflow: hidden; }
+.card-peek .cp-line { font-size: 11px; color: var(--text-dim); }
+.card-peek .cp-more { margin-top: 4px; font-size: 10px; color: var(--text-dim); }

@@ -203,6 +203,13 @@
            图构建是渲染层纯函数（V3_RELATIONS 区），本面板只做 ⑥ echarts.setOption。
            ★ 三层边默认只显示「关系 / 标注」两档，正文里随手提的「提及」层默认收起。 -->
       <div id="rel-pane" class="pane hidden"></div>
+      <!-- v3.0 批 6c（§5.5 / T-20）：写作台 —— 同级的 .pane。
+           ① 章节侧栏：扫**当前文档正文**的双链，列出本章提到的人物 / 地点；
+           未建卡项与关系图的占位节点同一个契约（placeholder:true），点一下就能建卡并预填卡名。
+           ② 卡片速查浮层见页面末尾的 #card-peek（不是本面板的子节点：浮层要相对视口定位）。
+           ③ AI 注入的**常驻数字**（R-09）在本面板顶部，由 renderWriting 填 #writing-inject-note。
+           内容全 JS 生成（renderWriting）——不得往 HTML 写内容。 -->
+      <div id="writing-pane" class="pane hidden"></div>
       <!-- v2.18 M2：T2「搜索」标签的**全库搜索面板**——与 #tree/#list/#todo-pane **同级**（同一父容器
            #sidebar），复用 .pane 显隐族。显隐唯一真源 = applySideTab()（按 settings.sideTab 互斥：
            搜索档显本面板、隐 T1 内容；互斥而非叠加，提案 §R3 L5）。
@@ -575,6 +582,11 @@
   </div><!-- /#res-panel -->
   <!-- v2.7 R2：编辑器 AI 侧边对话框（OpenAI 兼容自定义接入；请求走主进程代理，key 不进渲染层） -->
   <div id="ctx-menu" class="ctx-menu hidden"></div>
+  <!-- v3.0 批 6c（REQ-2211 / §5.6）：卡片速查浮层 —— ② 不打断正文。
+       ★ 挂在 body 级（不放进 #sidebar）：浮层要相对**视口**定位（position:fixed），
+         放进侧栏会被 overflow 裁掉。显隐唯一真源 = showCardPeek / hideCardPeek（同步改 classList，
+         刻意不走 closeFloat —— 同 #doc-peek 的处置口径，规避其重入缺陷）。内容由 renderCardPeek 填。 -->
+  <div id="card-peek" class="card-peek hidden"></div>
   <!-- v2.5 R1：顶栏次级控件收纳菜单 -->
   <div id="more-menu" class="ctx-menu hidden"></div>
   <div id="tooltip" class="tooltip" role="tooltip" hidden></div>
