@@ -17,7 +17,7 @@
  *   D  index.html 三面板：id / class="pane hidden" / 同级同父 / 在 #ai-res-pane 之后 / 不在 .sidebar-head
  *   E  icons.js：三个新图标真有（D5 幽灵名反向）+ 视觉同族外壳 + 与 RAIL_TABS 引用一致
  *   F  三个渲染函数：定义 + 被 applySideTab 调 + 数据源只吃既有索引（不新起扫描）+ 各有空态
- *   G  有牙自证（5 颗，变异锚互不共用）
+ *   G  有牙自证（6 颗，变异锚互不共用）
  *
  * 纪律：纯 Node 可跑；场景纯函数全部沙箱实跑（不起 Electron）。
  * ========================================================================== */
@@ -177,6 +177,13 @@ let SCN = null;
   ok(/for \(const s of SCENE_DEFS\)/.test(nc) && !/'meetings'\s*,/.test(nc.slice(nc.indexOf('function normalizeSceneValue'))),
     'B12 ★★ 反向：normalizeSceneValue 仍从 SCENE_DEFS 展平（禁止在值域里写死 id 清单 = 第二真源）');
   ok(TPLSET_OK(), 'B13 反向：本次扩池没有顺手改模板集（templateSet 六值原样）');
+  // ★ 批 7c 收口补丁（主理人裁决：缺口 1 关闭）：项目管理场景必须**自己挂自己**，且放第一位。
+  //   理由（裁决原话）：「『项目管理』场景下点不到『项目工作台』，等于场景主入口缺席 ——
+  //   用户切到这个场景，第一眼该看到的就是它的主工作台。railOrder 只是顺序数组，self-reference 无技术问题。」
+  ok(byKey.project && byKey.project.railOrder[0] === 'project'
+    && byKey.project.railOrder.indexOf('project') >= 0,
+    'B14 ★★★ 项目管理场景 railOrder 挂自身且放第一位（场景主入口不许缺席）',
+    byKey.project ? byKey.project.railOrder.join(',') : '缺场景');
 }
 function TPLSET_OK() {
   const want = ['daily', 'collect', 'office', 'project', 'conference', 'write'];
@@ -325,9 +332,9 @@ section('F. renderProjectPane / renderTaskPane / renderMeetingsPane：定义 + �
 }
 
 /* ==========================================================================
- * G. 有牙自证（5 颗）
+ * G. 有牙自证（6 颗）
  * ========================================================================== */
-section('G. 有牙自证（5 颗，变异锚互不共用）');
+section('G. 有牙自证（6 颗，变异锚互不共用）');
 {
   const A1 = (src) => TABS_IN(region(src, RAIL_B, RAIL_E)).length === 11;
   hasTeeth('A1 池子被退回 8 项（扩池被回滚）', A1, R,
@@ -357,6 +364,21 @@ section('G. 有牙自证（5 颗，变异锚互不共用）');
   const C1 = (src) => (region(src, STAB_B, STAB_E).match(/case\s+'[a-z]+'/g) || []).length === 11;
   hasTeeth('C1 applySideTab 少了 task 分支（11 → 10）', C1, R,
     repAll(R, "    case 'task': // 10 任务视图（跨计划文件任务段）\n", ''));
+
+  // ★ 批 7c 收口补丁的新牙：把 project 从自身 railOrder 里摘掉（回到「场景里点不到主工作台」）
+  const B14 = (src) => {
+    let X = null;
+    try { X = sceneApi(region(src, SCENE_B, SCENE_E)); } catch (_) { return false; }
+    const p = X.SCENE_DEFS.filter((s) => s.key === 'project')[0];
+    return !!p && p.railOrder[0] === 'project';
+  };
+  hasTeeth('B14 project 场景不挂自身（主工作台在场景里缺席）', B14, R,
+    (() => {
+      const b = region(R, SCENE_B, SCENE_E);
+      return b ? R.split(b).join(repAll(b,
+        "railOrder: ['project', 'todo', 'task', 'docs', 'meeting', 'search', 'recent', 'ai']",
+        "railOrder: ['todo', 'task', 'docs', 'meeting', 'search', 'recent', 'ai']")) : R;
+    })());
 }
 
 // ---------- 收尾 ----------
