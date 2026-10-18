@@ -4637,6 +4637,13 @@ function sequence() {
  *   用户主动打开（点条目 / prev-next / 新建 / 随机 / 右键打开…）一律不传，默认让位（§E3 边界 1）。
  */
 async function openFile(rel, keepOverview) {
+  // v3.0 批 4（REQ-2013）：PDF 等二进制只读文件 → 交系统默认程序打开，绝不进编辑器/阅读区。
+  //   放在唯一收口点：树点击 / 列表点击 / wikilink / 最近文档 / CLI --open-rel 全都经这里。
+  if (/\.pdf$/i.test(String(rel || ''))) {
+    const r = await window.api.officeOpenExternal({ rel: String(rel) });
+    if (!r || !r.ok) toast('打开失败：' + ((r && (r.message || r.error)) || '系统未能打开该文件'), true);
+    return;
+  }
   // v2.18 M4：待审态拦截切文档（§H4）
   if (inReview() && rel !== currentRel) {
     const s = reviewSession;

@@ -1169,6 +1169,24 @@ function bootstrap() {
           // v2.10 D1：txt 不吃摘抄命名约定，标题 = 去后缀基名
           title: meta ? meta.title : e.name.replace(/\.(md|markdown|txt)$/i, ''),
         });
+      } else if (/\.pdf$/i.test(e.name)) {
+        // v3.0 批 4（REQ-2013）：PDF 只挂载、不解析 —— 二进制内容不进全文索引 / 待办扫描 / 字数统计，
+        //   双击交系统默认程序打开（office:openExternal）。列表可见、不可编辑。
+        //   ★ 独立分支：原 md|markdown|txt 串逐字不动（避免 PDF 被当正文读成乱码）。
+        let stat = { size: 0, mtimeMs: 0 };
+        try {
+          stat = fs.statSync(path.join(abs, e.name));
+        } catch {}
+        files.push({
+          kind: 'file',
+          name: e.name,
+          rel: childRel,
+          size: stat.size,
+          mtime: stat.mtimeMs,
+          date: '',
+          title: e.name.replace(/\.pdf$/i, ''),
+          binary: true,
+        });
       }
     }
     dirs.sort((a, b) => a.name.localeCompare(b.name, 'zh'));
@@ -1208,22 +1226,26 @@ function bootstrap() {
       let tags = [];
       let book = '';
       let words = 0; // v2.16 M3-a：正文去空白字符数（圆标条 tooltip 三件套之一）
-      try {
-        const raw = fs.readFileSync(safeJoin(lib.path, f.rel), 'utf-8');
-        author = parseAuthor(raw);
-        tags = parseTags(raw);
-        // v2.9 P2：摘抄视图「按来源书分组」的依据（E4）。与 DB documents.book_title 同口径（同一 parseBookTitle）。
-        book = parseBookTitle(raw);
-        // v2.16 M3-a：复用这里**已经读到的 raw** 顺带算字数（零额外 I/O）——#rail-dots 的
-        //   tooltip 需要「标题 · 日期 · 字数」三件套，渲染层无其它按文档取字数的通道（本稿不新增 IPC）。
-        words = raw.replace(/\s/g, '').length;
-      } catch {}
+      // v3.0 批 4（REQ-2013）：PDF 等二进制只读文件不读 utf8（读了就是乱码元信息 + 白烧 IO）
+      if (!f.binary) {
+        try {
+          const raw = fs.readFileSync(safeJoin(lib.path, f.rel), 'utf-8');
+          author = parseAuthor(raw);
+          tags = parseTags(raw);
+          // v2.9 P2：摘抄视图「按来源书分组」的依据（E4）。与 DB documents.book_title 同口径（同一 parseBookTitle）。
+          book = parseBookTitle(raw);
+          // v2.16 M3-a：复用这里**已经读到的 raw** 顺带算字数（零额外 I/O）——#rail-dots 的
+          //   tooltip 需要「标题 · 日期 · 字数」三件套，渲染层无其它按文档取字数的通道（本稿不新增 IPC）。
+          words = raw.replace(/\s/g, '').length;
+        } catch {}
+      }
       return {
         file: f.rel,
         name: f.name,
         dirRel: f.dirRel,
         date: f.date,
         title: f.title,
+        binary: !!f.binary, // v3.0 批 4：true = 不可编辑（双击交系统程序），渲染层据此不画编辑入口
         author,
         book, // v2.9 P2 新增（只增不破）：来源书名，缺省 ''
         tags, // v2.2 #2 新增（只增不破）：文档「标签：」行多值
@@ -1797,6 +1819,7 @@ function bootstrap() {
     if (!lib || !k || !fs.existsSync(lib.path)) return [];
     const out = [];
     for (const f of flatten(scanTree(lib.path, '', 0), [], '')) {
+      if (f.binary) continue; // v3.0 批 4：PDF 不进全文搜索（二进制按 utf8 读只会命中噪声）
       let raw = '';
       try {
         raw = fs.readFileSync(safeJoin(lib.path, f.rel), 'utf-8');
@@ -1921,6 +1944,7 @@ function bootstrap() {
     let scanned = 0;
     let truncated = false;
     for (const f of flatten(scanTree(lib.path, '', 0), [], '')) {
+      if (f.binary) continue; // v3.0 批 4：PDF 不参与待办扫描（checkbox 语法是 md 的事）
       let abs;
       try { abs = safeJoin(lib.path, f.rel); } catch { continue; }
       let mtime = f.mtime || 0;
@@ -2170,6 +2194,7 @@ function bootstrap() {
 
     for (let i = 0; i < files.length; i++) {
       const f = files[i];
+      if (f.binary) continue; // v3.0 批 4：PDF 不入全文索引（parse 的是 md，二进制进来只会污染 DB）
       seen.add(f.rel);
       const prev = known.get(f.rel);
       let size = f.size || 0;
