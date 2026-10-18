@@ -291,8 +291,18 @@ async function gSection() {
   ok(!!NVSRC, 'G1 novel/index.js 存在（写侧单点模块）');
   ok(/function register\(ipcMain, ctx\)/.test(NVNC), 'G2 register(ipcMain, ctx) 范式（与 office/history 同口径）');
   ok(!/require\(\s*['"]electron['"]\s*\)/.test(NVNC), 'G3 模块内零 require(\'electron\')（无头可测）');
-  const pkgReqs = [...NVNC.matchAll(/require\(\s*['"]([^'"]+)['"]\s*\)/g)].map((m) => m[1]).filter((n) => !/^\.\//.test(n));
+  // ★ 批 7a 修口径：原判据用 `!/^\.\//` 认「包内」，只认同级 `./xxx`，把兄弟模块的
+  //   `../office/ooxml` 当成了第三方包 —— 一旦本模块复用 office 的 docx 生成（批 7a 出包就要用）
+  //   这条就会误报。改判「以 . 开头即仓内」，并补一条**正向白名单**：仓内跨模块复用必须显式登记，
+  //   以后悄悄 require 一个不认识的兄弟模块仍然会红。
+  const relReqs = [...NVNC.matchAll(/require\(\s*['"]([^'"]+)['"]\s*\)/g)].map((m) => m[1]);
+  const pkgReqs = relReqs.filter((n) => n.charAt(0) !== '.');
   ok(pkgReqs.every((n) => ['fs', 'path', 'crypto'].indexOf(n) >= 0), 'G4 包外 require 只有 fs/path/crypto（零新增依赖）', pkgReqs.join(','));
+  const INNER_OK = ['./cardname', '../office/ooxml', '../office/mdblocks'];
+  const innerReqs = relReqs.filter((n) => n.charAt(0) === '.');
+  ok(innerReqs.every((n) => INNER_OK.indexOf(n) >= 0),
+    'G4b 仓内 require 白名单（./cardname 取卡名 / ../office/* 复用 docx 与 md→blocks，不另起一套）',
+    innerReqs.join(','));
   ok(/novel:cardMove/.test(NVNC), 'G5 单通道 novel:cardMove（升格/并入共用一处实现）');
   const modes = (NVNC.match(/mode === 'merge'/g) || []).length + (NVNC.match(/mode === 'promote'/g) || []).length;
   ok(modes >= 2, 'G6 两种 mode 在同一实现里分支（不写两套移动逻辑）', 'n=' + modes);
