@@ -585,8 +585,9 @@ ok(/statsWordsSeries:/.test(pre) && /statsSourceDist:/.test(pre) && /statsTodoRa
 // 降级与迁移链路
 ok(/DATA_MARKERS = \['settings\.json', 'sync-config\.json', 'sync-state\.json', 'glean\.db'\]/.test(main),
   '★ DATA_MARKERS 两处共用的数组已含 glean.db（漏了则「只有 db 的旧目录」整场迁移被跳过）');
-ok(/scanCheckboxLines\(/.test(main) && /scope: inSection \? 'meeting_todo_section' : 'body'/.test(main),
-  'scanCheckboxLines 抽取（待办视图与索引层共用同一段解析）');
+ok(/scanCheckboxLines\(/.test(main)
+  && /scope: inTaskSection \? 'plan_task' : \(inSection \? 'meeting_todo_section' : 'body'\)/.test(main),
+  'scanCheckboxLines 抽取（待办视图与索引层共用同一段解析；批 7c 起 scope 三层：plan_task > meeting_todo_section > body）');
 ok(/ON CONFLICT\(day, library_id\) DO UPDATE SET todos_done = todos_done \+ excluded\.todos_done/.test(main),
   'todos_done 净额制（UPSERT 累加，可为负）');
 ok(/const prevDone = \/\\\[\[xX\]\\\]\/\.test\(lines\[idx\]\)/.test(main), '前值取「落盘前的磁盘状态」（不认渲染层目标态）');
