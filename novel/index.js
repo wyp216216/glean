@@ -306,6 +306,12 @@ function register(ipcMain, ctx) {
     if (ext && fmt === 'txt' && ext.toLowerCase() === 'docx') {
       return fail(E.PARAM, '文件名扩展名与格式不一致：' + fileName + ' 是 .docx 但格式写成 txt');
     }
+    // ★ CHG-17（团队裁决 ③）：扩展名本身也必须是本通道真能产出的格式。
+    //   渲染层已置灰，但置灰是体验、这里是底线 —— 一份「叫 .pdf 的纯文本」投出去对方打不开，
+    //   比拒绝更糟。pdf 走既有 export:pdf（printToPDF，要窗口），不在本通道能力内。
+    if (ext && FORMS.indexOf(ext.toLowerCase()) < 0) {
+      return fail(E.PARAM, '投稿出包只支持 ' + FORMS.join(' / ') + '：' + fileName);
+    }
 
     const dirRel = '投稿/' + target;
     let dirAbs, fileAbs, letterAbs;

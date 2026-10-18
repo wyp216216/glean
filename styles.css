@@ -5491,7 +5491,12 @@ body.scene-switch-fade #sidebar, body.scene-switch-fade #activity-rail { animati
 .sub-done .sd-label { flex: 0 0 auto; }
 .sub-done .sd-num { flex: 1 1 auto; }
 .sub-act.small { padding: 1px 7px; font-size: 10px; }
+.sub-act:disabled, .sub-act.off { opacity: .5; cursor: not-allowed; }
+.sub-act:disabled:hover, .sub-act.off:hover { border-color: var(--line); color: var(--text-dim); }
 .sub-saved { font-size: 11px; line-height: 1.6; color: var(--accent); word-break: break-all; }
+/* v3.0 批 7a CHG-17：卡要求的格式本通道做不了 → 明说，不静默降级 */
+.sub-warn { padding: 6px 8px; font-size: 11px; line-height: 1.6; color: var(--warning);
+  background: var(--warning-bg); border: 1px solid var(--warning); border-radius: 6px; }
 .sub-file { font-size: 11px; color: var(--text-dim); }
 .sub-letter { max-height: 160px; overflow: auto; margin: 0; padding: 8px 10px; font-size: 12px;
   line-height: 1.7; white-space: pre-wrap; word-break: break-word; color: var(--text);

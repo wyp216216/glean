@@ -2515,6 +2515,9 @@ try { editorEl.addEventListener('input', () => { scheduleWritingSync(); }); } ca
 // ★ 四步闭环 ②③④ 全是「提示 + 生成」：本区返回的都是**新对象**，绝不回写作品正文。
 const SUB_RESOURCE_KIND = 'submission';
 const SUB_STATUS_OK = '在用';
+// ★ CHG-17（团队裁决 ②③）：投稿出包**只出这两种**。卡里写了别的（pdf 等）→ 明确拒绝，不静默降级；
+//   通道侧也硬拒（双保险）—— 渲染层置灰是体验，通道拒绝是底线。
+const SUB_PACKET_FORMATS = ['txt', 'docx'];
 const SUB_SECTIONS = ['投稿细则', '导出规则', '投稿信模板'];
 const SUB_CARD_KINDS = [
   { key: 'journal', label: '期刊' },
@@ -2726,7 +2729,9 @@ function submissionFileName(card, vars) {
   const v = vars || {};
   const rules = Array.isArray(c.rules) ? c.rules : [];
   const fmt = ruleOf(rules, 'format');
-  const ext = String((fmt && fmt.value) || 'md').replace(/^\./, '');
+  // ★ CHG-17（团队裁决 ①）：缺「文件格式」规则时默认 **txt**，不是 md ——
+  //   md 是本产品库内的原生格式，没有任何投稿平台把它当稿件格式收；缺信息时给最保守的通用格式。
+  const ext = String((fmt && fmt.value) || 'txt').replace(/^\./, '').toLowerCase();
   const nm = ruleOf(rules, 'fileName');
   const nameTpl = (nm && nm.value) || ((c.name || '投稿') + '-{chapter}');
   return tidyFileName(fillSubTemplate(nameTpl, v)) + '.' + ext;
@@ -2734,7 +2739,10 @@ function submissionFileName(card, vars) {
 
 /**
  * ④ 出包：按卡片规则生成**副本**（正文 / 文件名 / 投稿信）。
- * @returns {{fileName:string, text:string, letter:string}} text 是副本，入参正文不受影响。
+ * @returns {{fileName:string, text:string, letter:string, unsupportedFormat:string}}
+ *   `unsupportedFormat` 非空 = 这张卡要求的格式本通道做不了（如 pdf），**调用方必须置灰出包按钮**。
+ *   ★ 静默把它降级成 txt 是骗人：用户会拿到一个叫 .pdf 的纯文本，投出去对方打不开。
+ *     pdf 走既有「导出为 PDF」（export:pdf / printToPDF，要离屏窗口），不在本通道能力内。
  */
 function submissionPacket(text, card, vars) {
   const c = card || {};
@@ -2743,9 +2751,12 @@ function submissionPacket(text, card, vars) {
   const src = String(text == null ? '' : text);
   const out = applyIndent(src, ruleOf(rules, 'indent'));
   const fileName = submissionFileName(c, v);
+  // 扩展名是「这张卡要求什么」的唯一出口（文件名已经过了收边，扩展名从它身上取，不另算一遍）
+  const ext = ((/\.([A-Za-z0-9]+)$/.exec(fileName) || [])[1] || '').toLowerCase();
+  const unsupportedFormat = SUB_PACKET_FORMATS.indexOf(ext) < 0 ? ext : '';
   const letterTpl = String((c.sections && c.sections[SUB_SECTIONS[2]]) || '').trim();
   const letter = fillSubTemplate(letterTpl, Object.assign({}, v, { words: submissionCheck(src, c).words }));
-  return { fileName: fileName, text: out, letter: letter };
+  return { fileName: fileName, text: out, letter: letter, unsupportedFormat: unsupportedFormat };
 }
 /* V3_SUBMISSION_END */
 /* V3_SUBMISSION_CHECKS_BEGIN */
@@ -3072,10 +3083,25 @@ function renderSubmissionPanel() {
   for (const inp of [inBook, inChap, inAuthor]) inp.addEventListener('input', refreshName);
 
   // ④ 出包：渲染层算内容 → 主进程只落盘（<库>/投稿/<目标>/，不进文档列表）
+  // ★ CHG-17：先问一句「这张卡要求的格式本通道做不做得了」—— 做不了就置灰，绝不静默降级。
+  const liveBadFmt = submissionPacket(docText, card, readVars()).unsupportedFormat;
   const btnPack = mk('button', 'sub-act primary', '出包并保存到「投稿」目录');
   btnPack.type = 'button';
   btnPack.title = '生成副本并写进文档库的「投稿」目录（不进文档列表；你的正文一个字都不动）';
+  if (liveBadFmt) {
+    btnPack.disabled = true;
+    btnPack.classList.add('off');
+    btnPack.textContent = '出包不可用（卡要求 ' + liveBadFmt + '）';
+    btnPack.title = '这张卡要求 ' + liveBadFmt + '，投稿出包只支持 txt / docx';
+    // ★ 指一条**真能走的路**：pdf 走既有「导出为 PDF」（右键文档 → 导出为 PDF），不是我编的文案
+    box.appendChild(mk('div', 'sub-warn',
+      '这张卡要求 ' + liveBadFmt + '，而投稿出包只出 txt / docx —— '
+      + (liveBadFmt === 'pdf'
+        ? '需要 pdf 请先「导出为 PDF」（右键文档 → 导出为 PDF），再手动投稿。'
+        : '请先自行转换成 txt / docx，再回来出包。')));
+  }
   btnPack.addEventListener('click', async () => {
+    if (liveBadFmt) return;   // 置灰之外再挡一道：禁用的按钮不该是唯一防线
     const v = readVars();
     const pkt = submissionPacket(docText, card, v);
     const format = /\.docx$/i.test(pkt.fileName) ? 'docx' : 'txt';

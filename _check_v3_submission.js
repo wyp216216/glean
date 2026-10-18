@@ -412,7 +412,7 @@ function cSection() {
   const noRule = mk('---\nname: 丁\ntype: 投稿目标\nkind: journal\n---\n\n## 导出规则\n\n- 首行缩进：0\n');
   const pn = fnOf('submissionPacket')(body, noRule, {}) || {};
   ok(typeof pn.fileName === 'string' && pn.fileName.length > 0,
-    'C18 卡片没写文件命名规则 → 仍出得来文件名（有兜底，不是 undefined.md）', String(pn.fileName));
+    'C18 卡片没写文件命名规则 → 仍出得来文件名（有兜底，不是 undefined / 空串）', String(pn.fileName));
 
   // ★★ 裁决 ②（记入基线 CHG-16）：空占位符收边 —— 这不算加工用户规则，算**空值的合理渲染**。
   //   `{book}-{chapter}-{author}` 在 author 为空时合理渲染是「书-章」，不是「书-章-」。
