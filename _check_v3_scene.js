@@ -199,9 +199,10 @@ section('E. 命名铁律：family 仅展示分组、六场景平铺无嵌套层�
 // ---------- F. 有牙自证 ----------
 section('F. 有牙自证（变异锚全部为本批新增字符串，无共锚）');
 {
-  // 1 枚举数（注入型：锚保留）
+  // 1 枚举数（注入型：锚保留）。★ 谓词用**原始源码**定位标记区（标记本身是块注释，
+  //   先 codeOnly 全文会把 BEGIN/END 一起剥掉 → 切片恒空）；区体剥注释由 region() 内部完成。
   hasTeeth('枚举数 === 6（注入第 7 场景即红）',
-    (s) => (region(codeOnly(s), SB, SE).match(/key: '/g) || []).length === 6,
+    (s) => (region(s, SB, SE).match(/key: '/g) || []).length === 6,
     R, R.replace('const SCENE_DEFS = [',
       "const SCENE_DEFS = [\n  { key: 'zzz', label: '注入', family: 'life', railOrder: [], railHidden: [], defaultTab: null, typeKeys: [], cardTypes: [], newDefault: null, workbenchView: 'list', templateSet: 'zzz', agent: '注入', theme: 'paper', officeOn: false, exportFormat: 'md', searchSort: 'mtime', collapse: null },"));
   // 2 字段键集（替换型：newDefault 全批唯一）
