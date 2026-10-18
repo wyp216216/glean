@@ -9,7 +9,8 @@
  *      / searchSort → renderSearchPane）+ 模板 scene 标记透传
  *   D  T-10 恢复预设：逐键删 + 全量删 + 恢复后回落矩阵值 + 面板入口
  *   E  T-09 collapse 「null 不接管、有值才应用」
- *   F  未建维度只做出口不造空转（agent / officeOn / exportFormat 暂无消费点，批 4/5 接）
+ *   F  维度消费点（批 3 落的是「占位」口径：agent / officeOn / exportFormat 均零消费点）
+ *      → 批 5 已按约定翻转 officeOn / exportFormat 两条（接上消费点），agent / cardTypes 仍零
  *   G  有牙自证（≥6 处，变异锚全部为本批新增字符串，无共锚）
  *
  * 消费点现状侦察结论（批 3 开工实测，逐条对应落点）：
@@ -324,13 +325,16 @@ section('F. T-09 collapse：null 不接管（六场景值均为 null，不编默
 }
 
 // ---------- G. 未建维度只做出口，不造空转 ----------
-section('G. 未建维度（agent / officeOn / exportFormat）只做出口，全仓无消费点');
+section('G. 维度消费点：agent / cardTypes 仍零（未接）；officeOn / exportFormat 已接（批 5）');
 {
   const cnt = (name) => (RNC.match(new RegExp(name + '\\(', 'g')) || []).length
     - (RNC.match(new RegExp('function ' + name + '\\(', 'g')) || []).length;
   ok(cnt('getSceneAgent') === 0, '★ getSceneAgent 暂无消费点（批 5 AI 接线时接，不许现在造假消费）', 'n=' + cnt('getSceneAgent'));
-  ok(cnt('isOfficeEnabled') === 0, '★ isOfficeEnabled 暂无消费点（批 4 办公能力时接）', 'n=' + cnt('isOfficeEnabled'));
-  ok(cnt('getSceneExportFormat') === 0, '★ getSceneExportFormat 暂无消费点（导出值域 md/docx 与现役 html/pdf 无交集，不造假映射）',
+  // v3.0 批 5：占位断言按约翻转 —— officeOn / exportFormat 两维在批 5 接上消费点
+  //   （批次约定见本文件头 F 段：批 4/5 接）。此处由「=== 0」改为「已接且落点对」。
+  ok(cnt('isOfficeEnabled') >= 3, '★ isOfficeEnabled 已接消费点（批 5：右键导入 + 导出整组 + 面板 visible 谓词）',
+    'n=' + cnt('isOfficeEnabled'));
+  ok(cnt('getSceneExportFormat') >= 1, '★ getSceneExportFormat 已接消费点（批 5：officeExportDefault 取默认项，不硬映射 doExport）',
     'n=' + cnt('getSceneExportFormat'));
   ok(cnt('getSceneCardTypes') === 0, '★ getSceneCardTypes 暂无消费点（CARD_TYPES 批 6）', 'n=' + cnt('getSceneCardTypes'));
 }
