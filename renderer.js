@@ -1432,7 +1432,10 @@ async function outlineBuildNow() {
   if (!r || !r.ok) { toast((r && r.message) || '落成失败', true); return; }
   const made = ((r.data && r.data.created) || []).length;
   const skip = ((r.data && r.data.skipped) || []).length;
-  toast('已落成 ' + made + ' 章' + (skip ? '，跳过 ' + skip + ' 章（已有文件不覆盖）' : ''));
+  // ★ 报数要含「计划期就跳过的章」（plan.skips）——只报通道层 skipped 的话，用户看到
+  //   「已落成 2 章」却不知道自己那 1 章早就存在，会以为少建了（基线 §5.4「计入清单」）。
+  const already = plan.skips.length + skip;
+  toast('已落成 ' + made + ' 章' + (already ? '，跳过 ' + already + ' 章（已存在，未覆盖）' : ''));
   await refresh();
   renderOutline();
 }
