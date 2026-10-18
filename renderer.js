@@ -3542,7 +3542,9 @@ async function createCardFromPanel(typeKey, name, onCreated) {
   }
   // ② 落盘：模板通道自带「同名文件已存在」守卫（R-05 同口径），并自动建类型目录
   let res;
-  try { res = await window.api.createFromTemplate(CARD_ROOT + '/' + label, cardName, 'setting-card', true); } catch (e) {
+  // ★ 批 7b（REQ-2303）：类型 label 必须**同时**进目录名与卡头 —— 只进目录名会让用户
+  //   选「客户」却拿到一张卡头写「人物」的卡（13 类白名单在建卡路径上只通一半）。
+  try { res = await window.api.createFromTemplate(CARD_ROOT + '/' + label, cardName, 'setting-card', true, { type: label }); } catch (e) {
     toast('创建失败：' + (e && e.message), true); return;
   }
   if (!res || !res.ok) { toast('创建失败：' + ((res && res.error) || '未知错误'), true); return; }
