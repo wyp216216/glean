@@ -61,6 +61,8 @@ const CARD_REGION = regionOf('/* V3_CARD_BEGIN */', '/* V3_CARD_END */');
 const REL_REGION = regionOf('/* V3_RELATIONS_BEGIN */', '/* V3_RELATIONS_END */');
 const W_REGION = regionOf('/* V3_WRITING_BEGIN */', '/* V3_WRITING_END */');
 const WUI_REGION = regionOf('/* V3_WRITING_UI_BEGIN */', '/* V3_WRITING_UI_END */');
+// 关系图 UI 区：只为 F8 服务（「关系图那条调用不传 onCreated」需要读它，不能拿写作台区自证）
+const RELUI_REGION = regionOf('/* V3_RELATIONS_UI_BEGIN */', '/* V3_RELATIONS_UI_END */');
 // 既有字数计数器（SSOT）：本区**不复制**，直接取源码里那一行喂进沙箱
 const CH_LINE = (/^const charLen = .*$/m.exec(R) || [''])[0];
 
@@ -338,6 +340,19 @@ function fSection() {
   //   照抄 .rel-* 的写法直接调 mk() → 运行期 ReferenceError，而所有静态门禁都绿。
   ok(ui.length > 0 && !/(^|[^A-Za-z0-9_$.])mk\(/.test(ui),
     'F6 \u2605 写作台 UI 区不调裸 `mk(`（它是各渲染函数的局部 const；模块作用域要用自己的助手）');
+
+  // ★★ 建卡收尾（team-lead 批 6c 裁决 ①）：写作台建完卡必须**回到原章节**，不能被扔到新卡上。
+  //   实现方式 = 同一个 openNewCardPanel / createCardFromPanel，只用第 2 参 onCreated 区分收尾。
+  //   静态钉三条，缺一条就退化成「写作台又跳走」或「关系图也跟着跳回」：
+  ok(ui.indexOf('openNewCardPanel(it.name, async () => {') >= 0,
+    'F7 \u2605\u2605\u2605 写作台建卡传了 onCreated（不传 = 建完跳到新卡，边写边补设定会断流）');
+  const relUi = codeOnly(RELUI_REGION);
+  ok(relUi.indexOf('openNewCardPanel(it.name)') >= 0 && relUi.indexOf('openNewCardPanel(it.name,') < 0,
+    'F8 \u2605 关系图那条调用**不传** onCreated（口径统一但收尾有别：图里建完就该停在卡上）');
+  const all = codeOnly(readSrc('renderer.js'));
+  ok(/async function createCardFromPanel\(typeKey, name, onCreated\)/.test(all)
+    && /if \(typeof onCreated === 'function'\)/.test(all),
+    'F9 建卡动作只有一份：createCardFromPanel 收第 3 参 onCreated，收尾二选一（回调 / 跳新卡）');
 }
 
 // ==========================================================================

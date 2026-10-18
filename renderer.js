@@ -2317,7 +2317,18 @@ function writingRow(it) {
   row.appendChild(wmk('span', 'wi-tag' + (it.placeholder ? ' warn' : ''), tag));
   const go = () => {
     // ★★ 未建卡 → 直接建卡并预填卡名（与关系图占位节点同一口径，别在这里另造一条「先创建再改名」的路）
-    if (it.placeholder) { openNewCardPanel(it.name); return; }
+    //   ★ 唯一的差别在**收尾**：关系图建完跳新卡，写作台建完回本章。
+    //     依据：写小说的过程里「边写边补设定」会发生几十次，跳走就是几十次断流。
+    if (it.placeholder) {
+      const backRel = currentRel || '';
+      openNewCardPanel(it.name, async () => {
+        if (backRel && backRel !== currentRel) { try { await openFile(backRel); } catch (_) { } }
+        await loadWritingCards();
+        syncWriting();
+        renderWriting();
+      });
+      return;
+    }
     if (it.rel && it.rel !== currentRel) openFile(it.rel);
   };
   row.addEventListener('click', go);
@@ -3279,7 +3290,7 @@ function sceneCardPool() {
 }
 
 /** 新建卡片（类型 + 卡名）——卡名同作品内唯一，重名报错不静默（REQ-2204） */
-async function createCardFromPanel(typeKey, name) {
+async function createCardFromPanel(typeKey, name, onCreated) {
   const d = cardTypeDef(typeKey);
   const label = (d && d.label) || '其他';
   const cardName = String(name || '').trim();
@@ -3303,11 +3314,19 @@ async function createCardFromPanel(typeKey, name) {
   toast('已新建卡片：' + cardName);
   await refresh();
   renderCardwall();
+  // ★★ 收尾分两种，**只有收尾不同**（建卡动作、去重、落盘、模板守卫全是一份）：
+  //   ① 缺省：跳到新卡（关系图场景 —— 图里接着连边，卡就是这一步的产物）
+  //   ② 传了 onCreated：交给调用方决定（写作台 —— 边写边补设定，跳走就断流，回原章节继续写）
+  //   用回调而不是 isWritingView 之类的开关：调用方自己的收尾自己写，这里不认识「视图」这个概念。
+  if (typeof onCreated === 'function') {
+    try { await onCreated(res.rel); } catch (_) { /* 收尾失败不该回滚已建好的卡 */ }
+    return;
+  }
   if (res.rel && res.rel !== currentRel) openFile(res.rel);
 }
 
 /** 新建卡片面板（卡名一个输入框 + 类型一个下拉，其余交给模板） */
-function openNewCardPanel(presetName) {
+function openNewCardPanel(presetName, onCreated) {
   const pool = sceneCardPool();
   const body = document.createElement('div');
   const sel = document.createElement('select');
@@ -3333,7 +3352,9 @@ function openNewCardPanel(presetName) {
       const nm = el('modal-input').value.trim();
       if (!nm) { toast('卡名不能为空', true); return undefined; }  // undefined = 校验未通过，弹层不关
       const key = sel.value || (pool[0] && pool[0].key) || 'custom';
-      setTimeout(() => { createCardFromPanel(key, nm); }, 0);       // 落地异步，弹层先关
+      // ★ 第 2 参 onCreated：**同一个建卡动作，不同收尾**（见 createCardFromPanel 末尾）。
+      //   关系图不传 → 建完跳到新卡；写作台传 → 建完回到正在写的那一章。
+      setTimeout(() => { createCardFromPanel(key, nm, onCreated); }, 0);  // 落地异步，弹层先关
       return nm;
     },
   });
