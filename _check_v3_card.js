@@ -23,6 +23,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 
 const ROOT = __dirname;
 const readSrc = (p) => { try { return fs.readFileSync(path.join(ROOT, p), 'utf8'); } catch (_) { return ''; } };
@@ -57,7 +58,7 @@ const CARD_TEXT = codeOnly(CARD_REGION);
 
 let CARD = {};
 function loadCard() {
-  const fn = new Function(CARD_REGION + '\nreturn { CARD_TYPES, CARD_TYPE_ALIAS, cardTypeDef, parseCardHeader, classifyCardFile, splitCards, findCardDuplicates };');
+  const fn = new Function(CARD_REGION + '\nreturn { CARD_TYPES, CARD_TYPE_ALIAS, cardTypeDef, parseCardHeader, classifyCardFile, splitCards, findCardDuplicates, cardHeaderText, rewriteCardAs };');
   return fn();
 }
 try { CARD = loadCard(); } catch (e) { CARD = { err: String(e && e.message) }; }
@@ -242,8 +243,172 @@ section('E. 设定模板（走 templates 三层 + scene: write + §5.2 骨架）
   ok(/# \{\{title\}\}/.test(seg), 'E7 首行保留 `# {{title}}`（册名位：与既有「标题已注入」冒烟约定一致）');
 }
 
+
 // ==========================================================================
-section('F. 有牙自证（变异必须翻红）');
+section('F. 卡头自动改写（升格 / 并入时字段一个不丢，正文一字不动）');
+// ==========================================================================
+{
+  const QT = [
+    '## 林清越',
+    '> 类型：人物 ｜ 别名：小林、清越 ｜ 标签：主角、剑修 ｜ 一句话：天枢阁首徒',
+    '',
+    '### 外貌',
+    '',
+    '白衣。与[[沈砚舟]]同出[[天枢阁]]。',
+    '',
+  ].join('\n');
+
+  const up = CARD.rewriteCardAs ? CARD.rewriteCardAs(QT, 'frontmatter') : '';
+  const back = CARD.parseCardHeader ? CARD.parseCardHeader(up) : { fields: {} };
+  ok(back.form === 'frontmatter' && back.fields.name === '林清越',
+    'F1 ★ L1→L2 升格：卡头改写成 frontmatter 且卡名保留', JSON.stringify({ form: back.form, name: back.fields.name }));
+  ok(JSON.stringify(back.fields.aliases) === JSON.stringify(['小林', '清越'])
+    && JSON.stringify(back.fields.tags) === JSON.stringify(['主角', '剑修'])
+    && back.fields.oneLine === '天枢阁首徒' && back.fields.typeKey === 'character',
+    'F2 ★★ 升格后**全部字段保留**（别名/标签/一句话/类型一个不丢）', JSON.stringify(back.fields));
+  ok(String(back.body).replace(/\s+/g, '') === '### 外貌白衣。与[[沈砚舟]]同出[[天枢阁]]。'.replace(/\s+/g, ''),
+    'F3 ★★ 正文一字不动（升格只改卡头，不碰内容）', JSON.stringify(String(back.body).slice(0, 30)));
+
+  const down = CARD.rewriteCardAs ? CARD.rewriteCardAs(up, 'quote') : '';
+  const back2 = CARD.parseCardHeader ? CARD.parseCardHeader(down) : { fields: {} };
+  ok(back2.form === 'quote' && back2.fields.name === '林清越'
+    && JSON.stringify(back2.fields.aliases) === JSON.stringify(['小林', '清越']),
+    'F4 ★ L2→L1 并入：卡头改回 `>` 引用块且字段保留（双向往返不衰减）', JSON.stringify({ form: back2.form, name: back2.fields.name }));
+  ok(String(back2.body).replace(/\s+/g, '') === String(back.body).replace(/\s+/g, ''),
+    'F5 ★★ 往返（quote→frontmatter→quote）正文仍一字不动');
+  ok((down.match(/^## 林清越$/m) || []).length === 1 && down.indexOf('> 类型：') > 0,
+    'F6 改写后的册内卡：标题行在上、`>` 卡头紧贴其下（层级约定与 §5.1 一致）');
+}
+
+// ==========================================================================
+section('G. novel 模块（升格/并入写侧：单点移动 + 不覆盖 + 重名报错 + 越界）');
+// ==========================================================================
+let TMP = '';
+let NV = null;
+async function gSection() {
+  const NVSRC = readSrc(path.join('novel', 'index.js'));
+  const NVNC = codeOnly(NVSRC);
+  ok(!!NVSRC, 'G1 novel/index.js 存在（写侧单点模块）');
+  ok(/function register\(ipcMain, ctx\)/.test(NVNC), 'G2 register(ipcMain, ctx) 范式（与 office/history 同口径）');
+  ok(!/require\(\s*['"]electron['"]\s*\)/.test(NVNC), 'G3 模块内零 require(\'electron\')（无头可测）');
+  const pkgReqs = [...NVNC.matchAll(/require\(\s*['"]([^'"]+)['"]\s*\)/g)].map((m) => m[1]).filter((n) => !/^\.\//.test(n));
+  ok(pkgReqs.every((n) => ['fs', 'path', 'crypto'].indexOf(n) >= 0), 'G4 包外 require 只有 fs/path/crypto（零新增依赖）', pkgReqs.join(','));
+  ok(/novel:cardMove/.test(NVNC), 'G5 单通道 novel:cardMove（升格/并入共用一处实现）');
+  const modes = (NVNC.match(/mode === 'merge'/g) || []).length + (NVNC.match(/mode === 'promote'/g) || []).length;
+  ok(modes >= 2, 'G6 两种 mode 在同一实现里分支（不写两套移动逻辑）', 'n=' + modes);
+  ok(/CARD_EXISTS/.test(NVNC), 'G7 目标已存在 → CARD_EXISTS（不覆盖）');
+  ok(/CARD_DUP/.test(NVNC), 'G8 重名 → CARD_DUP（报错不静默）');
+
+  // 主进程侧卡名提取器要与渲染层同规则：同一批 fixture 上两边卡名必须逐个相等（漂移钉）
+  const CN = require(path.join(ROOT, 'novel', 'cardname.js'));
+  const fix = [
+    ['设定.md', '## 甲\n> 类型：人物\n\n### 外貌\nx\n\n## 乙\n> 类型：势力\n'],
+    ['设定/人物/林清越.md', '---\nname: 林清越\ntype: character\n---\n\n正文'],
+    ['设定/人物.md', '## 沈砚舟\n> 类型：人物\n'],
+  ];
+  let same = true;
+  const detail = [];
+  for (const [rel, text] of fix) {
+    const a = CN.cardNamesIn(text, rel);
+    const b = (CARD.splitCards ? CARD.splitCards(text, rel).cards : []).map((c) => c.name);
+    detail.push({ rel: rel, main: a, renderer: b });
+    if (JSON.stringify(a) !== JSON.stringify(b)) same = false;
+  }
+  ok(same, 'G9 ★ 两侧卡名提取同规则（主进程 cardname.js × 渲染层 splitCards，漂移即红）', JSON.stringify(detail));
+
+  // ---- 沙箱真 fs：真移动、真不覆盖、真报重名 ----
+  const handlers = {};
+  TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'glean-card-'));
+  const lib = { id: 'lib-card', name: '创作库', path: path.join(TMP, 'lib') };
+  fs.mkdirSync(path.join(lib.path, '设定', '人物'), { recursive: true });
+  fs.writeFileSync(path.join(lib.path, '设定.md'),
+    '# 设定册\n\n## 林清越\n> 类型：人物 ｜ 一句话：首徒\n\n### 外貌\n\n白衣。\n\n## 沈砚舟\n> 类型：势力 ｜ 一句话：阁主\n\n### 外貌\n\n青衫。\n', 'utf8');
+  fs.writeFileSync(path.join(lib.path, '设定', '人物.md'), '# 人物\n\n## 苏молч\n> 类型：人物\n\n### 外貌\n\n红衣。\n', 'utf8');
+
+  const ctx = {
+    activeLib: () => lib,
+    findLib: () => lib,
+    safeJoin: (root, rel) => {
+      const b = path.resolve(root);
+      const f = path.resolve(b, rel || '');
+      if (f !== b && !f.startsWith(b + path.sep)) throw new Error('路径越界，已拒绝');
+      return f;
+    },
+    scheduleIndex: () => {},
+    diag: () => {},
+  };
+  const CN2 = require(path.join(ROOT, 'novel', 'cardname.js'));
+  NV = require(path.join(ROOT, 'novel', 'index.js'));
+  NV.register({ handle: (c, f) => { handlers[c] = f; } }, ctx);
+
+  // ① 升格：设定.md 里的「林清越」→ 设定/人物/林清越.md（frontmatter 形态）
+  const srcText = fs.readFileSync(path.join(lib.path, '设定.md'), 'utf8');
+  const chunk = (CARD.splitCards ? CARD.splitCards(srcText, '设定.md').cards : []).find((c) => c.name === '林清越');
+  const newCard = CARD.rewriteCardAs ? CARD.rewriteCardAs('## 林清越\n' + (chunk && chunk.fields && chunk.fields.typeRaw ? '' : ''), 'frontmatter') : '';
+  const cardText = CARD.rewriteCardAs
+    ? CARD.rewriteCardAs('## 林清越\n> 类型：人物 ｜ 一句话：首徒\n\n### 外貌\n\n白衣。\n', 'frontmatter')
+    : '';
+  const restText = srcText.replace(/## 林清越[\s\S]*?(?=## 沈砚舟)/, '');
+  const r1 = await handlers['novel:cardMove'](null, {
+    mode: 'promote', fromRel: '设定.md', toRel: '设定/人物/林清越.md',
+    name: '林清越', content: cardText, fromContent: restText,
+  });
+  ok(r1 && r1.ok === true, 'G10 升格通道返回成功', JSON.stringify(r1 && r1.data));
+  const l2Abs = path.join(lib.path, '设定', '人物', '林清越.md');
+  ok(fs.existsSync(l2Abs) && /^---\n[\s\S]*name: 林清越/.test(fs.readFileSync(l2Abs, 'utf8')),
+    'G11 ★ 新文件真落盘且卡头已改写成 frontmatter');
+  const afterSrc = fs.readFileSync(path.join(lib.path, '设定.md'), 'utf8');
+  ok(afterSrc.indexOf('## 林清越') < 0 && afterSrc.indexOf('## 沈砚舟') >= 0,
+    'G12 ★ 源册里该卡段已移除、别的卡不动（只搬这一张）');
+
+  // ② 不覆盖：目标已存在 → CARD_EXISTS，且目标 md5 不变
+  const before = fs.readFileSync(l2Abs, 'utf8');
+  const r2 = await handlers['novel:cardMove'](null, {
+    mode: 'promote', fromRel: '设定.md', toRel: '设定/人物/林清越.md', name: '林清越', content: '新内容', fromContent: 'x',
+  });
+  ok(r2 && r2.ok === false && String(r2.code).indexOf('CARD_EXISTS') >= 0,
+    'G13 ★ 目标已存在 → CARD_EXISTS（绝不覆盖，R-05 同口径）', JSON.stringify({ code: r2 && r2.code }));
+  ok(fs.readFileSync(l2Abs, 'utf8') === before, 'G14 ★ 拒绝后目标文件一字未动（不是"先写再报错"）');
+
+  // ③ 重名：并入到已有同名卡的册 → CARD_DUP，且给冲突位置
+  const r3 = await handlers['novel:cardMove'](null, {
+    mode: 'merge', fromRel: '设定/人物/苏молч.md', toRel: '设定/人物.md',
+    name: '苏молч', content: '## 苏молч\n> 类型：人物\n', fromContent: '',
+  });
+  ok(r3 && r3.ok === false && String(r3.code).indexOf('CARD_DUP') >= 0,
+    'G15 ★★ 重名 → CARD_DUP（同作品内卡名唯一，静默合并等于链路指错卡）', JSON.stringify({ code: r3 && r3.code, msg: r3 && r3.message }));
+  ok(r3 && r3.data && r3.data.rels && r3.data.rels.length >= 1,
+    'G16 冲突位置随错误一起返回（用户才知道去哪改）', JSON.stringify(r3 && r3.data));
+
+  // ④ 并入（无冲突）：L2 卡并进 L1 册尾，源文件删除
+  fs.writeFileSync(path.join(lib.path, '设定', '人物', '顾清.md'), '---\nname: 顾清\ntype: character\n---\n\n### 外貌\n\n玄衣。\n', 'utf8');
+  const r4 = await handlers['novel:cardMove'](null, {
+    mode: 'merge', fromRel: '设定/人物/顾清.md', toRel: '设定/人物.md',
+    name: '顾清', content: '## 顾清\n> 类型：人物 ｜ 一句话：\n\n### 外貌\n\n玄衣。\n', fromContent: '',
+  });
+  ok(r4 && r4.ok === true, 'G17 并入通道返回成功', JSON.stringify(r4 && r4.data));
+  const merged = fs.readFileSync(path.join(lib.path, '设定', '人物.md'), 'utf8');
+  ok(merged.indexOf('## 顾清') > merged.indexOf('## 苏молч'),
+    'G18 ★ 并入 = 追加到册尾（不打乱已有卡的顺序）');
+  ok(!fs.existsSync(path.join(lib.path, '设定', '人物', '顾清.md')), 'G19 并入后源文件已删（不留孤本）');
+
+  // ⑤ 越界
+  const r5 = await handlers['novel:cardMove'](null, {
+    mode: 'promote', fromRel: '../../evil.md', toRel: '设定/x.md', name: 'x', content: 'x', fromContent: 'x',
+  });
+  ok(r5 && r5.ok === false && Number(r5.code) === 403, 'G20 越界路径 403', JSON.stringify({ code: r5 && r5.code }));
+
+  // ---- 有牙：拆掉重名判据 / 覆盖判据必须翻红 ----
+  hasTeeth('G15 重名判据被删（静默合并）',
+    (s) => /CARD_DUP/.test(codeOnly(s)),
+    NVSRC, repAll(NVSRC, 'CARD_DUP', 'CARD_DUP_DISABLED'));
+  hasTeeth('G13 覆盖判据被删（直接覆盖已有卡）',
+    (s) => /CARD_EXISTS/.test(codeOnly(s)),
+    NVSRC, repAll(NVSRC, 'CARD_EXISTS', 'CARD_EXISTS_DISABLED'));
+}
+
+// ==========================================================================
+section('H. 有牙自证（变异必须翻红）');
 // ==========================================================================
 {
   hasTeeth('A1 白名单删掉 place（地点类卡全落 custom）',
@@ -288,7 +453,15 @@ function FM_L2() {
 }
 
 // ==========================================================================
-console.log('\n----------------------------------------');
-if (fail) console.log('FAILED(' + fail + '):\n  - ' + fails.join('\n  - '));
-console.log('TOTAL pass=' + pass + ' fail=' + fail);
-process.exit(fail ? 1 : 0);
+function finish() {
+  try { fs.rmSync(TMP, { recursive: true, force: true }); } catch (_) { }
+  console.log('\n----------------------------------------');
+  if (fail) console.log('FAILED(' + fail + '):\n  - ' + fails.join('\n  - '));
+  console.log('TOTAL pass=' + pass + ' fail=' + fail);
+  process.exit(fail ? 1 : 0);
+}
+gSection().then(finish).catch((e) => {
+  fail++;
+  fails.push('运行期异常：' + ((e && e.message) || String(e)));
+  finish();
+});
