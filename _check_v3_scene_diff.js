@@ -1,0 +1,373 @@
+/* ============================================================================
+ * _check_v3_scene_diff.js —— v3.0.0 批 3「场景差异接线」专项门禁（REQ-2008~2011）
+ *
+ * 覆盖（对应开工包 T-08~T-11 验收标准 + 消费点现状侦察结论）：
+ *   A  取值出口层（H2 类型视图 / H3 卡片类型 / H4 新建默认 / H5 工作台视图 / H6 模板集
+ *      + 软差异 agent / officeOn / exportFormat / searchSort）——全部只走 resolveSceneValue
+ *   B  沙箱实跑：六场景 × 各维度逐格对齐 §3.5.4 矩阵 + override 优先 + 老库不接管
+ *   C  消费点接线（H2 → syncTagSelection / H4 → newFile / H5 → applyScene / H6 → askNewDoc
+ *      / searchSort → renderSearchPane）+ 模板 scene 标记透传
+ *   D  T-10 恢复预设：逐键删 + 全量删 + 恢复后回落矩阵值 + 面板入口
+ *   E  T-09 collapse 「null 不接管、有值才应用」
+ *   F  未建维度只做出口不造空转（agent / officeOn / exportFormat 暂无消费点，批 4/5 接）
+ *   G  有牙自证（≥6 处，变异锚全部为本批新增字符串，无共锚）
+ *
+ * 消费点现状侦察结论（批 3 开工实测，逐条对应落点）：
+ *   · #type-pane 已退役；类型筛选真源 = settings.tagSelection[libId] + 内存 currentType（存 label）
+ *     → H2 落点 = syncTagSelection()（切库/渲染前的唯一对齐入口）
+ *   · 新建默认项真源 = newFile(parentRel, opts) → askNewDoc('', typeKey) → 模板预选
+ *     → H4 落点 = newFile 的 typeKey 缺省值
+ *   · 工作台视图真源 = view 变量 + setView()（现役仅 tree / list 两档；cardwall/outline 批 6）
+ *     → H5 落点 = 场景视图映射后调 setView，未建视图回落 list（P-5）
+ *   · 模板来源真源 = templates:list，层内字段 id/name/desc/icon/type/category/source
+ *     → H6 复用「新增可选 front-matter 键 scene」承载 templateSet（不动 type 语义：type 已用于归档）
+ *   · 导出真源 = doExport(kind) kind ∈ {html,pdf}，与 exportFormat 值域（md/docx）无交集
+ *     → 批 3 只做出口 + 门禁钉，**不造假映射**
+ *   · AI 面板无「默认专家」选择点（全仓无 aiActiveAgent/agentId 类状态）→ 出口预埋，批 5 接
+ *   · officeOn 能力批 4 才有 → 出口 + 门禁钉
+ *   · 搜索排序真源 = renderSearchPane（名称搜索 = flatFiles 过滤，带 mtime 字段）
+ *     → searchSort 只真接 mtime；due/meetingDate/chapterOrder 批 6 建，**回落 mtime 不造假**
+ *
+ * 纪律：纯 Node 可跑（env -u ELECTRON_RUN_AS_NODE node _check_v3_scene_diff.js）。
+ * ========================================================================== */
+'use strict';
+const fs = require('fs');
+const path = require('path');
+
+const ROOT = __dirname;
+const readSrc = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
+
+let pass = 0, fail = 0;
+const fails = [];
+function ok(cond, label, extra) {
+  if (cond) { pass++; console.log('  \u2713 ' + label + (extra ? '  ' + extra : '')); }
+  else { fail++; fails.push(label); console.log('  \u2717 ' + label + (extra ? '  ' + extra : '')); }
+}
+function section(t) { console.log('\n========== ' + t + ' =========='); }
+function hasTeeth(name, pred, pristine, mutated) {
+  let a = false, b = true;
+  try { a = pred(pristine); } catch (_) { a = false; }
+  try { b = pred(mutated); } catch (_) { b = false; }
+  ok(a && !b, '有牙自证：' + name + '（原样 PASS / 变异 FAIL）', 'pristine=' + a + ' mutated=' + b);
+}
+const repAll = (s, a, b) => String(s == null ? '' : s).split(a).join(b);
+function regionRaw(src, begin, end) {
+  const i = src.indexOf(begin);
+  if (i < 0) return '';
+  const j = src.indexOf(end, i + begin.length);
+  return src.slice(i + begin.length, j < 0 ? src.length : j);
+}
+function region(src, begin, end) { return codeOnly(regionRaw(src, begin, end)); }
+const codeOnly = (s) => String(s == null ? '' : s).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+
+const R = readSrc('renderer.js');
+const M = readSrc('main.js');
+const T = readSrc(path.join('templates', 'index.js'));
+const RNC = codeOnly(R);
+
+const SB = '/* V3_SCENE_DEFS_BEGIN */';
+const SE = '/* V3_SCENE_DEFS_END */';
+const RB = '/* V3_SCENE_RESOLVE_BEGIN */';
+const RE = '/* V3_SCENE_RESOLVE_END */';
+const DB = '/* V3_SCENE_DIFF_BEGIN */';
+const DE = '/* V3_SCENE_DIFF_END */';
+
+// 沙箱：SCENE 区 + RESOLVE 区 + DIFF 区；依赖全注入
+function makeSandbox(src, opt) {
+  const o = opt || {};
+  try {
+    const body = region(src, SB, SE) + '\n' + region(src, RB, RE) + '\n' + region(src, DB, DE) +
+      '\nreturn { getSceneTypeKeys: getSceneTypeKeys, getSceneCardTypes: getSceneCardTypes,' +
+      ' getSceneNewDefault: getSceneNewDefault, getSceneWorkbenchView: getSceneWorkbenchView,' +
+      ' getSceneTemplateSet: getSceneTemplateSet, getSceneAgent: getSceneAgent,' +
+      ' isOfficeEnabled: isOfficeEnabled, getSceneExportFormat: getSceneExportFormat,' +
+      ' getSceneSearchSort: getSceneSearchSort, sceneTakesOver: sceneTakesOver,' +
+      ' sceneDefaultTypeLabel: sceneDefaultTypeLabel, orderTemplatesForScene: orderTemplatesForScene,' +
+      ' sortSearchHitsForScene: sortSearchHitsForScene, applySceneCollapse: applySceneCollapse,' +
+      ' applySceneWorkbenchView: applySceneWorkbenchView, restoreScenePresets: restoreScenePresets,' +
+      ' getSession: () => sessionSceneOverride, setSession: (v) => { sessionSceneOverride = v; } };';
+    return new Function('settings', 'libraries', 'TYPE_DEFS', 'persist', 'applyCollapse', 'setView', body)(
+      o.settings || { sceneOverrides: {} }, o.libraries || [], o.TYPE_DEFS || [],
+      o.persist || (() => {}), o.applyCollapse || (() => {}), o.setView || (() => {}));
+  } catch (_) { return null; }
+}
+const TYPES4 = [
+  { key: 'diary', label: '日记' },
+  { key: 'note', label: '摘抄笔记' },
+  { key: 'meeting', label: '会议周报' },
+  { key: 'todo', label: '待办事项' },
+];
+const lib = (id, scene, declared) => ({ id: id, name: '库' + id, path: '/x', scene: scene, sceneDeclared: declared !== false });
+
+console.log('===== v3.0 批 3 门禁：场景差异接线（H2~H6 + 软差异 5 项 + 恢复预设 + collapse）=====');
+
+// ---------- A. 取值出口层 ----------
+section('A. 取值出口层：9 个维度全部只走 resolveSceneValue（禁第二套解析）');
+{
+  ok(R.indexOf(DB) >= 0 && R.indexOf(DE) > R.indexOf(DB), 'DIFF 标记区存在（V3_SCENE_DIFF_BEGIN/END，标记独立整行）');
+  const reg = region(R, DB, DE);
+  ok(reg.length > 0, 'DIFF 区体非空（codeOnly 后）', 'len=' + reg.length);
+  // ★ 唯一解析入口：DIFF 区里 SCENE_DEFS.find 出现次数必须为 0（取值一律走 resolveSceneValue）
+  ok((reg.match(/SCENE_DEFS\.find/g) || []).length === 0,
+    '★ DIFF 区零 SCENE_DEFS.find（禁止第二套场景解析，取值只走 resolveSceneValue）',
+    'n=' + (reg.match(/SCENE_DEFS\.find/g) || []).length);
+  const dims = [
+    ['getSceneTypeKeys', 'typeKeys'], ['getSceneCardTypes', 'cardTypes'], ['getSceneNewDefault', 'newDefault'],
+    ['getSceneWorkbenchView', 'workbenchView'], ['getSceneTemplateSet', 'templateSet'],
+    ['getSceneAgent', 'agent'], ['isOfficeEnabled', 'officeOn'],
+    ['getSceneExportFormat', 'exportFormat'], ['getSceneSearchSort', 'searchSort'],
+  ];
+  for (const [fn, key] of dims) {
+    const m = new RegExp('function ' + fn + '\\(([^)]*)\\) \\{([\\s\\S]*?)\\n\\}').exec(reg);
+    ok(!!m && m[2].indexOf("'" + key + "'") >= 0,
+      '★ ' + fn + '() 经 resolveSceneValue 取 ' + key, m ? '' : '未找到函数');
+  }
+  ok((reg.match(/resolveSceneValue\(/g) || []).length >= 9, 'DIFF 区 resolveSceneValue 调用 ≥ 9（九维各自一次）',
+    'n=' + (reg.match(/resolveSceneValue\(/g) || []).length);
+}
+
+// ---------- B. 沙箱实跑：逐格对齐矩阵 ----------
+section('B. 沙箱实跑：六场景逐格对齐 §3.5.4 矩阵（H2~H6 + 软差异）');
+{
+  const S = { sceneOverrides: {} };
+  const L = (scene, declared) => [lib('L1', scene, declared)];
+  const pick = (scene, declared) => makeSandbox(R, { settings: S, libraries: L(scene, declared), TYPE_DEFS: TYPES4 });
+
+  // H2 typeKeys（数组原样下发，不做交集裁剪——消费点自己判已建类型）
+  const expH2 = { daily: 'diary,note,todo', collect: 'note,clip,tag', office: 'meeting,doc,prd',
+    project: 'milestone,task,stakeholder', conference: 'minutes,action', write: 'chapter,character,setting' };
+  let h2ok = true, h2bad = '';
+  for (const k of Object.keys(expH2)) {
+    const X = pick(k);
+    const got = X ? X.getSceneTypeKeys('L1').join(',') : '沙箱失败';
+    if (got !== expH2[k]) { h2ok = false; h2bad = k + '=' + got; }
+  }
+  ok(h2ok, '★ H2 typeKeys 六场景逐格对齐矩阵', h2bad);
+
+  // H3 cardTypes
+  const expH3 = { daily: '', collect: '', office: 'term,client', project: 'project,task,colleague',
+    conference: 'meeting,action', write: 'character,faction,location,item' };
+  let h3ok = true, h3bad = '';
+  for (const k of Object.keys(expH3)) {
+    const X = pick(k);
+    const got = X ? X.getSceneCardTypes('L1').join(',') : '沙箱失败';
+    if (got !== expH3[k]) { h3ok = false; h3bad = k + '=' + got; }
+  }
+  ok(h3ok, '★ H3 cardTypes 六场景逐格对齐矩阵（批 3 只取值，不建卡片 UI）', h3bad);
+
+  // H4 newDefault
+  const expH4 = { daily: 'diary', collect: 'note', office: 'doc', project: 'task', conference: 'meeting', write: 'chapter' };
+  let h4ok = true, h4bad = '';
+  for (const k of Object.keys(expH4)) {
+    const X = pick(k);
+    const got = X ? X.getSceneNewDefault('L1') : '沙箱失败';
+    if (got !== expH4[k]) { h4ok = false; h4bad = k + '=' + got; }
+  }
+  ok(h4ok, '★ H4 newDefault 六场景逐格对齐矩阵', h4bad);
+
+  // H5 workbenchView：未建视图（cardwall / outline）回落 list（P-5）
+  const Xc = pick('collect'), Xw = pick('write'), Xd = pick('daily');
+  ok(Xc && Xc.getSceneWorkbenchView('L1') === 'list', '★ H5 collect 的 cardwall → 回落 list（批 6 才建）',
+    Xc ? Xc.getSceneWorkbenchView('L1') : '沙箱失败');
+  ok(Xw && Xw.getSceneWorkbenchView('L1') === 'list', '★ H5 write 的 outline → 回落 list（批 6 才建）',
+    Xw ? Xw.getSceneWorkbenchView('L1') : '沙箱失败');
+  ok(Xd && Xd.getSceneWorkbenchView('L1') === 'list', 'H5 现役 list 直用', Xd ? Xd.getSceneWorkbenchView('L1') : '沙箱失败');
+
+  // H6 templateSet
+  const expH6 = { daily: 'daily', collect: 'collect', office: 'office', project: 'project', conference: 'conference', write: 'write' };
+  let h6ok = true, h6bad = '';
+  for (const k of Object.keys(expH6)) {
+    const X = pick(k);
+    const got = X ? X.getSceneTemplateSet('L1') : '沙箱失败';
+    if (got !== expH6[k]) { h6ok = false; h6bad = k + '=' + got; }
+  }
+  ok(h6ok, '★ H6 templateSet 六场景逐格对齐矩阵', h6bad);
+
+  // 软差异：agent / officeOn / exportFormat / searchSort
+  const Xo = pick('office'), Xp = pick('project');
+  ok(Xo && Xo.getSceneAgent('L1') === '办公助手', '软差异 agent 取值（office → 办公助手）', Xo ? Xo.getSceneAgent('L1') : '沙箱失败');
+  ok(Xp && Xp.getSceneAgent('L1') === '项目助手', '软差异 agent 取值（project → 项目助手）', Xp ? Xp.getSceneAgent('L1') : '沙箱失败');
+  ok(Xo && Xo.isOfficeEnabled('L1') === true && Xd && Xd.isOfficeEnabled('L1') === false,
+    '软差异 officeOn 取值（office=true / daily=false）');
+  ok(Xp && Xp.getSceneExportFormat('L1') === 'docx' && Xd && Xd.getSceneExportFormat('L1') === 'md',
+    '软差异 exportFormat 取值（project=docx / daily=md）');
+  ok(Xp && Xp.getSceneSearchSort('L1') === 'mtime',
+    '★ 软差异 searchSort：project 的 due 未建 → 回落 mtime（不造假排序）', Xp ? Xp.getSceneSearchSort('L1') : '沙箱失败');
+  ok(Xd && Xd.getSceneSearchSort('L1') === 'mtime', '软差异 searchSort：daily 的 mtime 直用');
+}
+
+// ---------- C. override 优先 / 老库不接管 ----------
+section('C. override 优先（场景碰不到用户手改）+ 老库不接管（D-76 口径）');
+{
+  const S = { sceneOverrides: { L1: { newDefault: 'todo', workbenchView: 'tree', agent: '办公助手' } } };
+  const X = makeSandbox(R, { settings: S, libraries: [lib('L1', 'daily')], TYPE_DEFS: TYPES4 });
+  ok(X && X.getSceneNewDefault('L1') === 'todo', '★ override 优先：newDefault 被用户改成 todo（场景 daily 的 diary 不覆盖）',
+    X ? X.getSceneNewDefault('L1') : '沙箱失败');
+  ok(X && X.getSceneWorkbenchView('L1') === 'tree', '★ override 优先：workbenchView 被改成 tree（不被 daily 的 list 覆盖）',
+    X ? X.getSceneWorkbenchView('L1') : '沙箱失败');
+  ok(X && X.getSceneTypeKeys('L1').join(',') === 'diary,note,todo', 'override 未涉维度仍取场景值（typeKeys）',
+    X ? X.getSceneTypeKeys('L1').join(',') : '沙箱失败');
+
+  const Xold = makeSandbox(R, { settings: { sceneOverrides: {} }, libraries: [lib('L1', 'daily', false)], TYPE_DEFS: TYPES4 });
+  ok(Xold && Xold.sceneTakesOver('L1') === false, '★ 老库（sceneDeclared=false）→ sceneTakesOver 为 false（界面层不接管）');
+  ok(Xold && Xold.sceneDefaultTypeLabel('L1') === '', '★ 老库 → 场景默认类型为空（不静默改筛选）',
+    Xold ? JSON.stringify(Xold.sceneDefaultTypeLabel('L1')) : '沙箱失败');
+  const Xnew = makeSandbox(R, { settings: { sceneOverrides: {} }, libraries: [lib('L1', 'daily', true)], TYPE_DEFS: TYPES4 });
+  ok(Xnew && Xnew.sceneTakesOver('L1') === true, '新库（sceneDeclared=true）→ sceneTakesOver 为 true');
+  ok(Xnew && Xnew.sceneDefaultTypeLabel('L1') === '日记', '★ 显式声明 daily → 默认类型「日记」（typeKeys 首个已建键）',
+    Xnew ? Xnew.sceneDefaultTypeLabel('L1') : '沙箱失败');
+  const Xp = makeSandbox(R, { settings: { sceneOverrides: {} }, libraries: [lib('L2', 'project', true)], TYPE_DEFS: TYPES4 });
+  ok(Xp && Xp.sceneDefaultTypeLabel('L2') === '',
+    '★ project 的 typeKeys 全未建（milestone/task/stakeholder）→ 默认类型为空（回落「全部」，不造假筛选项）',
+    Xp ? JSON.stringify(Xp.sceneDefaultTypeLabel('L2')) : '沙箱失败');
+  const Xc = makeSandbox(R, { settings: { sceneOverrides: {} }, libraries: [lib('L3', 'collect', true)], TYPE_DEFS: TYPES4 });
+  ok(Xc && Xc.sceneDefaultTypeLabel('L3') === '摘抄笔记', 'collect → 默认类型「摘抄笔记」（clip/tag 未建自动跳过）',
+    Xc ? Xc.sceneDefaultTypeLabel('L3') : '沙箱失败');
+}
+
+// ---------- D. 消费点接线 ----------
+section('D. 消费点接线（每个维度落到已存在的真源）');
+{
+  // H2 → syncTagSelection
+  const st = region(R, 'function syncTagSelection() {', '\n}\n');
+  ok(/sceneDefaultTypeLabel\(/.test(st), '★ H2 落点：syncTagSelection 调用 sceneDefaultTypeLabel（无记忆时用场景默认）');
+  ok(/currentTagMemory\(\)/.test(st), 'H2 仍以 settings.tagSelection 记忆为最高优先（不覆盖用户选择）');
+
+  // H4 → newFile 的 typeKey 缺省
+  const nf = region(R, 'async function newFile(parentRel, opts) {', '\n}\n');
+  ok(/getSceneNewDefault\(/.test(nf), '★ H4 落点：newFile 的 typeKey 缺省取 getSceneNewDefault');
+  ok(/opts && opts\.typeKey/.test(nf), 'H4 显式 typeKey 仍优先（场景只兜缺省值）');
+
+  // H5 → applyScene 内应用
+  const wb = region(R, '/* V3_SCENE_SWITCH_BEGIN */', '/* V3_SCENE_SWITCH_END */');
+  ok(/applySceneWorkbenchView\(/.test(wb), '★ H5 落点：applyScene 内调 applySceneWorkbenchView（切场景/切库统一收口）');
+  ok(/sceneTakesOver\(/.test(region(R, DB, DE)), 'DIFF 区自带 sceneTakesOver 唯一实现（老库判据单点）');
+
+  // H6 → askNewDoc 模板排序
+  const an = region(R, 'function askNewDoc(defaultName, presetType) {', '\n}\n');
+  ok(/orderTemplatesForScene\(/.test(an), '★ H6 落点：askNewDoc 用 orderTemplatesForScene 排模板（同场景置顶）');
+  ok(/tpl-scene/.test(an), 'H6 同场景模板有可视化标记（.tpl-scene）');
+
+  // H6 数据链：模板 scene 字段透传
+  ok(/SCALAR_KEYS = \[[^\]]*'scene'/.test(T), '★ 模板 front-matter 支持可选键 scene（SCALAR_KEYS 含 scene）');
+  ok(/scene: t\.scene \|\| ''/.test(T), '★ templates:list 透传 scene（缺省空串，旧模板零改动兼容）');
+  ok(/scene: meta\.scene \|\| ''/.test(T) || /scene: meta\.scene/.test(T), 'templateFromFile 从 front-matter 取 scene');
+  ok((M.match(/\n    scene: '(daily|collect|office|project|conference|write)',/g) || []).length >= 5,
+    '★ 内置内容模板补 scene 标记（≥5 套，按「模板内容 → 场景」映射）',
+    'n=' + (M.match(/\n    scene: '(daily|collect|office|project|conference|write)',/g) || []).length);
+
+  // searchSort → renderSearchPane
+  const sp = region(R, 'function renderSearchPane() {', '\n}\n');
+  ok(/sortSearchHitsForScene\(/.test(sp), '★ searchSort 落点：renderSearchPane 名称结果按场景排序（未建键回落 mtime）');
+}
+
+// ---------- E. 恢复预设（T-10） ----------
+section('E. T-10 恢复预设：逐键删 + 全量删 + 回落矩阵值 + 面板入口');
+{
+  const reg = region(R, DB, DE);
+  ok(/function restoreScenePresets\(/.test(reg), 'restoreScenePresets() 定义在 DIFF 区（取值/恢复同源）');
+  const fn = region(R, 'function restoreScenePresets(', '\n}\n');
+  ok(/delete/.test(fn), '★ 恢复 = 逐键 delete（不是整体置空对象，避免误删其它库）');
+  ok(/persist\(/.test(fn), '★ 恢复后 persist 落盘（唯一写盘链路）');
+  ok(/sceneOverrides/.test(fn), '恢复作用于 settings.sceneOverrides');
+
+  // 沙箱实跑：逐键删 + 全量删
+  const S = { sceneOverrides: { L1: { newDefault: 'todo', agent: '办公助手' }, L2: { agent: '项目助手' } } };
+  const X = makeSandbox(R, { settings: S, libraries: [lib('L1', 'daily', true), lib('L2', 'project', true)], TYPE_DEFS: TYPES4 });
+  ok(X && S.sceneOverrides.L1 && Object.keys(S.sceneOverrides.L1).length === 2, '前置：L1 两条 override');
+  if (X) X.restoreScenePresets('L1', ['agent']); // 逐键
+  ok(S.sceneOverrides.L1 && !S.sceneOverrides.L1.agent && S.sceneOverrides.L1.newDefault === 'todo',
+    '★ 逐键恢复：只删指定维度，其余保留', JSON.stringify(S.sceneOverrides.L1));
+  if (X) X.restoreScenePresets('L1'); // 全量
+  ok(!S.sceneOverrides.L1, '★ 全量恢复：该库条目整条删除（不残留空对象）', JSON.stringify(S.sceneOverrides.L1));
+  ok(S.sceneOverrides.L2 && S.sceneOverrides.L2.agent === '项目助手', '★ 恢复只影响目标库（L2 原样保留）');
+  ok(X && X.getSceneAgent('L1') === '记录助手', '★ 全量恢复后回落矩阵值（daily 的 agent = 记录助手）',
+    X ? X.getSceneAgent('L1') : '沙箱失败');
+
+  // 面板入口
+  const wb = region(R, '/* V3_SCENE_SWITCH_BEGIN */', '/* V3_SCENE_SWITCH_END */');
+  ok(/scene-reset-presets/.test(wb), '★ 面板底部「恢复预设」入口（.scene-reset-presets）');
+  ok(/恢复预设/.test(wb), '入口文案 = 「恢复预设」');
+}
+
+// ---------- F. collapse：null 不接管 ----------
+section('F. T-09 collapse：null 不接管（六场景值均为 null，不编默认折叠位）');
+{
+  const reg = region(R, DB, DE);
+  ok(/function applySceneCollapse\(/.test(reg), 'applySceneCollapse() 定义在 DIFF 区');
+  let called = 0;
+  const S = { sceneOverrides: {} };
+  const X = makeSandbox(R, {
+    settings: S, libraries: [lib('L1', 'daily', true)], TYPE_DEFS: TYPES4,
+    applyCollapse: () => { called++; },
+  });
+  if (X) X.applySceneCollapse('L1');
+  ok(called === 0, '★ collapse 全为 null → 不调用 applyCollapse（不接管用户当前折叠态）', 'called=' + called);
+  // 有值才应用（override 造一个合法值：sidebarLevel 值域 0/1/2 → collapse 用同一值域）
+  const S2 = { sceneOverrides: { L1: { collapse: 2 } } };
+  let applied = null;
+  const X2 = makeSandbox(R, {
+    settings: S2, libraries: [lib('L1', 'daily', true)], TYPE_DEFS: TYPES4,
+    applyCollapse: () => { applied = 'called'; },
+  });
+  if (X2) X2.applySceneCollapse('L1');
+  ok(applied === 'called', '★ 有 collapse 值 → 应用（机制在位，只是现役无值可用）', String(applied));
+
+  // 六场景 collapse 值必须仍全为 null（母表未拍板前禁止编默认值）
+  const nNull = (region(R, SB, SE).match(/collapse: null/g) || []).length;
+  ok(nNull === 6, '★ 六场景 collapse 仍全为 null（批 1 母表口径，未经拍板不得填值）', 'n=' + nNull);
+}
+
+// ---------- G. 未建维度只做出口，不造空转 ----------
+section('G. 未建维度（agent / officeOn / exportFormat）只做出口，全仓无消费点');
+{
+  const cnt = (name) => (RNC.match(new RegExp(name + '\\(', 'g')) || []).length
+    - (RNC.match(new RegExp('function ' + name + '\\(', 'g')) || []).length;
+  ok(cnt('getSceneAgent') === 0, '★ getSceneAgent 暂无消费点（批 5 AI 接线时接，不许现在造假消费）', 'n=' + cnt('getSceneAgent'));
+  ok(cnt('isOfficeEnabled') === 0, '★ isOfficeEnabled 暂无消费点（批 4 办公能力时接）', 'n=' + cnt('isOfficeEnabled'));
+  ok(cnt('getSceneExportFormat') === 0, '★ getSceneExportFormat 暂无消费点（导出值域 md/docx 与现役 html/pdf 无交集，不造假映射）',
+    'n=' + cnt('getSceneExportFormat'));
+  ok(cnt('getSceneCardTypes') === 0, '★ getSceneCardTypes 暂无消费点（CARD_TYPES 批 6）', 'n=' + cnt('getSceneCardTypes'));
+}
+
+// ---------- H. 有牙自证 ----------
+section('H. 有牙自证（变异锚全部为本批新增字符串，无共锚）');
+{
+  // 1 唯一解析入口：DIFF 区插一处 SCENE_DEFS.find
+  hasTeeth('DIFF 区零 SCENE_DEFS.find',
+    (s) => (region(s, DB, DE).match(/SCENE_DEFS\.find/g) || []).length === 0,
+    R, repAll(R, 'function getSceneTypeKeys(libId) {', 'function getSceneTypeKeys(libId) { const _x = SCENE_DEFS.find((s) => s.key === "daily");'));
+  // 2 未建视图回落
+  hasTeeth('未建视图回落 list',
+    (s) => /cardwall: 'list'/.test(region(s, DB, DE)) && /outline: 'list'/.test(region(s, DB, DE)),
+    R, repAll(R, "cardwall: 'list', outline: 'list'", "cardwall: 'cardwall', outline: 'outline'"));
+  // 3 searchSort 未建键回落
+  hasTeeth('searchSort 未建键回落 mtime',
+    (s) => /SCENE_SEARCH_SORT_OK\.indexOf\(v\) >= 0 \? v : 'mtime'/.test(region(s, DB, DE)),
+    R, repAll(R, "SCENE_SEARCH_SORT_OK.indexOf(v) >= 0 ? v : 'mtime'", "SCENE_SEARCH_SORT_OK.indexOf(v) >= 0 ? v : 'due'"));
+  // 4 老库不接管
+  hasTeeth('老库判据 sceneDeclared === true',
+    (s) => /sceneDeclared === true/.test(region(s, DB, DE)),
+    R, repAll(R, 'sceneDeclared === true', 'scene !== null'));
+  // 5 collapse null 不接管
+  hasTeeth('collapse null 直接 return',
+    (s) => /if \(v === null \|\| v === undefined\) return;/.test(region(s, DB, DE)),
+    R, repAll(R, 'if (v === null || v === undefined) return;', 'if (false) return;'));
+  // 6 恢复预设逐键 delete
+  hasTeeth('恢复预设逐键 delete',
+    (s) => /delete\s+m\[k\]/.test(region(s, DB, DE)),
+    R, repAll(R, 'delete m[k];', 'void 0;'));
+  // 7 H2 落点：syncTagSelection 用场景默认
+  hasTeeth('H2 syncTagSelection 接场景默认',
+    (s) => /sceneDefaultTypeLabel\(/.test(region(s, 'function syncTagSelection() {', '\n}\n')),
+    R, repAll(R, 'currentType = sceneDefaultTypeLabel();', 'currentType = \'\';'));
+  // 8 模板 scene 透传
+  hasTeeth('templates:list 透传 scene',
+    (s) => /scene: t\.scene \|\| ''/.test(s),
+    T, repAll(T, "scene: t.scene || '',", ''));
+}
+
+// ---------- 收口 ----------
+console.log('\n===== 结果：' + pass + ' pass / ' + fail + ' fail =====');
+if (fail) { console.log('失败项：'); for (const f of fails) console.log('  - ' + f); }
+process.exit(fail ? 1 : 0);
