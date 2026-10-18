@@ -1,0 +1,242 @@
+/* ============================================================================
+ * _check_v3_scene.js —— v3.0.0 批 1「场景地基」T-01 专项门禁（REQ-2001 SCENE_DEFS）
+ *
+ * 覆盖（对应开工包批 1 T-01 验收标准）：
+ *   A  落点与切片安全（避开 _check_v27.js:251 的 TYPE_DEFS→function typeDef 切片区间；
+ *      全文 `key: '` 计数收紧钉 = TYPE_DEFS 4 + SCENE_DEFS 6）
+ *   B  枚举数 === 6 + 每场景字段键集精确（17 字段、顺序敏感）+ key 禁用四值
+ *      （diary/note/meeting/todo，_check_v29.js:204 全文件计数的镜像守）
+ *   C  值域对齐基线 §3.5.4 差异矩阵 + 批 1 拍板：
+ *      workbenchView ∈ tree/list/cardwall/outline（P-5：时间线/看板砍掉暂存 'list'）；
+ *      theme 只从既有 18 套 THEMES 取值（书卷→paper / 清晰→zhi / 墨迹→mo）；
+ *      railOrder ⊆ 8 标签池、railHidden = 池 − railOrder（精确补集）；officeOn/exportFormat/searchSort 逐格
+ *   D  白名单归一 normalizeSceneKey / normalizeSceneValue 存在且行为正确
+ *      （照 settings.sideTab 的 RAIL_TABS.some 范式；四值撞名 / 非法值 → 'daily'，边界 8）
+ *   E  命名铁律（基线 §3.9）：family 仅作展示字段、六场景平铺无嵌套层级
+ *   F  有牙自证（6 处，原样 PASS / 变异 FAIL；变异锚全部为本批新增字符串，
+ *      不与既有 68 门禁任何 repAll 锚重复 —— 共锚红线，_check_audit_coanchor.js 兜底）
+ *
+ * 纪律：纯 Node 可跑（env -u ELECTRON_RUN_AS_NODE node _check_v3_scene.js）。
+ *   切片用 V3_SCENE_DEFS_BEGIN / END 块注释标记区（标记独立整行）；区体一律 codeOnly。
+ * ========================================================================== */
+'use strict';
+const fs = require('fs');
+const path = require('path');
+
+const ROOT = __dirname;
+const readSrc = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
+
+let pass = 0, fail = 0;
+const fails = [];
+function ok(cond, label, extra) {
+  if (cond) { pass++; console.log('  \u2713 ' + label + (extra ? '  ' + extra : '')); }
+  else { fail++; fails.push(label); console.log('  \u2717 ' + label + (extra ? '  ' + extra : '')); }
+}
+function section(t) { console.log('\n========== ' + t + ' =========='); }
+function hasTeeth(name, pred, pristine, mutated) {
+  let a = false, b = true;
+  try { a = pred(pristine); } catch (_) { a = false; }
+  try { b = pred(mutated); } catch (_) { b = false; }
+  ok(a && !b, '有牙自证：' + name + '（原样 PASS / 变异 FAIL）', 'pristine=' + a + ' mutated=' + b);
+}
+// ★ 变异全局替换（String.replace 只替首处，新增同款字符串会让旧牙静默失效）
+const repAll = (s, a, b) => String(s == null ? '' : s).split(a).join(b);
+// 切片：标记区 + 状态机版剥注释（与 _check_v219_b8.js 同款）
+function regionRaw(src, begin, end) {
+  const i = src.indexOf(begin);
+  if (i < 0) return '';
+  const j = src.indexOf(end, i + begin.length);
+  return src.slice(i + begin.length, j < 0 ? src.length : j);
+}
+function region(src, begin, end) { return codeOnly(regionRaw(src, begin, end)); }
+const codeOnly = (s) => String(s == null ? '' : s).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+
+const R = readSrc('renderer.js');
+const RNC = codeOnly(R);
+
+const SB = '/* V3_SCENE_DEFS_BEGIN */';
+const SE = '/* V3_SCENE_DEFS_END */';
+// 17 字段（顺序敏感，与基线 §3.5.4 差异矩阵 + 批 1 任务书字段清单一致）
+const FIELDS = ['key', 'label', 'family', 'railOrder', 'railHidden', 'defaultTab', 'typeKeys',
+  'cardTypes', 'newDefault', 'workbenchView', 'templateSet', 'agent', 'theme',
+  'officeOn', 'exportFormat', 'searchSort', 'collapse'];
+const FOUR = ['diary', 'note', 'meeting', 'todo']; // ★ 场景 key 禁用四值（TYPE_DEFS 内容视图真源）
+
+// 把标记区源码 eval 成活对象（区体自包含：SCENE_DEFS + 两个归一函数，无外部引用）。
+// ★ 实现缺失/语法坏时返回 null（红灯态仍要跑完全部断言并归入 fail，不许异常中断门禁本身）。
+function evalScene(src) {
+  try {
+    const reg = region(src, SB, SE);
+    const fn = new Function(reg +
+      '\nreturn { SCENE_DEFS: SCENE_DEFS, normalizeSceneKey: normalizeSceneKey, normalizeSceneValue: normalizeSceneValue };');
+    return fn();
+  } catch (_) { return null; }
+}
+
+console.log('===== v3.0 批 1 T-01 门禁：SCENE_DEFS 六场景常量 =====');
+
+// ---------- A. 落点与切片安全 ----------
+section('A. 落点与切片安全');
+{
+  const iB = R.indexOf(SB);
+  const iE = R.indexOf(SE);
+  ok(iB >= 0 && iE > iB, 'SCENE_DEFS 标记区存在（V3_SCENE_DEFS_BEGIN/END，标记独立整行）');
+  const reg = region(R, SB, SE);
+  ok(reg.length > 0, 'SCENE_DEFS 区体非空（codeOnly 后）', 'len=' + reg.length);
+  // _check_v27.js:251 切片端点 = R.indexOf('function typeDef')；SCENE_DEFS 必须落在它之后
+  ok(R.indexOf('const SCENE_DEFS') > R.indexOf('function typeDef'),
+    '★ SCENE_DEFS 落在 function typeDef 之后（避开 _check_v27.js:251 切片区间）');
+  // 全文 `key: '` 收紧钉：TYPE_DEFS 4 + SCENE_DEFS 6 = 34（防止未来误增/误删静默漂移）
+  ok((RNC.match(/key: '/g) || []).length === 34,
+    '★ 全文 key: \u0027 计数 === 34（TYPE_DEFS 4 + SCENE_DEFS 6，收紧钉）',
+    'n=' + (RNC.match(/key: '/g) || []).length);
+}
+
+// ---------- B. 枚举与字段键集 ----------
+section('B. 枚举数 === 6 + 字段键集精确 + key 禁用四值');
+{
+  const X = evalScene(R);
+  const S = X && X.SCENE_DEFS;
+  ok(S && S.length === 6, '★ 枚举数 === 6（六场景全做，P-1 拍板含素材收集）', S ? 'n=' + S.length : '区体缺失或语法坏');
+  ok(S && S.map((s) => s.key).join(',') === 'daily,collect,office,project,conference,write',
+    '★ 六键 = daily/collect/office/project/conference/write（禁用 meeting，改用 conference）');
+  ok(S && S.every((s) => Object.keys(s).join(',') === FIELDS.join(',')),
+    '★ 每场景字段键集精确 17 项且顺序一致');
+  ok(S && S.every((s) => FOUR.indexOf(s.key) < 0), '★ 场景 key 不含 diary/note/meeting/todo 四值');
+  ok((RNC.match(/key: '(diary|note|meeting|todo)'/g) || []).length === 4,
+    '★ 全文 key: \u0027(diary|note|meeting|todo) 计数仍 === 4（TYPE_DEFS 真源独占）');
+  ok(S && S.map((s) => s.label).join(',') === '日常记录,素材收集,通用办公,项目管理,会议跟踪,长篇创作',
+    '★ 六场景中文名与基线 §3.5.4 矩阵列头逐格一致');
+}
+
+// ---------- C. 值域（基线 §3.5.4 差异矩阵 + 批 1 拍板） ----------
+section('C. 值域：workbenchView / theme / rail / officeOn / exportFormat / searchSort');
+{
+  const X = evalScene(R);
+  const S = (X && X.SCENE_DEFS) || [];
+  const have = S.length === 6;
+  ok(have, '六场景可实例化（C 段前置）');
+  const byKey = {};
+  for (const s of (S || [])) byKey[s.key] = s;
+  // C1 工作台默认视图（P-5 裁决：时间线/看板砍掉 → 暂存 list；cardwall/outline 批 6 建成后接线）
+  ok(have && S.every((s) => ['tree', 'list', 'cardwall', 'outline'].indexOf(s.workbenchView) >= 0),
+    '★ workbenchView 值域 ⊆ tree/list/cardwall/outline（H5 视图域裁决）');
+  ok(have && ['daily', 'office', 'project', 'conference'].every((k) => byKey[k].workbenchView === 'list')
+    && byKey.collect.workbenchView === 'cardwall' && byKey.write.workbenchView === 'outline',
+    '★ 六场景 workbenchView 逐格对齐矩阵（时间线/看板→list）');
+  // C2 主题只从既有 18 套 THEMES 取值
+  const th = (R.match(/const THEMES = \[([\s\S]*?)\n\];/) || ['', ''])[1];
+  const THEME_IDS = [];
+  let m; const reT = /id: '([^']+)'/g;
+  while ((m = reT.exec(th))) THEME_IDS.push(m[1]);
+  ok(THEME_IDS.length === 18, 'THEMES 提取自洽（18 套）', 'n=' + THEME_IDS.length);
+  ok(have && S.every((s) => THEME_IDS.indexOf(s.theme) >= 0),
+    '★ 每场景 theme ∈ 既有 18 套 THEMES（书卷→paper / 清晰→zhi / 墨迹→mo）');
+  ok(have && ['daily', 'collect'].every((k) => byKey[k].theme === 'paper')
+    && ['office', 'project', 'conference'].every((k) => byKey[k].theme === 'zhi')
+    && byKey.write.theme === 'mo', '★ 六场景 theme 逐格对齐矩阵');
+  // C3 rail 顺序 / 默认选中 / 隐藏（8 标签池提取自 RAIL_TABS 真源）
+  const rb = (R.match(/const RAIL_TABS = \[([\s\S]*?)\n\];/) || ['', ''])[1];
+  const POOL = [];
+  const reR = /id: '([^']+)'/g;
+  while ((m = reR.exec(rb))) POOL.push(m[1]);
+  ok(POOL.length === 8, 'RAIL_TABS 池提取自洽（8 标签）');
+  ok(have && S.every((s) => s.railOrder.every((t) => POOL.indexOf(t) >= 0)),
+    '★ 每场景 railOrder ⊆ rail 8 标签池（不做第 9 标签）');
+  ok(have && S.every((s) => s.railOrder.indexOf(s.defaultTab) >= 0),
+    '★ 每场景 defaultTab ∈ 自身 railOrder（默认选中必可见）');
+  ok(have && S.every((s) => s.railHidden.join(',') === POOL.filter((t) => s.railOrder.indexOf(t) < 0).join(',')),
+    '★ railHidden === 标签池 − railOrder（精确补集，两字段不自相矛盾）');
+  ok(have && byKey.daily.railOrder.join(',') === 'diary,note,todo,docs,search,recent,ai'
+    && byKey.write.railOrder.join(',') === 'docs,note,search,recent,ai',
+    '★ rail 顺序抽查两格（日常 / 长篇创作）对齐矩阵');
+  // C4~C6 软差异三格逐场景
+  ok(have && S.map((s) => s.officeOn).join(',') === 'false,false,true,true,true,false',
+    '★ officeOn 逐格（工作族三场景开，其余关）');
+  ok(have && S.map((s) => s.exportFormat).join(',') === 'md,md,docx,docx,md,docx',
+    '★ exportFormat 逐格对齐矩阵');
+  ok(have && S.map((s) => s.searchSort).join(',') === 'mtime,mtime,mtime,due,meetingDate,chapterOrder',
+    '★ searchSort 逐格（修改时间×3 / 截止日 / 会议日期 / 章节序）');
+  ok(have && S.every((s) => s.collapse === null),
+    'collapse 批 1 统一 null（初始折叠位未拍板 = 不接管，批 2/3 再填）');
+}
+
+// ---------- D. 白名单归一 ----------
+section('D. 白名单归一 normalizeSceneKey / normalizeSceneValue');
+{
+  const X = evalScene(R);
+  ok(X && typeof X.normalizeSceneKey === 'function' && typeof X.normalizeSceneValue === 'function',
+    'normalizeSceneKey / normalizeSceneValue 均已定义');
+  ok(X && X.normalizeSceneKey('office') === 'office', '★ 合法 key 原样通过');
+  ok(X && X.normalizeSceneKey('meeting') === 'daily', '★ 四值撞名（meeting）→ 回落 daily（不进场景域）');
+  ok(X && X.normalizeSceneKey(null) === 'daily' && X.normalizeSceneKey(undefined) === 'daily'
+    && X.normalizeSceneKey('') === 'daily' && X.normalizeSceneKey('bogus') === 'daily',
+    '★ 缺失/空/非法值 → daily（边界 8：库缺 scene 字段回落日常记录，不报错）');
+  ok(X && X.normalizeSceneValue('workbenchView', 'cardwall') === 'cardwall',
+    '★ 维度值合法（cardwall 在取值域）原样通过');
+  ok(X && X.normalizeSceneValue('workbenchView', 'kanban') === null
+    && X.normalizeSceneValue('theme', 'ghost') === null,
+    '★ 维度值非法（kanban/ghost 不在取值域）→ null（调用方视同缺席回落）');
+}
+
+// ---------- E. 命名铁律（§3.9：family 仅展示字段、平铺无嵌套） ----------
+section('E. 命名铁律：family 仅展示分组、六场景平铺无嵌套层级');
+{
+  const XE = evalScene(R);
+  const S = (XE && XE.SCENE_DEFS) || [];
+  const have = S.length === 6;
+  ok(have && S.map((s) => s.family).join(',') === 'life,life,work,work,work,create',
+    '★ family 分组逐格（生活族×2 / 工作族×3 / 创作族×1，仅展示字段）');
+  const flat = have && S.every((s) => FIELDS.every((f) => {
+    const v = s[f];
+    if (v === null || typeof v === 'string' || typeof v === 'boolean') return true;
+    if (Array.isArray(v)) return v.every((x) => typeof x === 'string');
+    return false; // 对象等嵌套结构 → 违反命名铁律（family 不构成嵌套层级）
+  }));
+  ok(flat, '★ 每场景 17 字段全为 string/bool/null/字符串数组（零嵌套对象，无第二真源温床）');
+}
+
+// ---------- F. 有牙自证 ----------
+section('F. 有牙自证（变异锚全部为本批新增字符串，无共锚）');
+{
+  // 1 枚举数（注入型：锚保留）
+  hasTeeth('枚举数 === 6（注入第 7 场景即红）',
+    (s) => (region(codeOnly(s), SB, SE).match(/key: '/g) || []).length === 6,
+    R, R.replace('const SCENE_DEFS = [',
+      "const SCENE_DEFS = [\n  { key: 'zzz', label: '注入', family: 'life', railOrder: [], railHidden: [], defaultTab: null, typeKeys: [], cardTypes: [], newDefault: null, workbenchView: 'list', templateSet: 'zzz', agent: '注入', theme: 'paper', officeOn: false, exportFormat: 'md', searchSort: 'mtime', collapse: null },"));
+  // 2 字段键集（替换型：newDefault 全批唯一）
+  hasTeeth('字段键集精确 17 项（改名 newDefault 即红）',
+    (s) => evalScene(s).SCENE_DEFS.every((x) => Object.keys(x).join(',') === FIELDS.join(',')),
+    R, repAll(R, 'newDefault', 'newDefaultX'));
+  // 3 四值禁用（替换型：把 daily 撞成 todo）
+  hasTeeth('key 禁用四值（daily→todo 即红）',
+    (s) => {
+      const S = evalScene(s).SCENE_DEFS;
+      return S.every((x) => FOUR.indexOf(x.key) < 0)
+        && (codeOnly(s).match(/key: '(diary|note|meeting|todo)'/g) || []).length === 4;
+    },
+    R, repAll(R, "{ key: 'daily'", "{ key: 'todo'"));
+  // 4 theme 值域（替换型：write 的 mo 换幽灵主题）
+  hasTeeth('theme ∈ 18 套 THEMES（mo→ghost 即红）',
+    (s) => {
+      const th = (s.match(/const THEMES = \[([\s\S]*?)\n\];/) || ['', ''])[1];
+      const ids = []; const re = /id: '([^']+)'/g; let mm;
+      while ((mm = re.exec(th))) ids.push(mm[1]);
+      return evalScene(s).SCENE_DEFS.every((x) => ids.indexOf(x.theme) >= 0);
+    },
+    R, repAll(R, "theme: 'mo'", "theme: 'ghost'"));
+  // 5 白名单归一（替换型：白名单短路成直通）
+  hasTeeth('normalizeSceneKey 白名单归一（some 判定拆掉即红）',
+    (s) => evalScene(s).normalizeSceneKey('meeting') === 'daily'
+      && evalScene(s).normalizeSceneKey('write') === 'write',
+    R, repAll(R, "SCENE_DEFS.some((s) => s.key === raw) ? raw : 'daily'", 'raw'));
+  // 6 workbenchView 值域（替换型：cardwall 换已砍的 kanban）
+  hasTeeth('workbenchView 值域（cardwall→kanban 即红）',
+    (s) => evalScene(s).SCENE_DEFS.every((x) => ['tree', 'list', 'cardwall', 'outline'].indexOf(x.workbenchView) >= 0),
+    R, repAll(R, "workbenchView: 'cardwall'", "workbenchView: 'kanban'"));
+}
+
+// ---------- 收口 ----------
+console.log('\n===== 结果：' + pass + ' pass / ' + fail + ' fail =====');
+if (fail) { console.log('失败项：'); for (const f of fails) console.log('  - ' + f); }
+process.exit(fail ? 1 : 0);
