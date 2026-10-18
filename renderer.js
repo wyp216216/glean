@@ -1814,6 +1814,7 @@ function buildReportSkeleton(input) {
 //   落盘只发生在 saveReportDraftAs()（用户按 Ctrl+S 并填了文件名之后）。
 let reportDraft = null;              // 非 null = 编辑器里正放着一份**未落盘**的报告骨架
 let reportTodoCache = { at: 0, items: [] };
+let reportTodoLoading = null;        // 在途拉取（三面板同时进 / 反复切档时合并成一次 IPC）
 
 async function loadReportTodos(force) {
   const now = Date.now();
@@ -1825,6 +1826,19 @@ async function loadReportTodos(force) {
   } catch (_) { items = []; }
   reportTodoCache = { at: now, items: items };
   return items;
+}
+// ★ 批 7c 走查揪出的缺陷（门禁 _check_v3_report.js F1 咬住）：三面板 render 原本**只读不拉**，
+//   而 reportTodoCache 开局是空的 → 首次进「项目 / 任务 / 会议」三档时头部显示
+//   「计划文件 0 / 计划任务 0 项 / 行动项 0 项」，要等用户点一次「生成骨架」才被顺带填上。
+//   修法：render 前先看缓存是否过期，过期就后台拉一次、拉完**还停在这一档**才重渲
+//   （守卫防「拉完把用户已经切走的面板又盖回来」）。
+function ensureReportTodos(tabId, rerender) {
+  if ((Date.now() - reportTodoCache.at) < 15000) return;   // 新鲜：直接用
+  const p = reportTodoLoading || (reportTodoLoading = loadReportTodos(false));
+  p.then(() => {
+    reportTodoLoading = null;
+    if (settings.sideTab === tabId) { try { rerender(); } catch (_) { } }
+  }).catch(() => { reportTodoLoading = null; });
 }
 function reportPlanTaskItems() { return reportTodoCache.items.filter((x) => x && x.scope === 'plan_task'); }
 function reportMeetingTaskItems() { return reportTodoCache.items.filter((x) => x && x.scope === 'meeting_todo_section'); }
@@ -1857,6 +1871,7 @@ function reportPaneItem(title, sub, onOpen) {
 // —— 项目工作台（项目标签）：计划文件 + 报告骨架入口 ——
 function renderProjectPane() {
   if (!projectPaneEl) return;
+  ensureReportTodos('project', renderProjectPane);   // 首次进入就拉任务段（门禁 F1）
   const flat = Array.isArray(flatFiles) ? flatFiles : [];
   projectPaneEl.textContent = '';
   const bar = document.createElement('div');
@@ -1923,6 +1938,7 @@ function renderProjectPane() {
 // —— 任务视图（任务标签）：跨计划文件的任务段 ——
 function renderTaskPane() {
   if (!taskPaneEl) return;
+  ensureReportTodos('task', renderTaskPane);         // 首次进入就拉任务段（门禁 F1）
   taskPaneEl.textContent = '';
   const planTask = reportPlanTaskItems();
   const bar = document.createElement('div');
@@ -1950,6 +1966,7 @@ function renderTaskPane() {
 // —— 会议（工作台）：会议记录 + 行动项汇总 ——
 function renderMeetingsPane() {
   if (!meetingsPaneEl) return;
+  ensureReportTodos('meetings', renderMeetingsPane); // 首次进入就拉任务段（门禁 F1）
   meetingsPaneEl.textContent = '';
   const flat = Array.isArray(flatFiles) ? flatFiles : [];
   const docs = flat.filter((f) => f && !f.binary && /会议/.test(String(f.title || f.name || '')));
