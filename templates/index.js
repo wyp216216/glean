@@ -28,7 +28,7 @@ const PROJECT_DIR = '.glean-templates'; // ① 项目级（库内）
 const USER_DIR = 'templates';           // ② 用户级（userData）
 // v3.0 批 6c（REQ-2216/2217）：投稿目标是**工具级资源**（跟全局模板同类），不是作品资产 ——
 //   所以它有自己的一对目录，绝不混进 templates/（混进去就会出现在「新建文档」模板列表里）。
-//   内嵌兜底放仓库 `templates/submissions/*.md`（build.files 的 `templates/**` 已覆盖，无需改白名单）。
+//   内嵌兜底放仓库 templates/submissions 目录下的 md（build.files 的 templates 递归白名单已覆盖，无需改）。
 const SUBMISSIONS_USER_DIR = 'submissions';                  // ② 用户级（userData/submissions）
 const SUBMISSIONS_PROJ_DIR = '.glean-templates/submissions'; // ① 库级覆盖
 const SUBMISSIONS_BUILTIN_DIR = path.join(__dirname, 'submissions');
@@ -36,11 +36,22 @@ const KIND_SUBMISSION = 'submission';
 // v3.0 批 7b（REQ-2304）：计划层模板（工作场景·项目管理）—— **仍属「作品模板」，不是工具级资源**。
 //   所以它不走 kind 扩展位，而是并进 builtins()（内嵌兜底层），照常出现在「新建文档」模板列表里，
 //   靠 front-matter 的 `scene: project` 被渲染层 orderTemplatesForScene 置顶。
-//   ★ 数据不是代码：正文在仓库 `templates/plans/*.md`（build.files 的 `templates/**` 已覆盖，
+//   ★ 数据不是代码：正文在仓库 templates/plans 目录下的 md（build.files 的 templates 递归白名单已覆盖，
 //     无需改白名单）—— 与 submissions 同口径，改骨架不用改 js。
 //   ★ 刻意**不**塞进 BUILTIN_AI_TEMPLATES：那个常量的「8 套 AI 文档模板」是另一条契约
 //     （_check_v212.js 钉住，且要求每套 body 含 {{title}}、type 为空），混进去会把两条口径搅在一起。
 const PLANS_BUILTIN_DIR = path.join(__dirname, 'plans');
+// v3.0 批 7b（REQ-2306）：交付规格卡 —— **工具级资源**（与投稿目标同类，不是作品模板）。
+//   三层与 SUBMISSIONS_* 完全同构（同名覆盖：库级 > 用户级 > 内嵌兜底）：
+//     ① 库级覆盖   <库>/.glean-templates/deliveries
+//     ② 用户级     <userData>/deliveries
+//     ③ 内嵌兜底   仓库 templates/deliveries 目录下的 md（templates 递归白名单已覆盖）
+//   ★ 同样在**数据源**把 kind=delivery 从普通模板池剔出去（跟 submission 同处，不在渲染层筛）：
+//     不然用户把交付卡误丢进 <userData>/templates/，它就会变成「新建文档」模板。
+const DELIVERIES_USER_DIR = 'deliveries';                  // ② 用户级（userData/deliveries）
+const DELIVERIES_PROJ_DIR = '.glean-templates/deliveries'; // ① 库级覆盖
+const DELIVERIES_BUILTIN_DIR = path.join(__dirname, 'deliveries');
+const KIND_DELIVERY = 'delivery';
 
 const FILE_EXT_RE = /\.(md|markdown)$/i;
 const DEFAULT_ICON = '📄';
@@ -52,7 +63,7 @@ function createTemplates({ legacyTemplates, activeLib, userDataDir, diag }) {
   const log = (m) => { try { if (diag) diag('[templates] ' + m); } catch {} };
 
   // 内嵌兜底全集 = 内容摘抄类（main.js TEMPLATES，7 套）+ AI 文档类（builtin.js，8 套）
-  //   + 计划层（templates/plans/*.md，批 7b / REQ-2304）。
+  //   + 计划层（templates/plans 目录下的 md，批 7b / REQ-2304）。
   // 变量一律过 normalizeVariables，保证「内置 / 文件」两类模板的 variables 形状完全一致
   // （否则渲染层要为两种形状写两套分支）。
   function builtins() {
@@ -60,18 +71,24 @@ function createTemplates({ legacyTemplates, activeLib, userDataDir, diag }) {
       .map((t) => Object.assign({}, t, { variables: normalizeVariables(t.variables) }));
   }
 
-  // 内嵌计划层模板（仓库 templates/plans/*.md）：**数据不是代码** —— 里程碑/任务/交付物三层骨架
+  // 内嵌计划层模板（仓库 templates/plans 目录下的 md）：**数据不是代码** —— 里程碑/任务/交付物三层骨架
   //   写在这些 md 里，改骨架不用改 js。读不到就返回空数组（出包漏带 → 用户级仍可用，不崩）。
   function builtinPlans() {
     return loadDir(PLANS_BUILTIN_DIR, 'builtin');
   }
 
-  // 内嵌投稿卡（仓库 templates/submissions/*.md）：**数据不是代码** —— 平台名只许出现在这里，
+  // 内嵌投稿卡（仓库 templates/submissions 目录下的 md）：**数据不是代码** —— 平台名只许出现在这里，
   // 任何 .js 里出现平台名就说明规则被写死了（门禁 E1 反向钉）。
   // 读不到就返回空数组：出包漏带 → 用户级仍可用，不崩。
   function builtinSubmissions() {
     // ★ 不覆盖卡片自己的 `kind`（那是五分类）。资源类别由 list(kind) 的**参数**表达，不塞进条目里。
     return loadDir(SUBMISSIONS_BUILTIN_DIR, 'builtin');
+  }
+
+  // 内嵌交付规格卡（仓库 templates/deliveries 目录下的 md）：与 builtinSubmissions 同口径 —— 数据不是代码，
+  //   改「汇报对象偏好 / 交付格式 / 提交周期」三组字段只改 md，不改 js。
+  function builtinDeliveries() {
+    return loadDir(DELIVERIES_BUILTIN_DIR, 'builtin');
   }
 
   // ---------- 标量 / 列表解析（与 ai/agents.js 同风格，独立实现以免字段集互相牵制）----------
@@ -311,6 +328,7 @@ function createTemplates({ legacyTemplates, activeLib, userDataDir, diag }) {
   function list(kind) {
     const want = String(kind == null ? '' : kind).trim();
     if (want === KIND_SUBMISSION) return listSubmissions();
+    if (want === KIND_DELIVERY) return listDeliveries();
     const r = resolve();
     for (const t of r.list) {
       if (t.degraded) log('降级为普通 md 模板: ' + (t.file || t.id) + '（' + (t.error || '') + '）');
@@ -319,9 +337,11 @@ function createTemplates({ legacyTemplates, activeLib, userDataDir, diag }) {
     //   为什么不在渲染层筛：模板池条目**不带 kind**（缺省载荷逐字节不变，门禁 A9 钉住），
     //   渲染层拿不到这个事实，只能筛个空气。分界必须做在能看见 front-matter 的那一层。
     //   这也覆盖了「用户把投稿卡误丢进 <userData>/templates/」的情况 —— 它不会变成新建文档模板。
+    //   批 7b（REQ-2306）：交付规格卡同处剔除，理由同一份（误丢进 templates/ 也不能变成新建文档模板）。
     const pool = r.list.filter((t) => {
       const k = String(t.kind || '');
       if (k === KIND_SUBMISSION) return false;
+      if (k === KIND_DELIVERY) return false;
       return want ? k === want : true;
     });
     return pool.map((t) => ({
@@ -366,6 +386,43 @@ function createTemplates({ legacyTemplates, activeLib, userDataDir, diag }) {
       preview: previewOf(t.body),
       degraded: !!t.degraded,
       // 只有投稿目标带 body / raw（≤ 几 KB），模板列表仍不返回 body（避免载荷膨胀）
+      body: t.body || '',
+      raw: t.raw || '',
+      file: t.file || '',
+    }));
+  }
+
+  /**
+   * 交付规格卡列表（批 7b / REQ-2306）：与 listSubmissions 同构的三层合并。
+   * ★ 同样返回 body / raw：字段组（汇报对象偏好 / 交付格式 / 提交周期）的解析在**渲染层**做，
+   *   主进程再解析一遍就是第二真源。
+   * ★ `kind` 在列表层表示「这是哪类资源」= delivery；卡片自己的周期分类走 `cardKind`
+   *   （避免同一个名字在一层里表示两件事 —— 与投稿卡的 cardKind 同一口径）。
+   * ★ 本批不做增删改 UI（save/delete）：用户级目录可直接放 md 文件维护；
+   *   面板内编辑等后续批次，届时照 saveSubmission 的「同名不覆盖」口径补。
+   */
+  function listDeliveries() {
+    const map = new Map();
+    for (const t of builtinDeliveries()) map.set(t.id, t);
+    const userDir = userDataDir ? path.join(userDataDir(), DELIVERIES_USER_DIR) : '';
+    for (const t of loadDir(userDir, 'user')) map.set(t.id, t);
+    const lib = activeLib ? activeLib() : null;
+    const projDir = lib ? path.join(lib.path, DELIVERIES_PROJ_DIR) : '';
+    for (const t of loadDir(projDir, 'project')) map.set(t.id, t);
+    return Array.from(map.values()).map((t) => ({
+      id: t.id,
+      name: t.name,
+      desc: t.desc || '',
+      icon: t.icon || '📦',
+      type: t.type || '',
+      category: t.category || '',
+      scene: t.scene || '',
+      kind: KIND_DELIVERY,
+      cardKind: t.kind || '',
+      source: t.source || 'builtin',
+      variables: [],
+      preview: previewOf(t.body),
+      degraded: !!t.degraded,
       body: t.body || '',
       raw: t.raw || '',
       file: t.file || '',
@@ -533,5 +590,9 @@ module.exports = {
   SUBMISSIONS_USER_DIR,
   SUBMISSIONS_PROJ_DIR,
   KIND_SUBMISSION,
+  // v3.0 批 7b（REQ-2306）：交付规格卡（工具级资源，与 submission 同构）
+  DELIVERIES_USER_DIR,
+  DELIVERIES_PROJ_DIR,
+  KIND_DELIVERY,
   BUILTIN_AI_TEMPLATES,
 };
