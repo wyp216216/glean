@@ -14935,12 +14935,13 @@ function applySceneCollapse(libId, explicitValue) {
   applyCollapse();
 }
 // H5：切场景/切库后应用场景视图（老库不接管；与当前一致则不重复渲染、不动滚动）
+//   v3.0 批 6a：cardwall / outline 两档真建后，这里是**唯一消费点** —— 取值即切视图（真接线，
+//   不是只留一个取值函数）。取值两遍：一遍做幂等判、一遍真下发（纯查表，零成本）。
 function applySceneWorkbenchView(libId) {
   if (!sceneTakesOver(libId)) return;
-  const target = getSceneWorkbenchView(libId);
-  if (typeof view === 'string' && view === target) return;
   if (typeof setView !== 'function') return;
-  setView(target);
+  if (typeof view === 'string' && view === getSceneWorkbenchView(libId)) return;
+  setView(getSceneWorkbenchView(libId));
 }
 // T-10 恢复预设：逐键删（keys 省略 = 该库全部维度），删后自动回落矩阵值。
 //   ★ 只删目标库、只删 override；库级 scene 与全局默认不动（恢复≠重置场景选择）。
