@@ -1658,6 +1658,94 @@ function compilePrompt(adapterKey, blueprint, ctx) {
   return { ok: ok, adapter: sbAdapterView(a), text: text, usedSlots: plan.used, ignoredSlots: plan.ignored, warnings: warnings };
 }
 /* V3_STORYBOARD_END */
+/* V3_STORYBOARD_IO_BEGIN */
+// ===== v3.0 批 9b-1：风格包 raw md 获取（纯函数区的 IO 粘合层）=====
+// 背景（批 9a 遗留）：`sbStyleParse` / `sbStylePick` 吃的是风格包 md 的**原文**，
+//   而批 9a 只做了纯函数层，从来没拿到过 raw —— 于是「按适配器 key 取段」这条能力一直是空转。
+// 裁决（不动 templates/index.js 的载荷）：A9 钉住「零参 list() 缺省载荷逐字节不变」，
+//   所以**不给模板条目加 path/rel 字段**，改用库内既有 `file:read` 通道按约定路径读原文。
+// 约束与降级：
+//   · 只有**库级**风格包（`<库>/.glean-templates/*.md`，source='project'）在库内 → 读得到；
+//     用户级（<userData>/templates）与内嵌兜底（仓库 templates/）不在库里 → readFile 读不到。
+//     这两档**不静默用空风格**，一律回落到内嵌兜底段并在 note 里点名「未找到风格包 X 的原文」。
+//   · 文件名与 id 可能不一致（front-matter 可写 `id:`，id 优先于文件名基名）→ 按 id / name 两个候选
+//     依次试，命中即用；都读不到才算降级。绝不猜测正文。
+//   · 纯空风格是最坏结果（编译出来的提示词丢了风格约束，用户看不出为什么出图变味），
+//     所以 SB_STYLE_FALLBACK 必须自带通用段与负面段，且 note 一定非空。
+const SB_STYLE_FALLBACK = [
+  '## 通用',
+  '电影感画面，自然光为主，浅景深，主体清晰，构图稳定，色彩克制',
+  '',
+  '## 负面',
+  '低清晰度，噪点，面部畸变，多余手指，文字水印，画面闪烁',
+].join('\n');
+const SB_STYLE_DIR = '.glean-templates';
+
+/** 风格包条目的**候选**库内相对路径（按优先级；非 project 层一律返回空数组 = 不可能读到） */
+function sbStylePackRels(tpl) {
+  const t = (tpl && typeof tpl === 'object') ? tpl : {};
+  if (String(t.source || '') !== 'project') return [];
+  const ids = [];
+  const push = (v) => {
+    const s = String(v == null ? '' : v).trim().replace(/\\/g, '/');
+    // 只接受单段名：带 / 就说明不是文件名而是路径，直接不试（避免拼出越界路径）
+    if (!s || s.indexOf('/') >= 0 || s === '.' || s === '..') return;
+    const rel = SB_STYLE_DIR + '/' + s + '.md';
+    if (ids.indexOf(rel) < 0) ids.push(rel);
+  };
+  push(t.id);
+  push(t.name);
+  return ids;
+}
+
+/**
+ * 取风格包原文。
+ * @param {object} tpl stylePackPick() 的条目 { id, name, desc, source }
+ * @param {object} [api] 注入的桥（缺省 window.api；门禁可传假对象真跑）
+ * @returns {Promise<{raw:string, rel:string, degraded:boolean, note:string}>}
+ */
+async function sbStylePackRaw(tpl, api) {
+  const bridge = api || ((typeof window !== 'undefined' && window.api) ? window.api : null);
+  const t = (tpl && typeof tpl === 'object') ? tpl : null;
+  const label = t ? String(t.name || t.id || '') : '';
+  if (!t || !label) {
+    return { raw: SB_STYLE_FALLBACK, rel: '', degraded: true, note: '未选择风格包，已用内嵌兜底风格（通用段 + 负面段）' };
+  }
+  const rels = sbStylePackRels(t);
+  if (!rels.length) {
+    return {
+      raw: SB_STYLE_FALLBACK, rel: '', degraded: true,
+      note: '未找到风格包「' + label + '」的原文（' + String(t.source || 'unknown')
+        + ' 层不在文档库内，file:read 只读库内文件），已用内嵌兜底风格',
+    };
+  }
+  let lastErr = '';
+  for (const rel of rels) {
+    if (!bridge || typeof bridge.readFile !== 'function') { lastErr = '当前环境无 readFile 通道'; break; }
+    let r = null;
+    try { r = await bridge.readFile(rel); } catch (e) { r = { ok: false, error: (e && e.message) || String(e) }; }
+    if (r && r.ok && String(r.raw == null ? '' : r.raw).trim()) {
+      return { raw: String(r.raw), rel, degraded: false, note: '' };
+    }
+    lastErr = (r && (r.error || r.message)) || '内容为空';
+  }
+  return {
+    raw: SB_STYLE_FALLBACK, rel: rels[0], degraded: true,
+    note: '未找到风格包「' + label + '」的原文（已试 ' + rels.join(' / ') + '，' + (lastErr || '读取失败')
+      + '），已用内嵌兜底风格',
+  };
+}
+
+/** 列表里挑一个风格包并取原文：给后续调用方（分镜编译 UI）一个入口，不必自己拼两步 */
+async function sbStylePackLoad(list, api) {
+  const packs = stylePackPick(list);
+  if (!packs.length) {
+    return { tpl: null, raw: SB_STYLE_FALLBACK, rel: '', degraded: true, note: '模板列表里没有 type=stylepack 的风格包，已用内嵌兜底风格' };
+  }
+  const got = await sbStylePackRaw(packs[0], api);
+  return Object.assign({ tpl: packs[0] }, got);
+}
+/* V3_STORYBOARD_IO_END */
 /* V3_CARD_UI_BEGIN */
 // ===== v3.0 批 6a（REQ-2202/2203）：升格 / 并入的界面入口 =====
 // 设计口径：**不新造选择器** —— 编辑器光标所在的那张卡就是「当前卡」。
