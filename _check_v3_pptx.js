@@ -732,6 +732,20 @@ section('I. 有牙自证（变异锚互不共用）');
   };
   hasTeeth('T7 XML 标签没闭合（拒开的第三大原因；良构检查必须能咬住）', T7, PW_SRC,
     repAll(PW_SRC, "'</p:txBody></p:sp>'", "'</p:txBody>'"));
+
+  /* 牙 8：where 的页码被写死成 1（本批实际踩到的回归 —— 累加型降级项在收尾统一 bump，
+     页码最容易写成字面量 1）。变异就是把修复还原成 `bump('深层标题', 1, …)`。 */
+  const T8 = (src) => {
+    const api = pwApi(src);
+    if (!api) return false;
+    const r = api.buildPptx(MB.mdToBlocks(MD_WHERE), { baseName: '位置夹具' });
+    const hit = (r.degrade || []).find((d) => /深层标题/.test(d.feature));
+    if (!hit) return false;
+    const mm = /^第(\d+)页/.exec(String(hit.where || ''));
+    return !!mm && +mm[1] === 3;
+  };
+  hasTeeth('T8 where 的页码写死成第1页（给了一个可核对、但假的位置 —— 比不说更糟）', T8, PW_SRC,
+    repAll(PW_SRC, "bump('深层标题', deepTitlePage || 1,", "bump('深层标题', 1,"));
 }
 
 }  // ← main() 到此结束；下面是纯 helper 与收尾
