@@ -613,6 +613,29 @@ section('G. 渲染层：pptx 专属静态清单 + 每次弹（无一次性位）
     'G5 ★★★ docx 那份的一次性位**不动**（两套语义并存，不许一刀切）', 'len=' + docxNotice.length);
   ok(/return v === 'md' \? 'md' : 'docx';/.test(R),
     'G6 ★★★ officeExportDefault 值域仍只 md/docx（场景默认格式加 pptx 不在本批）');
+
+  /* G7~G10 ★★★ 用户的「取消」必须真的取消。
+     背景（批 8d 复核退回的那一处）：showPptxExportNotice 的返回值原本被 await 丢弃，
+     而 openModal 的关闭路径是 closeModal(null)（取消按钮 / ESC / 点遮罩 三处），
+     只有确认才是 closeModal(true)。返回值一丢 ——
+     用户点 X 或按 ESC 关掉弹窗，文件照样生成，他还以为自己取消了。
+     这与 8c「写入已发生、提示却指向会撤销它的动作」是同一族病：**用户的动作语义被丢弃**。 */
+  const GO_PPTX = /const go = await showPptxExportNotice\(dry\.data \|\| \{\}\);\s*\n\s*if \(!go\) return false;/;
+  ok(GO_PPTX.test(R),
+    'G7 ★★★ pptx 分支**尊重取消**（用返回值：关掉 = 不导出；丢弃返回值则 X/ESC 也照导出）');
+  const GO_DOCX = /const go = await showOfficeExportNotice\(fmt\);\s*\n\s*if \(!go\) return false;/;
+  ok(GO_DOCX.test(R),
+    'G8 ★★★ docx 分支同样尊重取消（批 5 就存在的同款写法，本批一起修）');
+  ok((R.match(/if \(!go\) return false;/g) || []).length === 2,
+    'G9 ★★★ 两个调用点都守住（恰好 2 处，不多不少 —— 数出现次数，防止只修一处）',
+    'n=' + (R.match(/if \(!go\) return false;/g) || []).length);
+  const cancelInPptx = (() => {
+    const m = /cancelText:\s*([^,\n]+)/.exec(pptxNotice);
+    return m ? m[1].trim() : '未找到';
+  })();
+  ok(cancelInPptx !== '未找到' && cancelInPptx !== 'null',
+    'G10 ★★★ pptx 弹窗有**可见的**取消出口（D-65「不是可选项」指必须展示，不是不许退出；可见出口比让用户猜 X/ESC 清楚）',
+    'cancelText=' + cancelInPptx);
 }
 
 /* ==========================================================================
@@ -746,6 +769,23 @@ section('I. 有牙自证（变异锚互不共用）');
   };
   hasTeeth('T8 where 的页码写死成第1页（给了一个可核对、但假的位置 —— 比不说更糟）', T8, PW_SRC,
     repAll(PW_SRC, "bump('深层标题', deepTitlePage || 1,", "bump('深层标题', 1,"));
+
+  /* 牙 9 / 牙 10：**关掉弹窗仍照导出**（本批复核退回的那个 bug）。
+     这两颗咬的是渲染层源码（R），不是 pptxw —— 缺陷在「返回值被丢弃」，不在写侧。
+     变异目标刻意只删**一颗**守卫，这样两颗牙互不共用变异锚：
+       牙 9 锚 pptx 分支（后面紧跟 format: 'pptx' 那行，unique）
+       牙 10 锚 docx 分支（后面紧跟 format: fmt 那行，unique） */
+  const T9 = (src) => /const go = await showPptxExportNotice\(dry\.data \|\| \{\}\);\s*\n\s*if \(!go\) return false;/.test(src);
+  hasTeeth('T9 pptx 关掉弹窗仍照导出（返回值被丢弃 —— 用户以为自己取消了，文件却生成了）', T9, R,
+    repAll(R,
+      "    if (!go) return false;\n    const r = await window.api.officeExport({ rel: target, format: 'pptx' });",
+      "    const r = await window.api.officeExport({ rel: target, format: 'pptx' });"));
+
+  const T10 = (src) => /const go = await showOfficeExportNotice\(fmt\);\s*\n\s*if \(!go\) return false;/.test(src);
+  hasTeeth('T10 docx 关掉弹窗仍照导出（批 5 同款写法，别只修新的那处）', T10, R,
+    repAll(R,
+      '  if (!go) return false;\n  const r = await window.api.officeExport({ rel: target, format: fmt });',
+      '  const r = await window.api.officeExport({ rel: target, format: fmt });'));
 }
 
 }  // ← main() 到此结束；下面是纯 helper 与收尾
