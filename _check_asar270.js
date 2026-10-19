@@ -26,18 +26,31 @@
      其余 162 条全部照绿 —— 说明 v2.17 那轮重基线（退役项转反向钉 + 迁移项搬家）在这一版
      一次入包（M1–M11）后依然成立，无需再动。按原则④「不删断言」：只把该条**收紧口径**
      （16 条 + 逐通道点名补 ai:tools:catalog），并注明云端 8 通道由 cloud/index.js register 自注册、
-     不进本计数（main 侧仍 33）。 */
+     不进本计数（main 侧仍 33）。
+   ★ v3.0 重基线（批 8 收口：重打出包链到 3.0.0-alpha.7）：本批出包目标 = build-tmp/app-3000a7.asar。
+     上一次重基线（v2.18）之后，本文件在「先不出包」期间靠 drift-aware 分支挂了 **4 条 SKIP**
+     （version 同版 / R3 FAB 能力替身 / ai 26 条 IPC / R3 类型操作条 ×2）。这批 asar 是从当前
+     工作区源码打的（stage3000a7，1013 个文件），`driftFiles` 为空 → 四条全部走 ok() 分支。
+     实跑读数：**163 通过 / 0 失败 / 0 跳过**（159 + 4 条原 SKIP 转 PASS，一条断言都没删）。
+     ★ 保留说明：四条断言各自的 `sk()` 分支**有意不删** —— 它们是同一条断言的「产物过期」备用路径，
+       下次「先不出包」期间仍要能降级成 SKIP 而不是误报 FAIL；只有把 sk 分支当结论报绿才算违规。
+     ★ 唯一改动是 `pickLatestAsar()` 增加了 `3000a7` token 文件名（3.0.0-alpha.7 的版本串含 `--`/字母
+       不能直接进目录名）→ 否则自动选目标仍停在 app-2.19.1.asar，四条会继续挂 SKIP。 */
 'use strict';
 const fs = require('fs');
 const path = require('path');
 const asar = require('@electron/asar');
-/** 自动选目标 asar：build-tmp 下 app-2.*.asar 中版本号最大的一份（显式传参则用传参）。 */
+/** 自动选目标 asar：build-tmp 下 app-*.asar 中版本号最大的一份（显式传参则用传参）。
+ *  ★ v3.0 重基线：3.0.0-alpha.7 的构建区 token 是 `3000a7`（版本串含 `--`/字母，不能直接进目录名，
+ *    见 scripts/build/_pack3000a7.js 的 TOKEN 常量）→ 文件名 `app-3000a7.asar` 不符合 2.x 的
+ *    `<num>.<num>.<num>` 形态。单列一条映射按 '3.0.0' 参与同一次排序，不做通用 glob 解析
+ *    （通用解析会把 token 误读成版本号，反而更脆）。 */
 function pickLatestAsar() {
   const dir = 'build-tmp';
   try {
     const cands = fs.readdirSync(dir)
-      .filter((f) => /^app-2\.\d+\.\d+\.asar$/.test(f))
-      .map((f) => ({ f: f, v: f.match(/app-(2\.\d+\.\d+)\.asar/)[1] }))
+      .filter((f) => /^app-(2\.\d+\.\d+|3000a7)\.asar$/.test(f))
+      .map((f) => ({ f: f, v: f === 'app-3000a7.asar' ? '3.0.0' : f.match(/app-(2\.\d+\.\d+)\.asar/)[1] }))
       .sort((a, b) => {
         const pa = a.v.split('.').map(Number); const pb = b.v.split('.').map(Number);
         return (pb[0] - pa[0]) || (pb[1] - pa[1]) || (pb[2] - pa[2]);
