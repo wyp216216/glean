@@ -1433,6 +1433,11 @@ function stylePackPick(list) {
 // ---------- 适配器注册表（REQ-2503 / D-80 / REQ-2509） ----------
 // ★ 5 个全做（D-80 原文「先 H3 + Seedance 打样」被 REQ-2509 覆盖：批 9 是最后一个功能批，没有后补窗口）。
 // ★ params 只作 UI 声明：`form` 描述编译形态（narrative 叙事简报 / tags 标签倾向），**编译逻辑里不读它**。
+// ★ 批 9b-2（REQ-2507 / 主理人裁决 B9-7）：新增 `gen` = **生成方式声明**，本版只有一种取值：
+//   `{ mode: 'copy' }` —— 把提示词编出来交给用户复制到平台生成（出口就是提示词，见基线 §5.8.4
+//   「适配器 = 编译器」）。`{ mode: 'api' }` 是**给未来留的语义位**：真正接入某平台官方接口时才声明它，
+//   在此之前工具侧见到 api 一律 `ok:false / NOT_IMPLEMENTED`，**绝不伪造成功**（理由与三条依据见
+//   tools/glean-tools.js 的 V3_GENERATE_TOOL 区注释：没有官方规格 / 不是本项目 provider / 各家异步模型互不兼容）。
 const ADAPTERS = [
   {
     key: 'h3',
@@ -1440,6 +1445,7 @@ const ADAPTERS = [
     kinds: ['video'],
     slots: ['shot', 'motion', 'sound', 'ending'],
     params: { form: 'narrative' },
+    gen: { mode: 'copy' },
     compile: function sbCompileH3(bp, ctx) {
       const parts = [];
       const warnings = [];
@@ -1467,6 +1473,7 @@ const ADAPTERS = [
     kinds: ['video'],
     slots: ['shot', 'motion', 'sound', 'ending'],
     params: { form: 'narrative' },
+    gen: { mode: 'copy' },
     compile: function sbCompileSora(bp, ctx) {
       const parts = [];
       const warnings = [];
@@ -1494,6 +1501,7 @@ const ADAPTERS = [
     kinds: ['video'],
     slots: ['shot', 'motion'],
     params: { form: 'tags' },
+    gen: { mode: 'copy' },
     compile: function sbCompileSeedance(bp, ctx) {
       const parts = [];
       const warnings = [];
@@ -1516,6 +1524,7 @@ const ADAPTERS = [
     kinds: ['video'],
     slots: ['shot', 'motion'],
     params: { form: 'tags' },
+    gen: { mode: 'copy' },
     compile: function sbCompileKling(bp, ctx) {
       const parts = [];
       const warnings = [];
@@ -1538,6 +1547,7 @@ const ADAPTERS = [
     kinds: ['image'],
     slots: ['shot'],
     params: { form: 'tags' },
+    gen: { mode: 'copy' },
     compile: function sbCompileImage(bp, ctx) {
       const parts = [];
       const warnings = [];
@@ -1565,6 +1575,9 @@ function sbAdapterView(a) {
     label: a.label,
     kinds: (a.kinds || []).slice(),
     slots: (a.slots || []).slice(),
+    // 批 9b-2：生成方式声明（视图副本，缺省 copy —— 未声明的适配器等价于「只能复制提示词」，
+    //   绝不会因为漏写一个字段就被当成「已接入 API」而静默假成功）
+    gen: Object.assign({ mode: 'copy' }, a.gen || {}),
     params: Object.assign({ note: SB_SPEC_NOTE }, a.params || {}),
   };
 }
