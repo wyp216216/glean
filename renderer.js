@@ -7084,7 +7084,12 @@ function showPptxExportNotice(info) {
     body,
     wide: true,
     okText: '继续导出',
-    cancelText: null, // 只能「继续」或关掉：没有「不再提示」——清单每次都不同
+    // ★ 批 8d 复核退回：原来这里是 cancelText: null（只有「继续导出」一个按钮）。
+    //   但 D-65 说「降级清单不是可选项」指的是**必须展示**，不是**不许退出**。
+    //   只留一个按钮 → 用户想反悔只能靠猜「X / ESC 能不能关」；
+    //   而 exportOffice 那边若把返回值丢了，X/ESC 关掉还会照导出（更糟）。
+    //   可见出口比隐藏出口清楚，所以给一个真的「取消」。
+    cancelText: '取消',
   });
 }
 
@@ -7102,14 +7107,22 @@ async function exportOffice(rel, format) {
       toast('导出失败：' + ((dry && (dry.message || dry.error)) || '未知错误'), true);
       return false;
     }
-    await showPptxExportNotice(dry.data || {});
+    // ★ 必须接住返回值：openModal 取消 / ESC / 点遮罩三条路径都 resolve(null)，
+    //   只有「继续导出」才 resolve(true)。返回值一丢，用户关掉弹窗照样导出，
+    //   他还以为自己取消了 —— 用户的动作语义被丢弃。
+    const go = await showPptxExportNotice(dry.data || {});
+    if (!go) return false;
     const r = await window.api.officeExport({ rel: target, format: 'pptx' });
     if (!r || !r.ok) { toast('导出失败：' + ((r && (r.message || r.error)) || '未知错误'), true); return false; }
     const out = r.data || {};
     toast('已导出 ' + (out.rel || '') + '（PPTX，' + (out.slides || 0) + ' 页）');
     return true;
   }
-  await showOfficeExportNotice(fmt);
+  // ★ 同 pptx 分支：docx 这份从批 5 起就是「await 完不管返回值」，一起修。
+  //   注意 showOfficeExportNotice 在 officeExportHintShown 为真时直接 resolve(true)，
+  //   所以勾过「不再提示」的用户不受影响，不会平白多一次点击。
+  const go = await showOfficeExportNotice(fmt);
+  if (!go) return false;
   const r = await window.api.officeExport({ rel: target, format: fmt });
   if (!r || !r.ok) { toast('导出失败：' + ((r && (r.message || r.error)) || '未知错误'), true); return false; }
   const d = r.data || {};
