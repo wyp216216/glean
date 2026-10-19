@@ -219,18 +219,24 @@ function sbTryApi() {
 
 /**
  * 只做「编译」那一步（工具与门禁共用同一入口 —— 门禁 D 段拿它和渲染层沙箱比字节）。
- * ★ ctx 只给 stylePack、**不给 getCard**：工具侧没有设定卡库，一致性约束会照实降级成
- *   「仅角色名」并在 warnings 里说明（这是 9a 裁决 B9-5 的既定降级路径，不是缺陷）。
+ * ★ ctx 的 getCard **由调用方注入**，工具侧**有**设定卡库（`walk` / `resolveDoc` / `readDoc` 就在本文件闭包里）：
+ *   真实调用链（`callTool` 的 `storyboard_generate`）注入 `createGleanTools` 内的 `getCard`，
+ *   一致性句因此读到**卡里的结构化字段**（类型 + 一句话），而不是降级成「仅角色名」。
+ *   基线 §5.8.1 第 2 条：「一致性的真源 = 设定卡 …… 拾穗是整条链里唯一有结构化设定库的环节」，
+ *   所以「工具侧没有卡库」这个前提从来不成立 —— 降级成仅角色名等于把别人没有的那件东西弄丢了。
+ *   ★ 卡真的不存在时，**照旧**走 9a 裁决 B9-5 的降级路径（明说「找不到设定卡 X」，绝不编造）。
  * @param {string} cardText    一张分镜卡的全文
  * @param {string} adapterKey  适配器 key
  * @param {string} [styleRaw]  风格包 raw md（可空）
+ * @param {Function} [getCard] 卡名 → 设定卡（缺省不注入 → 照实降级并 warn，门禁反向用例走这条）
  * @returns {object} compilePrompt 的原始返回（ok / text / usedSlots / ignoredSlots / warnings / adapter）
  */
-function sbToolCompile(cardText, adapterKey, styleRaw) {
+function sbToolCompile(cardText, adapterKey, styleRaw, getCard) {
   const api = sbToolApi();
   const bp = api.storyboardFromCard(String(cardText == null ? '' : cardText));
   return api.compilePrompt(String(adapterKey == null ? '' : adapterKey).trim(), bp, {
     stylePack: String(styleRaw == null ? '' : styleRaw),
+    getCard: (typeof getCard === 'function') ? getCard : undefined,
   });
 }
 
@@ -277,7 +283,9 @@ function sbRefusePlan(code, message) {
 /**
  * 生成计划（**纯函数**：不读盘、不落盘、不联网、不写 stdout）。
  * @param {object} api  { storyboardFromCard, compilePrompt }（真源或门禁沙箱，注入式）
- * @param {object} o    { cardText, adapterKey, styleRaw, entryName }
+ * @param {object} o    { cardText, adapterKey, styleRaw, entryName, getCard }
+ *   ★ getCard 同样是**注入**的（纯函数区不摸卡库）：调用方给 `createGleanTools` 里的那个 `getCard`，
+ *     一致性句就会读到卡里的「类型 + 一句话」；不给则照实降级（不静默、不编造）。
  * @returns {{ok:boolean, code:(number|string), message:string, adapter:(object|null), prompt:string,
  *            warnings:string[], usedSlots:string[], ignoredSlots:string[], costNote:string, next:string}}
  * ★ 三条「不许」：不许 ok:true 而 prompt 为空；不许 gen.mode='api' 时假装成功；
@@ -301,6 +309,7 @@ function sbGeneratePlan(api, o) {
   }
   const r = A.compilePrompt(String(opts.adapterKey == null ? '' : opts.adapterKey).trim(), bp, {
     stylePack: String(opts.styleRaw == null ? '' : opts.styleRaw),
+    getCard: (typeof opts.getCard === 'function') ? opts.getCard : undefined,
   });
   const adapter = (r && r.adapter) ? r.adapter : null;
   const warnings = cardWarn.concat(Array.isArray(r && r.warnings) ? r.warnings : []);
@@ -450,6 +459,52 @@ function createGleanTools({ activeLib, settings, diag }) {
       if (picked) return { ok: true, rel: d.rel, cardText: picked };
     }
     return { ok: false, error: '未找到分镜卡「' + want + '」（卡名 = md 里的 `## 卡名` 或独立卡文件名）' };
+  }
+
+  // ---------- v3.0 批 9c（基线 §5.8.1 第 2 条 / D-83）：设定卡查询（工具侧**真读**卡库） ----------
+  /**
+   * 卡名 → 设定卡（给 `compilePrompt` 的一致性句用；契约与 9a 的 `ctx.getCard` 一致：
+   * 返回对象的 `fields` 要有 `typeLabel` / `oneLine`，`sbCardDigest` 就取这两个字段）。
+   * ★ **单一真源**：卡头解析只有一份（renderer.js 的 V3_CARD 区）。本函数只做两件事 ——
+   *   ① 按卡名找到那篇文档；② 把那篇文档切成卡。切卡与卡头解析全部复用 `api.splitCards`
+   *   （它的内部就是那唯一一份解析器），**工具侧不存在第二份卡头解析**。
+   *   （所以本文件里连那个函数名都不出现 —— 包含调用形态 —— 那正是门禁要钉的锚。）
+   * ★ 寻址复用既有实现，不另立匹配规则：① `resolveDoc`（rel / 标题 / 文件名 —— 独立卡 L2 走这条）；
+   *   ② 再扫库找 `## 卡名`（册内卡走这条；扫描按 rel 升序 → 同名卡命中哪一张是确定的）。
+   * ★ 找不到 → `null`（**绝不拿库内随便一张卡凑数**：编一份设定比明说「找不到」坏得多）。
+   * @param {string} name 卡名（引用只写卡名，见基线 §5.1）
+   * @returns {{fields:object, form:string}|null}
+   */
+  function getCard(name) {
+    const want = String(name == null ? '' : name).trim();
+    if (!want) return null;
+    const api = sbTryApi();
+    if (!api || typeof api.splitCards !== 'function') return null;
+    const pickFrom = (raw, rel) => {
+      let list = [];
+      try { list = (api.splitCards(String(raw == null ? '' : raw), rel) || {}).cards || []; } catch (_) { list = []; }
+      for (const c of list) {
+        if (String((c && c.name) || '').trim() !== want) continue;
+        return { fields: Object.assign({}, (c && c.fields) || {}), form: String((c && c.form) || 'none') };
+      }
+      return null;
+    };
+    const hit = resolveDoc(want);
+    if (hit) {
+      const raw = readDoc(hit.rel);
+      if (raw != null) {
+        const one = pickFrom(raw, hit.rel);
+        if (one) return one;
+      }
+    }
+    const docs = listDocs().slice().sort((a, b) => (a.rel < b.rel ? -1 : (a.rel > b.rel ? 1 : 0)));
+    for (const d of docs) {
+      const raw = readDoc(d.rel);
+      if (raw == null) continue;
+      const one = pickFrom(raw, d.rel);
+      if (one) return one;
+    }
+    return null;   // 扫遍全库都没有这张卡 —— 明说找不到，绝不拿别的卡凑数
   }
 
   /** 库级风格包 raw md（`<库>/.glean-templates/<id>.md`）；读不到 → '' + 一句人话 note（绝不静默用空风格） */
@@ -648,6 +703,7 @@ function createGleanTools({ activeLib, settings, diag }) {
             const st = readStyleRaw(args.styleId);
             plan = sbGeneratePlan(sbTryApi(), {
               cardText: found.cardText, adapterKey: adapterKey, styleRaw: st.raw, entryName: rel,
+              getCard: getCard,
             });
             if (st.note) plan.warnings.push(st.note);
             plan.cardRel = found.rel;
@@ -663,7 +719,8 @@ function createGleanTools({ activeLib, settings, diag }) {
   }
 
   // walk / absOf / textResult 留在闭包内，不外露
-  return { toolDefs, callTool, listDocs, readDoc, searchDocs, resolveDoc, diaryEntries, ensureDiary, todayISO, findStoryboardCard };
+  // v3.0 批 9c：getCard 外露 —— 门禁要「真读盘取卡 vs 渲染层沙箱取卡」两侧各编译一次逐字节对表
+  return { toolDefs, callTool, listDocs, readDoc, searchDocs, resolveDoc, diaryEntries, ensureDiary, todayISO, findStoryboardCard, getCard };
 }
 
 // v3.0 批 8c：行动项纯函数另导出（门禁沙箱实跑同一段源码；也便于别处复用同一口径）

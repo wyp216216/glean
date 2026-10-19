@@ -111,10 +111,16 @@ function sbSandbox(src) {
   if (!card || !sb) return null;
   return new Function(card + '\n' + sb + SB_SANDBOX_EXPORTS)();
 }
-function renderSideCompile(api, key) {
+function renderSideCompile(api, key, getCard) {
   const bp = api.storyboardFromCard(CARD_QUOTE);
-  return api.compilePrompt(key, bp, { stylePack: STYLE_RAW });
+  return api.compilePrompt(key, bp, {
+    stylePack: STYLE_RAW,
+    getCard: (typeof getCard === 'function') ? getCard : undefined,
+  });
 }
+// 批 9c：设定卡 fixture（与工具侧读盘的那张**同一段原文**）—— 两侧 getCard 来源不同，输入必须逐字相同
+const CHAR_RAW = ['## 玉玄枢', '> 类型：人物 ｜ 一句话：白衣银发，眉心一点朱砂', '', '### 外貌', '身量清瘦。', ''].join('\n');
+const CHAR_REL = '设定/人物册.md';
 
 // 变异模块加载器：把源码写到 TMP/mods/tools/ 下（renderer.js 拷到 TMP/mods/，工具侧 ../renderer.js 才解析得到）
 const MODS = path.join(TMP, 'mods');
@@ -326,13 +332,27 @@ async function waitFor(fn, ms) {
    * E. ★ 两副本同判：工具侧编译 vs 渲染层编译，逐字节对表
    * ========================================================================== */
   section('E. ★ 两副本同判：工具侧（tools 复用 renderer 标记区）vs 渲染层沙箱，5 个适配器逐字节对表');
+  // ★ 批 9c 前提变更：两侧都注入 getCard（一致性句读到卡里的结构化字段）。
+  //   工具侧的卡**真从盘上读**（createGleanTools 闭包里的 getCard），渲染层侧的卡从**同一段原文**在内存切 ——
+  //   来源不同、输入同一段原文，产出必须逐字节相同；这样「同判」才有意义（不是两边一起降级）。
+  fs.writeFileSync(path.join(LIB, '设定', '人物册.md'), '# 人物册\n\n' + CHAR_RAW, 'utf8');
+  const LIB_TOOLS = GT.createGleanTools({
+    activeLib: () => ({ id: 't', name: 'lib', path: LIB }), settings: null, diag: () => { },
+  });
+  const renderGetCard = (name) => {
+    const want = String(name == null ? '' : name).trim();
+    let list = [];
+    try { list = (API_RENDER.splitCards(CHAR_RAW, CHAR_REL) || {}).cards || []; } catch (_) { list = []; }
+    for (const c of list) if (String((c && c.name) || '').trim() === want) return { fields: c.fields, form: c.form };
+    return null;
+  };
   const rows = [];
   for (const a of API_RENDER.listAdapters()) {
-    const toolSide = GT.sbToolCompile(CARD_QUOTE, a.key, STYLE_RAW);
-    const renderSide = renderSideCompile(API_RENDER, a.key);
+    const toolSide = GT.sbToolCompile(CARD_QUOTE, a.key, STYLE_RAW, LIB_TOOLS.getCard);
+    const renderSide = renderSideCompile(API_RENDER, a.key, renderGetCard);
     rows.push({ key: a.key, same: String(toolSide.text) === String(renderSide.text), len: String(renderSide.text).length });
   }
-  console.log('  ── 实测对表（同一张卡 S01-山巅月下 + 同一份风格包）──');
+  console.log('  ── 实测对表（同一张卡 S01-山巅月下 + 同一份风格包 + 同一张玉玄枢设定卡）──');
   for (const r of rows) console.log('     [' + r.key + '] 逐字节相同=' + r.same + '  长度=' + r.len);
   ok(rows.length === 5 && rows.every((r) => r.same),
     'E1 \u2605\u2605\u2605 5 个适配器两侧编译产物**逐字节相同**（工具侧不是第二真源，是把同一段源码求值了两遍）',
@@ -351,6 +371,13 @@ async function waitFor(fn, ms) {
   ok(/new Function\(card \+ '\\n' \+ pure \+ SB_TOOL_EXPORTS\)\(\)/.test(GT_SRC)
     && /SB_TOOL_RENDERER/.test(GT_SRC),
     'E5 \u2605\u2605\u2605 工具侧取法的实现锚：读 renderer.js → 按标记切片 → new Function 求值（同一份源码）');
+  // 批 9c：新前提下的一致性句 —— 两侧都必须**真读到卡里的字段**（不是两边一起降级后「碰巧相等」）
+  const cardLine = 'Keep 玉玄枢（人物｜白衣银发，眉心一点朱砂）的外貌、服饰与气质 consistent across shots.';
+  const toolCard = GT.sbToolCompile(CARD_QUOTE, 'h3', STYLE_RAW, LIB_TOOLS.getCard);
+  const renderCard = renderSideCompile(API_RENDER, 'h3', renderGetCard);
+  ok(String(toolCard.text).indexOf(cardLine) >= 0 && String(renderCard.text).indexOf(cardLine) >= 0,
+    'E6 \u2605\u2605\u2605 两侧的设定卡都真读到了（一致性句含「人物｜白衣银发，眉心一点朱砂」原文，不是降级成仅角色名）',
+    'tool=' + (String(toolCard.text).indexOf(cardLine) >= 0) + ' render=' + (String(renderCard.text).indexOf(cardLine) >= 0));
 
   /* ==========================================================================
    * F. 渲染层入口三处 + 生成入口 + 通道闭集
@@ -464,8 +491,8 @@ async function waitFor(fn, ms) {
     // G9 零第二份适配器实现
     hasTeeth('E4 工具侧零第二份适配器实现（有人往 tools 里贴一份 compile 就翻红）',
       (s) => !/compile:\s*function sbCompile/.test(s),
-      GT_SRC, repAll(GT_SRC, 'function sbToolCompile(cardText, adapterKey, styleRaw) {',
-        '// 贴回来的第二份实现 compile: function sbCompileH3(bp, ctx) { ... }\nfunction sbToolCompile(cardText, adapterKey, styleRaw) {'));
+      GT_SRC, repAll(GT_SRC, 'function sbToolCompile(cardText, adapterKey, styleRaw, getCard) {',
+        '// 贴回来的第二份实现 compile: function sbCompileH3(bp, ctx) { ... }\nfunction sbToolCompile(cardText, adapterKey, styleRaw, getCard) {'));
 
     // G10 phase call
     hasTeeth('F1 页面发起路径的 phase:\'call\'（改成别的相位名，审批卡就永远不弹）',
