@@ -20321,6 +20321,286 @@ async function openHistoryPanel(rel) {
   await refreshList();
 }
 
+/* V3_DIFF_BEGIN */
+// ==================================================================
+// v3.0 批 8b（REQ-2402 / D-67）：两版对比 —— 行级 LCS + 行内字符级 LCS
+//   D-67 拍板口径：
+//     ① 先做**行级** LCS 找改动行（复用既有 lineDiff()，禁第二套行级实现、禁引 jsdiff）
+//     ② 对每个「改动行对」再做**字符级** LCS 高亮；**中文按字符切（码点级），不按词切**
+//     ③ 纯新增 / 纯删除行整行单色；改动行两侧各自行内双色
+//   本区**零 DOM / 零 IPC / 零 fs / 零 require**（门禁 _check_v3_diff.js 抽取后 new Function 直跑）。
+//   ★ 依赖注入式复用：lineDiff 是本文件模块作用域的函数声明（函数提升），区内直接调用 ——
+//     这不是「第二套 LCS」，而是把行级真源共享给对齐层（门禁 A22 钉「全仓只有一份 lineDiff」）。
+//   不做：三方合并、词级切分、语法高亮（D-67 明确排除）。
+// ==================================================================
+const V3_DIFF_MAX_CHARS = 2000; // 单行字符级 LCS 上限（超限退化整行替换，不赌 O(n·m) 卡死 UI）
+
+// 相邻同类片段合并：DOM 节点数 = 片段数（不合并会「一个字一个 span」，几万字直接拖死渲染）
+function mergeParts(raw) {
+  const out = [];
+  for (let i = 0; i < raw.length; i++) {
+    const p = raw[i];
+    const last = out[out.length - 1];
+    if (last && last.t === p.t) last.s += p.s;
+    else out.push({ t: p.t, s: p.s });
+  }
+  return out;
+}
+
+// 字符级 LCS：按**码点**切（Array.from —— 代理对不被劈开，中文一字一元素 = 「按字符不按词」）
+//   返回 { parts:[{ t:'same'|'del'|'add', s }], degraded }；del = 仅 A 有，add = 仅 B 有
+function diffChars(a, b) {
+  const A = Array.from(String(a == null ? '' : a));
+  const B = Array.from(String(b == null ? '' : b));
+  if (A.length > V3_DIFF_MAX_CHARS || B.length > V3_DIFF_MAX_CHARS) {
+    // 超长行：不赌性能，整行替换（degraded 由 UI 提示「该行过长，按整行替换显示」）
+    return { parts: [{ t: 'del', s: A.join('') }, { t: 'add', s: B.join('') }], degraded: true };
+  }
+  const n = A.length, m = B.length;
+  const dp = [];
+  for (let i = 0; i <= n; i++) dp.push(new Uint16Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      dp[i][j] = A[i] === B[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+  const raw = [];
+  let i = 0, j = 0;
+  while (i < n && j < m) {
+    if (A[i] === B[j]) { raw.push({ t: 'same', s: A[i] }); i++; j++; }
+    else if (dp[i + 1][j] >= dp[i][j + 1]) { raw.push({ t: 'del', s: A[i] }); i++; }
+    else { raw.push({ t: 'add', s: B[j] }); j++; }
+  }
+  while (i < n) raw.push({ t: 'del', s: A[i++] });
+  while (j < m) raw.push({ t: 'add', s: B[j++] });
+  return { parts: mergeParts(raw), degraded: false };
+}
+
+// 行级结果 → 两侧对齐行。row 形状：
+//   same { kind, aNo, bNo, aText, bText, parts:null }
+//   mod  { kind, aNo, bNo, aText, bText, parts, degraded }   ← 两侧都有、行内有字符级高亮
+//   del  { kind, aNo, bNo:null, aText, bText:'' }            ← 只 A 有
+//   add  { kind, aNo:null, bNo, aText:'', bText }
+// 行号口径：两侧**各自**从 1 起计（mod 行两侧各占一个号；缺失侧为 null —— 不许假装对齐）
+function pairDiffRows(rows) {
+  const src = Array.isArray(rows) ? rows : [];
+  const out = [];
+  let aNo = 0, bNo = 0;
+  let k = 0;
+  while (k < src.length) {
+    const cur = src[k] || { t: 'same', s: '' };
+    if (cur.t === 'same') {
+      aNo += 1; bNo += 1;
+      const s0 = String(cur.s == null ? '' : cur.s);
+      out.push({ kind: 'same', aNo: aNo, bNo: bNo, aText: s0, bText: s0, parts: null, degraded: false });
+      k++;
+      continue;
+    }
+    // 改动段：连续 del / add 先收齐，再按序配对成「改动行」，余下的才是纯增 / 纯删
+    const dels = [], adds = [];
+    while (k < src.length && src[k] && src[k].t !== 'same') {
+      if (src[k].t === 'del') dels.push(String(src[k].s == null ? '' : src[k].s));
+      else adds.push(String(src[k].s == null ? '' : src[k].s));
+      k++;
+    }
+    const pairN = Math.min(dels.length, adds.length);
+    for (let x = 0; x < pairN; x++) {
+      aNo++; bNo++;
+      const ch = diffChars(dels[x], adds[x]);
+      out.push({ kind: 'mod', aNo: aNo, bNo: bNo, aText: dels[x], bText: adds[x], parts: ch.parts, degraded: ch.degraded });
+    }
+    for (let x = pairN; x < dels.length; x++) {
+      aNo++;
+      out.push({ kind: 'del', aNo: aNo, bNo: null, aText: dels[x], bText: '', parts: null, degraded: false });
+    }
+    for (let x = pairN; x < adds.length; x++) {
+      bNo++;
+      out.push({ kind: 'add', aNo: null, bNo: bNo, aText: '', bText: adds[x], parts: null, degraded: false });
+    }
+  }
+  return out;
+}
+
+// 文本 → 对齐行（唯一入口：行级 LCS 走既有 lineDiff，不在这里重写一遍）
+function diffTextAligned(aText, bText) {
+  return pairDiffRows(lineDiff(aText, bText));
+}
+
+// 统计（表头文案用；degraded > 0 时 UI 要提示「部分超长行按整行替换显示」）
+function diffStatOf(rows) {
+  const st = { same: 0, mod: 0, add: 0, del: 0, degraded: 0 };
+  const list = Array.isArray(rows) ? rows : [];
+  for (let i = 0; i < list.length; i++) {
+    const r = list[i];
+    if (r && Object.prototype.hasOwnProperty.call(st, r.kind)) st[r.kind] += 1;
+    if (r && r.degraded) st.degraded += 1;
+  }
+  return st;
+}
+/* V3_DIFF_END */
+
+/* V3_TABLE_BEGIN */
+// ==================================================================
+// v3.0 批 8b（REQ-2403 前半 / D-66）：md 表格 ↔ 网格（简单网格编辑的纯函数层）
+//   口径：
+//     ① 表格起始行判定与导出侧 office/mdblocks.TBL_START / isTableSep **同形**：行首（可前置空白）
+//        为 `|`，且第二行必须是 `| --- |` 分隔行 —— 不满足就当普通段落（宁可少认，不猜）。
+//     ② 单元格内 `\|` 是转义（与 mdblocks.splitRow 同一规则；反斜杠本身不转义）。
+//     ③ 网格一律矩形（渲染前按最大列数补空串）；**只处理一张表**（D-66 单表口径，多表不合并）。
+//     ④ 与 xlsx 的关系（UI 文案已写明）：md → xlsx 每表一个工作表；xlsx → md 只取第一个工作表。
+//   本区零 DOM / 零 IPC / 零 fs：门禁 _check_v3_table.js 抽取后 new Function 直跑。
+//   不做（D-66 排除）：公式、单元格样式、合并单元格、多 sheet 切换。
+// ==================================================================
+const TBL_SEP_CELL = ' --- ';
+
+// 单元格 → md 片段：换行压成空格（否则一行数据变两行、表格散架）+ 管道符转义（否则多裂一列）
+function tblEscCell(v) {
+  return String(v == null ? '' : v).replace(/\r?\n/g, ' ').trim().replace(/\|/g, '\\|');
+}
+
+// md 行 → 单元格数组（按未转义 `|` 切，去掉首尾空段，`\|` 还原成 |）
+function tblSplitRow(line) {
+  const s = String(line == null ? '' : line).trim();
+  const body = s.replace(/^\|/, '').replace(/\|$/, '');
+  const cells = [];
+  let cur = '';
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i];
+    if (ch === '\\' && body[i + 1] === '|') { cur += '|'; i++; continue; }
+    if (ch === '|') { cells.push(cur.trim()); cur = ''; continue; }
+    cur += ch;
+  }
+  cells.push(cur.trim());
+  return cells;
+}
+
+// 单元格数组 → md 行
+function tblJoinRow(cells) {
+  const list = (Array.isArray(cells) ? cells : []).map((c) => tblEscCell(c));
+  return '| ' + list.join(' | ') + ' |';
+}
+
+// 分隔行判定（与 office/mdblocks.isTableSep 同规则，两处必须同形）
+function tblIsSep(line) {
+  const s = String(line == null ? '' : line);
+  return /^\s*\|?[\s:-]*-[\s:-]*\|/.test(s) && /^\s*\|?[\s:|-]+\|?\s*$/.test(s);
+}
+
+// 网格归一为矩形（空网格 → 1×1，保证渲染结果永远是合法表格）
+function tblNorm(rows) {
+  const src = (Array.isArray(rows) && rows.length) ? rows : [['']];
+  let w = 1;
+  for (let i = 0; i < src.length; i++) {
+    const n = Array.isArray(src[i]) ? src[i].length : 1;
+    if (n > w) w = n;
+  }
+  const out = [];
+  for (let i = 0; i < src.length; i++) {
+    const a = Array.isArray(src[i]) ? src[i].slice() : [src[i]];
+    while (a.length < w) a.push('');
+    const line = [];
+    for (let j = 0; j < a.length; j++) line.push(String(a[j] == null ? '' : a[j]));
+    out.push(line);
+  }
+  return out;
+}
+
+// 网格 → md 表格文本（第 0 行当表头，分隔行由渲染时生成，不进数据）
+function tblRender(rows) {
+  const g = tblNorm(rows);
+  const w = (g[0] || []).length || 1;
+  const out = [tblJoinRow(g[0] || [''])];
+  const sep = [];
+  for (let i = 0; i < w; i++) sep.push(TBL_SEP_CELL);
+  out.push('|' + sep.join('|') + '|');
+  for (let i = 1; i < g.length; i++) out.push(tblJoinRow(g[i]));
+  return out.join('\n');
+}
+
+// 全文里所有表格块（rows 已归一为矩形）
+function tblFindAll(text) {
+  const lines = String(text == null ? '' : text).replace(/\r\n?/g, '\n').split('\n');
+  const out = [];
+  let i = 0;
+  while (i < lines.length) {
+    if (/^\s*\|/.test(lines[i]) && i + 1 < lines.length && tblIsSep(lines[i + 1])) {
+      const start = i;
+      const rows = [tblSplitRow(lines[i])];
+      i += 2;
+      while (i < lines.length && /^\s*\|/.test(lines[i])) { rows.push(tblSplitRow(lines[i])); i++; }
+      out.push({ start: start, end: i - 1, rows: tblNorm(rows) });
+      continue;
+    }
+    i++;
+  }
+  return out;
+}
+
+// 光标所在的那一张表（**只给一张**：D-66 不合并多表；不在表内 → ok:false，不跨表猜）
+function tblFindAt(text, lineIdx) {
+  const all = tblFindAll(text);
+  const ln = Number(lineIdx);
+  for (let i = 0; i < all.length; i++) {
+    const b = all[i];
+    if (ln >= b.start && ln <= b.end) return { ok: true, start: b.start, end: b.end, rows: b.rows };
+  }
+  return { ok: false, reason: 'none', start: -1, end: -1, rows: [] };
+}
+
+// 用新网格替换 [start, end] 行区间；**只动这几行**，其余行逐字不变；保留原文换行符（CRLF 不被洗成 LF）
+function tblReplaceInText(text, start, end, rows) {
+  const src = String(text == null ? '' : text);
+  const eol = /\r\n/.test(src) ? '\r\n' : '\n';
+  const lines = src.split(/\r?\n/);
+  const block = tblRender(rows).split('\n');
+  const s = Math.max(0, Math.min(Number(start) || 0, lines.length));
+  const e = Math.max(s, Math.min(Number(end) || 0, lines.length - 1));
+  return lines.slice(0, s).concat(block, lines.slice(e + 1)).join(eol);
+}
+
+// ---- 网格编辑（全部返回新网格，绝不改入参：面板取消时原表格必须原样）----
+function tblSetCell(rows, r, c, v) {
+  const g = tblNorm(rows);
+  const ri = Number(r), ci = Number(c);
+  if (g[ri] && ci >= 0 && ci < g[ri].length) g[ri][ci] = String(v == null ? '' : v);
+  return g;
+}
+function tblInsertRow(rows, at) {
+  const g = tblNorm(rows);
+  const w = (g[0] || []).length || 1;
+  const n = Number.isFinite(Number(at)) ? Number(at) : 1;
+  const i = Math.max(1, Math.min(n, g.length)); // 表头恒在第 0 行：插入位置不得越过它
+  const blank = [];
+  for (let k = 0; k < w; k++) blank.push('');
+  g.splice(i, 0, blank);
+  return g;
+}
+function tblDelRow(rows, at) {
+  const g = tblNorm(rows);
+  if (g.length <= 1) return g; // 只剩表头时不再删（0 行表不是表格）
+  const n = Number.isFinite(Number(at)) ? Number(at) : 1;
+  g.splice(Math.max(1, Math.min(n, g.length - 1)), 1);
+  return g;
+}
+function tblInsertCol(rows, at) {
+  const g = tblNorm(rows);
+  const w = (g[0] || []).length || 1;
+  const n = Number.isFinite(Number(at)) ? Number(at) : w;
+  const i = Math.max(0, Math.min(n, w));
+  for (let k = 0; k < g.length; k++) g[k].splice(i, 0, '');
+  return g;
+}
+function tblDelCol(rows, at) {
+  const g = tblNorm(rows);
+  const w = (g[0] || []).length || 1;
+  if (w <= 1) return g; // 至少留一列
+  const n = Number.isFinite(Number(at)) ? Number(at) : w - 1;
+  const i = Math.max(0, Math.min(n, w - 1));
+  for (let k = 0; k < g.length; k++) g[k].splice(i, 1);
+  return g;
+}
+/* V3_TABLE_END */
+
 // ===== 启动 =====
 (async function init() {
   settings = await window.api.getSettings();
