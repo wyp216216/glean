@@ -5870,6 +5870,152 @@ function enhanceMdVideo(root) {
   }
 }
 
+// ===== v3.0 批 9b-2（REQ-2507）：分镜卡「产出」区的「生成提示词」入口 =====
+// 形态：`### 产出` 标题下面插一条工具条（适配器下拉 + 生成按钮 + 成本提示一句话）。
+// ★ 为什么在渲染层做 DOM 增强，而不是改 main.js 的 renderMarkdown：
+//   渲染产物是**四链路共用**（阅读 / 编辑预览 / 导出 HTML / 导出 PDF）。把交互按钮塞进渲染产物会
+//   同时污染导出物（导出的 HTML 与 PDF 里会印着一个点了没反应的按钮）。渲染层增强只在有 DOM 的
+//   两个视图里生效，导出链路一个字节都不动。
+// ★ 分镜名从 DOM 标题取：`### 产出` 属于**最近的前一个 `#`/`##`**（分镜卡里 `##` 是卡边界）。
+// ★ 执行走 runPageTool（全页唯一的页面发起工具执行入口）：它临时接管 ai:tool 路由，
+//   审批卡的 await 事件才不会被丢弃。**这里不许自己碰 aiToolHandler / 不许自己 aiToolResetRound()**
+//   （接管代码只此一处，_check_v213_toolui A3 把复位调用数钉成 4）。
+// ★ CSP 无 'unsafe-inline'：全 addEventListener，一个内联 handler 都不写。
+
+/** 扫出预览/阅读区里所有「产出」子段标题 → [{ head, name }]（name = 所属分镜卡名） */
+function sbOutputEntries(root) {
+  if (!root || !root.querySelectorAll) return [];
+  const heads = root.querySelectorAll('h1, h2, h3, h4, h5, h6');
+  const out = [];
+  let card = '';
+  for (let i = 0; i < heads.length; i++) {
+    const h = heads[i];
+    const text = String(h.textContent || '').trim();
+    const lv = Number(String(h.tagName || '').replace(/[^0-9]/g, '')) || 6;
+    if (lv <= 2) { card = text; continue; }        // `#` / `##` = 卡边界（卡名）
+    if (text === SB_OUTPUT_HEAD && card) out.push({ head: h, name: card });
+  }
+  return out;
+}
+
+/** 生成工具条（适配器下拉 + 按钮 + 成本提示）：一个 `### 产出` 一条 */
+function sbGenerateBar(name) {
+  const bar = document.createElement('div');
+  bar.className = 'sb-gen';
+  const sel = document.createElement('select');
+  sel.className = 'sb-gen-adapter';
+  sel.setAttribute('aria-label', '选择平台适配器');
+  for (const a of listAdapters()) {
+    const o = document.createElement('option');
+    o.value = a.key;
+    o.textContent = a.label;
+    if (a.gen && a.gen.mode === 'copy') o.textContent += '（复制提示词）';
+    sel.appendChild(o);
+  }
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'sb-gen-btn';
+  btn.textContent = '生成提示词';
+  const hint = document.createElement('span');
+  hint.className = 'sb-gen-hint';
+  hint.textContent = '会先弹审批卡；本步只编译提示词，不产生费用';
+  btn.addEventListener('click', () => {
+    if (btn.disabled) return;
+    btn.disabled = true;
+    btn.textContent = '等待审批…';
+    const reset = () => { btn.disabled = false; btn.textContent = '生成提示词'; };
+    runPageTool(
+      () => (window.api && typeof window.api.storyboardEnsureDir === 'function')
+        ? window.api.storyboardEnsureDir({ libId: activeLibId, rel: name, adapter: sel.value })
+        : Promise.resolve(null),
+      (r) => {
+        reset();
+        if (!r) { toast('生成失败：没有拿到返回（接口未就绪）', true); return; }
+        if (r.denied) { toast('已取消生成（未获得授权，未创建目录）'); return; }
+        const gen = (r.data && r.data.generate) || null;
+        if (!r.ok || !gen) { toast('生成失败：' + ((r && r.message) || '未知原因'), true); return; }
+        if (!gen.ok) {
+          // 能力边界（裁决 B9-7）照实说：不要伪装成「失败了请重试」，那是另一种撒谎
+          if (gen.code === 'NOT_IMPLEMENTED') {
+            toast('该平台的 API 接入尚未实现：本版只提供提示词编译（未产生任何费用）', true);
+            return;
+          }
+          toast('生成失败：' + (gen.message || '未知原因'), true);
+          return;
+        }
+        sbShowPrompt(name, gen);
+      },
+      (err) => { reset(); toast('生成失败：' + ((err && err.message) || err), true); }
+    );
+  });
+  bar.appendChild(sel);
+  bar.appendChild(btn);
+  bar.appendChild(hint);
+  return bar;
+}
+
+/** 提示词弹层：可读、可复制、成本与下一步原样呈现（成本说明是 REQ-2507 的验收项，不许在这里删） */
+function sbShowPrompt(name, gen) {
+  const wrap = document.createElement('div');
+  wrap.className = 'sb-prompt';
+  const ta = document.createElement('textarea');
+  ta.className = 'sb-prompt-text';
+  ta.readOnly = true;
+  ta.rows = 12;
+  ta.spellcheck = false;
+  ta.value = String((gen && gen.prompt) || '');
+  wrap.appendChild(ta);
+  const cost = document.createElement('div');
+  cost.className = 'sb-prompt-note';
+  cost.textContent = '成本：' + String((gen && gen.costNote) || '（工具未返回成本说明）');
+  wrap.appendChild(cost);
+  if (gen && gen.next) {
+    const nx = document.createElement('div');
+    nx.className = 'sb-prompt-note';
+    nx.textContent = '下一步：' + String(gen.next);
+    wrap.appendChild(nx);
+  }
+  if (gen && Array.isArray(gen.warnings) && gen.warnings.length) {
+    const ul = document.createElement('ul');
+    ul.className = 'sb-prompt-warn';
+    for (const w of gen.warnings) {
+      const li = document.createElement('li');
+      li.textContent = String(w);
+      ul.appendChild(li);
+    }
+    wrap.appendChild(ul);
+  }
+  const bar = document.createElement('div');
+  bar.className = 'sb-prompt-bar';
+  const copy = document.createElement('button');
+  copy.type = 'button';
+  copy.className = 'sb-prompt-copy';
+  copy.textContent = '复制提示词';
+  copy.addEventListener('click', () => {
+    // preload 里只有 officeClipboardHtml（且是**读**），没有写剪贴板通道 → 走选区 + execCommand。
+    // 失败就给「手动全选」的明确指引，绝不假装已复制（假的成功比失败更浪费时间）。
+    let ok = false;
+    try { ta.focus(); ta.select(); ok = document.execCommand('copy'); } catch (_) { ok = false; }
+    toast(ok ? '提示词已复制' : '复制失败：请手动全选（Ctrl/⌘ + A）后复制', !ok);
+  });
+  bar.appendChild(copy);
+  wrap.appendChild(bar);
+  openModal({ title: '生成提示词 · ' + (name || '分镜'), body: wrap, hideOk: true, cancelText: '关闭', wide: true });
+  try { ta.focus(); } catch (_) { }
+}
+
+/** 增强入口（幂等）：给每个「产出」标题后插一条工具条 */
+function enhanceSbGenerate(root) {
+  let entries = [];
+  try { entries = sbOutputEntries(root); } catch (_) { entries = []; }
+  for (const one of entries) {
+    const h = one.head;
+    if (h.dataset && h.dataset.sbGenBound === '1') continue;
+    if (h.dataset) h.dataset.sbGenBound = '1';
+    try { h.parentNode.insertBefore(sbGenerateBar(one.name), h.nextSibling); } catch (_) { /* 结构异常不影响正文 */ }
+  }
+}
+
 async function renderPreview() {
   if (document.body.dataset.preview !== 'on') return;
   const seq = ++previewSeq;
@@ -5896,6 +6042,8 @@ async function renderPreview() {
   enhanceMermaid(previewPaneEl);
   // v3.0 批 9b-1（REQ-2506）：素材视频的失败提示 / 系统播放器兜底（幂等，可与 mermaid 增强共存）
   enhanceMdVideo(previewPaneEl);
+  // v3.0 批 9b-2（REQ-2507）：分镜卡「产出」区的「生成提示词」入口（幂等）
+  enhanceSbGenerate(previewPaneEl);
   buildPreviewMap();
   previewSyncLock = 0;
   syncPreviewFromEditor(true); // 渲染后按编辑器位置重新对齐
@@ -8907,6 +9055,8 @@ async function renderCurrent() {
     if (res.ok) enhanceMermaid(contentEl);
     // v3.0 批 9b-1（REQ-2506）：阅读态素材视频的失败提示 / 系统播放器兜底
     if (res.ok) enhanceMdVideo(contentEl);
+    // v3.0 批 9b-2（REQ-2507）：阅读态「产出」区的生成入口（同一套增强，导出链路不受影响）
+    if (res.ok) enhanceSbGenerate(contentEl);
     // v2.3 B3：标题/正文级联淡入（§15.2.3）——>1MB 或 800ms 内连续切换时不挂 .doc-enter（取消条件渲染层判断）
     const docTitle = contentEl.querySelector('h1');
     if (docTitle) docTitle.classList.add('doc-title');
