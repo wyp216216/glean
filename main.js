@@ -2894,7 +2894,10 @@ function bootstrap() {
     // 挂载失败只降级（Office 导入不可用），绝不阻塞窗口创建与任何文件读写。
     try {
       officeMod = require('./office/index').register(ipcMain, officeCtx());
-      diag('office 模块已挂载（3 通道：导入/转换/外部打开）');
+      // ★ 批 8d 订正：批 5 给 office/index.js 加了 office:export 与 office:clipboardHtml（3 → 5），
+      //   串没跟，三批没人发现 —— 因为 _check_v219_diag.js 的 MODS 表里从来没有 office
+      //   （novel 当初同一个漏网户，补表才抓住）。现已纳入 MODS，本串与模块活代码计数由 §A 自动对账。
+      diag('office 模块已挂载（5 通道：import / convert / openExternal / export / clipboardHtml）');
     } catch (err) {
       diag('office 模块挂载失败（Office 导入不可用）: ' + (err && err.message));
     }
