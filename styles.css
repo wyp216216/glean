@@ -5668,3 +5668,21 @@ body.scene-switch-fade #sidebar, body.scene-switch-fade #activity-rail { animati
 .rp-empty-go { margin-top: 6px; padding: 2px 8px; font-size: 11px; color: var(--text);
   background: var(--panel); border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
 .rp-empty-go:hover { border-color: var(--accent); }
+
+/* ===== v3.0 批 9b-1（REQ-2506）：素材视频预览（md 内嵌本地 <video>）=====
+   来源：main.js renderMarkdown 的 image() 对 `素材/` 顶层目录下 mp4/webm/mov 产出
+     <figure class="md-video"><video …></video><figcaption>?<div class="md-video-fb" hidden>
+   口径：
+     · 尺寸随正文栏宽（不写死像素 —— 正文栏宽随版式/字号档变，写死会在窄栏溢出）；
+     · 色值全走变量表（--line / --text-dim / --danger / --danger-bg / --panel / --accent），零字面色值；
+     · 失败提示默认 hidden，由渲染层 enhanceMdVideo() 在 video 的 error 事件里显形（可见失败，不静默黑框）。 */
+.md-video { margin: 14px 0; }
+.md-video video { display: block; width: 100%; max-width: 720px; border-radius: 8px; border: 1px solid var(--line); }
+.md-video-cap { margin-top: 6px; font-size: 12px; color: var(--text-dim); }
+.md-video-fb { margin-top: 8px; padding: 8px 10px; font-size: 12px; line-height: 1.7;
+  color: var(--text-dim); background: var(--danger-bg); border: 1px solid var(--danger); border-radius: 6px; }
+/* ★ 显式钉住：本块会按需显隐，若将来有人给它加 display 声明，hidden 属性就会被覆盖掉 */
+.md-video-fb[hidden] { display: none; }
+.md-video-open { margin-left: 6px; padding: 2px 8px; font-size: 12px; cursor: pointer;
+  color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
+.md-video-open:hover { border-color: var(--accent); }

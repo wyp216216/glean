@@ -5716,6 +5716,59 @@ function enhanceMermaid(root) {
   }
 }
 
+// ===== v3.0 批 9b-1（REQ-2506）：素材视频预览增强 =====
+// 主进程 renderMarkdown 把 `素材/` 顶层目录下的 mp4/webm/mov 直接渲染成
+//   <figure class="md-video"><video controls preload="metadata" src="file:///…">…
+//   <div class="md-video-fb" hidden>…失败提示 + 用系统播放器打开</div></figure>
+// 本函数只做两件纯 DOM 的事（零 fs / 零路径拼接，IO 一律回主进程）：
+//   ① video 的 error → 把失败提示**显形**（产品要求：播不了要有可见提示，不是静默黑框）；
+//      loadedmetadata / canplay → 收起提示（同一个块被重复增强时幂等）。
+//   ② 「用系统播放器打开」→ 既有 storyboard:openOutput 通道（渲染层不自己拼库内路径、
+//      不自己起 shell：那会绕过 safeJoin 收口与 host 的审批闸门）。
+// ★ CSP 无 'unsafe-inline'：这里一个内联 handler 都没有，全 addEventListener。
+/** `素材/S01-山巅月下/clip.mp4` → { entry:'S01-山巅月下', name:'clip.mp4' }；不是素材两段路径 → null */
+function sbVideoSplitRel(rel) {
+  const segs = String(rel || '').split('/').filter(Boolean);
+  if (segs.length < 3) return null;
+  if (segs[0] !== '素材') return null;
+  return { entry: segs[segs.length - 2], name: segs[segs.length - 1] };
+}
+
+function enhanceMdVideo(root) {
+  if (!root || !root.querySelectorAll) return;
+  const figs = root.querySelectorAll('figure.md-video');
+  for (let i = 0; i < figs.length; i++) {
+    const fig = figs[i];
+    const video = fig.querySelector('video');
+    const fb = fig.querySelector('.md-video-fb');
+    if (!video || !fb) continue;
+    const showFb = () => { try { fb.hidden = false; } catch (_) { } };
+    const hideFb = () => { try { fb.hidden = true; } catch (_) { } };
+    if (video.dataset && video.dataset.mdVideoBound !== '1') {
+      video.dataset.mdVideoBound = '1';
+      video.addEventListener('error', showFb);
+      video.addEventListener('stalled', showFb);
+      video.addEventListener('loadedmetadata', hideFb);
+      video.addEventListener('canplay', hideFb);
+    }
+    // 增强挂载前就已经失败（error 事件早于监听器）：补一次即时判定
+    if (video.error) showFb();
+    const btn = fig.querySelector('.md-video-open');
+    if (btn && btn.dataset && btn.dataset.mdVideoBound !== '1') {
+      btn.dataset.mdVideoBound = '1';
+      btn.addEventListener('click', async () => {
+        const info = sbVideoSplitRel(btn.getAttribute('data-md-video-src'));
+        if (!info) { toast('素材路径不合法，无法定位文件', true); return; }
+        let r = null;
+        try {
+          r = await window.api.storyboardOpenOutput({ libId: activeLibId, rel: info.entry, name: info.name });
+        } catch (e) { r = { ok: false, message: (e && e.message) || String(e) }; }
+        if (!r || !r.ok) toast('打开失败：' + ((r && r.message) || '未知错误'), true);
+      });
+    }
+  }
+}
+
 async function renderPreview() {
   if (document.body.dataset.preview !== 'on') return;
   const seq = ++previewSeq;
@@ -5740,6 +5793,8 @@ async function renderPreview() {
   previewPaneEl.innerHTML = html;
   // v2.13：mermaid 图/码增强（须在 buildPreviewMap 之前——增强同步完成块结构包裹，映射才拿到稳定块）
   enhanceMermaid(previewPaneEl);
+  // v3.0 批 9b-1（REQ-2506）：素材视频的失败提示 / 系统播放器兜底（幂等，可与 mermaid 增强共存）
+  enhanceMdVideo(previewPaneEl);
   buildPreviewMap();
   previewSyncLock = 0;
   syncPreviewFromEditor(true); // 渲染后按编辑器位置重新对齐
@@ -8749,6 +8804,8 @@ async function renderCurrent() {
     contentEl.innerHTML = res.ok ? res.html : '<p>读取失败：' + res.error + '</p>';
     // v2.13：阅读态 mermaid 图/码增强（与预览态同一套 enhanceMermaid；失败回退到码视图）
     if (res.ok) enhanceMermaid(contentEl);
+    // v3.0 批 9b-1（REQ-2506）：阅读态素材视频的失败提示 / 系统播放器兜底
+    if (res.ok) enhanceMdVideo(contentEl);
     // v2.3 B3：标题/正文级联淡入（§15.2.3）——>1MB 或 800ms 内连续切换时不挂 .doc-enter（取消条件渲染层判断）
     const docTitle = contentEl.querySelector('h1');
     if (docTitle) docTitle.classList.add('doc-title');

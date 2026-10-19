@@ -31,6 +31,14 @@ const statsAgg = require('./db/stats');
 // 本模块只做「解析 + 三层合并 + 渲染」，磁盘写入 / ensureDir / 后缀保留等 IO 语义仍留在下方 handler。
 const templatesEngine = require('./templates');
 
+// ---------- v3.0 批 9b-1（REQ-2506）：素材目录判据（唯一真源）----------
+// 只取**纯函数**（storyboard/index.js 顶层零 IO 副作用：只 require fs/path/sync-errors），
+// 供两处共用同一份「顶层 `素材/` 前缀」判据：
+//   ① renderMarkdown 的 image() → 素材下 mp4/webm/mov 渲染成 <video>；
+//   ② sync/git-engine.js 的 collectChanges() → 跳过素材目录（那里自己 require）。
+// 不允许在此另写一套前缀判定（两份真源必然漂移；`正文/素材.txt` 就是漂移的典型受害者）。
+const { isMaterialRel } = require('./storyboard/index');
+
 // ---------- v2.14 M3：文档版本快照（history/ 模块）----------
 // 模块级引用：app.whenReady() 里 register 赋值，file:write 里判空后调 autoSnapshot
 // （未挂载时保存照常工作）；4 条通道全在 history/index.js 内注册 → main.js handle 计数不变。
@@ -1392,6 +1400,29 @@ function bootstrap() {
         const segs = String(rel).replace(/\\/g, '/').split('/').filter(Boolean).map(encodeURIComponent);
         return 'file:///' + base + '/' + segs.join('/');
       };
+      // ---------- v3.0 批 9b-1（REQ-2506）：素材视频预览 ----------
+      // 只在 `素材/` **顶层目录**下的 mp4/webm/mov 走 <video>（判据复用 storyboard 导出的 isMaterialRel，
+      //   与 sync/git-engine 的 git 过滤同一份真源；`正文/素材.txt` 这类名字含「素材」的普通文档不受影响）。
+      // ★ 为什么可以 file:// 直连、不像图片那样转 dataURL：
+      //   真机实测（隔离 --user-data-dir + CDP Runtime.evaluate 读 video 状态，Electron 33 / Windows）：
+      //     · 当前 CSP（`default-src 'self'`，无 media-src）下 media 回落 default-src → **已放行** file: 媒体；
+      //     · 同目录相对路径与**跨目录绝对 file:// 路径（含中文目录）** 均 readyState=4、error=null、
+      //       securitypolicyviolation 0 条；加 `media-src 'self'` 前后结果一致（故不新增 media-src 指令）。
+      //   → 直连可行；而 dataURL 对几十 MB 视频会直接爆内存（图片几百 KB 无所谓），这是两者的分界。
+      const SB_VIDEO_EXT_RE = /\.(mp4|webm|mov)$/i;
+      const sbVideoHtml = (src, relFromRoot, alt, title) => {
+        const cap = String(alt || title || '').trim();
+        // 播不了的**可见**提示：<div hidden> 由渲染层 enhanceMdVideo() 在 error 事件里显形
+        //   （CSP 无 'unsafe-inline' → 一个内联 onerror 都不许写，只能 addEventListener）。
+        //   提示里带「用系统播放器打开」按钮：那才是唯一真能看的兜底路径（走 storyboard:openOutput）。
+        return '<figure class="md-video" data-md-video="1">'
+          + '<video controls preload="metadata" playsinline src="' + escAttr(src) + '"'
+          + ' data-md-video-src="' + escAttr(relFromRoot) + '"></video>'
+          + (cap ? '<figcaption class="md-video-cap">' + escAttr(cap) + '</figcaption>' : '')
+          + '<div class="md-video-fb" hidden>视频播不了：当前内核不支持该编码，或文件正被占用 / 已移动。'
+          + '<button type="button" class="md-video-open" data-md-video-src="' + escAttr(relFromRoot) + '">用系统播放器打开</button>'
+          + '</div></figure>';
+      };
       // v2.15 批2 KaTeX：数学公式（行内 $…$ / 块级 $$…$$）→ 主进程 marked 扩展，产出**已渲染好的 KaTeX HTML**，
       //   故阅读态 / 编辑分屏预览 / 导出 HTML / 导出 PDF 四条链路（共用本 renderMarkdown）同时生效，
       //   且导出物**只需 CSS、不需 JS**。资源：主进程 require('katex')（与 marked / highlight.js 同级，主进程允许 npm 依赖）。
@@ -1524,20 +1555,30 @@ function bootstrap() {
             else { href = arguments[0]; title = arguments[1]; alt = arguments[2]; }
             const raw = String(href == null ? '' : href);
             let src = raw;
+            let relFromRoot = ''; // 库根相对路径（仅「库内相对路径且未越界」才有值；`../` 逃出库根时留空）
             if (isLibRelImg(raw)) {
               try {
                 const lib = activeLib();
                 if (lib && lib.path && fs.existsSync(lib.path)) {
                   const d = docRel ? path.posix.dirname(String(docRel).replace(/\\/g, '/')) : '';
-                  let relFromRoot = (d && d !== '.') ? d + '/' + raw : raw;
-                  relFromRoot = path.posix.normalize(relFromRoot); // 折叠 ./ 与 ../
-                  if (!relFromRoot.startsWith('..')) src = toFileUrl(lib.path, relFromRoot);
+                  let relFromRootCalc = (d && d !== '.') ? d + '/' + raw : raw;
+                  relFromRootCalc = path.posix.normalize(relFromRootCalc); // 折叠 ./ 与 ../
+                  if (!relFromRootCalc.startsWith('..')) {
+                    relFromRoot = relFromRootCalc;
+                    src = toFileUrl(lib.path, relFromRootCalc);
+                  }
                   // 逃出库根 → 保持 src = raw（不拼 file://）
                 }
-              } catch (_) { src = raw; }
+              } catch (_) { src = raw; relFromRoot = ''; }
             }
             const t = title == null ? '' : String(title);
             const a = alt == null ? '' : String(alt);
+            // v3.0 批 9b-1（REQ-2506）：`素材/` 顶层目录下的视频 → 本地 <video>（图片位就此让开）
+            //   判据用**库根相对路径**（不是 raw）：文档在 `分镜/` 子目录里时 md 常写 `../素材/S01/clip.mp4`，
+            //   按 raw 判会漏；归一后再判顶层前缀，与 git 过滤口径完全一致。
+            if (relFromRoot && isMaterialRel(relFromRoot) && SB_VIDEO_EXT_RE.test(relFromRoot)) {
+              return sbVideoHtml(src, relFromRoot, a, t);
+            }
             return '<img src="' + escAttr(src) + '" alt="' + escAttr(a) + '"' + (t ? ' title="' + escAttr(t) + '"' : '') + '>';
           },
         } : undefined,
