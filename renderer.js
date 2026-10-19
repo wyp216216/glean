@@ -10932,7 +10932,32 @@ const AI_TOOL_RISK_LEVELS = ['read', 'write', 'network', 'danger'];
 function aiToolRiskLevel(sideEffect) {
   return (AI_TOOL_RISK_LEVELS.indexOf(sideEffect) >= 0) ? sideEffect : 'danger';
 }
-function aiToolRiskMeta(sideEffect, args) {
+// —— v3.0 批 9c：按**工具 id** 的 danger 徽标覆盖表（只登记确证「文案说错档」的工具，不预置其他条目）——
+// 为什么需要：danger 档的**通用**徽标（见下面 aiToolRiskMeta 的兜底）说的是「可能删除文件或执行系统命令」，
+//   而 glean.storyboard_generate 只编译文本：不删文件、不执行命令、也不调平台（调用链本版未实现）。
+//   让用户看到「可能删除文件」有两处坏处：① 用户被吓住不敢用；② 以后真出现删文件工具时，这句话已经贬值。
+// 纪律三条：
+//   ① **通用兜底一个字节都不许动** —— _check_v213_toolui.js D8 与 _probe_v213_toolui.js 逐字钉着它；
+//   ② 取文案时**先查本表、再走通用兜底**（未命中必须原样返回通用文案，不许「差不多」）；
+//   ③ 本表只登记下面这一条，**不许顺手替别的工具编文案**（别的工具先把 summary 说清再说）。
+const TOOL_RISK_BADGE_OVERRIDE = {
+  'glean.storyboard_generate': '计费操作 · 会联网，可能产生费用',
+};
+/** 覆盖表查询：命中返回该工具自己的徽标文案，未命中返回 ''（= 走通用兜底，绝不返回一个猜的文案） */
+function aiToolBadgeOverride(toolId) {
+  const k = String(toolId == null ? '' : toolId).trim();
+  if (!k) return '';
+  return Object.prototype.hasOwnProperty.call(TOOL_RISK_BADGE_OVERRIDE, k)
+    ? TOOL_RISK_BADGE_OVERRIDE[k] : '';
+}
+/**
+ * 风险级 → UI 展示（§C3：后端 4 级 read/write/network/danger；未知 / 缺级兜底 danger 最严）。
+ * @param {string} sideEffect 档位
+ * @param {object} args       参数（影响数 / 外发域名从这里取）
+ * @param {string} [toolId]   工具 id（如 'glean.storyboard_generate'）——**只用于查覆盖表**；
+ *   缺省或未命中 → 通用文案，与 v2.13 逐字一致（既有两参调用点行为零变化）。
+ */
+function aiToolRiskMeta(sideEffect, args, toolId) {
   const lv = aiToolRiskLevel(sideEffect);
   const nTxt = aiToolImpactText(args);
   if (lv === 'read') {
@@ -10967,9 +10992,10 @@ function aiToolRiskMeta(sideEffect, args) {
       impact: (writes ? ('将修改 ' + nTxt + ' 个文件 · ') : '') + '外发至 ' + (dom || '未知域名'),
     };
   }
+  const override = aiToolBadgeOverride(toolId);
   return {
     level: 'danger', tone: 'danger', icon: '⛔',
-    badge: '危险操作 · 可能删除文件或执行系统命令',
+    badge: override || '危险操作 · 可能删除文件或执行系统命令',
     impact: '高危：命令 / 目标路径 / 外发域名见下方参数',
   };
 }
@@ -12324,7 +12350,11 @@ function approveOpen(card, d) {
   const box = approveMaskEl.querySelector('#approve-box');
   const policy = (d && d.policy) || {};
   const args = (d && d.args && typeof d.args === 'object') ? d.args : (card.args || {});
-  const risk = aiToolRiskMeta(policy.sideEffect, args);
+  // v3.0 批 9c：把**工具 id** 一并交给风险展示 —— 覆盖表按 id 登记（wire 名在事件里，id 在元数据表里）。
+  //   ★ 取不到元数据（catalog 尚未落地 / 条目缺失）→ toolId 为空 → 走通用兜底，绝不按 wire 名反猜 id。
+  const tmeta = aiToolMetaLookup(card.name, card.parts);
+  const toolId = (tmeta && typeof tmeta.id === 'string') ? tmeta.id : '';
+  const risk = aiToolRiskMeta(policy.sideEffect, args, toolId);
   approveState = {
     id: card.id,
     card: card,
