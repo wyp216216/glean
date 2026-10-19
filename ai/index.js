@@ -306,7 +306,10 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
 
   // ---------- v2.13 M1.2：MCP 服务端（Glean 作为 MCP Server，④ §6.2/§6.3） ----------
   // 工具真源在 tools/glean-tools.js。唯一写入口 append_diary → sideEffect 'write'，其余 'read'。
-  const MCP_TOOL_SIDE_EFFECT = { append_diary: 'write' };
+  // v3.0 批 9b-2（REQ-2507）：storyboard_generate 声明为 'danger' —— 与 GUI 注册表同一档位，
+  //   不谎报成 'read'。**MCP 外部客户端路径只能「编译提示词」**（不联网、不计费、不写盘），
+  //   故暴露本身无风险；danger 档约束的是 GUI 那条审批粒度（每次都要点头），两者不冲突。
+  const MCP_TOOL_SIDE_EFFECT = { append_diary: 'write', storyboard_generate: 'danger' };
   function mcpCatalog() {
     const gt = createGleanTools({ activeLib, settings: null, diag });
     return gt.toolDefs().map((t) => ({
@@ -588,6 +591,51 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
           const out = gt.callTool('meeting_extract_actions', args || {});
           if (out == null) return { content: [{ type: 'text', text: '工具未实现：meeting_extract_actions' }] };
           return { content: out.content };
+        },
+      });
+    }
+    // v3.0 批 9b-2（REQ-2507）：分镜卡 → 平台提示词的**生成入口**（第三条显式注册）。
+    //   ★ sideEffect 'danger'（裁决 B9-6）：联网 + 计费比普通 network 更重 → approvalGate 经
+    //     effectiveDecision 把 always / session 强制回退成 once（每次都要点头，既有硬规则，不许绕过）。
+    //   ★ 本版**不发起计费调用**（只编译提示词；真实平台调用未实现，理由见 tools/glean-tools.js 的 B9-7 注释）：
+    //     成本口径在 summary（工具卡文案）与工具返回的 costNote 里都如实写明 —— 不写金额、不编时长。
+    //   ★ handler 把 extra 一并回传：页面发起路径（runToolViaGate）要拿 costNote / next / prompt 弹层显示。
+    const sg = gt.toolDefs().find((d) => d.name === 'storyboard_generate');
+    if (sg) {
+      toolRegistry.register({
+        id: 'glean.storyboard_generate',
+        title: '生成素材提示词',
+        displayName: '生成素材提示词',
+        summary: '把这张分镜卡编译成平台提示词（会先弹审批卡；本步只编译提示词，不产生费用）',
+        examples: ['把这张分镜编译成 H3 的提示词', '生成这个镜头的可灵提示词'],
+        version: '1.0.0',
+        origin: 'builtin',
+        description: sg.description,
+        inputSchema: sg.inputSchema,
+        paramsSchema: sg.inputSchema,
+        source: 'builtin',
+        serverId: null,
+        sideEffect: 'danger',
+        timeoutMs: TOOL_TIMEOUT_MS,
+        handler: async (args) => {
+          const out = gt.callTool('storyboard_generate', args || {});
+          if (out == null) return { content: [{ type: 'text', text: '工具未实现：storyboard_generate' }] };
+          return {
+            content: out.content,
+            // 工具卡结果行：失败必须给 null（不给 undefined）—— 与 loop 的 else 分支同口径
+            summary: out.ok ? ('已编译「' + ((out.adapter && out.adapter.label) || '平台') + '」提示词（未调用平台）') : null,
+            extra: {
+              ok: out.ok === true,
+              code: out.code,
+              message: String(out.message || ''),
+              prompt: String(out.prompt || ''),
+              costNote: String(out.costNote || ''),
+              next: String(out.next || ''),
+              warnings: Array.isArray(out.warnings) ? out.warnings.slice() : [],
+              ignoredSlots: Array.isArray(out.ignoredSlots) ? out.ignoredSlots.slice() : [],
+              adapter: out.adapter ? { key: out.adapter.key, label: out.adapter.label } : null,
+            },
+          };
         },
       });
     }
