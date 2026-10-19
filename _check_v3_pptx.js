@@ -166,6 +166,7 @@ function xmlParts(files) {
   return [...files.keys()].filter((n) => /\.xml$/i.test(n) && n !== '[Content_Types].xml');
 }
 
+async function main() {
 /* ==========================================================================
  * A. 写侧模块与依赖闭集
  * ========================================================================== */
@@ -248,7 +249,8 @@ section('C. ★ round-trip：readZip 能解 / parsePptx 不抛 / 页数 / 标题
     while ((m = re.exec(body))) idx.push(m.index);
     return idx.map((start, k) => {
       const end = k + 1 < idx.length ? idx[k + 1] : body.length;
-      return body.slice(start, end).split('\n').map((s) => s.trim()).filter(Boolean);
+      // 第一行是 `## 第N页` 本身，去掉它才是这一页的内容
+      return body.slice(start, end).split('\n').slice(1).map((s) => s.trim()).filter(Boolean);
     });
   })();
   const titleOf = (pg) => String((pg && pg[0]) || '').replace(/^\*\*|\*\*$/g, '');
@@ -430,6 +432,75 @@ section('F. exportDoc：白名单含 pptx / dryRun 不写盘 / 命名递增 / �
 }
 
 /* ==========================================================================
+ * F2. 导出行为（真 fs）：dryRun 不写盘 / 命名递增 / 绝不覆盖 / 不回写源
+ * ========================================================================== */
+section('F2. 导出行为（真 fs：dryRun 不写盘 / -导出.pptx 命名 / 递增 / 不回写）');
+{
+  const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'glean-pptx-'));
+  const lib = { id: 'lib-p', name: 'pptx库', path: path.join(TMP, 'lib') };
+  fs.mkdirSync(path.join(lib.path, '笔记'), { recursive: true });
+  fs.writeFileSync(path.join(lib.path, '笔记', '季度.md'), MD_MIN, 'utf8');
+  const ctx = {
+    activeLib: () => lib,
+    findLib: () => lib,
+    safeJoin: (root, rel) => {
+      const b = path.resolve(root);
+      const f = path.resolve(b, rel || '');
+      if (f !== b && !f.startsWith(b + path.sep)) throw new Error('路径越界，已拒绝');
+      return f;
+    },
+    dialog: { showOpenDialog: async () => ({ canceled: true, filePaths: [] }) },
+    shell: { openPath: async () => '' },
+    clipboard: { readHTML: () => '', readText: () => '' },
+    getWindow: () => null,
+    scheduleIndex: () => {},
+    diag: () => {},
+  };
+  const handlers = {};
+  MOD.register({ handle: (c, f) => { handlers[c] = f; } }, ctx);
+  const countFiles = () => {
+    let n = 0;
+    const walk = (d) => {
+      for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+        if (e.isDirectory()) walk(path.join(d, e.name)); else n += 1;
+      }
+    };
+    walk(lib.path);
+    return n;
+  };
+
+  const n0 = countFiles();
+  const d1 = await handlers['office:export'](null, { rel: '笔记/季度.md', format: 'pptx', dryRun: true });
+  ok(!!d1 && d1.ok === true && d1.data.bytes === 0 && d1.data.slides === 3,
+    'F4 \u2605\u2605\u2605 dryRun:true 返回 { slides, degrade, bytes:0 }',
+    d1 && d1.data ? 'slides=' + d1.data.slides + ' bytes=' + d1.data.bytes : String(d1 && d1.message));
+  // ★ 必须绑 `d1.ok` 一起判：否则「导出被直接拒掉」也会因为「没写盘」而空转通过（红态实测踩到）
+  ok(!!d1 && d1.ok === true && countFiles() === n0,
+    'F5 \u2605\u2605\u2605 dryRun **不写盘**（目录文件数不变）—— 先拿清单再确认才成立',
+    'ok=' + (d1 && d1.ok) + ' n=' + countFiles() + ' 原=' + n0);
+
+  const srcMd5 = require('crypto').createHash('md5').update(fs.readFileSync(path.join(lib.path, '笔记', '季度.md'))).digest('hex');
+  const w1 = await handlers['office:export'](null, { rel: '笔记/季度.md', format: 'pptx' });
+  ok(!!w1 && w1.ok === true && w1.data.rel === '笔记/季度-导出.pptx' && w1.data.bytes > 0,
+    'F6 \u2605\u2605\u2605 缺省写盘、命名「原名-导出.pptx」',
+    w1 && w1.data ? w1.data.rel + ' / ' + w1.data.bytes + 'B' : String(w1 && w1.message));
+  ok(fs.existsSync(path.join(lib.path, '笔记', '季度-导出.pptx')), 'F7 \u2605\u2605\u2605 文件真在磁盘上');
+
+  const w2 = await handlers['office:export'](null, { rel: '笔记/季度.md', format: 'pptx' });
+  ok(!!w2 && w2.ok === true && w2.data.rel === '笔记/季度-导出 (2).pptx',
+    'F8 \u2605\u2605\u2605 二次导出递增 (2)（绝不覆盖既有产物）', w2 && w2.data ? w2.data.rel : '');
+  ok(!!w1 && w1.ok === true
+    && require('crypto').createHash('md5').update(fs.readFileSync(path.join(lib.path, '笔记', '季度.md'))).digest('hex') === srcMd5,
+    'F9 \u2605\u2605 绝不回写原 md（导出是单向的；同样绑 w1.ok，避免「被拒 = 没回写」空转通过）');
+  ok(!!w1 && w1.data && Array.isArray(w1.data.degrade) && w1.data.degrade.length >= 0,
+    'F10 \u2605\u2605 写盘路径也把 degrade 返回出去（UI 侧要能逐条讲）');
+
+  // 产出的字节数（报告要用）
+  console.log('  [info] pptx 产物字节数 = ' + (w1 && w1.data ? w1.data.bytes : 'n/a')
+    + '（' + (w1 && w1.data ? w1.data.slides : '?') + ' 页）');
+}
+
+/* ==========================================================================
  * G. 渲染层：pptx 专属静态清单 + 每次弹 + 菜单项
  * ========================================================================== */
 section('G. 渲染层：pptx 专属静态清单 + 每次弹（无一次性位）+ 菜单项');
@@ -498,7 +569,9 @@ section('I. 有牙自证（变异锚互不共用）');
     return r && r.slides === 2;
   };
   hasTeeth('T1 自动拆页（一节超过阈值就新起一页 → 页数不再等于 `##` 数 + 1）', T1, PW_SRC,
-    repAll(PW_SRC, 'if (b.type === \'h\' && b.level === 2) {', 'if (b.type === \'h\' && b.level === 2 || (cur && cur.body.length >= 5)) {'));
+    repAll(PW_SRC,
+      "if (b.type === 'li' || b.type === 'p') { cur.body.push(bodyTextOf(b.runs)); continue; }",
+      "if (b.type === 'li' || b.type === 'p') { if (cur.body.length >= 5) { cur = { title: '继续', body: [] }; pages.push(cur); pageNo = pages.length; } cur.body.push(bodyTextOf(b.runs)); continue; }"));
 
   // 牙 2：空文档产出 0 页（自产自销时 parsePptx 直接抛）
   const T2 = (src) => {
@@ -552,7 +625,7 @@ section('I. 有牙自证（变异锚互不共用）');
     return !!hit && hit.count === 2;
   };
   hasTeeth('T5 降级计数漏报（只说「不支持表格」不说「本次有几张」= 等于没说）', T5, PW_SRC,
-    repAll(PW_SRC, "bump('表格', slideNo, 'md 表格拍平成文本网格')", "bump('表格', slideNo, 'md 表格拍平成文本网格', 0)"));
+    repAll(PW_SRC, "bump('表格', pageNo, 'md 表格拍平成文本网格')", "bump('表格', pageNo, 'md 表格拍平成文本网格', 0)"));
 
   // 牙 6：`#` 之后的内容没放进封面（直接丢）
   const T6 = (src) => {
@@ -562,9 +635,11 @@ section('I. 有牙自证（变异锚互不共用）');
     const md = MOD.parsePptx(r.buf).md;
     return /^## 第1页$/m.test(md) && md.indexOf('本周讨论了版本节奏。') >= 0;
   };
-  hasTeeth('T6 封面正文丢失（`#` 之后、首个 `##` 之前的内容被丢）', T6, PW_SRC,
-    repAll(PW_SRC, '    cur.body.push(textOf(b));', '    /* dropped */'));
+  hasTeeth('T6 封面正文进了孤儿页（`#` 之后、首个 `##` 之前的内容读不回来）', T6, PW_SRC,
+    repAll(PW_SRC, 'let cur = pages[0];', 'let cur = { title: \'\', body: [] };'));
 }
+
+}  // ← main() 到此结束；下面是纯 helper 与收尾
 
 function pwApi(src) {
   try {
@@ -577,7 +652,14 @@ function pwApi(src) {
 }
 
 // ---------- 收尾 ----------
-console.log('\n============================================');
-console.log('TOTAL pass=' + pass + ' fail=' + fail);
-if (fail) { console.log('FAILS:'); fails.forEach((f) => console.log('  - ' + f)); }
-process.exit(fail ? 1 : 0);
+function finish() {
+  console.log('\n============================================');
+  console.log('TOTAL pass=' + pass + ' fail=' + fail);
+  if (fail) { console.log('FAILS:'); fails.forEach((f) => console.log('  - ' + f)); }
+  process.exit(fail ? 1 : 0);
+}
+main().then(finish).catch((e) => {
+  console.log('\n[PROBE ERROR] ' + ((e && e.stack) || e));
+  process.exitCode = 2;
+  finish();
+});
