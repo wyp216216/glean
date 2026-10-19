@@ -17,9 +17,40 @@ const path = require('path');
 const Module = require('module');
 const os = require('os');
 
-// v2.17.0 出包重基线：默认目标由 app-2.7.0.asar 前移到本次成品（原默认已落后 10 个版本，
-// 而探针本身是「改源码不会红」的冻结产物门，不跟版本就会一直验旧包）。
-const ASAR = process.argv[2] || 'build-tmp/app-2.17.0.asar';
+// ★ 默认目标：**自动选 build-tmp 下最新的 asar**。原来写死 'build-tmp/app-2.17.0.asar' ——
+//   落后 10+ 版本的默认值等于没在跑（本探针是「改源码不会红」的冻结产物门，不跟版本就一直在验旧包）。
+//   要认两类文件名：
+//     · 2.x：版本号直接进名，app-2.19.1.asar
+//     · 3.0 起：构建区走 token，app-300.asar（正式版）/ app-3000a7.asar（3.0.0-alpha.7 遗留包）
+//   同版本相撞时 **app-300.asar 必须优先**（两者都代表 3.0.0，但 300 是新包）。
+function pickLatestAsar() {
+  const dir = 'build-tmp';
+  try {
+    const cands = fs.readdirSync(dir)
+      .filter((f) => /^app-(2\.\d+\.\d+|300|3000a7)\.asar$/.test(f))
+      .map((f) => {
+        const tok = /^app-(300|3000a7)\.asar$/.test(f);
+        const v = tok ? '3.0.0' : f.match(/app-(2\.\d+\.\d+)\.asar/)[1];
+        return { f: f, v: v, rank: f === 'app-300.asar' ? 2 : 1 };
+      })
+      .sort((a, b) => {
+        const pa = a.v.split('.').map(Number);
+        const pb = b.v.split('.').map(Number);
+        return (pb[0] - pa[0]) || (pb[1] - pa[1]) || (pb[2] - pa[2]) || (b.rank - a.rank);
+      });
+    if (cands.length) return path.join(dir, cands[0].f);
+  } catch (e) { /* 目录不存在 → 回落 */ }
+  return path.join(dir, 'app-300.asar');
+}
+const ASAR = process.argv[2] || pickLatestAsar();
+console.log('===== asar require 链闭合探针 =====');
+console.log('目标（' + (process.argv[2] ? '显式传参' : '自动选最新') + '）：' + ASAR);
+// ★ 先判存在再 mkdtemp：否则目标缺失时会在 extractAll 里抛栈，且已经建出的临时目录得靠 finally 兜。
+if (!fs.existsSync(ASAR)) {
+  console.error('目标 asar 不在盘上：' + ASAR
+    + '\n  先跑 scripts/build/_pack300.js 打出 app-300.asar（或显式传入已存在的 asar 路径）');
+  process.exit(2);
+}
 // 临时解包目录必须用 mkdtempSync 拿**唯一**路径：
 //   本仓工作流天然多 worktree 并行（主仓 + worktree 各自跑 _runall），
 //   若用固定共享路径（os.tmpdir()/glean-asar-require-probe），两个实例会互相
@@ -27,8 +58,6 @@ const ASAR = process.argv[2] || 'build-tmp/app-2.17.0.asar';
 //   mkdtempSync 每次返回唯一目录，天然免争用，且不再需要「先删旧目录」。
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'glean-asar-require-probe-'));
 
-console.log('===== asar require 链闭合探针 =====');
-console.log('目标：' + ASAR);
 let code = 0;
 try {
   asar.extractAll(ASAR, TMP);
