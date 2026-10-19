@@ -226,7 +226,9 @@ section('B. main.js 挂载 + officeCtx 注入面 + handle 计数');
     '缺=' + JSON.stringify(arrowMissing));
 
   // ★ 对照：把 app 从 electron 解构里摘掉后，**窄谓词仍绿、宽谓词翻红** —— 证明扩面不是自我安慰。
-  const MUT_NO_APP = repAll(MNC, '{ app, BrowserWindow,', '{ BrowserWindow,');
+  //   ★ 变异锚刻意与 §J 那颗牙**不同字面量**（_check_audit_coanchor.js：同一文件里替换/删除型锚
+  //     必须唯一，共锚会让「改一处红两条」的因果说不清）。效果等价：都让 app 从解构里消失。
+  const MUT_NO_APP = repAll(MNC, 'const { app, BrowserWindow, ipcMain', 'const { BrowserWindow, ipcMain');
   const wideOnMut = ctxRefsWithoutSource(MUT_NO_APP) || [];
   const narrowOnMut = (() => {
     const src = codeOnly(MUT_NO_APP);
