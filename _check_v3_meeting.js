@@ -16,7 +16,7 @@
  *   B  只追加不覆盖 / 建小节 / 抽不出不写空行 / 会议纪要类型判定（纯函数实跑）
  *   C  工具接入（toolDefs / 注册表 sideEffect=write / 审批链双保险 / 零新 IPC / 渲染层入口）
  *   D  反向钉：CARD_TYPES 与 conference.cardTypes 均不含 action（typeKeys 仍含）
- *   E  有牙自证（7 颗，变异锚互不共用）
+ *   E  有牙自证（12 颗，变异锚互不共用；T8-T12 对应走查退回项 F 段）
  *
  * 纪律：纯 Node 可跑。格式与追加逻辑**只有一处真源**（tools/glean-tools.js 的
  *   V3_MEETING 标记区），门禁沙箱实跑同一段源码；解析侧直接抽 main.js 的
@@ -73,6 +73,12 @@ function fnSrc(src, decl) {
   }
   return src.slice(i, j);
 }
+// 渲染层抽取入口的函数体（F 段与 T10-T12 共用；取到顶格 `}` 为止 —— 内层块的 `}` 都带缩进）
+function rmeBodyOf(src) {
+  const ui = region(src, UI_B, UI_E);
+  const i = ui.indexOf('async function runMeetingExtract(');
+  return i < 0 ? '' : ui.slice(i, ui.indexOf('\n}', i) + 2);
+}
 
 // ---------- 被测真源 ----------
 // ① 行动项纯函数（tools/glean-tools.js 的 V3_MEETING 区）
@@ -80,8 +86,12 @@ function meetApi(src) {
   const pure = region(src, MEET_B, MEET_E);
   if (!pure) return null;
   try {
+    // ★ 后加的成员用 typeof 兜一层：断言未实现时这里返回 null 而不是抛 ReferenceError ——
+    //   否则「断言先行」阶段连 A~D 的老断言都会被带着红掉，看不出到底缺的是哪一项。
     return new Function(pure
-      + '\nreturn { meetingActionLine, meetingAppendActions, meetingIsMinutes, meetingSectionRange };')();
+      + '\nreturn { meetingActionLine, meetingAppendActions, meetingIsMinutes, meetingSectionRange,'
+      + ' meetingPromptBody: (typeof meetingPromptBody === "function") ? meetingPromptBody : null,'
+      + ' MEET_PROMPT_LIMIT: (typeof MEET_PROMPT_LIMIT === "number") ? MEET_PROMPT_LIMIT : 0 };')();
   } catch (_) { return null; }
 }
 // ② 既有 checkbox 扫描器（main.js 原文，同一实现、同一正则）
@@ -469,9 +479,100 @@ section('D. 反向钉：CARD_TYPES / conference.cardTypes 均不含 action（行
 }
 
 /* ==========================================================================
- * E. 有牙自证（5 颗）
+ * F. 长文截断必须告知 / dirty 闸在发请求之前（主理人走查退回项）
  * ========================================================================== */
-section('E. 有牙自证（7 颗，变异锚互不共用）');
+section('F. 长文截断必须告知 / dirty 闸在发请求之前（走查退回项）');
+{
+  // 为什么单开一段：这两条都不是「功能没做」，是**做错了方向**，而且门禁原来还把它们钉成了期望。
+  //   ① 截断 12000 字不告知 → 长纪要后段的行动项直接漏掉，用户完全不知道。
+  //      违反本仓「不静默降级」：CHG-17 的 pdf 假产物、D-65 的降级清单同一条原则 —— 做不到可以，瞒着不行。
+  //   ② dirty 时提示「请先保存」→ 磁盘 = 旧+行动项、缓冲区 = 旧+用户改动，用户照提示保存 →
+  //      缓冲区整个覆盖磁盘 → **AI 刚写的行动项静默消失**，用户还会以为抽取失败。
+  //      正确口径在与这里同仓的勾选回写「闸三」：不静默写、也不直接拒；askConfirm + save。
+  const LIMIT = 12000;
+  const shortDoc = '# 短纪要\n\n## 讨论要点\n\n- 一句\n';
+  const longDoc = '# 长纪要\n\n' + '- 一行内容占位\n'.repeat(1400);
+
+  const pMain = (MEET && typeof MEET.meetingPromptBody === 'function') ? MEET.meetingPromptBody : null;
+  const sShort = pMain ? pMain(shortDoc, LIMIT) : {};
+  const sLong = pMain ? pMain(longDoc, LIMIT) : {};
+  ok(!!pMain && sShort.truncated === false && sShort.text === shortDoc
+    && sShort.totalChars === shortDoc.length && sShort.limit === LIMIT,
+    'F1 ★★★ 未超限：truncated:false 且 text 与原文**逐字节相同**（不许多加省略号、不许改行尾）',
+    'len=' + shortDoc.length + ' limit=' + sShort.limit);
+  ok(!!pMain && sLong.truncated === true && sLong.text.length === LIMIT
+    && sLong.totalChars === longDoc.length,
+    'F2 ★★★ 超限：truncated:true、text 恰好前 limit 字、totalChars 报原文全长（截掉多少必须有数）',
+    'textLen=' + String(sLong.text || '').length + ' total=' + sLong.totalChars + ' rawLen=' + longDoc.length);
+
+  // 两侧同判：渲染层要发请求就得有本地副本（与 meetingLooksLikeMinutes 同理由）——
+  //   门禁不禁止重复，而是把两处**钉成同一份**（同批夹具逐字段同判，不钉源码形状）。
+  const pUi = (() => {
+    const ui = region(R, UI_B, UI_E);
+    if (!ui) return null;
+    try {
+      const api = new Function(ui
+        + '\nreturn { meetingPromptBody: (typeof meetingPromptBody === "function") ? meetingPromptBody : null };')();
+      return api.meetingPromptBody;
+    } catch (_) { return null; }
+  })();
+  const uShort = pUi ? pUi(shortDoc, LIMIT) : {};
+  const uLong = pUi ? pUi(longDoc, LIMIT) : {};
+  ok(typeof pUi === 'function'
+    && JSON.stringify(uShort) === JSON.stringify(sShort)
+    && JSON.stringify(uLong) === JSON.stringify(sLong),
+    'F3 ★★★ 渲染层副本与主进程版**逐字段同判**（两边都真跑；任一侧改了截断算法即红）',
+    'uiShort=' + JSON.stringify(uShort).slice(0, 70));
+
+  const rmeBody = (() => {
+    const ui = region(R, UI_B, UI_E);
+    const i = ui.indexOf('async function runMeetingExtract(');
+    return i < 0 ? '' : ui.slice(i, ui.indexOf('\n}', i) + 2);
+  })();
+
+  // F4 反向钉：入口里不许再有裸截断 —— 截断只能经 meetingPromptBody，否则又变成静默降级
+  ok(rmeBody.length > 0 && rmeBody.indexOf('raw.slice(') < 0
+    && rmeBody.indexOf('meetingPromptBody(') >= 0,
+    'F4 ★★★ 入口不再裸截断（`raw.slice(` 一个都不许有），截断只经 meetingPromptBody',
+    'bareSlice=' + (rmeBody.indexOf('raw.slice(') >= 0));
+
+  // F5 截断告知：超长必须在**交给模型的那段话**里说明，并且给用户 toast 一次
+  const NOTICE = '（正文已截断：本次只含前 ';
+  const noticeCnt = R.split(NOTICE).length - 1;
+  ok(noticeCnt === 1 && rmeBody.indexOf('body.truncated') >= 0,
+    'F5 ★★★ 截断告知写进了 user 消息（锚独有整串，出现次数必须 == 1）', 'cnt=' + noticeCnt);
+
+  // F6 dirty 闸位置：askConfirm → save → 才发请求（钉**顺序**，不是钉最终状态）
+  const iAsk = rmeBody.indexOf('askConfirm(');
+  const iSave = rmeBody.indexOf('await save()');
+  const iChat = rmeBody.indexOf('AI_SEAMS.chat(');
+  ok(iAsk >= 0 && iSave > iAsk && iChat > iSave,
+    'F6 ★★★ dirty 闸在**发请求之前**：askConfirm → await save() → AI_SEAMS.chat'
+    + '（先落盘再抽，写入才不会被旧缓冲区覆盖）',
+    'ask=' + iAsk + ' save=' + iSave + ' chat=' + iChat);
+
+  // F7 文案反向钉（两条）：
+  //   ⓐ 旧的错误建议整串必须消失 —— 它教用户拿旧缓冲区覆盖刚写入的行动项；
+  //   ⓑ 兜底分支（写入已发生后才会走到）必须说清真实后果。
+  //   ★ 锚旧建议**整串**而不是短语「请先保存」：取消分支的文案按裁决原文保留「请先保存或放弃」，
+  //     那是写入**尚未发生**时的正确引导，与这里禁的不是一回事。
+  const OLD_ADVICE = '请先保存再重新打开该文档';
+  const fallback = (() => {
+    const i = rmeBody.indexOf('if (dirty)');
+    return i < 0 ? '' : rmeBody.slice(i, rmeBody.indexOf('}', i) + 1);
+  })();
+  ok(rmeBody.indexOf(OLD_ADVICE) < 0 && fallback.length > 0 && fallback.indexOf('请先保存') < 0,
+    'F7a ★★★ 「请先保存再重新打开该文档」整串消失，兜底分支内也不再出现「请先保存」（防回潮）',
+    'oldCnt=' + (R.split(OLD_ADVICE).length - 1) + ' fallbackLen=' + fallback.length);
+  ok(fallback.indexOf('保存会覆盖本次写入') >= 0,
+    'F7b ★★★ 兜底文案改成「保存会覆盖本次写入」（写入已发生后，提示必须指向真实后果）',
+    fallback.slice(0, 70));
+}
+
+/* ==========================================================================
+ * E. 有牙自证（12 颗）
+ * ========================================================================== */
+section('E. 有牙自证（12 颗，变异锚互不共用）');
 {
   // 牙 1：行格式里「截止」段被写坏 → 互认破（dueDate 抓不到）
   const T1 = (src) => {
@@ -550,6 +651,67 @@ section('E. 有牙自证（7 颗，变异锚互不共用）');
   };
   hasTeeth('T7 判定依据那句只改一边（文案与真判据脱节）', T7, R,
     repAll(R, '③ 同时有「## 议题」与「## 结论与决议」小节。', '④ 同时有「## 议题」与「## 结论与决议」小节。'));
+
+  // ---- 批 8c 走查退回项（F 段）的 5 颗牙 ----
+
+  // T8：截断长度算错 —— 声明「前 N 字」，实际给的是另一个量，告知与事实不符
+  const T8 = (src) => {
+    const M = meetApi(src);
+    if (!M || typeof M.meetingPromptBody !== 'function') return false;
+    const raw = '# x\n\n' + '- 一行\n'.repeat(3000);
+    const r = M.meetingPromptBody(raw, 12000);
+    return r.truncated === true && r.text.length === 12000 && r.totalChars === raw.length;
+  };
+  hasTeeth('T8 截断长度算错（声明「前 N 字」，实际给的却是另一个量 → 告知与事实不符）', T8, GT,
+    patchRegion(GT, MEET_B, MEET_E, (b) => repAll(b,
+      'return { text: src.slice(0, n), truncated: true,',
+      'return { text: src.slice(0, n * 2), truncated: true,')));
+
+  // T9：未超限也变形（加省略号 / trim）→ 短纪要也被改写，模型看到的不是原文
+  const T9 = (src) => {
+    const M = meetApi(src);
+    if (!M || typeof M.meetingPromptBody !== 'function') return false;
+    const raw = '# 短\n\n- 一句\n';
+    const r = M.meetingPromptBody(raw, 12000);
+    return r.truncated === false && r.text === raw;
+  };
+  hasTeeth('T9 未超限也变形（加省略号/trim → 模型看到的不是原文，且用户不知道被动过）', T9, GT,
+    patchRegion(GT, MEET_B, MEET_E, (b) => repAll(b,
+      'if (totalChars <= n) return { text: src, truncated: false, totalChars: totalChars, limit: n };',
+      "if (totalChars <= n) return { text: src + '…', truncated: false, totalChars: totalChars, limit: n };")));
+
+  // T10：裸截断回潮（不经 meetingPromptBody → 又变回静默降级）
+  const T10 = (src) => {
+    const body = rmeBodyOf(src);
+    return body.length > 0 && body.indexOf('raw.slice(') < 0
+      && body.indexOf('meetingPromptBody(') >= 0;
+  };
+  hasTeeth('T10 入口裸截断回潮（不经 meetingPromptBody → 又变静默降级）', T10, R,
+    repAll(R, 'const body = meetingPromptBody(raw, MEET_PROMPT_LIMIT);',
+      'const body = { text: raw.slice(0, 12000), truncated: false, totalChars: raw.length, limit: 12000 };'));
+
+  // T11：dirty 闸跳过落盘就发请求（顺序坏掉 → 工具写入被旧缓冲区覆盖）
+  const T11 = (src) => {
+    const body = rmeBodyOf(src);
+    const a = body.indexOf('askConfirm(');
+    const s = body.indexOf('await save()');
+    const c = body.indexOf('AI_SEAMS.chat(');
+    return a >= 0 && s > a && c > s;
+  };
+  hasTeeth('T11 dirty 闸跳过落盘就发请求（顺序坏掉 → 工具写入被旧缓冲区覆盖）', T11, R,
+    repAll(R, 'const saved = await save();', 'const saved = await Promise.resolve(true);'));
+
+  // T12：旧的错误建议回潮（写入已发生后教用户保存 = 教用户丢掉刚写入的行动项）
+  const T12 = (src) => {
+    const body = rmeBodyOf(src);
+    const i = body.indexOf('if (dirty)');
+    const fb = i < 0 ? '' : body.slice(i, body.indexOf('}', i) + 1);
+    return body.indexOf('请先保存再重新打开该文档') < 0
+      && fb.indexOf('请先保存') < 0 && fb.indexOf('保存会覆盖本次写入') >= 0;
+  };
+  hasTeeth('T12 旧建议「请先保存再重新打开该文档」回潮（照做即覆盖写入）', T12, R,
+    repAll(R, "toast('磁盘已更新；你的编辑器还有未保存改动，保存会覆盖本次写入', true)",
+      "toast('行动项已写入磁盘；当前编辑器有未保存改动，请先保存再重新打开该文档', true)"));
 }
 
 // ---------- 收尾 ----------
