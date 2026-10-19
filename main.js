@@ -1561,13 +1561,10 @@ function bootstrap() {
                 const lib = activeLib();
                 if (lib && lib.path && fs.existsSync(lib.path)) {
                   const d = docRel ? path.posix.dirname(String(docRel).replace(/\\/g, '/')) : '';
-                  let relFromRootCalc = (d && d !== '.') ? d + '/' + raw : raw;
-                  relFromRootCalc = path.posix.normalize(relFromRootCalc); // 折叠 ./ 与 ../
-                  if (!relFromRootCalc.startsWith('..')) {
-                    relFromRoot = relFromRootCalc;
-                    src = toFileUrl(lib.path, relFromRootCalc);
-                  }
-                  // 逃出库根 → 保持 src = raw（不拼 file://）
+                  relFromRoot = (d && d !== '.') ? d + '/' + raw : raw;
+                  relFromRoot = path.posix.normalize(relFromRoot); // 折叠 ./ 与 ../
+                  if (!relFromRoot.startsWith('..')) src = toFileUrl(lib.path, relFromRoot);
+                  else relFromRoot = ''; // 逃出库根 → 原样返回 raw，且不留库内相对路径（视频分支据此不接管）
                 }
               } catch (_) { src = raw; relFromRoot = ''; }
             }
