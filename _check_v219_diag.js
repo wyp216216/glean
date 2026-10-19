@@ -18,7 +18,7 @@
  *    prompts raw=4 / code=3、git raw=5 / code=4、ai-ext raw=3 / code=2、cloud raw=9 / code=8、
  *    desktop-bubble raw=5 / code=4，全都因注释多算 1 条 → 断言会恒假。
  *
- * ★ 启动脚本（_launch_check2190.sh）写死的期望值也必须与同一计数一致：
+ * ★ 启动脚本（_launch_check300.sh）写死的期望值也必须与同一计数一致：
  *    启动脚本是**独立证据链**，不该从被测源码派生期望值（派生 = 两条证据链退化成一条）；
  *    故保持写死 + 由本钉钉住「写死的数 == 模块计数」，三处（ai 源 / main.js diag / 启动脚本）漏改任一处都翻红。
  *
@@ -32,7 +32,7 @@
  *     **引入即错、从未对过**（历史遗留错误首次被机制暴露，非 v2.19 回归）。本批已订正为 16
  *     （main.js + 启动脚本 + 本钉三处同源），故 sync 现纳入 MODS。
  *
- *   · desktop-bubble：✓ 在 §A（main.js diag ⟷ 模块文件）里钉住；但 _launch_check2190.sh 本就不含它的
+ *   · desktop-bubble：✓ 在 §A（main.js diag ⟷ 模块文件）里钉住；但 _launch_check300.sh 本就不含它的
  *     chk（非本批范围），故 §B（启动脚本独立证据链）不纳入，靠 NOT_IN_LAUNCH 显式排除（见下）。
  *
  * 纪律：纯 Node 可跑（env -u ELECTRON_RUN_AS_NODE -u NODE_OPTIONS node _check_v219_diag.js）。
@@ -91,22 +91,22 @@ const MODS = [
   // ★ v3.0 批 9b-1 纳入：storyboard（素材产出目录，3 通道 outputs / ensureDir / openOutput）。
   //   新模块一律进本表 —— novel/office 两次「模块加了通道、main.js 的 diag 串没跟、没人发现」
   //   都是因为表里没它。纳入后由 §A 自动对账。
-  //   启动脚本 _launch_check2190.sh 里没有 storyboard 的 chk（不伪造）→ 见 NOT_IN_LAUNCH。
+  //   启动脚本 _launch_check300.sh 里没有 storyboard 的 chk（不伪造）→ 见 NOT_IN_LAUNCH。
   ['storyboard', 'storyboard/index.js'],
   // ★ v3.0 批 10 纳入：scene（场景导出 / 导入，2 通道）。新模块一律进本表，理由同 novel/office/storyboard。
-  //   启动脚本 _launch_check2190.sh 里同样没有 scene 的 chk（不伪造）→ 见 NOT_IN_LAUNCH。
+  //   启动脚本 _launch_check300.sh 里同样没有 scene 的 chk（不伪造）→ 见 NOT_IN_LAUNCH。
   ['scene', 'scene/index.js'],
 ];
 
-// —— 启动脚本（_launch_check2190.sh）本就不含 chk 的模块：§B 的独立证据链不覆盖它们 ——
+// —— 启动脚本（_launch_check300.sh）本就不含 chk 的模块：§B 的独立证据链不覆盖它们 ——
 // ★ novel 走**反向钉**（§B3）：启动脚本里确实没有 novel 的 chk，就不该伪造一条；
 //   但「白名单跳过了却其实已经补了 chk」也要红 —— 否则是「该查却跳过」。
-// ★ office 同理（批 8d 纳入）：`_launch_check2190.sh` 里本来就没有 office 的 chk，
+// ★ office 同理（批 8d 纳入）：`_launch_check300.sh` 里本来就没有 office 的 chk，
 //   按既有判据走反向钉，**不伪造**一条 chk 出来。
 const NOT_IN_LAUNCH = ['desktop-bubble', 'novel', 'office', 'storyboard', 'scene'];
 
 const MAIN = readSrc('main.js');
-const LAUNCH = readSrc('_launch_check2190.sh');
+const LAUNCH = readSrc('_launch_check300.sh');
 
 // 模块文件里「活代码」的 ipcMain.handle( 计数
 function liveCount(modSrc) {
@@ -149,7 +149,7 @@ for (const [label, file] of MODS) {
   const live = liveCount(readSrc(file));
   const sh = launchCount(LAUNCH, label);
   ok(sh !== null && sh === live,
-    `B ${label}：_launch_check2190.sh「${sh} 通道」== ${file} 活代码计数 ${live}`,
+    `B ${label}：_launch_check300.sh「${sh} 通道」== ${file} 活代码计数 ${live}`,
     `sh=${sh} live=${live}`);
 }
 // 反向：main.js 的 diag 摘要与启动脚本期望必须一致（两处独立来源，值必须相同）
