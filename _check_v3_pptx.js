@@ -131,6 +131,28 @@ const MD_NOTITLE = [
   '',
 ].join('\n');
 
+/* 页码定位夹具：把四种降级分别放到**不同页**，where 里的页码才有分辨力。
+   第2页 = 「## 第一节」，第3页 = 「## 第二节」。
+   若实现把 where 的页码写死成 1（收尾统一 bump 时最容易犯），本夹具立刻红。 */
+const MD_WHERE = [
+  '# 位置夹具',
+  '',
+  '## 第一节',
+  '',
+  '| 甲 | 乙 |',
+  '| --- | --- |',
+  '| 1 | 2 |',
+  '',
+  '## 第二节',
+  '',
+  '#### 深四级',
+  '',
+  '![图一](a.png)',
+  '',
+  '这里有 **粗体**。',
+  '',
+].join('\n');
+
 // ---------- 结构完整性用的小工具（不引 DOM 解析器，与 office/index.js 同风格） ----------
 function parseRels(xml) {
   const out = [];
@@ -455,6 +477,27 @@ section('E. 降级清单：动态计数精确 + 形状 { feature, count, where }
   const re2 = tryBuild(MD_EMPTY, { baseName: '空稿' });
   const dg2 = (re2 && re2.degrade) || [];
   ok(dg2.every((d) => d.count > 0), 'E7 ★★ 降级项计数恒 > 0（不虚报空项）', JSON.stringify(dg2));
+
+  /* E8 ★★★ where 里的页码必须是**该项首次出现的那一页**。
+     反例（最易犯）：表格/代码块走 bump(feature, pageNo, …) 带的是真页码，
+     而深层标题/图片/行内 marks 是全程累加、收尾统一 bump，页码就容易被写成 `1`。
+     用户看到「本次有 3 处深层标题 @ 第1页」而实际在第3页 —— 与「不说」相比更糟：
+     它给了一个可核对的具体位置，却是假的。 */
+  const rw = tryBuild(MD_WHERE, { baseName: '位置夹具' });
+  const dgw = (rw && rw.degrade) || [];
+  const pageOf = (re) => {
+    const hit = dgw.find((d) => re.test(d.feature));
+    if (!hit) return '缺项';
+    const mm = /^第(\d+)页/.exec(String(hit.where || ''));
+    return mm ? +mm[1] : '无页码';
+  };
+  ok(pageOf(/表格/) === 2, 'E8a ★★★ 表格在第2页 → where 说第2页（不是写死第1页）', 'page=' + pageOf(/表格/));
+  ok(pageOf(/深层标题/) === 3, 'E8b ★★★ 深层标题在第3页 → where 说第3页（累加型降级最容易把页码写死）',
+    'page=' + pageOf(/深层标题/));
+  ok(pageOf(/图片/) === 3, 'E8c ★★★ 图片在第3页 → where 说第3页', 'page=' + pageOf(/图片/));
+  ok(pageOf(/行内/) === 3, 'E8d ★★★ 行内格式在第3页 → where 说第3页', 'page=' + pageOf(/行内/));
+  ok(dgw.map((d) => d.feature + '@' + d.where).join(' | ') !== '', 'E8e 位置夹具确实产出了降级项（防止上面四条因空清单假通过）',
+    JSON.stringify(dgw.map((d) => d.feature + '×' + d.count + '@' + d.where)));
 }
 
 /* ==========================================================================
