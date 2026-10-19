@@ -86,7 +86,17 @@ const CARD_OF_BAR = (i) => '(function(){var bars=document.querySelectorAll(".sb-
   const aw = await P.poll('!!document.querySelector("#approve-box") && !document.querySelector("#approve-box").classList.contains("hidden")', 20000);
   ok(aw, 'B1 \u2605\u2605\u2605 点「生成提示词」真的弹出审批卡（不是静默执行 —— 这是 danger 档的落地场景）');
   const boxText = String(await P.ev('(function(){var b=document.querySelector("#approve-box");return b?b.textContent:"";})()'));
-  ok(/危险操作/.test(boxText), 'B2 \u2605\u2605 审批卡风险徽标显示「危险操作」（sideEffect=danger 的文案落地）', boxText.slice(0, 60));
+  // ★ 批 9c 改判：这只工具**只编译文本**（不删文件、不执行命令），danger 档的**通用**徽标那句
+  //   「危险操作 · 可能删除文件或执行系统命令」对它就是谎报。批 9c 在 renderer 加了按工具 id 的覆盖表
+  //   （`TOOL_RISK_BADGE_OVERRIDE`），这里钉的是**覆盖命中后的真机文本**；通用兜底本身没动一个字节，
+  //   它的逐字钉子在 _probe_v213_toolui.js（那条仍绿）。
+  const badgeTxt = String(await P.ev('(function(){var n=document.querySelector("#approve-risk .approve-risk-txt");'
+    + 'return n?String(n.textContent||""):"";})()'));
+  console.log('  审批卡徽标实际文本：' + JSON.stringify(badgeTxt) + '（整卡前 60 字：'
+    + JSON.stringify(boxText.slice(0, 60)) + '）');
+  ok(badgeTxt === '计费操作 · 会联网，可能产生费用',
+    'B2 \u2605\u2605\u2605 审批卡风险徽标 = 该工具自己的「计费操作 · 会联网，可能产生费用」（危险操作通用句对它已不适用）',
+    badgeTxt);
   const has = async (d) => await P.ev('!!document.querySelector("#approve-box [data-decision=\\"' + d + '\\"]")');
   const btnMap = { deny: await has('deny'), once: await has('once'), session: await has('session'), always: await has('always') };
   ok(btnMap.deny && btnMap.once && !btnMap.session && !btnMap.always,
