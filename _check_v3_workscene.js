@@ -127,22 +127,24 @@ const WORK_TYPES = [
   ['contract', '合同'],
 ];
 const BASE_TYPES = ['character', 'faction', 'place', 'item', 'system', 'event'];
-const EXPECT_KEYS = BASE_TYPES.concat(WORK_TYPES.map((x) => x[0])).concat(['custom']);
+// v3.0 批 9a（REQ-2501）：分镜（storyboard）追加在工作族之后、custom 之前 —— 增量 +1，13 → 14
+const SB_TYPES = ['storyboard'];
+const EXPECT_KEYS = BASE_TYPES.concat(WORK_TYPES.map((x) => x[0])).concat(SB_TYPES).concat(['custom']);
 // 场景 cardTypes 里**已裁决移除**的三个悬空键（A2 的任务是文件结构不是卡；meeting 已是文档类型；action 归 B2）
 const DROPPED = ['task', 'meeting', 'action'];
 
 console.log('===== v3.0 批 7b 门禁：工作场景 A 组四件（REQ-2303~2306）=====');
 
 // ==========================================================================
-section('A. A1 信息卡体系：CARD_TYPES 13 类（顺序即契约，custom 兜底必须最后）');
+section('A. A1 信息卡体系：CARD_TYPES 14 类（顺序即契约，custom 兜底必须最后）');
 // ==========================================================================
 {
   const types = Array.isArray(CARD.CARD_TYPES) ? CARD.CARD_TYPES : [];
   const keys = types.map((t) => t.key);
-  ok(keys.length === 13, 'A1 CARD_TYPES 条数 === 13（§5.1 原 7 类 + 批 7b 工作族 6 类）', 'n=' + keys.length);
+  ok(keys.length === 14, 'A1 CARD_TYPES 条数 === 14（§5.1 原 7 类 + 批 7b 工作族 6 类 + 批 9a 分镜）', 'n=' + keys.length);
   ok(keys.join(',') === EXPECT_KEYS.join(','),
-    'A2 \u2605\u2605 顺序契约：既有 6 类不动 → 6 个工作族类追加 → custom 最后'
-    + '（character/faction/place/item/system/event/client/project/colleague/supplier/term/contract/custom）',
+    'A2 \u2605\u2605 顺序契约：既有 6 类不动 → 6 个工作族类追加 → 分镜 → custom 最后'
+    + '（character/faction/place/item/system/event/client/project/colleague/supplier/term/contract/storyboard/custom）',
     keys.join(','));
   // ★ 兜底类型不在最后 = 兜底会被当成普通类型参与「去重 / 回落」判断 —— A1 唯一的顺序红线
   ok(keys[keys.length - 1] === 'custom' && keys.indexOf('custom') === keys.length - 1,
@@ -555,7 +557,8 @@ section('F. 有牙自证（7 颗，变异锚互不共用）');
     (s) => {
       const api = cardApi(s);
       const k = api.CARD_TYPES.map((t) => t.key);
-      return k[k.length - 1] === 'custom' && k.length === 13;
+      // 批 9a：13 → 14（storyboard 也进白名单，牙的条数口径同步）
+      return k[k.length - 1] === 'custom' && k.length === 14;
     },
     CARD_REGION,
     repFirst(repAll(CARD_REGION, "  { key: 'custom', label: '其他' },\n", ''),

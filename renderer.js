@@ -913,6 +913,9 @@ const CARD_TYPES = [
   { key: 'supplier', label: '供应商' },
   { key: 'term', label: '术语' },
   { key: 'contract', label: '合同' },
+  // ★ 批 9a（REQ-2501 / 裁决 B9-1）：分镜 —— AI 素材生成的**蓝图卡**（md 真源，不进 glean-ai）。
+  //   追加位置同样在 custom **之前**：custom 永远是兜底（未知类型归它），插到它后面就破坏「兜底在最后」。
+  { key: 'storyboard', label: '分镜' },
   { key: 'custom', label: '其他' },
 ];
 // 别名表：批 1 的 SCENE_DEFS.write.cardTypes 落的是 'location'（§3.5.4 矩阵中文「地点」的早期英译），
@@ -950,6 +953,10 @@ function parseCardHeader(text) {
   let form = 'none';
   let fields = { name: '', type: '', aliases: [], tags: [], oneLine: '' };
   let headEnd = 0;
+  // ★ 批 9a：卡头**原始键值包**（不解释、不归一、不丢键）。分镜卡要在卡头里带 `场景域 / 角色 / 平台`
+  //   三个专属字段，而 fields 只认「卡头五项」（R-03）—— 与其在外面另写一套卡头解析（第二真源），
+  //   不如让这唯一一份解析器把它已经读出来的键值包原样交出去。对既有消费方零影响（只多一个键）。
+  let headBag = {};
 
   // ① 独立卡形态：frontmatter
   if (lines.length && lines[0].trim() === '---') {
@@ -963,6 +970,7 @@ function parseCardHeader(text) {
         if (c < 0) continue;
         fm[lines[k].slice(0, c).trim()] = lines[k].slice(c + 1).trim();
       }
+      headBag = fm;
       fields = {
         name: fm.name || '',
         type: fm.type || '',
@@ -992,6 +1000,7 @@ function parseCardHeader(text) {
         if (c < 0) continue;
         seg[part.slice(0, c).trim()] = part.slice(c + 1).trim();
       }
+      headBag = seg;
       const q = (k) => seg[k] || '';
       fields = {
         name: hIdx >= 0 ? lines[hIdx].replace(/^##\s*/, '').trim() : '',
@@ -1041,6 +1050,8 @@ function parseCardHeader(text) {
     },
     body: rest.join('\n'),
     bodyOffset: headEnd + skipped,
+    // 卡头原始键值包（批 9a：分镜卡读 `场景域 / 角色 / 平台`；fields 仍严格只装卡头五项）
+    head: headBag,
   };
 }
 
@@ -1167,6 +1178,486 @@ function rewriteCardAs(text, targetForm, opts) {
   return '## ' + name + '\n' + head + '\n' + body;
 }
 /* V3_CARD_END */
+/* V3_STORYBOARD_BEGIN */
+// ===== v3.0 批 9a（REQ-2501~2505 / 2508 / 2509）：AI 素材生成「蓝图 + 适配器」纯逻辑层 =====
+// 定位：**零 DOM / 零 IPC / 零 fs** 的「解析 + 编译」层 —— 门禁 `new Function` 直接沙箱单测（不起 Electron、
+//   不联网、不读盘）。产出物落盘与调用链是批 9b，本区一个字都不碰 IO。
+// 主理人裁决（B9-1 ~ B9-5）落成代码的五条：
+//   ① 蓝图 = md 分镜卡（`## 卡名` + `>` 卡头 + 四个 `###` 槽位子段）；`### 产出` 段是**清单不是真源**
+//      （真源是素材文件本身）→ 只解析成 outputs[]，绝不回写、绝不据此判定素材是否真的存在。
+//   ② 适配器 = 注册表 + `slots` 槽位消费声明 —— 插拔的关键。`ignoredSlots` 非空时 warnings 必须有一句人话，
+//      那是「这次丢了什么」唯一给人看的来源。
+//   ③ 平台技术参数**一律不承诺精确数值**（基线 §5.8 原话：开发前须以官方文档复核）。`params` 只作 UI 声明，
+//      编译逻辑里既不读 params、也不出现任何数字 —— 门禁反向钉住（防「逻辑里写死一份、params 里再复制一份」）。
+//   ④ 一致性句（D-83）的**内容**只来自设定卡的结构化字段；卡不存在 → 降级为仅角色名 + warnings 明说，
+//      **绝不编造**人物特征。
+//   ⑤ 风格包走 templates 三层（复用既有 `type` 字段承载 kind 语义，值 = stylepack）。本区只做「按 type 路由 +
+//      按适配器 key 取段」的纯函数；把 raw 送进渲染层的通道归批 9b（本批不新开 IPC，handle 保持 33）。
+// 依赖纪律：卡头解析**只有一份** —— 复用 V3_CARD 区的 `parseCardHeader` + `splitCardList`，本区不另写第二套。
+const SB_SLOT_DEFS = [
+  { key: 'shot', label: '镜头', head: '镜头' },
+  { key: 'motion', label: '动态', head: '动态' },
+  { key: 'sound', label: '声音', head: '声音' },
+  { key: 'ending', label: '结尾', head: '结尾' },
+];
+const SB_SLOT_KEYS = SB_SLOT_DEFS.map((d) => d.key);
+const SB_SLOT_LABEL = SB_SLOT_DEFS.reduce((m, d) => { m[d.key] = d.label; return m; }, {});
+const SB_OUTPUT_HEAD = '产出';
+// 分镜卡头专属字段：引用块形态写中文键、frontmatter 形态写英文键，两种都要认（否则双形态不等价）
+const SB_FIELD_ALIAS = {
+  '场景域': 'scene', scene: 'scene',
+  '角色': 'characters', characters: 'characters',
+  '平台': 'platform', platform: 'platform',
+};
+const SB_SPEC_NOTE = '规格以平台官方文档为准（基线 §5.8：开发前须以官方文档复核；本版不承诺时长 / 分辨率 / 帧率等精确数值）';
+
+// ---------- 小工具（纯字符串，无副作用） ----------
+/** 多行槽位内容压成一行（换行 → 「，」），编译产物是给人读的连续文本 */
+function sbLine(v) {
+  return String(v == null ? '' : v).split('\n').map((x) => x.trim()).filter(Boolean).join('，');
+}
+/** 标签化拆分：`大仰拍远景 · 背影，缓慢推进` → ['大仰拍远景','背影','缓慢推进'] */
+function sbTags(v) {
+  return String(v == null ? '' : v).split(/[·、,，;；\/|]+/).map((x) => x.trim()).filter(Boolean);
+}
+/** 取一个槽位的内容（缺槽位 = 空串，**合法**，不是错误） */
+function sbSlot(bp, key) {
+  const s = (bp && bp.slots) ? bp.slots[key] : '';
+  return String(s == null ? '' : s).trim();
+}
+/** 把 `### ` 子段切出来：{ sections:{子段名:内容}, order:[子段名…] }（子段名不去重，只按出现顺序） */
+function sbSections(body) {
+  const lines = String(body == null ? '' : body).replace(/\r\n/g, '\n').split('\n');
+  const sections = {};
+  const order = [];
+  let cur = '';
+  for (const ln of lines) {
+    const m = /^###\s+(.+?)\s*$/.exec(ln);
+    if (m) {
+      cur = m[1].trim();
+      if (!Object.prototype.hasOwnProperty.call(sections, cur)) { sections[cur] = []; order.push(cur); }
+      continue;
+    }
+    if (cur) sections[cur].push(ln);
+  }
+  for (const k of Object.keys(sections)) sections[k] = sections[k].join('\n').trim();
+  return { sections: sections, order: order };
+}
+/** `### 产出` 段 → [{done,text,target}]（清单，**不写回**；target = 行内反引号里的路径） */
+function sbParseOutputs(text) {
+  const out = [];
+  for (const raw of String(text == null ? '' : text).split('\n')) {
+    const m = /^\s*[-*+]\s+\[([ xX])\]\s*(.+?)\s*$/.exec(raw);
+    if (!m) continue;
+    const body = m[2];
+    const t = /`([^`]+)`/.exec(body);
+    out.push({ done: /[xX]/.test(m[1]), text: body, target: t ? t[1].trim() : '' });
+  }
+  return out;
+}
+/** `[[玉玄枢]]` / `[[玉玄枢|玉枢]]` / `玉玄枢、沈砚舟` → ['玉玄枢','沈砚舟']（去重保序） */
+function sbNames(v) {
+  const s = String(v == null ? '' : v);
+  const out = [];
+  const re = /\[\[([^\]|]+)(?:\|[^\]]*)?\]\]/g;
+  let m = null;
+  while ((m = re.exec(s))) {
+    const n = m[1].trim();
+    if (n && out.indexOf(n) < 0) out.push(n);
+  }
+  if (out.length) return out;
+  for (const one of splitCardList(s)) if (out.indexOf(one) < 0) out.push(one);
+  return out;
+}
+/** 卡头里的分镜专属字段（键名中英双认；未识别键原样忽略，不丢不猜） */
+function sbHeadFields(head) {
+  const out = { scene: '', platform: '', characters: [] };
+  const bag = (head && typeof head === 'object') ? head : {};
+  for (const k of Object.keys(bag)) {
+    const raw = String(k == null ? '' : k).trim();
+    const key = SB_FIELD_ALIAS[raw] || SB_FIELD_ALIAS[raw.toLowerCase()] || '';
+    if (!key) continue;
+    if (key === 'characters') out.characters = sbNames(bag[k]);
+    else out[key] = String(bag[k] == null ? '' : bag[k]).trim();
+  }
+  return out;
+}
+
+/**
+ * 分镜卡（蓝图）解析。
+ * @param {string} cardText 一张卡的全文（含 `## 卡名` 与卡头；L2 时就是整篇）
+ * @returns {{ok:boolean, title:string, fields:object, slots:object, outputs:Array, warnings:Array, form:string}}
+ * ★ 卡头走 `parseCardHeader`（一份解析器吃 frontmatter / `>` 两种形态），本函数只补「分镜专属字段 + 四槽位」。
+ * ★ 缺某个槽位子段是**合法**的（返回空串）；四个都空才 ok=false（那说明这不是一张分镜卡）。
+ */
+function storyboardFromCard(cardText) {
+  const one = parseCardHeader(cardText);
+  const f = (one && one.fields) || {};
+  const head = sbHeadFields(one && one.head);
+  const sec = sbSections(one && one.body);
+  const slots = {};
+  for (const d of SB_SLOT_DEFS) slots[d.key] = sec.sections[d.head] || '';
+  const filled = SB_SLOT_KEYS.filter((k) => slots[k] !== '');
+  const warnings = [];
+  if (!filled.length) {
+    warnings.push('没有找到任何槽位子段（### 镜头 / ### 动态 / ### 声音 / ### 结尾），这张卡当不了分镜蓝图');
+  }
+  const typeKey = f.typeKey || 'custom';
+  if (typeKey !== 'storyboard') {
+    warnings.push('卡头类型是「' + (f.typeLabel || '其他') + '」，不是「分镜」—— 仍按分镜卡解析（宽容，不报错）');
+  }
+  return {
+    ok: filled.length > 0,
+    title: String(f.name || '').trim(),
+    form: one && one.form ? one.form : 'none',
+    fields: {
+      type: f.type || '',
+      typeKey: typeKey,
+      typeLabel: f.typeLabel || '其他',
+      scene: head.scene,
+      platform: head.platform,
+      characters: head.characters,
+    },
+    slots: slots,
+    outputs: sbParseOutputs(sec.sections[SB_OUTPUT_HEAD] || ''),
+    warnings: warnings,
+  };
+}
+
+// ---------- 一致性句（D-83）：内容只来自设定卡结构化字段，缺卡即降级 ----------
+/** 从一张设定卡里抽出可用于一致性约束的结构化摘要（类型 + 一句话）；抽不到返回空串 */
+function sbCardDigest(card) {
+  if (!card || typeof card !== 'object') return '';
+  const f = (card.fields && typeof card.fields === 'object') ? card.fields : card;
+  const bits = [];
+  const tl = String(f.typeLabel || '').trim();
+  const ol = String(f.oneLine || f.summary || '').trim();
+  if (tl) bits.push(tl);
+  if (ol) bits.push(ol);
+  return bits.join('｜');
+}
+/**
+ * 拼一致性约束句。
+ * @param {object} bp  蓝图（只用 fields.characters）
+ * @param {object} ctx { getCard(name) => 设定卡|null }（**注入式**，本区不摸全局卡库）
+ * @returns {{lines:string[], warnings:string[]}}
+ * ★ 卡存在 → 用卡里的「类型 + 一句话」拼具体约束；卡不存在 / 卡里没可用字段 → 只写角色名 + warnings 明说。
+ */
+function sbConsistency(bp, ctx) {
+  const names = (bp && bp.fields && Array.isArray(bp.fields.characters)) ? bp.fields.characters : [];
+  const getCard = (ctx && typeof ctx.getCard === 'function') ? ctx.getCard : null;
+  const lines = [];
+  const warnings = [];
+  for (const nm of names) {
+    const name = String(nm == null ? '' : nm).trim();
+    if (!name) continue;
+    let card = null;
+    if (getCard) { try { card = getCard(name); } catch (_) { card = null; } }
+    const digest = sbCardDigest(card);
+    if (card && digest) {
+      lines.push('Keep ' + name + '（' + digest + '）的外貌、服饰与气质 consistent across shots.');
+      continue;
+    }
+    lines.push('Keep ' + name + ' consistent across shots.');
+    if (!getCard) warnings.push('未接入设定卡查询，一致性约束「' + name + '」已降级为仅角色名');
+    else if (card) warnings.push('设定卡「' + name + '」缺类型 / 一句话字段，一致性约束已降级为仅角色名');
+    else warnings.push('找不到设定卡「' + name + '」，一致性约束已降级为仅角色名');
+  }
+  return { lines: lines, warnings: warnings };
+}
+/**
+ * 一致性约束的统一落地口（5 个适配器共用一份，避免「有的平台拼、有的忘拼」）。
+ * @param {Array<string>} parts    产物片段（就地 push）
+ * @param {Array<string>} warnings 告警（就地 push）
+ * @param {object} bp / ctx        透传给 sbConsistency
+ * @param {string} [prefix]        行前缀（叙事型平台用它区分段落，如 'Consistency: '）
+ */
+function sbApplyConsistency(parts, warnings, bp, ctx, prefix) {
+  const c = sbConsistency(bp, ctx);
+  for (const w of c.warnings) warnings.push(w);
+  for (const l of c.lines) parts.push((prefix || '') + l);
+  return parts;
+}
+
+// ---------- 风格包（REQ-2508 / D-82 A：走 templates 三层的 raw md） ----------
+/**
+ * 风格包 md 分段：`## 通用` / `## 负面` / `## <适配器 key>`。
+ * @returns {{common:string, negative:string, byKey:object, keys:string[]}}
+ */
+function sbStyleParse(raw) {
+  const text = String(raw == null ? '' : raw).replace(/\r\n/g, '\n');
+  const map = {};
+  const order = [];
+  let cur = '';
+  for (const ln of text.split('\n')) {
+    const m = /^##\s+(.+?)\s*$/.exec(ln);
+    if (m) {
+      cur = m[1].trim();
+      if (!Object.prototype.hasOwnProperty.call(map, cur)) { map[cur] = []; order.push(cur); }
+      continue;
+    }
+    if (cur) map[cur].push(ln);
+  }
+  const out = { common: '', negative: '', byKey: {}, keys: order };
+  for (const k of Object.keys(map)) {
+    const v = map[k].join('\n').trim();
+    const lk = k.toLowerCase();
+    if (lk === '通用' || lk === 'common' || lk === 'base') out.common = v;
+    else if (lk === '负面' || lk === 'negative' || lk === 'avoid') out.negative = v;
+    else out.byKey[lk] = v;
+  }
+  return out;
+}
+/**
+ * 按适配器 key 取风格段。没有该平台的专属段 → 只吃通用段（**合法**，不报错不瞎猜）。
+ * @returns {{common:string, specific:string, negative:string, hasAny:boolean}}
+ */
+function sbStylePick(raw, adapterKey) {
+  const p = sbStyleParse(raw);
+  const key = String(adapterKey == null ? '' : adapterKey).trim().toLowerCase();
+  const specific = key ? (p.byKey[key] || '') : '';
+  return {
+    common: p.common,
+    specific: specific,
+    negative: p.negative,
+    hasAny: !!(p.common || specific || p.negative),
+  };
+}
+/** 从模板列表里挑出风格包（复用 `type` 字段承载 kind 语义，值 = stylepack；普通模板一个不漏地排除） */
+function stylePackPick(list) {
+  const arr = Array.isArray(list) ? list : [];
+  return arr.filter((t) => t && String(t.type == null ? '' : t.type).trim().toLowerCase() === 'stylepack')
+    .map((t) => ({ id: String(t.id || ''), name: String(t.name || t.id || ''), desc: String(t.desc || ''), source: String(t.source || 'builtin') }));
+}
+
+// ---------- 适配器注册表（REQ-2503 / D-80 / REQ-2509） ----------
+// ★ 5 个全做（D-80 原文「先 H3 + Seedance 打样」被 REQ-2509 覆盖：批 9 是最后一个功能批，没有后补窗口）。
+// ★ params 只作 UI 声明：`form` 描述编译形态（narrative 叙事简报 / tags 标签倾向），**编译逻辑里不读它**。
+const ADAPTERS = [
+  {
+    key: 'h3',
+    label: 'MiniMax H3（海螺 3.0）',
+    kinds: ['video'],
+    slots: ['shot', 'motion', 'sound', 'ending'],
+    params: { form: 'narrative' },
+    compile: function sbCompileH3(bp, ctx) {
+      const parts = [];
+      const warnings = [];
+      const subj = sbSubject(bp);
+      const shot = sbLine(sbSlot(bp, 'shot'));
+      const motion = sbLine(sbSlot(bp, 'motion'));
+      const sound = sbLine(sbSlot(bp, 'sound'));
+      const ending = sbLine(sbSlot(bp, 'ending'));
+      if (subj) parts.push('主体：' + subj + '。');
+      if (shot) parts.push('镜头：' + shot + '。');
+      if (motion) parts.push('动态：' + motion + '。');
+      if (sound) parts.push('声音：' + sound + '。');
+      sbApplyConsistency(parts, warnings, bp, ctx, '');
+      const st = sbStylePick(ctx && ctx.stylePack, ctx && ctx.adapterKey);
+      if (st.common) parts.push('风格：' + sbLine(st.common) + '。');
+      if (st.specific) parts.push('本平台要点：' + sbLine(st.specific) + '。');
+      if (st.negative) parts.push('负面词：' + sbLine(st.negative) + '。');
+      if (ending) parts.push('结尾构图：' + ending + '。');
+      return { text: parts.join('\n'), warnings: warnings };
+    },
+  },
+  {
+    key: 'sora',
+    label: 'Sora 2',
+    kinds: ['video'],
+    slots: ['shot', 'motion', 'sound', 'ending'],
+    params: { form: 'narrative' },
+    compile: function sbCompileSora(bp, ctx) {
+      const parts = [];
+      const warnings = [];
+      const subj = sbSubject(bp);
+      const shot = sbLine(sbSlot(bp, 'shot'));
+      const motion = sbLine(sbSlot(bp, 'motion'));
+      const sound = sbLine(sbSlot(bp, 'sound'));
+      const ending = sbLine(sbSlot(bp, 'ending'));
+      if (shot) parts.push('Shot: ' + shot + '.');
+      if (subj) parts.push('Subject: ' + subj + ' (keep the cast design from the setting card).');
+      if (motion) parts.push('Action: ' + motion + '.');
+      if (sound) parts.push('Audio: ' + sound + '.');
+      sbApplyConsistency(parts, warnings, bp, ctx, 'Consistency: ');
+      const st = sbStylePick(ctx && ctx.stylePack, ctx && ctx.adapterKey);
+      if (st.common) parts.push('Look: ' + sbLine(st.common) + '.');
+      if (st.specific) parts.push('Platform notes: ' + sbLine(st.specific) + '.');
+      if (st.negative) parts.push('Avoid: ' + sbLine(st.negative) + '.');
+      if (ending) parts.push('Final frame: ' + ending + '.');
+      return { text: parts.join('\n'), warnings: warnings };
+    },
+  },
+  {
+    key: 'seedance',
+    label: 'Seedance',
+    kinds: ['video'],
+    slots: ['shot', 'motion'],
+    params: { form: 'tags' },
+    compile: function sbCompileSeedance(bp, ctx) {
+      const parts = [];
+      const warnings = [];
+      const shotTags = sbTags(sbSlot(bp, 'shot'));
+      const motionTags = sbTags(sbSlot(bp, 'motion'));
+      if (shotTags.length) parts.push('镜头：' + shotTags.join('，'));
+      if (motionTags.length) parts.push('物理：' + motionTags.join('，'));
+      const st = sbStylePick(ctx && ctx.stylePack, ctx && ctx.adapterKey);
+      if (st.common) parts.push('风格：' + sbLine(st.common));
+      if (st.specific) parts.push('平台：' + sbLine(st.specific));
+      if (st.negative) parts.push('避免：' + sbLine(st.negative));
+      sbApplyConsistency(parts, warnings, bp, ctx, '');
+      parts.push('短标签堆叠，主体形态保持一致');
+      return { text: parts.join(' ｜ '), warnings: warnings };
+    },
+  },
+  {
+    key: 'kling',
+    label: '可灵',
+    kinds: ['video'],
+    slots: ['shot', 'motion'],
+    params: { form: 'tags' },
+    compile: function sbCompileKling(bp, ctx) {
+      const parts = [];
+      const warnings = [];
+      const shotTags = sbTags(sbSlot(bp, 'shot'));
+      const motionTags = sbTags(sbSlot(bp, 'motion'));
+      if (shotTags.length) parts.push('运镜：' + shotTags.join(' > '));
+      if (motionTags.length) parts.push('动作：' + motionTags.join('、'));
+      const st = sbStylePick(ctx && ctx.stylePack, ctx && ctx.adapterKey);
+      if (st.common) parts.push('画面：' + sbLine(st.common));
+      if (st.specific) parts.push('要点：' + sbLine(st.specific));
+      if (st.negative) parts.push('不要：' + sbLine(st.negative));
+      sbApplyConsistency(parts, warnings, bp, ctx, '');
+      parts.push('转场平滑，动作连贯自然');
+      return { text: parts.join('；'), warnings: warnings };
+    },
+  },
+  {
+    key: 'image',
+    label: '图像（通用）',
+    kinds: ['image'],
+    slots: ['shot'],
+    params: { form: 'tags' },
+    compile: function sbCompileImage(bp, ctx) {
+      const parts = [];
+      const warnings = [];
+      const shot = sbLine(sbSlot(bp, 'shot'));
+      if (shot) parts.push('画面：' + shot);
+      const st = sbStylePick(ctx && ctx.stylePack, ctx && ctx.adapterKey);
+      if (st.common) parts.push('风格：' + sbLine(st.common));
+      if (st.specific) parts.push('要点：' + sbLine(st.specific));
+      if (st.negative) parts.push('避免：' + sbLine(st.negative));
+      sbApplyConsistency(parts, warnings, bp, ctx, '');
+      parts.push('静态构图，主体清晰');
+      return { text: parts.join('；'), warnings: warnings };
+    },
+  },
+];
+
+/** 主体（角色名清单）：只取蓝图卡头的 `角色：[[X]]`，不猜 */
+function sbSubject(bp) {
+  const names = (bp && bp.fields && Array.isArray(bp.fields.characters)) ? bp.fields.characters : [];
+  return names.map((x) => String(x == null ? '' : x).trim()).filter(Boolean).join('、');
+}
+function sbAdapterView(a) {
+  return {
+    key: a.key,
+    label: a.label,
+    kinds: (a.kinds || []).slice(),
+    slots: (a.slots || []).slice(),
+    params: Object.assign({ note: SB_SPEC_NOTE }, a.params || {}),
+  };
+}
+function sbFindAdapter(key) {
+  const k = String(key == null ? '' : key).trim();
+  if (!k) return null;
+  for (const a of ADAPTERS) if (a && a.key === k) return a;
+  return null;
+}
+/** 适配器清单（返回**视图副本**：外部改不动注册表） */
+function listAdapters() {
+  return ADAPTERS.map(sbAdapterView);
+}
+function sbValidateAdapter(a) {
+  if (!a || typeof a !== 'object') return '适配器必须是对象';
+  const key = String(a.key == null ? '' : a.key).trim();
+  if (!key) return '适配器缺 key';
+  if (!String(a.label == null ? '' : a.label).trim()) return '适配器「' + key + '」缺 label';
+  if (!Array.isArray(a.slots) || !a.slots.length) return '适配器「' + key + '」缺 slots 槽位消费声明（不许声明「什么都不消费」）';
+  const bad = a.slots.filter((s) => SB_SLOT_KEYS.indexOf(s) < 0);
+  if (bad.length) return '适配器「' + key + '」声明了未知槽位：' + bad.join('、');
+  if (typeof a.compile !== 'function') return '适配器「' + key + '」缺 compile 函数';
+  return '';
+}
+/** 注册（可插拔）：重名**报错不覆盖**（静默覆盖 = 悄悄换掉别人的编译逻辑） */
+function registerAdapter(a) {
+  const err = sbValidateAdapter(a);
+  if (err) return { ok: false, error: err };
+  if (sbFindAdapter(a.key)) return { ok: false, error: '适配器 key 已存在：' + a.key + '（未覆盖；要替换请先 unregisterAdapter）' };
+  ADAPTERS.push(a);
+  return { ok: true, key: a.key };
+}
+/** 注销（可插拔）：不存在 → 报错，不静默返回成功 */
+function unregisterAdapter(key) {
+  const k = String(key == null ? '' : key).trim();
+  const i = ADAPTERS.findIndex((a) => a && a.key === k);
+  if (i < 0) return { ok: false, error: '未注册的适配器：' + k };
+  ADAPTERS.splice(i, 1);
+  return { ok: true, key: k };
+}
+/**
+ * 槽位消费结算（**唯一一份**，5 个适配器共用 —— 各算一遍就有 5 次漂移机会）。
+ * used    = 声明了 × 蓝图里真有内容
+ * ignored = 蓝图里有内容 × 本平台没声明（→ 必须给一句人话 warning）
+ */
+function sbSlotPlan(a, bp) {
+  const declared = Array.isArray(a && a.slots) ? a.slots : [];
+  const present = SB_SLOT_KEYS.filter((k) => sbSlot(bp, k) !== '');
+  const used = declared.filter((k) => present.indexOf(k) >= 0);
+  const ignored = present.filter((k) => declared.indexOf(k) < 0);
+  const warnings = ignored.map((k) => '该平台不支持' + (SB_SLOT_LABEL[k] || k) + '，本段已丢弃');
+  return { used: used, ignored: ignored, warnings: warnings };
+}
+/**
+ * 编译提示词（对外唯一入口）。
+ * @param {string} adapterKey 适配器 key（未知 key **报错不静默**）
+ * @param {object} blueprint   storyboardFromCard 的结果
+ * @param {object} [ctx]       { getCard(name), stylePack(raw md 字符串) }
+ * @returns {{ok:boolean, adapter:object|null, text:string, usedSlots:string[], ignoredSlots:string[], warnings:string[], error?:string}}
+ * ★ 返回值里 `ignoredSlots` 与 `warnings` **必有**（哪怕为空数组）：那是「这次丢了什么」唯一来源。
+ */
+function compilePrompt(adapterKey, blueprint, ctx) {
+  const key = String(adapterKey == null ? '' : adapterKey).trim();
+  const a = sbFindAdapter(key);
+  if (!a) {
+    return {
+      ok: false, adapter: null, text: '', usedSlots: [], ignoredSlots: [],
+      warnings: ['未注册的适配器「' + key + '」—— 先在适配器注册表里登记再编译'],
+      error: 'unknown-adapter:' + key,
+    };
+  }
+  const bp = (blueprint && typeof blueprint === 'object') ? blueprint : { slots: {}, fields: {} };
+  const plan = sbSlotPlan(a, bp);
+  const c = Object.assign({}, (ctx && typeof ctx === 'object') ? ctx : {}, { adapterKey: a.key });
+  let r = null;
+  try {
+    r = a.compile(bp, c) || {};
+  } catch (e) {
+    r = { text: '', warnings: ['适配器「' + a.key + '」编译异常：' + ((e && e.message) || String(e))] };
+  }
+  const text = String(r.text == null ? '' : r.text).trim();
+  const warnings = plan.warnings.concat(Array.isArray(r.warnings) ? r.warnings : []);
+  // ★ ok 的判据是「**这张卡有本平台能消费的内容**」，不是「text 非空」：只挂风格段也拼得出字符串，
+  //   但那种字符串不含任何分镜信息 —— 当成素材指令用只会生成一张瞎猜的图。所以 used 为空一律 ok=false。
+  const ok = !!text && plan.used.length > 0;
+  if (!plan.used.length) {
+    warnings.push('这张分镜卡没有「' + a.label + '」可用的槽位内容 —— 提示词里只剩风格段，不要当成素材指令用');
+  } else if (!text) {
+    warnings.push('「' + a.label + '」没编出任何文本（槽位内容为空？）');
+  }
+  return { ok: ok, adapter: sbAdapterView(a), text: text, usedSlots: plan.used, ignoredSlots: plan.ignored, warnings: warnings };
+}
+/* V3_STORYBOARD_END */
 /* V3_CARD_UI_BEGIN */
 // ===== v3.0 批 6a（REQ-2202/2203）：升格 / 并入的界面入口 =====
 // 设计口径：**不新造选择器** —— 编辑器光标所在的那张卡就是「当前卡」。

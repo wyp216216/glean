@@ -71,8 +71,12 @@ section('A. CARD_TYPES 白名单与归一（R-01 / R-02 / 别名 / 批 7b 工作
   const keys = types.map((t) => t.key);
   // v3.0 批 7b（REQ-2303）：7 → 13 —— 6 个工作族类（client/project/colleague/supplier/term/contract）
   //   追加在 custom **之前**（custom 永远是兜底，必须在最后；顺序即契约，牙 F1 钉住）。
-  ok(keys.join(',') === 'character,faction,place,item,system,event,client,project,colleague,supplier,term,contract,custom',
-    'A1 §5.1 原文 7 类 + 批 7b 工作族 6 类，顺序一致（原 6 类不动 → 工作族 6 类 → custom 收尾）', keys.join(','));
+  // v3.0 批 9a（REQ-2501 / 裁决 B9-1）：13 → 14 —— 追加 `storyboard`（分镜，AI 素材生成的蓝图卡），
+  //   位置同样在 custom **之前**（custom 的「兜底必须最后」是唯一顺序红线，分镜不是兜底也不是工作族，
+  //   所以插在工作族之后、custom 之前）。增量台账：13 + 1 = 14，无一处已有 key 被合并或删除。
+  ok(keys.join(',') === 'character,faction,place,item,system,event,client,project,colleague,supplier,term,contract,storyboard,custom',
+    'A1 §5.1 原文 7 类 + 批 7b 工作族 6 类 + 批 9a 分镜，顺序一致'
+    + '（原 6 类不动 → 工作族 6 类 → 分镜 → custom 收尾）', keys.join(','));
   ok(types.every((t) => t && t.key && t.label), 'A2 每类都有 key + label（渲染层直接取 label，不另建映射表）');
 
   const d1 = CARD.cardTypeDef ? CARD.cardTypeDef('character') : null;
@@ -434,7 +438,8 @@ section('H. 有牙自证（变异必须翻红）');
   hasTeeth('A1 白名单删掉 place（地点类卡全落 custom）',
     (s) => {
       const fn = new Function(s + '\nreturn CARD_TYPES;')();
-      return fn.map((t) => t.key).indexOf('place') >= 0 && fn.length === 13;
+      // 批 9a：13 → 14（storyboard）。删掉 place 后条数掉到 13 → 本条翻红（牙仍然咬得住）
+      return fn.map((t) => t.key).indexOf('place') >= 0 && fn.length === 14;
     },
     CARD_REGION, repAll(CARD_REGION, "{ key: 'place', label: '地点' },", ''));
 

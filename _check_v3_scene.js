@@ -104,8 +104,14 @@ section('A. 落点与切片安全');
   // ★ 批 8c（REQ-2308 / D-63）：67 → 68（REPORT_RANGES 改自然周后多一档 `lastweek`，共 3 档）。
   //   ★ 口径说明：`reportEmptyHint` 返回的 `nextKey: 'lastweek'` **不计入** —— 本钉的正则是小写
   //     `key: '`，`nextKey` 的 K 是大写，天然不命中（口径收紧不变：新增含小写 key 的对象必须同步本数）。
-  ok((RNC.match(/key: '/g) || []).length === 68,
-    '★ 全文 key: \u0027 计数 === 68（批 6c 收口 59 + 7b CARD_TYPES 6 类 + 7c REPORT_RANGES 2 档 + 8c 上周 1 档；增量台账见上行注释，收紧钉）',
+  // ★ 批 9a（REQ-2501~2509 / 裁决 B9-1~B9-3）：68 → 78（+10，纯新增，无一处已有 key 对象被合并或删除）。
+  //   增量拆解：① CARD_TYPES 追加分镜 1（`{ key: 'storyboard', … }`）；
+  //             ② V3_STORYBOARD 区四槽位表 SB_SLOT_DEFS 4（shot/motion/sound/ending）；
+  //             ③ 适配器注册表 ADAPTERS 5（h3/sora/seedance/kling/image，每个对象一个 key）。
+  //   ★ 口径说明：`sbSlotPlan` 里过滤用的是 `SB_SLOT_KEYS`（派生常量），不新增字面 `key: '`，故不计入。
+  ok((RNC.match(/key: '/g) || []).length === 78,
+    '★ 全文 key: \u0027 计数 === 78（批 6c 收口 59 + 7b CARD_TYPES 6 类 + 7c REPORT_RANGES 2 档 + 8c 上周 1 档'
+    + ' + 9a 分镜 1 + 槽位表 4 + 适配器 5；增量台账见上行注释，收紧钉）',
     'n=' + (RNC.match(/key: '/g) || []).length);
 }
 
