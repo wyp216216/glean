@@ -18543,6 +18543,9 @@ const SCENE_FAMILIES = [
   { key: 'work', label: '工作' },
   { key: 'create', label: '创作' },
 ];
+// v3.0 批 10（REQ-3002）：云端场景目录的状态标注 —— **只描述事实，不猜、不画饼**。
+//   本版服务端未上线；上线时只改这一处文案（主进程侧同时把 CLOUD_SCENE_CATALOG_URL 从 null 换成地址）。
+const SCENE_CLOUD_STATE = { note: '尚未上线（本版只支持本地文件导入/导出）' };
 
 function sceneLabelOf(key) {
   const d = allSceneDefs().find((s) => s.key === normalizeSceneKey(key));
@@ -18903,6 +18906,23 @@ function openScenePanel(anchor) {
   btnImport.title = '从 JSON 文件导入自建场景（整份校验通过才写；会先弹审批卡）';
   btnImport.addEventListener('click', () => { closeModal(true); runSceneImport('file'); });
   body.appendChild(btnImport);
+  // v3.0 批 10（REQ-3002）：云端来源的导入入口 —— **来源如实标注**（不藏、不假装已经能用）。
+  //   本版云端场景目录服务端未上线：点击会拿到 code='CLOUD_SCENE_UNAVAILABLE'，
+  //   UI 照实说「尚未上线」，绝不显示任何伪造的云端场景。
+  const cloudNote = document.createElement('div');
+  cloudNote.className = 'scene-cloud-note';
+  cloudNote.textContent = '云端来源：' + (SCENE_CLOUD_STATE.note || '未配置');
+  body.appendChild(cloudNote);
+  const btnImportCloud = document.createElement('button');
+  btnImportCloud.type = 'button';
+  btnImportCloud.className = 'scene-import-cloud';
+  btnImportCloud.textContent = '从云端导入';
+  btnImportCloud.title = '云端场景目录（受 settings.cloudTrust 约束：未受信任的来源一律不下发）';
+  btnImportCloud.addEventListener('click', () => {
+    closeModal(true);
+    runSceneImport('cloud', { sourceId: 'glean_scene_catalog' });
+  });
+  body.appendChild(btnImportCloud);
   openModal({ title: '切换场景', message: '选择场景：布局与默认项会变，你的文档一篇没动。', body: body, hideOk: true, cancelText: '关闭' });
 }
 // —— v3.0 批 10（REQ-3001）：场景配置导出 ——

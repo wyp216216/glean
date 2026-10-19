@@ -5499,6 +5499,8 @@ body[data-reduced-motion] .bubble-item { animation-delay: 0s; }
 /* 批 10（REQ-3001/3002）：导出 / 导入 / 云端导入三个入口复用同一档样式 */
 .scene-export, .scene-import, .scene-import-cloud { margin-top: 4px; padding: 7px 10px; border: 1px dashed var(--line); border-radius: 6px; background: transparent; color: var(--text-dim); font-size: 12px; cursor: pointer; }
 .scene-export:hover, .scene-import:hover, .scene-import-cloud:hover { border-color: var(--accent); color: var(--accent); }
+/* 云端来源标注（REQ-3002）：只写事实，不写「即将上线」这种画饼话 */
+.scene-cloud-note { padding: 2px 8px 0; color: var(--text-dim); font-size: 11px; }
 .toast-act { margin-left: 10px; padding: 0 4px; background: transparent; border: 0; color: var(--accent); font-size: 12px; cursor: pointer; text-decoration: underline; }
 body.scene-switch-fade #sidebar, body.scene-switch-fade #activity-rail { animation: scene-fade-in 200ms var(--ease-out); }
 @keyframes scene-fade-in { from { opacity: 0.55; } to { opacity: 1; } }

@@ -473,6 +473,110 @@ async function runT31() {
   try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (_) { }
 }
 
+// ---------- D. T-32 云端目录对齐（客户端侧）----------
+//   ★ 本段全部是**实际返回**断言：不看代码像不像，看真调用回什么、真有没有写。
+async function runT32() {
+  section('D T-32 云端来源：cloudTrust fail-closed / 未上线如实返回 / 网络出口只走 fetchText');
+  const sceneMod = require('./scene/index');
+  const CLOUD_URL = 'https://gitee.com/xuanxiaoyunyou/glean-catalog/raw/main/catalog/scenes.json';
+
+  const mkCloudCtx = (trust, fetchImpl) => {
+    const ctx = {
+      settings: { cloudTrust: trust, userScenes: [] },
+      __save: 0,
+      __dialog: 0,
+      saveSettings: () => { ctx.__save++; },
+      dialog: {
+        showSaveDialog: async () => { ctx.__dialog++; return { canceled: true }; },
+        showOpenDialog: async () => { ctx.__dialog++; return { canceled: true, filePaths: [] }; },
+      },
+      getWindow: () => null,
+      builtinSceneKeys: () => BUILTIN6,
+      diag: () => {},
+      fetchImpl: fetchImpl,
+      gateInvoke: async (id, args) => {
+        const api = sceneMod.getApi();
+        const out = (args && args.source === 'cloud') ? await api.importFromCloud(args) : await api.importNow(args);
+        return { ok: out.ok === true, denied: false, extra: out };
+      },
+    };
+    return ctx;
+  };
+  const mkIpc2 = () => { const h = {}; return { h: h, handle: (ch, fn) => { h[ch] = fn; } }; };
+
+  // D1 未信任源：拒绝下发 + 不写 cloudTrust + 不弹对话框
+  {
+    const ctx = mkCloudCtx({}, null);
+    const ipc = mkIpc2();
+    sceneMod.register(ipc, ctx);
+    const snap = JSON.stringify(ctx.settings.cloudTrust);
+    const r = await ipc.h['scene:import'](null, { source: 'cloud', sourceId: 'glean_scene_catalog' });
+    ok(r && r.ok === false && r.code === 'CLOUD_UNTRUSTED',
+      '★★ D1 未信任源的实际返回 = CLOUD_UNTRUSTED（fail-closed）', r ? 'code=' + r.code : 'no result');
+    ok(JSON.stringify(ctx.settings.cloudTrust) === snap && ctx.__save === 0,
+      '★ D1 未信任分支对 cloudTrust **只读不写**（写入点仍是 cloud/index.js 的 setTrustLocal）');
+    ok(ctx.__dialog === 0, '★ D1 拒绝时不弹任何对话框（零副作用）', 'dialog=' + ctx.__dialog);
+  }
+  // D2 受信任但服务端未上线：如实返回 + 零写入
+  {
+    const ctx = mkCloudCtx({ connector: { glean_scene_catalog: { on: true, at: 1, version: '1.0.0' } } }, null);
+    const ipc = mkIpc2();
+    sceneMod.register(ipc, ctx);
+    const snap = JSON.stringify(ctx.settings);
+    const r = await ipc.h['scene:import'](null, { source: 'cloud', sourceId: 'glean_scene_catalog' });
+    ok(r && r.ok === false && r.code === 'CLOUD_SCENE_UNAVAILABLE',
+      '★★ D2 已信任 + 云端未上线的实际返回 = CLOUD_SCENE_UNAVAILABLE（绝不返回假数据）',
+      r ? 'code=' + r.code + ' msg=' + r.message : 'no result');
+    ok(JSON.stringify(ctx.settings) === snap && ctx.__save === 0 && ctx.__dialog === 0,
+      '★ D2 该分支同样是零写入零副作用（userScenes / cloudTrust 一个字节没变）');
+  }
+  // D3 网络出口：本模块只有 net-tools 的 fetchText 一条出口，且假 fetchImpl 能截到请求
+  {
+    const code = codeOnly(SCENE_MOD);
+    ok(countOf(code, 'fetchText(') === 1, '★★ D3 scene/index.js 只有一处网络调用（nt.fetchText）',
+      '处数=' + countOf(code, 'fetchText('));
+    ok(!/(^|[^.\w])fetch\s*\(/.test(code), '★★ D3 无裸 fetch（唯一出口是 fetchText，受 SSRF 守卫与 10s 单跳上限约束）');
+    ok(countOf(codeOnly(readSrc('cloud/index.js')), 'fetchText(') === 1,
+      '★ D3 反例钉仍绿：cloud/index.js 的 fetchText( 仍恰好 1 处（_check_v218_cloud.js E1 口径未被本批破坏）',
+      '处数=' + countOf(codeOnly(readSrc('cloud/index.js')), 'fetchText('));
+    ok(codeOnly(SCENE_MOD).indexOf("cloud:catalog") < 0,
+      '★ D3 不扩 cloud:catalog 的 kind（本模块不碰那条通道）');
+    // 真跑：注入假 fetchImpl → 能被截到 ⇒ 走的就是 fetchText 这条出口
+    const hit = [];
+    const fakeFetch = async (url) => {
+      hit.push(url);
+      return {
+        status: 200, ok: true, headers: { get: () => 'application/json' },
+        text: async () => JSON.stringify({ schemaVersion: 1, exportedAt: '2026-01-01T00:00:00.000Z', source: 'cloud', scenes: [VALID_SCENE] }),
+      };
+    };
+    const ctx = mkCloudCtx({}, fakeFetch);
+    const ipc = mkIpc2();
+    sceneMod.register(ipc, ctx);
+    const api = sceneMod.getApi();
+    const f = await api.fetchSceneDoc(CLOUD_URL);
+    ok(hit.length === 1 && hit[0] === CLOUD_URL && f.ok === true && f.data.scenes.length === 1,
+      '★★ D3 网络路径真跑：注入的假 fetchImpl 截到了请求（证明出口就是 net-tools 的 fetchText）',
+      'hit=' + JSON.stringify(hit) + ' scenes=' + (f.data ? f.data.scenes.length : '-'));
+    // 返回 HTML（被网关拦截的典型形态）→ 必须拒绝解析
+    const htmlFetch = async () => ({ status: 200, ok: true, headers: { get: () => 'text/html' }, text: async () => '<html>blocked</html>' });
+    const ctx2 = mkCloudCtx({}, htmlFetch);
+    sceneMod.register(mkIpc2(), ctx2);
+    const f2 = await sceneMod.getApi().fetchSceneDoc(CLOUD_URL);
+    ok(f2.ok === false && (f2.code === 'SCENE_BAD_JSON' || f2.code === 'SCENE_BAD_DOC'),
+      '★ D3 非 JSON 响应整份拒绝（网络层不做「猜」）', f2.code);
+  }
+  // D4 UI 侧来源标注（静态：云端入口 + 事实文案，且不出现「即将上线」这类画饼话）
+  {
+    ok(/scene-import-cloud/.test(R) && /SCENE_CLOUD_STATE/.test(R) && /尚未上线/.test(R),
+      '★ D4 场景面板有「从云端导入」入口 + 来源状态标注（尚未上线，如实写）');
+    ok(!/即将上线|敬请期待/.test(R), '★ D4 不出现画饼文案');
+    ok(/CLOUD_UNTRUSTED/.test(R) && /CLOUD_SCENE_UNAVAILABLE/.test(R),
+      '★ D4 渲染层对两条云端失败码有专门话术（不混成一句「导入失败」）');
+    ok(/data\.sourceUrl/.test(R), '★ D4 云端成功路径把来源 URL 标进 toast（来源可追溯）');
+  }
+}
+
 // ---------- B. 有牙自证（11 颗：T-30 七颗 + T-31/T-32 四颗） ----------
 section('B 有牙自证（变异全局替换 / 锚为本处独有整串 / 不与既有门禁共锚）');
 {
@@ -594,7 +698,10 @@ section('G 自述计数自洽（TEETH_COUNT ⟷ hasTeeth 调用数）');
 }
 
 // T-31 段是异步的（真跑 fs + 假 dialog）：它跑完才收口，避免读数是「半份结果」。
-runT31().then(finish).catch((e) => { ok(false, 'T-31 段异常：' + ((e && e.message) || e)); finish(); });
+runT31()
+  .then(runT32)
+  .then(finish)
+  .catch((e) => { ok(false, 'T-31/T-32 段异常：' + ((e && e.message) || e)); finish(); });
 function finish() {
   console.log('\n===== 结果：' + pass + ' pass / ' + fail + ' fail =====');
   if (fail) { console.log('失败项：'); for (const f of fails) console.log('  - ' + f); }

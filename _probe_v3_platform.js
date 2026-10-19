@@ -87,3 +87,94 @@ console.log('  sceneOverrides.L1      =', JSON.stringify(back.sceneOverrides.L1)
 console.log('  resolveSceneValue(L1,theme) =', JSON.stringify(X.resolveSceneValue('L1', 'theme')), '（期望 "paper"，即 daily 的 theme）');
 
 try { fs.unlinkSync(file); fs.rmdirSync(tmpDir); } catch (_) { /* 清理失败忽略 */ }
+
+// ============================================================================
+// T-32 走查：云端来源的两个**实际返回**（未信任 / 已信任但服务端未上线）
+//   ★ 这段读的是真模块（require），返回的是真 handler 的响应 —— 不是代码看起来对不对。
+// ============================================================================
+const sceneMod = require('./scene/index');
+const mkIpc = () => { const h = {}; return { h, handle: (ch, fn) => { h[ch] = fn; } }; };
+const mkCtx = (trust) => {
+  const ctx = {
+    settings: { cloudTrust: trust, userScenes: [] },
+    saveSettings: () => {}, getWindow: () => null,
+    dialog: { showSaveDialog: async () => ({ canceled: true }), showOpenDialog: async () => ({ canceled: true, filePaths: [] }) },
+    builtinSceneKeys: () => ['daily', 'collect', 'office', 'project', 'conference', 'write'],
+    diag: () => {},
+    gateInvoke: async (id, args) => {
+      const api = sceneMod.getApi();
+      // 与 ai/index.js 的工具 handler 同口径：按工具 id 分派（export → exportNow，import → 两条分支）
+      const out = (id === 'glean.scene_export') ? await api.exportNow(args)
+        : ((args && args.source === 'cloud') ? await api.importFromCloud(args) : await api.importNow(args));
+      return { ok: out.ok === true, denied: false, extra: out };
+    },
+  };
+  return ctx;
+};
+
+(async () => {
+  console.log('\n=== T-32 走查：云端来源实际返回 ===');
+  const c1 = mkCtx({});
+  const i1 = mkIpc(); sceneMod.register(i1, c1);
+  const r1 = await i1.h['scene:import'](null, { source: 'cloud', sourceId: 'glean_scene_catalog' });
+  console.log('① 未信任源（cloudTrust = {}）实际返回：', JSON.stringify({ ok: r1.ok, code: r1.code, message: r1.message }));
+
+  const c2 = mkCtx({ connector: { glean_scene_catalog: { on: true, at: 1, version: '1.0.0' } } });
+  const i2 = mkIpc(); sceneMod.register(i2, c2);
+  const r2 = await i2.h['scene:import'](null, { source: 'cloud', sourceId: 'glean_scene_catalog' });
+  console.log('② 已信任 + 云端未上线实际返回：', JSON.stringify({ ok: r2.ok, code: r2.code, message: r2.message }));
+  console.log('   settings 是否被改动：', JSON.stringify(c2.settings));
+  console.log('③ 网络出口真跑（注入假 fetchImpl，能被截到就说明走的是 fetchText）：');
+  const hit = [];
+  const c3 = mkCtx({});
+  c3.fetchImpl = async (url) => {
+    hit.push(url);
+    return {
+      status: 200, ok: true, headers: { get: () => 'application/json' },
+      text: async () => JSON.stringify({
+        schemaVersion: 1, exportedAt: '2026-01-01T00:00:00.000Z', source: 'cloud',
+        scenes: [{
+          key: 'k1', label: '云端样例', family: 'custom', railOrder: ['docs'], railHidden: [],
+          defaultTab: 'docs', typeKeys: [], cardTypes: [], newDefault: 'docs', workbenchView: 'list',
+          templateSet: 'daily', agent: '记录助手', theme: 'paper', officeOn: false,
+          exportFormat: 'md', searchSort: 'mtime', collapse: null, custom: true,
+        }],
+      }),
+    };
+  };
+  sceneMod.register(mkIpc(), c3);
+  const f = await sceneMod.getApi().fetchSceneDoc('https://gitee.com/xuanxiaoyunyou/glean-catalog/raw/main/catalog/scenes.json');
+  console.log('   截到的请求 =', JSON.stringify(hit));
+  console.log('   解析结果 =', JSON.stringify({ ok: f.ok, scenes: f.data ? f.data.scenes.length : 0, code: f.code }));
+
+  // ---- T-31 走查：导出 → 导入 → 再导出，两份 JSON 的实际差异 ----
+  console.log('\n=== T-31 走查：round-trip 两份 JSON 的实际差异 ===');
+  const rtDir = fs.mkdtempSync(path.join(os.tmpdir(), 'glean-b10-rt-'));
+  const c4 = mkCtx({});
+  c4.settings.userScenes = [{
+    key: 'scene', label: '场地甲', family: 'custom', railOrder: ['docs', 'note'], railHidden: ['diary'],
+    defaultTab: 'docs', typeKeys: ['note'], cardTypes: [], newDefault: 'note', workbenchView: 'list',
+    templateSet: 'daily', agent: '记录助手', theme: 'mo', officeOn: false, exportFormat: 'md',
+    searchSort: 'mtime', collapse: 1, custom: true,
+  }];
+  c4.__savePath = path.join(rtDir, 'a.json');
+  c4.__openPath = path.join(rtDir, 'a.json');
+  c4.dialog = {
+    showSaveDialog: async () => ({ canceled: false, filePath: c4.__savePath }),
+    showOpenDialog: async () => ({ canceled: false, filePaths: [c4.__openPath] }),
+  };
+  const i4 = mkIpc(); sceneMod.register(i4, c4);
+  const e1 = await i4.h['scene:export'](null, { scenes: c4.settings.userScenes, source: 'file' });
+  const docA = JSON.parse(fs.readFileSync(e1.data.file, 'utf8'));
+  c4.settings.userScenes = [];
+  const im = await i4.h['scene:import'](null, { source: 'file' });
+  c4.__savePath = path.join(rtDir, 'b.json');
+  const e2 = await i4.h['scene:export'](null, {});
+  const docB = JSON.parse(fs.readFileSync(e2.data.file, 'utf8'));
+  const strip = (d) => JSON.stringify({ schemaVersion: d.schemaVersion, source: d.source, scenes: d.scenes });
+  console.log('  第一次导出 exportedAt =', docA.exportedAt);
+  console.log('  第二次导出 exportedAt =', docB.exportedAt);
+  console.log('  导入 added / total =', im.data.added, '/', im.data.total);
+  console.log('  除 exportedAt 外逐字段比对：', strip(docA) === strip(docB) ? '完全相同（差异为空）' : '有差异！');
+  try { fs.rmSync(rtDir, { recursive: true, force: true }); } catch (_) { /* 忽略 */ }
+})();
