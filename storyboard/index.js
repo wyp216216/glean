@@ -22,6 +22,16 @@
 //   · openOutput 交系统默认播放器（`ctx.shell.openPath`），成功判定照 Electron 语义：
 //     该 API 返回**非空字符串**表示失败、空串表示成功。
 //
+// 批 9b-2（REQ-2507）在 ensureDir 上加了**可选** `adapter`：带它就是「准备产出 + 编译提示词」。
+//   ★ 为什么不新开一条 storyboard:generate：主理人裁决 B9-6「不开新 IPC 通道」——
+//     preload 的 storyboard 桥是**闭集三条**（_check_v3_storyboard F10 逐条钉死），
+//     且 handle / invoke 计数必须保持 33 / 128。生成动作做成**注册表工具** `glean.storyboard_generate`
+//     （sideEffect='danger' → 每次都要用户点头），本模块只把请求转交给 `ctx.gateInvoke`
+//     （与 cloud 模块的 syncViaGate / gateInvoke 同一注入口径），**自己绝不执行、不编译、不联网**。
+//   ★ 顺序是「先闸门、后落盘」：拒绝或未实现 → **零副作用**（连素材目录都不建），
+//     免得用户点了「拒绝」却发现自己库里多了一个目录。
+//   ★ 注入缺失 → fail-closed（NO_GATE），绝不因为没注入就自己直连或假装成功。
+//
 // git 隔离双保险之一（本模块负责的 ①）：
 //   ① `ensureDir` 在**分镜目录内**自写 `.gitignore`，内容就一行 `*` —— 产品只动自己创建的目录，
 //      素材（几十 MB 的 mp4 / png）不进版本库。
@@ -107,9 +117,53 @@ function register(ipcMain, ctx) {
       });
   }
 
+  // ---------- 批 9b-2（REQ-2507）：生成动作的转交口 ----------
+  // **本模块不实现生成**：编译 + 审批 + 成本明示都在注册表工具 glean.storyboard_generate 里
+  //   （tools/glean-tools.js + ai/index.js）。这里只做「注入的函数调用 + 形状归一 + 拒绝语义」。
+  const gateInvoke = (typeof ctx.gateInvoke === 'function') ? ctx.gateInvoke : null;
+  const GATE_TOOL_ID = 'glean.storyboard_generate';
+  /**
+   * 经审批闸门跑一次生成。
+   * @returns {Promise<{ok:boolean, denied:boolean, code:(string|number|undefined), message:string,
+   *                    prompt:string, costNote:string, next:string, warnings:string[], adapter:(object|null)}>}
+   * ★ 失败语义分三类，UI 靠它们说三种不同的话（不能混成一句「失败」）：
+   *   denied=true  用户拒绝/超时 → 「已取消生成」；
+   *   code=NOT_IMPLEMENTED → 「该平台 API 未接入」（不是错误，是本版的能力边界）；
+   *   其余          → 真失败（找不到卡 / 不是分镜卡 / 编译异常）。
+   */
+  async function runGenerate(payload) {
+    const empty = {
+      ok: false, denied: false, code: undefined, message: '', prompt: '', costNote: '', next: '',
+      warnings: [], adapter: null,
+    };
+    if (!gateInvoke) {
+      return Object.assign({}, empty, { code: 'NO_GATE', message: '审批链路未就绪（gateInvoke 未注入），未编译提示词' });
+    }
+    let r = null;
+    try { r = await gateInvoke(GATE_TOOL_ID, payload); } catch (e) {
+      diag('生成转交失败: ' + ((e && e.message) || e));
+      return Object.assign({}, empty, { code: 'GATE_ERROR', message: '生成失败：' + ((e && e.message) || e) });
+    }
+    if (!r) return Object.assign({}, empty, { code: 'NO_RESULT', message: '生成无返回' });
+    if (r.denied) {
+      return Object.assign({}, empty, { denied: true, code: 'DENIED', message: String(r.error || '未获授权') });
+    }
+    const ex = (r.extra && typeof r.extra === 'object') ? r.extra : {};
+    return {
+      ok: r.ok === true,
+      denied: false,
+      code: ex.code,
+      message: r.ok === true ? '' : String(r.error || ex.message || '生成失败'),
+      prompt: String(ex.prompt || ''),
+      costNote: String(ex.costNote || ''),
+      next: String(ex.next || ''),
+      warnings: Array.isArray(ex.warnings) ? ex.warnings.slice() : [],
+      adapter: (ex.adapter && typeof ex.adapter === 'object') ? ex.adapter : null,
+    };
+  }
+
   // 公共前置：分镜名净化 + 库存在 + 落在库内（safeJoin 归一后判定）
-  function resolveEntry(libId, rel) {
-    const v = sanitizeEntryName(rel);
+  function resolveEntry(libId, rel) {    const v = sanitizeEntryName(rel);
     if (!v.ok) {
       return {
         err: fail(E.PARAM,
@@ -162,10 +216,29 @@ function register(ipcMain, ctx) {
   }));
 
   // ==================== storyboard:ensureDir（write，走审批） ====================
+  // 批 9b-2：可选 `adapter` —— 带它就是「准备产出 + 编译提示词」，见文件头注释。
   ipcMain.handle('storyboard:ensureDir', (_e, args) => guard(async () => {
     args = args || {};
     const r = resolveEntry(args.libId, args.rel);
     if (r.err) return r.err;
+    const adapterKey = String(args.adapter == null ? '' : args.adapter).trim();
+    let generate = null;
+    if (adapterKey) {
+      generate = await runGenerate({
+        rel: r.name,
+        adapter: adapterKey,
+        styleId: String(args.styleId == null ? '' : args.styleId),
+      });
+      if (!generate.ok) {
+        // ★ 先闸门、后落盘：拒绝 / 未接入 / 编译失败 → **零副作用**
+        const code = generate.denied ? E.FORBIDDEN
+          : (generate.code === 'NOT_IMPLEMENTED' ? E.NOT_CONFIGURED : E.UNKNOWN);
+        const msg = generate.denied
+          ? '已取消生成（未获授权）：未编译提示词、未创建素材目录'
+          : String(generate.message || '生成失败');
+        return Object.assign(fail(code, msg, { generate: generate }), { denied: generate.denied === true });
+      }
+    }
     const existed = fs.existsSync(r.dir);
     try {
       fs.mkdirSync(r.dir, { recursive: true });
@@ -186,7 +259,7 @@ function register(ipcMain, ctx) {
       diag('写素材目录 .gitignore 失败: ' + ((e && e.message) || e));
       return fail(E.LOCAL_IO, '素材目录已建，但 .gitignore 写入失败（素材可能被提交）: ' + ((e && e.message) || e));
     }
-    return ok({ dir: r.dir, created: !existed });
+    return ok({ dir: r.dir, created: !existed, generate: generate });
   }));
 
   // ==================== storyboard:openOutput（write，走审批） ====================

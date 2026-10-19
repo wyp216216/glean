@@ -1189,18 +1189,25 @@ function bootstrap() {
   }
 
   // ---------- v3.0 批 9b-1（REQ-2506/2510）：storyboard 模块依赖注入 ctx ----------
-  // 与 historyCtx 同口径，只注入本模块真正用到的四个键：
+  // 与 historyCtx 同口径，只注入本模块真正用到的几个键：
   //   findLib（libId → 库对象）/ safeJoin（库内路径收口，**模块内不许自己拼路径**）/
   //   shell（openOutput → shell.openPath 交系统默认播放器，模块内零 require('electron')）/ diag。
   // ★ 这里**每个自由引用都必须真的有来源**（批 5 事故：officeCtx() 用了 `clipboard` 但 main.js 顶部
   //   解构里没有 → 整个模块挂载失败、5 条通道全缺，而门禁因为自造 mock ctx 一直绿）。
   //   本函数只用顶部已解构的 `shell`（见 main.js 第 18 行）与同作用域的 findLib / safeJoin / diag。
+  // ★ v3.0 批 9b-2（REQ-2507）：多注入 gateInvoke —— 「生成提示词」的请求必须经**审批闸门**里的
+  //   注册表工具 glean.storyboard_generate（danger 档），与本模块同口径的 cloud 模块用同一注入口径
+  //   （cloud/index.js 的 syncViaGate / gateInvoke）。**惰性求值**：storyboard 模块在本段挂载，
+  //   ai 模块在其后挂载，写成即时求值会永远拿到 undefined。
   function storyboardCtx() {
     return {
       findLib,
       safeJoin,
       shell,
       diag,
+      gateInvoke: (id, args) => (aiMod && typeof aiMod.runToolViaGate === 'function')
+        ? aiMod.runToolViaGate(id, args)
+        : Promise.resolve({ ok: false, denied: true, error: '审批链路未就绪' }),
     };
   }
 
