@@ -5105,6 +5105,152 @@ body[data-reduced-motion] .ai-tool[data-state='call'] .ai-tool-state-ico { anima
 }
 
 /* ============================================================
+   v3.0 批 8b：版本对比面板（.v3diff-*） + 表格网格编辑面板（.tbl-*）
+   · 两个面板都挂共享 #modal-box（size 'l'），自带 min/max-height + 内部滚动，绝不撑爆弹层
+   · 零字面色值：全走既有令牌（--bg/--panel/--line/--text/--text-dim/--accent/
+     --accent-soft/--on-accent/--danger/--warning），底色深浅一律 color-mix
+   · 布局只用 flex / grid（无 float、无 table 做布局）；.tbl-grid 是**真数据表格**
+     （二维数据 + 可编辑单元格），语义上用 <table> 是正当的，不是「用 table 排版」
+   · 动效只用 opacity / transform（不触发布局）；z-index 不新增（弹层沿用既有档位）
+   ============================================================ */
+
+/* ---- 对比面板骨架：行 = 头 / 统计 / 主体 / 脚注 ---- */
+.v3diff-wrap {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  gap: 8px;
+  min-height: 58vh;
+  max-height: 72vh;
+}
+.v3diff-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+.v3diff-side { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.v3diff-cap {
+  flex: none;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+.v3diff-sel {
+  min-width: 168px;
+  max-width: 240px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.v3diff-stat {
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--text-dim);
+  font-family: var(--font-mono, monospace);
+}
+
+/* ---- 主体：每行四格（A 行号 / A 文本 / B 行号 / B 文本），两侧等宽 ---- */
+.v3diff-body {
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  padding: 4px 0;
+}
+.v3diff-row {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px minmax(0, 1fr);
+  gap: 6px;
+  align-items: start;
+  font-size: 11px;
+  line-height: 1.7;
+}
+.v3diff-no {
+  text-align: right;
+  padding-right: 4px;
+  color: var(--text-dim);
+  font-family: var(--font-mono, monospace);
+  user-select: none;
+}
+.v3diff-cell {
+  min-width: 0;
+  padding: 0 6px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  border-radius: 3px;
+}
+/* 整行单色：纯新增只画右栏、纯删除只画左栏（对侧留空，不假装有内容） */
+.v3diff-row.is-add .v3diff-b { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.v3diff-row.is-del .v3diff-a { background: color-mix(in srgb, var(--danger) 12%, transparent); opacity: 0.72; }
+.v3diff-row.is-same .v3diff-cell { color: var(--text-dim); }
+/* 行内字符级：改动行两侧各自双色，公共片段不铺底 */
+.v3diff-part.same { color: inherit; }
+.v3diff-part.del {
+  background: color-mix(in srgb, var(--danger) 26%, transparent);
+  color: var(--text);
+  border-radius: 2px;
+}
+.v3diff-part.add {
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+  color: var(--text);
+  border-radius: 2px;
+}
+.v3diff-note { font-size: 11px; line-height: 1.6; color: var(--text-dim); }
+
+/* ---- 表格编辑面板：工具条 / 网格 / 脚注 ---- */
+.tbl-wrap {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 8px;
+  min-height: 46vh;
+  max-height: 72vh;
+}
+.tbl-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+.tbl-btn { flex: none; }
+.tbl-btn.primary { margin-left: auto; }
+.tbl-grid-box {
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+}
+.tbl-grid { border-collapse: collapse; width: 100%; }
+.tbl-grid th,
+.tbl-grid td {
+  border: 1px solid var(--line);
+  padding: 0;
+  min-width: 96px;
+}
+.tbl-grid th { background: var(--accent-soft); }
+.tbl-cell {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.6;
+  padding: 4px 6px;
+  border-radius: 0;
+}
+.tbl-cell:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  background: var(--panel);
+}
+.tbl-note { font-size: 11px; line-height: 1.7; color: var(--text-dim); }
+
+/* ============================================================
    v2.15 批2 KaTeX 数学公式主题兼容
    KaTeX 官方 CSS 全部走 currentColor（无任何写死色值），因此本块**不重定义颜色常量**，
    只做两件确实必要的事：

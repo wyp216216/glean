@@ -13968,6 +13968,9 @@ function addCtxOcrItem(docSrc) {
 function showCtxMenu(x, y, node) {
   ctxMenuEl.innerHTML = '';
   if (node.kind === 'editor-ai') {
+    // v3.0 批 8b（REQ-2403 前半）：表格网格编辑入口 —— 光标不在表内时由 openTablePanel 自己提示
+    addCtxGroupLabel('表格');
+    addCtxItem('编辑表格…', () => openTablePanel());
     // v2.15 第 3 件：AI 快捷指令组（仅编辑态 + 有文档、且光标不在行内本地图语法上时走这里）
     //   act 键复用 AI_ACTIONS（continue/rewrite/summarize/translate），不新造指令串
     addCtxGroupLabel('AI 快捷指令');
@@ -14031,6 +14034,8 @@ function showCtxMenu(x, y, node) {
     addCtxItem('重命名', () => renameEntry(node.rel, node.name));
     // v2.14 M3：文档版本快照入口（在「重命名」之后、「导出为 HTML」之前）
     addCtxItem('历史版本…', () => openHistoryPanel(node.rel));
+    // v3.0 批 8b（REQ-2402）：两版对比 —— 与「历史版本…」并存（回滚与对比是两个动作，不互相替代）
+    addCtxItem('版本对比…', () => openDiffPanel(node.rel));
     addCtxItem('导出为 HTML', () => doExport('html', node.rel));
     addCtxItem('导出为 PDF', () => doExport('pdf', node.rel));
     // v3.0 批 5（REQ-2102~2104）：导出为 Office —— 与上面 html/pdf（另存/打印）是**两套**，不硬映射
@@ -20600,6 +20605,291 @@ function tblDelCol(rows, at) {
   return g;
 }
 /* V3_TABLE_END */
+
+/* V3_DIFF_UI_BEGIN */
+// ==================================================================
+// v3.0 批 8b（REQ-2402）：版本对比面板 —— 选两版 → 并排 diff
+//   入口：文档右键「版本对比…」（showCtxMenu 的 node.rel 分支）
+//   ★ 与历史版本面板同源的硬约束（踩过的坑，别重犯）：
+//     · 本应用只有**一个共享 #modal-box**，openModal 无法嵌套；closeModal 会清空 #modal-body
+//       → 面板所有 DOM 引用一律在 openDiffPanel() 内局部创建，**不得在模块顶层缓存**
+//     · 版本列表复用既有 history:list（倒序 ≤50），读文本复用 history:read
+//       → **零新 IPC**，main.js 的 handle 计数保持 33
+//   ★ 对比方向：A = 旧版（左），B = 新版（右）；行内高亮 del 画在 A 侧、add 画在 B 侧
+// ==================================================================
+async function openDiffPanel(rel) {
+  if (!activeLibId) { toast('请先在左侧选择一个文档库', true); return; }
+  const target = String(rel || '');
+  if (!target) { toast('无法定位该文档', true); return; }
+  if (typeof window.api.historyList !== 'function') { toast('历史版本功能尚未就绪', true); return; }
+  const fileName = target.split('/').pop() || target;
+  const CUR = '__cur__'; // 「当前内容」选项值（含未保存改动）
+
+  const wrap = document.createElement('div');
+  wrap.className = 'v3diff-wrap';
+
+  const head = document.createElement('div');
+  head.className = 'v3diff-head';
+
+  function mkSide(caption) {
+    const box = document.createElement('label');
+    box.className = 'v3diff-side';
+    const cap = document.createElement('span');
+    cap.className = 'v3diff-cap';
+    cap.textContent = caption;
+    const sel = document.createElement('select');
+    sel.className = 'v3diff-sel';
+    box.appendChild(cap);
+    box.appendChild(sel);
+    head.appendChild(box);
+    return sel;
+  }
+  const selA = mkSide('旧版 A');
+  const selB = mkSide('新版 B');
+
+  const statEl = document.createElement('div');
+  statEl.className = 'v3diff-stat';
+  const body = document.createElement('div');
+  body.className = 'v3diff-body';
+  const note = document.createElement('div');
+  note.className = 'v3diff-note';
+  note.textContent = '对比口径：行级 LCS 找改动行，改动行再做行内字符级高亮（中文按字符切）；'
+    + '删除只画在左栏、新增只画在右栏；两侧行号各自独立';
+
+  wrap.appendChild(head);
+  wrap.appendChild(statEl);
+  wrap.appendChild(body);
+  wrap.appendChild(note);
+
+  const st = { items: [], aId: CUR, bId: CUR, aText: '', bText: '' };
+
+  // 单侧取文本：「当前内容」＝编辑器现值（含未保存改动）或读盘；其余＝history:read
+  async function readSide(id) {
+    if (id === CUR) {
+      if (currentRel === target && isWritable() && !editorEl.classList.contains('hidden')) {
+        return String(editorEl.value == null ? '' : editorEl.value);
+      }
+      if (typeof window.api.readFile !== 'function') return '';
+      const r = await window.api.readFile(target);
+      return (r && r.ok) ? String(r.raw == null ? '' : r.raw) : '';
+    }
+    const rv = await window.api.historyRead({ libraryId: activeLibId, rel: target, id: id });
+    return (rv && rv.ok && rv.data) ? String(rv.data.text == null ? '' : rv.data.text) : '';
+  }
+
+  function fillSelect(sel, cur) {
+    sel.innerHTML = '';
+    const o0 = document.createElement('option');
+    o0.value = CUR;
+    o0.textContent = '当前内容';
+    sel.appendChild(o0);
+    st.items.forEach((it) => {
+      const o = document.createElement('option');
+      o.value = it.id;
+      o.textContent = histFmtTime(it.ts) + ' · ' + histFmtKB(it.bytes);
+      sel.appendChild(o);
+    });
+    sel.value = cur;
+    if (!sel.value) sel.value = CUR; // 目标版本已不存在（被裁剪）→ 回落「当前内容」，不留空选
+  }
+
+  function addPart(parent, text, cls) {
+    if (!text) return;
+    const sp = document.createElement('span');
+    sp.className = 'v3diff-part ' + cls;
+    sp.textContent = text;
+    parent.appendChild(sp);
+  }
+
+  function renderRows() {
+    const rows = diffTextAligned(st.aText, st.bText);
+    const stt = diffStatOf(rows);
+    statEl.textContent = '改动 ' + stt.mod + ' 行 · 新增 ' + stt.add + ' 行 · 删除 ' + stt.del
+      + ' 行 · 相同 ' + stt.same + ' 行'
+      + (stt.degraded ? '　·　' + stt.degraded + ' 行过长，按整行替换显示' : '');
+    body.innerHTML = '';
+    for (const row of rows) {
+      const line = document.createElement('div');
+      line.className = 'v3diff-row is-' + row.kind;
+      const noA = document.createElement('span');
+      noA.className = 'v3diff-no';
+      noA.textContent = row.aNo == null ? '' : String(row.aNo);
+      const cellA = document.createElement('span');
+      cellA.className = 'v3diff-cell v3diff-a';
+      const noB = document.createElement('span');
+      noB.className = 'v3diff-no';
+      noB.textContent = row.bNo == null ? '' : String(row.bNo);
+      const cellB = document.createElement('span');
+      cellB.className = 'v3diff-cell v3diff-b';
+      if (row.kind === 'mod') {
+        // 行内字符级：A 侧只画 same/del，B 侧只画 same/add（对侧片段不重复画）
+        for (const p of (row.parts || [])) {
+          if (p.t !== 'add') addPart(cellA, p.s, p.t === 'del' ? 'del' : 'same');
+          if (p.t !== 'del') addPart(cellB, p.s, p.t === 'add' ? 'add' : 'same');
+        }
+      } else {
+        cellA.textContent = row.aText;
+        cellB.textContent = row.bText;
+      }
+      line.appendChild(noA);
+      line.appendChild(cellA);
+      line.appendChild(noB);
+      line.appendChild(cellB);
+      body.appendChild(line);
+    }
+  }
+
+  async function load() {
+    st.aText = await readSide(st.aId);
+    st.bText = await readSide(st.bId);
+    renderRows();
+  }
+
+  function onPick() {
+    st.aId = selA.value;
+    st.bId = selB.value;
+    load();
+  }
+  selA.addEventListener('change', onPick);
+  selB.addEventListener('change', onPick);
+
+  // 打开弹层（**不 await**：await 会一直等到对话框关闭，后面的加载永不执行）
+  openModal({ title: '版本对比 · ' + fileName, size: 'l', body: wrap, hideOk: true });
+
+  const r = await window.api.historyList({ libraryId: activeLibId, rel: target });
+  st.items = (r && r.ok && r.data && Array.isArray(r.data.items)) ? r.data.items.slice() : [];
+  // 默认方向：A = 最新快照（一次保存前的样子），B = 当前内容 —— 即「这次改了什么」
+  st.aId = st.items.length ? st.items[0].id : CUR;
+  st.bId = CUR;
+  fillSelect(selA, st.aId);
+  fillSelect(selB, st.bId);
+  await load();
+}
+/* V3_DIFF_UI_END */
+
+/* V3_TABLE_UI_BEGIN */
+// ==================================================================
+// v3.0 批 8b（REQ-2403 前半 / D-66）：表格网格编辑面板
+//   入口：编辑态右键「编辑表格…」（光标须在表格内），见 showCtxMenu 的 editor-ai 分支
+//   能力边界（D-66 拍板）：改值 / 增删行 / 增删列 / 写回正文；
+//     **不做**公式解析、单元格样式、合并单元格、多 sheet 切换。
+//   与 xlsx 的关系（面板里明写，门禁 D5 钉住）：
+//     md → xlsx 每张表一个工作表；xlsx → md 只取**第一个工作表**（多表不合并，但导入时进降级清单告知）。
+//   ★ 写回→落盘：本面板只改正文 + markDirty()，绝不直接写盘（不新开桥，落盘仍走既有 save()）
+// ==================================================================
+async function openTablePanel() {
+  if (!isWritable()) { toast('阅读态不能编辑表格，切到编辑态再试', true); return; }
+  if (!currentRel) { toast('请先打开一篇文档', true); return; }
+  const text = String(editorEl.value == null ? '' : editorEl.value);
+  const line = cm ? cm.getCursor().line : 0;
+  const hit = tblFindAt(text, line);
+  if (!hit.ok) {
+    toast('光标不在表格内（表格需以 | 开头，且第二行是 | --- | 分隔行）', true);
+    return;
+  }
+  const st = { rows: tblNorm(hit.rows), r: 1, c: 0, start: hit.start, end: hit.end };
+
+  const wrap = document.createElement('div');
+  wrap.className = 'tbl-wrap';
+
+  const bar = document.createElement('div');
+  bar.className = 'tbl-bar';
+  const gridBox = document.createElement('div');
+  gridBox.className = 'tbl-grid-box';
+  const note = document.createElement('div');
+  note.className = 'tbl-note';
+  note.textContent = '只改光标所在的那一张表：改值直接输入，增删行列按当前单元格定位；'
+    + '点「写入正文」后按 Ctrl+S 保存。与 xlsx：导出时每张表一个工作表；导入 xlsx 时仅处理第一个工作表'
+    + '（多表不合并；公式 / 单元格样式 / 合并单元格不在编辑范围内）';
+
+  function mkBtn(label, title, fn, primary) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'tbl-btn' + (primary ? ' primary' : '');
+    b.textContent = label;
+    if (title) b.title = title;
+    b.addEventListener('click', fn);
+    bar.appendChild(b);
+    return b;
+  }
+
+  function cellInput(r, c) {
+    const inp = document.createElement('input');
+    inp.type = 'text';
+    inp.className = 'tbl-cell';
+    inp.value = st.rows[r][c];
+    inp.setAttribute('aria-label', '第 ' + (r + 1) + ' 行第 ' + (c + 1) + ' 列');
+    inp.addEventListener('focus', () => { st.r = r; st.c = c; });
+    // 输入只更新内存网格，不重建 DOM（重建会丢焦点与光标位置）
+    inp.addEventListener('input', () => { st.rows = tblSetCell(st.rows, r, c, inp.value); });
+    return inp;
+  }
+
+  // 结构性变更（增删行列）才重建网格；重建后把焦点还给原坐标（夹到合法范围）
+  function renderGrid() {
+    st.rows = tblNorm(st.rows);
+    const table = document.createElement('table');
+    table.className = 'tbl-grid';
+    const thead = document.createElement('thead');
+    const trh = document.createElement('tr');
+    for (let c = 0; c < st.rows[0].length; c++) {
+      const th = document.createElement('th');
+      th.appendChild(cellInput(0, c)); // 第 0 行 = 表头
+      trh.appendChild(th);
+    }
+    thead.appendChild(trh);
+    table.appendChild(thead);
+    const tbody = document.createElement('tbody');
+    for (let r = 1; r < st.rows.length; r++) {
+      const tr = document.createElement('tr');
+      for (let c = 0; c < st.rows[r].length; c++) {
+        const td = document.createElement('td');
+        td.appendChild(cellInput(r, c));
+        tr.appendChild(td);
+      }
+      tbody.appendChild(tr);
+    }
+    table.appendChild(tbody);
+    gridBox.innerHTML = '';
+    gridBox.appendChild(table);
+    st.r = Math.max(0, Math.min(st.r, st.rows.length - 1));
+    st.c = Math.max(0, Math.min(st.c, st.rows[0].length - 1));
+    const back = gridBox.querySelectorAll('.tbl-cell')[st.r * st.rows[0].length + st.c];
+    if (back && typeof back.focus === 'function') back.focus();
+  }
+
+  mkBtn('＋行', '在当前位置下方插入一行（表头之上不可插）', () => {
+    st.rows = tblInsertRow(st.rows, st.r < 1 ? 1 : st.r + 1);
+    renderGrid();
+  });
+  mkBtn('−行', '删除当前行（表头不可删）', () => {
+    st.rows = tblDelRow(st.rows, st.r < 1 ? 1 : st.r);
+    renderGrid();
+  });
+  mkBtn('＋列', '在当前位置右侧插入一列', () => {
+    st.rows = tblInsertCol(st.rows, st.c + 1);
+    renderGrid();
+  });
+  mkBtn('−列', '删除当前列（至少留一列）', () => {
+    st.rows = tblDelCol(st.rows, st.c);
+    renderGrid();
+  });
+  mkBtn('写入正文', '把网格写回文档（再按 Ctrl+S 保存）', () => {
+    const next = tblReplaceInText(String(editorEl.value == null ? '' : editorEl.value), st.start, st.end, st.rows);
+    editorEl.value = next; // 代理到 CodeMirror；cmSilent 抑制 change→input 桥（程序化写入）
+    markDirty();           // ★ 必须显式标脏，否则用户以为改了、状态栏也不亮「未保存」
+    closeModal(true);
+    toast('表格已写入正文，按 Ctrl+S 保存');
+  }, true);
+
+  wrap.appendChild(bar);
+  wrap.appendChild(gridBox);
+  wrap.appendChild(note);
+
+  openModal({ title: '编辑表格 · ' + (currentRel.split('/').pop() || ''), size: 'l', body: wrap, hideOk: true });
+  renderGrid();
+}
+/* V3_TABLE_UI_END */
 
 // ===== 启动 =====
 (async function init() {
