@@ -350,10 +350,12 @@ section('G. exportFormat 默认项（只影响默认高亮，不改既有 doExpo
   } catch (e) { off = { err: String(e && e.message) }; }
   ok(Array.isArray(off) && off.length === 0,
     'G6 ★ 沙箱实跑：officeOn=false → 导出项为空数组（分组标题也一起消失，不是灰显）', JSON.stringify(off));
-  ok(Array.isArray(onItems) && onItems.length === 3
+  // 批 8d 加了 pptx 一项 → 3 变 4（默认标记仍只能有一个，仍落 docx）
+  ok(Array.isArray(onItems) && onItems.length === 4
     && onItems.filter((it) => / · 默认$/.test(it.label)).length === 1
-    && /· 默认$/.test(onItems[0].label),
-    'G7 ★ 沙箱实跑：officeOn=true → 三条导出项且**恰好一条**带「· 默认」（默认落 docx）',
+    && /· 默认$/.test(onItems[0].label)
+    && onItems.some((it) => it.format === 'pptx'),
+    'G7 ★ 沙箱实跑：officeOn=true → 四条导出项（docx/xlsx/pptx/md）且**恰好一条**带「· 默认」（默认落 docx）',
     JSON.stringify((onItems || []).map((it) => it.label)));
 }
 
@@ -472,8 +474,16 @@ section('K. 有牙自证（变异必须翻红）');
   hasTeeth('C4 导出名去掉「-导出」（覆盖用户原文件的风险）',
     (s) => /-导出/.test(s) && /\+ '-导出'/.test(s), OFF, repAll(OFF, "+ '-导出';", "+ '';"));
 
+  const docxLossCount = (s) => {
+    const i = String(s).indexOf('const OFFICE_EXPORT_LOSSES = [');
+    if (i < 0) return 0;
+    const j = String(s).indexOf('];', i);
+    return (String(s).slice(i, j + 2).match(/\{ feature:/g) || []).length;
+  };
   hasTeeth('D1 保真清单被删到只剩两条（告知不完整）',
-    (s) => (s.match(/\{ feature:/g) || []).length >= 6, EXPORT_REGION,
+    // ★ 谓词从「全区域 >= 6 条」收紧成「**docx 那份** >= 7 条」：批 8d 往同一区域加了
+    //   OFFICE_EXPORT_LOSSES_PPTX（4 条），松谓词会让这颗牙变死（实测踩到）。
+    (s) => docxLossCount(s) >= 7, EXPORT_REGION,
     repAll(repAll(EXPORT_REGION, "{ feature: '目录（TOC 域）'", "{ _x: '目录（TOC 域）'"), "{ feature: '脚注 / 尾注 / 批注 / 修订痕迹'", "{ _x: '脚注'"));
 
   hasTeeth('F4 导出整组不再门控（officeOn=false 仍出现）',

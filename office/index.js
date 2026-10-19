@@ -423,9 +423,10 @@ function register(ipcMain, ctx) {
   // ---------- 导出（md → docx / xlsx / md 副本，REQ-2102~2104） ----------
   // ★ 绝不回写原 md、绝不覆盖既有文件：一律新文件名 xxx-导出.ext，存在则递增。
   // ★ 写侧两个模块**在函数内懒 require**：不导出就不加载 zip 写容器与 OOXML 构建（不占热路径）。
-  async function exportDoc(lib, rel, format) {
+  async function exportDoc(lib, rel, format, opts) {
+    const o = opts || {};
     const fmt = String(format || 'docx').toLowerCase();
-    if (['docx', 'xlsx', 'md'].indexOf(fmt) < 0) return { ok: false, error: '不支持的导出格式：' + fmt };
+    if (['docx', 'xlsx', 'pptx', 'md'].indexOf(fmt) < 0) return { ok: false, error: '不支持的导出格式：' + fmt };
     const src = String(rel || '');
     if (!/\.(md|markdown|txt)$/i.test(src)) return { ok: false, error: '只能导出 Markdown 文档' };
     let srcAbs;
@@ -433,16 +434,32 @@ function register(ipcMain, ctx) {
     let md;
     try { md = fs.readFileSync(srcAbs, 'utf8'); } catch (e) { return { ok: false, error: '读取失败：' + (e && e.message) }; }
 
+    // 命名所需的 dir / stem 提前算：pptx 的封面在「文档没有一级标题」时要用 stem 当标题
+    const slash = src.lastIndexOf('/');
+    const dir = slash < 0 ? '' : src.slice(0, slash + 1);
+    const stem = (slash < 0 ? src : src.slice(slash + 1)).replace(/\.(md|markdown|txt)$/i, '');
+    const base = stem + '-导出';
+
     let buf;
+    let slides = 0;
+    let degrade = [];
     try {
       if (fmt === 'docx') buf = require('./ooxml').buildDocx(require('./mdblocks').mdToBlocks(md));
       else if (fmt === 'xlsx') buf = require('./ooxml').buildXlsx(require('./mdblocks').mdToBlocks(md));
-      else buf = Buffer.from(md, 'utf8');
+      else if (fmt === 'pptx') {
+        // ★ 批 8d：写侧第三份，与 buildDocx / buildXlsx 同组织方式（块模型进、Buffer 出）。
+        //   slides / degrade 一并带出去 —— UI 要先 dryRun 拿到「本次改写了什么」再确认。
+        const made = require('./pptxw').buildPptx(require('./mdblocks').mdToBlocks(md), { baseName: stem });
+        buf = made.buf;
+        slides = made.slides;
+        degrade = made.degrade || [];
+      } else buf = Buffer.from(md, 'utf8');
     } catch (e) { return { ok: false, error: '生成失败：' + (e && e.message) }; }
 
-    const slash = src.lastIndexOf('/');
-    const dir = slash < 0 ? '' : src.slice(0, slash + 1);
-    const base = (slash < 0 ? src : src.slice(slash + 1)).replace(/\.(md|markdown|txt)$/i, '') + '-导出';
+    // ★ dryRun：只生成不落盘，返回「会写成什么样」（页数 + 降级计数），bytes 恒 0。
+    //   走的是同一条既有 office:export 通道（零新 IPC），由 args.dryRun 触发。
+    if (o.dryRun) return { ok: true, rel: '', format: fmt, bytes: 0, slides: slides, degrade: degrade };
+
     let relPath = dir + base + '.' + fmt;
     for (let n = 2; n < 1000; n++) {
       let probe;
@@ -456,8 +473,9 @@ function register(ipcMain, ctx) {
       fs.mkdirSync(path.dirname(abs), { recursive: true });
       fs.writeFileSync(abs, buf);
     } catch (e) { return { ok: false, error: '写入失败：' + (e && e.message) }; }
-    diag('已导出 ' + src + ' → ' + relPath + '（' + fmt + '，' + buf.length + ' 字节）');
-    return { ok: true, rel: relPath, format: fmt, bytes: buf.length };
+    diag('已导出 ' + src + ' → ' + relPath + '（' + fmt + '，' + buf.length + ' 字节'
+      + (fmt === 'pptx' ? '，' + slides + ' 页' : '') + '）');
+    return { ok: true, rel: relPath, format: fmt, bytes: buf.length, slides: slides, degrade: degrade };
   }
   register._exportDoc = exportDoc;
 
@@ -468,11 +486,12 @@ function register(ipcMain, ctx) {
     if (!lib) return fail(E.LOCAL_IO, '未选择文档库');
     if (officeOff(lib)) return fail(E.OFFICE_OFF, OFF_MSG);
     if (!args.rel) return fail(E.PARAM, '缺少 rel（要导出的文档）');
-    const r = await exportDoc(lib, String(args.rel), args.format);
+    const r = await exportDoc(lib, String(args.rel), args.format, { dryRun: args.dryRun === true });
     if (!r.ok) return fail(r.error && /路径越界/.test(r.error) ? E.PATH_ESCAPE : E.LOCAL_IO, r.error);
-    // md 副本会进库 → 立刻对账；docx/xlsx 不在 scanTree 白名单，无需索引
-    if (r.format === 'md' && typeof ctx.scheduleIndex === 'function') { try { ctx.scheduleIndex(lib); } catch { } }
-    return ok({ rel: r.rel, format: r.format, bytes: r.bytes });
+    // md 副本会进库 → 立刻对账；docx/xlsx/pptx 不在 scanTree 白名单，无需索引
+    if (r.format === 'md' && args.dryRun !== true && typeof ctx.scheduleIndex === 'function') { try { ctx.scheduleIndex(lib); } catch { } }
+    // slides / degrade 透传出去：pptx 的 dryRun 靠这两个字段把「本次改写了什么」讲清楚
+    return ok({ rel: r.rel, format: r.format, bytes: r.bytes, slides: r.slides || 0, degrade: r.degrade || [] });
   }));
 
   // ---------- office:clipboardHtml（剪藏：读剪贴板里的网页片段，REQ-2105/2106） ----------

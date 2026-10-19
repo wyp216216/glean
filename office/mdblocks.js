@@ -86,7 +86,11 @@ function mdToBlocks(md) {
     // 标题
     const h = /^(#{1,6})\s+(.*)$/.exec(line);
     if (h) {
-      blocks.push({ type: 'h', level: Math.min(3, h[1].length), runs: parseInline(h[2].trim()) });
+      // ★ v3.0 批 8d：**加** mdLevel 保留原始级别（h4~h6 仍是 4~6），level 继续 clamp 到 3。
+      //   为什么要两者并存：docx/xlsx 的样式契约只认 Heading1~3（改 level 会让它们的
+      //   既有断言与产物集体变形），而 pptx 要按「#### 及更深 → 并入正文」计数降级，
+      //   必须拿到原始级别。加字段是向后兼容的最小改法。
+      blocks.push({ type: 'h', level: Math.min(3, h[1].length), mdLevel: h[1].length, runs: parseInline(h[2].trim()) });
       i++;
       continue;
     }

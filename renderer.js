@@ -7037,12 +7037,78 @@ function showOfficeExportNotice(format) {
   });
 }
 
+// ===== v3.0 批 8d（REQ-2403 / D-65）：pptx 的保真边界 =====
+// ★ 为什么不并进上面那份 OFFICE_EXPORT_LOSSES：两份说的是**不同的东西**。
+//   docx 那份讲「哪些页面概念类的东西不会带过去」（页眉页脚/目录/脚注…，与内容无关）；
+//   pptx 这份讲「版式与格式层面的取舍」（一页一个 `##`、不套版式、不要动画…）。
+//   混在一起会让两边都不准：用户在 pptx 弹窗里看到「脚注不重建」只会困惑。
+const OFFICE_EXPORT_LOSSES_PPTX = [
+  { feature: '版式与母版', why: '只用「标题 + 正文」两个文本框，不套用母版版式；打开 PowerPoint 后自行调版' },
+  { feature: '一节一页，不自动拆页', why: '一节要点再多也只排一页 —— 「一页一个 `##`」的可预期性优先于版面美观' },
+  { feature: '动画 / 切换 / 演讲者备注', why: 'Markdown 没有对应结构，导出不生成' },
+  { feature: '文本框位置与字号微调', why: '位置与字号按固定比例给，不做逐页排版' },
+];
+
+/**
+ * pptx 保真边界告知 —— **每次导出都弹**。
+ * ★ 与 docx 那份是两套语义：docx 讲「哪些东西不会带过去」（静态），
+ *   pptx 这份讲「**本次**内容被改写成什么」（必须带本次计数）。
+ *   D-65 原文「降级清单弹窗不是可选项」：一次性位在这里等于主动放弃告知 ——
+ *   所以这里**不读 officeExportHintShown**，也不写它。
+ * @param {{slides?:number, degrade?:Array<{feature:string,count:number,where:string}>}} info
+ */
+function showPptxExportNotice(info) {
+  const data = info || {};
+  const body = document.createElement('div');
+  body.className = 'office-degrade';
+  const head = document.createElement('p');
+  head.className = 'office-degrade-tip';
+  head.textContent = '将导出为 PPTX（共 ' + (data.slides || 0) + ' 页）。本次内容按下列方式改写：';
+  body.appendChild(head);
+  const ul = document.createElement('ul');
+  ul.className = 'office-degrade-list';
+  for (const it of (data.degrade || [])) {
+    const li = document.createElement('li');
+    li.className = 'office-degrade-count';
+    li.textContent = '本次有 ' + it.count + ' 处' + it.feature + '（' + it.where + '）';
+    ul.appendChild(li);
+  }
+  for (const it of OFFICE_EXPORT_LOSSES_PPTX) {
+    const li = document.createElement('li');
+    li.textContent = it.feature + ' —— ' + it.why;
+    ul.appendChild(li);
+  }
+  body.appendChild(ul);
+  return openModal({
+    title: '导出为 PowerPoint',
+    body,
+    wide: true,
+    okText: '继续导出',
+    cancelText: null, // 只能「继续」或关掉：没有「不再提示」——清单每次都不同
+  });
+}
+
 /** 导出（唯一入口：菜单与命令面板都转调它；不复制逻辑） */
 async function exportOffice(rel, format) {
   const target = String(rel || currentRel || '');
   if (!target) { toast('先打开一篇文档再导出', true); return false; }
   if (!window.api || typeof window.api.officeExport !== 'function') { toast('当前版本不支持 Office 导出', true); return false; }
   const fmt = String(format || officeExportDefault(activeLibId));
+  if (fmt === 'pptx') {
+    // ★ 批 8d（D-65）：pptx 的清单讲的是「**本次**内容被改写成什么」，所以先 dryRun 拿计数再确认，
+    //   dryRun 走同一条 office:export（args.dryRun），零新通道，且不写盘。
+    const dry = await window.api.officeExport({ rel: target, format: 'pptx', dryRun: true });
+    if (!dry || !dry.ok) {
+      toast('导出失败：' + ((dry && (dry.message || dry.error)) || '未知错误'), true);
+      return false;
+    }
+    await showPptxExportNotice(dry.data || {});
+    const r = await window.api.officeExport({ rel: target, format: 'pptx' });
+    if (!r || !r.ok) { toast('导出失败：' + ((r && (r.message || r.error)) || '未知错误'), true); return false; }
+    const out = r.data || {};
+    toast('已导出 ' + (out.rel || '') + '（PPTX，' + (out.slides || 0) + ' 页）');
+    return true;
+  }
   await showOfficeExportNotice(fmt);
   const r = await window.api.officeExport({ rel: target, format: fmt });
   if (!r || !r.ok) { toast('导出失败：' + ((r && (r.message || r.error)) || '未知错误'), true); return false; }
@@ -7059,6 +7125,7 @@ function officeExportMenuItems(rel) {
   return [
     { format: 'docx', label: '导出为 Word（.docx）' },
     { format: 'xlsx', label: '导出为 Excel（.xlsx）' },
+    { format: 'pptx', label: '导出为 PowerPoint（.pptx）' },
     { format: 'md', label: '导出为 Markdown 副本' },
   ].map((it) => ({
     format: it.format,
