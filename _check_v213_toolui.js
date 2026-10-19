@@ -104,11 +104,14 @@ hasTeeth('A2 有牙：漏掉 aiToolHandler 转发即挂',
 //   它不经 chat 轮，但同样需要初始化本轮索引 —— 否则 ai:tool 的 await 事件会被
 //   handleAiToolEvent 的「索引未就绪」判据丢弃，审批卡根本不弹（M6 真机探针实测踩到）。
 //   口径变化 → **收紧计数**（2 → 3），不删断言；配 A6b 钉住第三处的归属。
-ok(countOf(R, 'aiToolResetRound();') === 3, 'A3 三条入口都复位本轮索引（runAi + runAiNewDoc + 页面发起工具执行）',
+// v3.0 批 8c 基线：第 4 处复位来自**会议纪要「抽取行动项」入口**（runMeetingExtract）。
+//   它同样是「页面直接发起一轮带工具的请求」，必须初始化本轮索引，否则审批卡不弹（同 M6 那条的机理）。
+//   口径变化 → **收紧计数**（3 → 4），不删断言；配 A6d 钉住第四处的归属。
+ok(countOf(R, 'aiToolResetRound();') === 4, 'A3 四条入口都复位本轮索引（runAi + runAiNewDoc + runPageTool + runMeetingExtract）',
   'count=' + countOf(R, 'aiToolResetRound();'));
-ok(countOf(R, 'aiToolHandler = (d) => { if (!d || d.reqId !== aiBusyReqId) return; handleAiToolEvent(d); };') === 2,
-  'A4 两条流程都在请求存活期赋值 aiToolHandler（reqId 二次过滤）');
-ok(countOf(R, 'aiToolEndRound();') === 2, 'A5 两条流程 finally 都收尾（清 handler/锚点 + 关在途审批层）',
+ok(countOf(R, 'aiToolHandler = (d) => { if (!d || d.reqId !== aiBusyReqId) return; handleAiToolEvent(d); };') === 3,
+  'A4 三条流程都在请求存活期赋值 aiToolHandler（reqId 二次过滤）；批 8c 起 +1 = runMeetingExtract');
+ok(countOf(R, 'aiToolEndRound();') === 3, 'A5 三条流程 finally 都收尾（清 handler/锚点 + 关在途审批层）；批 8c 起 +1 = runMeetingExtract',
   'count=' + countOf(R, 'aiToolEndRound();'));
 ok(runAiBody.indexOf('aiToolResetRound();') >= 0 && runAiNewDocBody.indexOf('aiToolResetRound();') >= 0,
   'A6 runAi / runAiNewDoc 函数体内均含复位调用（不在别处误加）');
@@ -129,6 +132,14 @@ ok(runAiBody.indexOf('aiToolResetRound();') >= 0 && runAiNewDocBody.indexOf('aiT
   ok(countOf(R, 'const tookOver = (prevHandler === null);') === 1,
     'A6c ★「临时接管」全页只此一处（runPageTool），页面动作共用同一入口',
     'count=' + countOf(R, 'const tookOver = (prevHandler === null);'));
+  // A6d（批 8c 追加）：第四处复位/赋值必须落在会议行动项入口的标记区内 —— 保住 A6「不误加」的本意。
+  const mb = R.indexOf('/* V3_MEETING_UI_BEGIN */');
+  const me = R.indexOf('/* V3_MEETING_UI_END */');
+  const mseg = (mb >= 0 && me > mb) ? R.slice(mb, me) : '';
+  ok(mseg.length > 0 && countOf(mseg, 'aiToolResetRound();') === 1
+    && countOf(mseg, 'aiToolEndRound();') === 1,
+    'A6d ★ 第四处复位/收尾落在 V3_MEETING_UI 标记区内（runMeetingExtract），未散落他处',
+    'reset=' + countOf(mseg, 'aiToolResetRound();') + ' end=' + countOf(mseg, 'aiToolEndRound();'));
 }
 ok(/window\.api\.aiToolApprove\(\{\s*id:\s*id,\s*decision:\s*decision\s*\}\)/.test(R),
   'A7 决议回填走既有 window.api.aiToolApprove（契约 {id, decision}）');

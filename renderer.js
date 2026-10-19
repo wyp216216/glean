@@ -21150,6 +21150,8 @@ async function runMeetingExtract(rel) {
     bubble.className = 'ai-msg error';
     bubble.textContent = '抽取失败：' + ((e && e.message) || String(e));
   } finally {
+    aiStreamHandler = null;
+    try { aiToolEndRound(); } catch (_) {}   // 清 handler/锚点 + 关在途审批层（与 runAi 同款收尾）
     if (aiBusyReqId === myReqId) aiBusyReqId = '';
     setAiBusy(false);
   }
