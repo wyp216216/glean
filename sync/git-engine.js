@@ -14,6 +14,9 @@ const http = require('isomorphic-git/http/node');
 const { planThreeWay } = require('./merge-plan');
 const { E, redactSecrets } = require('./errors');
 const gitcli = require('./gitcli');
+// v3.0 批 9b-1（REQ-2510）：素材顶层目录判据（唯一真源在 storyboard/index.js，本处只复用，不另写一套）
+//   依赖方向单向：sync/git-engine → storyboard/index → sync/errors（无环）。
+const { isMaterialRel } = require('../storyboard/index');
 
 const AUTHOR = { name: '摘抄集同步', email: 'sync@excerpt.local' };
 const GITIGNORE = ['Desktop.ini', 'Thumbs.db', '$RECYCLE.BIN/', '*.tmp', '~$*'].join('\n') + '\n';
@@ -146,6 +149,13 @@ async function headSha(dir) {
 }
 
 // statusMatrix 变更收集（§5.2：内容级判定，不用 mtime）
+// ★ v3.0 批 9b-1（REQ-2510）：素材产出目录的 git 隔离**运行时过滤**（双保险的第 ② 道）。
+//   第 ① 道是 storyboard 模块在 `<库>/素材/<分镜名>/` 内写 `.gitignore`（内容一行 `*`）；
+//   但 isomorphic-git 的 `statusMatrix` **默认不读/不应用 gitignore**（它按 HEAD vs workdir 的
+//   blob 比较逐文件返回），只靠 ① 素材照样会出现在 added/modified 里被自动提交。
+//   所以在此处按路径前缀硬跳过 —— 素材（几十 MB 的 mp4/png）永不进版本库。
+//   判据是 `isMaterialRel`（storyboard/index.js 导出的**唯一真源**）：只认顶层 `素材/` 前缀，
+//   `正文/素材.txt` 这类仅名字含「素材」的普通文档**不受影响**（门禁 _check_v3_media.js 两侧都钉）。
 async function collectChanges(dir) {
   const matrix = await git.statusMatrix({ fs, dir });
   const added = [];
@@ -156,6 +166,7 @@ async function collectChanges(dir) {
     const head = row[1];
     const work = row[2];
     const stage = row[3];
+    if (isMaterialRel(fp)) continue; // 素材顶层目录：整条跳过（不进 added/modified/deleted）
     if (head === 1 && work === 1 && stage === 1) continue; // 干净
     if (work === 0) deleted.push(fp);
     else if (head === 0) added.push(fp);
