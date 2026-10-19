@@ -13,7 +13,7 @@
  *   B  D-63 对账：骨架里列出的每个 rel 都能在库 flat 里指到（且条数 = 命中数，不多列不漏列）
  *   C  「绝不自动保存」：生成链路零写盘调用；save() 在草稿态走「另存」而非静默丢弃
  *   D  零新通道：不新增 IPC / 不新增 preload 键 / handle 保持 33
- *   E  有牙自证（7 颗，变异锚互不共用）
+ *   E  有牙自证（8 颗，变异锚互不共用）
  *   F  三面板首次进入即自取数据（走查揪出的缺陷 → 补门禁防回归；含 1 颗牙）
  *
  * 纪律：纯 Node 可跑；纯函数全部沙箱实跑（真实输入 → 真实输出，不看源码形状）。
@@ -122,7 +122,7 @@ if (API) {
   const rels = picked.map((f) => f.rel).sort();
   const want = ['正文/第1卷/001-楔子.md', '项目/项目计划.md', '设定/人物/林清越.md'].sort();
   ok(rels.join('|') === want.join('|'),
-    'A6 ★★ reportPickFiles：7 天内 3 个文件（10 天前 / 200 天前的不入榜；mtime === now 的入榜）', rels.join(','));
+    'A6 ★★ reportPickFiles：自然周内 3 个文件（10 天前 / 200 天前的不入榜；mtime === now 的入榜）', rels.join(','));
   ok(picked.every((f) => !f.binary), 'A7 ★★ 二进制（PDF）不入改动清单（二进制没有「改动内容」可汇报）');
   // A8 边界：from 当天（严格早于 from）排除 —— 半开区间口径
   const edge = API.reportPickFiles([{ rel: 'x/a.md', title: 'a', mtime: w.from, size: 1 }], w.from, w.to);
@@ -163,7 +163,7 @@ if (API) {
     from: w.from, to: w.to, nowMs: NOW, files: [], tasks: [], planRels: [],
   });
   ok(typeof emptyMd === 'string' && /没有|暂无|无改动/.test(emptyMd),
-    'A22 ★★ 空区间不产出空壳：明说「这段时间没有改动」（不许生成一份啥也没有却看着像报告的 md）');
+    'A22 ★★ 空区间不产出空壳：明说「没有改动」（不许生成一份啥也没有却看着像报告的 md）');
 
   // ===== 批 8c（REQ-2308 / D-63）：自然周期边界（全部本地构造，禁 Z 字符串 / 禁 UTC getter）=====
   // ★ 时区纪律：一律 `new Date(y, m-1, d, h, mi)` 本地构造。用 Date.UTC / getUTCDay 会随时区漂
@@ -313,6 +313,9 @@ section('C. 绝不自动保存：生成链路零写盘；草稿态保存走「�
   ok(/openFile\(/.test(asFn), 'C9 ★ 落盘后打开该文件（保存完切换 currentRel，草稿态退出）');
   // 反向：不许在生成时用「新建文档」通道（那样用户在对话框点确认前文件已存在）
   ok(!/newFile\(|askNewDoc\(/.test(genBody), 'C10 ★★ 反向：生成链路不调 newFile/askNewDoc（那条路会在用户确认前就把文件建好）');
+  // C11：空态闸 —— 「本周 0 改动」时不许一路生成一份全空表（必须挡在 build 之前）
+  ok(/reportEmptyHint\(win\.key/.test(genBody) && /if \(hint && hint\.block\) return;/.test(genBody),
+    'C11 ★★★ 生成链路先问 reportEmptyHint：block 时**直接返回**（不给全空表，改给「看上周」出口）');
 }
 
 /* ==========================================================================
@@ -341,9 +344,9 @@ section('D. 零新通道：不新增 IPC / 不新增 preload 键 / handle 保持
 }
 
 /* ==========================================================================
- * E. 有牙自证（7 颗）
+ * E. 有牙自证（8 颗）
  * ========================================================================== */
-section('E. 有牙自证（7 颗，变异锚互不共用）');
+section('E. 有牙自证（8 颗，变异锚互不共用）');
 {
   // A6：去掉 mtime 区间过滤 → 清单变全集（区间失效）
   const A6 = (src) => {
@@ -428,6 +431,17 @@ section('E. 有牙自证（7 颗，变异锚互不共用）');
   hasTeeth('A32 days: 回流 REPORT_RANGES（改自然周期后 days 没真值，留着=第二真源）', A32t, R,
     patchRegion(R, PURE_B, PURE_E,
       (b) => repAll(b, "{ key: 'week', label: '本周' }", "{ key: 'week', label: '本周', days: 7 }")));
+
+  // C11：空态闸被拆（周一凌晨点「生成骨架」→ 一份啥也没有的报告）
+  const C11 = (src) => {
+    const ui = region(src, UI_B, UI_E);
+    const i = ui.indexOf('async function genReportSkeleton(');
+    if (i < 0) return false;
+    return /if \(hint && hint\.block\) return;/.test(ui.slice(i, ui.indexOf('\n}', i) + 2));
+  };
+  hasTeeth('C11 空态闸被拆（本周 0 改动照样生成全空表）', C11, R,
+    patchRegion(R, UI_B, UI_E,
+      (b) => repAll(b, 'if (hint && hint.block) return;', 'if (false) return;')));
 }
 
 /* ==========================================================================
