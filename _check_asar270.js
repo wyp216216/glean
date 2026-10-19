@@ -27,37 +27,54 @@
      一次入包（M1–M11）后依然成立，无需再动。按原则④「不删断言」：只把该条**收紧口径**
      （16 条 + 逐通道点名补 ai:tools:catalog），并注明云端 8 通道由 cloud/index.js register 自注册、
      不进本计数（main 侧仍 33）。
-   ★ v3.0 重基线（批 8 收口：重打出包链到 3.0.0-alpha.7）：本批出包目标 = build-tmp/app-3000a7.asar。
+   ★ v3.0 重基线（批 8 收口：重打出包链到 3.0.0-alpha.7）：出包目标 = build-tmp/app-3000a7.asar。
      上一次重基线（v2.18）之后，本文件在「先不出包」期间靠 drift-aware 分支挂了 **4 条 SKIP**
-     （version 同版 / R3 FAB 能力替身 / ai 26 条 IPC / R3 类型操作条 ×2）。这批 asar 是从当前
-     工作区源码打的（stage3000a7，1013 个文件），`driftFiles` 为空 → 四条全部走 ok() 分支。
-     实跑读数：**163 通过 / 0 失败 / 0 跳过**（159 + 4 条原 SKIP 转 PASS，一条断言都没删）。
+     （version 同版 / R3 FAB 能力替身 / ai 26 条 IPC / R3 类型操作条 ×2）。这批 asar 是从
+     工作区源码打的（stage3000a7），`driftFiles` 为空 → 四条全部走 ok() 分支。
      ★ 保留说明：四条断言各自的 `sk()` 分支**有意不删** —— 它们是同一条断言的「产物过期」备用路径，
        下次「先不出包」期间仍要能降级成 SKIP 而不是误报 FAIL；只有把 sk 分支当结论报绿才算违规。
-     ★ 唯一改动是 `pickLatestAsar()` 增加了 `3000a7` token 文件名（3.0.0-alpha.7 的版本串含 `--`/字母
-       不能直接进目录名）→ 否则自动选目标仍停在 app-2.19.1.asar，四条会继续挂 SKIP。 */
+   ★ 3.0.0 正式版重基线（批 11 / T-33）：出包目标 = build-tmp/app-300.asar（token = 300）。
+     与 alpha.7 那轮的区别：build-tmp 里**同时**存在 app-300.asar 与 app-3000a7.asar（都代表 3.0.0），
+     所以选包不能只比版本号 —— 必须让新包胜出，并新增 §0 三条选包断言（含一条牙）。
+     目标读数仍是 **163 通过 / 0 失败 / 0 跳过**：一条断言都没删，4 条原 SKIP 继续转 PASS。 */
 'use strict';
 const fs = require('fs');
 const path = require('path');
 const asar = require('@electron/asar');
 /** 自动选目标 asar：build-tmp 下 app-*.asar 中版本号最大的一份（显式传参则用传参）。
- *  ★ v3.0 重基线：3.0.0-alpha.7 的构建区 token 是 `3000a7`（版本串含 `--`/字母，不能直接进目录名，
- *    见 scripts/build/_pack3000a7.js 的 TOKEN 常量）→ 文件名 `app-3000a7.asar` 不符合 2.x 的
- *    `<num>.<num>.<num>` 形态。单列一条映射按 '3.0.0' 参与同一次排序，不做通用 glob 解析
- *    （通用解析会把 token 误读成版本号，反而更脆）。 */
+ *  ★ 3.0 起构建区走 token，文件名不再是 `<num>.<num>.<num>`：
+ *      · app-300.asar    → 3.0.0 正式版（token = 300）
+ *      · app-3000a7.asar → 3.0.0-alpha.7 遗留包（token = 3000a7）
+ *    两者都代表 3.0.0，所以**必须显式排序**让新包(app-300)胜出，否则会对着一份旧包
+ *    做全绿核验 —— 这正是本批（重打 3.0.0）最容易踩的假绿陷阱：旧 token 认不出新名字，
+ *    自动选目标就停在 app-3000a7.asar 上，读数看着全绿，验的其实是上一版产物。
+ *    不做通用 glob 解析（通用解析会把 token 误读成版本号，反而更脆）。
+ *  ★ 选目标的正则抽成参数 RE_PICK_NAME，是为了让下面 §0 的「有牙自证」能把它改坏再试一次。 */
+const RE_PICK_NAME = /^app-(2\.\d+\.\d+|300|3000a7)\.asar$/;
+/** 给定候选文件名数组 → 选中哪一个（纯函数，便于有牙自证）。 */
+function pickAsarName(names, re) {
+  const rx = re || RE_PICK_NAME;
+  return names
+    .filter((f) => rx.test(f))
+    .map((f) => {
+      const tok = /^app-(300|3000a7)\.asar$/.test(f);
+      const v = tok ? '3.0.0' : f.match(/app-(2\.\d+\.\d+)\.asar/)[1];
+      // rank：同版本相撞时 app-300.asar（正式版包）排在 app-3000a7.asar（遗留包）前面
+      return { f: f, v: v, rank: f === 'app-300.asar' ? 2 : 1 };
+    })
+    .sort((a, b) => {
+      const pa = a.v.split('.').map(Number); const pb = b.v.split('.').map(Number);
+      return (pb[0] - pa[0]) || (pb[1] - pa[1]) || (pb[2] - pa[2]) || (b.rank - a.rank);
+    })
+    .map((x) => x.f)[0] || '';
+}
 function pickLatestAsar() {
   const dir = 'build-tmp';
   try {
-    const cands = fs.readdirSync(dir)
-      .filter((f) => /^app-(2\.\d+\.\d+|3000a7)\.asar$/.test(f))
-      .map((f) => ({ f: f, v: f === 'app-3000a7.asar' ? '3.0.0' : f.match(/app-(2\.\d+\.\d+)\.asar/)[1] }))
-      .sort((a, b) => {
-        const pa = a.v.split('.').map(Number); const pb = b.v.split('.').map(Number);
-        return (pb[0] - pa[0]) || (pb[1] - pa[1]) || (pb[2] - pa[2]);
-      });
-    if (cands.length) return path.join(dir, cands[0].f);
+    const got = pickAsarName(fs.readdirSync(dir));
+    if (got) return path.join(dir, got);
   } catch (e) { /* 目录不存在 → 回落 */ }
-  return path.join(dir, 'app-2.7.0.asar');
+  return path.join(dir, 'app-300.asar');
 }
 const ASAR = process.argv[2] || pickLatestAsar();
 
@@ -85,6 +102,38 @@ if (drifted) {
   console.log('  ⚠ 产物快照早于工作区源码，以下文件自打包后已改动：' + driftFiles.join(', '));
   console.log('    本轮「先不出包」→ 涉及这些文件的「源码新鲜度」类断言记 SKIP（验收挂起，出包后重跑）。');
 }
+
+/* ==========================================================================
+ * §0. 选包正确性（3.0.0 重打后新增的**前置**断言）
+ *   为什么排在最前：本文件是全家族里唯一「自动选最新 asar」的门。3.0 起构建区走 token，
+ *   build-tmp 里同时躺着 app-300.asar（3.0.0 新包）与 app-3000a7.asar（3.0.0-alpha.7 遗留包）
+ *   —— 若选包逻辑认不出 `300`，它会选中旧包，然后**对着一份上一版的产物**做全绿核验：
+ *   读数 119% 好看，验的却不是本次交付物。这类「假绿」比红更贵，所以先钉选包本身。
+ *   三条：① 纯函数选包优先级（含旧包在场）② 真实目标文件名 ③ 摘掉正则里的 300 后必须选到旧包（牙）
+ * ========================================================================== */
+ok(pickAsarName(['app-2.19.1.asar', 'app-3000a7.asar', 'app-300.asar']) === 'app-300.asar',
+  '★ 选包优先级：app-300.asar（3.0.0 新包）胜过 app-3000a7.asar（alpha.7 遗留包），也胜过 2.x',
+  pickAsarName(['app-2.19.1.asar', 'app-3000a7.asar', 'app-300.asar']));
+ok(pickAsarName(['app-2.19.1.asar', 'app-2.19.0.asar']) === 'app-2.19.1.asar',
+  '选包优先级未误伤 2.x 历史选择（版本号大的胜出）',
+  pickAsarName(['app-2.19.1.asar', 'app-2.19.0.asar']));
+{
+  // ★ 有牙自证：把正则里的 `300|` 摘掉（只剩 3000a7）→ 同一个候选集必须选到旧包。
+  //   若哪天有人把这条正则改回「只认 3000a7」，本断言的实测值就变 app-3000a7.asar，立刻红。
+  const mutated = pickAsarName(['app-2.19.1.asar', 'app-3000a7.asar', 'app-300.asar'],
+    /^app-(2\.\d+\.\d+|3000a7)\.asar$/);
+  ok(mutated === 'app-3000a7.asar',
+    '★ 有牙自证：从选包正则里摘掉 300 → 同一候选集选到旧包 app-3000a7.asar（证明这条断言不会假绿）',
+    '变异后=' + mutated);
+}
+if (process.argv[2]) {
+  // 显式传参是「跑历史版本」的核验路径（文件头写明支持），此时不该要求文件名含 300。
+  console.log('  ⊘ 目标是显式传参（历史版本核验路径），跳过「真实目标文件名」断言  ' + path.basename(ASAR));
+} else {
+  const base = path.basename(ASAR);
+  ok(base.indexOf('300') >= 0 && base.indexOf('3000a7') < 0,
+    '★ 自动选中的 asar 文件名含 300 且不含 3000a7（防对着旧包做全绿核验）', base);
+}
 const list = asar.listPackage(ASAR).map((p) => p.replace(/\\/g, '/'));
 const top = list.filter((p) => /^\/[^/]+$/.test(p)).map((p) => p.slice(1));
 
@@ -99,18 +148,15 @@ const pkg = JSON.parse(asar.extractFile(ASAR, 'package.json').toString('utf8'));
 // 「asar 内版本 == 源码版本」才是「这份 asar 是不是当前构建」的有效判据；
 // 写死旧版本号只会随每次发版变红，且掩盖「asar 是陈年快照」这个真正要报的问题。
 const pkgDisk = JSON.parse(fs.readFileSync('package.json', 'utf8'));
-// ★★★ 2026-10-19 批 8 开工标记：工作区版本升至 3.0.0-alpha.7，asar 仍冻结于批 7 末的 2.19.1。
-//   重打出包链是批 11（T-33）的收口动作 —— 现在重打会造一套只用一次的脚本，
-//   而批 8/9/10 之后还要再打一次，等于付两遍成本。按《产物快照漂移标准解》走产物侧 SKIP：
-//   ★ 解除条件：批 8 收口重打出包链（版本 3.0.0-alpha.7）后，本条必须转 PASS；
-//     批 11 验收标准第 2 条要求「SKIP 归零全转 PASS」，届时不许再留本条 SKIP。
+// ★ 本轮（批 11 / T-33）已收口：工作区与 asar 都是 3.0.0 → 走 ok() 分支，SKIP 归零。
+//   这条的 sk() 分支**有意保留**：下次「先不出包」升版期间它要能降级成 SKIP 而不是误报 FAIL。
 //   ★ 为什么没有源码侧孪生钉：「package.json 的 version」是这条性质的唯一真源，没有第二处可钉；
-//     真正的守卫是出包时的「版本三处一致」（T-33 验收标准第 4 条：package.json / exe / 说明）。
+//     真正的守卫是出包时的「版本三处一致」（package.json / exe / 使用说明，见 _check_pkg300.js）。
 if (pkg.version === pkgDisk.version) {
   ok(true, '★ asar 内 version 与工作区 package.json 同版', pkg.version);
 } else {
   sk('asar 内 version 与工作区 package.json 同版',
-    'asar 冻结于 ' + pkg.version + '，工作区 ' + pkgDisk.version + ' —— 批 8 开工升版未重打，批 8 收口重打后转 PASS');
+    'asar 冻结于 ' + pkg.version + '，工作区 ' + pkgDisk.version + ' —— 升版未重打，重打后转 PASS');
 }
 ok(pkg.main === 'main.js', 'main 指向 main.js');
 ok(pkg.productName === 'Glean', 'productName=Glean');
