@@ -113,7 +113,8 @@
       "node_modules/typed-array-buffer/**",
       "node_modules/util-deprecate/**",
       "node_modules/which-typed-array/**",
-      "node_modules/wrappy/**"
+      "node_modules/wrappy/**",
+      "storyboard/**"
     ],
     "win": {
       "target": "nsis",

@@ -88,6 +88,11 @@ const MODS = [
   //   novel 当时补进了本表，office 没补，于是「diag 数 ⟷ 模块活代码数」对 office 从未生效，
   //   三个批次都没人发现。纳入后由 §A 自动对账，不再靠记性。
   ['office', 'office/index.js'],
+  // ★ v3.0 批 9b-1 纳入：storyboard（素材产出目录，3 通道 outputs / ensureDir / openOutput）。
+  //   新模块一律进本表 —— novel/office 两次「模块加了通道、main.js 的 diag 串没跟、没人发现」
+  //   都是因为表里没它。纳入后由 §A 自动对账。
+  //   启动脚本 _launch_check2190.sh 里没有 storyboard 的 chk（不伪造）→ 见 NOT_IN_LAUNCH。
+  ['storyboard', 'storyboard/index.js'],
 ];
 
 // —— 启动脚本（_launch_check2190.sh）本就不含 chk 的模块：§B 的独立证据链不覆盖它们 ——
@@ -95,7 +100,7 @@ const MODS = [
 //   但「白名单跳过了却其实已经补了 chk」也要红 —— 否则是「该查却跳过」。
 // ★ office 同理（批 8d 纳入）：`_launch_check2190.sh` 里本来就没有 office 的 chk，
 //   按既有判据走反向钉，**不伪造**一条 chk 出来。
-const NOT_IN_LAUNCH = ['desktop-bubble', 'novel', 'office'];
+const NOT_IN_LAUNCH = ['desktop-bubble', 'novel', 'office', 'storyboard'];
 
 const MAIN = readSrc('main.js');
 const LAUNCH = readSrc('_launch_check2190.sh');
