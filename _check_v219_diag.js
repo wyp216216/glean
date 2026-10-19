@@ -83,12 +83,19 @@ const MODS = [
   //   根因就是这张表里从来没有 novel（批 6b 加 relScan 时全靠人肉记得改 main.js，批 7a 又加第 5 条）。
   //   纳入后：模块里加/删一条 handle 而漏改 main.js → §A 直接翻红，不靠记性。
   ['novel', 'novel/index.js'],
+  // ★ v3.0 批 8d 纳入：office 与 novel 是**同一类漏网户** —— 批 5 给 office/index.js 加了
+  //   office:export / office:clipboardHtml 两条（3 → 5），main.js 的串还停在「3 通道：导入/转换/外部打开」。
+  //   novel 当时补进了本表，office 没补，于是「diag 数 ⟷ 模块活代码数」对 office 从未生效，
+  //   三个批次都没人发现。纳入后由 §A 自动对账，不再靠记性。
+  ['office', 'office/index.js'],
 ];
 
 // —— 启动脚本（_launch_check2190.sh）本就不含 chk 的模块：§B 的独立证据链不覆盖它们 ——
 // ★ novel 走**反向钉**（§B3）：启动脚本里确实没有 novel 的 chk，就不该伪造一条；
 //   但「白名单跳过了却其实已经补了 chk」也要红 —— 否则是「该查却跳过」。
-const NOT_IN_LAUNCH = ['desktop-bubble', 'novel'];
+// ★ office 同理（批 8d 纳入）：`_launch_check2190.sh` 里本来就没有 office 的 chk，
+//   按既有判据走反向钉，**不伪造**一条 chk 出来。
+const NOT_IN_LAUNCH = ['desktop-bubble', 'novel', 'office'];
 
 const MAIN = readSrc('main.js');
 const LAUNCH = readSrc('_launch_check2190.sh');
@@ -189,6 +196,14 @@ section('Z. 有牙自证（原样 PASS / 变异 FAIL）');
   hasTeeth('A ai-agents diag 数 == ai/agents.js 活代码计数',
     (mainSrc) => diagCount(mainSrc, 'ai-agents') === liveAgents,
     MAIN, repAll(MAIN, 'ai-agents 模块已挂载（5 通道', 'ai-agents 模块已挂载（6 通道'));
+  // office 牙（批 8d 新增）：把串从 5 改回 3 → 必须红。
+  //   ★ 这条补的是**真实事故**：批 5 给 office/index.js 加了 export / clipboardHtml（3 → 5），
+  //     main.js 的串没跟，而 MODS 表里从来没有 office → 三个批次全绿。
+  //     与 novel 那条同源（diag 串写小、模块实际更多），故本表纳入 office 后立刻补牙。
+  const liveOffice = liveCount(readSrc('office/index.js'));
+  hasTeeth('A office diag 数 == office/index.js 活代码计数',
+    (mainSrc) => diagCount(mainSrc, 'office') === liveOffice,
+    MAIN, repAll(MAIN, 'office 模块已挂载（5 通道：', 'office 模块已挂载（3 通道：'));
   // 启动脚本牙：把启动脚本里的 26 改成 27 → 翻红
   hasTeeth('B 启动脚本 ai 期望数 == ai/index.js 活代码计数',
     (shSrc) => launchCount(shSrc, 'ai') === liveAi,

@@ -101,8 +101,24 @@ section('B. main.js 挂载 + officeCtx 注入面 + handle 计数');
     'B2 ★ 挂载行：require(\'./office/index\').register(ipcMain, officeCtx())');
   ok(/office 模块挂载失败（Office 导入不可用）/.test(MNC) && /catch \(err\) \{/.test(MNC),
     'B3 挂载失败只降级不阻塞启动（try/catch + diag）');
-  ok(/diag\('office 模块已挂载（3 通道：导入\/转换\/外部打开）'\)/.test(MNC),
-    'B4 diag 报通道数（与真实注册数同源）');
+  /* B4 ★★★ diag 串必须报**真实的 5 条**，并枚举命名空间。
+     踩过（批 8d 复核查出）：批 5 给 office 加了 `office:export` 与 `office:clipboardHtml` 两条，
+     串却还写着「3 通道：导入/转换/外部打开」。更糟的是 `_check_v219_diag.js` 的 MODS 表里
+     **从来没有 office** —— 于是「diag 数 ⟷ 模块活代码数」这条对账对 office 从未生效，
+     三个批次都没人发现。novel 当初是同一个漏网户（补了表才抓住）；office 这次一并补。
+     「N 通道」这个数由 `_check_v219_diag.js` §A 与 `office/index.js` 活代码计数对账，
+     这里负责**枚举不许缺项**（照 cloud / sync 的样式写全）。 */
+  const officeDiag = (() => {
+    const m = /diag\('office 模块已挂载（[^']*）'\)/.exec(MNC);
+    return m ? m[0] : '';
+  })();
+  ok(/^diag\('office 模块已挂载（5 通道：/.test(officeDiag),
+    'B4 ★★★ diag 报真实通道数 5（批 5 加了 export / clipboardHtml 却没跟串，实际 5 条）', officeDiag);
+  const OFFICE_NS = ['import', 'convert', 'openExternal', 'export', 'clipboardHtml'];
+  const missingNs = OFFICE_NS.filter((n) => officeDiag.indexOf(n) < 0);
+  ok(officeDiag !== '' && missingNs.length === 0,
+    'B4b ★★★ diag 串枚举全部 5 个命名空间（漏一个 = 用户/排障者以为没这个能力）',
+    '缺=' + JSON.stringify(missingNs));
   const ctxBody = (() => {
     const i = MNC.indexOf('function officeCtx()');
     if (i < 0) return '';
