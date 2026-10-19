@@ -17,6 +17,118 @@ const MAX_DEPTH = 8;
 const DIARY_DIR = '日记';
 const DIARY_RE = /^日记\/(\d{4})\/(\d{4}-\d{2})\/(\d{4}-\d{2}-\d{2})(?:-\d+)?\.md$/;
 
+/* V3_MEETING_BEGIN */
+// ===== v3.0 批 8c（REQ-2401 会议纪要行动项）：纯函数区 =====
+// ★ 硬约束（主理人裁决心口径）：产出的行必须被 main.js **既有** checkbox 扫描器原样解析回来 ——
+//   TODO_LINE_RE `^\s*[-*]\s+\[( |x|X)\]\s+` / TODO_DUE_RE `截止\s*(\d{4}-\d{2}-\d{2})` /
+//   TODO_MENTION_RE `@([^\s@，。、,;；]+)` / scope 由「待办」小节标题标注 meeting_todo_section。
+//   **不许改解析器去迁就这里的写法**；门禁 _check_v3_meeting.js A 段两边都真跑、逐字段比对。
+// ★ 本区零 fs / 零 electron：读盘写盘归调用方（createGleanTools 的 callTool）。
+// ★ 行动项**不做卡片**：载体是 todos 表的行，CARD_TYPES 不得出现 action。
+const MEET_TODO_HEAD_RE = /^#{1,6}\s*(待办|待办事项|Action|TODO)/i; // 与 main.js TODO_SECTION_HEAD_RE 同集
+const MEET_HEAD_RE = /^(#{1,6})\s*/;
+const MEET_FENCE_RE = /^\s*(```|~~~)/;
+const MEET_DUE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/**
+ * 行动项行（格式与会议模板示例行逐字节同口径）：
+ *   `- [ ] 事项描述 @负责人 截止 YYYY-MM-DD`（负责人 / 截止可缺）
+ * @param {{text?:string, owner?:string, due?:string}} item
+ * @returns {string} 行文本；事项为空 → ''（绝不产出裸 `- [ ] `，那会被扫成一条空待办）
+ */
+function meetingActionLine(item) {
+  const it = (item && typeof item === 'object') ? item : {};
+  const clean = (v) => String(v == null ? '' : v).replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const text = clean(it.text);
+  if (!text) return '';
+  let line = '- [ ] ' + text;
+  const owner = clean(it.owner).replace(/^@+/, '');
+  if (owner) line += ' @' + owner;
+  const due = clean(it.due);
+  if (MEET_DUE_RE.test(due)) line += ' 截止 ' + due;
+  return line;
+}
+
+/**
+ * 「待办」小节范围：[head, end) —— end = 下一个同级或更高级标题（或文末）。
+ * 标题识别跳过代码围栏（与 main.js 扫描器同口径：围栏里的 ## 不是标题）。
+ * @returns {{head:number,end:number,level:number}|null} 没有待办小节 → null
+ */
+function meetingSectionRange(lines) {
+  const arr = Array.isArray(lines) ? lines : [];
+  let head = -1;
+  let level = 0;
+  let fence = false;
+  for (let i = 0; i < arr.length; i++) {
+    const ln = String(arr[i] == null ? '' : arr[i]);
+    if (MEET_FENCE_RE.test(ln)) fence = !fence;
+    if (fence) continue;
+    const h = MEET_HEAD_RE.exec(ln);
+    if (!h) continue;
+    const lv = h[1].length;
+    if (head >= 0) {
+      if (lv <= level) return { head: head, end: i, level: level };
+      continue;
+    }
+    if (MEET_TODO_HEAD_RE.test(ln)) { head = i; level = lv; }
+  }
+  return head < 0 ? null : { head: head, end: arr.length, level: level };
+}
+
+/**
+ * 只往「待办」小节**末尾追加**行动项：既有行逐字保留、其他段 byte 级不动、绝不覆盖整篇。
+ * 没有待办小节 → 在文末新建（不塞进无关段落）。
+ * 抽不出（空数组 / 全是空事项）→ ok:false 且 text 与输入**逐字节相同**（不许写空行）。
+ * @param {string} raw 文档正文
+ * @param {Array<{text?:string,owner?:string,due?:string}>} items
+ * @returns {{ok:boolean,created?:boolean,text:string,added:number,reason?:string}}
+ */
+function meetingAppendActions(raw, items) {
+  const src = String(raw == null ? '' : raw);
+  const list = [];
+  for (const it of (Array.isArray(items) ? items : [])) {
+    const one = meetingActionLine(it);
+    if (one) list.push(one);
+  }
+  if (!list.length) return { ok: false, reason: 'empty', text: src, added: 0 };
+  const lines = src.split('\n');
+  const rng = meetingSectionRange(lines);
+  const out = [];
+  if (!rng) {
+    for (const ln of lines) out.push(ln);
+    while (out.length && out[out.length - 1].trim() === '') out.pop();
+    out.push('', '## 待办', '');
+    for (const ln of list) out.push(ln);
+    out.push('');
+    return { ok: true, created: true, text: out.join('\n'), added: list.length };
+  }
+  // 插入点 = 小节内最后一条非空行之后（空小节则紧跟标题下一行）
+  let ins = rng.head + 1;
+  for (let i = rng.head + 1; i < rng.end; i++) {
+    if (String(lines[i] == null ? '' : lines[i]).trim() !== '') ins = i + 1;
+  }
+  for (let i = 0; i < ins; i++) out.push(lines[i]);
+  for (const ln of list) out.push(ln);
+  for (let i = ins; i < lines.length; i++) out.push(lines[i]);
+  return { ok: true, created: false, text: out.join('\n'), added: list.length };
+}
+
+/**
+ * 文档类型判定：只给「会议纪要」写行动项（别的文档一律拒绝）。
+ * 三处签名任一命中即认：参与人表格行 / 会议类标签 / 议题 + 结论与决议双段。
+ * @param {string} raw 文档正文
+ * @returns {boolean}
+ */
+function meetingIsMinutes(raw) {
+  const head = String(raw == null ? '' : raw).slice(0, 1200);
+  if (!/^\s*#\s+\S/m.test(head)) return false;
+  if (/\|\s*参与人\s*\|/.test(head)) return true;
+  if (/\*\*标签：\*\*\s*会议/.test(head)) return true;
+  if (/^#{1,6}\s*议题\s*$/m.test(head) && /^#{1,6}\s*(结论与决议|结论|决议)\s*$/m.test(head)) return true;
+  return false;
+}
+/* V3_MEETING_END */
+
 function createGleanTools({ activeLib, settings, diag }) {
   // ---------- 文件系统扫描（独立实现，与 GUI 的 scanTree 互不依赖） ----------
   function walk(root, rel, depth, out) {
@@ -130,7 +242,7 @@ function createGleanTools({ activeLib, settings, diag }) {
     return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate());
   }
 
-  // ---------- MCP 工具集（只读 + append_diary，边界见 docs/v2/12 §5.3） ----------
+  // ---------- MCP 工具集（只读 + 两个只追加写入口：append_diary / meeting_extract_actions，边界见 docs/v2/12 §5.3） ----------
   function toolDefs() {
     return [
       { name: 'list_docs', description: '列出 Glean 当前文档库的全部文档（md / txt，相对路径 + 修改时间）',
@@ -143,8 +255,15 @@ function createGleanTools({ activeLib, settings, diag }) {
         inputSchema: { type: 'object', properties: { limit: { type: 'number' } } } },
       { name: 'list_diary', description: '列出 Glean 日记（日记/YYYY/YYYY-MM/ 目录下按日期命名的文档）',
         inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
-      { name: 'append_diary', description: '向 Glean 某天的日记追加一段内容（默认今天；文件不存在会用模板创建）。唯一的写入口，只追加不修改已有内容',
+      { name: 'append_diary', description: '向 Glean 某天的日记追加一段内容（默认今天；文件不存在会用模板创建）。只追加不修改已有内容',
         inputSchema: { type: 'object', properties: { content: { type: 'string' }, date: { type: 'string', description: 'YYYY-MM-DD，缺省今天' } }, required: ['content'] } },
+      // v3.0 批 8c（REQ-2401）：会议纪要行动项 —— 只追加到「待办」小节末尾，非会议纪要拒绝
+      { name: 'meeting_extract_actions', description: '把模型抽出的行动项追加到某份**会议纪要**的「待办」小节末尾（只追加，不改既有行、不动其他段；非会议纪要一律拒绝）',
+        inputSchema: { type: 'object', properties: {
+          rel: { type: 'string', description: '会议纪要文档的相对路径' },
+          items: { type: 'array', description: '行动项数组；每条 { text, owner?, due? }，due 用 YYYY-MM-DD',
+            items: { type: 'object', properties: { text: { type: 'string' }, owner: { type: 'string' }, due: { type: 'string' } }, required: ['text'] } },
+        }, required: ['rel', 'items'] } },
     ];
   }
 
@@ -196,6 +315,30 @@ function createGleanTools({ activeLib, settings, diag }) {
         }
         return textResult('已追加到 ' + r.rel + '（' + stamp + ' 段）');
       }
+      case 'meeting_extract_actions': {
+        const rel = String(args.rel || '').trim();
+        if (!rel) return textResult('rel 不能为空');
+        const hit = resolveDoc(rel);
+        if (!hit) return textResult('未找到文档：' + rel);
+        const raw = readDoc(hit.rel);
+        if (raw == null) return textResult('读取失败：' + hit.rel);
+        // 先判类型：非会议纪要一律拒绝（绝不往技术笔记 / 正文里写行动项）
+        if (!meetingIsMinutes(raw)) {
+          return textResult('拒绝：' + hit.rel + ' 不是会议纪要（缺「参与人」表 / 会议标签 / 议题+决议段之一）。'
+            + '行动项只写进会议纪要。');
+        }
+        const res = meetingAppendActions(raw, args.items);
+        if (!res.ok) return textResult('没抽到行动项（正文里没有可执行的决议）—— 未改动文件');
+        const abs = absOf(hit.rel);
+        if (!abs) return textResult('路径越界，拒绝写入：' + hit.rel);
+        try {
+          fs.writeFileSync(abs, res.text, 'utf-8');
+        } catch (err) {
+          return textResult('写入失败：' + ((err && err.message) || String(err)));
+        }
+        return textResult('已追加 ' + res.added + ' 条行动项到 ' + hit.rel
+          + (res.created ? '（文末新建了「## 待办」小节）' : ' 的「## 待办」小节末尾'));
+      }
       default:
         return null; // 未知工具 → JSON-RPC error
     }
@@ -205,4 +348,7 @@ function createGleanTools({ activeLib, settings, diag }) {
   return { toolDefs, callTool, listDocs, readDoc, searchDocs, resolveDoc, diaryEntries, ensureDiary, todayISO };
 }
 
-module.exports = { createGleanTools };
+// v3.0 批 8c：行动项纯函数另导出（门禁沙箱实跑同一段源码；也便于别处复用同一口径）
+module.exports = {
+  createGleanTools, meetingActionLine, meetingSectionRange, meetingAppendActions, meetingIsMinutes,
+};

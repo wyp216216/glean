@@ -14105,6 +14105,8 @@ function showCtxMenu(x, y, node) {
     addCtxItem('历史版本…', () => openHistoryPanel(node.rel));
     // v3.0 批 8b（REQ-2402）：两版对比 —— 与「历史版本…」并存（回滚与对比是两个动作，不互相替代）
     addCtxItem('版本对比…', () => openDiffPanel(node.rel));
+    // v3.0 批 8c（REQ-2401）：会议纪要「抽取行动项...」—— 与上面两个同区（都是对单篇文档的批量动作）
+    addCtxItem('抽取行动项…', () => runMeetingExtract(node.rel));
     addCtxItem('导出为 HTML', () => doExport('html', node.rel));
     addCtxItem('导出为 PDF', () => doExport('pdf', node.rel));
     // v3.0 批 5（REQ-2102~2104）：导出为 Office —— 与上面 html/pdf（另存/打印）是**两套**，不硬映射
@@ -21065,3 +21067,91 @@ async function openTablePanel() {
     }
   });
 })();
+
+/* V3_MEETING_UI_BEGIN */
+// ==================================================================
+// v3.0 批 8c（REQ-2401）：会议纪要「抽取行动项」入口
+//   入口：文档右键「抽取行动项…」（showCtxMenu 的 node.rel 分支，紧随「版本对比…」）
+//
+// ★ 链路（零新 IPC，main.js 的 handle 计数保持 33）：
+//   渲染层 → 既有 ai:chat 桥（下发 glean.meeting_extract_actions）→ 模型读正文抽 items
+//   → 审批卡点头（sideEffect=write，走既有审批链）→ 主进程工具只往「## 待办」小节末尾追加
+//   → 这里刷新待办视图（会议行动项汇总 / 待办视图跟着变）
+//
+// ★ 行动项**不做卡片**：落地形态是 todos 表的行（scope=meeting_todo_section），
+//   故这里不碰 CARD_TYPES / conference.cardTypes（D1/D2 反向钉咬住）。
+//
+// ★ 这里只负责「发起 + 收尾」：格式与追加逻辑的唯一真源在
+//   tools/glean-tools.js 的 V3_MEETING 区（主进程执行，渲染层不复制第二套写法）。
+// ==================================================================
+const MEET_EXTRACT_TOOL = 'glean.meeting_extract_actions';
+
+async function runMeetingExtract(rel) {
+  const target = String(rel || '').trim();
+  if (!target) { toast('无法定位该文档', true); return; }
+  if (!aiReady()) {
+    openAiPane();
+    toast('AI 未配置 —— 先在 AI 面板填 baseURL / 模型 / API Key', true);
+    return;
+  }
+  openAiPane();
+  aiToolResetRound();
+  const bubble = aiAppendBubble('assistant pending', '抽取行动项…');
+  aiBusyReqId = 'ai' + (++aiSeq);
+  const myReqId = aiBusyReqId;   // finally 会清空 aiBusyReqId，收尾判定要先留住本次 id
+  setAiBusy(true);
+  let acc = '';
+  aiStreamHandler = (d) => {
+    if (!d || d.reqId !== aiBusyReqId) return;
+    acc += d.delta || '';
+    bubble.textContent = acc || '抽取行动项…';
+    if (aiLogEl) aiLogEl.scrollTop = aiLogEl.scrollHeight;
+  };
+  aiToolAnchor = bubble;
+  aiToolHandler = (d) => { if (!d || d.reqId !== aiBusyReqId) return; handleAiToolEvent(d); };
+
+  const sys = '你是会议纪要解析器。只做两件事：从正文抽出**可执行**的行动项，然后调用工具 '
+    + MEET_EXTRACT_TOOL + ' 把它们写进文档的「待办」小节。'
+    + '不要输出正文、不要解释、不要客套、不要包裹代码围栏。'
+    + '事项只从「结论与决议 / 讨论要点」里取，每条写成一个短祈使句；'
+    + '能看出负责人就填 owner（只填人名，不要带 @），能看出日期就填 due（YYYY-MM-DD），看不出就留空。'
+    + '一条都抽不出时**不要调用工具**，直接回复「没抽到行动项」。';
+  const user = '文档相对路径：' + target + '\n'
+    + '请读取这篇文档，抽出行动项后调用工具写入（参数 rel 用上面这个路径，items 用你抽到的数组）。';
+
+  try {
+    const res = await window.api.aiChat(myReqId,
+      [{ role: 'system', content: sys }, { role: 'user', content: user }],
+      { enableTools: true, tools: [MEET_EXTRACT_TOOL] });
+    aiStreamHandler = null;
+    aiToolHandler = null;
+    if (!res || !res.ok) {
+      bubble.className = 'ai-msg error';
+      bubble.textContent = (res && res.error) || '抽取失败';
+      return;
+    }
+    bubble.className = 'ai-msg assistant';
+    bubble.textContent = res.text || acc || '（模型没有给出说明；看上面的工具卡）';
+    // 工具真写过盘 → 清缓存重拉，会议面板 / 待办视图立刻反映新行动项
+    reportTodoCache = { at: 0, items: [] };
+    await loadReportTodos(true);
+    if (settings.sideTab === 'meetings') { try { renderMeetingsPane(); } catch (_) {} }
+    if (settings.sideTab === 'todo') { try { await renderTodo(true); } catch (_) {} }
+    // 当前打开的正是该文档 → 重读，避免旧缓冲区一保存就把工具写入的内容吃回去
+    if (currentRel === target) {
+      if (dirty) toast('行动项已写入磁盘；当前编辑器有未保存改动，请先保存再重新打开该文档', true);
+      else await openFile(target);
+    } else {
+      toast('行动项已写入「## 待办」小节');
+    }
+  } catch (e) {
+    aiStreamHandler = null;
+    aiToolHandler = null;
+    bubble.className = 'ai-msg error';
+    bubble.textContent = '抽取失败：' + ((e && e.message) || String(e));
+  } finally {
+    if (aiBusyReqId === myReqId) aiBusyReqId = '';
+    setAiBusy(false);
+  }
+}
+/* V3_MEETING_UI_END */

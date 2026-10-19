@@ -241,6 +241,10 @@ const TEMPLATES = [
       // （doc_people 的「| 参与人 | 张三、李四 |」解析依赖那张表）。
       // 保留一行**真实示例**教格式（`@负责人` / `截止 YYYY-MM-DD` 是 TODO_MENTION_RE / TODO_DUE_RE 的写法），
       // 否则用户不知道这两个约定，doc_people 与 due_date 永远为空；示例行是占位，请改写或删除。
+      // v3.0 批 8c（REQ-2401）：本小节的写法与 AI 工具 meeting_extract_actions 的生成格式是**同一口径** ——
+      //   门禁 _check_v3_meeting.js A5 做逐字节比对（生成器产出行 === 下面这行示例），A5b 再验这行能被
+      //   既有 checkbox 扫描器解析出 dueDate。改这里的写法必须同步 tools/glean-tools.js 的
+      //   meetingActionLine，否则门禁立刻红（禁止「改模板让解析器迁就」）。
       '<!-- 格式：- [ ] 事项描述 @负责人 截止 YYYY-MM-DD（下面这行是占位示例） -->',
       '- [ ] 事项描述 @负责人 截止 2026-09-30',
       '- [ ] ',

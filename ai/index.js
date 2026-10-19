@@ -564,6 +564,33 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
         },
       });
     }
+    // v3.0 批 8c（REQ-2401）：会议纪要行动项 —— 第二个写入口，与 append_diary 同形同链
+    //   ★ 行动项**不做卡片**：落地形态是 todos 表的行（scope=meeting_todo_section），
+    //     故本工具只写文档「待办」小节，不碰 CARD_TYPES。
+    const ma = gt.toolDefs().find((d) => d.name === 'meeting_extract_actions');
+    if (ma) {
+      toolRegistry.register({
+        id: 'glean.meeting_extract_actions',
+        title: '抽取行动项',
+        displayName: '抽取行动项',
+        summary: '把会议纪要里能执行的事项追加到文档「待办」小节末尾（会写盘，需你确认）',
+        examples: ['把这份会议纪要的行动项抽出来', '把决议整理成待办追加到纪要里'],
+        version: '1.0.0',
+        origin: 'builtin',
+        description: ma.description,
+        inputSchema: ma.inputSchema,
+        paramsSchema: ma.inputSchema,
+        source: 'builtin',
+        serverId: null,
+        sideEffect: 'write',
+        timeoutMs: TOOL_TIMEOUT_MS,
+        handler: async (args) => {
+          const out = gt.callTool('meeting_extract_actions', args || {});
+          if (out == null) return { content: [{ type: 'text', text: '工具未实现：meeting_extract_actions' }] };
+          return { content: out.content };
+        },
+      });
+    }
     // v2.17：联网工具（net.hot_news / net.fetch_url）。sideEffect='network' →
     //   registry.execute 的审批闸门只对 'read' 免审批，故这两只**每次都要用户点头**
     //   （可用既有「本次会话允许 / 总是允许」授权粒度）。默认不下发（select 缺省只给 read 内建）。
@@ -1138,8 +1165,11 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
   // 审批闸门（§7.2）：作为 ctx.gate 传给 registry.execute
   async function approvalGate(tool, args, ctx) {
     // allowAppend 双重保险之二：即便模型硬调 append_diary，闸门也拒
-    if (tool.id === 'glean.append_diary' && !appendAllowed()) {
-      return { allow: false, reason: 'append_diary 已在设置中关闭（allowAppend=false）' };
+    // v3.0 批 8c：meeting_extract_actions 同为写入口，纳入同一总闸（口径不变：缺省 fail-open）
+    if ((tool.id === 'glean.append_diary' || tool.id === 'glean.meeting_extract_actions') && !appendAllowed()) {
+      // ★ 拒绝原文按工具分成两条（append_diary 那条是 _check_v213_loop.js 钉的精确文案，不许改）
+      const shortName = (tool.id === 'glean.append_diary') ? 'append_diary' : 'meeting_extract_actions';
+      return { allow: false, reason: shortName + ' 已在设置中关闭（allowAppend=false）' };
     }
     if (tool.sideEffect === 'read') return { allow: true, decision: 'auto' };
     if (sessionGrants.has(tool.id)) return { allow: true, decision: 'session' };
@@ -1266,7 +1296,9 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
           // 之二在闸门 approvalGate：即便模型硬调该 wire，也拒（见下）
           if (!appendAllowed()) {
             const apTool = reg.get('glean.append_diary');
-            if (apTool) wireTools = wireTools.filter((w) => w.function.name !== apTool.wire);
+            const meTool = reg.get('glean.meeting_extract_actions');
+            const hidden = [apTool && apTool.wire, meTool && meTool.wire].filter(Boolean);
+            if (hidden.length) wireTools = wireTools.filter((w) => hidden.indexOf(w.function.name) < 0);
           }
           if (wireTools.length) {
             return await runAgentLoop(reqId, c, key, url, messages, wireTools, reg, ro, ac);

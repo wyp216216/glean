@@ -279,7 +279,13 @@ hasTeeth('net 工具注册为 network 级', (s) => {
   const blk = (i < 0) ? '' : s.slice(i, j < 0 ? s.length : j);
   return blk.length > 0 && /sideEffect: 'network'/.test(blk);
 }, AI_SRC, AI_SRC.split("sideEffect: 'network'").join("sideEffect: 'read'"));
-hasTeeth('renderer 下发 opts', (s) => /aiChatOpts\(\)/.test(s) && /enableTools: true/.test(s), R, R.replace('{ enableTools: true, tools: AI_CHAT_TOOL_IDS.slice() }', 'undefined'));
+// ★ 批 8c 修正（同下面「全局替换」那条教训的另一面）：谓词锚到**本处特有的整串**。
+//   批 8c 在 renderer 新增了另一处 `{ enableTools: true, tools: [MEET_EXTRACT_TOOL] }`，
+//   原来只测 /enableTools: true/ 的谓词在变异后仍为真 → **牙齿变死**（实测翻红）。
+//   纪律：谓词必须钉「此处独有的字符串」，不能钉任何一处都可能出现的片段。
+hasTeeth('renderer 下发 opts', (s) => /aiChatOpts\(\)/.test(s)
+  && s.indexOf('{ enableTools: true, tools: AI_CHAT_TOOL_IDS.slice() }') >= 0,
+R, R.replace('{ enableTools: true, tools: AI_CHAT_TOOL_IDS.slice() }', 'undefined'));
 hasTeeth('联网开关存在', (s) => s.includes('id="ai-net-tools"'), H, H.replace('id="ai-net-tools"', 'id="ai-net-tools-x"'));
 hasTeeth('联网态 system 分流', (s) => /aiNetToolsOn\(\) \? AI_SYSTEM_NET : AI_SYSTEM/.test(s), R, R.replace('aiNetToolsOn() ? AI_SYSTEM_NET : AI_SYSTEM', 'AI_SYSTEM'));
 hasTeeth('离线实跑：单源失败兜底', (s) => /获取失败：/.test(s), NT_SRC, NT_SRC.replace("blocks.push('【' + s.label + '】获取失败：' + r.error);", 'void 0;'));
