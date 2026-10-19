@@ -629,13 +629,20 @@ section('G. 渲染层：pptx 专属静态清单 + 每次弹（无一次性位）
   ok((R.match(/if \(!go\) return false;/g) || []).length === 2,
     'G9 ★★★ 两个调用点都守住（恰好 2 处，不多不少 —— 数出现次数，防止只修一处）',
     'n=' + (R.match(/if \(!go\) return false;/g) || []).length);
+  // ★ 这里必须**先剥掉行注释**再匹配。踩过一次：给 showPptxExportNotice 加注释时写了
+  //   「原来这里是 cancelText: null（只有「继续导出」一个按钮）」，于是本断言匹配到**注释里的**
+  //   cancelText，真实那行改没改都「通过」—— 假绿。剥注释后只剩代码行。
+  const stripLineComments = (s) => String(s).split('\n')
+    .map((l) => l.replace(/^\s*\/\/.*$/, '')).join('\n');
   const cancelInPptx = (() => {
-    const m = /cancelText:\s*([^,\n]+)/.exec(pptxNotice);
-    return m ? m[1].trim() : '未找到';
+    const code = stripLineComments(pptxNotice);
+    const m = /cancelText:\s*('([^']*)'|[^,\n]+)/.exec(code);
+    if (!m) return '未找到';
+    return m[2] !== undefined ? m[2] : m[1].trim();
   })();
-  ok(cancelInPptx !== '未找到' && cancelInPptx !== 'null',
+  ok(cancelInPptx !== '未找到' && cancelInPptx !== 'null' && cancelInPptx.length > 0,
     'G10 ★★★ pptx 弹窗有**可见的**取消出口（D-65「不是可选项」指必须展示，不是不许退出；可见出口比让用户猜 X/ESC 清楚）',
-    'cancelText=' + cancelInPptx);
+    'cancelText=' + JSON.stringify(cancelInPptx));
 }
 
 /* ==========================================================================
@@ -786,6 +793,22 @@ section('I. 有牙自证（变异锚互不共用）');
     repAll(R,
       '  if (!go) return false;\n  const r = await window.api.officeExport({ rel: target, format: fmt });',
       '  const r = await window.api.officeExport({ rel: target, format: fmt });'));
+
+  // 牙 11：pptx 弹窗退回「只有一个按钮」（cancelText: null）→ G10 必须红。
+  //   谓词与 G10 同一套逻辑（剥行注释后取真实 code 行），否则注释里的字样又能骗过它。
+  const T11 = (src) => {
+    const i = String(src).indexOf('showPptxExportNotice');
+    if (i < 0) return false;
+    const j = String(src).indexOf('\n}', i);
+    const code = String(src).slice(i, j > i ? j : i + 2400).split('\n')
+      .map((l) => l.replace(/^\s*\/\/.*$/, '')).join('\n');
+    const m = /cancelText:\s*('([^']*)'|[^,\n]+)/.exec(code);
+    if (!m) return false;
+    const v = m[2] !== undefined ? m[2] : m[1].trim();
+    return v !== 'null' && v.length > 0;
+  };
+  hasTeeth('T11 pptx 弹窗退回只有一个按钮（cancelText: null → 想反悔只能靠猜 X/ESC）', T11, R,
+    repAll(R, "    cancelText: '取消',", '    cancelText: null,'));
 }
 
 }  // ← main() 到此结束；下面是纯 helper 与收尾
