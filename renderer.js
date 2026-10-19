@@ -1709,17 +1709,54 @@ function renderCardwall() {
 // 纪律：本区**零 DOM、零 IPC、零 fs**（门禁 _check_v3_report.js A 段沙箱实跑，纯 Node 可跑）。
 //   输入一律由调用方给（flat / todoItems / nowMs），本区不读全局、不取时间 —— 否则沙箱跑不动，
 //   断言只能退化成「看源码形状」，那是最弱的一种验法。
+// ★ 批 8c（REQ-2308 / D-63）：**自然周 / 自然月**口径 —— 不做滚动 7/30 天。
+//   故本表**只留 key + label**：`days` 在自然周期下没有真值，留着必然被人当口径读（第二真源）。
 const REPORT_RANGES = [
-  { key: 'week', label: '本周', days: 7 },
-  { key: 'month', label: '本月', days: 30 },
+  { key: 'week', label: '本周' },
+  { key: 'lastweek', label: '上周' },
+  { key: 'month', label: '本月' },
 ];
 
-// 区间：半开区间 (from, to] —— to = now（「到此刻为止」，今天刚改的文件必须入榜），from = now − N 天。
+// 自然周期起点（毫秒）。week = 本周一 00:00；lastweek = 上周一 00:00；month = 本月 1 号 00:00。
+//   ★ 一律**本地时区**构造（getDay / new Date(y, m, d)）：用 getUTCDay / setUTCHours 会在东八区
+//     周一凌晨算成「上周一」（那一刻 UTC 还在周日）—— 门禁 A24 专咬这条。
+function naturalStart(rangeKey, nowMs) {
+  const now = (typeof nowMs === 'number' && isFinite(nowMs)) ? nowMs : Date.now();
+  const d = new Date(now);
+  const y = d.getFullYear(), m = d.getMonth(), day = d.getDate();
+  const key = (rangeKey === 'lastweek' || rangeKey === 'month') ? rangeKey : 'week'; // 未知归一 week
+  if (key === 'month') return new Date(y, m, 1, 0, 0, 0, 0).getTime();
+  const dow = d.getDay(); // 周日 = 0
+  const offset = (dow + 6) % 7;  // 距本周一的天数（周日 → 6，周一 → 0）
+  if (key === 'lastweek') return new Date(y, m, day - offset - 7, 0, 0, 0, 0).getTime();
+  return new Date(y, m, day - offset, 0, 0, 0, 0).getTime();
+}
+
+// 区间：半开区间 (from, to]。
+//   week / month → to = now（「到此刻为止」，今天刚改的文件必须入榜）；
+//   lastweek     → to = **本周一 00:00**（to = now 会把本周改动一起算进「上周」—— 门禁 A30/A31）。
 function reportWindow(rangeKey, nowMs) {
   const now = (typeof nowMs === 'number' && isFinite(nowMs)) ? nowMs : Date.now();
   const hit = REPORT_RANGES.find((r) => r.key === rangeKey);
   const def = hit || REPORT_RANGES[0]; // 未知区间归一为 week（不返回 undefined / 不空窗）
-  return { key: def.key, label: def.label, days: def.days, from: now - def.days * 24 * 3600 * 1000, to: now };
+  const from = naturalStart(def.key, now);
+  const to = def.key === 'lastweek' ? naturalStart('week', now) : now;
+  return { key: def.key, label: def.label, from, to };
+}
+
+// 空态提示：只在「本周」且 0 条改动时出现 —— 周一 00:00 区间天然为空，直接给全空表等于骗人。
+//   block = true → 别生成骨架（给「看上周」出口）；有任务时不挡（骨架有内容可写）。
+function reportEmptyHint(rangeKey, fileCount, taskCount) {
+  const key = (rangeKey === 'lastweek' || rangeKey === 'month') ? rangeKey : 'week';
+  const nFile = (typeof fileCount === 'number' && isFinite(fileCount)) ? fileCount : 0;
+  if (key !== 'week' || nFile > 0) return null;
+  const nTask = (typeof taskCount === 'number' && isFinite(taskCount)) ? taskCount : 0;
+  return {
+    block: nTask === 0,
+    nextKey: 'lastweek',
+    text: '本周还没有改动',
+    tip: '自然周从本周一 00:00 起算 —— 刚过周末时这里本来就会是空的。要不要看上周？',
+  };
 }
 
 // 改动清单：flat（tree:list 的 flat）按 mtime 落在区间内过滤，剔除二进制；最新在前。
@@ -1781,7 +1818,8 @@ function buildReportSkeleton(input) {
       out.push('- `' + f.rel + '`' + (day ? '（' + day + '）' : ''));
     }
   } else {
-    out.push('_（这段时间没有改动 —— 骨架仍可用于补写人工内容）_');
+    out.push('_（' + rangeLabel + '还没有改动 —— 骨架仍可用于补写人工内容；'
+      + '区间按自然周 / 自然月算，不是滚动 30 天）_');
   }
   out.push('');
   const undone = tasks.filter((t) => !t.done).length;
@@ -1816,6 +1854,7 @@ function buildReportSkeleton(input) {
 let reportDraft = null;              // 非 null = 编辑器里正放着一份**未落盘**的报告骨架
 let reportTodoCache = { at: 0, items: [] };
 let reportTodoLoading = null;        // 在途拉取（三面板同时进 / 反复切档时合并成一次 IPC）
+let reportHintEl = null;             // 空态提示容器（renderProjectPane 每次重建时换新引用）
 
 async function loadReportTodos(force) {
   const now = Date.now();
@@ -1909,8 +1948,14 @@ function renderProjectPane() {
   card.appendChild(row);
   const note = document.createElement('div');
   note.className = 'rp-note';
-  note.textContent = '只列事实（改动清单 + 计划任务），生成后进编辑器、不自动保存；确认后按 Ctrl+S 另存。';
+  note.textContent = '区间按自然周 / 自然月算（本周一 00:00 ／ 本月 1 号 00:00 起到此刻），不是滚动 30 天。'
+    + '只列事实（改动清单 + 计划任务），生成后进编辑器、不自动保存；确认后按 Ctrl+S 另存。';
   card.appendChild(note);
+  // 空态位（周一凌晨「本周」天然是空的 —— 这里给「看上周」的出口，而不是一份全空表）
+  reportHintEl = document.createElement('div');
+  reportHintEl.className = 'rp-empty';
+  reportHintEl.hidden = true;
+  card.appendChild(reportHintEl);
   projectPaneEl.appendChild(card);
 
   const plans = reportPlanRels();
@@ -1999,6 +2044,25 @@ function renderMeetingsPane() {
   }
 }
 
+// —— 空态提示（自然周特有）：文案 + 「看上周」一键切档，绝不给全空表 ——
+function showReportEmptyHint(hint) {
+  const box = reportHintEl;
+  if (!box) return;
+  box.textContent = '';
+  if (!hint) { box.hidden = true; return; }
+  box.hidden = false;
+  const txt = document.createElement('div');
+  txt.className = 'rp-empty-txt';
+  txt.textContent = hint.text + (hint.tip ? '　' + hint.tip : '');
+  box.appendChild(txt);
+  const go = document.createElement('button');
+  go.type = 'button';
+  go.className = 'rp-empty-go';
+  go.textContent = '看上周';
+  go.addEventListener('click', () => { genReportSkeleton(hint.nextKey); });
+  box.appendChild(go);
+}
+
 // —— 生成骨架：只进编辑器，绝不落盘 ——
 async function genReportSkeleton(rangeKey) {
   const win = reportWindow(rangeKey, Date.now());
@@ -2006,6 +2070,11 @@ async function genReportSkeleton(rangeKey) {
   const todos = await loadReportTodos(true);
   const files = reportPickFiles(flat, win.from, win.to);
   const tasks = reportPickTasks(todos);
+  // ★ 自然周空态（门禁 C11）：周一 00:00 起算，刚过周末时「本周」天然 0 条 ——
+  //   这时给一份「0 个文件 / 0 项任务」的全空表等于骗人，直接挡在 build 之前，改给「看上周」。
+  const hint = reportEmptyHint(win.key, files.length, tasks.length);
+  showReportEmptyHint(hint);
+  if (hint && hint.block) return;
   const lib = libraries.find((l) => l.id === activeLibId) || null;
   const text = buildReportSkeleton({
     libraryName: (lib && lib.name) || '当前库',

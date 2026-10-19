@@ -101,8 +101,11 @@ section('A. 落点与切片安全');
   //       本数钉条数，两条一起才能挡住「加了一类却改了另一类」。
   //   （口径收紧不变：新增合法 key 对象须同步本数，防止「key 误增」被静默吞掉）
   // ★ 批 7c：65 → 67（REPORT_RANGES 两个区间档各带一个 key: '）；增量台账：59 → +6（7b CARD_TYPES）→ +2（7c 区间档）
-  ok((RNC.match(/key: '/g) || []).length === 67,
-    '★ 全文 key: \u0027 计数 === 67（批 6c 收口 59 + 7b CARD_TYPES 6 类 + 7c REPORT_RANGES 2 档；增量台账见上行注释，收紧钉）',
+  // ★ 批 8c（REQ-2308 / D-63）：67 → 68（REPORT_RANGES 改自然周后多一档 `lastweek`，共 3 档）。
+  //   ★ 口径说明：`reportEmptyHint` 返回的 `nextKey: 'lastweek'` **不计入** —— 本钉的正则是小写
+  //     `key: '`，`nextKey` 的 K 是大写，天然不命中（口径收紧不变：新增含小写 key 的对象必须同步本数）。
+  ok((RNC.match(/key: '/g) || []).length === 68,
+    '★ 全文 key: \u0027 计数 === 68（批 6c 收口 59 + 7b CARD_TYPES 6 类 + 7c REPORT_RANGES 2 档 + 8c 上周 1 档；增量台账见上行注释，收紧钉）',
     'n=' + (RNC.match(/key: '/g) || []).length);
 }
 

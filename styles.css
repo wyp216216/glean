@@ -5660,3 +5660,11 @@ body.scene-switch-fade #sidebar, body.scene-switch-fade #activity-rail { animati
   background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
 .rp-gen { flex: 0 0 auto; }
 .rp-note { margin-top: 6px; font-size: 11px; line-height: 1.6; color: var(--text-dim); }
+/* 批 8c（REQ-2308 / D-63 自然周）：本周空态 —— 「本周还没有改动」+「看上周」出口，不给全空表。
+   用 accent 左边框当提示条，色值/字号/间距全走变量表（02 §5.2），零字面色值。 */
+.rp-empty { margin-top: 6px; padding: 6px 8px; border-left: 2px solid var(--accent);
+  background: var(--bg); border-radius: 4px; }
+.rp-empty-txt { font-size: 11px; line-height: 1.6; color: var(--text-dim); }
+.rp-empty-go { margin-top: 6px; padding: 2px 8px; font-size: 11px; color: var(--text);
+  background: var(--panel); border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
+.rp-empty-go:hover { border-color: var(--accent); }
