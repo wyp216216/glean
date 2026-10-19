@@ -5496,6 +5496,9 @@ body[data-reduced-motion] .bubble-item { animation-delay: 0s; }
 .scene-item-del:hover { color: var(--danger); }
 .scene-new-scene { margin-top: 4px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--text); font-size: 12px; cursor: pointer; }
 .scene-new-scene:hover { border-color: var(--accent); color: var(--accent); }
+/* 批 10（REQ-3001/3002）：导出 / 导入 / 云端导入三个入口复用同一档样式 */
+.scene-export, .scene-import, .scene-import-cloud { margin-top: 4px; padding: 7px 10px; border: 1px dashed var(--line); border-radius: 6px; background: transparent; color: var(--text-dim); font-size: 12px; cursor: pointer; }
+.scene-export:hover, .scene-import:hover, .scene-import-cloud:hover { border-color: var(--accent); color: var(--accent); }
 .toast-act { margin-left: 10px; padding: 0 4px; background: transparent; border: 0; color: var(--accent); font-size: 12px; cursor: pointer; text-decoration: underline; }
 body.scene-switch-fade #sidebar, body.scene-switch-fade #activity-rail { animation: scene-fade-in 200ms var(--ease-out); }
 @keyframes scene-fade-in { from { opacity: 0.55; } to { opacity: 1; } }

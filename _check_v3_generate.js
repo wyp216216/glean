@@ -6,7 +6,7 @@
  *   B9-6 走注册表工具，**不开新 IPC 通道**：生成动作 = `tools/glean-tools.js` 的 `storyboard_generate`，
  *        `sideEffect: 'danger'`（联网 + 计费比普通 network 更重）→ `effectiveDecision` 强制把
  *        always / session 回退成 once（既有硬规则，不许绕过）。故 `ipcMain.handle(` 仍 33、
- *        `ipcRenderer.invoke` 仍 128，preload 的 storyboard 桥仍是闭集三条。
+ *        `ipcRenderer.invoke` 仍 130（批 10 起 +2：sceneExport / sceneImport），preload 的 storyboard 桥仍是闭集三条。
  *   B9-7 能力边界：本版**不实现**真实平台 API 调用，只做「编译 + 审批 + 交付提示词」。
  *        适配器 `gen.mode === 'api'` → `ok:false / NOT_IMPLEMENTED`，**绝不伪造成功**；
  *        `gen.mode === 'copy'`（默认）→ 编译出提示词 + 下一步指令。
@@ -193,8 +193,8 @@ async function waitFor(fn, ms) {
     (rb.match(/summary: '([^']*)'/) || ['', ''])[1]);
   ok(grepCount(MAIN, 'ipcMain.handle(') === 33,
     'A6 \u2605\u2605\u2605 main.js 的 ipcMain.handle( 仍 33（本批一条通道都不新开）', '实测=' + grepCount(MAIN, 'ipcMain.handle('));
-  ok(grepCount(PRELOAD, 'ipcRenderer.invoke') === 128,
-    'A7 \u2605\u2605\u2605 preload 的 ipcRenderer.invoke 仍 128（生成动作不走新桥）', '实测=' + grepCount(PRELOAD, 'ipcRenderer.invoke'));
+  ok(grepCount(PRELOAD, 'ipcRenderer.invoke') === 130,
+    'A7 \u2605\u2605\u2605 preload 的 ipcRenderer.invoke 仍 130（批 10 起 +2；本批生成动作不走新桥）', '实测=' + grepCount(PRELOAD, 'ipcRenderer.invoke'));
 
   /* ==========================================================================
    * B. danger 档真值（切片实跑 + 端到端两次审批）
@@ -538,10 +538,10 @@ async function waitFor(fn, ms) {
         "cost.textContent = '成本：';"));
 
     // G16 preload 闭集 + 计数
-    hasTeeth('F8/A7 preload 桥闭集三条 + invoke 128（偷偷加一条 bridge 就翻红）',
+    hasTeeth('F8/A7 preload 桥闭集三条 + invoke 130（偷偷加一条 bridge 就翻红）',
       (s) => {
         const keys = (codeOnly(s).match(/^\s*storyboard[A-Za-z0-9]*:/gm) || []).map((x) => x.trim().replace(':', '')).sort();
-        return grepCount(s, 'ipcRenderer.invoke') === 128
+        return grepCount(s, 'ipcRenderer.invoke') === 130
           && JSON.stringify(keys) === JSON.stringify(['storyboardEnsureDir', 'storyboardOpenOutput', 'storyboardOutputs']);
       },
       PRELOAD, repAll(PRELOAD, "storyboardEnsureDir: (args) => ipcRenderer.invoke('storyboard:ensureDir', args),", ''));

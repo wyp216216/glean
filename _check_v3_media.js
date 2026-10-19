@@ -331,8 +331,11 @@ function loadSbFrom(src) {
    * F. 配套登记
    * ========================================================================== */
   section('F. 配套登记：preload 三条 / 两处 API_METHODS / build.files / diag MODS');
-  ok(grepCount(PRELOAD, 'ipcRenderer.invoke') === 128,
-    'F1 \u2605\u2605\u2605 preload 的 ipcRenderer.invoke 计数 = 128（125 + 3，逐条显式暴露）',
+  // ★ 批 10（REQ-3001/3002）口径变化：128 → **130**（scene/index.js 两条桥 sceneExport / sceneImport
+  //   逐条显式暴露）。本钉的**意图不变**：preload 的 invoke 计数必须与「已登记的桥」逐条对齐，
+  //   新增一条就要同步这里 —— 数字变大不是放宽，而是跟着「本批真的加了几条」一起收紧。
+  ok(grepCount(PRELOAD, 'ipcRenderer.invoke') === 130,
+    'F1 \u2605\u2605\u2605 preload 的 ipcRenderer.invoke 计数 = 130（128 + 2：sceneExport / sceneImport）',
     '实测=' + grepCount(PRELOAD, 'ipcRenderer.invoke'));
   const exp = ['storyboardOutputs', 'storyboardEnsureDir', 'storyboardOpenOutput'];
   ok(exp.every((n) => new RegExp('\\b' + n + ':\\s*\\(args\\)\\s*=>\\s*ipcRenderer\\.invoke\\(\'storyboard:').test(PRELOAD)),
@@ -341,8 +344,11 @@ function loadSbFrom(src) {
   ok(V28.indexOf(CLOSED) >= 0, 'F3 \u2605\u2605\u2605 _check_v28 的 API_METHODS 闭集已补三名（不补 = init TypeError 整条炸）');
   ok(V29.indexOf(CLOSED) >= 0, 'F4 \u2605\u2605\u2605 _check_v29 的 API_METHODS 闭集已补三名');
   const files = (PKG.build && PKG.build.files) || [];
-  ok(files.indexOf('storyboard/**') >= 0 && files[files.length - 1] === 'storyboard/**',
-    'F5 \u2605\u2605\u2605 build.files 含 storyboard/** 且追加在末尾（纯白名单无兜底，漏加 = 打包后静默失效）',
+  // ★ 批 10 口径变化：「storyboard/** 是末尾」→「storyboard/** 在册且其后是 scene/**（本批新增，仍在末尾）」。
+  //   意图不变：**新模块必须真的在 build.files 里，且追加式维护**（纯白名单无兜底，漏加 = 打包后静默失效）。
+  ok(files.indexOf('storyboard/**') >= 0 && files.indexOf('scene/**') > files.indexOf('storyboard/**')
+    && files[files.length - 1] === 'scene/**',
+    'F5 \u2605\u2605\u2605 build.files 含 storyboard/** 与 scene/**（后者追加在末尾；纯白名单无兜底，漏加 = 打包后静默失效）',
     '末尾=' + files[files.length - 1]);
   ok(/\['storyboard', 'storyboard\/index\.js'\]/.test(DIAG),
     'F6 \u2605\u2605\u2605 diag 门禁 MODS 纳入 storyboard（diag 通道数 ⟷ 模块活代码数自动对账）');
@@ -467,16 +473,17 @@ function loadSbFrom(src) {
       R, repAll(R, 'degraded: true', 'degraded: false'));
 
     // G17 preload 三条
-    hasTeeth('F1/F2 preload 三条暴露（删掉一条 invoke 就掉到 127）',
-      (s) => grepCount(s, 'ipcRenderer.invoke') === 128
+    hasTeeth('F1/F2 preload 三条暴露（删掉一条 invoke 就掉到 129）',
+      (s) => grepCount(s, 'ipcRenderer.invoke') === 130
         && exp.every((n) => new RegExp('\\b' + n + ':\\s*\\(args\\)\\s*=>\\s*ipcRenderer\\.invoke\\(\'storyboard:').test(s)),
       PRELOAD, repAll(PRELOAD, "storyboardOpenOutput: (args) => ipcRenderer.invoke('storyboard:openOutput', args),", ''));
 
-    // G18 build.files 末尾
-    hasTeeth('F5 build.files 末尾（把 storyboard/** 摘掉，打包后模块整个不在包里）',
+    // G18 build.files 末尾（批 10：末尾锚从 storyboard/** 搬到 scene/**；摘掉 storyboard/** 仍要翻红）
+    hasTeeth('F5 build.files 在册且顺序（把 storyboard/** 摘掉，打包后模块整个不在包里）',
       (p) => {
         const f = (p.build && p.build.files) || [];
-        return f.indexOf('storyboard/**') >= 0 && f[f.length - 1] === 'storyboard/**';
+        return f.indexOf('storyboard/**') >= 0 && f.indexOf('scene/**') > f.indexOf('storyboard/**')
+          && f[f.length - 1] === 'scene/**';
       },
       PKG, { build: { files: ((PKG.build && PKG.build.files) || []).filter((x) => x !== 'storyboard/**') } });
   }

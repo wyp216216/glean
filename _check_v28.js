@@ -418,7 +418,9 @@ const API_METHODS = ['getSettings', 'setSettings', 'listLibraries', 'addLibrary'
   // v3.0 批 6a（REQ-2209）：大纲落成（写）
   'novelOutlineBuild',
   // v3.0 批 9b-1（REQ-2506/2510）：素材产出目录三桥（渲染层会读，缺名即初始化 TypeError）
-  'storyboardOutputs', 'storyboardEnsureDir', 'storyboardOpenOutput'];
+  'storyboardOutputs', 'storyboardEnsureDir', 'storyboardOpenOutput',
+  // v3.0 批 10（REQ-3001/3002）：场景导出 / 导入两桥（渲染层场景面板会读，缺名即初始化 TypeError）
+  'sceneExport', 'sceneImport'];
 for (const nm of API_METHODS) apiStub[nm] = (...args) => { apiCalls.push({ name: nm, args }); return Promise.resolve({ ok: true, data: {} }); };
 const DEFAULT_SETTINGS = {
   theme: 'paper', fontSize: 16, lineHeight: 2, mode: 'read', sidebarView: 'tree', syntaxHelp: true,

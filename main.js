@@ -57,6 +57,11 @@ let officeMod = null;
 let cloudMod = null;
 let aiMod = null;
 
+// ---------- v3.0 批 10（REQ-3001/3002）：场景配置导出 / 导入（scene/ 模块，2 通道）----------
+// 模块级引用：whenReady 里 register 赋值；2 条通道全在 scene/index.js 内 register →
+// main.js 的 ipcMain.handle 计数保持 33。ai/index.js 的两个注册表工具经 getApi() 迟到取值回调本模块。
+let sceneMod = null;
+
 // ---------- v2.18 M9 二期（V18-10 桌面客户端图标）：最小化时桌面显示应用图标 ----------
 // 模块级引用：whenReady 里 createDesktopBubble(...).register(ipcMain) 赋值。
 //   ★ 4 条通道（desktopBubble:get/activate/move/minimizeMain）全在模块内 register → main.js handle 计数不变。
@@ -1209,6 +1214,31 @@ function bootstrap() {
       findLib,
       safeJoin,
       shell,
+      diag,
+      gateInvoke: (id, args) => (aiMod && typeof aiMod.runToolViaGate === 'function')
+        ? aiMod.runToolViaGate(id, args)
+        : Promise.resolve({ ok: false, denied: true, error: '审批链路未就绪' }),
+    };
+  }
+
+  // ---------- v3.0 批 10（REQ-3001/3002）：scene 模块依赖注入 ctx ----------
+  // 与 historyCtx 同口径，只注入本模块真正用到的键：
+  //   settings / saveSettings（scene:import 要一次性写 settings.userScenes 并落盘）/
+  //   dialog（导出保存框 + 导入选择框）/ getWindow（选择器父窗）/
+  //   builtinSceneKeys（**不新增第二真源**：直接给既有的 LIB_SCENE_KEYS，它已由
+  //   _check_v3_libscene.js 钉住「与 renderer SCENE_DEFS 六键一致」）/ diag /
+  //   gateInvoke（两条通道都是写动作，必须经注册表工具审批；惰性求值 → 与挂载顺序无关）。
+  // ★ 这里**每个自由引用都必须真的有来源**（批 5 事故：officeCtx() 用了未解构的 clipboard →
+  //   模块挂载当场 ReferenceError、五条通道全缺，而门禁因自造 mock ctx 一直绿）。
+  //   本函数只用顶部已解构的 dialog、同作用域的 settings / saveSettings / win / LIB_SCENE_KEYS / diag
+  //   与模块级 aiMod —— 门禁 _check_v3_platform.js 会把本函数真求值一遍。
+  function sceneCtx() {
+    return {
+      settings,
+      saveSettings,
+      dialog,
+      getWindow: () => win,
+      builtinSceneKeys: () => LIB_SCENE_KEYS,
       diag,
       gateInvoke: (id, args) => (aiMod && typeof aiMod.runToolViaGate === 'function')
         ? aiMod.runToolViaGate(id, args)
@@ -2998,6 +3028,18 @@ function bootstrap() {
       diag('novel 模块已挂载（5 通道：卡清单 / 升格并入 / 大纲落成 / 关系图扫库 / 投稿出包）');
     } catch (err) {
       diag('novel 模块挂载失败（设定卡升格/并入不可用）: ' + (err && err.message));
+    }
+
+    // ---------- v3.0 批 10（REQ-3001/3002）：场景配置导出 / 导入（scene/ 模块，2 通道）----------
+    // scene:export（写盘）与 scene:import（读文件 + 写 settings.userScenes）两条通道全在本模块内 register
+    // → **main.js 的 ipcMain.handle 计数保持 33**。两条都是写动作，动作本身在注册表工具
+    // glean.scene_export / glean.scene_import 的 handler 里（经审批闸门），本模块只转交。
+    // 挂载失败只降级（场景导入导出不可用），绝不阻塞窗口创建与任何文件读写。
+    try {
+      sceneMod = require('./scene/index').register(ipcMain, sceneCtx());
+      diag('scene 模块已挂载（2 通道：export / import）');
+    } catch (err) {
+      diag('scene 模块挂载失败（场景导入导出不可用）: ' + (err && err.message));
     }
 
     // ---------- v2.15 M2：自定义 Prompt 模板（prompts/ 模块，3 通道）----------

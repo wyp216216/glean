@@ -88,6 +88,15 @@ contextBridge.exposeInMainWorld('api', {
   storyboardOutputs: (args) => ipcRenderer.invoke('storyboard:outputs', args),
   storyboardEnsureDir: (args) => ipcRenderer.invoke('storyboard:ensureDir', args),
   storyboardOpenOutput: (args) => ipcRenderer.invoke('storyboard:openOutput', args),
+  // ---------- v3.0 批 10（REQ-3001/3002）：场景配置导出 / 导入（scene/index.js，2 通道）----------
+  // sceneExport：渲染层把场景表（唯一真源在 renderer.js）下发，主进程只做校验 + 落盘；
+  //   **写动作 → 主进程侧经审批闸门**（注册表工具 glean.scene_export），拒绝时不弹保存框。
+  // sceneImport：{ source: 'file' | 'cloud', sourceId?, url? }；cloud 走 cloudTrust fail-closed，
+  //   云端目录未上线时返回 code='CLOUD_SCENE_UNAVAILABLE'（绝不返回假数据）。
+  //   ★ 逐条显式暴露、无通用转发 —— 加通道必须同时补 _check_v28.js / _check_v29.js 两处 API_METHODS 闭集
+  //     与 _probe_v29_view.js 的同一份清单。
+  sceneExport: (args) => ipcRenderer.invoke('scene:export', args),
+  sceneImport: (args) => ipcRenderer.invoke('scene:import', args),
   // ★ Electron ≥32 已移除 File.path（本工程 33）：拖放的绝对路径只能走 webUtils.getPathForFile。
   //   同步返回 string；拿不到（非 File / 沙箱拒绝）返回 ''，调用方按空处理，绝不抛到渲染层。
   getPathForFile: (file) => { try { return webUtils.getPathForFile(file); } catch (_) { return ''; } },

@@ -15,7 +15,7 @@
  *      A10 normalizeUserScenes 白名单重建（非数组 / 缺 custom / 撞内置 → 剔除）
  *      A11 relinkOrphanLibScenes 悬空引用自愈
  *   （T-31 / T-32 段在后续批次追加，本文件是它们的落点）
- *   B  有牙自证（7 颗：变异全局替换、锚为本处独有整串、不与既有门禁共锚 ——
+ *   B  有牙自证（11 颗：变异全局替换、锚为本处独有整串、不与既有门禁共锚 ——
  *      _check_audit_coanchor.js 兜底）
  *
  * 纪律：纯 Node 可跑（env -u ELECTRON_RUN_AS_NODE -u NODE_OPTIONS node _check_v3_platform.js）。
@@ -23,7 +23,7 @@
  *   `new Function('settings','libraries','persist', 区体)` 注入 —— 与 _check_v3_scene_fallback.js 同范式。
  * ========================================================================== */
 'use strict';
-/* TEETH_COUNT: 7 —— 本文件 B 段 hasTeeth 调用数（G 段自校验；改牙必改这里，机器会咬）。 */
+/* TEETH_COUNT: 11 —— 本文件 B 段 hasTeeth 调用数（G 段自校验；改牙必改这里，机器会咬）。 */
 const fs = require('fs');
 const path = require('path');
 
@@ -54,6 +54,15 @@ const codeOnly = (s) => String(s == null ? '' : s).replace(/\/\*[\s\S]*?\*\//g, 
 function region(src, begin, end) { return codeOnly(regionRaw(src, begin, end)); }
 
 const R = readSrc('renderer.js');
+const MAIN = readSrc('main.js');
+const PRELOAD = readSrc('preload.js');
+const PKG = (() => { try { return JSON.parse(readSrc('package.json')); } catch (_) { return {}; } })();
+const SCENE_MOD = readSrc('scene/index.js');
+const CHK_V28 = readSrc('_check_v28.js');
+const CHK_V29 = readSrc('_check_v29.js');
+const PROBE_V29 = readSrc('_probe_v29_view.js');
+const DIAG_CHK = readSrc('_check_v219_diag.js');
+const countOf = (hay, needle) => String(hay || '').split(needle).length - 1;
 
 const SB = '/* V3_SCENE_DEFS_BEGIN */';
 const SE = '/* V3_SCENE_DEFS_END */';
@@ -83,7 +92,91 @@ function mkState() {
   const persist = (p) => { patches.push(JSON.parse(JSON.stringify(p))); };
   return { settings: settings, libraries: libraries, persist: persist, patches: patches };
 }
+/* ---------------- 把 scene/index.js 的**任意源码**装载成模块（变异后仍能真跑导出函数） ----------------
+ * 纪律：只允许这些 require（与模块头注释的依赖面一致）—— 出现别的 require 说明依赖面变了，应当人工介入。
+ * 用途：T-31/T-32 的牙要在「改坏的源码」上跑真函数，不能只静态匹配字符串。
+ */
+function loadSceneModuleFrom(src) {
+  const mod = { exports: {} };
+  const fakeRequire = (p) => {
+    if (p === 'fs') return require('fs');
+    if (p === 'path') return require('path');
+    if (p === '../sync/errors') return require('./sync/errors');
+    if (p === '../tools/net-tools') return require('./tools/net-tools');
+    if (p === '../cloud/trust') return require('./cloud/trust');
+    throw new Error('unexpected require: ' + p);
+  };
+  new Function('require', 'module', 'exports', '__dirname', String(src))(fakeRequire, mod, mod.exports, path.join(ROOT, 'scene'));
+  return mod.exports;
+}
+const VALID_SCENE = {
+  key: 'k1', label: '样例', family: 'custom', railOrder: ['docs'], railHidden: [], defaultTab: 'docs',
+  typeKeys: [], cardTypes: [], newDefault: 'docs', workbenchView: 'list', templateSet: 'daily',
+  agent: '记录助手', theme: 'paper', officeOn: false, exportFormat: 'md', searchSort: 'mtime',
+  collapse: null, custom: true,
+};
+const BUILTIN6 = ['daily', 'collect', 'office', 'project', 'conference', 'write'];
 const clone = (v) => JSON.parse(JSON.stringify(v));
+
+/* ---------------- ctx 注入面分析（照 _check_v3_office.js B8 的宽口径，泛化到任意 ctx 工厂） ----------------
+ * 由来（批 5 真机事故）：officeCtx() 用了 `clipboard` 但 main.js 顶部解构里没有 → 模块挂载当场
+ *   ReferenceError、五条通道全缺，而门禁因为自造 mock ctx 一直绿。本批的 sceneCtx() 是同一类风险面，
+ *   所以「每个自由引用都有来源」+「把真函数求值一遍」两条都要有。
+ * 口径：裸标识符 ∪ 箭头函数体内的引用；来源 = main.js 顶层 const/let/var/function 声明 ∪ electron 解构。
+ */
+const CTX_GLOBALS = ['Promise', 'JSON', 'Object', 'Array', 'String', 'Number', 'Boolean', 'Date', 'Math',
+  'Error', 'TypeError', 'console', 'true', 'false', 'null', 'require', 'module', 'exports', 'setTimeout', 'clearTimeout',
+  'undefined', 'NaN', 'Infinity', 'RegExp', 'Map', 'Set', 'Symbol', 'parseInt', 'parseFloat', 'isNaN'];
+function electronSpecOf(mainSrc) {
+  const m = /\{([^}]*)\}\s*=\s*require\('electron'\)/.exec(codeOnly(mainSrc));
+  return m ? m[1] : '';
+}
+function ctxBodyOf(mainSrc, name) {
+  const s = codeOnly(mainSrc);
+  const i = s.indexOf('function ' + name + '()');
+  if (i < 0) return '';
+  const j = s.indexOf('\n  }', i);
+  // ★ 必须把闭合的 `  }` 一起带上（少这一行 new Function 会 Unexpected token ')'）
+  return s.slice(i, j > i ? (j + 4) : i + 2000);
+}
+function freeRefsOf(body, selfName) {
+  if (!body) return null;
+  const noStr = body.replace(/'[^']*'/g, "''").replace(/"[^"]*"/g, '""');
+  // 键剥两处：① 对象字面量里的 `{ ok: ...` / `, denied: ...`；② 行首简写键 `key: `。
+  //   ★ 不按名字全局剔：`diag,` 这种**简写属性**是引用，剔掉就查不出来了（与 office 版本同义）。
+  const noKeys = noStr.replace(/([{,]\s*)([A-Za-z_$][\w$]*)\s*:/g, '$1')
+    .replace(/^(\s*)([A-Za-z_$][\w$]*)\s*:/gm, '$1:');
+  const dotless = noKeys.replace(/\.[A-Za-z_$][\w$]*/g, '.');
+  const locals = new Set();
+  for (const m of body.matchAll(/\(\s*([A-Za-z_$][\w$]*(?:\s*,\s*[A-Za-z_$][\w$]*)*)?\s*\)\s*=>/g)) {
+    for (const x of String(m[1] || '').split(',')) { const t = x.trim(); if (t) locals.add(t); }
+  }
+  for (const m of body.matchAll(/catch\s*\(\s*([A-Za-z_$][\w$]*)/g)) locals.add(m[1]);
+  const KW = new Set(['function', selfName, 'return', 'try', 'catch', 'const', 'let', 'var',
+    'if', 'else', 'new', 'typeof', 'async', 'await', 'this', 'in', 'of', 'for', 'while']);
+  const ids = new Set();
+  for (const m of dotless.matchAll(/[A-Za-z_$][\w$]*/g)) ids.add(m[0]);
+  return [...ids].filter((x) => !locals.has(x) && !KW.has(x) && CTX_GLOBALS.indexOf(x) < 0).sort();
+}
+function ctxSourceCheck(mainSrc, name) {  const body = ctxBodyOf(mainSrc, name);
+  if (!body) return { refs: null, missing: null, body: '' };
+  const refs = freeRefsOf(body, name);
+  const src = codeOnly(mainSrc);
+  const spec = electronSpecOf(mainSrc);
+  const missing = refs.filter((n) => !new RegExp('(?:const|let|var|function)\\s+' + n + '\\b').test(src)
+    && !new RegExp('\\b' + n + '\\b').test(spec));
+  return { refs: refs, missing: missing, body: body };
+}
+/** 把真实 ctx 工厂函数**求值一遍**：只注入「有来源」的名字（漏来源的会自己抛 ReferenceError）。 */
+function evalCtx(mainSrc, name) {
+  const chk = ctxSourceCheck(mainSrc, name);
+  if (!chk.body) return null;
+  const names = chk.refs.filter((n) => chk.missing.indexOf(n) < 0);
+  try {
+    const fn = new Function(...names, chk.body + '\nreturn ' + name + '();');
+    return fn(...names.map(() => ({})));
+  } catch (_) { return null; }
+}
 
 console.log('===== v3.0 批 10 门禁：平台化（T-30 场景自建 / T-31 导入导出 / T-32 云端目录对齐） =====');
 
@@ -231,7 +324,156 @@ section('A10/A11 启动归一：normalizeUserScenes + relinkOrphanLibScenes');
   ok(or2 && or2.changed === false, 'A11 已自愈后再跑不重复报变化（幂等）');
 }
 
-// ---------- B. 有牙自证（7 颗） ----------
+// ---------- C. T-31 场景导出 / 导入（异步段：要真跑 fs / 假 dialog）----------
+async function runT31() {
+  section('C T-31 场景导出 / 导入：round-trip 逐字段相等 + 恶意文件整份拒绝 + 通道闭集 + ctx 真求值');
+  const sceneMod = require('./scene/index');
+  const os = require('os');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'glean-b10-chk-'));
+
+  // 夹具：一份带「非默认取值」的自建场景（默认值之间的相等说明不了问题）
+  const mkCtx = () => {
+    const ctx = {
+      settings: {
+        userScenes: [{
+          key: 'scene', label: '场地甲', family: 'custom',
+          railOrder: ['docs', 'note'], railHidden: ['diary'], defaultTab: 'docs',
+          typeKeys: ['note'], cardTypes: [], newDefault: 'note',
+          workbenchView: 'list', templateSet: 'daily', agent: '记录助手', theme: 'mo',
+          officeOn: false, exportFormat: 'md', searchSort: 'mtime', collapse: 1, custom: true,
+        }, {
+          key: 'scene-2', label: '场地乙', family: 'custom',
+          railOrder: ['docs'], railHidden: ['diary', 'note'], defaultTab: 'docs',
+          typeKeys: [], cardTypes: [], newDefault: '', workbenchView: 'cardwall', templateSet: 'collect',
+          agent: '采集助手', theme: 'paper', officeOn: true, exportFormat: 'docx',
+          searchSort: 'due', collapse: null, custom: true,
+        }],
+      },
+      saveSettings: () => { ctx.__saves++; },
+      __saves: 0,
+      dialog: {
+        showSaveDialog: async () => ({ canceled: false, filePath: ctx.__savePath }),
+        showOpenDialog: async () => ({ canceled: false, filePaths: [ctx.__openPath] }),
+      },
+      __savePath: path.join(tmpDir, 'a.json'),
+      __openPath: path.join(tmpDir, 'a.json'),
+      getWindow: () => null,
+      builtinSceneKeys: () => ['daily', 'collect', 'office', 'project', 'conference', 'write'],
+      diag: () => {},
+      // 模拟「审批通过」：注册表工具 handler 就是回调本模块的 exportNow / importNow
+      gateInvoke: async (id, args) => {
+        const api = sceneMod.getApi();
+        if (!api) return { ok: false, denied: true, error: 'api 未绑定' };
+        const out = (id === 'glean.scene_export') ? await api.exportNow(args)
+          : ((args && args.source === 'cloud') ? await api.importFromCloud(args) : await api.importNow(args));
+        return { ok: out.ok === true, denied: false, extra: out };
+      },
+    };
+    return ctx;
+  };
+  const mkIpc = () => { const h = {}; return { h: h, handle: (ch, fn) => { h[ch] = fn; } }; };
+
+  const ctx = mkCtx();
+  const ipc = mkIpc();
+  sceneMod.register(ipc, ctx);
+  ok(Object.keys(ipc.h).sort().join(',') === 'scene:export,scene:import',
+    '★ C1 模块内只注册 2 条通道（scene:export / scene:import）', Object.keys(ipc.h).join(','));
+  ok(countOf(codeOnly(MAIN), 'ipcMain.handle(') === 33, '★ C1 main.js ipcMain.handle 仍 33（2 条全在模块内）',
+    'n=' + countOf(codeOnly(MAIN), 'ipcMain.handle('));
+  ok(countOf(PRELOAD, 'ipcRenderer.invoke') === 130, '★ C1 preload ipcRenderer.invoke = 130',
+    'n=' + countOf(PRELOAD, 'ipcRenderer.invoke'));
+  ok(/sceneExport: \(args\) => ipcRenderer\.invoke\('scene:export', args\)/.test(PRELOAD)
+    && /sceneImport: \(args\) => ipcRenderer\.invoke\('scene:import', args\)/.test(PRELOAD),
+    '★ C1 preload 逐条显式暴露两桥（无通用转发）');
+  ok(['_check_v28.js', '_check_v29.js', '_probe_v29_view.js'].every((f) => {
+    const s = f === '_check_v28.js' ? CHK_V28 : (f === '_check_v29.js' ? CHK_V29 : PROBE_V29);
+    return s.indexOf("'sceneExport', 'sceneImport'") >= 0;
+  }), '★ C1 三处 API_METHODS 闭集都补了 sceneExport / sceneImport');
+
+  // ---- round-trip：导出 → 导入 → 再导出，除 exportedAt 外逐字段相等（真跑，真落盘） ----
+  const r1 = await ipc.h['scene:export'](null, { scenes: ctx.settings.userScenes, source: 'file' });
+  ok(r1 && r1.ok === true && r1.data.count === 2, '★ C2 导出成功（2 条）', r1 ? JSON.stringify(r1.code || r1.data && r1.data.file) : '');
+  const docA = r1 && r1.data ? JSON.parse(fs.readFileSync(r1.data.file, 'utf8')) : null;
+  ok(docA && docA.schemaVersion === 1 && typeof docA.exportedAt === 'string' && docA.scenes.length === 2,
+    '★ C2 导出文件含 schemaVersion / exportedAt / scenes');
+  // 模拟「换一台机器」：清空自建场景，再从刚导出的文件导入
+  ctx.settings.userScenes = [];
+  ctx.__openPath = r1.data.file;
+  const i1 = await ipc.h['scene:import'](null, { source: 'file' });
+  ok(i1 && i1.ok === true && i1.data.total === 2 && ctx.settings.userScenes.length === 2,
+    '★ C2 导入成功（2 条回到 settings.userScenes）', i1 ? 'added=' + (i1.data && i1.data.added) : '');
+  ok(ctx.__saves >= 1, '★ C2 导入真的调了 saveSettings（不是只改内存）', 'saves=' + ctx.__saves);
+  // 再导出（这次走「缺省 = 用 settings.userScenes」的那条分支）
+  ctx.__savePath = path.join(tmpDir, 'b.json');
+  const r2 = await ipc.h['scene:export'](null, {});
+  const docB = r2 && r2.data ? JSON.parse(fs.readFileSync(r2.data.file, 'utf8')) : null;
+  const strip = (d) => JSON.stringify({ schemaVersion: d.schemaVersion, source: d.source, scenes: d.scenes });
+  ok(docA && docB && strip(docA) === strip(docB),
+    '★★ C2 round-trip 逐字段相等（两份 JSON 除 exportedAt 外完全相同）',
+    docA && docB ? '差异=' + (strip(docA) === strip(docB) ? '(空)' : '有') : 'no doc');
+  ok(docA && docB && docA.exportedAt !== undefined && docB.exportedAt !== undefined,
+    'C2 两份都有 exportedAt（被排除在比对之外，不是被抹掉）');
+
+  // ---- 恶意文件五种：整份拒绝 + settings.userScenes 一个字节都不变 ----
+  const good = docA.scenes;
+  const badCases = [
+    ['坏 JSON', '{ this is not json', 'SCENE_BAD_JSON'],
+    ['缺 schemaVersion', JSON.stringify({ scenes: good }), 'SCENE_BAD_SCHEMA'],
+    ['字段类型错', JSON.stringify({ schemaVersion: 1, scenes: [{ key: 'x', label: 'y', railOrder: 'not-array' }] }), 'SCENE_BAD_FIELD'],
+    ['撞内置 key', JSON.stringify({ schemaVersion: 1, scenes: [Object.assign({}, good[0], { key: 'daily' })] }), 'SCENE_KEY_BUILTIN'],
+    ['超上限', JSON.stringify({
+      schemaVersion: 1,
+      scenes: Array.from({ length: 51 }, (_, k) => Object.assign({}, good[0], { key: 'k-' + k, label: 'L' + k })),
+    }), 'SCENE_TOO_MANY'],
+  ];
+  let badAllRejected = true;
+  for (const [label, text, wantCode] of badCases) {
+    const p = path.join(tmpDir, 'bad-' + wantCode + '.json');
+    fs.writeFileSync(p, text, 'utf-8');
+    const snap = JSON.stringify(ctx.settings.userScenes);
+    ctx.__openPath = p;
+    const r = await ipc.h['scene:import'](null, { source: 'file' });
+    const rejected = !!(r && r.ok === false && r.code === wantCode);
+    const unchanged = JSON.stringify(ctx.settings.userScenes) === snap;
+    if (!rejected || !unchanged) badAllRejected = false;
+    ok(rejected && unchanged, '★★ C3 恶意文件「' + label + '」整份拒绝（' + wantCode + '）且 userScenes 未变',
+      r ? 'code=' + r.code + ' unchanged=' + unchanged : 'no result');
+  }
+  ok(badAllRejected, '★★ C3 五种恶意文件全部拒绝且零半态');
+
+  // ---- ctx 注入面：每个自由引用都有来源 + 真求值一遍不炸 ----
+  const chk = ctxSourceCheck(MAIN, 'sceneCtx');
+  ok(chk.refs !== null && chk.refs.length >= 7 && chk.missing.length === 0,
+    '★★★ C4 sceneCtx() 每个自由引用都有来源（漏一个 → 模块挂载即炸、两条通道全缺）',
+    '自由引用=' + JSON.stringify(chk.refs) + ' 无来源=' + JSON.stringify(chk.missing));
+  ok(['dialog', 'settings', 'saveSettings', 'win', 'LIB_SCENE_KEYS', 'aiMod', 'diag']
+    .every((n) => chk.refs.indexOf(n) >= 0),
+    '★ C4 检查面覆盖到箭头体引用（dialog / win / LIB_SCENE_KEYS / aiMod 必须都在集合里）',
+    '缺=' + JSON.stringify(['dialog', 'settings', 'saveSettings', 'win', 'LIB_SCENE_KEYS', 'aiMod', 'diag']
+      .filter((n) => chk.refs.indexOf(n) < 0)));
+  const evaled = evalCtx(MAIN, 'sceneCtx');
+  const wantKeys = ['settings', 'saveSettings', 'dialog', 'getWindow', 'builtinSceneKeys', 'diag', 'gateInvoke'];
+  ok(evaled && wantKeys.every((k) => Object.prototype.hasOwnProperty.call(evaled, k)),
+    '★★★ C4 把真实 sceneCtx() **求值一遍**不炸，且返回约定键集（不是静态猜）',
+    evaled ? Object.keys(evaled).join(',') : '求值抛错');
+  ok(/require\('\.\/scene\/index'\)\.register\(ipcMain, sceneCtx\(\)\)/.test(codeOnly(MAIN))
+    && /scene 模块已挂载（2 通道：export \/ import）/.test(MAIN),
+    '★ C5 main.js 挂载行 + diag 串（2 通道）都在');
+  ok(DIAG_CHK.indexOf("['scene', 'scene/index.js']") >= 0
+    && /NOT_IN_LAUNCH = \[[^\]]*'scene'/.test(DIAG_CHK),
+    '★ C5 diag 门禁 MODS 纳入 scene + NOT_IN_LAUNCH 含 scene（启动脚本没它的 chk，不伪造）');
+  const files = (PKG.build && PKG.build.files) || [];
+  ok(files.indexOf('scene/**') >= 0 && files[files.length - 1] === 'scene/**',
+    '★ C5 build.files 追加 scene/** 且在末尾（纯白名单无兜底，漏加 = 打包后静默失效）',
+    '末尾=' + files[files.length - 1]);
+  ok(countOf(codeOnly(SCENE_MOD), 'ipcMain.handle(') === 2
+    && !/require\(\s*['"]electron['"]\s*\)/.test(codeOnly(SCENE_MOD)),
+    '★ C5 scene/index.js 活代码 handle === 2 且零 require(\'electron\')（可无头 require）',
+    'n=' + countOf(codeOnly(SCENE_MOD), 'ipcMain.handle('));
+  try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (_) { }
+}
+
+// ---------- B. 有牙自证（11 颗：T-30 七颗 + T-31/T-32 四颗） ----------
 section('B 有牙自证（变异全局替换 / 锚为本处独有整串 / 不与既有门禁共锚）');
 {
   // 1 合并表
@@ -302,6 +544,43 @@ section('B 有牙自证（变异全局替换 / 锚为本处独有整串 / 不与
     },
     R, repAll(R, 'persist({ userScenes: settings.userScenes, libraries: nextLibs, sceneOverrides: settings.sceneOverrides });',
       'void 0;'));
+
+  // ---- T-31 / T-32 的四颗牙（在**改坏的 scene/index.js 源码**上真跑导出函数）----
+  // 8 导入撞内置 key 必须整份拒
+  hasTeeth('导入撞内置 key 不拒绝（整份语义破）',
+    (src) => {
+      const M = loadSceneModuleFrom(src);
+      const doc = JSON.stringify({ schemaVersion: 1, scenes: [Object.assign({}, VALID_SCENE, { key: 'daily' })] });
+      const v = M.validateSceneDoc(doc, BUILTIN6);
+      return v.ok === false && v.code === 'SCENE_KEY_BUILTIN';
+    },
+    SCENE_MOD, repAll(SCENE_MOD, 'if (builtins.indexOf(rawKey) >= 0) {', 'if (false) {'));
+  // 9 缺 schemaVersion 必须拒
+  hasTeeth('缺 schemaVersion 不拒绝（版本闸门被拆）',
+    (src) => {
+      const M = loadSceneModuleFrom(src);
+      const v = M.validateSceneDoc(JSON.stringify({ scenes: [] }), BUILTIN6);
+      return v.ok === false && v.code === 'SCENE_BAD_SCHEMA';
+    },
+    SCENE_MOD, repAll(SCENE_MOD, 'if (doc.schemaVersion !== SCHEMA_VERSION) {', 'if (false) {'));
+  // 10 合并同 key 必须原位覆盖（否则 round-trip 会翻倍 → 两份 JSON 不等）
+  hasTeeth('合并同 key 不去重（round-trip 会翻倍）',
+    (src) => {
+      const M = loadSceneModuleFrom(src);
+      const one = Object.assign({}, VALID_SCENE);
+      const m = M.mergeUserScenes([one], [one]);
+      return m.ok === true && m.scenes.length === 1;
+    },
+    SCENE_MOD, repAll(SCENE_MOD, 'if (i >= 0) out[i] = inc; else out.push(inc);', 'out.push(inc);'));
+  // 11 云端来源 fail-closed（未信任必须 false）
+  hasTeeth('云端信任 fail-open（空 cloudTrust 也放行 → 未信任源会下发）',
+    (src) => {
+      const M = loadSceneModuleFrom(src);
+      return M.cloudSceneTrusted({}, 'glean_scene_catalog') === false
+        && M.cloudSceneTrusted({ connector: { glean_scene_catalog: { on: true, at: 1, version: '' } } }, 'glean_scene_catalog') === true;
+    },
+    SCENE_MOD, repAll(SCENE_MOD, 'if (isPlainObject(m) && isPlainObject(m[id]) && m[id].on === true) return true;',
+      'return true;'));
 }
 
 // ---------- G. 自述计数自洽 ----------
@@ -314,6 +593,10 @@ section('G 自述计数自洽（TEETH_COUNT ⟷ hasTeeth 调用数）');
     '声明=' + (m ? m[1] : '缺失') + ' 实测=' + n);
 }
 
-console.log('\n===== 结果：' + pass + ' pass / ' + fail + ' fail =====');
-if (fail) { console.log('失败项：'); for (const f of fails) console.log('  - ' + f); }
-process.exit(fail ? 1 : 0);
+// T-31 段是异步的（真跑 fs + 假 dialog）：它跑完才收口，避免读数是「半份结果」。
+runT31().then(finish).catch((e) => { ok(false, 'T-31 段异常：' + ((e && e.message) || e)); finish(); });
+function finish() {
+  console.log('\n===== 结果：' + pass + ' pass / ' + fail + ' fail =====');
+  if (fail) { console.log('失败项：'); for (const f of fails) console.log('  - ' + f); }
+  process.exit(fail ? 1 : 0);
+}

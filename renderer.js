@@ -18887,7 +18887,63 @@ function openScenePanel(anchor) {
     });
   });
   body.appendChild(newScene);
+  // v3.0 批 10（REQ-3001/3002）：导出 / 导入入口。两条都是**写动作** → 主进程侧经审批闸门，
+  //   被拒绝时不会弹保存/选择对话框（先闸门、后落盘）。
+  const btnExport = document.createElement('button');
+  btnExport.type = 'button';
+  btnExport.className = 'scene-export';
+  btnExport.textContent = '导出配置';
+  btnExport.title = '把自建场景导出成一个 JSON 文件（会先弹审批卡）';
+  btnExport.addEventListener('click', () => { closeModal(true); runSceneExport(); });
+  body.appendChild(btnExport);
+  const btnImport = document.createElement('button');
+  btnImport.type = 'button';
+  btnImport.className = 'scene-import';
+  btnImport.textContent = '从文件导入';
+  btnImport.title = '从 JSON 文件导入自建场景（整份校验通过才写；会先弹审批卡）';
+  btnImport.addEventListener('click', () => { closeModal(true); runSceneImport('file'); });
+  body.appendChild(btnImport);
   openModal({ title: '切换场景', message: '选择场景：布局与默认项会变，你的文档一篇没动。', body: body, hideOk: true, cancelText: '关闭' });
+}
+// —— v3.0 批 10（REQ-3001）：场景配置导出 ——
+//   scenes 由渲染层下发（场景表唯一真源在 renderer.js；主进程不持第二份）。
+//   默认只导自建场景：内置场景的当前取值是「代码常量」，导回去再导入会被「撞内置 key 整份拒绝」挡下，
+//   所以「导出内置当前取值」只在用户显式要求时用（本版 UI 不提供该入口，`keys` 留给 CLI/后续版本）。
+async function runSceneExport() {
+  let res = null;
+  try {
+    res = await window.api.sceneExport({ scenes: customSceneDefs(), source: 'file' });
+  } catch (e) { toast('导出失败：' + ((e && e.message) || e), true); return; }
+  if (!res || !res.ok) {
+    toast((res && res.message) || '导出失败', true);
+    return;
+  }
+  toast('已导出 ' + res.data.count + ' 条场景配置');
+}
+// —— v3.0 批 10（REQ-3001/3002）：场景配置导入 ——
+//   ★ 成功路径**一次性**用主进程返回的 userScenes 覆盖内存态（主进程已完成全量校验 + 落盘），
+//     渲染层不再二次 persist（否则两处写同一键，谁覆盖谁说不清）。
+async function runSceneImport(source, extra) {
+  const args = Object.assign({ source: source === 'cloud' ? 'cloud' : 'file' }, extra || {});
+  let res = null;
+  try { res = await window.api.sceneImport(args); }
+  catch (e) { toast('导入失败：' + ((e && e.message) || e), true); return; }
+  if (!res || !res.ok) {
+    // 云端两条专门话术：未信任 / 尚未上线（都不许说成「导入失败」这种含糊话）
+    const code = res && res.code;
+    if (code === 'CLOUD_UNTRUSTED') { toast('来源未受信任，已拒绝下发云端场景', true); return; }
+    if (code === 'CLOUD_SCENE_UNAVAILABLE') { toast('云端场景目录尚未上线（本版只支持本地文件导入/导出）', true); return; }
+    toast((res && res.message) || '导入失败', true);
+    return;
+  }
+  const data = res.data || {};
+  settings.userScenes = Array.isArray(data.userScenes) ? data.userScenes : settings.userScenes;
+  const orphan = relinkOrphanLibScenes();
+  if (orphan.changed) persist({ libraries: orphan.libraries });
+  toast('已导入 ' + (data.added || 0) + ' 条场景配置'
+    + (data.source === 'cloud' && data.sourceUrl ? '（来源：' + data.sourceUrl + '）' : ''));
+  applyScene(effectiveLibSceneKey(), { silent: true });
+  renderActivityRail();
 }
 // 「设为这个库的默认」= 写 library.scene（settings.libraries 双端真源）+ 清会话临时态。
 //   ★ 不清 settings.sceneOverrides[libId]：override 是用户手改项，场景动作碰不到它（§3.6 不静默覆盖）。

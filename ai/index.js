@@ -639,6 +639,81 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
         },
       });
     }
+    // v3.0 批 10（REQ-3001/3002）：场景配置导出 / 导入的**审批载体**（第三、第四条显式注册）。
+    //   ★ 为什么要注册成工具：scene:export / scene:import 都是**写动作**（落盘 / 改 settings），
+    //     按本仓口径必须经 registry 审批闸门。scene/index.js 自己不执行危险动作，
+    //     只把请求转交 ctx.gateInvoke（与 cloud 的 syncViaGate、storyboard 的 gateInvoke 同一注入口径）。
+    //   ★ 真正的落盘逻辑仍在 scene/index.js（导出/导入的校验与一次性写入都在那边）：
+    //     handler 通过 sceneMod.getApi() **迟到取值**拿到它 —— scene 模块在 main.js 里先挂载，
+    //     而本文件在 require 时机不依赖它的初始化顺序（惰性 → 挂载顺序无关）。
+    //   ★ 刻意不放进 tools/glean-tools.js 的 toolDefs：那一份是 **MCP 服务端**暴露面，
+    //     而导出/导入要弹系统对话框，外部 MCP 客户端调用它没有意义（弹框给谁看？）。
+    const sceneApiOf = () => {
+      try { return require('../scene/index').getApi(); } catch (_) { return null; }
+    };
+    const sceneGateSchema = {
+      type: 'object',
+      properties: {
+        defaultPath: { type: 'string' },
+        source: { type: 'string' },
+        sourceId: { type: 'string' },
+        url: { type: 'string' },
+      },
+      additionalProperties: true, // scenes 数组由渲染层下发（场景表唯一真源在 renderer.js）
+    };
+    toolRegistry.register({
+      id: 'glean.scene_export',
+      title: '导出场景配置',
+      displayName: '导出场景配置',
+      summary: '把自建场景（可选内置场景当前取值）导出成一个 JSON 文件（会先弹审批卡，再弹保存对话框）',
+      examples: ['把我的场景配置导出成文件'],
+      version: '1.0.0',
+      origin: 'builtin',
+      description: '把当前场景配置导出成 JSON 文件；只写用户选定的那一个文件，不改库内任何文档',
+      inputSchema: sceneGateSchema,
+      paramsSchema: sceneGateSchema,
+      source: 'builtin',
+      serverId: null,
+      sideEffect: 'write',
+      timeoutMs: TOOL_TIMEOUT_MS,
+      handler: async (args) => {
+        const api = sceneApiOf();
+        if (!api) return { content: [{ type: 'text', text: '场景模块未就绪' }], summary: null };
+        const out = await api.exportNow(args || {});
+        return {
+          content: [{ type: 'text', text: out.ok ? ('已导出 ' + out.data.count + ' 条场景 → ' + out.data.file) : ('导出失败：' + out.message) }],
+          summary: out.ok ? ('已导出 ' + out.data.count + ' 条场景配置') : null,
+          extra: out,
+        };
+      },
+    });
+    toolRegistry.register({
+      id: 'glean.scene_import',
+      title: '导入场景配置',
+      displayName: '导入场景配置',
+      summary: '从 JSON 文件（或受信任的云端来源）导入场景配置（会先弹审批卡，再弹文件选择框）',
+      examples: ['从文件导入场景配置'],
+      version: '1.0.0',
+      origin: 'builtin',
+      description: '导入场景配置到 settings.userScenes；整份校验通过才写，坏文件一个字节都不改',
+      inputSchema: sceneGateSchema,
+      paramsSchema: sceneGateSchema,
+      source: 'builtin',
+      serverId: null,
+      sideEffect: 'write',
+      timeoutMs: TOOL_TIMEOUT_MS,
+      handler: async (args) => {
+        const api = sceneApiOf();
+        if (!api) return { content: [{ type: 'text', text: '场景模块未就绪' }], summary: null };
+        const a = args || {};
+        const out = (a.source === 'cloud') ? await api.importFromCloud(a) : await api.importNow(a);
+        return {
+          content: [{ type: 'text', text: out.ok ? ('已导入 ' + out.data.added + ' 条场景') : ('导入失败：' + out.message) }],
+          summary: out.ok ? ('已导入 ' + out.data.added + ' 条场景配置') : null,
+          extra: out,
+        };
+      },
+    });
     // v2.17：联网工具（net.hot_news / net.fetch_url）。sideEffect='network' →
     //   registry.execute 的审批闸门只对 'read' 免审批，故这两只**每次都要用户点头**
     //   （可用既有「本次会话允许 / 总是允许」授权粒度）。默认不下发（select 缺省只给 read 内建）。

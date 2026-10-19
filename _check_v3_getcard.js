@@ -280,8 +280,8 @@ const API_RENDER = sbSandbox(R);     // 渲染层同源沙箱
     'len=' + String(outHas.prompt || '').length);
   ok(String((outHas.content && outHas.content[0] && outHas.content[0].text) || '').indexOf(CHAR_LINE) >= 0,
     'F2 \u2605\u2605\u2605 交给模型 / MCP 客户端的那份文本（content[0].text）里也有卡字段（结构体对了不算，正文也得对）');
-  ok(grepCount(MAIN, 'ipcMain.handle(') === 33 && grepCount(PRELOAD, 'ipcRenderer.invoke') === 128,
-    'F3 \u2605\u2605\u2605 本修复不动通道：ipcMain.handle 仍 33、ipcRenderer.invoke 仍 128',
+  ok(grepCount(MAIN, 'ipcMain.handle(') === 33 && grepCount(PRELOAD, 'ipcRenderer.invoke') === 130,
+    'F3 \u2605\u2605\u2605 本修复不动通道：ipcMain.handle 仍 33、ipcRenderer.invoke 仍 130（批 10 起 +2）',
     'handle=' + grepCount(MAIN, 'ipcMain.handle(') + ' invoke=' + grepCount(PRELOAD, 'ipcRenderer.invoke'));
 
   /* ==========================================================================
