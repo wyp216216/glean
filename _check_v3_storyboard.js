@@ -605,8 +605,16 @@ section('F. 环境铁律：零新通道 / 区内容纯净 / 不编造平台参�
     'F9 \u2605\u2605\u2605 编译函数体里**零数字**（写死「15 秒 / 24fps」再抄一份到 params 是典型第二真源，机器直接咬死）',
     bodies.filter((b) => /\d/.test(codeOnly(b.body))).map((b) => b.name).join(',') || '0 处');
 
-  ok(!/storyboard|stylepack/i.test(codeOnly(PRELOAD)),
-    'F10 \u2605 preload 里零 storyboard/stylepack 键（不新建桥；新建即破 handle 33）');
+  // ★ 批 9b-1 订正（原断言是「preload 里零 storyboard/stylepack 键，不新建桥」）：
+  //   9a 的「零桥」是**批内**约束（9a 只有纯函数层，不需要桥）。批 9b-1 的交付目标恰恰是开这三条桥
+  //   （storyboardOutputs / storyboardEnsureDir / storyboardOpenOutput，逐条显式暴露），
+  //   故此处改为**闭集**口径：允许且仅允许这三条，多一条 = 有人偷偷加通道。
+  //   「开桥会不会破 handle 33」由 _check_v3_media.js A2 独立钉（桥走模块内 register，不动 main.js 计数）。
+  const sbBridgeKeys = (codeOnly(PRELOAD).match(/^\s*storyboard[A-Za-z0-9]*:/gm) || [])
+    .map((x) => x.trim().replace(':', '')).sort();
+  ok(JSON.stringify(sbBridgeKeys) === JSON.stringify(['storyboardEnsureDir', 'storyboardOpenOutput', 'storyboardOutputs']),
+    'F10 \u2605\u2605\u2605 preload 的 storyboard 桥恰好三条（批 9b-1 闭集：outputs / ensureDir / openOutput，多一条都不行）',
+    sbBridgeKeys.join(','));
 }
 
 /* ==========================================================================
