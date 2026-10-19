@@ -11,7 +11,11 @@ if (HEADLESS_MCP || HEADLESS_CLI) {
   return; // CJS 模块包装函数内顶层 return 合法：无头早期逃生，绝不触碰下方 Electron 依赖
 }
 
-const { app, BrowserWindow, ipcMain, dialog, shell, safeStorage, nativeTheme } = require('electron');
+// ★ 批 8d 真机走查补：clipboard 必须在解构里。批 5 给 officeCtx() 加了 `clipboard,`
+//   （剪藏读剪贴板 HTML）却没在这里解构它 → 求值 ctx 时 ReferenceError →
+//   整个 office/ 模块挂载失败（五条通道全缺，真机导出/导入一次都没成功过）。
+//   门禁全用 mock ctx 调 register()，从没执行过 officeCtx() 本身，所以一直是绿的。
+const { app, BrowserWindow, ipcMain, dialog, shell, clipboard, safeStorage, nativeTheme } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
