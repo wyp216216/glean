@@ -131,6 +131,29 @@ function meetingIsMinutes(raw) {
   if (/^#{1,6}\s*议题\s*$/m.test(head) && /^#{1,6}\s*(结论与决议|结论|决议)\s*$/m.test(head)) return true;
   return false;
 }
+
+/**
+ * 交给模型的正文长度上限（字符数；UTF-16 code unit 口径，与 String#length / slice 一致）。
+ * 12000 是「一份正常周会纪要远用不到、超了就该提醒」的经验值，不是模型硬上限。
+ */
+const MEET_PROMPT_LIMIT = 12000;
+
+/**
+ * 交给模型的正文 —— **截断必须告知**（不许静默降级：后段行动项漏了，用户得知道）。
+ * 未超限 → text 与原文**逐字节相同**（不加省略号、不 trim、不改行尾）；
+ * 超限 → text 只含前 limit 字，truncated:true，totalChars 报原文全长。
+ * @param {string} raw 文档正文
+ * @param {number} [limit] 上限，缺省 MEET_PROMPT_LIMIT
+ * @returns {{text:string, truncated:boolean, totalChars:number, limit:number}}
+ */
+function meetingPromptBody(raw, limit) {
+  const src = String(raw == null ? '' : raw);
+  const n = (typeof limit === 'number' && isFinite(limit) && limit > 0)
+    ? Math.floor(limit) : MEET_PROMPT_LIMIT;
+  const totalChars = src.length;
+  if (totalChars <= n) return { text: src, truncated: false, totalChars: totalChars, limit: n };
+  return { text: src.slice(0, n), truncated: true, totalChars: totalChars, limit: n };
+}
 /* V3_MEETING_END */
 
 function createGleanTools({ activeLib, settings, diag }) {
@@ -355,4 +378,5 @@ function createGleanTools({ activeLib, settings, diag }) {
 // v3.0 批 8c：行动项纯函数另导出（门禁沙箱实跑同一段源码；也便于别处复用同一口径）
 module.exports = {
   createGleanTools, meetingActionLine, meetingSectionRange, meetingAppendActions, meetingIsMinutes,
+  meetingPromptBody, MEET_PROMPT_LIMIT,
 };

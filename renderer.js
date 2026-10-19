@@ -21131,6 +21131,22 @@ function meetingLooksLikeMinutes(raw) {
   return MEET_MIN_TOPIC_RE.test(head) && MEET_MIN_CONCL_RE.test(head);
 }
 
+// ---- 交模型正文的截断（**截断必须告知**）----
+// ★ 为什么渲染层也要有一份：请求由渲染层发（正文随 user 消息带上，不给模型开 read_note），
+//   本地就得有这份算法；与 tools/glean-tools.js 的 V3_MEETING 区是**同一份**算法
+//   （门禁 F3 拿同一批夹具逐字段同判，任一侧改了截断口径即红）。
+// ★ 不许静默降级：一份长纪要的后段行动项被截掉，用户却以为「都抽过了」，这才是真正的坏。
+const MEET_PROMPT_LIMIT = 12000;
+
+function meetingPromptBody(raw, limit) {
+  const src = String(raw == null ? '' : raw);
+  const n = (typeof limit === 'number' && isFinite(limit) && limit > 0)
+    ? Math.floor(limit) : MEET_PROMPT_LIMIT;
+  const totalChars = src.length;
+  if (totalChars <= n) return { text: src, truncated: false, totalChars: totalChars, limit: n };
+  return { text: src.slice(0, n), truncated: true, totalChars: totalChars, limit: n };
+}
+
 async function runMeetingExtract(rel) {
   const target = String(rel || '').trim();
   if (!target) { toast('无法定位该文档', true); return; }
@@ -21154,6 +21170,24 @@ async function runMeetingExtract(rel) {
     openAiPane();
     toast('AI 未配置 —— 先在 AI 面板填 baseURL / 模型 / API Key', true);
     return;
+  }
+  // ② dirty 闸（与勾选回写「闸三」**同一口径**：不静默写、也不直接拒；askConfirm + save）。
+  //   ★ 工具这一步会**真写盘**。若放行后只提示「你先保存」，用户一保存就把缓冲区整个覆盖磁盘
+  //     —— AI 刚写的行动项**静默消失**，用户还会以为抽取失败。所以必须先把磁盘和缓冲区对齐，
+  //     再发请求：这样工具写进磁盘的内容谁也覆盖不掉。
+  if (currentRel === target && dirty) {
+    const choice = await askConfirm('文档有未保存改动',
+      '抽取行动项会写入磁盘。先保存当前改动？（不保存的话，本次写入可能被你的改动覆盖）',
+      '保存并继续');
+    if (choice === null) {
+      toast('已取消：请先保存或放弃当前改动再抽取', true);
+      return;
+    }
+    const saved = await save();
+    if (!saved) {
+      toast('保存失败，已取消抽取', true);
+      return;
+    }
   }
   openAiPane();
   aiToolResetRound();
@@ -21179,8 +21213,17 @@ async function runMeetingExtract(rel) {
     + '一条都抽不出时**不要调用工具**，直接回复「没抽到行动项」。';
   // ★ 正文由渲染层随请求带上（不用给模型再开 read_note）—— 下发工具保持**恰好一只**
   //   （走查 B8 钉「tools 数组只有 glean.meeting_extract_actions，不多不少」）。
-  const user = '文档相对路径：' + target + '\n\n---\n\n' + raw.slice(0, 12000)
+  // ★ 超长必须告知：截断写进 user 消息（让模型知道「后面还有」）+ toast 一次（让人知道）。
+  const body = meetingPromptBody(raw, MEET_PROMPT_LIMIT);
+  const user = '文档相对路径：' + target + '\n\n---\n\n' + body.text
+    + (body.truncated
+      ? '\n\n（正文已截断：本次只含前 ' + body.limit + ' 字，原文共 ' + body.totalChars
+        + ' 字；缺的部分请自行打开文档核对。）'
+      : '')
     + '\n\n---\n\n请从上面的纪要正文抽出行动项，然后调用工具写入（rel 用上面那个路径，items 用你抽到的数组）。';
+  if (body.truncated) {
+    toast('文档较长（' + body.totalChars + ' 字），本次只把前 ' + body.limit + ' 字交给 AI', true);
+  }
 
   try {
     const res = await AI_SEAMS.chat(myReqId,
@@ -21202,8 +21245,13 @@ async function runMeetingExtract(rel) {
     if (settings.sideTab === 'todo') { try { await renderTodo(true); } catch (_) {} }
     // 当前打开的正是该文档 → 重读，避免旧缓冲区一保存就把工具写入的内容吃回去
     if (currentRel === target) {
-      if (dirty) toast('行动项已写入磁盘；当前编辑器有未保存改动，请先保存再重新打开该文档', true);
-      else await openFile(target);
+      if (dirty) {
+        // 兜底（上面的 dirty 闸已保证走到这里时通常 dirty=false，理论到不了）。
+        // ★ 文案必须指向**真实后果**：这时磁盘已被工具改过，用户再保存就是覆盖掉本次写入。
+        toast('磁盘已更新；你的编辑器还有未保存改动，保存会覆盖本次写入', true);
+      } else {
+        await openFile(target);
+      }
     } else {
       toast('行动项已写入「## 待办」小节');
     }
