@@ -320,7 +320,9 @@ const API_METHODS = ['getSettings', 'setSettings', 'listLibraries', 'addLibrary'
   // v3.0 批 6a（REQ-2202/2203）：设定卡清单（只读）+ 升格并入（写）
   'novelCards', 'novelCardMove',
   // v3.0 批 6a（REQ-2209）：大纲落成（写）
-  'novelOutlineBuild'];
+  'novelOutlineBuild',
+  // v3.0 批 9b-1（REQ-2506/2510）：素材产出目录三桥（与 _check_v28/_check_v29 两处闭集同步）
+  'storyboardOutputs', 'storyboardEnsureDir', 'storyboardOpenOutput'];
 for (const nm of API_METHODS) apiStub[nm] = (...args) => { apiCalls.push({ name: nm, args }); return Promise.resolve({ ok: true, data: {} }); };
 const DEFAULT_SETTINGS = {
   // ★ 故意保留旧值 'read'：模拟老用户磁盘 settings，覆盖 normalizeMode 向后兼容（v2.19 lit-sweep B 类，勿改）

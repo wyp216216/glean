@@ -80,6 +80,14 @@ contextBridge.exposeInMainWorld('api', {
   //   ★ 产物落在 <库>/投稿/<target>/，该目录在 main.js 的 SKIP_DIRS 里（不进文档列表）。
   //   「打开产物目录」不新开通道：渲染层用既有 workbenchReveal 定位产物文件。
   novelSubmissionPacket: (args) => ipcRenderer.invoke('novel:submissionPacket', args),
+  // ---------- v3.0 批 9b-1（REQ-2506/2510）：AI 素材产出目录（storyboard/index.js，3 通道）----------
+  // storyboardOutputs：列 <库>/素材/<分镜名>/ 的产出文件（只读，免审批；目录不存在返回空数组不是错误）
+  // storyboardEnsureDir：建素材目录 + 目录内自写 .gitignore（写，走审批）
+  // storyboardOpenOutput：交系统默认播放器打开某个产出（写，走审批；路径经 safeJoin 收口）
+  //   ★ 逐条显式暴露、无通用转发 —— 加通道必须同时补 _check_v28.js / _check_v29.js 两处 API_METHODS 闭集。
+  storyboardOutputs: (args) => ipcRenderer.invoke('storyboard:outputs', args),
+  storyboardEnsureDir: (args) => ipcRenderer.invoke('storyboard:ensureDir', args),
+  storyboardOpenOutput: (args) => ipcRenderer.invoke('storyboard:openOutput', args),
   // ★ Electron ≥32 已移除 File.path（本工程 33）：拖放的绝对路径只能走 webUtils.getPathForFile。
   //   同步返回 string；拿不到（非 File / 沙箱拒绝）返回 ''，调用方按空处理，绝不抛到渲染层。
   getPathForFile: (file) => { try { return webUtils.getPathForFile(file); } catch (_) { return ''; } },

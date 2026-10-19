@@ -901,7 +901,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // v3.0 批 6a（REQ-2202/2203）：设定卡清单（只读）+ 升格并入（写）
   'novelCards', 'novelCardMove',
   // v3.0 批 6a（REQ-2209）：大纲落成（写）
-  'novelOutlineBuild'];
+  'novelOutlineBuild',
+  // v3.0 批 9b-1（REQ-2506/2510）：素材产出目录三桥（渲染层会读，缺名即初始化 TypeError）
+  'storyboardOutputs', 'storyboardEnsureDir', 'storyboardOpenOutput'];
     for (const nm of API_METHODS) apiStub[nm] = (...args) => { apiCalls.push({ name: nm, args }); return Promise.resolve({ ok: true, data: {} }); };
     apiStub.onExcerptsChanged = () => {};
     apiStub.onAppNotice = () => {};

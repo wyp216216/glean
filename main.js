@@ -1180,6 +1180,22 @@ function bootstrap() {
     return SCENE_OFFICE_ON[sc] === true;
   }
 
+  // ---------- v3.0 批 9b-1（REQ-2506/2510）：storyboard 模块依赖注入 ctx ----------
+  // 与 historyCtx 同口径，只注入本模块真正用到的四个键：
+  //   findLib（libId → 库对象）/ safeJoin（库内路径收口，**模块内不许自己拼路径**）/
+  //   shell（openOutput → shell.openPath 交系统默认播放器，模块内零 require('electron')）/ diag。
+  // ★ 这里**每个自由引用都必须真的有来源**（批 5 事故：officeCtx() 用了 `clipboard` 但 main.js 顶部
+  //   解构里没有 → 整个模块挂载失败、5 条通道全缺，而门禁因为自造 mock ctx 一直绿）。
+  //   本函数只用顶部已解构的 `shell`（见 main.js 第 18 行）与同作用域的 findLib / safeJoin / diag。
+  function storyboardCtx() {
+    return {
+      findLib,
+      safeJoin,
+      shell,
+      diag,
+    };
+  }
+
   // ---------- 摘抄元信息（仅 YYYY-MM-DD_篇名.md 具备） ----------
   function parseFileName(name) {
     const m = /^(\d{4}-\d{2}-\d{2})_(.+)\.md$/.exec(name);
@@ -2900,6 +2916,17 @@ function bootstrap() {
       diag('office 模块已挂载（5 通道：import / convert / openExternal / export / clipboardHtml）');
     } catch (err) {
       diag('office 模块挂载失败（Office 导入不可用）: ' + (err && err.message));
+    }
+
+    // ---------- v3.0 批 9b-1（REQ-2506/2510）：AI 素材产出目录（storyboard/ 模块，3 通道）----------
+    // outputs（列 <库>/素材/<分镜名>/ 目录，只读，免审批）/ ensureDir（建目录 + 目录内自写 .gitignore，写）/
+    // openOutput（shell.openPath 交系统播放器，写）。3 条通道全在模块内 register → main.js handle 计数保持 33。
+    // 挂载失败只降级（素材目录与预览不可用），绝不阻塞窗口创建与任何文件读写。
+    try {
+      require('./storyboard/index').register(ipcMain, storyboardCtx());
+      diag('storyboard 模块已挂载（3 通道：outputs / ensureDir / openOutput）');
+    } catch (err) {
+      diag('storyboard 模块挂载失败（素材产出目录不可用）: ' + (err && err.message));
     }
 
     // ---------- v3.0 批 6a/7a（REQ-2202/2203/2208/2209/2301）：创作内核写侧（novel/ 模块，5 通道）----------
