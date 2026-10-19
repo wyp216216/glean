@@ -1,0 +1,460 @@
+/* ============================================================================
+ * _check_v3_meeting.js —— v3.0.0 批 8c「B2 会议纪要行动项」专项门禁（REQ-2401）
+ *
+ * 依据（主理人批 8c 任务书 + 裁决心口径原文）：
+ *   「**行动项不做卡片。**…行动项载体是 `todos` 表的行（`scope='meeting_todo_section'`）。
+ *     **不许给 `CARD_TYPES` 加 `action` 键，也不许改 `conference.cardTypes`。**」
+ *   「格式**必须先读 `scanTodoFile` 的解析口径再定**（`TODO_LINE_RE` 与 dueDate 抓取），
+ *     **格式必须与既有解析器互认，不许改解析器去迁就模板**」
+ *   「**只往 `## 待办` 小节末尾追加**，既有行逐字保留、正文其他段不动、绝不覆盖整个文件；
+ *     抽不出 → 返回「没抽到行动项」，**不许写空行**；先判文档类型/模板归属，非会议纪要一律拒绝」
+ *   「零新 IPC 通道，`ipcMain.handle(` 必须仍是 33」
+ *
+ * 覆盖：
+ *   A  行动项行格式 ⟷ 既有 checkbox 扫描器**双向互认**（真跑 main.js 的 scanCheckboxLines）
+ *   B  只追加不覆盖 / 建小节 / 抽不出不写空行 / 会议纪要类型判定（纯函数实跑）
+ *   C  工具接入（toolDefs / 注册表 sideEffect=write / 审批链双保险 / 零新 IPC / 渲染层入口）
+ *   D  反向钉：CARD_TYPES 与 conference.cardTypes 均不含 action（typeKeys 仍含）
+ *   E  有牙自证（5 颗，变异锚互不共用）
+ *
+ * 纪律：纯 Node 可跑。格式与追加逻辑**只有一处真源**（tools/glean-tools.js 的
+ *   V3_MEETING 标记区），门禁沙箱实跑同一段源码；解析侧直接抽 main.js 的
+ *   scanCheckboxLines 原文跑 —— 验的是浏览器/主进程真跑的那条链，不是「看着像」。
+ * ========================================================================== */
+'use strict';
+const fs = require('fs');
+const path = require('path');
+
+const ROOT = __dirname;
+const readSrc = (p) => { try { return fs.readFileSync(path.join(ROOT, p), 'utf8'); } catch (_) { return ''; } };
+const codeOnly = (s) => String(s == null ? '' : s).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+const repAll = (s, a, b) => String(s == null ? '' : s).split(a).join(b);
+
+let pass = 0, fail = 0;
+const fails = [];
+function ok(cond, label, extra) {
+  if (cond) { pass++; console.log('  \u2713 ' + label + (extra ? '  ' + extra : '')); }
+  else { fail++; fails.push(label); console.log('  \u2717 ' + label + (extra ? '  ' + extra : '')); }
+}
+function section(t) { console.log('\n========== ' + t + ' =========='); }
+function hasTeeth(name, pred, pristine, mutated) {
+  let a = false, b = true;
+  try { a = pred(pristine); } catch (_) { a = false; }
+  try { b = pred(mutated); } catch (_) { b = false; }
+  ok(a && !b, '有牙自证：' + name + '（原样 PASS / 变异 FAIL）', 'pristine=' + a + ' mutated=' + b);
+}
+
+const R = readSrc('renderer.js');
+const MAIN = readSrc('main.js');
+const GT = readSrc('tools/glean-tools.js');
+const AIX = readSrc('ai/index.js');
+
+const MEET_B = '/* V3_MEETING_BEGIN */', MEET_E = '/* V3_MEETING_END */';
+const UI_B = '/* V3_MEETING_UI_BEGIN */', UI_E = '/* V3_MEETING_UI_END */';
+
+function region(src, B, E) {
+  const i = src.indexOf(B), j = src.indexOf(E);
+  return (i >= 0 && j > i) ? src.slice(i, j) : '';
+}
+const patchRegion = (src, B, E, fn) => {
+  const b = region(src, B, E);
+  if (!b) return src;
+  return String(src).split(b).join(fn(b));
+};
+function fnSrc(src, decl) {
+  const i = src.indexOf(decl);
+  if (i < 0) return '';
+  let d = 0, j = i;
+  for (; j < src.length; j++) {
+    const ch = src[j];
+    if (ch === '{') d++;
+    else if (ch === '}') { d--; if (d === 0) { j++; break; } }
+  }
+  return src.slice(i, j);
+}
+
+// ---------- 被测真源 ----------
+// ① 行动项纯函数（tools/glean-tools.js 的 V3_MEETING 区）
+function meetApi(src) {
+  const pure = region(src, MEET_B, MEET_E);
+  if (!pure) return null;
+  try {
+    return new Function(pure
+      + '\nreturn { meetingActionLine, meetingAppendActions, meetingIsMinutes, meetingSectionRange };')();
+  } catch (_) { return null; }
+}
+// ② 既有 checkbox 扫描器（main.js 原文，同一实现、同一正则）
+const SCAN_SRC = (() => {
+  const i = MAIN.indexOf('const TODO_LINE_RE =');
+  const j = MAIN.indexOf('let todoCacheLibId');
+  return (i >= 0 && j > i) ? MAIN.slice(i, j) : '';
+})();
+function scanApi() {
+  if (!SCAN_SRC) return null;
+  try { return new Function(SCAN_SRC + '\nreturn { scanCheckboxLines };')(); } catch (_) { return null; }
+}
+
+const MEET = meetApi(GT);
+const SCAN = scanApi();
+
+// 会议纪要样板（结构照 main.js 的 meeting 模板：参与人表格 + 议题 + 决议 + 待办）
+const MINUTES = [
+  '# 2026-11-05 产品周会',
+  '',
+  '**标签：** 会议周报',
+  '| 项目 | 内容 |',
+  '| --- | --- |',
+  '| 时间 | 2026-11-05 10:00 |',
+  '| 参与人 | 张三、李四 |',
+  '',
+  '## 议题',
+  '',
+  '1. 版本节奏',
+  '',
+  '## 讨论要点',
+  '',
+  '- 每周三发版',
+  '',
+  '## 结论与决议',
+  '',
+  '- 下周三前冻结需求',
+  '',
+  '## 待办事项',
+  '',
+  '- [ ] 整理冻结清单 @张三 截止 2026-11-09',
+  '- [x] 通知测试组',
+  '',
+  '## 附：参考资料',
+  '',
+  '- `规范/发版流程.md`',
+  '',
+].join('\n');
+const NOTE_DOC = [
+  '# 缓存击穿排查',
+  '',
+  '**标签：** 摘抄笔记',
+  '**日期：** 2026-11-05',
+  '',
+  '## 背景',
+  '',
+  '热点 key 过期，请求全打到 DB。',
+  '',
+].join('\n');
+
+console.log('===== v3.0 批 8c 门禁：B2 会议纪要行动项（REQ-2401）=====');
+
+/* ==========================================================================
+ * A. 格式 ⟷ 解析器双向互认
+ * ========================================================================== */
+section('A. 行动项行格式 ⟷ 既有 scanCheckboxLines 双向互认（两边都真跑）');
+ok(!!MEET, 'A0 行动项纯函数区存在且可求值（tools/glean-tools.js 的 V3_MEETING_BEGIN/END）');
+ok(!!SCAN, 'A0b 既有扫描器可沙箱求值（main.js 的 TODO_LINE_RE…scanCheckboxLines 原文切片）',
+  'len=' + SCAN_SRC.length);
+
+if (MEET && SCAN) {
+  // A1 行格式
+  const ln = MEET.meetingActionLine({ text: '整理冻结清单', owner: '张三', due: '2026-11-09' });
+  ok(ln === '- [ ] 整理冻结清单 @张三 截止 2026-11-09',
+    'A1 ★★ 行动项行格式 = `- [ ] 事项 @负责人 截止 YYYY-MM-DD`（与模板示例同一写法）', ln);
+
+  // A2 ★★★ 互认核心：产出行喂回既有扫描器，逐字段相等
+  const doc2 = ['# 会', '', '## 待办事项', '', ln, ''].join('\n');
+  const parsed = SCAN.scanCheckboxLines(doc2).lines;
+  const one = parsed[0] || {};
+  ok(parsed.length === 1
+    && one.text === '整理冻结清单 @张三 截止 2026-11-09'
+    && one.done === false
+    && one.dueDate === '2026-11-09'
+    && one.scope === 'meeting_todo_section',
+    'A2 ★★★ 双向互认：产出的行被**既有扫描器**解析出 text / done / dueDate / scope 四项全等'
+    + '（dueDate 抓得到、scope 标成 meeting_todo_section）',
+    JSON.stringify({ text: one.text, done: one.done, dueDate: one.dueDate, scope: one.scope }));
+
+  // A3 只有事项
+  const ln3 = MEET.meetingActionLine({ text: '同步排期' });
+  const p3 = SCAN.scanCheckboxLines(['## 待办', '', ln3].join('\n')).lines[0] || {};
+  ok(ln3 === '- [ ] 同步排期' && p3.text === '同步排期' && p3.dueDate === null,
+    'A3 ★★ 没有负责人 / 截止时不硬塞空字段（解析回来 dueDate=null，不是 "null" 字符串）', ln3);
+
+  // A4 归一：owner 自带 @ / text 多余空白 / 换行
+  const ln4 = MEET.meetingActionLine({ text: '  跟进   灰度   ', owner: '@李四', due: '2026-11-10' });
+  ok(ln4 === '- [ ] 跟进 灰度 @李四 截止 2026-11-10',
+    'A4 ★★ 入参归一：@ 前缀不重复、连续空白压成一个、首尾空格去掉（否则 @责任人 正则抓出错人名）', ln4);
+
+  // A5 ★★★ 与**模板示例行**逐字节相同 —— 模板与生成器同一口径，不是两套写法
+  const tplLine = (MAIN.match(/'(- \[ \] 事项描述 @负责人 截止 \d{4}-\d{2}-\d{2})'/) || [])[1] || '';
+  const genLine = MEET.meetingActionLine({ text: '事项描述', owner: '负责人', due: '2026-09-30' });
+  ok(tplLine.length > 0 && genLine === tplLine,
+    'A5 ★★★ 生成器产出 === main.js 会议模板里的示例行（逐字节；模板与生成器同一口径）',
+    JSON.stringify({ tpl: tplLine, gen: genLine }));
+
+  // A5b 模板示例行本身必须能被扫描器认出来（否则模板教人写的东西索引层收不到）
+  const tplParsed = SCAN.scanCheckboxLines(['## 待办事项', '', tplLine].join('\n')).lines[0] || {};
+  ok(tplParsed.text === '事项描述 @负责人 截止 2026-09-30' && tplParsed.dueDate === '2026-09-30',
+    'A5b ★★★ 模板里的示例行经既有扫描器解析：dueDate 抓得到（模板 ↔ 解析器互认）',
+    JSON.stringify({ dueDate: tplParsed.dueDate }));
+
+  // A6 非法日期不硬写
+  const ln6 = MEET.meetingActionLine({ text: '对齐指标', due: '2026/11/11' });
+  ok(ln6 === '- [ ] 对齐指标',
+    'A6 ★★ 非 YYYY-MM-DD 的日期不写「截止」段（写了扫描器也抓不到 → 制造「有日期却 dueDate 空」的假象）',
+    ln6);
+
+  // A7 空事项不产行
+  ok(MEET.meetingActionLine({ text: '   ' }) === '' && MEET.meetingActionLine(null) === '',
+    'A7 ★★ 空事项 → 空串（不产出裸 `- [ ] `，那会被扫描器当成一条空待办）');
+
+  // A8 待办小节标题集合与 main.js 的 TODO_SECTION_HEAD_RE 同集
+  const heads = ['## 待办', '## 待办事项', '## Action', '## TODO', '## 议题'];
+  const hit = heads.map((h) => !!MEET.meetingSectionRange([h, '', '- [ ] a']));
+  ok(hit[0] && hit[1] && hit[2] && hit[3] && !hit[4],
+    'A8 ★★ 小节标题认「待办 / 待办事项 / Action / TODO」四种（与 main.js TODO_SECTION_HEAD_RE 同集），'
+    + '「议题」不误认', JSON.stringify(hit));
+}
+
+/* ==========================================================================
+ * B. 只追加不覆盖 / 建小节 / 抽不出不写空行
+ * ========================================================================== */
+section('B. 只追加不覆盖（既有行逐字保留 / 其他段 byte 级不动 / 建小节 / 抽不出不写）');
+if (MEET && SCAN) {
+  const items = [
+    { text: '下周三前冻结需求', owner: '李四', due: '2026-11-11' },
+    { text: '补发版检查单' },
+  ];
+  const r1 = MEET.meetingAppendActions(MINUTES, items);
+  const before = MINUTES.split('\n');
+  const after = String(r1.text || '').split('\n');
+
+  // B1 既有行逐字保留（按原序出现在新文本里）
+  const kept = before.every((ln, i) => ln === '' || after.indexOf(ln) >= 0);
+  ok(r1.ok === true && kept,
+    'B1 ★★★ 既有行逐字保留（原文每一行都能在新文本里找到同一行；不重排、不改写、不合并）',
+    'added=' + r1.added);
+
+  // B2 新行落在小节内、下一个标题之前
+  const idxNew = after.indexOf('- [ ] 下周三前冻结需求 @李四 截止 2026-11-11');
+  const idxHead = after.indexOf('## 待办事项');
+  const idxNext = after.indexOf('## 附：参考资料');
+  const idxLastOld = after.indexOf('- [x] 通知测试组');
+  ok(idxNew > idxHead && idxNew > idxLastOld && idxNew < idxNext,
+    'B2 ★★★ 新行插在「## 待办事项」小节内、最后一条既有待办之后、下一个标题之前（只追加到小节末尾）',
+    JSON.stringify({ head: idxHead, lastOld: idxLastOld, newLine: idxNew, next: idxNext }));
+
+  // B3 其他段 byte 级不动
+  const seg = (arr, from, to) => arr.slice(arr.indexOf(from), arr.indexOf(to)).join('\n');
+  ok(seg(after, '## 结论与决议', '## 待办事项') === seg(before, '## 结论与决议', '## 待办事项')
+    && seg(after, '## 附：参考资料', '__END__') === seg(before, '## 附：参考资料', '__END__'),
+    'B3 ★★★ 正文其他段 byte 级不动（决议段 / 附段逐字节相等）');
+
+  // B4 追加后整篇重扫：原 2 条 + 新 2 条，scope 全是 meeting_todo_section
+  const allParsed = SCAN.scanCheckboxLines(r1.text).lines;
+  const meetScoped = allParsed.filter((x) => x.scope === 'meeting_todo_section');
+  ok(allParsed.length === 4 && meetScoped.length === 4
+    && allParsed.some((x) => x.text.indexOf('下周三前冻结需求') === 0)
+    && allParsed.some((x) => x.text.indexOf('补发版检查单') === 0),
+    'B4 ★★★ 追加后整篇重扫得 4 条（原 2 + 新 2），且 4 条 scope 全 = meeting_todo_section'
+    + '（= 待办视图 / 会议行动项汇总会真收到）', 'n=' + allParsed.length + ' meet=' + meetScoped.length);
+
+  // B5 没有待办小节 → 文末建一个
+  const r2 = MEET.meetingAppendActions(NOTE_DOC, items);
+  const a2 = String(r2.text || '').split('\n');
+  const h2 = a2.indexOf('## 待办');
+  ok(r2.ok === true && r2.created === true && h2 > 0
+    && a2.indexOf('- [ ] 补发版检查单') > h2
+    && a2.slice(h2).every((ln) => ln.indexOf('## ') !== 0 || ln === '## 待办'),
+    'B5 ★★★ 原文没有待办小节 → 在**文末新建**「## 待办」并把行动项放进去（不塞进「## 背景」里）',
+    'created=' + r2.created);
+
+  // B6 待办小节存在但空
+  const EMPTY_SEC = ['# 会', '', '## 待办事项', '', '## 附', '', '- x'].join('\n');
+  const r3 = MEET.meetingAppendActions(EMPTY_SEC, [{ text: '补纪要' }]);
+  const a3 = String(r3.text || '').split('\n');
+  ok(r3.ok === true && a3.indexOf('- [ ] 补纪要') === 2 && a3.indexOf('## 附') === 4,
+    'B6 ★★ 待办小节为空（只有标题）→ 直接插在标题下，不破坏后面的小节',
+    JSON.stringify(a3.slice(0, 5)));
+
+  // B7 抽不出 → 不写空行（逐字节相同）
+  const r4 = MEET.meetingAppendActions(MINUTES, []);
+  const r5 = MEET.meetingAppendActions(MINUTES, [{ text: '   ' }, null, {}]);
+  ok(r4.ok === false && r4.text === MINUTES && r4.added === 0
+    && r5.ok === false && r5.text === MINUTES,
+    'B7 ★★★ 抽不出行动项（空数组 / 全是空事项）→ 返回 ok:false 且文本**逐字节不变**（不写空行、不减行）');
+
+  // B8 会议纪要类型判定
+  ok(MEET.meetingIsMinutes(MINUTES) === true
+    && MEET.meetingIsMinutes(NOTE_DOC) === false
+    && MEET.meetingIsMinutes('# 会\n\n## 议题\n\n1. x\n\n## 结论与决议\n\n- y\n') === true
+    && MEET.meetingIsMinutes('') === false,
+    'B8 ★★ meetingIsMinutes：参与人表 / 会议标签 / 议题+决议 三种签名任一命中即认；技术笔记与空文本不认');
+
+  // B9 写盘口径：工具只在通过类型判定后才 fs 写入（源码级，锚具名 case）
+  const caseSrc = (() => {
+    const i = GT.indexOf("case 'meeting_extract_actions':");
+    if (i < 0) return '';
+    const j = GT.indexOf('default:', i);
+    return GT.slice(i, j);
+  })();
+  ok(caseSrc.length > 0
+    && caseSrc.indexOf('meetingIsMinutes(') >= 0
+    && caseSrc.indexOf('meetingAppendActions(') >= 0
+    && caseSrc.indexOf('fs.writeFileSync(') >= 0
+    && caseSrc.indexOf('meetingIsMinutes(') < caseSrc.indexOf('fs.writeFileSync('),
+    'B9 ★★★ callTool 的 meeting_extract_actions 分支：先 meetingIsMinutes 判类型 → 再 meetingAppendActions → 才 fs.writeFileSync'
+    + '（非会议纪要一律拒绝，不写盘）');
+}
+
+/* ==========================================================================
+ * C. 工具接入 + 零新通道 + 渲染层入口
+ * ========================================================================== */
+section('C. 注册表工具（sideEffect=write）/ 审批链双保险 / 零新 IPC / 渲染层入口');
+{
+  const defs = (() => {
+    const i = GT.indexOf('function toolDefs()');
+    const j = GT.indexOf('function textResult(', i);
+    return (i >= 0 && j > i) ? GT.slice(i, j) : '';
+  })();
+  ok(/name:\s*'meeting_extract_actions'/.test(defs) && /items:\s*\{[^}]*type:\s*'array'/.test(defs),
+    'C1 ★★★ toolDefs 含 meeting_extract_actions，且 items 声明为 array（模型传的是数组）');
+
+  const reg = (() => {
+    const i = AIX.indexOf("id: 'glean.meeting_extract_actions'");
+    if (i < 0) return '';
+    const j = AIX.indexOf('});', i);
+    return AIX.slice(i, j);
+  })();
+  ok(reg.length > 0 && /sideEffect:\s*'write'/.test(reg),
+    'C2 ★★★ 注册表注册 glean.meeting_extract_actions 且 sideEffect = write（走既有审批链，每次要点头）');
+  ok(reg.length > 0 && ['title:', 'displayName:', 'summary:', 'examples:', 'version:', 'origin:',
+    'description:', 'inputSchema:', 'paramsSchema:', 'source:', 'serverId:', 'timeoutMs:', 'handler:']
+    .every((k) => reg.indexOf(k) >= 0),
+    'C3 ★★ 注册体与 append_diary 同形（元数据 / 参数契约 / handler 十三项齐备）');
+
+  // C4 allowAppend 双保险：闸门 + 下发放都点名新工具（否则关掉「允许写入」它照样能写）
+  ok(/tool\.id === 'glean\.meeting_extract_actions'/.test(AIX)
+    && /glean\.meeting_extract_actions/.test(AIX.slice(AIX.indexOf('if (!appendAllowed())'), AIX.indexOf('if (!appendAllowed())') + 600)),
+    'C4 ★★ allowAppend=false 时双保险拦截（审批闸门拒 + 工具不下发），与 append_diary 同口径');
+
+  // C5 零新通道
+  const handles = (MAIN.match(/ipcMain\.handle\(/g) || []).length;
+  ok(handles === 33, 'C5 ★★★ ipcMain.handle( 计数保持 33（行动项走既有 ai:chat + 既有工具，零新通道）', 'n=' + handles);
+
+  // C6 渲染层入口
+  const ui = region(R, UI_B, UI_E);
+  ok(ui.length > 0, 'C6 渲染层入口标记区存在（V3_MEETING_UI_BEGIN/END）');
+  const fnBody = (() => {
+    const i = ui.indexOf('async function runMeetingExtract(');
+    return i < 0 ? '' : ui.slice(i, ui.indexOf('\n}', i) + 2);
+  })();
+  ok(fnBody.length > 0
+    && /window\.api\.aiChat\(/.test(fnBody)
+    && /MEET_EXTRACT_TOOL/.test(fnBody)
+    && /enableTools:\s*true/.test(fnBody),
+    'C7 ★★★ 入口只调既有 aiChat 桥并下发 MEET_EXTRACT_TOOL（enableTools:true）—— 不新开 IPC');
+  ok(/loadReportTodos\(true\)/.test(fnBody) && /renderMeetingsPane\(/.test(fnBody),
+    'C8 ★★ 完成后刷新待办视图（清缓存后 loadReportTodos(true) + 重渲会议面板）');
+  ok(/if \(currentRel === target\)/.test(fnBody),
+    'C9 ★★ 当前打开的正是该文档时不直接盖回旧缓冲区（重读 / 提示先保存，避免保存把工具写入吃掉）');
+  const menu = (() => {
+    const i = R.indexOf("addCtxItem('版本对比…'");
+    return i < 0 ? '' : R.slice(i, i + 400);
+  })();
+  ok(/runMeetingExtract\(node\.rel\)/.test(menu),
+    'C10 ★★ 入口挂在文档右键（紧随「版本对比…」，与 8b 两入口同区）—— 不是隐藏快捷键');
+}
+
+/* ==========================================================================
+ * D. 反向钉：行动项不是卡片
+ * ========================================================================== */
+section('D. 反向钉：CARD_TYPES / conference.cardTypes 均不含 action（行动项载体是 todos 表的行）');
+{
+  const cardBlk = (() => {
+    const i = R.indexOf('const CARD_TYPES = [');
+    if (i < 0) return '';
+    const j = R.indexOf('];', i);
+    return R.slice(i, j + 2);
+  })();
+  ok(cardBlk.length > 0 && !/key:\s*'action'/.test(cardBlk),
+    'D1 ★★★ CARD_TYPES 里没有 action（CHG-18「待 B2 做任务卡时再加回」已作废：action 是文档类型不是卡片类型）',
+    'keys=' + (cardBlk.match(/key: '([^']+)'/g) || []).length);
+
+  const confBlk = (() => {
+    const i = R.indexOf("{ key: 'conference'");
+    if (i < 0) return '';
+    const j = R.indexOf("{ key: 'write'", i);
+    return R.slice(i, j > i ? j : i + 900);
+  })();
+  const cardTypes = (confBlk.match(/cardTypes:\s*\[([^\]]*)\]/) || [])[1] || '';
+  const typeKeys = (confBlk.match(/typeKeys:\s*\[([^\]]*)\]/) || [])[1] || '';
+  ok(confBlk.length > 0 && cardTypes.indexOf('action') < 0 && typeKeys.indexOf('action') >= 0,
+    'D2 ★★★ conference.cardTypes 不含 action、typeKeys 仍含 action —— 同一个词只占**文档类型**一个层级',
+    'cardTypes=[' + cardTypes.trim() + '] typeKeys=[' + typeKeys.trim() + ']');
+}
+
+/* ==========================================================================
+ * E. 有牙自证（5 颗）
+ * ========================================================================== */
+section('E. 有牙自证（5 颗，变异锚互不共用）');
+{
+  // 牙 1：行格式里「截止」段被写坏 → 互认破（dueDate 抓不到）
+  const T1 = (src) => {
+    const M = meetApi(src), S = scanApi();
+    if (!M || !S) return false;
+    const line = M.meetingActionLine({ text: '整理冻结清单', owner: '张三', due: '2026-11-09' });
+    const p = S.scanCheckboxLines(['## 待办事项', line].join('\n')).lines[0] || {};
+    return line === '- [ ] 整理冻结清单 @张三 截止 2026-11-09' && p.dueDate === '2026-11-09';
+  };
+  hasTeeth('T1 行格式的「截止」段写坏（dueDate 抓不到 → 与扫描器互认破裂）', T1, GT,
+    patchRegion(GT, MEET_B, MEET_E, (b) => repAll(b, "line += ' 截止 ' + due;", "line += ' ' + due;")));
+
+  // 牙 2：追加变覆盖（旧行被丢掉）
+  const T2 = (src) => {
+    const M = meetApi(src);
+    if (!M) return false;
+    const r = M.meetingAppendActions(MINUTES, [{ text: '补发版检查单' }]);
+    const after = String(r.text || '');
+    return r.ok === true && after.indexOf('- [ ] 补发版检查单') >= 0
+      && after.indexOf('整理冻结清单') >= 0 && after.indexOf('## 附：参考资料') >= 0;
+  };
+  hasTeeth('T2 追加退化成覆盖（既有行被吞 → 用户原稿丢失）', T2, GT,
+    patchRegion(GT, MEET_B, MEET_E, (b) => repAll(b, 'for (let i = 0; i < ins; i++) out.push(lines[i]);',
+      'for (let i = 0; i < 1; i++) out.push(lines[i]);')));
+
+  // 牙 3：没有待办小节时不再新建 → 行动项无处可写（或被塞进别的段）
+  const T3 = (src) => {
+    const M = meetApi(src);
+    if (!M) return false;
+    const r = M.meetingAppendActions(NOTE_DOC, [{ text: '补发版检查单' }]);
+    return r.ok === true && r.created === true && String(r.text).indexOf('## 待办') > 0;
+  };
+  hasTeeth('T3 缺待办小节时不建小节（行动项只能塞进无关段落或直接丢弃）', T3, GT,
+    patchRegion(GT, MEET_B, MEET_E, (b) => repAll(b, '  if (!rng) {', '  if (false) {')));
+
+  // 牙 4：抽不出时仍追加（写出空行 / 空 checkbox）
+  const T4 = (src) => {
+    const M = meetApi(src);
+    if (!M) return false;
+    const r = M.meetingAppendActions(MINUTES, []);
+    return r.ok === false && r.text === MINUTES;
+  };
+  hasTeeth('T4 抽不出也照写（多出空行 / 裸 checkbox → 待办视图出现空条目）', T4, GT,
+    patchRegion(GT, MEET_B, MEET_E, (b) => repAll(b,
+      "if (!list.length) return { ok: false, reason: 'empty', text: src, added: 0 };",
+      "if (!list.length) return { ok: true, created: false, text: src + '\\n- [ ] ', added: 0 };")));
+
+  // 牙 5：action 混进 CARD_TYPES（CHG-18 那条已作废的口径偷偷回流）
+  const T5 = (src) => {
+    const i = src.indexOf('const CARD_TYPES = [');
+    if (i < 0) return false;
+    const blk = src.slice(i, src.indexOf('];', i) + 2);
+    return blk.length > 0 && !/key:\s*'action'/.test(blk);
+  };
+  hasTeeth('T5 action 混进 CARD_TYPES（同一词占两个层级，行动项被当卡片渲染）', T5, R,
+    repAll(R, "  { key: 'contract', label: '合同' },",
+      "  { key: 'contract', label: '合同' },\n  { key: 'action', label: '行动项' },"));
+}
+
+// ---------- 收尾 ----------
+console.log('\n============================================');
+console.log('TOTAL pass=' + pass + ' fail=' + fail);
+if (fail) { console.log('FAILS:'); fails.forEach((f) => console.log('  - ' + f)); }
+process.exit(fail ? 1 : 0);
