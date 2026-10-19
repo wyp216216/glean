@@ -13,7 +13,7 @@
  *   B  D-63 对账：骨架里列出的每个 rel 都能在库 flat 里指到（且条数 = 命中数，不多列不漏列）
  *   C  「绝不自动保存」：生成链路零写盘调用；save() 在草稿态走「另存」而非静默丢弃
  *   D  零新通道：不新增 IPC / 不新增 preload 键 / handle 保持 33
- *   E  有牙自证（4 颗，变异锚互不共用）
+ *   E  有牙自证（7 颗，变异锚互不共用）
  *   F  三面板首次进入即自取数据（走查揪出的缺陷 → 补门禁防回归；含 1 颗牙）
  *
  * 纪律：纯 Node 可跑；纯函数全部沙箱实跑（真实输入 → 真实输出，不看源码形状）。
@@ -60,15 +60,18 @@ const UI_B = '/* V3_REPORT_UI_BEGIN */', UI_E = '/* V3_REPORT_UI_END */';
 
 function reportApi(src) {
   const pure = region(src, PURE_B, PURE_E);
-  return new Function(pure + '\nreturn { REPORT_RANGES, reportWindow, reportPickFiles, reportPickTasks, buildReportSkeleton };')();
+  return new Function(pure + '\nreturn { REPORT_RANGES, naturalStart, reportWindow, reportPickFiles, reportPickTasks, reportEmptyHint, buildReportSkeleton };')();
 }
 
-// 固定夹具：不依赖「今天几号」——所有断言都传 nowMs，可复现
-const NOW = Date.UTC(2026, 9, 18, 12, 0, 0); // 2026-10-18 12:00 UTC
+// 固定夹具：不依赖「今天几号」——所有断言都传 nowMs，可复现。
+// ★ 批 8c（REQ-2308 / D-63 自然周期）：夹具时刻改成**本地构造**（`new Date(y,m,d,h,mi)`），
+//   不再用带 Z 的 Date.UTC —— 自然周/自然月的边界是本地时区语义，用 UTC 毫秒做输入会随时区漂。
+//   2026-10-21 是**周三**（本地），所在自然周 = 10-19(周一) ~ 10-25(周日)。
+const NOW = new Date(2026, 9, 21, 12, 0, 0).getTime();
 const DAY = 24 * 3600 * 1000;
 const FLAT = [
-  { kind: 'file', rel: '正文/第1卷/001-楔子.md', title: '001-楔子', mtime: NOW - 1 * DAY, size: 900, date: '2026-10-17' },
-  { kind: 'file', rel: '正文/第1卷/002-起风.md', title: '002-起风', mtime: NOW - 10 * DAY, size: 800, date: '2026-10-08' },
+  { kind: 'file', rel: '正文/第1卷/001-楔子.md', title: '001-楔子', mtime: NOW - 1 * DAY, size: 900, date: '2026-10-20' },
+  { kind: 'file', rel: '正文/第1卷/002-起风.md', title: '002-起风', mtime: NOW - 10 * DAY, size: 800, date: '2026-10-11' },
   { kind: 'file', rel: '项目/项目计划.md', title: '项目计划', mtime: NOW - 2 * DAY, size: 700, date: '' },
   { kind: 'file', rel: '项目/迭代计划.md', title: '迭代计划', mtime: NOW - 200 * DAY, size: 600, date: '' },
   { kind: 'file', rel: '附件/扫描.pdf', title: '扫描', mtime: NOW - 1 * DAY, size: 5000, binary: true },
@@ -97,12 +100,20 @@ let API = null;
     'A1 纯函数区可求值（无 DOM / 无 IPC 依赖，纯 Node 可跑）', API ? 'ok' : '求值失败');
 }
 if (API) {
-  // A2 区间：本周 7 天 / 本月 30 天，且 to 严格晚于 from（半开区间 (from, to]）
+  // A2~A5 区间口径：D-63 拍板「自然周 / 自然月」，**不做滚动 7/30 天**
   const w = API.reportWindow('week', NOW);
   const mo = API.reportWindow('month', NOW);
-  ok(!!w && w.to - w.from === 7 * DAY, 'A2 ★ reportWindow(week) 区间 = 7 天', w ? (w.to - w.from) / DAY + ' 天' : 'n/a');
-  ok(!!mo && mo.to - mo.from === 30 * DAY, 'A3 ★ reportWindow(month) 区间 = 30 天', mo ? (mo.to - mo.from) / DAY + ' 天' : 'n/a');
-  ok(!!w && w.to === NOW, 'A4 ★ 区间右端 = now（「到此刻为止」，不是到零点 —— 今天刚改的文件必须入榜）');
+  const lw = API.reportWindow('lastweek', NOW);
+  const monDay = new Date(NOW);
+  monDay.setDate(monDay.getDate() - ((monDay.getDay() + 6) % 7));
+  monDay.setHours(0, 0, 0, 0);
+  ok(!!w && w.from === monDay.getTime(),
+    'A2 ★★★ 自然周：week.from = **本周一 00:00**（本地时区，不是 now−7 天）',
+    new Date(w.from).toString().slice(0, 24));
+  ok(!!mo && mo.from === new Date(monDay.getFullYear(), monDay.getMonth(), 1, 0, 0, 0, 0).getTime(),
+    'A3 ★★★ 自然月：month.from = **本月 1 号 00:00**（不是 now−30 天）',
+    new Date(mo.from).toString().slice(0, 24));
+  ok(!!w && w.to === NOW, 'A4 ★ 区间右端 = now（「到此刻为止」，今天刚改的文件必须入榜）');
   ok(!!API.reportWindow('nope', NOW) && API.reportWindow('nope', NOW).key === 'week',
     'A5 反向：未知区间归一为 week（不返回 undefined / 不空窗）');
 
@@ -153,6 +164,68 @@ if (API) {
   });
   ok(typeof emptyMd === 'string' && /没有|暂无|无改动/.test(emptyMd),
     'A22 ★★ 空区间不产出空壳：明说「这段时间没有改动」（不许生成一份啥也没有却看着像报告的 md）');
+
+  // ===== 批 8c（REQ-2308 / D-63）：自然周期边界（全部本地构造，禁 Z 字符串 / 禁 UTC getter）=====
+  // ★ 时区纪律：一律 `new Date(y, m-1, d, h, mi)` 本地构造。用 Date.UTC / getUTCDay 会随时区漂
+  //   （东八区周一 00:30 的 UTC 日还是周日 → 用 getUTCDay 会算成「上周一」→ 假绿）。
+  const L = (y, mm, dd, h, mi) => new Date(y, mm - 1, dd, h || 0, mi || 0, 0, 0).getTime();
+  ok(API.naturalStart('week', L(2026, 10, 19, 9, 0)) === L(2026, 10, 19, 0, 0),
+    'A23 ★★★ 周一 09:00 → from = 当天 00:00（自然周的起点是周一零点，不是 24 小时前）');
+  ok(API.naturalStart('week', L(2026, 10, 19, 0, 30)) === L(2026, 10, 19, 0, 0),
+    'A24 ★★★ 周一 00:30 → from 仍是当天 00:00（**本地时区口径**：此刻 UTC 还在周日，'
+    + '若用 getUTCDay 会被算成上周一 —— 这条专门咬时区坑）');
+  ok(API.naturalStart('week', L(2026, 10, 25, 23, 59)) === L(2026, 10, 19, 0, 0),
+    'A25 ★★★ 周日 23:59 → from = 6 天前那个周一 00:00（周日在 getDay() 里是 0，公式要能兜住）');
+  ok(API.naturalStart('week', L(2026, 11, 1, 12, 0)) === L(2026, 10, 26, 0, 0),
+    'A26 ★★★ 跨月：2026-11-01（周日）→ from = 2026-10-26（周一），跨月不塌');
+  ok(API.naturalStart('week', L(2027, 1, 1, 12, 0)) === L(2026, 12, 28, 0, 0),
+    'A27 ★★★ 跨年：2027-01-01（周五）→ from = 2026-12-28（周一），跨年不塌');
+  ok(API.naturalStart('month', L(2026, 11, 1, 0, 0)) === L(2026, 11, 1, 0, 0),
+    'A28 ★★ 本月 1 号 00:00 → from === now：半开区间 (from, to] 此刻为空（边界不是「漏一天」）');
+  ok(API.naturalStart('nope', L(2026, 10, 21, 12, 0)) === API.naturalStart('week', L(2026, 10, 21, 12, 0)),
+    'A29 反向：未知 key 的 naturalStart 归一为 week（与 reportWindow 同一条归一纪律）');
+  ok(lw.to === w.from,
+    'A30 ★★★ 上周的半开区间上界 = 本周一 00:00（若 to=now，「上周」会把本周改动一起算进去）',
+    'lw.to=' + new Date(lw.to).toString().slice(0, 24));
+  const thisWeekOnly = API.reportPickFiles([
+    { rel: 'a.md', title: 'a', mtime: NOW - 3600 * 1000 }, // 1 小时前 = 本周
+    { rel: 'b.md', title: 'b', mtime: lw.from + 2 * DAY },  // 上周三
+  ], lw.from, lw.to);
+  ok(thisWeekOnly.length === 1 && thisWeekOnly[0].rel === 'b.md',
+    'A31 ★★★ 上周窗口里不含本周数据（1 小时前那条必须在「上周」榜外）',
+    JSON.stringify(thisWeekOnly.map((f) => f.rel)));
+
+  // 反向钉：REPORT_RANGES 定义区不得再出现 days:（自然周期下 days 没有真值 → 留着就是第二真源）
+  const rdBlock = (() => {
+    const i = region(R, PURE_B, PURE_E).indexOf('const REPORT_RANGES = [');
+    const j = region(R, PURE_B, PURE_E).indexOf('];', i);
+    return i < 0 ? '' : region(R, PURE_B, PURE_E).slice(i, j + 2);
+  })();
+  ok(rdBlock.length > 0 && !/days\s*:/.test(rdBlock),
+    'A32 ★★★ 反向钉：REPORT_RANGES 定义区内**不再有 `days:`** —— 改自然周期后 days 没有真值，'
+    + '留着必然被人当口径读（第二真源）', rdBlock.replace(/\s+/g, ' ').slice(0, 120));
+  ok(API.REPORT_RANGES.map((r) => r.key).join(',') === 'week,lastweek,month',
+    'A33 ★★ 三档区间：本周 / 上周 / 本月（上周是「本周空态」的出口，必须有）',
+    API.REPORT_RANGES.map((r) => r.key).join(','));
+
+  // 空态提示（week 且 0 条改动 → 文案 + 「看上周」；全空表不许出）
+  const h0 = API.reportEmptyHint('week', 0, 0);
+  ok(!!h0 && h0.block === true && h0.nextKey === 'lastweek' && /本周还没有改动/.test(h0.text),
+    'A34 ★★★ week + 0 改动 + 0 任务 → 给文案「本周还没有改动」+「看上周」，且**挡住全空表**',
+    JSON.stringify(h0));
+  const h1 = API.reportEmptyHint('week', 0, 2);
+  ok(!!h1 && h1.block === false && h1.nextKey === 'lastweek',
+    'A35 ★★ week + 0 改动但**有任务** → 照样提示「本周还没有改动」，但不挡（骨架有内容可写）',
+    JSON.stringify(h1));
+  ok(API.reportEmptyHint('week', 3, 0) === null && API.reportEmptyHint('month', 0, 0) === null
+  && API.reportEmptyHint('lastweek', 0, 0) === null,
+    'A36 ★★ 反向：有改动 / 非本周 → 不出提示（提示只在「本周空」这一种情形下出现，不打扰）');
+  const weekEmptyMd = API.buildReportSkeleton({
+    libraryName: '空库', rangeLabel: '本周', rangeKey: 'week',
+    from: w.from, to: w.to, nowMs: NOW, files: [], tasks: [], planRels: [],
+  });
+  ok(/本周还没有改动/.test(weekEmptyMd),
+    'A37 ★★ 空骨架的空行明写**区间名**（「本周还没有改动」而不是泛泛的「这段时间没有改动」）');
 } else {
   ok(false, 'A2x 纯函数区不可求值 → 区间/过滤/骨架整段失效（不允许静默跳过：跳过 = 假装验过）');
 }
@@ -268,9 +341,9 @@ section('D. 零新通道：不新增 IPC / 不新增 preload 键 / handle 保持
 }
 
 /* ==========================================================================
- * E. 有牙自证（4 颗）
+ * E. 有牙自证（7 颗）
  * ========================================================================== */
-section('E. 有牙自证（4 颗，变异锚互不共用）');
+section('E. 有牙自证（7 颗，变异锚互不共用）');
 {
   // A6：去掉 mtime 区间过滤 → 清单变全集（区间失效）
   const A6 = (src) => {
@@ -318,6 +391,43 @@ section('E. 有牙自证（4 颗，变异锚互不共用）');
     patchRegion(R, UI_B, UI_E,
       (b) => repAll(b, 'async function genReportSkeleton(rangeKey) {',
         'async function genReportSkeleton(rangeKey) {\n  window.api.writeFile("", "");')));
+
+  // ---- 批 8c（REQ-2308 / D-63 自然周期）：三处要害各一颗 ----
+
+  // A2：周一对齐公式被改坏（(dow + 6) % 7 → dow % 7，周一变周日）
+  const A2t = (src) => {
+    let A = null;
+    try { A = reportApi(src); } catch (_) { return false; }
+    const md = new Date(NOW);
+    md.setDate(md.getDate() - ((md.getDay() + 6) % 7));
+    md.setHours(0, 0, 0, 0);
+    return A.reportWindow('week', NOW).from === md.getTime();
+  };
+  hasTeeth('A2 自然周起点算错（(dow + 6) % 7 被改坏 → 周一没对齐）', A2t, R,
+    patchRegion(R, PURE_B, PURE_E, (b) => repAll(b, '(dow + 6) % 7', 'dow % 7')));
+
+  // A30：「上周」的上界改回 now → 上周把本周改动一起算进去
+  const A30t = (src) => {
+    let A = null;
+    try { A = reportApi(src); } catch (_) { return false; }
+    return A.reportWindow('lastweek', NOW).to === A.reportWindow('week', NOW).from;
+  };
+  hasTeeth('A30 上周的上界写成 now（「上周」把本周数据一起吞进去）', A30t, R,
+    patchRegion(R, PURE_B, PURE_E,
+      (b) => repAll(b, "? naturalStart('week', now) : now", '? now : now')));
+
+  // A32：days: 回流 REPORT_RANGES（自然周期下 days 没有真值 → 第二真源复活）
+  const A32t = (src) => {
+    const pure = region(src, PURE_B, PURE_E);
+    const i = pure.indexOf('const REPORT_RANGES = [');
+    if (i < 0) return false;
+    const j = pure.indexOf('];', i);
+    const blk = pure.slice(i, j + 2);
+    return blk.length > 2 && !/days\s*:/.test(blk);
+  };
+  hasTeeth('A32 days: 回流 REPORT_RANGES（改自然周期后 days 没真值，留着=第二真源）', A32t, R,
+    patchRegion(R, PURE_B, PURE_E,
+      (b) => repAll(b, "{ key: 'week', label: '本周' }", "{ key: 'week', label: '本周', days: 7 }")));
 }
 
 /* ==========================================================================
