@@ -571,7 +571,10 @@ let settings = { theme: 'auto', fontSize: 16, lineHeight: 2, mode: 'preview', si
   // v3.0 T-03（REQ-2003）：场景 override —— 只存 diff 的双层对象 { [libId]: { [维度key]: value } }。
   //   真默认由主进程 loadSettings 形状守卫兜底（照 cloudTrust 范式），此处仅为 init 前的访问安全；
   //   归一（形状 + 逐键白名单）见 normalizeSceneOverrides，写盘只走 persist()。
-  sceneOverrides: {} };
+  sceneOverrides: {},
+  // v3.0 批 10（REQ-3003）：自建场景数组（每项与 SCENE_DEFS 同构 + custom:true）。
+  //   真默认由主进程 loadSettings 兜底；归一（形状 + 白名单重建）见 normalizeUserScenes，写盘只走 persist()。
+  userScenes: [] };
 let libraries = [];
 let activeLibId = null;
 let tree = [];
@@ -816,15 +819,34 @@ const SCENE_DEFS = [
 ];
 // 场景 key 白名单归一（照 settings.sideTab 的 RAIL_TABS.some 归一范式）：
 //   缺失 / 空 / 非法值（含四值撞名）→ 'daily'。边界 8：库缺 scene 字段回落日常记录，不报错。
+// ★★ v3.0 批 10（REQ-3003 / D-59）：白名单从「内置 6」扩成「**内置 ∪ 自建**」合并表。
+//   合并表**唯一出口** = allSceneDefs()，三个消费方（normalizeSceneKey / normalizeSceneValue /
+//   resolveSceneValue）一律经它取表 —— 禁止任何一处再自己拼一次（第二真源必然漂移）。
+//   ★ 本区体顶层**不许碰 settings**：_check_v3_scene.js / _check_v3_rail11.js 都用
+//     `new Function(区体)` 沙箱跑它，那里没有 settings → 只能函数体内 `typeof` 守卫。
+//   ★ 只认 `custom === true` 的条目：内置 6 个恒无此键，所以「来源」在结构上不可伪造。
+function customSceneDefs() {
+  const out = [];
+  const arr = (typeof settings !== 'undefined' && settings && Array.isArray(settings.userScenes))
+    ? settings.userScenes : [];
+  for (const s of arr) {
+    if (s && typeof s === 'object' && !Array.isArray(s) && s.custom === true
+      && typeof s.key === 'string' && s.key && typeof s.label === 'string' && s.label) out.push(s);
+  }
+  return out;
+}
+function allSceneDefs() { return SCENE_DEFS.concat(customSceneDefs()); }
+
 function normalizeSceneKey(raw) {
-  return SCENE_DEFS.some((s) => s.key === raw) ? raw : 'daily';
+  return allSceneDefs().some((s) => s.key === raw) ? raw : 'daily';
 }
 // 场景维度值白名单归一：取值域 = 六场景该字段出现过的全部值（数组展平去重）。
 //   合法返回原值；非法返回 null（调用方视同「该层缺席」，回落下一层）。
 //   批 1 供 T-03 的 override 归一使用；批 3 场景差异接线同样走这里，不得另写第二套白名单。
+// ★ 批 10：展平源改为 allSceneDefs()（自建场景带来的新值自动纳入值域，仍不是写死清单）。
 function normalizeSceneValue(field, raw) {
   const dom = [];
-  for (const s of SCENE_DEFS) {
+  for (const s of allSceneDefs()) {
     const v = s[field];
     if (Array.isArray(v)) { for (const x of v) if (dom.indexOf(x) < 0) dom.push(x); }
     else if (v !== null && v !== undefined && dom.indexOf(v) < 0) dom.push(v);
@@ -878,13 +900,153 @@ function resolveSceneValue(libId, key) {
   // v3.0 批 2（T-05）：会话级临时场景优先于库默认（不落 settings）；typeof 守卫 → 门禁沙箱
   //   注入环境下未声明时等同缺席（批 1 的 _check_v3_scene_fallback.js 沙箱兼容不变）。
   const sceneKey = (typeof sessionSceneOverride === 'string' && sessionSceneOverride) ? sessionSceneOverride : (lib ? lib.scene : null);
-  const def = sceneKey ? SCENE_DEFS.find((s) => s.key === sceneKey) : null; // ② 层：scene 非法/库不在册 → 缺席
+  const def = sceneKey ? allSceneDefs().find((s) => s.key === sceneKey) : null; // ② 层：scene 非法/库不在册 → 缺席
   if (def && def[key] !== null && def[key] !== undefined) return def[key];
   const base = SCENE_DEFS.find((s) => s.key === 'daily');
   if (base && base[key] !== null && base[key] !== undefined) return base[key];
   return null;
 }
 /* V3_SCENE_RESOLVE_END */
+
+/* V3_SCENE_CUSTOM_BEGIN */
+// ===== v3.0 批 10（REQ-3003 / D-59）：场景自建 —— settings.userScenes =====
+// 形状：数组，每项**与 SCENE_DEFS 条目同构**（同 17 字段）+ `custom: true`。
+//   `custom: true` 是唯一的来源标记：内置 6 个恒无此键 → 一切编辑/删除入口按它拒绝
+//   （**模块层拒绝，不是 UI 藏按钮**：UI 藏了，脚本/其它入口照样能改内置）。
+// key 生成：用户只填 label → 小写、非字母数字转 '-'、限长 24、与已占用 key 去重加后缀。
+//   必须拒绝三种：与内置 6 key 撞名 / 撞 rail 标签禁用四值（硬约束 11：diary/note/meeting/todo）/ 空 label。
+// ★ 本区零 DOM、零 setTimeout；写盘一律走 persist()（禁第二 saveTimer，_check_v219_b8.js:69 反向钉）。
+// ★ 本区禁止出现 `key: '` 字面量（_check_v3_scene.js 用「SCENE 标记区 key: ' 计数 === 6」钉内置表；
+//   自建条目一律用赋值式构造：def.key = key）。
+const USER_SCENE_MAX = 20;                                          // 自建上限（再多胶囊面板就不可用）
+const SCENE_KEY_FORBIDDEN = ['diary', 'note', 'meeting', 'todo'];   // 硬约束 11：rail 标签 id 禁用四值
+const SCENE_LABEL_MAX = 12;                                         // 胶囊/面板放得下的长度
+// 与 SCENE_DEFS 条目同构的 17 字段（自建条目逐个继承「日常记录」的默认值）
+const SCENE_USER_KEYS = ['key', 'label', 'family', 'railOrder', 'railHidden', 'defaultTab', 'typeKeys',
+  'cardTypes', 'newDefault', 'workbenchView', 'templateSet', 'agent', 'theme',
+  'officeOn', 'exportFormat', 'searchSort', 'collapse'];
+
+function userSceneList() {
+  return (settings && Array.isArray(settings.userScenes)) ? settings.userScenes : [];
+}
+// label → key 基串（不含去重后缀）；纯 ASCII 归一，中文 label 会落成 'scene' 基串
+function sceneKeyBase(label) {
+  let s = String(label == null ? '' : label).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  if (s.length > 24) s = s.slice(0, 24).replace(/-+$/g, '');
+  return s || 'scene';
+}
+// 建场景：返回 { ok, code, message, key, def }；失败一律**不写** settings（调用方只管 toast）
+function createUserScene(label) {
+  const raw = (label == null ? '' : String(label)).trim();
+  if (!raw) return { ok: false, code: 'SCENE_LABEL_EMPTY', message: '场景名不能为空' };
+  if (raw.length > SCENE_LABEL_MAX) {
+    return { ok: false, code: 'SCENE_LABEL_TOO_LONG', message: '场景名最多 ' + SCENE_LABEL_MAX + ' 个字' };
+  }
+  if (allSceneDefs().some((s) => s.label === raw)) {
+    return { ok: false, code: 'SCENE_LABEL_DUP', message: '已有同名场景' };
+  }
+  if (userSceneList().length >= USER_SCENE_MAX) {
+    return { ok: false, code: 'SCENE_MAX', message: '自建场景最多 ' + USER_SCENE_MAX + ' 个' };
+  }
+  const base = sceneKeyBase(raw);
+  // ★ 撞内置 key：拒绝（不静默加后缀 —— 用户以为建成了「日常」，其实是个同名的第二真源）
+  if (SCENE_DEFS.some((s) => s.key === base)) {
+    return { ok: false, code: 'SCENE_KEY_BUILTIN', message: '「' + base + '」是内置场景的 key，请换个名字' };
+  }
+  if (SCENE_KEY_FORBIDDEN.indexOf(base) >= 0) {
+    return { ok: false, code: 'SCENE_KEY_FORBIDDEN', message: '「' + base + '」是保留字（rail 标签 id），请换个名字' };
+  }
+  const taken = allSceneDefs().map((s) => s.key);
+  let key = base; let n = 1;
+  while (taken.indexOf(key) >= 0) { n++; key = base + '-' + n; } // 与**自建**重名 → 去重加后缀
+  const baseDef = SCENE_DEFS.find((s) => s.key === 'daily');
+  const def = {};
+  for (const k of SCENE_USER_KEYS) def[k] = Array.isArray(baseDef[k]) ? baseDef[k].slice() : baseDef[k];
+  def.key = key;
+  def.label = raw;
+  def.family = 'custom';   // 面板单列「自建族」；三族（life/work/create）是内置场景的视觉分组
+  def.custom = true;
+  settings.userScenes = userSceneList().concat([def]);
+  persist({ userScenes: settings.userScenes });
+  return { ok: true, code: '', message: '', key: key, def: def };
+}
+// 改场景：只允许改 label（改 key 会切断库引用；其余维度是「场景手改项」override 的事）
+function updateUserScene(key, patch) {
+  const def = allSceneDefs().find((s) => s.key === key) || null;
+  if (!def) return { ok: false, code: 'SCENE_NOT_FOUND', message: '没有这个场景' };
+  if (def.custom !== true) return { ok: false, code: 'SCENE_BUILTIN_LOCKED', message: '内置场景不可改' };
+  const next = (patch && patch.label != null) ? String(patch.label).trim() : '';
+  if (!next) return { ok: false, code: 'SCENE_LABEL_EMPTY', message: '场景名不能为空' };
+  if (next.length > SCENE_LABEL_MAX) {
+    return { ok: false, code: 'SCENE_LABEL_TOO_LONG', message: '场景名最多 ' + SCENE_LABEL_MAX + ' 个字' };
+  }
+  if (allSceneDefs().some((s) => s.key !== key && s.label === next)) {
+    return { ok: false, code: 'SCENE_LABEL_DUP', message: '已有同名场景' };
+  }
+  for (const s of userSceneList()) if (s && s.key === key) s.label = next;
+  persist({ userScenes: userSceneList() });
+  return { ok: true, code: '', message: '', key: key };
+}
+// 删场景（连坐一次做完，不留半态）：
+//   ① 删 userScenes 条目 ② 引用它的库 lib.scene **真改写**为 daily 并落盘
+//   ③ 清这些库的 settings.sceneOverrides 残留（手改项是相对被删场景表达的，留着就是悬空 diff）
+//   ★ ②③ 必须真写盘（persist 带 libraries + sceneOverrides），不是「读的时候糊弄过去」。
+function deleteUserScene(key) {
+  const def = allSceneDefs().find((s) => s.key === key) || null;
+  if (!def) return { ok: false, code: 'SCENE_NOT_FOUND', message: '没有这个场景', relinked: [], cleared: [] };
+  if (def.custom !== true) {
+    return { ok: false, code: 'SCENE_BUILTIN_LOCKED', message: '内置场景不可删', relinked: [], cleared: [] };
+  }
+  settings.userScenes = userSceneList().filter((s) => !(s && s.key === key));
+  const relinked = []; const cleared = [];
+  const libs = Array.isArray(libraries) ? libraries : [];
+  const nextLibs = libs.map((l) => {
+    const scene = normalizeSceneKey(l.scene);
+    if (l.scene === key) relinked.push(l.id);
+    return { id: l.id, name: l.name, path: l.path, scene: scene };
+  });
+  for (const libId of relinked) {
+    if (settings.sceneOverrides && Object.prototype.hasOwnProperty.call(settings.sceneOverrides, libId)) {
+      delete settings.sceneOverrides[libId]; cleared.push(libId);
+    }
+  }
+  persist({ userScenes: settings.userScenes, libraries: nextLibs, sceneOverrides: settings.sceneOverrides });
+  for (const l of libs) { const nl = nextLibs.find((x) => x.id === l.id); if (nl) l.scene = nl.scene; }
+  if (typeof sessionSceneOverride === 'string' && sessionSceneOverride === key) sessionSceneOverride = null;
+  return { ok: true, code: '', message: '', relinked: relinked, cleared: cleared };
+}
+// 启动归一（形状守卫 + 白名单重建，与 normalizeSceneOverrides 同范式）；返回 true = 有变化（调用方 persist）
+function normalizeUserScenes() {
+  if (!settings) return false;
+  const arr = settings.userScenes;
+  if (!Array.isArray(arr)) { settings.userScenes = []; return true; }
+  const out = []; let changed = false;
+  for (const s of arr) {
+    if (!s || typeof s !== 'object' || Array.isArray(s) || s.custom !== true) { changed = true; continue; }
+    if (typeof s.key !== 'string' || !s.key) { changed = true; continue; }
+    if (typeof s.label !== 'string' || !s.label.trim()) { changed = true; continue; }
+    if (SCENE_DEFS.some((b) => b.key === s.key) || SCENE_KEY_FORBIDDEN.indexOf(s.key) >= 0) { changed = true; continue; }
+    if (out.some((o) => o.key === s.key)) { changed = true; continue; }
+    out.push(s);
+  }
+  if (out.length > USER_SCENE_MAX) { changed = true; out.length = USER_SCENE_MAX; }
+  if (changed) settings.userScenes = out;
+  return changed;
+}
+// 库引用兜底：scene 不在「内置 ∪ 自建」里 → 回落 daily（外部手改 settings 也能自愈）
+function relinkOrphanLibScenes() {
+  const libs = Array.isArray(libraries) ? libraries : [];
+  const valid = allSceneDefs().map((s) => s.key);
+  let changed = false;
+  const next = libs.map((l) => {
+    const scene = valid.indexOf(l.scene) >= 0 ? l.scene : 'daily';
+    if (scene !== l.scene) changed = true;
+    return { id: l.id, name: l.name, path: l.path, scene: scene };
+  });
+  if (changed) for (const l of libs) { const nl = next.find((x) => x.id === l.id); if (nl) l.scene = nl.scene; }
+  return { changed: changed, libraries: next };
+}
+/* V3_SCENE_CUSTOM_END */
 
 /* V3_CARD_BEGIN */
 // ===== v3.0 批 6a（REQ-2201~2205）：设定卡内核（卡头双形态 / 三层体量 / 类型白名单）=====
@@ -18383,7 +18545,7 @@ const SCENE_FAMILIES = [
 ];
 
 function sceneLabelOf(key) {
-  const d = SCENE_DEFS.find((s) => s.key === normalizeSceneKey(key));
+  const d = allSceneDefs().find((s) => s.key === normalizeSceneKey(key));
   return d ? d.label : '日常记录';
 }
 function sceneShortLabelOf(key) {
@@ -18396,14 +18558,14 @@ function sceneOfLib(libId) {
 
 // —— 纯函数层（无副作用）——
 function sceneRailTabIds(sceneKey) {
-  const def = SCENE_DEFS.find((s) => s.key === normalizeSceneKey(sceneKey));
+  const def = allSceneDefs().find((s) => s.key === normalizeSceneKey(sceneKey));
   if (!def) return RAIL_TABS.map((t) => t.id); // scene 非法 → 原序全量（不空 rail）
   const hidden = Array.isArray(def.railHidden) ? def.railHidden : [];
   return def.railOrder.filter((id) => hidden.indexOf(id) < 0);
 }
 function sceneSwitchTarget(sceneKey) {
   const tabIds = sceneRailTabIds(sceneKey);
-  const def = SCENE_DEFS.find((s) => s.key === normalizeSceneKey(sceneKey));
+  const def = allSceneDefs().find((s) => s.key === normalizeSceneKey(sceneKey));
   const cur = (settings && typeof settings.sideTab === 'string') ? settings.sideTab : '';
   let sideTab = tabIds.indexOf(cur) >= 0 ? cur : ''; // 当前标签仍可见 → 保留（不强制跳回）
   if (!sideTab) sideTab = (def && tabIds.indexOf(def.defaultTab) >= 0) ? def.defaultTab : (tabIds[0] || 'docs');
@@ -18602,6 +18764,88 @@ function openScenePanel(anchor) {
     }
     body.appendChild(group);
   }
+  // v3.0 批 10（REQ-3003）：自建场景单列一组 —— **不进 SCENE_FAMILIES**（三族是内置场景的视觉分组，
+  //   自建场景不构成第四个数据层级）。为空时只显示一句提示，不渲染空白组。
+  //   ★ 结构纪律：row 是 button，编辑/删除是**兄弟节点**里的独立 button —— button 里不许再嵌 button。
+  const custom = customSceneDefs();
+  const cGroup = document.createElement('div');
+  cGroup.className = 'scene-group scene-group-custom';
+  const cHead = document.createElement('div');
+  cHead.className = 'scene-group-title';
+  cHead.textContent = custom.length ? '自建族' : '自建族（还没有自建场景）';
+  cGroup.appendChild(cHead);
+  for (const s of custom) {
+    const itemWrap = document.createElement('div');
+    itemWrap.className = 'scene-item-wrap';
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'scene-item scene-item-user' + (s.key === st.scene ? ' on' : '');
+    row.dataset.scene = s.key;
+    const mark = document.createElement('span');
+    mark.className = 'scene-item-mark';
+    mark.textContent = s.key === st.scene ? '●' : '○';
+    const name = document.createElement('span');
+    name.className = 'scene-item-name';
+    name.textContent = s.label;
+    row.appendChild(mark);
+    row.appendChild(name);
+    row.addEventListener('click', () => {
+      closeModal(true);
+      applyScene(s.key, { temp: true }); // 与内置同口径：面板内选择 = 临时切
+    });
+    const ops = document.createElement('div');
+    ops.className = 'scene-item-ops';
+    const btnEdit = document.createElement('button');
+    btnEdit.type = 'button';
+    btnEdit.className = 'scene-item-edit';
+    btnEdit.textContent = '编辑';
+    btnEdit.title = '重命名这个自建场景';
+    btnEdit.addEventListener('click', (e) => {
+      e.stopPropagation();
+      closeModal(true);
+      openModal({ title: '重命名场景', message: '只改显示名（key 不变，库引用不会断）', input: true, value: s.label, okText: '保存' })
+        .then((v) => {
+          if (v == null) return;
+          const r = updateUserScene(s.key, { label: v });
+          toast(r.ok ? '已重命名' : r.message, !r.ok);
+          if (r.ok) { applyScene(effectiveLibSceneKey(), { silent: true }); renderActivityRail(); }
+        });
+    });
+    const btnDel = document.createElement('button');
+    btnDel.type = 'button';
+    btnDel.className = 'scene-item-del';
+    btnDel.textContent = '删除';
+    btnDel.title = '删除这个自建场景（用它的库会回到「日常记录」）';
+    btnDel.addEventListener('click', (e) => {
+      e.stopPropagation();
+      closeModal(true);
+      openModal({
+        title: '删除场景',
+        message: '「' + s.label + '」将被删除；正在使用它的库会回到「日常记录」。你的文档一篇没动。',
+        okText: '删除',
+      }).then((v) => {
+        if (!v) return;
+        const r = deleteUserScene(s.key);
+        if (!r.ok) { toast(r.message, true); return; }
+        toast('已删除「' + s.label + '」'
+          + (r.relinked.length ? '，' + r.relinked.length + ' 个库回到「日常记录」' : ''));
+        applyScene(effectiveLibSceneKey(), { silent: true });
+        renderActivityRail();
+      });
+    });
+    ops.appendChild(btnEdit);
+    ops.appendChild(btnDel);
+    const preview = document.createElement('div');
+    preview.className = 'scene-item-preview hidden';
+    preview.textContent = sceneRailPreviewLine(s.key);
+    row.addEventListener('mouseenter', () => preview.classList.remove('hidden'));
+    row.addEventListener('mouseleave', () => preview.classList.add('hidden'));
+    itemWrap.appendChild(row);
+    itemWrap.appendChild(ops);
+    itemWrap.appendChild(preview);
+    cGroup.appendChild(itemWrap);
+  }
+  body.appendChild(cGroup);
   // 底部「设为这个库的默认」（D-74）：写 library.scene 持久 + 清会话临时态
   const setDefault = document.createElement('button');
   setDefault.type = 'button';
@@ -18622,6 +18866,27 @@ function openScenePanel(anchor) {
     applyScene(effectiveLibSceneKey(), { silent: true });
   });
   body.appendChild(resetPresets);
+  // v3.0 批 10（REQ-3003）：新建自建场景 —— 只让用户填 label（key 由 label 归一，见 createUserScene）。
+  const newScene = document.createElement('button');
+  newScene.type = 'button';
+  newScene.className = 'scene-new-scene';
+  newScene.textContent = '新建场景';
+  newScene.title = '自建一个场景（布局默认沿用「日常记录」，之后可在这个面板里切过去）';
+  newScene.addEventListener('click', () => {
+    closeModal(true);
+    openModal({
+      title: '新建场景',
+      message: '给场景起个名字；布局默认沿用「日常记录」，之后可在这个面板里切过去',
+      input: true, okText: '创建',
+    }).then((v) => {
+      if (v == null) return;
+      const r = createUserScene(v);
+      if (!r.ok) { toast(r.message, true); return; }
+      toast('已新建场景「' + r.def.label + '」');
+      applyScene(r.key, { temp: true }); // 建完当场切过去：用户能立刻看到它长什么样
+    });
+  });
+  body.appendChild(newScene);
   openModal({ title: '切换场景', message: '选择场景：布局与默认项会变，你的文档一篇没动。', body: body, hideOk: true, cancelText: '关闭' });
 }
 // 「设为这个库的默认」= 写 library.scene（settings.libraries 双端真源）+ 清会话临时态。
@@ -21914,6 +22179,13 @@ async function openTablePanel() {
   // v3.0 T-03：场景 override 归一（形状守卫 + 逐键白名单，只存合法 diff）——有变化才写盘。
   //   ★ 写盘必须走 persist()（合并去抖，禁第二 saveTimer，_check_v219_b8.js:69 反向钉）。
   if (normalizeSceneOverrides()) persist({ sceneOverrides: settings.sceneOverrides });
+  // v3.0 批 10（REQ-3003）：自建场景归一 + 库引用兜底（场景被外部删掉 / 手改 settings 时库回落 daily）。
+  //   两处归一都有变化才一起落盘（persist 合并去抖，仍是唯一写盘通道）。
+  {
+    const usChanged = normalizeUserScenes();
+    const orphan = relinkOrphanLibScenes();
+    if (usChanged || orphan.changed) persist({ userScenes: settings.userScenes, libraries: orphan.libraries });
+  }
   // v2.2 主进程通知（userData 迁移回退等）→ toast
   try { window.api.onAppNotice((msg) => toast(msg, true)); } catch (_) {}
   applyTheme();

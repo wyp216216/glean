@@ -109,6 +109,10 @@ section('A. 落点与切片安全');
   //             ② V3_STORYBOARD 区四槽位表 SB_SLOT_DEFS 4（shot/motion/sound/ending）；
   //             ③ 适配器注册表 ADAPTERS 5（h3/sora/seedance/kling/image，每个对象一个 key）。
   //   ★ 口径说明：`sbSlotPlan` 里过滤用的是 `SB_SLOT_KEYS`（派生常量），不新增字面 `key: '`，故不计入。
+  // ★ 批 10（REQ-3003 / D-59）：78 → **78**（零增量，不是「没量」）：
+  //   自建场景区 V3_SCENE_CUSTOM 的条目一律**赋值式构造**（`def.key = key`），刻意不写 `key: '` 字面量
+  //   —— 否则本钉分不清「内置表多了一条」还是「自建条目被写进了常量区」。`SCENE_KEY_FORBIDDEN`
+  //   是字符串数组（无 `key: '` 前缀），不计入；四值计数钉仍 === 4（TYPE_DEFS 真源独占）。
   ok((RNC.match(/key: '/g) || []).length === 78,
     '★ 全文 key: \u0027 计数 === 78（批 6c 收口 59 + 7b CARD_TYPES 6 类 + 7c REPORT_RANGES 2 档 + 8c 上周 1 档'
     + ' + 9a 分镜 1 + 槽位表 4 + 适配器 5；增量台账见上行注释，收紧钉）',
@@ -250,10 +254,12 @@ section('F. 有牙自证（变异锚全部为本批新增字符串，无共锚�
     },
     R, repAll(R, "theme: 'mo'", "theme: 'ghost'"));
   // 5 白名单归一（替换型：白名单短路成直通）
+  //   ★ 批 10（REQ-3003）迁移：白名单表从「内置 6」扩成「内置 ∪ 自建」合并表（allSceneDefs()），
+  //     变异锚随之搬家 —— 断言意图一字不变（合法 key 原样过、禁用四值归 daily、非法归 daily）。
   hasTeeth('normalizeSceneKey 白名单归一（some 判定拆掉即红）',
     (s) => evalScene(s).normalizeSceneKey('meeting') === 'daily'
       && evalScene(s).normalizeSceneKey('write') === 'write',
-    R, repAll(R, "SCENE_DEFS.some((s) => s.key === raw) ? raw : 'daily'", 'raw'));
+    R, repAll(R, "allSceneDefs().some((s) => s.key === raw) ? raw : 'daily'", 'raw'));
   // 6 workbenchView 值域（替换型：cardwall 换已砍的 kanban）
   hasTeeth('workbenchView 值域（cardwall→kanban 即红）',
     (s) => evalScene(s).SCENE_DEFS.every((x) => ['tree', 'list', 'cardwall', 'outline'].indexOf(x.workbenchView) >= 0),

@@ -653,6 +653,9 @@ function bootstrap() {
       syntaxHelp: true, // 编辑模式显示语法提示条
       lastTemplate: 'blank', // 上次用过的模板
       libraries: [], // [{ id, name, path }]
+      // v3.0 批 10（REQ-3003）：自建场景（每项与 renderer SCENE_DEFS 条目同构 + custom:true）。
+      //   主进程只保形状（Array 守卫在下方归一段），逐条白名单归一在渲染层 normalizeUserScenes。
+      userScenes: [],
       activeLibraryId: null,
       lastFile: null, // { libraryId, rel }
       // v2.18 T4：最近打开 / 置顶文档（Array<{ libraryId, rel, at }>；最新在前；recentDocs 截断 20）
@@ -781,6 +784,8 @@ function bootstrap() {
     // v3.0 T-03（REQ-2003）：场景 override —— 与 cloudTrust 同款形状守卫（只存 diff 的双层对象）。
     //   逐键白名单归一在渲染层 normalizeSceneOverrides（init 内，有变化走 persist 落盘）；主进程只保形状。
     if (!s.sceneOverrides || typeof s.sceneOverrides !== 'object' || Array.isArray(s.sceneOverrides)) s.sceneOverrides = {};
+    // v3.0 批 10（REQ-3003）：自建场景 —— 与 cloudTrust / sceneOverrides 同款形状守卫（主进程只保形状）。
+    if (!Array.isArray(s.userScenes)) s.userScenes = [];
     return s;
   }
 

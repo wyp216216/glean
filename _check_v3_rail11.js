@@ -172,10 +172,12 @@ let SCN = null;
     'B10 ★★ 值域自动扩：normalizeSceneValue 认新 id（值域 = SCENE_DEFS 实际出现过值的展平，不是写死清单）');
   ok(SCN.normalizeSceneValue('railOrder', 'no-such-tab') === null,
     'B11 ★ 反向：不存在的标签仍归 null（值域不是「什么都收」）');
-  // 防「第二真源」：值域实现必须是遍历 SCENE_DEFS 展平，不许出现写死的 id 数组
+  // 防「第二真源」：值域实现必须是遍历**场景表**展平，不许出现写死的 id 数组
+  //   ★ 批 10（REQ-3003）迁移：展平源由 SCENE_DEFS 改为 allSceneDefs()（内置 ∪ 自建合并表）。
+  //     断言意图一字不变 —— 仍然禁「值域里写死 id 清单」，只是把「场景表」的取法跟着实现搬家。
   const nc = codeOnly(reg);
-  ok(/for \(const s of SCENE_DEFS\)/.test(nc) && !/'meetings'\s*,/.test(nc.slice(nc.indexOf('function normalizeSceneValue'))),
-    'B12 ★★ 反向：normalizeSceneValue 仍从 SCENE_DEFS 展平（禁止在值域里写死 id 清单 = 第二真源）');
+  ok(/for \(const s of allSceneDefs\(\)\)/.test(nc) && !/'meetings'\s*,/.test(nc.slice(nc.indexOf('function normalizeSceneValue'))),
+    'B12 ★★ 反向：normalizeSceneValue 仍从场景表展平（allSceneDefs = 内置 ∪ 自建；禁止在值域里写死 id 清单 = 第二真源）');
   ok(TPLSET_OK(), 'B13 反向：本次扩池没有顺手改模板集（templateSet 六值原样）');
   // ★ 批 7c 收口补丁（主理人裁决：缺口 1 关闭）：项目管理场景必须**自己挂自己**，且放第一位。
   //   理由（裁决原话）：「『项目管理』场景下点不到『项目工作台』，等于场景主入口缺席 ——
