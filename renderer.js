@@ -21101,6 +21101,15 @@ async function openTablePanel() {
 // ==================================================================
 const MEET_EXTRACT_TOOL = 'glean.meeting_extract_actions';
 
+// ---- 注入接缝（走查用）：ai:chat 调用的**单点收口** ----
+// ★ 为什么需要它：contextBridge 暴露的 window.api 是**深冻结**对象，页面侧给它赋新值
+//   是静默 no-op（`window.api.aiChat = stub` 不报错、也不生效 —— 批 8c 走查实测踩到）。
+//   这里留一层薄包装：真机行为逐字节不变，探针替换 AI_SEAMS.chat 就能记录 opts / 回假结果，
+//   不必真花钱打一次模型。
+const AI_SEAMS = {
+  chat: function (reqId, messages, opts) { return window.api.aiChat(reqId, messages, opts); },
+};
+
 // ---- 文档类型预判（**渲染层短路用**，与主进程 meetingIsMinutes 同一组签名）----
 // ★ 为什么两处都有：渲染层必须在**花 token 之前**就拒掉非会议纪要（走查 B7 钉「零 ai:chat」），
 //   而主进程侧必须自己再判一次（MCP / CLI 也能直接调工具，不能信调用方）。
@@ -21125,12 +21134,9 @@ function meetingLooksLikeMinutes(raw) {
 async function runMeetingExtract(rel) {
   const target = String(rel || '').trim();
   if (!target) { toast('无法定位该文档', true); return; }
-  if (!aiReady()) {
-    openAiPane();
-    toast('AI 未配置 —— 先在 AI 面板填 baseURL / 模型 / API Key', true);
-    return;
-  }
   // ① 先读正文 + 判类型：非会议纪要**当场拒绝**，一个 token 都不花（不进 ai:chat，走查 B7）
+  //   ★ 顺序有意放在「AI 是否配置」之前 —— 「这份文档不是会议纪要」是文档自己的属性，
+  //     跟 AI 配没配无关；先拒它，用户不必为了看一句「不是会议纪要」去填 Key。
   let raw = '';
   try {
     const r = await window.api.readFile(target);
@@ -21142,6 +21148,11 @@ async function runMeetingExtract(rel) {
   }
   if (!meetingLooksLikeMinutes(raw)) {
     toast('拒绝：' + target + ' 不像会议纪要。' + MEET_MIN_CRITERIA, true);
+    return;
+  }
+  if (!aiReady()) {
+    openAiPane();
+    toast('AI 未配置 —— 先在 AI 面板填 baseURL / 模型 / API Key', true);
     return;
   }
   openAiPane();
@@ -21172,7 +21183,7 @@ async function runMeetingExtract(rel) {
     + '\n\n---\n\n请从上面的纪要正文抽出行动项，然后调用工具写入（rel 用上面那个路径，items 用你抽到的数组）。';
 
   try {
-    const res = await window.api.aiChat(myReqId,
+    const res = await AI_SEAMS.chat(myReqId,
       [{ role: 'system', content: sys }, { role: 'user', content: user }],
       { enableTools: true, tools: [MEET_EXTRACT_TOOL] });
     aiStreamHandler = null;

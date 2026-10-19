@@ -273,7 +273,7 @@ if (MEET && SCAN) {
     && rmeBody.indexOf('window.api.readFile(') >= 0
     && rmeBody.indexOf('meetingLooksLikeMinutes(') >= 0
     && rmeBody.indexOf('window.api.readFile(') < rmeBody.indexOf('meetingLooksLikeMinutes(')
-    && rmeBody.indexOf('meetingLooksLikeMinutes(') < rmeBody.indexOf('window.api.aiChat(')
+    && rmeBody.indexOf('meetingLooksLikeMinutes(') < rmeBody.indexOf('AI_SEAMS.chat(')
     && rmeBody.indexOf('tools: [MEET_EXTRACT_TOOL]') >= 0,
     'A12 ★★★ 入口顺序：readFile → meetingLooksLikeMinutes（非会议当场 return）→ 才 aiChat，'
     + '且下发工具恰好一只（tools: [MEET_EXTRACT_TOOL]）');
@@ -415,10 +415,19 @@ section('C. 注册表工具（sideEffect=write）/ 审批链双保险 / 零新 I
     return i < 0 ? '' : ui.slice(i, ui.indexOf('\n}', i) + 2);
   })();
   ok(fnBody.length > 0
-    && /window\.api\.aiChat\(/.test(fnBody)
+    && /AI_SEAMS\.chat\(/.test(fnBody)
     && /MEET_EXTRACT_TOOL/.test(fnBody)
     && /enableTools:\s*true/.test(fnBody),
-    'C7 ★★★ 入口只调既有 aiChat 桥并下发 MEET_EXTRACT_TOOL（enableTools:true）—— 不新开 IPC');
+    'C7 ★★★ 入口只调既有 aiChat 桥（经 AI_SEAMS.chat 单点收口）并下发 MEET_EXTRACT_TOOL（enableTools:true）—— 不新开 IPC');
+  // C7b：接缝本身必须只是「薄包装」—— 里面仍是既有 window.api.aiChat，不许另开通道
+  const seamDef = (() => {
+    const i = ui.indexOf('const AI_SEAMS = {');
+    return i < 0 ? '' : ui.slice(i, ui.indexOf('};', i) + 2);
+  })();
+  ok(seamDef.length > 0
+    && seamDef.indexOf('window.api.aiChat(reqId, messages, opts)') >= 0
+    && (seamDef.match(/window\.api\./g) || []).length === 1,
+    'C7b ★★ AI_SEAMS.chat 是薄包装（体内只有 window.api.aiChat 一处，无第二个通道）');
   ok(/loadReportTodos\(true\)/.test(fnBody) && /renderMeetingsPane\(/.test(fnBody),
     'C8 ★★ 完成后刷新待办视图（清缓存后 loadReportTodos(true) + 重渲会议面板）');
   ok(/if \(currentRel === target\)/.test(fnBody),
