@@ -271,9 +271,11 @@ function buildPptx(blocks, meta) {
   let cur = pages[0];
   let pageNo = 1;
   let titled = false;
-  let deepTitle = 0;
-  let inlineMarks = 0;
-  let images = 0;
+  // ★ 累加型降级项必须记「首次出现的那一页」：收尾统一 bump 时若把页码写死成 1，
+  //   where 就会给出一个可核对、但假的位置 —— 比不说更糟。0 表示尚未出现。
+  let deepTitle = 0, deepTitlePage = 0;
+  let inlineMarks = 0, inlineMarksPage = 0;
+  let images = 0, imagesPage = 0;
 
   const bodyTextOf = (runs) => {
     let out = '';
@@ -282,10 +284,14 @@ function buildPptx(blocks, meta) {
       // 图片：不嵌入，只留 alt 文字（D-65）
       const imgs = t.match(/!\[([^\]]*)\]\(([^)]*)\)/g);
       if (imgs) {
+        if (!imagesPage) imagesPage = pageNo;
         images += imgs.length;
         t = t.replace(/!\[([^\]]*)\]\(([^)]*)\)/g, '$1');
       }
-      if (r && (r.bold || r.ital || r.code)) inlineMarks += 1;
+      if (r && (r.bold || r.ital || r.code)) {
+        if (!inlineMarksPage) inlineMarksPage = pageNo;
+        inlineMarks += 1;
+      }
       out += t;
     }
     return out;
@@ -306,7 +312,10 @@ function buildPptx(blocks, meta) {
         pageNo = pages.length;
         continue;
       }
-      if (lv >= 4) deepTitle += 1;
+      if (lv >= 4) {
+        if (!deepTitlePage) deepTitlePage = pageNo;
+        deepTitle += 1;
+      }
       // ### 与 ####+ 都并入当前页正文（文字不丢；### 加粗、#### 普通，读侧都当 body 段）
       cur.body.push(textOf(b));
       continue;
@@ -337,9 +346,9 @@ function buildPptx(blocks, meta) {
     pages[0].title = String(m.baseName || '未命名');
     bump('文档标题', 1, '文档没有一级标题，封面标题取文件名');
   }
-  if (deepTitle) bump('深层标题', 1, '#### 及更深的标题并入当前页正文（文字不丢）', deepTitle);
-  if (inlineMarks) bump('行内格式', 1, '粗体/斜体/行内代码不保留格式，只留文字', inlineMarks);
-  if (images) bump('图片', 1, '图片不嵌入，只留 alt 文字', images);
+  if (deepTitle) bump('深层标题', deepTitlePage || 1, '#### 及更深的标题并入当前页正文（文字不丢）', deepTitle);
+  if (inlineMarks) bump('行内格式', inlineMarksPage || 1, '粗体/斜体/行内代码不保留格式，只留文字', inlineMarks);
+  if (images) bump('图片', imagesPage || 1, '图片不嵌入，只留 alt 文字', images);
 
   // body 项可能是字符串（表格网格/普通正文）或 {text, mono}（代码行）
   for (const pg of pages) {
