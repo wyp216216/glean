@@ -107,7 +107,7 @@ cat > "$PROFILE/settings.json" <<'EOF'
 EOF
 node -e "const fs=require('fs');const p=process.argv[1];fs.writeFileSync(p, fs.readFileSync(p,'utf8').replace('LIB_PATH_PLACEHOLDER', process.argv[2]));" "$PROFILE/settings.json" "$LIB"
 
-# ---- 把两份 fixture 的 mtime 推到「上一个自然周」（now − 10 天恒落上一自然周）----
+# ---- 把两份 fixture 的 mtime 推到「上一个自然周」（按自然周算死，不是 now − N 天）----
 #   ★ 不能用「now − 10 天」：今天是周一的话它落到**上上周**（踩过）。这里按自然周算死：
 #     本周一 00:00 − 5 天 = 上周三 12:00，恒落在 (上周一 00:00, 本周一 00:00) 内。
 node -e '
