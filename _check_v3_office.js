@@ -115,6 +115,39 @@ section('B. main.js 挂载 + officeCtx 注入面 + handle 计数');
     'B6 officeCtx 另注入 dialog/shell/getWindow/scheduleIndex（模块内零 electron 依赖的前提）');
   ok((M.match(/ipcMain\.handle\(/g) || []).length === 33, 'B7 ★ main.js ipcMain.handle 计数仍 33（三通道全在模块内 register）',
     'n=' + (M.match(/ipcMain\.handle\(/g) || []).length);
+
+  /* B8 ★★★ officeCtx() 里用作「裸标识符」的每一项，必须真的在 main.js 里有来源。
+     踩过（批 8d 真机走查实测，静默了整整三个批次）：
+       main.js 顶部解构 electron 时漏了 `clipboard`，而 officeCtx() 里写了 `clipboard,`
+       （批 5 为剪藏加的）→ 求值这个 ctx 对象字面量时抛
+       `ReferenceError: clipboard is not defined` → 整个 office/ 模块挂载失败 →
+       office:import / convert / openExternal / export / clipboardHtml **五条通道全缺**。
+     真机第一次点导出直接 `Error: No handler registered for 'office:export'`。
+     为什么所有门禁都绿：门禁一律自己造 mock ctx 去调 register()，
+     **从来没有执行过 officeCtx() 本身** —— 注入面的「来源」这一层没人验。 */
+  const bareInCtx = (() => {
+    const out = [];
+    for (const line of ctxBody.split('\n')) {
+      const m = /^\s*([A-Za-z_$][\w$]*)\s*,\s*(?:\/\/.*)?$/.exec(line);
+      if (m && m[1] !== 'return') out.push(m[1]);
+    }
+    return out;
+  })();
+  const electronSpec = (() => {
+    const m = /\{([^}]*)\}\s*=\s*require\('electron'\)/.exec(MNC);
+    return m ? m[1] : '';
+  })();
+  const noSource = bareInCtx.filter((n) => {
+    if (new RegExp('(?:const|let|var|function)\\s+' + n + '\\b').test(MNC)) return false;
+    if (new RegExp('\\b' + n + '\\b').test(electronSpec)) return false;
+    return true;
+  });
+  ok(bareInCtx.length >= 5 && noSource.length === 0,
+    'B8 ★★★ officeCtx() 每个裸标识符都有来源（漏一个 → 整个 office 模块挂载失败、五条通道全缺，而门禁全绿）',
+    '裸标识符=' + JSON.stringify(bareInCtx) + ' 无来源=' + JSON.stringify(noSource));
+  ok(new RegExp('\\bclipboard\\b').test(electronSpec),
+    'B9 ★★★ clipboard 从 electron 解构而来（批 5 剪藏要用它读剪贴板 HTML；漏了就是 B8 那个事故）',
+    'electron 解构=' + JSON.stringify(electronSpec.trim()));
 }
 
 // ==========================================================================
@@ -323,6 +356,29 @@ section('K. AI 工具 office.import_doc（走审批链，与 UI 通道共用同�
 section('J. 有牙自证（变异必须翻红）');
 // ==========================================================================
 {
+  /* B8 的牙：把 clipboard 从 electron 解构里摘掉 → 整个 office 模块挂载失败。
+     这就是本批真机走查实测到的那个事故，变异等于把 bug 放回去。 */
+  const B8 = (src) => {
+    const i = src.indexOf('function officeCtx()');
+    if (i < 0) return false;
+    const j = src.indexOf('\n  }', i);
+    const body = src.slice(i, j < 0 ? i + 800 : j);
+    const bare = [];
+    for (const line of body.split('\n')) {
+      const m = /^\s*([A-Za-z_$][\w$]*)\s*,\s*(?:\/\/.*)?$/.exec(line);
+      if (m && m[1] !== 'return') bare.push(m[1]);
+    }
+    const spec = (() => {
+      const m = /\{([^}]*)\}\s*=\s*require\('electron'\)/.exec(src);
+      return m ? m[1] : '';
+    })();
+    return bare.length >= 5 && bare.every((n) => new RegExp('(?:const|let|var|function)\\s+' + n + '\\b').test(src)
+      || new RegExp('\\b' + n + '\\b').test(spec));
+  };
+  hasTeeth('B8 officeCtx 用了未解构的 electron 成员（ReferenceError → 整个 office 模块挂载失败、五条通道全缺）',
+    B8, MNC,
+    repAll(MNC, 'ipcMain, dialog, shell, clipboard, safeStorage', 'ipcMain, dialog, shell, safeStorage'));
+
   hasTeeth('A3 模块内混入 require(\'electron\')',
     (s) => !/require\(\s*['"]electron['"]\s*\)/.test(codeOnly(s)),
     OFF, OFF.replace("const zlib = require('zlib');", "const zlib = require('zlib');\nconst { dialog } = require('electron');"));
