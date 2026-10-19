@@ -29,6 +29,10 @@ const MEET_TODO_HEAD_RE = /^#{1,6}\s*(待办|待办事项|Action|TODO)/i; // 与
 const MEET_HEAD_RE = /^(#{1,6})\s*/;
 const MEET_FENCE_RE = /^\s*(```|~~~)/;
 const MEET_DUE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+// 拒绝文案里的「判定依据」—— 与渲染层 meetingLooksLikeMinutes 的那句**逐字节相同**
+// （门禁 A11 比对；用户被拒后要知道该补什么，不能只说「不像」）。
+const MEET_MIN_CRITERIA = '判定依据：需至少满足一项 —— ①「| 参与人 | 姓名 |」表格行；'
+  + '②「**标签：** 会议…」标签行；③ 同时有「## 议题」与「## 结论与决议」小节。';
 
 /**
  * 行动项行（格式与会议模板示例行逐字节同口径）：
@@ -324,8 +328,8 @@ function createGleanTools({ activeLib, settings, diag }) {
         if (raw == null) return textResult('读取失败：' + hit.rel);
         // 先判类型：非会议纪要一律拒绝（绝不往技术笔记 / 正文里写行动项）
         if (!meetingIsMinutes(raw)) {
-          return textResult('拒绝：' + hit.rel + ' 不是会议纪要（缺「参与人」表 / 会议标签 / 议题+决议段之一）。'
-            + '行动项只写进会议纪要。');
+          return textResult('拒绝：' + hit.rel + ' 不像会议纪要，未改动文件。' + MEET_MIN_CRITERIA
+            + ' 补齐后再试。');
         }
         const res = meetingAppendActions(raw, args.items);
         if (!res.ok) return textResult('没抽到行动项（正文里没有可执行的决议）—— 未改动文件');

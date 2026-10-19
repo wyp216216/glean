@@ -13,7 +13,7 @@
  *   B  D-63 对账：骨架里列出的每个 rel 都能在库 flat 里指到（且条数 = 命中数，不多列不漏列）
  *   C  「绝不自动保存」：生成链路零写盘调用；save() 在草稿态走「另存」而非静默丢弃
  *   D  零新通道：不新增 IPC / 不新增 preload 键 / handle 保持 33
- *   E  有牙自证（8 颗，变异锚互不共用）
+ *   E  有牙自证（9 颗，变异锚互不共用）
  *   F  三面板首次进入即自取数据（走查揪出的缺陷 → 补门禁防回归；含 1 颗牙）
  *
  * 纪律：纯 Node 可跑；纯函数全部沙箱实跑（真实输入 → 真实输出，不看源码形状）。
@@ -316,6 +316,13 @@ section('C. 绝不自动保存：生成链路零写盘；草稿态保存走「�
   // C11：空态闸 —— 「本周 0 改动」时不许一路生成一份全空表（必须挡在 build 之前）
   ok(/reportEmptyHint\(win\.key/.test(genBody) && /if \(hint && hint\.block\) return;/.test(genBody),
     'C11 ★★★ 生成链路先问 reportEmptyHint：block 时**直接返回**（不给全空表，改给「看上周」出口）');
+  // C12：进面板即算一次空态 + 切区间重算 —— 否则用户得先点「生成骨架」才知道本周是空的（批 8c 走查补）
+  const projBody = bodyOf('renderProjectPane');
+  ok(projBody.length > 0
+    && /refreshReportHint\(sel\.value\)/.test(projBody)
+    && /sel\.addEventListener\('change'/.test(projBody),
+    'C12 ★★★ 项目面板渲染时就 refreshReportHint(当前档) + 区间下拉 change 重算'
+    + '（空态不该等用户点「生成骨架」才出现）');
 }
 
 /* ==========================================================================
@@ -344,9 +351,9 @@ section('D. 零新通道：不新增 IPC / 不新增 preload 键 / handle 保持
 }
 
 /* ==========================================================================
- * E. 有牙自证（8 颗）
+ * E. 有牙自证（9 颗）
  * ========================================================================== */
-section('E. 有牙自证（8 颗，变异锚互不共用）');
+section('E. 有牙自证（9 颗，变异锚互不共用）');
 {
   // A6：去掉 mtime 区间过滤 → 清单变全集（区间失效）
   const A6 = (src) => {
@@ -442,6 +449,18 @@ section('E. 有牙自证（8 颗，变异锚互不共用）');
   hasTeeth('C11 空态闸被拆（本周 0 改动照样生成全空表）', C11, R,
     patchRegion(R, UI_B, UI_E,
       (b) => repAll(b, 'if (hint && hint.block) return;', 'if (false) return;')));
+
+  // C12：进面板不算空态（用户得先点「生成骨架」才发现本周是空的）
+  const C12t = (src) => {
+    const ui = region(src, UI_B, UI_E);
+    const i = ui.indexOf('function renderProjectPane(');
+    if (i < 0) return false;
+    const body = ui.slice(i, ui.indexOf('\n}', i) + 2);
+    return /refreshReportHint\(sel\.value\)/.test(body) && /sel\.addEventListener\('change'/.test(body);
+  };
+  hasTeeth('C12 进面板不算空态（要等点「生成骨架」才看见「本周还没有改动」）', C12t, R,
+    patchRegion(R, UI_B, UI_E,
+      (b) => repAll(b, "  sel.addEventListener('change', () => refreshReportHint(sel.value));\n", '')));
 }
 
 /* ==========================================================================

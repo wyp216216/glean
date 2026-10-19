@@ -12,10 +12,11 @@
  *
  * 覆盖：
  *   A  行动项行格式 ⟷ 既有 checkbox 扫描器**双向互认**（真跑 main.js 的 scanCheckboxLines）
+ *       + 类型判定两侧一致 / 签名正则与判定依据文案逐字节相同 / 入口顺序钉
  *   B  只追加不覆盖 / 建小节 / 抽不出不写空行 / 会议纪要类型判定（纯函数实跑）
  *   C  工具接入（toolDefs / 注册表 sideEffect=write / 审批链双保险 / 零新 IPC / 渲染层入口）
  *   D  反向钉：CARD_TYPES 与 conference.cardTypes 均不含 action（typeKeys 仍含）
- *   E  有牙自证（5 颗，变异锚互不共用）
+ *   E  有牙自证（7 颗，变异锚互不共用）
  *
  * 纪律：纯 Node 可跑。格式与追加逻辑**只有一处真源**（tools/glean-tools.js 的
  *   V3_MEETING 标记区），门禁沙箱实跑同一段源码；解析侧直接抽 main.js 的
@@ -96,6 +97,14 @@ function scanApi() {
 
 const MEET = meetApi(GT);
 const SCAN = scanApi();
+
+// 拒绝文案里那句「判定依据」——把 const 声明右侧的字符串拼出来（两侧逐字节比对用）
+function criteriaOf(src) {
+  const m = /const MEET_MIN_CRITERIA = ([\s\S]*?);\s*\n/.exec(src);
+  if (!m) return '';
+  try { return String(new Function('return ' + m[1])()); } catch (_) { return ''; }
+}
+const CRIT_MAIN = criteriaOf(GT);
 
 // 会议纪要样板（结构照 main.js 的 meeting 模板：参与人表格 + 议题 + 决议 + 待办）
 const MINUTES = [
@@ -210,6 +219,64 @@ if (MEET && SCAN) {
   ok(hit[0] && hit[1] && hit[2] && hit[3] && !hit[4],
     'A8 ★★ 小节标题认「待办 / 待办事项 / Action / TODO」四种（与 main.js TODO_SECTION_HEAD_RE 同集），'
     + '「议题」不误认', JSON.stringify(hit));
+
+  // ---- 批 8c 走查追加（主理人裁决 2）：类型判定「两侧一致」+ 拒绝文案说出判定依据 ----
+  // 渲染层要**花 token 之前**就拒掉非会议纪要（走查 B7），主进程侧要能自己拒（MCP/CLI 也调）——
+  //   同一组签名必然出现两处，故这里不禁止重复，而是把两处**钉成同一份**：
+  //   A9 判据一致（逐例）、A10 签名正则字面量逐字节相同、A11 判定依据那句逐字节相同。
+  const looksApi = (() => {
+    const ui = region(R, UI_B, UI_E);
+    if (!ui) return null;
+    try { return new Function(ui + '\nreturn { meetingLooksLikeMinutes };')(); } catch (_) { return null; }
+  })();
+  ok(!!looksApi && typeof looksApi.meetingLooksLikeMinutes === 'function',
+    'A9a 渲染层短路版可沙箱求值（V3_MEETING_UI 区里只声明、无副作用）');
+  const VERDICT_CASES = [
+    ['# 周会\n\n| 参与人 | 张三 |\n', true, '仅参与人表'],
+    ['# 周会\n\n**标签：** 会议周报\n', true, '仅会议标签'],
+    ['# 周会\n\n## 议题\n\n1. x\n\n## 结论与决议\n\n- y\n', true, '议题 + 结论与决议'],
+    [MINUTES, true, '完整会议纪要'],
+    [NOTE_DOC, false, '技术笔记'],
+    ['# 日记\n\n## 待办\n\n- [ ] 买咖啡豆\n', false, '只有待办段的日记（放宽成「有待办即认」就等于不判类型）'],
+    ['没有一级标题\n\n| 参与人 | 张三 |\n', false, '缺一级标题'],
+    ['', false, '空文本'],
+  ];
+  const vMain = VERDICT_CASES.map((c) => MEET.meetingIsMinutes(c[0]));
+  const vUi = looksApi ? VERDICT_CASES.map((c) => looksApi.meetingLooksLikeMinutes(c[0])) : [];
+  const vWant = VERDICT_CASES.map((c) => c[1]);
+  ok(vMain.length === vWant.length && vMain.every((v, i) => v === vWant[i]),
+    'A9b ★★★ 主进程 meetingIsMinutes 在 8 例夹具上判定全对（含「只有待办段不算会议纪要」）',
+    JSON.stringify(vMain));
+  ok(vUi.length === vWant.length && vUi.every((v, i) => v === vWant[i] && v === vMain[i]),
+    'A9c ★★★ 渲染层短路版与主进程版**逐例同判**（两边都是真跑，不是比字符串）',
+    JSON.stringify(vUi));
+
+  const SIGS = ['/\\|\\s*参与人\\s*\\|/', '/\\*\\*标签：\\*\\*\\s*会议/',
+    '/^#{1,6}\\s*议题\\s*$/m', '/^#{1,6}\\s*(结论与决议|结论|决议)\\s*$/m', '/^\\s*#\\s+\\S/m'];
+  const missSig = SIGS.filter((s) => GT.indexOf(s) < 0 || R.indexOf(s) < 0);
+  ok(missSig.length === 0,
+    'A10 ★★★ 五条签名正则的字面量在**两处都逐字节存在**（改一边没改另一边即红）',
+    missSig.length ? '缺=' + missSig.join(',') : 'ok');
+
+  const cMain = CRIT_MAIN, cUi = criteriaOf(R);
+  ok(cMain.length > 30 && cMain === cUi && /参与人/.test(cMain) && /标签/.test(cMain) && /议题/.test(cMain),
+    'A11 ★★★ 拒绝文案的「判定依据」两侧逐字节相同，且说清了三种补齐方式（主理人裁决 2：让人知道该补什么）',
+    cUi);
+
+  // A12：入口顺序 —— 先读正文 → 先判类型 → 才发 ai:chat（B7「零 ai:chat」的结构前提）
+  const rmeBody = (() => {
+    const ui = region(R, UI_B, UI_E);
+    const i = ui.indexOf('async function runMeetingExtract(');
+    return i < 0 ? '' : ui.slice(i, ui.indexOf('\n}', i) + 2);
+  })();
+  ok(rmeBody.length > 0
+    && rmeBody.indexOf('window.api.readFile(') >= 0
+    && rmeBody.indexOf('meetingLooksLikeMinutes(') >= 0
+    && rmeBody.indexOf('window.api.readFile(') < rmeBody.indexOf('meetingLooksLikeMinutes(')
+    && rmeBody.indexOf('meetingLooksLikeMinutes(') < rmeBody.indexOf('window.api.aiChat(')
+    && rmeBody.indexOf('tools: [MEET_EXTRACT_TOOL]') >= 0,
+    'A12 ★★★ 入口顺序：readFile → meetingLooksLikeMinutes（非会议当场 return）→ 才 aiChat，'
+    + '且下发工具恰好一只（tools: [MEET_EXTRACT_TOOL]）');
 }
 
 /* ==========================================================================
@@ -395,7 +462,7 @@ section('D. 反向钉：CARD_TYPES / conference.cardTypes 均不含 action（行
 /* ==========================================================================
  * E. 有牙自证（5 颗）
  * ========================================================================== */
-section('E. 有牙自证（5 颗，变异锚互不共用）');
+section('E. 有牙自证（7 颗，变异锚互不共用）');
 {
   // 牙 1：行格式里「截止」段被写坏 → 互认破（dueDate 抓不到）
   const T1 = (src) => {
@@ -453,6 +520,27 @@ section('E. 有牙自证（5 颗，变异锚互不共用）');
   hasTeeth('T5 action 混进 CARD_TYPES（同一词占两个层级，行动项被当卡片渲染）', T5, R,
     repAll(R, "  { key: 'contract', label: '合同' },",
       "  { key: 'contract', label: '合同' },\n  { key: 'action', label: '行动项' },"));
+
+  // T6：渲染层短路版把「参与人表」这条签名改坏 → 两侧判定分叉（用户被误拒 / 或误放行去烧 token）
+  const T6 = (src) => {
+    const ui = region(src, UI_B, UI_E);
+    if (!ui) return false;
+    let A = null;
+    try { A = new Function(ui + '\nreturn { meetingLooksLikeMinutes };')(); } catch (_) { return false; }
+    return A.meetingLooksLikeMinutes('# 周会\n\n| 参与人 | 张三 |\n') === true
+      && A.meetingLooksLikeMinutes(NOTE_DOC) === false;
+  };
+  hasTeeth('T6 渲染层短路版签名改坏（两侧判定分叉：要么误拒，要么白烧一次 token）', T6, R,
+    repAll(R, 'const MEET_MIN_PEOPLE_RE = /\\|\\s*参与人\\s*\\|/;',
+      'const MEET_MIN_PEOPLE_RE = /参与人\\|\\|/;'));
+
+  // T7：拒绝文案的判定依据只改一边（用户看到的解释与实际判据不符）
+  const T7 = (src) => {
+    const s = criteriaOf(src);
+    return s.length > 30 && s === CRIT_MAIN;
+  };
+  hasTeeth('T7 判定依据那句只改一边（文案与真判据脱节）', T7, R,
+    repAll(R, '③ 同时有「## 议题」与「## 结论与决议」小节。', '④ 同时有「## 议题」与「## 结论与决议」小节。'));
 }
 
 // ---------- 收尾 ----------

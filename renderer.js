@@ -1957,6 +1957,9 @@ function renderProjectPane() {
   reportHintEl.hidden = true;
   card.appendChild(reportHintEl);
   projectPaneEl.appendChild(card);
+  // ★ 批 8c：进面板就先把空态算出来（不必等用户点「生成骨架」才知道本周是空的）
+  refreshReportHint(sel.value);
+  sel.addEventListener('change', () => refreshReportHint(sel.value));
 
   const plans = reportPlanRels();
   const head = document.createElement('div');
@@ -2045,6 +2048,18 @@ function renderMeetingsPane() {
 }
 
 // —— 空态提示（自然周特有）：文案 + 「看上周」一键切档，绝不给全空表 ——
+//   进面板 / 切换区间 / 待办缓存刷新后都重算一次（reportEmptyHint 是纯函数，这里只做数据装配）。
+function refreshReportHint(rangeKey) {
+  try {
+    const win = reportWindow(rangeKey, Date.now());
+    const files = reportPickFiles(Array.isArray(flatFiles) ? flatFiles : [], win.from, win.to).length;
+    const tasks = reportPickTasks(reportTodoCache.items || []).length;
+    showReportEmptyHint(reportEmptyHint(win.key, files, tasks));
+  } catch (_) {
+    showReportEmptyHint(null);
+  }
+}
+
 function showReportEmptyHint(hint) {
   const box = reportHintEl;
   if (!box) return;
@@ -21086,12 +21101,47 @@ async function openTablePanel() {
 // ==================================================================
 const MEET_EXTRACT_TOOL = 'glean.meeting_extract_actions';
 
+// ---- 文档类型预判（**渲染层短路用**，与主进程 meetingIsMinutes 同一组签名）----
+// ★ 为什么两处都有：渲染层必须在**花 token 之前**就拒掉非会议纪要（走查 B7 钉「零 ai:chat」），
+//   而主进程侧必须自己再判一次（MCP / CLI 也能直接调工具，不能信调用方）。
+//   → 为此门禁 A9 钉「同一批夹具上两边判定逐例一致」、A10/A11 钉「签名正则与本句判定依据
+//     在两侧**逐字节相同**」；任何一边改了另一边没改，门禁立刻红。
+const MEET_MIN_TITLE_RE = /^\s*#\s+\S/m;
+const MEET_MIN_PEOPLE_RE = /\|\s*参与人\s*\|/;
+const MEET_MIN_LABEL_RE = /\*\*标签：\*\*\s*会议/;
+const MEET_MIN_TOPIC_RE = /^#{1,6}\s*议题\s*$/m;
+const MEET_MIN_CONCL_RE = /^#{1,6}\s*(结论与决议|结论|决议)\s*$/m;
+const MEET_MIN_CRITERIA = '判定依据：需至少满足一项 —— ①「| 参与人 | 姓名 |」表格行；'
+  + '②「**标签：** 会议…」标签行；③ 同时有「## 议题」与「## 结论与决议」小节。';
+
+function meetingLooksLikeMinutes(raw) {
+  const head = String(raw == null ? '' : raw).slice(0, 1200);
+  if (!MEET_MIN_TITLE_RE.test(head)) return false;
+  if (MEET_MIN_PEOPLE_RE.test(head)) return true;
+  if (MEET_MIN_LABEL_RE.test(head)) return true;
+  return MEET_MIN_TOPIC_RE.test(head) && MEET_MIN_CONCL_RE.test(head);
+}
+
 async function runMeetingExtract(rel) {
   const target = String(rel || '').trim();
   if (!target) { toast('无法定位该文档', true); return; }
   if (!aiReady()) {
     openAiPane();
     toast('AI 未配置 —— 先在 AI 面板填 baseURL / 模型 / API Key', true);
+    return;
+  }
+  // ① 先读正文 + 判类型：非会议纪要**当场拒绝**，一个 token 都不花（不进 ai:chat，走查 B7）
+  let raw = '';
+  try {
+    const r = await window.api.readFile(target);
+    if (!r || r.ok !== true) { toast('读取失败：' + ((r && r.error) || target), true); return; }
+    raw = String(r.raw == null ? '' : r.raw);
+  } catch (e) {
+    toast('读取失败：' + ((e && e.message) || target), true);
+    return;
+  }
+  if (!meetingLooksLikeMinutes(raw)) {
+    toast('拒绝：' + target + ' 不像会议纪要。' + MEET_MIN_CRITERIA, true);
     return;
   }
   openAiPane();
@@ -21116,8 +21166,10 @@ async function runMeetingExtract(rel) {
     + '事项只从「结论与决议 / 讨论要点」里取，每条写成一个短祈使句；'
     + '能看出负责人就填 owner（只填人名，不要带 @），能看出日期就填 due（YYYY-MM-DD），看不出就留空。'
     + '一条都抽不出时**不要调用工具**，直接回复「没抽到行动项」。';
-  const user = '文档相对路径：' + target + '\n'
-    + '请读取这篇文档，抽出行动项后调用工具写入（参数 rel 用上面这个路径，items 用你抽到的数组）。';
+  // ★ 正文由渲染层随请求带上（不用给模型再开 read_note）—— 下发工具保持**恰好一只**
+  //   （走查 B8 钉「tools 数组只有 glean.meeting_extract_actions，不多不少」）。
+  const user = '文档相对路径：' + target + '\n\n---\n\n' + raw.slice(0, 12000)
+    + '\n\n---\n\n请从上面的纪要正文抽出行动项，然后调用工具写入（rel 用上面那个路径，items 用你抽到的数组）。';
 
   try {
     const res = await window.api.aiChat(myReqId,
