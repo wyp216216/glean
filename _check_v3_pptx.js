@@ -379,6 +379,46 @@ section('D. ★ 结构完整性：rels Target 可达 / Override 全覆盖 / sldI
   ok(!!files && slidesCountOf(files) > 0 && slideNoRels.length === 0,
     'D4 ★★★ 每个 slide 都有同名 `.rels` 且指向**存在的** layout（无孤儿页）',
     slideNoRels.length ? slideNoRels.join(' ; ') : (files ? 'slides=' + slidesCountOf(files) : '无产物'));
+
+  // D5：所有 XML 部件**良构**（标签闭合/自闭合写对）—— PowerPoint 拒开的第三大原因
+  const malformed = [];
+  if (files) {
+    for (const n of [...files.keys()]) {
+      if (!/\.(xml|rels)$/i.test(n)) continue;
+      if (!xmlWellFormed(files.get(n).toString('utf8'))) malformed.push(n);
+    }
+  }
+  ok(!!files && malformed.length === 0,
+    'D5 ★★★ 每个 XML / rels 部件**良构**（标签配对、自闭合写对）—— 拒开的第三大原因',
+    malformed.length ? '不良构=' + malformed.join(',') : 'ok');
+}
+/**
+ * XML 良构检查（**零依赖标签栈**，不是完整解析器）—— 抓的是「标签没闭合 / 多闭合 / 空标签名」
+ * 这类 PowerPoint 拒开的第三大原因。属性值里的 `<` `>` 已被 esc 转义成实体，不会干扰切分。
+ */
+function xmlWellFormed(xml) {
+  const s = String(xml == null ? '' : xml);
+  const stack = [];
+  let i = 0;
+  while (i < s.length) {
+    const lt = s.indexOf('<', i);
+    if (lt < 0) break;
+    if (s.startsWith('<?', lt)) { const e = s.indexOf('?>', lt); if (e < 0) return false; i = e + 2; continue; }
+    if (s.startsWith('<!--', lt)) { const e = s.indexOf('-->', lt); if (e < 0) return false; i = e + 3; continue; }
+    if (s.startsWith('<![CDATA[', lt)) { const e = s.indexOf(']]>', lt); if (e < 0) return false; i = e + 3; continue; }
+    const gt = s.indexOf('>', lt);
+    if (gt < 0) return false;
+    const tag = s.slice(lt + 1, gt);
+    if (tag.startsWith('/')) {
+      if (!stack.length || stack.pop() !== tag.slice(1).trim()) return false;
+    } else if (!tag.endsWith('/')) {
+      const name = (tag.match(/^[^\s/>]+/) || [''])[0];
+      if (!name) return false;
+      stack.push(name);
+    }
+    i = gt + 1;
+  }
+  return stack.length === 0;
 }
 function slidesCountOf(files) {
   return [...files.keys()].filter((n) => /^ppt\/slides\/slide\d+\.xml$/.test(n)).length;
@@ -637,6 +677,18 @@ section('I. 有牙自证（变异锚互不共用）');
   };
   hasTeeth('T6 封面正文进了孤儿页（`#` 之后、首个 `##` 之前的内容读不回来）', T6, PW_SRC,
     repAll(PW_SRC, 'let cur = pages[0];', 'let cur = { title: \'\', body: [] };'));
+
+  // 牙 7：XML 标签没闭合（PowerPoint 拒开的第三大原因）
+  const T7 = (src) => {
+    const api = pwApi(src);
+    if (!api) return false;
+    const r = api.buildPptx(MB.mdToBlocks(MD_MIN), { baseName: 'x' });
+    const files = MOD.readZip(r.buf).files;
+    return [...files.keys()].filter((n) => /\.(xml|rels)$/i.test(n))
+      .every((n) => xmlWellFormed(files.get(n).toString('utf8')));
+  };
+  hasTeeth('T7 XML 标签没闭合（拒开的第三大原因；良构检查必须能咬住）', T7, PW_SRC,
+    repAll(PW_SRC, "'</p:txBody></p:sp>'", "'</p:txBody>'"));
 }
 
 }  // ← main() 到此结束；下面是纯 helper 与收尾
