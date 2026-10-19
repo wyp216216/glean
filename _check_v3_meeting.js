@@ -269,8 +269,10 @@ if (MEET && SCAN) {
   const EMPTY_SEC = ['# 会', '', '## 待办事项', '', '## 附', '', '- x'].join('\n');
   const r3 = MEET.meetingAppendActions(EMPTY_SEC, [{ text: '补纪要' }]);
   const a3 = String(r3.text || '').split('\n');
-  ok(r3.ok === true && a3.indexOf('- [ ] 补纪要') === 2 && a3.indexOf('## 附') === 4,
-    'B6 ★★ 待办小节为空（只有标题）→ 直接插在标题下，不破坏后面的小节',
+  const h3 = a3.indexOf('## 待办事项');
+  ok(r3.ok === true && h3 >= 0 && a3.indexOf('- [ ] 补纪要') === h3 + 1
+    && a3.indexOf('## 附') > h3 + 1,
+    'B6 ★★ 待办小节为空（只有标题）→ 直接插在标题**下一行**，不破坏后面的小节',
     JSON.stringify(a3.slice(0, 5)));
 
   // B7 抽不出 → 不写空行（逐字节相同）
