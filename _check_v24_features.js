@@ -120,8 +120,9 @@ const ok = (c, l) => { if (c) { pass++; console.log('  ✓ ' + l); } else { fail
     const r4 = lines.find((l) => l && l.id === 4);
     ok(r1 && r1.result && r1.result.serverInfo && r1.result.serverInfo.name === 'glean', 'initialize 握手');
     // v3.0 批 8c（REQ-2401）：工具集 6 → 7（新增 meeting_extract_actions，第二个只追加写入口）
-    ok(r2 && r2.result && r2.result.tools && r2.result.tools.length === 7, 'tools/list 返回 7 个工具'
-      + '（批 8c 起 +1：meeting_extract_actions）');
+    // v3.0 批 9b-2（REQ-2507）：工具集 7 → 8（新增 storyboard_generate，分镜卡 → 平台提示词编译器）
+    ok(r2 && r2.result && r2.result.tools && r2.result.tools.length === 8, 'tools/list 返回 8 个工具'
+      + '（批 8c 起 +1：meeting_extract_actions；批 9b-2 起 +1：storyboard_generate）');
     ok(r3 && r3.result && JSON.stringify(r3.result).includes(TODAY + '.md'), 'tools/call list_diary');
     ok(r4 && r4.result && JSON.stringify(r4.result).includes('已追加'), 'tools/call append_diary');
   }

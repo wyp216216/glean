@@ -156,6 +156,194 @@ function meetingPromptBody(raw, limit) {
 }
 /* V3_MEETING_END */
 
+/* V3_GENERATE_TOOL_BEGIN */
+// ===== v3.0 批 9b-2（REQ-2507）：生成动作 = 编译提示词 + 审批 + 成本明示 =====
+//
+// 主理人裁决 B9-7（能力边界 —— **接手的人必须知道为什么**）：本版**不实现**真实平台 API 调用，
+// 只做「编译 + 审批 + 交付提示词」。三条依据：
+//   ① 没有各视频平台的官方接口规格可依 —— 凭传闻写请求 = 编；
+//   ② `PROVIDERS`（ai/index.js:49）里没有 MiniMax，4 个视频平台都不是本项目已有的 provider；
+//   ③ 各家是「提交任务 → 轮询 → 下载」的异步模型且互不兼容，**编一套假的调用链比不实现更坏**：
+//      它会假装成功（用户以为已经出片，实际什么都没发生，还找不到错在哪）。
+// 产品口径不是缩水：基线 §5.8.4 的定位原文就是「适配器 = 编译器」，出口本来就是提示词。
+// 所以适配器用 `gen.mode` 声明生成方式：'copy'（默认，本版唯一实现）/ 'api'（未来接入，现在一律拒绝）。
+//
+// 单一真源纪律（本项目「两副本同判」硬规矩）：编译逻辑**只有一份**，在 renderer.js 的
+//   `/* V3_STORYBOARD_BEGIN */ … END */` 区（它依赖 `/* V3_CARD_BEGIN */ … END */` 的卡头解析）。
+//   工具侧**不重写那 5 个适配器**（重写 = 第二真源 = 迟早漂移），而是「读 renderer.js → 按标记切片 →
+//   `new Function` 求值」复用同一段源码（与门禁 _check_v3_storyboard.js 的沙箱取法同款）。
+//   门禁 _check_v3_generate.js D 段拿同一张卡 / 同一个适配器两侧各编译一次，**逐字节对表**。
+//
+// 约束不变：CommonJS、零第三方依赖、不 require('electron')、不写 stdout（诊断归调用方 diag）。
+const SB_TOOL_RENDERER = '../renderer.js';
+const SB_TOOL_CARD_B = '/* V3_CARD_BEGIN */';
+const SB_TOOL_CARD_E = '/* V3_CARD_END */';
+const SB_TOOL_PURE_B = '/* V3_STORYBOARD_BEGIN */';
+const SB_TOOL_PURE_E = '/* V3_STORYBOARD_END */';
+// 只取编译链真正用到的几个（导出面越小越不容易被误用成「第二个编译入口」）
+const SB_TOOL_EXPORTS = '\nreturn { storyboardFromCard, compilePrompt, splitCards, listAdapters, SB_SPEC_NOTE };';
+// 库级风格包目录：`<库>/.glean-templates/<id>.md` —— 与批 9b-1 渲染层 sbStylePackRels 同一约定
+//   （那边只认 source='project' 的库级风格包；工具侧同样只认库级这一条路，不猜用户级路径）
+const SB_STYLE_DIR_TOOL = '.glean-templates';
+const SB_COST_HEAD = '本步不产生费用（仅编译提示词，未调用平台）';
+let SB_TOOL_API = null;
+
+/** 按标记切出一段区（标记缺失 → 空串，调用方据此报 NO_COMPILER，而不是静默降级） */
+function sbToolSlice(src, b, e) {
+  const s = String(src == null ? '' : src);
+  const i = s.indexOf(b);
+  const j = s.indexOf(e);
+  return (i >= 0 && j > i) ? s.slice(i, j) : '';
+}
+
+/**
+ * 工具侧编译能力（懒求值一次，进程内缓存）。
+ * ★ 读的是**渲染层同一份源码**：renderer.js 的 V3_CARD + V3_STORYBOARD 两个标记区。
+ *   打包后 renderer.js 在 app.asar 根、本文件在 tools/，相对位置不变（build.files 白名单两者都在）。
+ * @returns {{storyboardFromCard:Function, compilePrompt:Function, splitCards:Function, listAdapters:Function, SB_SPEC_NOTE:string}}
+ */
+function sbToolApi() {
+  if (SB_TOOL_API) return SB_TOOL_API;
+  const src = fs.readFileSync(path.join(__dirname, SB_TOOL_RENDERER), 'utf-8');
+  const card = sbToolSlice(src, SB_TOOL_CARD_B, SB_TOOL_CARD_E);
+  const pure = sbToolSlice(src, SB_TOOL_PURE_B, SB_TOOL_PURE_E);
+  if (!card || !pure) throw new Error('renderer.js 的 V3_CARD / V3_STORYBOARD 标记区缺失，编译能力不可用');
+  SB_TOOL_API = new Function(card + '\n' + pure + SB_TOOL_EXPORTS)();
+  return SB_TOOL_API;
+}
+
+/** 取编译能力，取不到返回 null（让 sbGeneratePlan 走 NO_COMPILER 分支，绝不抛给审批链） */
+function sbTryApi() {
+  try { return sbToolApi(); } catch (_) { return null; }
+}
+
+/**
+ * 只做「编译」那一步（工具与门禁共用同一入口 —— 门禁 D 段拿它和渲染层沙箱比字节）。
+ * ★ ctx 只给 stylePack、**不给 getCard**：工具侧没有设定卡库，一致性约束会照实降级成
+ *   「仅角色名」并在 warnings 里说明（这是 9a 裁决 B9-5 的既定降级路径，不是缺陷）。
+ * @param {string} cardText    一张分镜卡的全文
+ * @param {string} adapterKey  适配器 key
+ * @param {string} [styleRaw]  风格包 raw md（可空）
+ * @returns {object} compilePrompt 的原始返回（ok / text / usedSlots / ignoredSlots / warnings / adapter）
+ */
+function sbToolCompile(cardText, adapterKey, styleRaw) {
+  const api = sbToolApi();
+  const bp = api.storyboardFromCard(String(cardText == null ? '' : cardText));
+  return api.compilePrompt(String(adapterKey == null ? '' : adapterKey).trim(), bp, {
+    stylePack: String(styleRaw == null ? '' : styleRaw),
+  });
+}
+
+/** 编译形态的中文说法：取值只来自适配器 `params.form` 声明，**不写死任何数字** */
+function sbFormLabel(form) {
+  const f = String(form == null ? '' : form).trim();
+  if (f === 'narrative') return '叙事简报';
+  if (f === 'tags') return '标签堆叠';
+  return f || '未声明';
+}
+
+/**
+ * 成本说明（REQ-2507 验收项：如实、非空、可核对）。
+ * ★ 本步只编译提示词 → 照实写「不产生费用」，**绝不写金额、绝不写时长/分辨率**；
+ *   到平台生成时的规格提示一律取自适配器 `params`（form / note），与本文件无关。
+ */
+function sbCostNote(a) {
+  const ad = (a && typeof a === 'object') ? a : {};
+  const p = (ad.params && typeof ad.params === 'object') ? ad.params : {};
+  const bits = [SB_COST_HEAD];
+  bits.push('到「' + (ad.label || ad.key || '该平台') + '」平台生成时：编译形态 ' + sbFormLabel(p.form)
+    + '（取自适配器 params 声明，本工具不写死时长 / 分辨率 / 帧率）');
+  if (p.note) bits.push(String(p.note));
+  return bits.join('；') + '。';
+}
+
+/** 下一步指令（把「生成成功」与「我还要做什么」连起来，别让用户拿着一串文本发呆） */
+function sbNextStep(a, entryName) {
+  const ad = (a && typeof a === 'object') ? a : {};
+  const entry = String(entryName == null ? '' : entryName).trim();
+  return '提示词已就绪：复制后到「' + (ad.label || ad.key || '平台') + '」平台生成，把产出文件放进「素材/'
+    + (entry || '<分镜名>') + '/」（生成成功时该目录已建好、且不进版本库；放进去的 mp4 / webm / mov 在预览里可直接播放）';
+}
+
+/** 拒绝型计划（参数缺失 / 找不到卡）：结构与其他分支同形，成本说明照样给（不许空着） */
+function sbRefusePlan(code, message) {
+  return {
+    ok: false, code: code, message: String(message || '未生成提示词'),
+    adapter: null, prompt: '', warnings: [], usedSlots: [], ignoredSlots: [],
+    costNote: SB_COST_HEAD + '。', next: '',
+  };
+}
+
+/**
+ * 生成计划（**纯函数**：不读盘、不落盘、不联网、不写 stdout）。
+ * @param {object} api  { storyboardFromCard, compilePrompt }（真源或门禁沙箱，注入式）
+ * @param {object} o    { cardText, adapterKey, styleRaw, entryName }
+ * @returns {{ok:boolean, code:(number|string), message:string, adapter:(object|null), prompt:string,
+ *            warnings:string[], usedSlots:string[], ignoredSlots:string[], costNote:string, next:string}}
+ * ★ 三条「不许」：不许 ok:true 而 prompt 为空；不许 gen.mode='api' 时假装成功；
+ *   不许在 warnings 里吞掉「丢了什么」（适配器的 ignoredSlots 人话必须转给用户）。
+ */
+function sbGeneratePlan(api, o) {
+  const opts = (o && typeof o === 'object') ? o : {};
+  const A = (api && typeof api === 'object') ? api : {};
+  if (typeof A.storyboardFromCard !== 'function' || typeof A.compilePrompt !== 'function') {
+    const no = sbRefusePlan('NO_COMPILER',
+      '编译能力不可用（renderer.js 的 V3_STORYBOARD 标记区读不到），本次没有生成提示词、也没有调用任何平台');
+    return no;
+  }
+  const bp = A.storyboardFromCard(String(opts.cardText == null ? '' : opts.cardText));
+  const cardWarn = (bp && Array.isArray(bp.warnings)) ? bp.warnings.slice() : [];
+  if (!bp || bp.ok !== true) {
+    const no = sbRefusePlan('NOT_A_CARD',
+      '这张卡不是分镜卡（### 镜头 / ### 动态 / ### 声音 / ### 结尾 四个槽位子段全空），编译不出提示词');
+    no.warnings = cardWarn;
+    return no;
+  }
+  const r = A.compilePrompt(String(opts.adapterKey == null ? '' : opts.adapterKey).trim(), bp, {
+    stylePack: String(opts.styleRaw == null ? '' : opts.styleRaw),
+  });
+  const adapter = (r && r.adapter) ? r.adapter : null;
+  const warnings = cardWarn.concat(Array.isArray(r && r.warnings) ? r.warnings : []);
+  const out = {
+    ok: false, code: 0, message: '', adapter: adapter, prompt: '',
+    warnings: warnings,
+    usedSlots: Array.isArray(r && r.usedSlots) ? r.usedSlots.slice() : [],
+    ignoredSlots: Array.isArray(r && r.ignoredSlots) ? r.ignoredSlots.slice() : [],
+    costNote: sbCostNote(adapter),
+    next: sbNextStep(adapter, opts.entryName),
+  };
+  if (!r || r.ok !== true) {
+    out.code = 'COMPILE_FAILED';
+    out.message = '编译失败：' + String((r && (r.error || (Array.isArray(r.warnings) && r.warnings[0]))) || '未知原因');
+    return out;
+  }
+  // ★ 能力边界（裁决 B9-7）：gen.mode !== 'copy' → 明确拒绝，**绝不返回 ok:true 假装成功**
+  //   （未来接某个平台的官方接口时，把它的适配器声明成 { mode: 'api' } 并在这里接真实调用；
+  //     在那之前，'api' 的唯一正确行为就是这句话。）
+  const mode = String((adapter && adapter.gen && adapter.gen.mode) || 'copy').trim();
+  if (mode !== 'copy') {
+    out.code = 'NOT_IMPLEMENTED';
+    out.message = '该平台的 API 接入尚未实现（本版只提供提示词编译）';
+    return out;
+  }
+  out.ok = true;
+  out.prompt = String(r.text == null ? '' : r.text);
+  return out;
+}
+
+/** 工具返回的文本（给模型 / MCP 客户端看的那一份：成本与下一步必须写进正文，不许只留在结构体里） */
+function sbGenerateText(plan) {
+  const p = (plan && typeof plan === 'object') ? plan : {};
+  const warn = (Array.isArray(p.warnings) && p.warnings.length) ? '\n\n提示：\n- ' + p.warnings.join('\n- ') : '';
+  const cost = String(p.costNote || (SB_COST_HEAD + '。'));
+  if (p.ok !== true) {
+    return '未生成提示词：' + String(p.message || '未知原因') + '\n\n成本：' + cost + warn;
+  }
+  return '提示词（' + ((p.adapter && p.adapter.label) || '适配器') + '）：\n\n' + String(p.prompt || '')
+    + '\n\n下一步：' + String(p.next || '') + '\n\n成本：' + cost + warn;
+}
+/* V3_GENERATE_TOOL_END */
+
 function createGleanTools({ activeLib, settings, diag }) {
   // ---------- 文件系统扫描（独立实现，与 GUI 的 scanTree 互不依赖） ----------
   function walk(root, rel, depth, out) {
@@ -209,6 +397,78 @@ function createGleanTools({ activeLib, settings, diag }) {
     const base = k.split('/').pop();
     hit = docs.find((d) => d.rel.split('/').pop().replace(/\.(md|markdown|txt)$/i, '') === base);
     return hit || null;
+  }
+
+  // ---------- v3.0 批 9b-2（REQ-2507）：分镜卡定位（分镜名 → 那张卡的全文） ----------
+  /**
+   * 从一份文档正文里按卡名切出那张卡的全文（多卡册 / 单卡文件都吃）。
+   * ★ 卡边界规则复用渲染层 `splitCards`（同一份规则），本文件**不另写第二套切卡逻辑**。
+   * @returns {string} 卡全文；没有该卡名的卡 → ''
+   */
+  function pickCardText(api, raw, relPath, name) {
+    const s = String(raw == null ? '' : raw).replace(/\r\n/g, '\n');
+    const want = String(name == null ? '' : name).trim();
+    if (!want) return '';
+    let list = [];
+    try { list = (api.splitCards(s, relPath) || {}).cards || []; } catch (_) { list = []; }
+    const lines = s.split('\n');
+    for (let i = 0; i < list.length; i++) {
+      if (String((list[i] && list[i].name) || '').trim() !== want) continue;
+      const from = Math.max(0, (Number(list[i].line) || 1) - 1);
+      const nextLine = (i + 1 < list.length) ? Number(list[i + 1].line) : 0;
+      const to = nextLine > 0 ? Math.max(from, nextLine - 1) : lines.length;
+      return lines.slice(from, to).join('\n');
+    }
+    return '';
+  }
+
+  /**
+   * 按分镜名找卡：① 先按文档名 / 标题寻址（既有 resolveDoc 口径，独立卡走这条）；
+   * ② 再扫库内文档找 `## 卡名`（册内卡走这条）。
+   * ★ 找不到就**报错**，绝不拿库内随便一张卡凑数 —— 编一份提示词比不生成更坏。
+   * ★ 扫描顺序排过序（rel 升序）→ 同名的两张卡命中哪一张是确定的，不是「看磁盘顺序」。
+   */
+  function findStoryboardCard(name) {
+    const want = String(name == null ? '' : name).trim();
+    if (!want) return { ok: false, error: '分镜名不能为空' };
+    const api = sbTryApi();
+    const hit = resolveDoc(want);
+    if (hit) {
+      const raw = readDoc(hit.rel);
+      if (raw != null) {
+        const picked = api ? pickCardText(api, raw, hit.rel, want) : '';
+        // 独立卡（L2，整篇就是一张卡）：卡名可能与文件名不同 → 整篇交给解析器，它会读卡头
+        return { ok: true, rel: hit.rel, cardText: picked || raw };
+      }
+    }
+    if (!api) return { ok: false, error: '编译能力不可用，无法按卡名定位' };
+    const docs = listDocs().slice().sort((a, b) => (a.rel < b.rel ? -1 : (a.rel > b.rel ? 1 : 0)));
+    for (const d of docs) {
+      const raw = readDoc(d.rel);
+      if (raw == null) continue;
+      const picked = pickCardText(api, raw, d.rel, want);
+      if (picked) return { ok: true, rel: d.rel, cardText: picked };
+    }
+    return { ok: false, error: '未找到分镜卡「' + want + '」（卡名 = md 里的 `## 卡名` 或独立卡文件名）' };
+  }
+
+  /** 库级风格包 raw md（`<库>/.glean-templates/<id>.md`）；读不到 → '' + 一句人话 note（绝不静默用空风格） */
+  function readStyleRaw(styleId) {
+    const id = String(styleId == null ? '' : styleId).trim();
+    if (!id) return { raw: '', note: '' };
+    // 单段名才认：带分隔符 / 点的相对路径一律不试（避免拼出越界路径）
+    if (id.indexOf('/') >= 0 || id.indexOf('\\') >= 0 || id === '.' || id === '..') {
+      return { raw: '', note: '风格包 id 不合法（只接受单段名），本次编译不含风格段：' + id };
+    }
+    const rel = SB_STYLE_DIR_TOOL + '/' + id + '.md';
+    const abs = absOf(rel);
+    if (abs) {
+      try {
+        const raw = fs.existsSync(abs) ? fs.readFileSync(abs, 'utf-8') : '';
+        if (String(raw).trim()) return { raw: String(raw), note: '' };
+      } catch (_) { /* 落到下面统一降级 */ }
+    }
+    return { raw: '', note: '未找到风格包「' + id + '」的原文（' + rel + '，只认库级风格包），本次编译不含风格段' };
   }
 
   function searchDocs(kw, fulltext) {
@@ -291,6 +551,15 @@ function createGleanTools({ activeLib, settings, diag }) {
           items: { type: 'array', description: '行动项数组；每条 { text, owner?, due? }，due 用 YYYY-MM-DD',
             items: { type: 'object', properties: { text: { type: 'string' }, owner: { type: 'string' }, due: { type: 'string' } }, required: ['text'] } },
         }, required: ['rel', 'items'] } },
+      // v3.0 批 9b-2（REQ-2507）：分镜卡 → 平台提示词。★ 只编译提示词，不调用任何平台、不产生费用；
+      //   生成动作挂 danger 档（联网 + 计费比普通 network 更重）→ 每次都要用户点头，见 ai/index.js 的注册段。
+      { name: 'storyboard_generate', description: '把一张分镜卡编译成指定平台（h3 / sora / seedance / kling / image）可用的提示词。'
+        + '只编译提示词、不调用任何平台、不产生费用；生成的下一步是把提示词复制到平台手动执行',
+        inputSchema: { type: 'object', properties: {
+          rel: { type: 'string', description: '分镜名（= 分镜卡标题，与 storyboard:outputs / ensureDir 通道的 rel 同语义）' },
+          adapter: { type: 'string', description: '适配器 key：h3 / sora / seedance / kling / image' },
+          styleId: { type: 'string', description: '可选，库级风格包 id（对应 <库>/.glean-templates/<id>.md）' },
+        }, required: ['rel', 'adapter'] } },
     ];
   }
 
@@ -366,17 +635,43 @@ function createGleanTools({ activeLib, settings, diag }) {
         return textResult('已追加 ' + res.added + ' 条行动项到 ' + hit.rel
           + (res.created ? '（文末新建了「## 待办」小节）' : ' 的「## 待办」小节末尾'));
       }
+      case 'storyboard_generate': {
+        const rel = String(args.rel == null ? '' : args.rel).trim();
+        const adapterKey = String(args.adapter == null ? '' : args.adapter).trim();
+        let plan = null;
+        if (!rel) plan = sbRefusePlan('NO_REL', 'rel（分镜名）不能为空');
+        else if (!adapterKey) plan = sbRefusePlan('NO_ADAPTER', 'adapter（适配器 key）不能为空');
+        else {
+          const found = findStoryboardCard(rel);
+          if (!found.ok) plan = sbRefusePlan('CARD_NOT_FOUND', found.error);
+          else {
+            const st = readStyleRaw(args.styleId);
+            plan = sbGeneratePlan(sbTryApi(), {
+              cardText: found.cardText, adapterKey: adapterKey, styleRaw: st.raw, entryName: rel,
+            });
+            if (st.note) plan.warnings.push(st.note);
+            plan.cardRel = found.rel;
+          }
+        }
+        // ★ 返回体同时带结构化字段（costNote / next / prompt…）与 content 文本：
+        //   前者供渲染层弹层与控制台直读，后者是模型 / MCP 客户端看到的那一份（两边都说清成本）。
+        return Object.assign({}, plan, { content: [{ type: 'text', text: sbGenerateText(plan) }] });
+      }
       default:
         return null; // 未知工具 → JSON-RPC error
     }
   }
 
   // walk / absOf / textResult 留在闭包内，不外露
-  return { toolDefs, callTool, listDocs, readDoc, searchDocs, resolveDoc, diaryEntries, ensureDiary, todayISO };
+  return { toolDefs, callTool, listDocs, readDoc, searchDocs, resolveDoc, diaryEntries, ensureDiary, todayISO, findStoryboardCard };
 }
 
 // v3.0 批 8c：行动项纯函数另导出（门禁沙箱实跑同一段源码；也便于别处复用同一口径）
+// v3.0 批 9b-2（REQ-2507）：生成计划 / 工具侧编译入口另导出 ——
+//   门禁要「同一张卡、同一个适配器，工具侧与渲染层各编译一次逐字节对表」，必须能直接调到这两个函数。
 module.exports = {
   createGleanTools, meetingActionLine, meetingSectionRange, meetingAppendActions, meetingIsMinutes,
   meetingPromptBody, MEET_PROMPT_LIMIT,
+  sbToolApi, sbToolCompile, sbGeneratePlan, sbGenerateText, sbCostNote, sbRefusePlan,
+  SB_STYLE_DIR_TOOL, SB_COST_HEAD,
 };
