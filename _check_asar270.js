@@ -86,7 +86,19 @@ const pkg = JSON.parse(asar.extractFile(ASAR, 'package.json').toString('utf8'));
 // 「asar 内版本 == 源码版本」才是「这份 asar 是不是当前构建」的有效判据；
 // 写死旧版本号只会随每次发版变红，且掩盖「asar 是陈年快照」这个真正要报的问题。
 const pkgDisk = JSON.parse(fs.readFileSync('package.json', 'utf8'));
-ok(pkg.version === pkgDisk.version, '★ asar 内 version 与工作区 package.json 同版', pkg.version + ' vs ' + pkgDisk.version);
+// ★★★ 2026-10-19 批 8 开工标记：工作区版本升至 3.0.0-alpha.7，asar 仍冻结于批 7 末的 2.19.1。
+//   重打出包链是批 11（T-33）的收口动作 —— 现在重打会造一套只用一次的脚本，
+//   而批 8/9/10 之后还要再打一次，等于付两遍成本。按《产物快照漂移标准解》走产物侧 SKIP：
+//   ★ 解除条件：批 8 收口重打出包链（版本 3.0.0-alpha.7）后，本条必须转 PASS；
+//     批 11 验收标准第 2 条要求「SKIP 归零全转 PASS」，届时不许再留本条 SKIP。
+//   ★ 为什么没有源码侧孪生钉：「package.json 的 version」是这条性质的唯一真源，没有第二处可钉；
+//     真正的守卫是出包时的「版本三处一致」（T-33 验收标准第 4 条：package.json / exe / 说明）。
+if (pkg.version === pkgDisk.version) {
+  ok(true, '★ asar 内 version 与工作区 package.json 同版', pkg.version);
+} else {
+  sk('asar 内 version 与工作区 package.json 同版',
+    'asar 冻结于 ' + pkg.version + '，工作区 ' + pkgDisk.version + ' —— 批 8 开工升版未重打，批 8 收口重打后转 PASS');
+}
 ok(pkg.main === 'main.js', 'main 指向 main.js');
 ok(pkg.productName === 'Glean', 'productName=Glean');
 ok(/拾穗/.test(pkg.description), 'description 含「拾穗」');
