@@ -35,6 +35,70 @@ function ok(cond, label, extra) {
 function section(t) { console.log('\n========== ' + t + ' =========='); }
 const repAll = (s, a, b) => String(s == null ? '' : s).split(a).join(b);
 const codeOnly = (s) => String(s == null ? '' : s).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+
+/* --------------------------------------------------------------------------
+ * ctx 注入面的**自由引用**解析（B8 用；批 8d 扩面）
+ *
+ * 两代口径的差别（主理人复核指出）：
+ *   一代（窄）：只扫返回对象字面量里的**裸标识符**行（`activeLib,` 这种）。
+ *     漏掉箭头体里引用的 app / win / scheduleIndex / sceneOfficeOn。
+ *     后果差一个档次 —— 漏裸标识符 = **挂载当场炸**（日志里有「挂载失败」痕迹，可查）；
+ *     漏箭头体标识符 = **挂载成功、调用那一刻才炸**（连 diag 都不响，最隐蔽）。
+ *   二代（宽）：裸标识符 ∪ 箭头函数体里引用的标识符，剔除
+ *     · 对象键（`key:` 左边）    · 箭头形参与 catch 形参
+ *     · 属性访问（`.foo` 的 foo）· 关键字
+ *   剩下就是「必须有来源」的集合。
+ * -------------------------------------------------------------------------- */
+function electronSpecOf(mainSrc) {
+  const m = /\{([^}]*)\}\s*=\s*require\('electron'\)/.exec(codeOnly(mainSrc));
+  return m ? m[1] : '';
+}
+function ctxBodyOf(mainSrc) {
+  const s = codeOnly(mainSrc);
+  const i = s.indexOf('function officeCtx()');
+  if (i < 0) return '';
+  const j = s.indexOf('\n  }', i);
+  return s.slice(i, j > i ? j : i + 1600);
+}
+/** 裸标识符（窄口径，仅用于 B8c 的对照证明，不再作为检查面） */
+function ctxBareRefs(mainSrc) {
+  const out = [];
+  for (const line of ctxBodyOf(mainSrc).split('\n')) {
+    const m = /^\s*([A-Za-z_$][\w$]*)\s*,\s*(?:\/\/.*)?$/.exec(line);
+    if (m && m[1] !== 'return') out.push(m[1]);
+  }
+  return out;
+}
+/** 自由引用全集（宽口径）：裸标识符 ∪ 箭头函数体引用 */
+function ctxFreeRefs(mainSrc) {
+  const body = ctxBodyOf(mainSrc);
+  if (!body) return null;
+  const noStr = body.replace(/'[^']*'/g, "''").replace(/"[^"]*"/g, '""');
+  // ★ 键必须**按位置**剥（行首 `key:`），不能按名字全局剔：
+  //   `scheduleIndex: (lib) => { try { scheduleIndex(lib); } … }` 里键名与引用同名，
+  //   按名字剔会把箭头体里那次真引用一起剔掉 → 这个标识符就永远查不到（实测踩到）。
+  const noKeys = noStr.replace(/^(\s*)([A-Za-z_$][\w$]*)\s*:/gm, '$1:');
+  const dotless = noKeys.replace(/\.[A-Za-z_$][\w$]*/g, '.'); // 去属性名，保留宿主标识符
+  const locals = new Set();
+  for (const m of body.matchAll(/\(\s*([A-Za-z_$][\w$]*(?:\s*,\s*[A-Za-z_$][\w$]*)*)?\s*\)\s*=>/g)) {
+    for (const s of String(m[1] || '').split(',')) { const t = s.trim(); if (t) locals.add(t); }
+  }
+  for (const m of body.matchAll(/catch\s*\(\s*([A-Za-z_$][\w$]*)/g)) locals.add(m[1]);
+  const KW = new Set(['function', 'officeCtx', 'return', 'try', 'catch', 'const', 'let', 'var',
+    'if', 'else', 'new', 'typeof', 'async', 'await', 'this']);
+  const ids = new Set();
+  for (const m of dotless.matchAll(/[A-Za-z_$][\w$]*/g)) ids.add(m[0]);
+  return [...ids].filter((x) => !locals.has(x) && !KW.has(x)).sort();
+}
+/** 无来源的自由引用（空数组 = 全部有来源） */
+function ctxRefsWithoutSource(mainSrc) {
+  const refs = ctxFreeRefs(mainSrc);
+  if (refs === null) return null;
+  const src = codeOnly(mainSrc);
+  const spec = electronSpecOf(mainSrc);
+  return refs.filter((n) => !new RegExp('(?:const|let|var|function)\\s+' + n + '\\b').test(src)
+    && !new RegExp('\\b' + n + '\\b').test(spec));
+}
 function hasTeeth(name, pred, pristine, mutated) {
   let a = false, b = true;
   try { a = pred(pristine); } catch (_) { a = false; }
@@ -132,7 +196,7 @@ section('B. main.js 挂载 + officeCtx 注入面 + handle 计数');
   ok((M.match(/ipcMain\.handle\(/g) || []).length === 33, 'B7 ★ main.js ipcMain.handle 计数仍 33（三通道全在模块内 register）',
     'n=' + (M.match(/ipcMain\.handle\(/g) || []).length);
 
-  /* B8 ★★★ officeCtx() 里用作「裸标识符」的每一项，必须真的在 main.js 里有来源。
+  /* B8 ★★★ officeCtx() 注入面的**每个自由引用**都必须有来源。
      踩过（批 8d 真机走查实测，静默了整整三个批次）：
        main.js 顶部解构 electron 时漏了 `clipboard`，而 officeCtx() 里写了 `clipboard,`
        （批 5 为剪藏加的）→ 求值这个 ctx 对象字面量时抛
@@ -140,27 +204,41 @@ section('B. main.js 挂载 + officeCtx 注入面 + handle 计数');
        office:import / convert / openExternal / export / clipboardHtml **五条通道全缺**。
      真机第一次点导出直接 `Error: No handler registered for 'office:export'`。
      为什么所有门禁都绿：门禁一律自己造 mock ctx 去调 register()，
-     **从来没有执行过 officeCtx() 本身** —— 注入面的「来源」这一层没人验。 */
-  const bareInCtx = (() => {
-    const out = [];
-    for (const line of ctxBody.split('\n')) {
-      const m = /^\s*([A-Za-z_$][\w$]*)\s*,\s*(?:\/\/.*)?$/.exec(line);
-      if (m && m[1] !== 'return') out.push(m[1]);
-    }
-    return out;
+     **从来没有执行过 officeCtx() 本身** —— 注入面的「来源」这一层没人验。
+
+     ★ 二代扩面（主理人复核指出一代有洞）：一代只查**裸标识符**，箭头体里的
+       `() => app.getPath(…)` / `() => win` / `() => scheduleIndex(lib)` / `() => sceneOfficeOn(lib)`
+       完全在检查面外。漏裸标识符是**挂载当场炸**（日志有痕）；漏箭头体是
+       **挂载成功、调用才炸**（连 diag 都不响）—— 更隐蔽，所以面必须补。
+     检查面见文件上方 ctxFreeRefs()。 */
+  const ctxRefs = ctxFreeRefs(M);
+  const noSource = ctxRefsWithoutSource(M);
+  ok(ctxRefs !== null && ctxRefs.length >= 10 && noSource.length === 0,
+    'B8 ★★★ officeCtx() 每个自由引用都有来源（漏一个 → 整个 office 模块挂载失败、五条通道全缺，而门禁全绿）',
+    '自由引用=' + JSON.stringify(ctxRefs) + ' 无来源=' + JSON.stringify(noSource));
+
+  // ★ 覆盖守卫：检查面**必须真的含箭头体里的引用**，否则「只查裸标识符」的老洞会悄悄回来
+  //   （这条防的是「B8 绿了但其实没在查 app/win」这种自我安慰）。
+  const ARROW_REFS = ['app', 'win', 'scheduleIndex', 'sceneOfficeOn'];
+  const arrowMissing = ARROW_REFS.filter((n) => ctxRefs.indexOf(n) < 0);
+  ok(arrowMissing.length === 0,
+    'B8b ★★★ 检查面覆盖到箭头函数体（app / win / scheduleIndex / sceneOfficeOn 必须在集合里）',
+    '缺=' + JSON.stringify(arrowMissing));
+
+  // ★ 对照：把 app 从 electron 解构里摘掉后，**窄谓词仍绿、宽谓词翻红** —— 证明扩面不是自我安慰。
+  const MUT_NO_APP = repAll(MNC, '{ app, BrowserWindow,', '{ BrowserWindow,');
+  const wideOnMut = ctxRefsWithoutSource(MUT_NO_APP) || [];
+  const narrowOnMut = (() => {
+    const src = codeOnly(MUT_NO_APP);
+    const spec = electronSpecOf(MUT_NO_APP);
+    return ctxBareRefs(MUT_NO_APP).filter((n) => !new RegExp('(?:const|let|var|function)\\s+' + n + '\\b').test(src)
+      && !new RegExp('\\b' + n + '\\b').test(spec));
   })();
-  const electronSpec = (() => {
-    const m = /\{([^}]*)\}\s*=\s*require\('electron'\)/.exec(MNC);
-    return m ? m[1] : '';
-  })();
-  const noSource = bareInCtx.filter((n) => {
-    if (new RegExp('(?:const|let|var|function)\\s+' + n + '\\b').test(MNC)) return false;
-    if (new RegExp('\\b' + n + '\\b').test(electronSpec)) return false;
-    return true;
-  });
-  ok(bareInCtx.length >= 5 && noSource.length === 0,
-    'B8 ★★★ officeCtx() 每个裸标识符都有来源（漏一个 → 整个 office 模块挂载失败、五条通道全缺，而门禁全绿）',
-    '裸标识符=' + JSON.stringify(bareInCtx) + ' 无来源=' + JSON.stringify(noSource));
+  ok(wideOnMut.length === 1 && wideOnMut[0] === 'app' && narrowOnMut.length === 0,
+    'B8c ★★★ 对照：摘掉 app 后窄谓词仍绿、宽谓词翻红（扩面确实多咬住了箭头体这一层）',
+    'wide=' + JSON.stringify(wideOnMut) + ' narrow=' + JSON.stringify(narrowOnMut));
+
+  const electronSpec = electronSpecOf(M);
   ok(new RegExp('\\bclipboard\\b').test(electronSpec),
     'B9 ★★★ clipboard 从 electron 解构而来（批 5 剪藏要用它读剪贴板 HTML；漏了就是 B8 那个事故）',
     'electron 解构=' + JSON.stringify(electronSpec.trim()));
@@ -372,28 +450,22 @@ section('K. AI 工具 office.import_doc（走审批链，与 UI 通道共用同�
 section('J. 有牙自证（变异必须翻红）');
 // ==========================================================================
 {
-  /* B8 的牙：把 clipboard 从 electron 解构里摘掉 → 整个 office 模块挂载失败。
-     这就是本批真机走查实测到的那个事故，变异等于把 bug 放回去。 */
-  const B8 = (src) => {
-    const i = src.indexOf('function officeCtx()');
-    if (i < 0) return false;
-    const j = src.indexOf('\n  }', i);
-    const body = src.slice(i, j < 0 ? i + 800 : j);
-    const bare = [];
-    for (const line of body.split('\n')) {
-      const m = /^\s*([A-Za-z_$][\w$]*)\s*,\s*(?:\/\/.*)?$/.exec(line);
-      if (m && m[1] !== 'return') bare.push(m[1]);
-    }
-    const spec = (() => {
-      const m = /\{([^}]*)\}\s*=\s*require\('electron'\)/.exec(src);
-      return m ? m[1] : '';
-    })();
-    return bare.length >= 5 && bare.every((n) => new RegExp('(?:const|let|var|function)\\s+' + n + '\\b').test(src)
-      || new RegExp('\\b' + n + '\\b').test(spec));
+  /* B8 的牙（两颗，锚各不同、互不共用）：
+     ① 把 clipboard 从 electron 解构里摘掉 → 裸标识符那一层要炸（本批真机事故原样放回）；
+     ② 把 app 从 electron 解构里摘掉 → **箭头体那一层**要炸。
+        第二颗是扩面之后才咬得住的：app 只出现在 `() => app.getPath(…)` 里，
+        一代「只查裸标识符」的谓词对它是绿的（B8c 已经把这个对照钉出来了）。 */
+  const B8Wide = (src) => {
+    const bad = ctxRefsWithoutSource(src);
+    const refs = ctxFreeRefs(src);
+    return bad !== null && refs !== null && refs.length >= 10 && bad.length === 0;
   };
   hasTeeth('B8 officeCtx 用了未解构的 electron 成员（ReferenceError → 整个 office 模块挂载失败、五条通道全缺）',
-    B8, MNC,
+    B8Wide, MNC,
     repAll(MNC, 'ipcMain, dialog, shell, clipboard, safeStorage', 'ipcMain, dialog, shell, safeStorage'));
+  hasTeeth('B8 箭头体引用未解构的 electron 成员（挂载成功、调用那一刻才炸 —— 比挂载当场炸更隐蔽）',
+    B8Wide, MNC,
+    repAll(MNC, '{ app, BrowserWindow,', '{ BrowserWindow,'));
 
   hasTeeth('A3 模块内混入 require(\'electron\')',
     (s) => !/require\(\s*['"]electron['"]\s*\)/.test(codeOnly(s)),
