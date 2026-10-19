@@ -17,7 +17,9 @@
  *   B8 成功路径用**注入接缝**（stub 渲染层单点收口 AI_SEAMS.chat；★ 不能写 window.api.aiChat ——
  *      contextBridge 暴露的对象是深冻结，页面侧赋值是**静默 no-op**，实测踩过）：
  *      opts 恰好一只工具 / 重拉待办 / 重渲 / 收尾
- *   B9 当前打开的就是该文档且 dirty → 提示先保存，**不静默重读盖掉未保存改动**
+ *   B9 dirty 闸**前置拦截**：askConfirm（保存并继续）→ save → 才发请求；取消则零请求零写盘。
+ *      ★ 原来这里断的是「提示了『请先保存』」——那是把一条**错误建议**当成了通过标准
+ *      （工具已写盘时教用户保存 = 教用户拿旧缓冲区覆盖刚写入的行动项）。主理人退回后重写。
  *
  * ★ 取值纪律：同一事实只读一次；坐标一律取 rect，不猜。
  * ★ 环境纪律：只杀本批进程树（见 _launch_b8c.sh），端口 9441，profile/库全部隔离。
@@ -26,6 +28,7 @@
  * ========================================================================== */
 'use strict';
 const path = require('path');
+const fs = require('fs');
 
 const ARG = process.argv.slice(2);
 const argOf = (n) => { const i = ARG.indexOf(n); return i >= 0 ? ARG[i + 1] : null; };
@@ -278,6 +281,7 @@ const MONDAY_STR = "(function(){var d=new Date();var off=(d.getDay()+6)%7;"
       + 'opts: window.__pr.opts, msgCount: (window.__pr.msgs||[]).length,'
       + 'userHasBody: (function(){var m=window.__pr.msgs||[];for(var i=0;i<m.length;i++){if(m[i].role==="user"&&String(m[i].content||"").indexOf("结论与决议")>=0)return true;}return false;})(),'
       + 'todo: window.__pr.todo, rm: window.__pr.rm, endRound: window.__pr.endRound,'
+      + 'truncNote: (function(){var m=window.__pr.msgs||[];for(var i=0;i<m.length;i++){if(String(m[i].content||"").indexOf("正文已截断")>=0)return true;}return false;})(),'
       + 'draft: String(reportDraft===null?"null":"has")})')));
 
     const opts = snap.opts || {};
@@ -291,29 +295,109 @@ const MONDAY_STR = "(function(){var d=new Date();var off=(d.getDay()+6)%7;"
     ok(snap.todo >= 1 && snap.rm === 1 && snap.endRound === 1,
       'B8e ★★★ 回来后：重拉待办（loadReportTodos ≥ 1）+ 重渲会议面板（1 次）+ 收尾 aiToolEndRound（1 次）',
       J({ todo: snap.todo, rm: snap.rm, endRound: snap.endRound }));
+    ok(snap.truncNote === false,
+      'B8g ★★ 短文档**不触发**截断告知（user 消息里没有「正文已截断」—— 未超限不打扰）',
+      'truncNote=' + snap.truncNote);
     const t8 = String(await ev(LAST_TOAST));
     ok(/已写入/.test(t8), 'B8f ★ 成功路径给出「已写入」提示（不打开该文档时也能知道结果）', t8);
   }
 
-  // ---- B9：当前打开的就是该文档且 dirty → 不静默重读 ----
-  console.log('\n---------- B9 dirty 保护 ----------');
+  // ---- B9：dirty 闸（前置拦截 —— 不静默写、更不教用户丢数据）----
+  // ★ 主理人退回后重写：原来的断言是「提示了『请先保存』」，那是**把一条错误建议当成了通过标准**。
+  //   工具已写盘时教用户保存 = 教用户拿旧缓冲区覆盖刚写入的行动项。现在断言的是正确行为本身：
+  //   先 save 再 chat（顺序）、取消则零请求零写盘、失败/兜底文案指向真实后果。
+  console.log('\n---------- B9 dirty 闸（askConfirm → save → chat；取消零写盘） ----------');
   {
-    await ev(CLEAR_TOAST);
+    const SHOWN = "!document.getElementById('modal-mask').classList.contains('hidden')";
+    const HIDE = "document.getElementById('modal-mask').classList.contains('hidden')";
+    const MTITLE = "String(document.getElementById('modal-title').textContent||'')";
+    const MOK = "String(document.getElementById('modal-ok').textContent||'')";
+
+    // 序号接缝：钉「save 与 chat 谁先谁后」—— 顺序是这条缺陷的全部要害，不能用最终状态代替。
+    //   save 是顶层 async function 声明（全局可写），替换安全；chat 仍走 AI_SEAMS 单点。
+    await ev('window.__ord = [];'
+      + 'window.__origSave = save;'
+      + "save = async function(){ window.__ord.push('save'); return window.__origSave.apply(null, arguments); };"
+      + 'window.__pr = { aiChat: 0 };'
+      + "AI_SEAMS.chat = function(){ window.__ord.push('chat'); window.__pr.aiChat++;"
+      + " return Promise.resolve({ ok: true, text: '（桩）' }); }; 1");
+
+    // 打开会议纪要 → 模拟「用户正在编辑」（手动加一行 + 置 dirty）
     await ev('reportDraft = null; dirty = false; 1');
     await ev('openFile(' + J(MEET_REL) + ')');
-    await poll('currentRel === ' + J(MEET_REL), 10000);
-    await ev("editorEl.value = editorEl.value + '\\n- [ ] 用户未保存的一行'; dirty = true; 1");
-    const before = String(await ev('String(editorEl.value)'));
-    await ev('window.__pr = { aiChat:0 };'
-      + 'AI_SEAMS.chat = function(){ window.__pr.aiChat++; return Promise.resolve({ok:true, text:"（桩）"}); }; 1');
-    await ev('runMeetingExtract(' + J(MEET_REL) + ')');
-    const t9 = await toastAfter(ev, poll, 8000);
-    const after = String(await ev('String(editorEl.value)'));
-    const st9 = JSON.parse(String(await ev('JSON.stringify({dirty: !!dirty, rel: String(currentRel)})')));
-    ok(/请先保存/.test(t9), 'B9a ★★★ 当前打开的就是该文档且 dirty → 明确提示「先保存」（不静默重读）', t9.slice(0, 50));
-    ok(after === before && st9.dirty === true && st9.rel === MEET_REL,
-      'B9b ★★★ 编辑器内容与 dirty 状态**一个字节都没动**（未保存改动没被工具写入结果盖掉）',
-      J({ same: after === before, dirty: st9.dirty }));
+    await poll('currentRel === ' + J(MEET_REL) + ' && !dirty', 10000);
+    const HAND_EDIT = '- [ ] 用户在编辑器里手写的一行';
+    await ev("editorEl.value = String(editorEl.value).replace(/\\n*$/, '\\n') + " + J(HAND_EDIT) + '; dirty = true; 1');
+    const bufBefore = String(await ev('String(editorEl.value)'));
+
+    // B9a：dirty + 触发 → 弹确认框、**零请求**
+    await ev(CLEAR_TOAST);
+    await ev('runMeetingExtract(' + J(MEET_REL) + '); 1');
+    const up = await poll(SHOWN, 8000);
+    ok(up, 'B9a-1 ★★★ dirty 时触发抽取 → 先弹确认框（不静默写、也不直接拒）');
+    const mt = String(await ev(MTITLE));
+    const mo = String(await ev(MOK));
+    ok(/未保存改动/.test(mt) && /保存并继续/.test(mo),
+      'B9a-2 ★★★ 确认框说清动作（标题「文档有未保存改动」/ 按钮「保存并继续」）', mt + ' | ' + mo);
+    ok(Number(await ev('window.__pr.aiChat')) === 0,
+      'B9a-3 ★★★ 用户还没确认 → **一个请求都没发**（先落盘再抽，不能反过来）',
+      'aiChat=' + (await ev('window.__pr.aiChat')));
+
+    // B9b：确认 → save 在前、chat 在后；磁盘 == 保存前的缓冲区
+    await ev("document.getElementById('modal-ok').click(); 1");
+    const called9 = await poll('window.__pr.aiChat === 1', 20000);
+    ok(called9, 'B9b-1 ★★★ 确认后真的发起了请求', 'n=' + (await ev('window.__pr.aiChat')));
+    const ord = String(await ev('window.__ord.join(",")'));
+    ok(ord === 'save,chat',
+      'B9b-2 ★★★ **先落盘再发请求**（调用序号 save → chat，不是看最终状态）', 'ord=' + ord);
+    const st9 = JSON.parse(String(await ev('JSON.stringify({ dirty: !!dirty, rel: String(currentRel) })')));
+    ok(st9.dirty === false, 'B9b-3 ★★ 保存后 dirty 归零（磁盘与缓冲区已对齐，写入才有地方落）', J(st9));
+    const disk9 = L.read(MEET_REL);
+    ok(disk9 === bufBefore,
+      'B9b-4 ★★★ 磁盘内容 === 保存前的缓冲区（用户改动一个字没丢，工具的写入也不会被覆盖）',
+      'disk=' + disk9.length + 'B buf=' + bufBefore.length + 'B');
+
+    // B9c：取消 → 零请求、零写盘、改动原地保留
+    await poll('currentRel === ' + J(MEET_REL) + ' && !dirty', 10000);
+    await ev(CLEAR_TOAST);
+    const md5Before9c = L.md5(MEET_REL);
+    const chatBefore9c = Number(await ev('window.__pr.aiChat'));
+    await ev('window.__ord = [];'
+      + "editorEl.value = String(editorEl.value).replace(/\\n*$/, '\\n') + " + J('- [ ] 又改了一行') + '; dirty = true; 1');
+    await ev('runMeetingExtract(' + J(MEET_REL) + '); 1');
+    const up2 = await poll(SHOWN, 8000);
+    await ev("document.getElementById('modal-cancel').click(); 1");
+    await sleep(400);
+    const t9c = await toastAfter(ev, poll, 5000);
+    ok(up2 && /已取消/.test(t9c),
+      'B9c-1 ★★★ 取消给出明确回执（不是静默什么都不做）', t9c.slice(0, 40));
+    ok(Number(await ev('window.__pr.aiChat')) === chatBefore9c,
+      'B9c-2 ★★★ 取消 → **零请求**（计数与取消前相同）',
+      'n=' + (await ev('window.__pr.aiChat')));
+    const md5After9c = L.md5(MEET_REL);
+    const dirtyNow = String(await ev('!!dirty'));
+    ok(md5After9c === md5Before9c && dirtyNow === 'true',
+      'B9c-3 ★★★ 取消 → **零写盘**（md5 与取消前相同）且 dirty 仍为 true（改动原地保留）',
+      'md5Same=' + (md5After9c === md5Before9c) + ' dirty=' + dirtyNow);
+
+    // B9d：源码反向钉 —— 旧建议整串 0 次、新文案整串恰好 1 次（锚独有整串 + 脏锚自检）
+    const SRC = fs.readFileSync(path.join(__dirname, 'renderer.js'), 'utf8');
+    const OLD_ADVICE = '请先保存再重新打开该文档';
+    const NEW_ADVICE = '保存会覆盖本次写入';
+    const oldCnt = SRC.split(OLD_ADVICE).length - 1;
+    const newCnt = SRC.split(NEW_ADVICE).length - 1;
+    ok(oldCnt === 0 && newCnt === 1,
+      'B9d ★★★ 兜底文案反向钉：旧建议整串 0 次、新文案整串恰好 1 次（>1 即脏锚）',
+      'old=' + oldCnt + ' new=' + newCnt);
+
+    // 收尾：把 B9b 真写盘的那次改动恢复成基线（走查对库的净影响归零，C 段才能与基线比）
+    await ev('dirty = false; 1');
+    await ev('window.api.writeFile(' + J(MEET_REL) + ', ' + J(baseMeetText) + ')');
+    await ev('openFile(' + J(MEET_REL) + ')');
+    await poll('!dirty', 8000);
+    ok(L.read(MEET_REL) === baseMeetText,
+      'B9e ★★ 收尾把 B9b 写盘的内容恢复成基线（走查对库的净影响归零）',
+      'same=' + (L.read(MEET_REL) === baseMeetText));
   }
 
   /* ==================================================================
@@ -325,18 +409,20 @@ const MONDAY_STR = "(function(){var d=new Date();var off=(d.getDay()+6)%7;"
     await ev("if (window.__origSeam) AI_SEAMS.chat = window.__origSeam;"
       + "if (window.__origLoad) loadReportTodos = window.__origLoad;"
       + "if (window.__origRM) renderMeetingsPane = window.__origRM;"
-      + "if (window.__origEnd) aiToolEndRound = window.__origEnd; 1");
+      + "if (window.__origEnd) aiToolEndRound = window.__origEnd;"
+      + "if (window.__origSave) save = window.__origSave; 1");
     const after = Object.keys(L.snapshot()).filter((k) => /\.md$/.test(k)).sort();
     ok(after.length === nBase, 'C1 ★★ 库里仍然只有 2 篇 md（走查没有偷偷新建文件）', J(after));
     const meetNow = L.read(MEET_REL);
     const diaryNow = L.read(DIARY_REL);
     ok(meetNow === baseMeetText && /^# 2026-11-03 产品周会/.test(meetNow),
-      'C2 ★★ 会议纪要正文与基线**逐字节相同**（桩替身不会真写盘 —— 写盘只在真工具里）',
+      'C2 ★★ 会议纪要正文与基线**逐字节相同**（B9b 真写盘的那一笔已在 B9e 恢复；'
+      + '桩替身不会真写行动项 —— 写盘只在真工具里）',
       'same=' + (meetNow === baseMeetText));
     ok(diaryNow.indexOf('买咖啡豆') >= 0 && diaryNow.indexOf('- [ ] 整理冻结清单') < 0,
       'C3 ★★★ 日记**一个字都没被写**（拒绝路径没落盘：非会议纪要写不进去）');
     ok(L.md5(MEET_REL) === baseMd5,
-      'C4 ★★★ 会议纪要 md5 与基线相同（本次走查全程用桩，没有真写盘 —— 这是注入接缝的应有结果）',
+      'C4 ★★★ 会议纪要 md5 与基线相同（全程用桩 + B9e 恢复 → 走查对库的净影响为零）',
       L.md5(MEET_REL).slice(0, 8) + '…');
   }
 
