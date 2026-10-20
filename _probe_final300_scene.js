@@ -149,11 +149,18 @@ const J = (v) => { try { return JSON.stringify(v); } catch (_) { return String(v
     await P.ev('applyScene("conference", { temp: true })');
     await P.frame();
     const mid = JSON.parse(String(await P.ev(
-      '(function(){return JSON.stringify({eff:String(effectiveLibSceneKey()),'
-      + 'tag:(document.querySelector("#scene-pill .scene-pill-tag")||{}).textContent||"",'
+      '(function(){var pill=document.querySelector("#scene-pill");'
+      + 'var bk=document.querySelector("#scene-pill .scene-pill-restore");'
+      + 'return JSON.stringify({eff:String(effectiveLibSceneKey()),'
+      + 'isTemp:!!(pill&&pill.classList.contains("is-temp")),'
+      + 'icon:bk?String(bk.textContent||""):"",'
+      + 'aria:bk?String(bk.getAttribute("aria-label")||""):"",'
       + 'libScene:String((libraries.find(function(l){return l.id===activeLibId;})||{}).scene)});})()')));
-    ok(mid.eff === 'conference' && mid.tag.indexOf('临时') >= 0,
-      '边界⑥ 临时切换生效且胶囊标「临时」（会话级覆盖真存在）', J(mid));
+    ok(mid.eff === 'conference' && mid.isTemp === true && mid.icon === '\u21ba',
+      '边界⑥ 临时切换生效且胶囊标临时（.scene-pill.is-temp 虚线 + 「↺」恢复钮）', J(mid));
+    ok(mid.aria === '恢复库默认场景「' + String(await P.ev(
+      'sceneLabelOf(' + J(libSceneBefore) + ')')) + '」',
+      '边界⑥「↺」钮有 aria-label（纯符号字形，读屏不读成「无名称按钮」）', J(mid.aria));
     ok(mid.libScene === libSceneBefore,
       '边界⑥ 临时切换**不写库**（libraries[].scene 保持原值）',
       '库值=' + mid.libScene + '（K 前库值=' + libSceneBefore + '，临时态 effective=' + mid.eff + '）');

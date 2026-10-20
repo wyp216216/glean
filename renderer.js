@@ -18881,7 +18881,7 @@ function undoSceneSwitch(snap) {
   applyCollapse();
 }
 
-// —— 胶囊（rail 顶部）：场景短名 + 临时态标记（虚线边框 +「临时」小字 + 内嵌「恢复」）——
+// —— 胶囊（rail 顶部）：场景短名 + 临时态标记（虚线边框 + 内嵌「↺」恢复钮）——
 function scenePillState() {
   const libScene = sceneOfLib(activeLibId);
   const scene = effectiveLibSceneKey();
@@ -18903,16 +18903,17 @@ function buildScenePill() {
   main.addEventListener('click', (e) => { e.stopPropagation(); openScenePanel(main); });
   wrap.appendChild(main);
   if (st.temp) {
-    const tag = document.createElement('span');
-    tag.className = 'scene-pill-tag';
-    tag.textContent = '临时';
-    wrap.appendChild(tag);
-    // 「恢复」= 清会话覆盖 → 回库默认。独立 <button>（button 不可嵌套 button，胶囊本体是容器 div）
+    // v3.0 外壳批次 REQ-S07：退役「临时」文字 tag（9px 字号违规 + 与胶囊字挤在 40px 竖排），
+    //   临时态语义由 .is-temp 的虚线边框独占承载；「恢复」改为与胶囊同尺寸的图标钮（↺）。
+    //   ★ 不留空壳 —— 门禁与探针已同步改判（_check_v3_scene_switch.js / _probe_final300_scene.js）。
+    // 恢复 = 清会话覆盖 → 回库默认。独立 <button>（button 不可嵌套 button，胶囊本体是容器 div）
     const back = document.createElement('button');
     back.type = 'button';
     back.className = 'scene-pill-restore';
-    back.textContent = '恢复';
+    back.textContent = '↺';
     back.title = '恢复库默认场景「' + sceneLabelOf(st.libScene) + '」';
+    // ↺ 是纯符号字形，无 aria-label 读屏会读成「无名称按钮」→ 复用 title 文案
+    back.setAttribute('aria-label', back.title);
     back.addEventListener('click', (e) => { e.stopPropagation(); restoreScene(); });
     wrap.appendChild(back);
   }

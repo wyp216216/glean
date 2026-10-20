@@ -5582,12 +5582,20 @@ body[data-reduced-motion] .bubble-item { animation-delay: 0s; }
 /* ===== v3.0 批 2（REQ-2004~2007）：场景胶囊 / 切换面板 / 切换淡入 =====
    色值一律走变量表（--line / --text / --text-dim / --accent / --motion-fast / --ease-out），零字面色值；
    减弱动效由全局闸 body[data-reduced-motion] * { animation-duration: 0s } 统一兜底。 */
-.scene-pill { width: 40px; margin: 0 0 6px; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.scene-pill { width: 40px; margin: 0 0 6px; display: flex; flex-direction: column; align-items: center; gap: 4px; }
 .scene-pill-btn { width: 40px; height: 26px; padding: 0; background: transparent; border: 1px solid var(--line); border-radius: 6px; color: var(--text-dim); font-size: 11px; line-height: 1; cursor: pointer; transition: border-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out); }
 .scene-pill-btn:hover { border-color: var(--accent); color: var(--accent); }
+/* v3.0 外壳批次（REQ-S08-③）：场景胶囊常态顶边受光（与 #bubble / 外壳卡片同一种写法）。受光是静态的，不动 transition。 */
+#scene-pill .scene-pill-btn { box-shadow: inset 0 1px 0 var(--highlight); }
+/* REQ-S08-② 同族：浮起类反馈维持「只用 --highlight/--shadow + 1px 位移」的写法，不动过渡。 */
+@media (hover: hover) and (pointer: fine) {
+  #scene-pill .scene-pill-btn:hover { box-shadow: inset 0 1px 0 var(--highlight), 0 2px 6px var(--shadow); }
+}
 .scene-pill.is-temp .scene-pill-btn { border-style: dashed; border-color: var(--accent); color: var(--accent); }
-.scene-pill-tag { font-size: 9px; line-height: 1; color: var(--accent); }
-.scene-pill-restore { padding: 0; background: transparent; border: 0; color: var(--accent); font-size: 9px; line-height: 1; cursor: pointer; text-decoration: underline; }
+.scene-pill-restore { width: 40px; height: 26px; padding: 0; display: flex; align-items: center; justify-content: center; background: transparent; border: 1px solid var(--line); border-radius: 6px; color: var(--text-dim); font-size: 15px; line-height: 1; cursor: pointer; transition: border-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out); }
+.scene-pill-restore:hover { border-color: var(--accent); color: var(--accent); }
+.scene-pill-restore:focus-visible { border-color: var(--accent); color: var(--accent); outline: 2px solid var(--accent); outline-offset: 1px; }
+.scene-pill-restore:active { transform: scale(0.97); }
 .scene-panel { display: flex; flex-direction: column; gap: 10px; }
 .scene-group-title { font-size: 12px; color: var(--text-dim); margin-bottom: 4px; }
 .scene-item { width: 100%; display: flex; align-items: center; gap: 8px; padding: 6px 8px; background: transparent; border: 1px solid var(--line); border-radius: 6px; color: var(--text); font-size: 13px; text-align: left; cursor: pointer; }

@@ -173,7 +173,7 @@ section('C. T-04 悬停差异预览：rail 一行、隐藏项不列（沙箱实�
 }
 
 // ---------- D. 临时态（T-05） ----------
-section('D. T-05 临时态：会话级变量不落 settings + .is-temp /「临时」/「恢复」');
+section('D. T-05 临时态：会话级变量不落 settings + .is-temp（虚线）+「↺」恢复钮');
 {
   const reg = region(R, WB, WE);
   const res = region(R, RB, RE);
@@ -182,9 +182,9 @@ section('D. T-05 临时态：会话级变量不落 settings + .is-temp /「临�
     '★ 临时切 = 写会话变量；非临时 = 清空（不落 settings）');
   const persistLines = R.split('\n').filter((l) => l.indexOf('persist(') >= 0 && l.indexOf('sessionSceneOverride') >= 0);
   ok(persistLines.length === 0, '★ 反向钉：sessionSceneOverride 不进任何 persist(...) 参数（会话级不落盘）', 'n=' + persistLines.length);
-  ok(/is-temp/.test(reg) && /scene-pill-tag/.test(reg) && /'临时'/.test(reg), '★ 偏离库默认时胶囊加 .is-temp +「临时」小字');
-  ok(/scene-pill-restore/.test(reg) && /'恢复'/.test(reg) && /function restoreScene\(\)/.test(reg),
-    '★ 内嵌「恢复」按钮 + restoreScene()（清会话 → 回库默认）');
+  ok(/is-temp/.test(reg) && /scene-pill-restore/.test(reg) && /'↺'/.test(reg), '★ 偏离库默认时胶囊加 .is-temp（虚线承担语义）+「↺」恢复钮');
+  ok(/scene-pill-restore/.test(reg) && /'↺'/.test(reg) && /function restoreScene\(\)/.test(reg),
+    '★ 内嵌「↺」恢复钮 + restoreScene()（清会话 → 回库默认）');
 }
 
 // ---------- E. toastAction（T-06） ----------
