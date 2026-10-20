@@ -15061,16 +15061,22 @@ btnExport.addEventListener('click', (e) => {
 //   只做「定位」——请求主进程 workbench:reveal（Windows = 资源管理器选中该文件；macOS = Finder reveal），
 //   不打开、不改写文件。★ 传「库内相对路径」rel：主进程以 activeLib 为根 + isInside/insideAnyRoot 守卫解析。
 //   失败：明确 toast（不静默），与导出/删除等其它 ctx 项的反馈口径一致。
-async function revealInFolder(rel) {
+//   ★ v3.0 外壳批次（REQ-S01）：同一函数**兼收目录** —— rel 指向目录时主进程走 openPath 分支把它打开成窗口。
+//     渲染层**不判 kind**：是否目录由主进程 statSync 定夺（唯一真源），渲染层只负责把 rel 递过去 + 报错。
+//     这样文件夹右键项与文件右键项共用一条调用链，不存在「第二套打开逻辑」。
+//   ★ 失败文案对目录要说得像目录（「打开文件夹位置失败」而不是「打开所在文件夹失败」），故接受 opts.label。
+async function revealInFolder(rel, opts) {
   if (!rel) return;
+  const isDirItem = !!(opts && opts.isDir);
+  const failPrefix = isDirItem ? '打开文件夹位置失败：' : '打开所在文件夹失败：';
   if (!window.api || typeof window.api.workbenchReveal !== 'function') {
-    toast('当前环境不支持「打开所在文件夹」', true);
+    toast('当前环境不支持' + (isDirItem ? '「打开文件夹位置」' : '「打开所在文件夹」'), true);
     return;
   }
   let res = null;
   try { res = await window.api.workbenchReveal({ rel }); } catch (_) { res = null; }
   if (!res || !res.ok) {
-    toast('打开所在文件夹失败：' + ((res && (res.message || res.error)) || '未知错误'), true);
+    toast(failPrefix + ((res && (res.message || res.error)) || '未知错误'), true);
   }
 }
 
@@ -15179,6 +15185,15 @@ function showCtxMenu(x, y, node) {
     if (isOfficeEnabled(activeLibId)) {
       addCtxItem('导入 Office 文档…', () => importOfficeByDialog(node.rel));
     }
+    /* V3_S01_DIRCTX_REVEAL_BEGIN */
+    // v3.0 外壳批次（REQ-S01 / 反馈 #1）：文件夹右键补「打开文件夹位置」。
+    //   ★ 位置：紧贴「新建…」组之后、重命名之前 —— 与文件分支的「打开所在文件夹」位置契约对称
+    //     （文件分支是「打开」之后紧跟定位项；两端都是「先内容动作、再系统位置动作、最后改名」）。
+    //   ★ 文案用「打开文件夹位置」而不是照抄文件分支的「打开所在文件夹」：文件的语义是「去父目录里定位我」，
+    //     文件夹的语义是「把这个文件夹本身打开」——两个不同动作给同名文案，用户会以为行为一样。
+    //   ★ 同一条调用链：revealInFolder(node.rel, { isDir:true })，不新写打开逻辑、不新增 IPC。
+    addCtxItem('打开文件夹位置', () => revealInFolder(node.rel, { isDir: true }));
+    /* V3_S01_DIRCTX_REVEAL_END */
     addCtxItem('重命名', () => renameEntry(node.rel, node.name));
   } else if (node.rel) {
     addCtxItem('打开', () => openFile(node.rel));

@@ -492,9 +492,38 @@ function register(ipcMain, ctx) {
     }
     let isFile = false;
     try { isFile = fs.existsSync(abs) && fs.statSync(abs).isFile(); } catch { isFile = false; }
-    if (!isFile) return failObj(E.FILE_NOT_FOUND, 'FILE_NOT_FOUND', '文件不存在');
+    /* V3_S01_REVEAL_DIR_BEGIN */
+    // v3.0 外壳批次（REQ-S01 / 反馈 #1）：目录也要能「打开文件夹位置」。
+    //   ★ 为什么必须在**既有通道内**加分支，不开新通道：main.js 的 `ipcMain.handle(` 计数有硬门禁 33
+    //     （_check_v219_b6.js A1），新开通道会同时动 33 与 workbench 8 通道两个钉子，收益为零。
+    //   ★ 语义分工（不混用）：
+    //     文件 → shell.showItemInFolder(abs)：资源管理器**选中**该文件（Windows）/ Finder reveal（macOS）。
+    //     目录 → shell.openPath(abs)       ：把该目录**打开**成窗口。
+    //     反例：openPath(目录) 对「定位文件」是错语义（不选中只打开父目录）；
+    //          定位 API 对目录的跨平台行为不一致（部分实现打开父目录并选中子目录，部分返回空串不报错，
+    //          用户看不到任何反应）→ 故目录一律 openPath，文件一律定位 API，另加反向钉防混用。
+    //   ★ 安全：openPath 只接受路径，不接受参数也不经 shell 解释器，但**仍必须过上面同一套
+    //     isInside + insideAnyRoot 双守卫**（本分支在守卫之后，abs 已可信）——绝不因为「是目录」就放宽。
+    //     openPath 返回 string：'' = 成功，非空 = 系统错误文案（需 redact 后回传，不泄漏绝对路径细节）。
+    let isDir = false;
+    try { isDir = fs.existsSync(abs) && fs.statSync(abs).isDirectory(); } catch { isDir = false; }
+    if (!isFile && !isDir) return failObj(E.FILE_NOT_FOUND, 'FILE_NOT_FOUND', '文件或文件夹不存在');
     const sh = ctx.shell;
-    if (!sh || typeof sh.showItemInFolder !== 'function') {
+    if (!sh) return failObj(E.UNKNOWN, 'NO_SHELL', '当前环境不支持打开位置');
+    if (isDir) {
+      if (typeof sh.openPath !== 'function') return failObj(E.UNKNOWN, 'NO_SHELL', '当前环境不支持打开文件夹');
+      let errMsg = '';
+      try { errMsg = sh.openPath(abs); } catch (e) {
+        return failObj(E.LOCAL_IO, 'LOCAL_IO', redactSecrets((e && e.message) || '打开文件夹失败'));
+      }
+      // openPath 约定：成功 resolve ''；失败 resolve 一段错误说明（**不 reject**）→ 必须显式判空串。
+      if (typeof errMsg === 'string' && errMsg) {
+        return failObj(E.LOCAL_IO, 'LOCAL_IO', redactSecrets(errMsg));
+      }
+      return okObj({ kind: 'dir' });
+    }
+    /* V3_S01_REVEAL_DIR_END */
+    if (typeof sh.showItemInFolder !== 'function') {
       return failObj(E.UNKNOWN, 'NO_SHELL', '当前环境不支持定位文件');
     }
     try { sh.showItemInFolder(abs); } catch (e) {

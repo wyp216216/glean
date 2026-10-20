@@ -6,6 +6,8 @@
  *   B  preload.js 暴露 workbenchReveal → 'workbench:reveal'
  *   C  renderer.js 文档右键分支含「打开所在文件夹」项（走 revealInFolder）
  *   D  #doc-peek 文档圆标条目补 contextmenu 接线（照 #list .item 范式）
+ *   C2 v3.0 外壳批次 REQ-S01：workbench:reveal 支持目录（openPath 分支，不开新通道）
+ *      + 文件夹右键「打开文件夹位置」项（与文件分支共用 revealInFolder 调用链）
  *   E  「N 通道」注释计数同步为 8（本仓纪律：注释计数与实际不符 = 谎报）
  *   F  模块内不 require('electron')（依赖一律 ctx 注入；shell 由 workbenchCtx 注入）
  *   Z  有牙自证（原样 PASS / 变异 FAIL，repAll 全局替换）
@@ -58,6 +60,30 @@ const B_DOCCTX = '/* V219_B6_DOCCTX_REVEAL_BEGIN */';
 const E_DOCCTX = '/* V219_B6_DOCCTX_REVEAL_END */';
 const B_PEEK = '/* V219_B6_DOCPEEK_CTX_BEGIN */';
 const E_PEEK = '/* V219_B6_DOCPEEK_CTX_END */';
+// v3.0 外壳批次（REQ-S01）：workbench:reveal 的「目录分支」标记区
+const B_S01 = '/* V3_S01_REVEAL_DIR_BEGIN */';
+const E_S01 = '/* V3_S01_REVEAL_DIR_END */';
+const B_DIRCTX = '/* V3_S01_DIRCTX_REVEAL_BEGIN */';
+const E_DIRCTX = '/* V3_S01_DIRCTX_REVEAL_END */';
+// ★ REQ-S01 专用：把「workbench:reveal 的 handler 体」切片出来，锚点必须带 workbench 前缀区分。
+//   为什么不能用裸串 `if (!isInside(lib.path, abs))` 当即锚：workbench/index.js 里那行同样出现在
+//   其它通道的守卫里（实测 iGuard 命中的不是 reveal 体），裸串定位会**跨通道误判**顺序。
+function revealBody(src) {
+  const i = src.indexOf("ipcMain.handle('workbench:reveal'");
+  if (i < 0) return '';
+  const j = src.indexOf('/* V219_B6_REVEAL_END */', i);
+  return src.slice(i, j < 0 ? src.length : j);
+}
+// 返回「双守卫（isInside + insideAnyRoot）在 reveal 体内全部结束」的相对下标；缺任一 → -1
+function guardIdxInReveal(src) {
+  const s = typeof src === 'string' ? src : WB;
+  const body = codeOnly(revealBody(s));
+  const a = body.indexOf('if (!isInside(lib.path, abs)) return failObj(E.PATH_ESCAPE');
+  const b = body.indexOf('if (!insideAnyRoot(ctx, abs)) return failObj(E.PATH_ESCAPE');
+  if (a < 0 || b < a) return -1;
+  return b;
+}
+function idxInReveal(mark) { return revealBody(WB).indexOf(mark); }
 
 console.log('===== v2.19 B批2 门禁：B6 右击文档「打开所在文件夹」=====');
 
@@ -120,6 +146,50 @@ section('D. #doc-peek 圆标条目补 contextmenu（需求 §6.3 点名）');
   ok(/showCtxMenu\(/.test(seg), 'D3 ★ 标记区调 showCtxMenu(x, y, node)');
   ok(/kind:\s*'file'/.test(seg) && /rel:\s*it\.file/.test(seg),
     'D4 ★ 菜单入参照 #list .item 范式 { kind:\'file\', rel: it.file, … }');
+}
+
+/* ==========================================================================
+ * C2. v3.0 外壳批次 REQ-S01：workbench:reveal 支持目录（既有通道内分支，不开新通道）
+ * ========================================================================== */
+section('C2. workbench:reveal 目录分支（REQ-S01 / 反馈 #1「打开文件夹位置」）');
+{
+  const seg = sliceMark(WB, B_S01, E_S01);
+  ok(seg.length > 0, 'C2-1 ★ 目录分支标记区存在（V3_S01_REVEAL_DIR_BEGIN/END）');
+  ok(/isDirectory\(\)/.test(seg), 'C2-2 ★ 用 fs.statSync(abs).isDirectory() 判目录（不是靠 rel 后缀猜）');
+  ok(/sh\.openPath\(\s*abs\s*\)/.test(seg), 'C2-3 ★ 目录走 shell.openPath(abs)（不是 showItemInFolder）');
+  // ★ 语义分工反向钉：文件仍走定位 API；目录分支**代码**内不得出现该 API（说明里提到方法名不算违规）
+  ok(/showItemInFolder/.test(sliceMark(WB, B_REVEAL, E_REVEAL)),
+    'C2-4a ★ 文件分支仍走 showItemInFolder（不能在改目录时把文件语义一起改掉）');
+  ok(!/showItemInFolder/.test(codeOnly(seg)),
+    'C2-4b ★ 反向钉：目录分支**代码**内零 showItemInFolder（语义不得混用；注释说明不计）');
+  // ★ openPath 返回 '' = 成功，非空 = 错误文案 → 必须显式判空串（漏判会把失败报成成功）
+  ok(/errMsg/.test(seg) && /typeof errMsg === 'string' && errMsg/.test(seg),
+    'C2-5 ★ 判 openPath 返回值：成功是空串，非空串才是失败（漏判 = 静默假成功）');
+  // ★ 安全：目录分支不得绕过双守卫 —— 必须以**本通道 handler 体内**的守卫为锚（文件另有同款字符串）
+  ok(guardIdxInReveal() > -1 && idxInReveal(B_S01) > guardIdxInReveal(),
+    'C2-6 ★ 目录分支位于 isInside + insideAnyRoot 双守卫**之后**（openPath 不放宽守卫）');
+  // ★ 不开新通道：workbench 侧 handle 计数仍 === 8（A2 已钉，这里再钉一次防「顺手新开一条」）
+  ok((WB.match(/ipcMain\.handle\('workbench:/g) || []).length === 8,
+    'C2-7 ★ 反向钉：workbench 通道计数仍 === 8（目录走既有通道内分支，零新通道）');
+  // —— 渲染层：文件夹右键菜单项（REQ-S01 的第二半，主进程有能力还要有入口） ——
+  const segDir = sliceMark(R, B_DIRCTX, E_DIRCTX);
+  ok(segDir.length > 0, 'C2-8 ★ 文件夹右键项标记区存在（V3_S01_DIRCTX_REVEAL_BEGIN/END）');
+  ok(segDir.indexOf('打开文件夹位置') >= 0, 'C2-9 ★ 文件夹右键含「打开文件夹位置」（文案与文件分支区分）');
+  ok(/revealInFolder\(\s*node\.rel\s*,\s*\{\s*isDir:\s*true\s*\}\s*\)/.test(segDir),
+    'C2-10 ★ 走同一条 revealInFolder(node.rel, {isDir:true}) 调用链（不新写打开逻辑）');
+  // ★ 位置契约：必须落在 node.kind === 'dir' 分支内、且在该分支的「重命名」之前。
+  //   ★ 定位用**首个** dir 分支 + 从它起找重命名 —— 不能全局 indexOf('打开文件夹位置')：
+  //     revealInFolder 的注释里也提到该文案（在 showCtxMenu 之前），全局搜会命中注释、把顺序判反（实测踩到）。
+  {
+    const C = codeOnly(R);
+    const dirAt = C.indexOf("} else if (node.kind === 'dir') {");
+    const branchEnd = C.indexOf("} else if (node.rel) {", dirAt);
+    const segCodeAt = (dirAt < 0) ? -1 : C.indexOf('打开文件夹位置', dirAt);
+    const renameAfter = (dirAt < 0) ? -1 : C.indexOf("addCtxItem('重命名', () => renameEntry(node.rel, node.name));", dirAt);
+    ok(dirAt > 0 && branchEnd > dirAt && segCodeAt > dirAt && segCodeAt < branchEnd
+      && renameAfter > segCodeAt,
+      'C2-11 ★ 位置：在 dir 分支内、位于「重命名」之前（与文件分支位置契约对称）');
+  }
 }
 
 /* ==========================================================================
@@ -192,6 +262,52 @@ section('Z. 有牙自证（原样 PASS / 变异 FAIL）');
   hasTeeth('E 通道注释计数 = 8',
     (src) => src.indexOf('（8 条通道全在本模块内 register）') >= 0,
     WB, repAll(WB, '（8 条通道全在本模块内 register）', '（7 条通道全在本模块内 register）'));
+  // C2 牙：目录分支改回 showItemInFolder → 「目录走 openPath」翻红
+  hasTeeth('C2 目录走 openPath',
+    (src) => /sh\.openPath\(\s*abs\s*\)/.test(sliceMark(src, B_S01, E_S01)),
+    WB, repAll(WB, 'sh.openPath(abs)', 'sh.showItemInFolder(abs)'));
+  // C2 牙：删掉空串判定 → 「判 openPath 返回值」翻红
+  hasTeeth('C2 openPath 返回空串即成功',
+    (src) => /typeof errMsg === 'string' && errMsg/.test(sliceMark(src, B_S01, E_S01)),
+    WB, repAll(WB, 'typeof errMsg === \'string\' && errMsg', 'false'));
+  // C2 牙：目录分支上移到双守卫之前 → 「守卫之后」翻红
+  hasTeeth('C2 目录分支在双守卫之后',
+    (src) => guardIdxInReveal(src) > -1 && revealBody(src).indexOf(B_S01) > guardIdxInReveal(src),
+    WB, (() => {
+      // 变异：把目录分支整体搬到 isInside 之前（模拟「顺手提前 return」的放行式改动）
+      const seg = sliceMark(WB, B_S01, E_S01);
+      const body = revealBody(WB);
+      const anchor = 'if (!isInside(lib.path, abs)) return failObj(E.PATH_ESCAPE';
+      const at = body.indexOf(anchor);
+      if (at < 0) return WB;
+      const mutatedBody = repAll(body, seg, '') ;
+      const at2 = mutatedBody.indexOf(anchor);
+      const newBody = mutatedBody.slice(0, at2) + seg + '\n      ' + mutatedBody.slice(at2);
+      return repAll(WB, body, newBody);
+    })());
+  // C2 牙：把文件分支那**一处**调用换掉 → 翻红。
+  //   ★ 不用 repAll：workbench 内 showItemInFolder 只此一处，repAll 与首处替换等价 → 牙形同虚设（实测踩到）。
+  //   ★ 谓词限定 reveal 体内定位 API 调用**行**，且要求目录分支（openPath 调用行）与它并存。
+  hasTeeth('C2 文件分支仍走定位 API',
+    (src) => /sh\.showItemInFolder\(abs\);/.test(revealBody(src))
+      && /sh\.openPath\(abs\);/.test(revealBody(src)),
+    WB, repAll(WB, 'sh.showItemInFolder(abs);', 'sh.openPath(abs);'));
+  // C2 牙：删掉文件夹右键项 → 「文件夹右键含打开文件夹位置」翻红
+  hasTeeth('C2 文件夹右键项存在',
+    (src) => sliceMark(src, B_DIRCTX, E_DIRCTX).indexOf('打开文件夹位置') >= 0,
+    R, (src) => {
+      const seg = sliceMark(src, B_DIRCTX, E_DIRCTX);
+      return src.replace(seg, repAll(seg, '打开文件夹位置', '在资源管理器中显示'));
+    });
+  // C2 牙：isDir 标记丢掉（目录项退化成走文件语义）→ 「isDir:true 调用链」翻红
+  //   ★ 变异必须限定在**目录项标记区内**替换：文件分支有同款 `revealInFolder(node.rel)` 形态，
+  //     全局 repAll 会把文件分支那一处也改掉 → 牙形同虚设（实测 pristine=true mutated=true 抓到）。
+  hasTeeth('C2 目录项带 isDir 标记',
+    (src) => /revealInFolder\(\s*node\.rel\s*,\s*\{\s*isDir:\s*true\s*\}\s*\)/.test(sliceMark(src, B_DIRCTX, E_DIRCTX)),
+    R, (src) => {
+      const seg = sliceMark(src, B_DIRCTX, E_DIRCTX);
+      return src.replace(seg, repAll(seg, 'revealInFolder(node.rel, { isDir: true })', 'revealInFolder(node.rel)'));
+    });
 }
 
 // ---------- 收尾 ----------
