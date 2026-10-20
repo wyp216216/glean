@@ -41,21 +41,23 @@ function hasTeeth(name, fn, file, mutation) {
 }
 
 // ---------- W1 场景弹窗：预览行常显，hover 切换零残留 ----------
-// ★ 走查批次九教训：这个弹窗里有**两处**预览行创建（内置场景循环 + 自建场景循环），
-//   上一轮只改到后者 → 用户依旧看到跳动。谓词必须同时钉两处 + 全函数零 hover 联动。
-hasTeeth('W1 弹窗内两处预览行都常显（内置 + 自建）',
+// ★ 走查批次九教训：同类预览行创建曾有**三处**（openScenePanel 内置循环 / 自建循环 /
+//   guideNewLibraryScene 建库引导）——前两轮各漏一处，用户连报三次。
+//   批次九裁决「新库默认日常、不弹引导」→ guideNewLibraryScene 整函数删除，现役仅剩两处。
+hasTeeth('W1 弹窗内两处预览行都常显（内置 + 自建），全仓无第三处',
   (s) => {
+    const made = (s.match(/scene-item-preview/g) || []).length;
     const seg = between(s, 'function openScenePanel(', 'async function runSceneExport');
-    const made = (seg.match(/scene-item-preview/g) || []).length;
     return made === 2
       && (seg.match(/mouseenter/g) || []).length === 0
       && (seg.match(/mouseleave/g) || []).length === 0
       && (seg.match(/preview\.classList/g) || []).length === 0
-      && seg.indexOf("'scene-item-preview hidden'") < 0;
+      && s.indexOf("'scene-item-preview hidden'") < 0
+      && s.indexOf('guideNewLibraryScene') < 0;
   },
   REN,
-  () => mut(REN, "const preview = document.createElement('div');\n      preview.className = 'scene-item-preview';",
-    "const preview = document.createElement('div');\n      preview.className = 'scene-item-preview hidden';"));
+  () => mut(REN, "preview.className = 'scene-item-preview';\n      preview.textContent = sceneRailPreviewLine(s.key);",
+    "preview.className = 'scene-item-preview hidden';\n      preview.textContent = sceneRailPreviewLine(s.key);"));
 hasTeeth('W1 CSS 无 visibility 切换规则（常显）',
   (s) => {
     const seg = between(s, '.scene-item-preview {', '.scene-set-default');
@@ -149,6 +151,29 @@ hasTeeth('W4 renderCurrent 收尾重算阅读态（开关文档即更新顶栏�
   },
   REN,
   () => mut(REN, '  syncReaderChrome();\n}', '}'));
+
+// ---------- W5 新库默认「日常记录」直接接管（不弹引导） ----------
+hasTeeth('W5 建库成功 → scene=daily + sceneDeclared=true 落库',
+  (s) => {
+    const seg = between(s, 'V3_S10_NEWLIB_SCENE_GUIDE_CALL_BEGIN', 'V3_S10_NEWLIB_SCENE_GUIDE_CALL_END');
+    return seg.indexOf("lib.scene = 'daily';") >= 0
+      && seg.indexOf('lib.sceneDeclared = true;') >= 0
+      && seg.indexOf("scene: 'daily', sceneDeclared: true") >= 0
+      && seg.indexOf('guideNewLibraryScene') < 0;
+  },
+  REN,
+  () => mut(REN, "lib.scene = 'daily';", "lib.scene = 'write';"));
+
+// ---------- W6 切场景后类型筛选回落场景默认（不展现其他场景的文档） ----------
+hasTeeth('W6 applyScene 清类型记忆 → syncTagSelection 走场景默认',
+  (s) => {
+    const seg = between(s, 'applySceneCollapse(activeLibId);', 'document.body.classList.add');
+    return seg.indexOf('delete m2[activeLibId];') >= 0
+      && seg.indexOf("currentType = '';") >= 0
+      && seg.indexOf('persist({ tagSelection: m2 })') >= 0;
+  },
+  REN,
+  () => mut(REN, 'delete m2[activeLibId];', 'settings.tagSelection = m2;'));
 
 console.log('v3.1 走查批次八门禁：' + pass + ' 通过 / ' + fail + ' 失败');
 for (const n of notes) console.log(n);

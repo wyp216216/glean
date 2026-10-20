@@ -6679,3 +6679,9 @@ body:not(.sidebar-rail) #shell-row > .activity-rail { margin-right: calc(-1 * va
   position: relative; z-index: 1; } /* 与 #empty-state/#content 同族：压在 #bg-layer（z0）之上 */
 #reader > #studio-body .studio-cards.grid { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
 #reader > #studio-body .studio-empty { max-width: 560px; }
+
+/* ===== v3.1 走查批次九（#4）：目录树选中块与相邻行贴太紧（用户原话「贴的太紧了，有点丑」）=====
+   .node 行 padding 5px 8px 且零纵向外距 → .active 的 accent 底与上下行严丝合缝。
+   另起同选择器追加（不动上方被门禁逐字钉住的块），行间留 2px 呼吸位。 */
+#tree .node { margin-top: 2px; margin-bottom: 2px; }
+#tree .node.active { box-shadow: 0 1px 4px color-mix(in srgb, var(--accent) 35%, transparent); }

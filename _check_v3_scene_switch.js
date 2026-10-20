@@ -164,8 +164,9 @@ section('B. T-04 切换面板：openModal 外壳 + 三族视觉分组（禁造�
 section('C. T-04 悬停差异预览：rail 一行、隐藏项不列（沙箱实跑）');
 {
   const reg = region(R, WB, WE);
-  ok(/scene-item-preview/.test(reg) && /mouseenter/.test(reg) && /mouseleave/.test(reg),
-    '★ 面板项悬停显示/移出隐藏预览行');
+  // v3.1 走查批次九重基线：悬停显隐整体退役（用户三次反馈「弹窗尺寸变来变去」）→ 预览行**常显**。
+  ok(/scene-item-preview/.test(reg) && /mouseenter/.test(reg) === false && /mouseleave/.test(reg) === false,
+    '★ 面板项预览行常显（零 hover 显隐联动 —— 批次九裁决，原「悬停显示/移出隐藏」退役）');
   ok(/'rail：'/.test(reg) && /join\(' · '\)/.test(reg), "★ 预览格式 = `rail：A · B · …`（间隔 · ）");
   const X = makeSwitchSandbox(R, { RAIL_TABS: TABS8, settings: { sideTab: 'docs', theme: 'paper' }, libraries: [], activeLibId: null });
   ok(X && X.sceneRailPreviewLine('daily') === 'rail：日记 · 摘抄 · 待办 · 文档 · 搜索 · 最近 · AI',
