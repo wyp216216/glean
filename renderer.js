@@ -8423,6 +8423,9 @@ function hideOverview() {
     emptyEl.style.display = '';
   }
   syncStudioMain(); // v3.1 走查批次八（#2/#3）：开/关文档后主区详情 ↔ 文档即时交接
+  // v3.1 走查批次九：阅读态零 chrome 的判据加了「必须真的在阅读一篇文档」（readerClean 内 currentRel），
+  //   那么「打开/关闭文档」就成了它的状态源之一 —— 每次裁决后重算一次，否则顶栏收起态会滞后一拍。
+  syncReaderChrome();
 }
 
 async function ovRender(type) {
@@ -16161,7 +16164,10 @@ function typewriterTick() {
 // ===== 无干扰模式（02 §3.2.3）=====
 let zenHideTimer = null;
 // v2.16 M4-1b：阅读态零 chrome（与 zen 共用 #zen-hotzone / #zen-bar，但独立态、**不写 settings.zen**）
-function readerClean() { return !isWritable(); }
+// ★ 走查批次九（真缺陷）：原判据只有 !isWritable()，于是「没加库 / 没打开文档」也被当成阅读态 →
+//   顶栏整条收起（含「＋库」），新用户被锁死在空界面里（用户原话：「没有文件和文件夹要怎么添加」）。
+//   语义修正：阅读态零 chrome 只对**真的在阅读一篇文档**成立 → 必须 currentRel 非空。
+function readerClean() { return !isWritable() && !!currentRel; }
 
 function syncReaderChrome() {
   const on = readerClean();
@@ -20695,10 +20701,10 @@ function openScenePanel(anchor) {
       row.appendChild(name);
       // 悬停差异预览（D-69）：rail 一行、隐藏项不列 —— 切之前就能预期界面会变成什么样
       const preview = document.createElement('div');
-      preview.className = 'scene-item-preview hidden';
+      preview.className = 'scene-item-preview';
       preview.textContent = sceneRailPreviewLine(s.key);
-      row.addEventListener('mouseenter', () => preview.classList.remove('hidden'));
-      row.addEventListener('mouseleave', () => preview.classList.add('hidden'));
+      // ★ 走查批次九：内置场景这段（上一轮误改到「自建场景」那段，真正在用的是这里）
+      //   预览行改为**常显**：任何 hover 切换（display / visibility）都会让弹窗观感「总在动」。
       row.addEventListener('click', () => {
         closeModal(true);
         applyScene(s.key, { temp: true }); // 面板内选择 = 临时切（T-05）；「设为默认」才写库

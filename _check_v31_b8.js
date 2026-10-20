@@ -41,17 +41,21 @@ function hasTeeth(name, fn, file, mutation) {
 }
 
 // ---------- W1 场景弹窗：预览行常显，hover 切换零残留 ----------
-hasTeeth('W1 预览行常显（无 mouseenter/mouseleave 切换）',
+// ★ 走查批次九教训：这个弹窗里有**两处**预览行创建（内置场景循环 + 自建场景循环），
+//   上一轮只改到后者 → 用户依旧看到跳动。谓词必须同时钉两处 + 全函数零 hover 联动。
+hasTeeth('W1 弹窗内两处预览行都常显（内置 + 自建）',
   (s) => {
-    const seg = between(s, "preview.className = 'scene-item-preview';", 'itemWrap.appendChild(preview)');
-    return seg.indexOf("sceneRailPreviewLine(s.key)") >= 0
-      && seg.indexOf('mouseenter') < 0
-      && seg.indexOf('mouseleave') < 0
-      && seg.indexOf("classList.add('show')") < 0
-      && seg.indexOf("classList.add('hidden')") < 0;
+    const seg = between(s, 'function openScenePanel(', 'async function runSceneExport');
+    const made = (seg.match(/scene-item-preview/g) || []).length;
+    return made === 2
+      && (seg.match(/mouseenter/g) || []).length === 0
+      && (seg.match(/mouseleave/g) || []).length === 0
+      && (seg.match(/preview\.classList/g) || []).length === 0
+      && seg.indexOf("'scene-item-preview hidden'") < 0;
   },
   REN,
-  () => mut(REN, "preview.className = 'scene-item-preview';", "preview.className = 'scene-item-preview hidden';"));
+  () => mut(REN, "const preview = document.createElement('div');\n      preview.className = 'scene-item-preview';",
+    "const preview = document.createElement('div');\n      preview.className = 'scene-item-preview hidden';"));
 hasTeeth('W1 CSS 无 visibility 切换规则（常显）',
   (s) => {
     const seg = between(s, '.scene-item-preview {', '.scene-set-default');
@@ -131,6 +135,20 @@ hasTeeth('W3 合体卡分界仍由 sidebar border-left 承担（批次六契约�
   },
   CSS,
   () => mut(CSS, 'border-left: 1px solid color-mix(in srgb, var(--line) 62%, var(--text-dim));', 'border-left: none;'));
+
+// ---------- W4 空库不被当成阅读态（顶栏连「＋库」被收起 = 新用户锁死） ----------
+hasTeeth('W4 readerClean 判据含 currentRel（真的在阅读才收顶栏）',
+  (s) => s.indexOf('function readerClean() { return !isWritable() && !!currentRel; }') >= 0,
+  REN,
+  () => mut(REN, 'function readerClean() { return !isWritable() && !!currentRel; }',
+    'function readerClean() { return !isWritable(); }'));
+hasTeeth('W4 renderCurrent 收尾重算阅读态（开关文档即更新顶栏）',
+  (s) => {
+    const seg = between(s, 'syncStudioMain(); // v3.1 走查批次八（#2/#3）：开/关文档后主区详情', '}');
+    return seg.indexOf('syncReaderChrome();') >= 0;
+  },
+  REN,
+  () => mut(REN, '  syncReaderChrome();\n}', '}'));
 
 console.log('v3.1 走查批次八门禁：' + pass + ' 通过 / ' + fail + ' 失败');
 for (const n of notes) console.log(n);

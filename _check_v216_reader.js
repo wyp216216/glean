@@ -139,9 +139,14 @@ ok(!/el\('zen-edit'\)\.addEventListener\('click', \(\) => setMode\(/.test(RNC),
   'B13 ★ #zen-edit 未直调 setMode（绕过 modeInFlight 会破坏模式互斥）');
 ok(UPD.indexOf("el('zen-edit')") >= 0 && /toggle\('hidden', !\(readerClean\(\) && !zenActive\(\)\)\)/.test(UPD),
   'B14 ★ updateZenBar() 按态显隐 #zen-edit（仅在阅读态零 chrome 显示）');
-hasTeeth('B1 readerClean 派生自谓词',
-  (src) => fnBody(src, 'readerClean').indexOf("!isWritable()") >= 0,
-  R, R.replace("function readerClean() { return !isWritable(); }", 'function readerClean() { return true; }'));
+// v3.1 走查批次九重基线：判据从「仅 !isWritable()」强化为「!isWritable() && 真的在阅读一篇文档」——
+//   原实现把「空库 / 未打开文档」也当阅读态，顶栏连「＋库」一起收起（新用户锁死，实测踩到）。
+hasTeeth('B1 readerClean 派生自谓词（含 currentRel 守卫）',
+  (src) => {
+    const rc = fnBody(src, 'readerClean');
+    return rc.indexOf('!isWritable()') >= 0 && rc.indexOf('!currentRel') >= 0;
+  },
+  R, R.replace("function readerClean() { return !isWritable() && !!currentRel; }", 'function readerClean() { return true; }'));
 hasTeeth('B5 showZenBar 守卫放宽',
   (src) => fnBody(src, 'showZenBar').indexOf('if (!zenActive() && !readerClean()) return;') >= 0,
   R, R.replace('if (!zenActive() && !readerClean()) return;', 'if (!zenActive()) return;'));

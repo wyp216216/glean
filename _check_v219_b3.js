@@ -136,8 +136,9 @@ section('S2. 改名 read → preview（step2 · 文档模式域）');
 {
   ok(/let settings = \{[^}]*\bmode: 'preview'/.test(R), 'S2-0 settings 默认 mode = \'preview\'');
   ok(/let mode = 'preview';/.test(R), 'S2-1 初始 mode = \'preview\'');
-  ok(/function readerClean\(\) \{ return !isWritable\(\); \}/.test(R),
-    'S2-2 ★ readerClean() 判 !isWritable()（step3 起走具名谓词）');
+  // v3.1 走查批次九重基线：加 currentRel 守卫（空库/未开文档不再算阅读态，顶栏「＋库」必须可达）
+  ok(/function readerClean\(\) \{ return !isWritable\(\) && !!currentRel; \}/.test(R),
+    'S2-2 ★ readerClean() 判 !isWritable() 且真的在阅读（currentRel 守卫）');
   ok(/mode = normalizeMode\(settings\.mode\)/.test(R),
     'S2-3 启动归一 mode = normalizeMode(settings.mode)（step3 收敛进归一骨架；旧值 read 落入 preview）');
   ok(/<div id="mode-seg" class="mode-seg" data-mode="preview"/.test(H),
@@ -258,9 +259,9 @@ section('Z. 有牙自证（原样 PASS / 变异 FAIL）');
   }
 
   // step2：改名后文档域零裸 read
-  hasTeeth('S2-2 readerClean 派生自谓词',
-    (src) => /function readerClean\(\) \{ return !isWritable\(\); \}/.test(src),
-    R, repAll(R, "function readerClean() { return !isWritable(); }", "function readerClean() { return true; }"));
+  hasTeeth('S2-2 readerClean 派生自谓词（含 currentRel 守卫）',
+    (src) => /function readerClean\(\) \{ return !isWritable\(\) && !!currentRel; \}/.test(src),
+    R, repAll(R, "function readerClean() { return !isWritable() && !!currentRel; }", "function readerClean() { return true; }"));
   hasTeeth('S2-5 文档域零裸 read',
     (src) => docReadLeft(src) === 0,
     R, repAll(R, "mode: 'preview'", "mode: 'read'"));
