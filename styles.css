@@ -766,7 +766,11 @@ body.topbar-secondary-folded #btn-topbar-fold .fold-ico { transform: scaleX(-1);
 .node:hover { background: var(--accent-soft); }
 .node.active { background: var(--accent); color: var(--on-accent); }
 .node.active .caret { color: color-mix(in srgb, var(--on-accent) 70%, transparent); }
-.node .caret { width: 12px; flex: none; color: var(--text-dim); font-size: 10px; }
+/* ★ text-align:center（S-1 返工）：盒宽固定 12px，但里面轮换三种字形 ——
+     '·'(U+00B7) / '▸'(U+25B8) / '▾'(U+25BE)，10px 下三者的前进宽度并不相同。
+     此前无 text-align（默认 left）→ 三个字形都从盒子左沿起排，箭头与中点各自偏一截，
+     展开/收起切换时还有 1~2px 横向抖动。居中后字形在 12px 盒里对齐，切换不跳。 */
+.node .caret { width: 12px; flex: none; color: var(--text-dim); font-size: 10px; text-align: center; }
 .node .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .node.dir .name { font-weight: 600; }
 .node.drop-target { outline: 1px dashed var(--accent); background: var(--accent-soft); }
@@ -810,19 +814,27 @@ body.topbar-secondary-folded #btn-topbar-fold .fold-ico { transform: scaleX(-1);
    ★ 色值/尺寸一律走变量表（02 §5.2）；.ro 是只读强调，用 --text-dim 压一档（不引新色）。 */
 .dir-mark {
   flex: none;
-  width: 14px;
-  height: 14px;          /* 与 .node-ext 的 line-height:15px 视觉齐平（14+1 边框感） */
-  display: inline-flex;  /* 换 SVG 后要容器居中，emoji 时代的 text-align 对 svg 不生效 */
+  /* 16×16：svg 15px 在其中居中，四边各留 0.5px。
+     ★ 上一版是 14 容器放 13 svg（各留 0.5px，等于顶格，容器没起作用）—— 尺寸定稿见 S-1 返工。
+     ★ 这个盒宽是**两行左对齐的契约值**：文件夹行与文件行都用它，改它会同时影响两者，
+       所以门禁 _check_v27 S03-16 钉住 dir 分支与 file 分支的前置链结构一致。 */
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  /* 与 .caret 同宽感：让文件夹的「图标 + 箭头」两枚前导不把标题推得太远 */
   opacity: 0.85;
 }
-/* folder 图标（icons.js 'folder'）：stroke 用 currentColor → active 行反色自动跟随，
-   不再像 emoji 那样在 --accent 底上留一块黄褐色（S-1 的设计理由） */
+/* 行首类型图标（icons.js 'folder' / 'file'）：stroke 用 currentColor → active 行反色自动跟随，
+   不再像 emoji 那样在 --accent 底上留一块黄褐色。
+   ★ 尺寸 15px 是算过的，不是随手放大：内联 svg 的 stroke-width:1.6 是按 viewBox 24 定标的，
+     缩到 size px 时实际线宽 = 1.6 * size / 24：
+       13px → 0.87px（亚像素，浏览器四舍五入后发虚）
+       15px → 1.00px（整数，屏幕最锐利）
+     同时 15px 的视觉宽度 = 15*(20/24) ≈ 12.5px 的框体、约 9px 的字形宽，与 13px 名字的 x-height 相配。 */
 .dir-mark svg {
-  width: 13px;
-  height: 13px;
+  width: 15px;
+  height: 15px;
   display: block;
 }
 .node-ext {

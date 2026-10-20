@@ -446,6 +446,41 @@ console.log('\n--- v3.0 外壳批次 REQ-S03：标签类型 + 交互双层区分
     ok(/\.dir-mark svg \{/.test(S) && /\.node\.dir\.active \.dir-mark svg/.test(S),
       'S03-14 ★ CSS 给 .dir-mark svg 定尺寸 + active 反色继承（否则 active 行图标不反色）');
   }
+  // ⑧ S-1 返工：两行前置链必须对称（静态可抓「结构不对称」的那条判据）
+  //   ★ 上一版为什么门禁全绿却错位 18px：S03-1/11 只查「文件夹分支有 dir-mark」，
+  //     而错位来自「文件分支**没有**」。存在性断言挡不住结构不对称。
+  //     .node 是 flex + gap:4，前置链长度就是名字的起点 → 两链不等长 = 必然错位。
+  {
+    const i = R.indexOf('/* V3_S03_TYPE_MARK_BEGIN */');
+    const j = i < 0 ? -1 : R.indexOf('/* V3_S03_TYPE_MARK_END */', i);
+    const zone = (i >= 0 && j > i) ? R.slice(i, j) : '';
+    const zc = zone.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+    // 两个分支各自「在 caret 之前插入过什么」：统计 insertBefore(<x>, caret)
+    const dirIns = /insertBefore\(\s*di\s*,\s*caret\s*\)/.test(zc);
+    const fileIns = /insertBefore\(\s*fi\s*,\s*caret\s*\)/.test(zc);
+    ok(dirIns && fileIns,
+      '★★★ S03-15 dir 分支与 file 分支**都**在 caret 之前插入行首图形（缺一边 = 名字错位 16+4=20px）',
+      'dir=' + dirIns + ' file=' + fileIns);
+    // 两枚图形必须同 class（否则尺寸不同 → 仍错位）
+    const sameClass = (zc.match(/className = 'dir-mark'/g) || []).length >= 2;
+    ok(sameClass, '★★ S03-16 两枚行首图形共用同一个 class（尺寸相同才可能对齐）',
+      'n=' + (zc.match(/className = 'dir-mark'/g) || []).length);
+    // 两枚图形的 iconSvg 尺寸必须显式相同（写成常量，禁止一边 13 一边 15）
+    const sizes = (zc.match(/iconSvg\('(?:folder|file)',\s*(\d+)\)/g) || []);
+    const nums = sizes.map((s) => Number((s.match(/,\s*(\d+)\)/) || [])[1]));
+    ok(nums.length === 2 && nums[0] === nums[1] && nums[0] > 0,
+      '★★ S03-17 folder / file 图标尺寸显式相同（一边 13 一边 15 也会错位）',
+      'sizes=' + JSON.stringify(nums));
+    // 文件行图标必须真的画出来（守卫范式与既有 19458/19818 一致）
+    ok(/fi\.innerHTML = \(typeof iconSvg === 'function'\) \? iconSvg\('file'/.test(zc),
+      '★ S03-18 文件行图标走 iconSvg(\'file\')（icons.js 现成图形，零新造）');
+    const ICONS2 = rd('icons.js');
+    ok(/^\s*'file':/m.test(ICONS2),
+      '★ S03-19 icons.js 真注册了 file 路径（缺键会静默回落 dot → 两行图形变得一样）');
+    // caret 居中（消除三字形宽度差导致的横向抖动）
+    ok(/\.node \.caret \{[^}]*text-align:\s*center/.test(S),
+      '★ S03-20 .node .caret 加 text-align:center（·/▸/▾ 三字形宽度不同，不居中会抖）');
+  }
   // ⑥ 有牙：md 也挂徽标 → S03-7 红；文件夹不再插 dir-mark → S03-1 红
   hasTeeth('S03 md 不挂徽标',
     (src) => {
@@ -470,7 +505,28 @@ console.log('\n--- v3.0 外壳批次 REQ-S03：标签类型 + 交互双层区分
     (src) => /iconSvg\('folder'/.test(markCode(src)) && !/[\u{1F300}-\u{1FAFF}]/u.test(markCode(src)),
     R, (() => {
       const seg = markZone(R);
-      return R.replace(seg, seg.split("iconSvg('folder', 13)").join("'\\u{1F4C1}'"));
+      return R.replace(seg, seg.split("iconSvg('folder', 15)").join("'\\u{1F4C1}'"));
+    })());
+  // S-1 返工牙：删掉文件分支的 insertBefore → 「两分支都插」必红。
+  //   ★ 变异限在标记区内：文件夹分支有同款 insertBefore(di, caret)，全局替换会把它也改掉
+  //     → 两分支同时缺失 → 判据仍可能不变，牙形同虚设。
+  hasTeeth('S03 文件行也插行首图形',
+    (src) => /insertBefore\(\s*fi\s*,\s*caret\s*\)/.test(markCode(src)),
+    R, (() => {
+      const seg = markZone(R);
+      return R.replace(seg, seg.split('row.insertBefore(fi, caret);').join(''));
+    })());
+  // S-1 返工牙：把 file 图标尺寸改成与 folder 不同 → 「尺寸相同」必红
+  hasTeeth('S03 两枚图标尺寸相同',
+    (src) => {
+      const z = markCode(src);
+      const sizes = (z.match(/iconSvg\('(?:folder|file)',\s*(\d+)\)/g) || [])
+        .map((s) => Number((s.match(/,\s*(\d+)\)/) || [])[1]));
+      return sizes.length === 2 && sizes[0] === sizes[1];
+    },
+    R, (() => {
+      const seg = markZone(R);
+      return R.replace(seg, seg.split("iconSvg('file', 15)").join("iconSvg('file', 13)"));
     })());
 }
 

@@ -7839,9 +7839,27 @@ function renderNodes(nodes, container, depth, kw) {
       //   ③ icons.js:116 早就有 'folder'，注释明写「后续『打开文件夹』等批次要用」——
       //      本处正是它的第一个消费点，不新造图形。
       //   守卫写法与 19458 / 19818 同范式（typeof 先探，避免 ReferenceError）；未加载则留空。
-      di.innerHTML = (typeof iconSvg === 'function') ? iconSvg('folder', 13) : '';
+      di.innerHTML = (typeof iconSvg === 'function') ? iconSvg('folder', 15) : '';
       row.insertBefore(di, caret);
     } else {
+      /* V3_S03_FILE_ICON_BEGIN */
+      // ★★ 文件行也必须有前置图标（S-1 返工）。原来的错：只有文件夹插 .dir-mark，
+      //   文件行仅挂**右侧** .node-ext 徽标，而 fileExtBadge() 对 md/markdown 返回空串
+      //   → 最主力的 md 文件整行只有「·」+ 标题，树视图里一个类型标记都没有。
+      //   连带后果是**两行文字左对齐差 18px**（.node 是 flex+gap:4，算子元素链）：
+      //     文件夹行 6 + caret12 + gap4 + dirMark16 + gap4 = 42
+      //     文件行   6 + caret12 + gap4                    = 22
+      //   → 于是把文件夹同款容器插在 caret **之前**（同位置、同 class、同尺寸），
+      //     两行的前置链变成完全相同的 [dir-mark][caret]，名字起点自然对齐。
+      //   ★ 为什么复用 .dir-mark 而不新造 class：它要表达的语义就是「行首类型图形」，
+      //     dir/file 只是这张图形换了内容 —— 同一概念用同一套样式，不新造第二套（02 §5.2 精神）。
+      //   ★ 形状本身即区分（文件夹图形 vs 单页带折角），不再依赖右侧徽标 —— 兑现 REQ-S03 ①。
+      const fi = document.createElement('span');
+      fi.className = 'dir-mark';
+      fi.setAttribute('aria-hidden', 'true');
+      fi.innerHTML = (typeof iconSvg === 'function') ? iconSvg('file', 15) : '';
+      row.insertBefore(fi, caret);
+      /* V3_S03_FILE_ICON_END */
       const ext = fileExtBadge(node.name);
       if (ext) {
         const b = document.createElement('span');
