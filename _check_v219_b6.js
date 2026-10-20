@@ -168,6 +168,15 @@ section('C2. workbench:reveal 目录分支（REQ-S01 / 反馈 #1「打开文件�
   // ★ 安全：目录分支不得绕过双守卫 —— 必须以**本通道 handler 体内**的守卫为锚（文件另有同款字符串）
   ok(guardIdxInReveal() > -1 && idxInReveal(B_S01) > guardIdxInReveal(),
     'C2-6 ★ 目录分支位于 isInside + insideAnyRoot 双守卫**之后**（openPath 不放宽守卫）');
+  // ★★ B-1 整改：失败文案不得回传原始 errMsg。
+  //   理由不是「洁癖」而是实测：redactSecrets 只脱敏密钥类 token，**对文件路径原样返回**
+  //   （'EACCES: permission denied, open D:/客户资料/张三的合同/' → 一字不改），
+  //   所以「redact 后回传」= 把用户绝对路径（常含真实姓名/客户名）送到渲染层再进 toast/日志。
+  ok(!/redactSecrets\(\s*(errMsg|\(e && e\.message\))/.test(codeOnly(seg)),
+    '★★ C2-6b 目录分支失败文案零回传原始 errMsg（redactSecrets 不脱路径，回传即泄漏）');
+  ok(/failObj\(E\.LOCAL_IO, 'LOCAL_IO', '打开文件夹失败'\)/.test(codeOnly(seg))
+    && /diag\(/.test(codeOnly(seg)),
+    '★★ C2-6c 失败一律回固定串「打开文件夹失败」，真实原因走 diag（主进程侧，不进渲染层）');
   // ★ 不开新通道：workbench 侧 handle 计数仍 === 8（A2 已钉，这里再钉一次防「顺手新开一条」）
   ok((WB.match(/ipcMain\.handle\('workbench:/g) || []).length === 8,
     'C2-7 ★ 反向钉：workbench 通道计数仍 === 8（目录走既有通道内分支，零新通道）');
@@ -270,6 +279,15 @@ section('Z. 有牙自证（原样 PASS / 变异 FAIL）');
   hasTeeth('C2 openPath 返回空串即成功',
     (src) => /typeof errMsg === 'string' && errMsg/.test(sliceMark(src, B_S01, E_S01)),
     WB, repAll(WB, 'typeof errMsg === \'string\' && errMsg', 'false'));
+  // C2 牙（B-1）：失败文案改回回传原始 errMsg → 「零回传」翻红。
+  //   ★ 变异限定在目录标记区内（文件分支另有同款 redactSecrets((e && e.message)，全局替换会把它也算上）。
+  hasTeeth('C2 目录分支不回传原始 errMsg',
+    (src) => !/redactSecrets\(\s*(errMsg|\(e && e\.message\))/.test(codeOnly(sliceMark(src, B_S01, E_S01))),
+    WB, (src) => {
+      const seg = sliceMark(src, B_S01, E_S01);
+      return src.replace(seg, repAll(seg, "return failObj(E.LOCAL_IO, 'LOCAL_IO', '打开文件夹失败');",
+        "return failObj(E.LOCAL_IO, 'LOCAL_IO', redactSecrets((e && e.message) || '打开文件夹失败'));"));
+    });
   // C2 牙：目录分支上移到双守卫之前 → 「守卫之后」翻红
   hasTeeth('C2 目录分支在双守卫之后',
     (src) => guardIdxInReveal(src) > -1 && revealBody(src).indexOf(B_S01) > guardIdxInReveal(src),

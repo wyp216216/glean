@@ -504,7 +504,12 @@ function register(ipcMain, ctx) {
     //          用户看不到任何反应）→ 故目录一律 openPath，文件一律定位 API，另加反向钉防混用。
     //   ★ 安全：openPath 只接受路径，不接受参数也不经 shell 解释器，但**仍必须过上面同一套
     //     isInside + insideAnyRoot 双守卫**（本分支在守卫之后，abs 已可信）——绝不因为「是目录」就放宽。
-    //     openPath 返回 string：'' = 成功，非空 = 系统错误文案（需 redact 后回传，不泄漏绝对路径细节）。
+    //   ★★ openPath 返回 string：'' = 成功，非空 = 系统错误文案。
+    //     失败文案**一律回固定串，绝不回传原始 errMsg**（B-1 整改）：
+    //       redactSecrets 只脱敏密钥类 token，**不处理文件路径**（实测 'EACCES ... open
+    //       D:/客户资料/张三的合同/' 原样返回）→ 拿它「脱敏后回传」等于把用户的绝对路径
+    //       （往往含真实姓名、客户名、项目代号）送到渲染层，再被 toast / 日志带出去。
+    //       固定串足以让用户知道「打不开」，具体原因写进 diag（主进程侧，不进渲染层）。
     let isDir = false;
     try { isDir = fs.existsSync(abs) && fs.statSync(abs).isDirectory(); } catch { isDir = false; }
     if (!isFile && !isDir) return failObj(E.FILE_NOT_FOUND, 'FILE_NOT_FOUND', '文件或文件夹不存在');
@@ -514,11 +519,13 @@ function register(ipcMain, ctx) {
       if (typeof sh.openPath !== 'function') return failObj(E.UNKNOWN, 'NO_SHELL', '当前环境不支持打开文件夹');
       let errMsg = '';
       try { errMsg = sh.openPath(abs); } catch (e) {
-        return failObj(E.LOCAL_IO, 'LOCAL_IO', redactSecrets((e && e.message) || '打开文件夹失败'));
+        diag('reveal 目录分支 openPath 抛错：' + ((e && e.message) || String(e)));
+        return failObj(E.LOCAL_IO, 'LOCAL_IO', '打开文件夹失败');
       }
       // openPath 约定：成功 resolve ''；失败 resolve 一段错误说明（**不 reject**）→ 必须显式判空串。
       if (typeof errMsg === 'string' && errMsg) {
-        return failObj(E.LOCAL_IO, 'LOCAL_IO', redactSecrets(errMsg));
+        diag('reveal 目录分支 openPath 返回错误文案（不回传渲染层）：' + errMsg);
+        return failObj(E.LOCAL_IO, 'LOCAL_IO', '打开文件夹失败');
       }
       return okObj({ kind: 'dir' });
     }
