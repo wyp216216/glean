@@ -5689,6 +5689,95 @@ body[data-zen='on'] #bubble { display: none; }
 body[data-reduced-motion] .bubble-item { animation-delay: 0s; }
 /* ===== /v2.18 M9 ===== */
 
+/* ===== v3.1 批次二 REQ #9：悬浮球「就地查询」抽屉（点哪儿、结果就在哪儿）=====
+   ★ 用户原话：悬浮球的查询点了还是跳去侧栏查。这里把它改成**贴在球旁边就地开**。
+   ★ 方位：抽屉固定挂在球体**左上方**（right/bottom 贴球），不随扇向翻转 —— 扇向是动作环的事，
+     抽屉只需要「别盖住球、别出视口」。球被拖到左上时由 JS 加 .flip 类翻到右下方。
+   ★ 色值全走既有 token（--panel / --line / --text / --text-dim / --accent / --shadow / --highlight），
+     零字面色值；减弱动效由全局闸 body[data-reduced-motion] * 统一兜（本段不写 duration 覆盖）。 */
+.bubble-ask {
+  position: absolute;
+  right: 52px;              /* 球体直径 42 + 10 气隙：抽屉贴在球的左面 */
+  bottom: 0;
+  width: 268px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: 0 8px 24px var(--shadow), 0 2px 6px var(--shadow), inset 0 1px 0 var(--highlight);
+  z-index: 2;
+}
+/* 球被拖到屏幕左上时：抽屉翻到球体右下方（JS 按球心位置加类，纯几何判断） */
+.bubble-ask.flip { right: auto; left: 52px; bottom: auto; top: 0; }
+.bubble-ask-row { display: flex; align-items: center; gap: 6px; }
+.bubble-ask-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12px;
+  padding: 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+}
+.bubble-ask-input:focus { outline: none; border-color: var(--accent); }
+.bubble-ask-go,
+.bubble-ask-close {
+  flex: none;
+  font-size: 12px;
+  line-height: 1;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  cursor: pointer;
+}
+.bubble-ask-go { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.bubble-ask-close { color: var(--text-dim); }
+.bubble-ask-go:hover { filter: brightness(1.06); }
+.bubble-ask-close:hover { color: var(--text); border-color: var(--accent); }
+.bubble-ask-out {
+  max-height: 200px;
+  overflow-y: auto;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--text-dim);
+}
+.bubble-ask-out:empty { display: none; }
+.bubble-ask-out .ba-hit {
+  padding: 4px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+  border: 1px solid transparent;
+}
+.bubble-ask-out .ba-hit:hover { background: var(--accent-soft); border-color: var(--line); }
+.bubble-ask-out .ba-hit .t { color: var(--text); font-size: 12px; }
+.bubble-ask-out .ba-hit .s { color: var(--text-dim); margin-top: 2px; }
+.bubble-ask-out .ba-note { padding: 2px 6px; }
+.bubble-ask-out .ba-note.err { color: var(--danger); }
+.bubble-ask-out .ba-busy { padding: 2px 6px; color: var(--text-dim); }
+.bubble-ask-foot { display: flex; justify-content: flex-end; }
+.bubble-ask-link {
+  background: transparent;
+  border: none;
+  padding: 0;
+  font-size: 11px;
+  color: var(--accent);
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+/* v3.1 批次二 REQ #9：按钮就地状态的三个统一类（pendingTick 专用）
+   ★ 只用颜色 / 边框 / 光标表达，不加 spinner 动画（② 不加动画延迟；reducedMotion 天然满足）。 */
+.is-pending { opacity: 0.7; cursor: progress; }
+.is-done { border-color: var(--accent) !important; color: var(--accent) !important; }
+.is-error { border-color: var(--danger) !important; color: var(--danger) !important; }
+button.is-done, button.is-error, button.is-pending { transition: color var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease-out); }
+
 /* ===== v3.0 批 2（REQ-2004~2007）：场景胶囊 / 切换面板 / 切换淡入 =====
    色值一律走变量表（--line / --text / --text-dim / --accent / --motion-fast / --ease-out），零字面色值；
    减弱动效由全局闸 body[data-reduced-motion] * { animation-duration: 0s } 统一兜底。 */

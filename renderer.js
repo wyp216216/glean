@@ -6875,6 +6875,76 @@ function toast(msg, isError) {
   return item;
 }
 
+// ==================================================================
+// v3.1 批次二 REQ #9：弱反馈统一件（点哪儿、结果就在哪儿）
+//   用户原话：「有些功能，在点击选中后，展现很弱，就比如悬浮球的查询，点击后居然还是去原来的地方去查询」。
+//   三条统一规则（PRD §4.2）：
+//     ① 就地响应 —— 被点的那个元素自身先有状态（pending → done / error），不许只有远处变化；
+//     ② 结果回填 —— 有结果的功能，结果出现在点击处附近，不「跳走去别处」；
+//     ③ 静默即缺陷 —— 凡「点了没反应」的路径，一律补一句原因（走既有 toast，不新造组件）。
+//   ★ 一律复用既有视觉（按钮 + toast + .is-pending/.is-done/.is-error 三个类），零新组件、零动画延迟。
+//   ★ reducedMotion 下由 CSS 兜（样式里对 [data-motion='off'] 一律 animation:none），JS 不做分支。
+// ==================================================================
+// 置元素状态：走 dataset 记「上一状态」，restore 时能精确还原（不同按钮原本可能带别的类）
+const TICK_STATES = ['is-pending', 'is-done', 'is-error'];
+function setTick(el, st) {
+  if (!el || !el.classList) return;
+  for (const c of TICK_STATES) el.classList.remove(c);
+  if (st) {
+    el.classList.add(st);
+    if (st === 'is-pending') {
+      el.setAttribute('aria-busy', 'true');
+      el.disabled = true;
+    } else {
+      el.removeAttribute('aria-busy');
+      el.disabled = false;
+    }
+  } else {
+    el.removeAttribute('aria-busy');
+    el.disabled = false;
+  }
+}
+// pendingTick(el, promiseOrThunk, opts) —— 「置 pending → 等 → 置 done/error」的唯一入口。
+//   opts.okText / opts.errText：成功 / 失败时**就地**显示的文字（给没有结果区的按钮用）；
+//   opts.doneMs：done/error 态保留多久再还原（默认 1200ms；0 = 不还原，由调用方自己收）；
+//   opts.onDone / onError：就地渲染结果的钩子（② 结果回填），抛错不影响状态落定。
+//   ★ 返回 promise 且**永不 reject**（调用方不需要再包 try）—— 失败已经变成可见状态，不是静默吞掉。
+function pendingTick(target, work, opts) {
+  const o = opts || {};
+  const node = target || null;
+  const label = node ? (node.dataset.tickLabel != null ? node.dataset.tickLabel : (node.textContent || '')) : '';
+  if (node && node.dataset) node.dataset.tickLabel = label; // 记一次原文，还原用
+  setTick(node, 'is-pending');
+  if (o.okText && node) node.textContent = o.okText;
+  let p;
+  try { p = (typeof work === 'function') ? work() : work; } catch (e) { p = Promise.reject(e); }
+  return Promise.resolve(p).then(
+    (v) => {
+      setTick(node, 'is-done');
+      if (o.doneText && node) node.textContent = o.doneText;
+      if (typeof o.onDone === 'function') { try { o.onDone(v); } catch (_) {} }
+      settleTick(node, label, o.doneMs === undefined ? 1200 : o.doneMs);
+      return v;
+    },
+    (e) => {
+      setTick(node, 'is-error');
+      const why = (e && (e.message || e.error)) || String(e || '未知原因');
+      if (node) node.textContent = o.failText || label;
+      // ③ 静默即缺陷：失败一定说话（就地文字 + toast 双份，因为就地文字可能被挤出视口）
+      toast((o.errText ? o.errText + '：' : '') + why, true);
+      if (typeof o.onError === 'function') { try { o.onError(e); } catch (_) {} }
+      settleTick(node, label, o.doneMs === undefined ? 1600 : o.doneMs);
+      return undefined;
+    }
+  );
+}
+function settleTick(node, label, ms) {
+  if (!node) return;
+  const fin = () => { setTick(node, null); if (label) node.textContent = label; };
+  if (!ms) return; // 调用方自己收（例如结果区还在用这个按钮）
+  setTimeout(fin, ms);
+}
+
 // v2.6 R13 ⑥：状态栏文字切换 fadeSwap——同值不重播，异值换文案后重放 120ms 淡入；
 // 重挂前先摘类 + 强制 reflow，防快速连播时动画卡在半透明（D9 同族教训）。
 function fadeSwap(el, text) {
@@ -9647,7 +9717,17 @@ async function save() {
     if (reportDraft != null) return await saveReportDraftAs();
     return false;
   }
-  if (!isWritable()) return true;
+  // v3.1 REQ #9（静默即缺陷）：预览档按 Ctrl+S 原来**静默 return true** ——
+  //   用户以为存了，其实什么都没发生（更糟：return true 让上层当成「已保存」）。
+  //   这里改成一句话说明，并按「按了保存键 = 想保存」的意图**顺手切到编辑档**再存。
+  if (!isWritable()) {
+    setMode('markdown');
+    if (!isWritable()) {
+      toast('预览档不能保存：切到编辑档（Ctrl+E）再按一次 Ctrl+S', true);
+      return false;
+    }
+    toast('已切到编辑档并保存');
+  }
   if (isWys()) flushWys(); // v3.1：WYSIWYG 档先把 DOM 改动落到 md，否则存的是旧内容
   const res = await window.api.writeFile(currentRel, editorEl.value);
   if (!res.ok) {
@@ -9906,6 +9986,13 @@ const CMD_ITEMS = [
   //   ★ 命令面板平铺渲染，数组位置不影响分组显示（每行自带 group 标签）。
   { id: 'save',        group: '文件', label: '保存',         hint: 'Ctrl+S',       alias: '保存 save',                  needEdit: true, run: () => save() },
   { id: 'search',      group: '文件', label: '搜索文档',     hint: 'Ctrl+Shift+F', alias: '搜索 查找 文档 search find',   run: () => gotoSearchTab() },
+  // v3.1 批次二 REQ #9：**只有悬浮球环内**用的就地查询项 —— 不跳侧栏，在球旁边开抽屉。
+  //   ★ 为什么另起一个 id 而不是改 'search' 的 run：
+  //     ① 命令面板里的「搜索文档」跳侧栏是**正确的**（那里本来就是主搜索台，Ctrl+Shift+F 语义也是它）；
+  //     ② 悬浮球的痛点是「点了球，视线被拉去左边」。两处意图不同，共用一个 run 必然要二选一。
+  //   ★ 单一真源仍然成立：本项只把 run 指向既有函数 bubbleAskOpen()，不复制查询逻辑；
+  //     全库正文搜索仍在侧栏（本项底部的二级链接直达）。
+  { id: 'bubble-ask',  group: '文件', label: '就地查询',     hint: '',             alias: '就地 查询 悬浮球 抽屉 ask',  run: () => bubbleAskOpen('') },
   { id: 'diary-today', group: '视图', label: '打开今天日记', hint: '',             alias: '今天 日记 today diary',        run: () => diaryEnsure(todayISOStr()) },
   { id: 'random',      group: '视图', label: '随机打开一篇', hint: '',             alias: '随机 random',                  run: () => { const b = el('btn-random'); if (b) b.click(); } },
   { id: 'top',         group: '视图', label: '回到顶部',     hint: '',             alias: '顶部 回到顶部 top scroll',     run: () => readerEl.scrollTo({ top: 0, behavior: 'smooth' }) },
@@ -15515,13 +15602,36 @@ async function revealInFolder(rel, opts) {
 function hideCtxMenu() {
   closeFloat(ctxMenuEl, () => { ctxMenuEl.innerHTML = ''; }); // B4：关闭动效统一收口
 }
+// v3.1 REQ #9（静默即缺陷）：菜单项点击后**必须**有可感知结果。
+//   旧式 `hideCtxMenu(); await handler();` —— handler 里若有守卫 `if (!xxx) return;`，
+//   用户看到的就是「菜单消失了，什么都没变」。这里统一兜两层：
+//     ① handler 抛错 → toast 说原因（原来异常直接冒到 unhandled rejection）；
+//     ② handler 明确 `return false` → 视为「它知道这次做不了，但自己也说明了」，
+//        只在**同时没吐过任何 toast** 时补一句兜底（不制造重复提示）。
+//   ★ 「有没有吐过 toast」的判据 = 本次 handler 前后 toast 容器子节点数变化（轻量、无侵入）。
+function ctxRunGuarded(label, handler) {
+  const before = toastEl ? toastEl.children.length : 0;
+  let r;
+  try { r = handler(); } catch (err) {
+    toast('「' + label + '」失败：' + ((err && err.message) || String(err)), true);
+    return;
+  }
+  Promise.resolve(r).then((v) => {
+    if (v === false) {
+      const after = toastEl ? toastEl.children.length : 0;
+      if (after <= before) toast('「' + label + '」当前不可用（换个状态或选中内容再试）', true);
+    }
+  }, (err) => {
+    toast('「' + label + '」失败：' + ((err && err.message) || String(err)), true);
+  });
+}
 function addCtxItem(label, handler, danger) {
   const item = document.createElement('div');
   item.className = 'ctx-item' + (danger ? ' danger' : '');
   item.textContent = label;
   item.addEventListener('click', async () => {
     hideCtxMenu();
-    await handler();
+    ctxRunGuarded(label, handler);
   });
   ctxMenuEl.appendChild(item);
 }
@@ -15540,7 +15650,7 @@ function addCtxItemSoft(label, handler, disabled) {
   item.textContent = label;
   item.addEventListener('click', async () => {
     hideCtxMenu();
-    await handler();
+    ctxRunGuarded(label, handler);
   });
   ctxMenuEl.appendChild(item);
 }
@@ -18718,7 +18828,19 @@ async function clipFromClipboard() {
 // 粘贴图片（v2.14 M1）：默认存进库内 assets 目录（本地图为主，图床降级为右键显式上传）；
 //   占位符原位替换；失败清占位符 + 明确 toast（不静默），图片数据不丢（仍在剪贴板）。
 editorEl.addEventListener('paste', async (e) => {
-  if (!isWritable()) return;
+  // v3.1 REQ #9（静默即缺陷）：预览档往编辑器粘贴图片，原来**完全无反应**（图片数据白丢）。
+  const hasImg0 = !!(e.clipboardData && Array.prototype.some
+    ? Array.prototype.some.call(e.clipboardData.items || [], (it) => it.type && it.type.indexOf('image/') === 0)
+    : false);
+  if (!isWritable()) {
+    if (hasImg0) toast('预览档不能插图：切到编辑档（Ctrl+E）再粘贴', true);
+    return;
+  }
+  // v3.1 REQ #9：WYSIWYG 档（v3.1 新增档位）粘贴走 DOM 管线，不能让 CM 那条静默吞掉
+  if (isWys()) {
+    toast('所见即所得档暂不支持直接粘贴图片：切到 Markdown 档（源码）再粘贴', true);
+    return;
+  }
   const items = e.clipboardData && e.clipboardData.items;
   if (!items) return;
   let imgFile = null;
@@ -19977,7 +20099,10 @@ const bubbleRingEl = el('bubble-ring');
 //   needEdit 项（如 save）随 isWritable() 出现：**编辑档与 Markdown 档都在，仅预览档隐藏**
 //   —— ★ markdown 剥离的是**编辑增强**（围栏/slash/所见即所得），不是**写入能力**（保存 / 插入源码仍可用）。
 //   故与命令面板同口径用 isWritable() 而非 isRichEdit()（v2.19 B7 裁定 ③/⑥）。
-const BUBBLE_CAPS = ['search', 'save', 'diary-today', 'random', 'theme', 'top'];
+//   v3.1 批次二 REQ #9：'search' → 'bubble-ask'（就地查询）。
+//     ★ 用户明确点名：「悬浮球的查询，点击后居然还是去原来的地方去查询」。
+//       环内这个位置换成就地抽屉；命令面板里的「搜索文档」仍是 gotoSearchTab（那里跳侧栏是对的）。
+const BUBBLE_CAPS = ['bubble-ask', 'save', 'diary-today', 'random', 'theme', 'top'];
 /* v2.18 M9_BUBBLE_CAPS_END */
 
 /* v2.19.1：环内**图标名**映射（纯展示层）。
@@ -19985,7 +20110,7 @@ const BUBBLE_CAPS = ['search', 'save', 'diary-today', 'random', 'theme', 'top'];
      CMD_ITEMS（单一真源契约不动）—— 故此处**禁止**出现 label / run / hint 字段，
      也禁止往 CMD_ITEMS 里加 icon 字段（那会把展示细节污染进行为表，命令面板会跟着变）。
    ★ 缺项兜底 'dot'：映射漏项时 ring 仍可点、可读（aria-label 在），只是图形降级为小圆环。 */
-const BUBBLE_ICONS = { search: 'search', save: 'save', 'diary-today': 'sun', random: 'shuffle', theme: 'palette', top: 'arrow-up' };
+const BUBBLE_ICONS = { 'bubble-ask': 'search', save: 'save', 'diary-today': 'sun', random: 'shuffle', theme: 'palette', top: 'arrow-up' };
 
 // id → CMD_ITEMS 项解析（★ 全部字段取自 CMD_ITEMS，本文件不复制 label / run）
 function bubbleItems() {
@@ -20216,6 +20341,220 @@ function hideBubbleRing() {
   bubbleHidePtr = bubblePtr ? { x: bubblePtr.x, y: bubblePtr.y } : null; // ★ 伪 enter 判别的基准
 }
 function toggleBubbleRing() { if (bubbleRingOn()) hideBubbleRing(); else showBubbleRing(); }
+
+/* ==================================================================
+ * v3.1 批次二 REQ #9：悬浮球「就地查询」抽屉
+ *   ★ 需求原文：「悬浮球的查询，点击后居然还是去原来的地方去查询，这样体验不好」。
+ *   旧行为（缺陷）：CMD_ITEMS 的 'search' → gotoSearchTab() → 展开左侧栏 + 切到搜索页 + 聚焦输入框。
+ *     用户的**点击处**（右下的球）什么也没发生，视线被迫横跨整个窗口 → 「展现很弱」。
+ *   新行为（本段）：
+ *     ① 就地响应：点「查询」→ 球旁边**就地**展开一个输入框（球体自身进 pending 态，环收起）；
+ *     ② 结果回填：查询结果就出现在这个抽屉里，点结果直接打开文档；**不跳侧栏**；
+ *     ③ 想深看的人有出口：抽屉底部一个二级链接「在侧栏搜索全部文档」→ 仍然走原 gotoSearchTab。
+ *   ★ 口径：doc-scope 与侧栏名搜索同源（flatFiles 标题 / 路径，纯内存、零 IO、即时）；
+ *     关键词为空或光标在文档内时，额外给一条「在本篇正文中查找」的就地命中（复用 CM 的搜索能力）。
+ *   ★ 不做远程 / 不做全文索引调用 —— 全库正文搜索（费时的那条）留给侧栏二级入口，
+ *     避免一个右下角小组件把主进程全文索引拉起来（那是「结果等三秒」的新毛病）。
+ * ================================================================== */
+const bubbleAskEl = el('bubble-ask');
+const bubbleAskInput = el('bubble-ask-input');
+const bubbleAskOut = el('bubble-ask-out');
+const bubbleAskGo = el('bubble-ask-go');
+const bubbleAskClose = el('bubble-ask-close');
+const bubbleAskElsewhere = el('bubble-ask-elsewhere');
+
+function bubbleAskOn() { return !!(bubbleAskEl && !bubbleAskEl.classList.contains('hidden')); }
+function bubbleAskOutClear() { if (bubbleAskOut) bubbleAskOut.innerHTML = ''; }
+function bubbleAskNote(text, cls) {
+  if (!bubbleAskOut) return null;
+  const d = document.createElement('div');
+  d.className = 'ba-note' + (cls ? ' ' + cls : '');
+  d.textContent = text;
+  bubbleAskOut.appendChild(d);
+  bubbleAskOut.scrollTop = bubbleAskOut.scrollHeight;
+  return d;
+}
+// 抽屉贴在球的哪一侧：球心在视口左半 / 上半 → 翻到右下方（否则盖出视口）
+function positionBubbleAsk() {
+  if (!bubbleAskEl || !bubbleEl) return;
+  let flip = false;
+  try {
+    const r = bubbleEl.getBoundingClientRect();
+    const vw = window.innerWidth || 0, vh = window.innerHeight || 0;
+    // 球心靠左 且 抽屉宽 268 + 球径 52 > 左侧剩余空间 → 翻右；球靠上同理翻下
+    flip = (r.left + r.width / 2 < 300) || (r.top + r.height / 2 < 240);
+    // 兜底：即便翻过去也放不下（窗口极窄）→ 直接居中夹在视口内（不让它出界）
+    if (vw > 0 && vw < 360) flip = false;
+  } catch (_) { flip = false; }
+  bubbleAskEl.classList.toggle('flip', flip);
+}
+function bubbleAskOpen(seed) {
+  if (!bubbleAskEl) return;
+  hideBubbleRing();                 // 环收起，抽屉顶替它的位置
+  bubbleAskEl.classList.remove('hidden');
+  positionBubbleAsk();
+  if (bubbleAskInput) {
+    bubbleAskInput.value = String(seed || '');
+    bubbleAskInput.focus();
+    bubbleAskInput.select();
+  }
+  if (!String(seed || '').trim()) {
+    bubbleAskOutClear();
+    bubbleAskNote('输入关键词，就在这儿查（不出这个抽屉）');
+  } else {
+    bubbleAskRun();
+  }
+  if (bubbleBallEl) bubbleBallEl.setAttribute('aria-expanded', 'true');
+}
+function bubbleAskCloseFn() {
+  if (!bubbleAskEl) return;
+  bubbleAskEl.classList.add('hidden');
+  bubbleAskEl.classList.remove('flip');
+  if (bubbleAskInput) bubbleAskInput.value = '';
+  bubbleAskOutClear();
+  if (bubbleAskGo) setTick(bubbleAskGo, null);
+  if (bubbleAskElsewhere) bubbleAskElsewhere.classList.add('hidden');
+  if (bubbleBallEl) bubbleBallEl.setAttribute('aria-expanded', 'false');
+}
+// 渲染一条就地命中（点击 → 打开文档；抽屉自己关掉，因为用户已经到目的地了）
+function bubbleAskHit(title, sub, onOpen) {
+  const d = document.createElement('div');
+  d.className = 'ba-hit';
+  d.setAttribute('role', 'button');
+  d.setAttribute('tabindex', '0');
+  const t = document.createElement('div');
+  t.className = 't';
+  t.textContent = title;
+  d.appendChild(t);
+  if (sub) {
+    const s = document.createElement('div');
+    s.className = 's';
+    s.textContent = sub;
+    d.appendChild(s);
+  }
+  const go = () => { try { onOpen(); } catch (err) { reportDiag('bubble-ask', err && err.message); } bubbleAskCloseFn(); };
+  d.addEventListener('click', go);
+  d.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
+  bubbleAskOut.appendChild(d);
+  return d;
+}
+// 主查询：纯内存匹配 flatFiles（标题 / 路径），与侧栏名搜索同一真源、同一口径
+function bubbleAskRun() {
+  const kw = String((bubbleAskInput && bubbleAskInput.value) || '').trim();
+  bubbleAskOutClear();
+  if (bubbleAskElsewhere) bubbleAskElsewhere.classList.add('hidden');
+  if (!kw) { bubbleAskNote('输入关键词，就在这儿查（不出这个抽屉）'); return; }
+  // ① 文档名 / 路径命中（与侧栏 renderSearchPane 同口径：title / rel 小写包含）
+  const k = kw.toLowerCase();
+  const hits = flatFiles.filter((f) => String(f.title || '').toLowerCase().indexOf(k) >= 0
+    || String(f.rel || '').toLowerCase().indexOf(k) >= 0)
+    .map((f) => ({ file: f.rel, title: f.title }));
+  // ② 本篇正文命中（只在编辑/预览都可用时给，走 CM 现算、零 IO）
+  let bodyHitLine = -1;
+  try {
+    const body = String((currentRaw || '') + '');
+    if (body) {
+      const i = body.toLowerCase().indexOf(k);
+      if (i >= 0) {
+        bodyHitLine = body.slice(0, i).split('\n').length;
+      }
+    }
+  } catch (_) { bodyHitLine = -1; }
+
+  if (bodyHitLine > 0) {
+    const ctx = (() => {
+      try {
+        const lines = String(currentRaw || '').split('\n');
+        const s = String(lines[bodyHitLine - 1] || '').trim();
+        return s.length > 70 ? s.slice(0, 70) + '…' : s;
+      } catch (_) { return ''; }
+    })();
+    bubbleAskHit('本篇 · 第 ' + bodyHitLine + ' 行', ctx, () => jumpToLine(bodyHitLine));
+  }
+  if (!hits.length) {
+    if (bodyHitLine > 0) return; // 本篇已命中，不必再报「全库没找到」
+    bubbleAskNote('没有匹配的文档。要搜正文请用下方「在侧栏搜索全部文档」。');
+    if (bubbleAskElsewhere) bubbleAskElsewhere.classList.remove('hidden');
+    return;
+  }
+  const label = document.createElement('div');
+  label.className = 'ba-note';
+  label.textContent = '文档 ' + hits.length + ' 篇';
+  bubbleAskOut.appendChild(label);
+  for (const h of hits.slice(0, 20)) {
+    bubbleAskHit(h.title || h.file, h.file, () => openFile(h.file));
+  }
+  if (hits.length > 20) bubbleAskNote('还有 ' + (hits.length - 20) + ' 篇，用下方「在侧栏搜索全部文档」。');
+  if (bubbleAskElsewhere) bubbleAskElsewhere.classList.remove('hidden');
+  if (bubbleAskOut) bubbleAskOut.scrollTop = 0;
+}
+// 跳本篇某一行（预览档先切编辑档，否则没有光标可落）
+function jumpToLine(line) {
+  if (!line || line < 1) return;
+  try {
+    if (!cm) { toast('当前文档不在可定位状态', true); return; }
+    if (!isWritable()) setMode('markdown');
+    const pos = { line: line - 1, ch: 0 };
+    cm.setCursor(pos);
+    cm.scrollIntoView(pos, 80);
+    cm.focus();
+  } catch (err) { toast('定位失败：' + ((err && err.message) || '未知原因'), true); }
+}
+// 接线（一次性）：输入回车查询 / 去抖 / 关闭 / Esc / 二级出口
+if (bubbleAskEl) {
+  let askTimer = null;
+  if (bubbleAskInput) {
+    bubbleAskInput.addEventListener('input', () => {
+      clearTimeout(askTimer);
+      askTimer = setTimeout(bubbleAskRun, 180); // 纯内存匹配，去抖短（不做 350ms 的全文口径）
+    });
+    bubbleAskInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); clearTimeout(askTimer); bubbleAskRun(); }
+      else if (e.key === 'Escape') { e.preventDefault(); bubbleAskCloseFn(); }
+      e.stopPropagation(); // 不让 Esc / 方向键漏到全局快捷键
+    });
+  }
+  if (bubbleAskGo) {
+    bubbleAskGo.addEventListener('click', (e) => {
+      if (e && e.stopPropagation) e.stopPropagation();
+      // ① 就地状态：按钮自己先进 pending，再落 done / error（不是只让远处结果区变）
+      pendingTick(bubbleAskGo, () => { bubbleAskRun(); }, {
+        doneMs: 700,
+        errText: '查询失败',
+      });
+    });
+  }
+  if (bubbleAskClose) {
+    bubbleAskClose.addEventListener('click', (e) => {
+      if (e && e.stopPropagation) e.stopPropagation();
+      bubbleAskCloseFn();
+    });
+  }
+  if (bubbleAskElsewhere) {
+    bubbleAskElsewhere.addEventListener('click', (e) => {
+      if (e && e.stopPropagation) e.stopPropagation();
+      // ③ 二级出口：把关键词带过去，用户不用重打一遍
+      const kw = String((bubbleAskInput && bubbleAskInput.value) || '').trim();
+      bubbleAskCloseFn();
+      gotoSearchTab();
+      if (kw) {
+        const inp = searchPaneEl ? searchPaneEl.querySelector('.search-pane-input') : null;
+        if (inp) { inp.value = kw; inp.dispatchEvent(new Event('input', { bubbles: true })); }
+      }
+      toast('已切到侧栏搜索（可搜全库正文）');
+    });
+  }
+}
+// 点抽屉外面的空白 → 收起（与动作环同一口径：document 捕获阶段判 target 归属）
+document.addEventListener('click', (e) => {
+  if (!bubbleAskOn()) return;
+  const t = e && e.target;
+  if (bubbleAskEl && t && bubbleAskEl.contains(t)) return;
+  if (bubbleEl && t && bubbleEl.contains(t)) return;
+  bubbleAskCloseFn();
+}, true);
+// 窗口尺寸变化 → 重新判方位（球没动，抽屉可能翻了）
+window.addEventListener('resize', () => { if (bubbleAskOn()) positionBubbleAsk(); });
 
 /* v2.18 M9_BUBBLE_HIDE_BEGIN */
 // 收环判据（宽限窗 + 指针位置复核）。★ 真机探针抓到的两个缺陷都落在这段：

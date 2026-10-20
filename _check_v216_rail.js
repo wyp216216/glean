@@ -1071,7 +1071,10 @@ const M9CSS = cssNC(M9CSSRAW);
 // ---- I-G 有牙自证（7 条）----
 hasTeeth('I5 CAPS 区内禁 label/run（第二套动作表须翻红）',
   (src) => !/\blabel\s*:/.test(jsNC(sliceBetween(src, CAPSA, CAPSB))),
-  R, repAll(R, "const BUBBLE_CAPS = ['search',", "const BUBBLE_CAPS = ['search', label: 'x',"));
+  // v3.1 批次二 REQ #9：BUBBLE_CAPS 首项由 'search' 换成就地查询 'bubble-ask' ——
+  //   变异锚点必须跟着实现搬家（否则 replace 不命中 → 变异没生效 → 牙静默变死）。
+  //   ★ 两个方向一起改：谓词看的是「CAPS 区里不许出现 label:」，变异注入同一整串。
+  R, repAll(R, "const BUBBLE_CAPS = ['bubble-ask',", "const BUBBLE_CAPS = ['bubble-ask', label: 'x',"));
 hasTeeth('I11 关闭逻辑不走 closeFloat',
   (src) => !/closeFloat\(/.test(jsNC(sliceBetween(src, M9A, M9B))),
   R, repAll(R, "bubbleEl.classList.add('ring-on');", "closeFloat(bubbleEl);\nbubbleEl.classList.add('ring-on');"));

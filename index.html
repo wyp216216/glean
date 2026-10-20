@@ -627,6 +627,24 @@
     <!-- 动作环容器：340×340 **以球心为中心**（left/top 50% + 负 margin 半个边长），
          整圈覆盖方位自适应的扇形；条目按 --a(角度) / --r(半径，CSS 侧) 绕球心排布 -->
     <div id="bubble-ring" class="bubble-ring" role="toolbar" aria-label="快捷动作"></div>
+    <!-- v3.1 批次二 REQ #9：悬浮球「就地查询」抽屉
+         ★ 用户原话：「悬浮球的查询，点击后居然还是去原来的地方去查询，这样体验不好」。
+         ★ 结构 = 一个输入框 + 一块结果区，都贴在球体旁边（扇向反方向），**不跳侧栏**。
+         ★ 结果区用 role=log：查询结果陆续落地时读屏软件能announce（不是纯视觉装饰）。
+         ★ 默认 .hidden；显隐真源 = renderer.js 的 bubbleQueryOpen / bubbleQueryClose，
+           与动作环同一套「同步改 classList、不走 closeFloat」口径。 -->
+    <div id="bubble-ask" class="bubble-ask hidden" role="dialog" aria-label="就地查询">
+      <div class="bubble-ask-row">
+        <input type="text" id="bubble-ask-input" class="bubble-ask-input"
+               placeholder="在当前文档里查…" aria-label="查询关键词" autocomplete="off">
+        <button type="button" id="bubble-ask-go" class="bubble-ask-go" title="查询（Enter）">查</button>
+        <button type="button" id="bubble-ask-close" class="bubble-ask-close" title="关闭（Esc）" aria-label="关闭">×</button>
+      </div>
+      <div id="bubble-ask-out" class="bubble-ask-out" role="log" aria-live="polite"></div>
+      <div class="bubble-ask-foot">
+        <button type="button" id="bubble-ask-elsewhere" class="bubble-ask-link hidden">在侧栏搜索全部文档</button>
+      </div>
+    </div>
   </div>
   <!-- v2.7 R4：粒子动效层（全屏单 canvas，pointer-events:none，z-index 压在浮层之下） -->
   <canvas id="fx-layer" aria-hidden="true"></canvas>

@@ -97,10 +97,26 @@ ok(wysFlow.iVal > 0 && wysFlow.iRaw > wysFlow.iVal && wysFlow.iEvt > wysFlow.iRa
   'B6 回写三步顺序正确：editorEl.value = md → currentRaw = md → dispatch input（脏标记/字数/预览全链复用）',
   'idx=' + wynStr(wysFlow));
 // flush 三处：save / setMode / 防抖
-ok(/async function save\(\) \{[\s\S]{0,400}if \(isWys\(\)\) flushWys\(\);/.test(REN),
-  'B7 ★ save() 先 flushWys（否则存的是 300ms 前的旧内容）');
+// ★ v3.1 批次二：save() 里在 flushWys 之前插了「预览档不静默 + 顺手切档」的守卫块（REQ #9），
+//   固定 400 字符窗被撑破 → 旧判据假红。改成「按顺序取位置」，不依赖中间隔多少字。
+const saveFlushIdx = (() => {
+  const iFn = REN.indexOf('async function save() {');
+  const iFlush = REN.indexOf('if (isWys()) flushWys();', iFn);
+  const iWrite = REN.indexOf('const res = await window.api.writeFile(', iFn);
+  return { iFn, iFlush, iWrite };
+})();
+const saveFlushOk = (src) => {
+  const iFn = src.indexOf('async function save() {');
+  const iFlush = src.indexOf('if (isWys()) flushWys();', iFn);
+  const iWrite = src.indexOf('const res = await window.api.writeFile(', iFn);
+  // 三者在同一函数体内且顺序为 flush → write（flush 必须在落盘之前）
+  return iFn >= 0 && iFlush > iFn && iWrite > iFlush;
+};
+ok(saveFlushOk(REN),
+  'B7 ★ save() 先 flushWys（否则存的是 300ms 前的旧内容）',
+  'idx=' + JSON.stringify(saveFlushIdx));
 hasTeeth('B7 save 前 flush',
-  (src) => /async function save\(\) \{[\s\S]{0,400}if \(isWys\(\)\) flushWys\(\);/.test(src),
+  saveFlushOk,
   REN, REN.replace('if (isWys()) flushWys(); // v3.1：WYSIWYG 档先把 DOM 改动落到 md，否则存的是旧内容', ''));
 // ★ 已扩充为多行块：flush → exit → 摘 class → 作废 wysDomRel（四件事缺一不可）
 ok(/if \(isWys\(\) && m !== 'edit'\) \{[\s\S]{0,300}flushWys\(\);[\s\S]{0,300}WYSIWYG\.exit\(contentEl\);[\s\S]{0,400}wysDomRel = null;/.test(REN),
