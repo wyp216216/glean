@@ -1433,6 +1433,68 @@ hasTeeth('K15c clampPos 下界 = 原点 + height - BUBBLE_WIN（改成硬编码�
   (src) => /const maxY = by \+ Math\.max\(0, \(bounds\.height \|\| 0\) - BUBBLE_WIN\);/.test(jsNC(src)),
   DB_MOD, repAll(DB_MOD, 'const maxY = by + Math.max(0, (bounds.height || 0) - BUBBLE_WIN);', 'const maxY = by + Math.max(0, (bounds.height || 0) - 240);'));
 // ============================================================================
+/* ===== v3.0 外壳批次 REQ-S04：rail「文档」标签**点击**也弹同款浮层 ===== */
+section('S04. 「文档」标签点击触发同款浮层（复用 #doc-peek，不另造第二套）');
+{
+  const B = '/* V3_S04_DOCPEEK_CLICK_BEGIN */';
+  const E = '/* V3_S04_DOCPEEK_CLICK_END */';
+  const seg = sliceBetween(R, B, E);
+  ok(seg.length > 0, 'S04-1 ★ 点击通道标记区存在（V3_S04_DOCPEEK_CLICK_BEGIN/END）');
+  // ① 复用同一渲染：点击路径必须调 renderDocPeek（禁止另写一套圆标列表）
+  ok(/renderDocPeek\(\);/.test(seg), 'S04-2 ★ 点击路径复用 renderDocPeek()（同一显示集，不另造就地渲染）');
+  // ② 复用同一落位公式（右缘 + 6 / 顶缘），与悬停路径一字同款
+  ok(/docPeekEl\.style\.left = Math\.round\(r\.right \+ 6\) \+ 'px';/.test(seg)
+    && /docPeekEl\.style\.top = Math\.round\(r\.top\) \+ 'px';/.test(seg),
+    'S04-3 ★ 落位复用悬停路径同款公式（right+6 / top）');
+  // ③ 复用同一容器 #doc-peek —— 反向钉：不得新建第二个浮层容器
+  ok(/docPeekEl/.test(seg), 'S04-4 ★ 只操作 docPeekEl（#doc-peek），无第二容器');
+  ok(!/createElement\(['"]div['"]\)\s*;?\s*\n?\s*[a-zA-Z]*\.id = 'doc-peek2'/.test(seg)
+    && (seg.match(/classList\.remove\('hidden'\)/g) || []).length === 1,
+    'S04-5 ★ 反向钉：标记区内只显示一次浮层（无第二套浮层族）');
+  // ④ 态③ 守卫差异必须显式成文：点击是显式动作，不能被悬停的「面板可见就不弹」吞掉
+  ok(jsNC(seg).indexOf('sidebarLevelOf()') < 0 && /态③/.test(R.slice(R.indexOf('V3_S04_DOCPEEK_CLICK_BEGIN'))),
+    'S04-6 ★ 点击路径**不带**态③守卫（sidebarLevelOf 零命中）+ 注释说明为什么不复用（显式动作不被静默吞）');
+  // ⑤ 不碰 closeFloat（既有重入缺陷）—— 显隐只切 .hidden class
+  ok(!/closeFloat/.test(jsNC(seg)), 'S04-7 ★ 反向钉：点击通道零 closeFloat（避开既有重入 → 卡可见缺陷）');
+  // ⑥ 接线：docs 标签 click 里调用，且**先于** onRailTabClick（重建按钮前先定位）
+  {
+    const hook = sliceBetween(R, '/* V3_S04_DOCPEEK_CLICK_HOOK_BEGIN */', '/* V3_S04_DOCPEEK_CLICK_HOOK_END */');
+    ok(hook.length > 0, 'S04-8 ★ 接线标记区存在（V3_S04_DOCPEEK_CLICK_HOOK）');
+    ok(/if \(t\.id === 'docs'\) toggleDocPeekByClick\(b\);/.test(hook),
+      "S04-9 ★ 只对 docs 标签生效（其它标签没有对应浮层）");
+    const railFn = sliceBetween(R, 'function renderActivityRail() {', '\n}\n');
+    const iToggle = railFn.indexOf('toggleDocPeekByClick(b)');
+    const iClick = railFn.indexOf('onRailTabClick(t.id)');
+    ok(iToggle >= 0 && iClick > iToggle,
+      'S04-10 ★ 顺序：toggle 在 onRailTabClick 之前（applyCollapse 会重建按钮，先定位再重建）');
+  }
+  // ⑦ toggle 语义：再点一次收起（与 #rail-lib 的 toggleLibPeek 同款交互模型）
+  ok(/function toggleDocPeekByClick\(tabBtn\)/.test(R)
+    && /if \(docPeekClickOpened && !docPeekEl\.classList\.contains\('hidden'\)\) \{ closeDocPeek\(\); return; \}/.test(R),
+    'S04-11 ★ toggle：已由点击打开且可见 → 再点收起（真源仍是 .hidden，不引第二状态位）');
+  // ⑧ 内容收口：renderDocPeek 的既有显示集口径未被改动（反向钉，防「顺手简化」）
+  ok(/const shown = items\.filter\(\(it\) => matchesFilters\(it, kw\)\);/.test(RR),
+    'S04-12 ★ 反向钉：renderDocPeek 显示集口径仍是 items + matchesFilters（与 #list 同源）');
+  // 有牙
+  hasTeeth('S04 点击路径复用 renderDocPeek',
+    (src) => /renderDocPeek\(\);/.test(sliceBetween(src, '/* V3_S04_DOCPEEK_CLICK_BEGIN */', '/* V3_S04_DOCPEEK_CLICK_END */')),
+    R, (() => {
+      const s = sliceBetween(R, '/* V3_S04_DOCPEEK_CLICK_BEGIN */', '/* V3_S04_DOCPEEK_CLICK_END */');
+      return R.replace(s, repAll(s, '  renderDocPeek(); // 复用同一渲染', '  // 复用同一渲染'));
+    })());
+  hasTeeth('S04 docs 标签接线',
+    (src) => sliceBetween(src, '/* V3_S04_DOCPEEK_CLICK_HOOK_BEGIN */', '/* V3_S04_DOCPEEK_CLICK_HOOK_END */')
+      .indexOf("if (t.id === 'docs') toggleDocPeekByClick(b);") >= 0,
+    R, repAll(R, "if (t.id === 'docs') toggleDocPeekByClick(b);", ''));
+  hasTeeth('S04 点击通道零 closeFloat',
+    (src) => !/closeFloat/.test(jsNC(sliceBetween(src, '/* V3_S04_DOCPEEK_CLICK_BEGIN */', '/* V3_S04_DOCPEEK_CLICK_END */'))),
+    R, (() => {
+      const s = sliceBetween(R, '/* V3_S04_DOCPEEK_CLICK_BEGIN */', '/* V3_S04_DOCPEEK_CLICK_END */');
+      return R.replace(s, s.replace("  docPeekEl.classList.remove('hidden');", "  closeFloat(docPeekEl);\n  docPeekEl.classList.remove('hidden');"));
+    })());
+}
+
+// ============================================================================
 console.log('\n============================================');
 console.log('  侧栏折叠门禁（v2.16 M3-a + v2.18 M1/M2/M9/M9二期/M10/M11 重基线）：' + pass + ' 通过 / ' + fail + ' 失败（有牙自证 ' + teeth + ' 处，skip ' + skip + '）');
 if (fail) { console.log('失败项：'); fails.forEach((f) => console.log('  - ' + f)); }

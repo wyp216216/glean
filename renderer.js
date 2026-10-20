@@ -19211,6 +19211,15 @@ function renderActivityRail() {
       // v2.18 M2（R2）：**不再做键盘去重**。键盘 Enter/Space 已由 onRailKeydown 处理并 preventDefault
       //   —— 于 <button> 上 keydown 的 preventDefault 会抑制默认动作（Enter/Space 的原生 click），
       //   故原生 click 不会二次触发；原 150ms 时间窗去重是多虑，且会**吞掉紧随其后的真实鼠标点击**。
+      /* V3_S04_DOCPEEK_CLICK_HOOK_BEGIN */
+      // v3.0 外壳批次（REQ-S04 / 反馈 #4）：点「文档」标签除了切面板，还要把同款浮层**点出来**。
+      //   顺序很关键：先 toggleDocPeekByClick 再 onRailTabClick。
+      //   为什么：onRailTabClick → applyCollapse → renderActivityRail 会 innerHTML='' **重建标签按钮**
+      //     （旧按钮节点被丢弃），拿到新的 getBoundingClientRect 做定位才准；而 applyCollapse 内部
+      //     会调 renderDocPeek() 重算内容 —— 两者互不冲突（一个改内容、一个改显隐+定位）。
+      //   ★ 只对 docs 标签生效：其它标签没有对应浮层，不能拿这个浮层去顶替（那是「一套浮层多语义」，比没有更糟）。
+      if (t.id === 'docs') toggleDocPeekByClick(b);
+      /* V3_S04_DOCPEEK_CLICK_HOOK_END */
       onRailTabClick(t.id);
     });
     if (t.id === 'docs') {
@@ -19246,6 +19255,51 @@ function openDocPeek(tabBtn) {
 }
 function closeDocPeek() { if (docPeekEl) docPeekEl.classList.add('hidden'); }
 if (docPeekEl) docPeekEl.addEventListener('mouseleave', closeDocPeek); // 子树判定：移出浮层即收
+
+/* V3_S04_DOCPEEK_CLICK_BEGIN */
+// ===== v3.0 外壳批次（REQ-S04 / 反馈 #4）：rail「文档」标签**点击**也弹出同款浮层 =====
+//   ★ 已有能力核查结论（先核后造）：
+//     浮层本体 `#doc-peek`（index.html:141）+ 内容渲染 `renderDocPeek()` + 定位/显隐 `openDocPeek/closeDocPeek`
+//     已经**全部就位**，且 renderDocPeek 与 #list 共用同一显示集（items + matchesFilters）与同一条 openFile 打开路径。
+//     缺的只有一个触发通道：现在只有 mouseenter → openDocPeek，**没有 click 路径**。
+//     → 所以本需求 = 「给既有浮层补一条点击触发」，**不是**新造第二套浮层（PRD 明令禁止另造）。
+//   ★ 为什么不复用 openDocPeek 而另写 openDocPeekByClick：
+//     openDocPeek 里有一条 `if (sidebarLevelOf() === 0) return;` —— 那是**悬停**语义专属的守卫
+//     （态③ 面板里已经显示同一份列表，悬停再弹一个纯属重复）。但**点击**是用户显式动作：
+//       面板已开时点标签 = 用户要求「把这个列表以浮层形式给我看 / 收起」，不该被静默吞掉。
+//     故点击路径用独立入口，定位（右缘+6 / 顶缘）与渲染（renderDocPeek）**复用同一实现**，只跳过态③守卫。
+//   ★ 显隐真源纪律：`#doc-peek` 的显隐**只由** openDocPeekByClick / closeDocPeek 改。
+//     刻意不碰 closeFloat —— 注释里明确记录它既有「重入 + gen 校验 → 元素永久卡可见」缺陷，
+//     #doc-peek / #rail-lib-peek 两族都靠「直接切 .hidden class」绕开它，本通道沿用同一条绕行路线。
+//   ★ 收起回路三通道（覆盖用户所有「想关掉」的直觉）：
+//     ① 再点一次标签 → 收起（toggle，与 #rail-lib 的 toggleLibPeek 同款交互模型）
+//     ② 鼠标移出浮层 → 既有 docPeekEl mouseleave 已收（本段零改动，天然生效）
+//     ③ 点浮层里的某个文档 → openFile() 打开该文档，随后浮层不再有意义 → 见 dot click 后的收口
+//   ★ 与悬停共存：点击打开后鼠标往往还在标签上，随后 mouseleave(标签) 会 closeDocPeek ——
+//     这是**想要的**（鼠标离开标签区就该收），不额外加"点击锁定"状态机：
+//     加锁定就要再管「什么时候解锁」，是给自己造第二套显隐真源。
+//   ★ 为什么不需要新增 Esc 分支：主 keydown 的 Esc 收口里没有 #doc-peek，但也不需要有 ——
+//     浮层从不抢焦点（打开时不 focus，条目是 <button> 但用户点完要么跳走要么移开鼠标），
+//     而 Esc 语义约定是「关掉有焦点的浮层」，本浮层不进入该集合。加一条反而会与
+//     「Esc 先关 findBar → 再关 more → …」的既有优先级表打架（新条目插哪一档都得重新拍板）。
+let docPeekClickOpened = false; // 仅用于「这次是不是点击打开的」→ 决定再点一次该不该收；不参与显隐判定
+function openDocPeekByClick(tabBtn) {
+  if (!docPeekEl || zenActive()) return;
+  renderDocPeek(); // 复用同一渲染（显示集/.on/首字/组末标记/右键菜单全部一致）
+  if (!docPeekEl.children.length) return; // 无文档 → 不弹空框（与悬停路径同口径）
+  const r = tabBtn.getBoundingClientRect();
+  docPeekEl.style.left = Math.round(r.right + 6) + 'px';
+  docPeekEl.style.top = Math.round(r.top) + 'px';
+  docPeekEl.classList.remove('hidden');
+  docPeekClickOpened = true;
+}
+function toggleDocPeekByClick(tabBtn) {
+  if (!docPeekEl) return;
+  // 以 .hidden 为唯一判据（不引入第二状态位）；docPeekClickOpened 只用来判「这次该不该收」
+  if (docPeekClickOpened && !docPeekEl.classList.contains('hidden')) { closeDocPeek(); return; }
+  openDocPeekByClick(tabBtn);
+}
+/* V3_S04_DOCPEEK_CLICK_END */
 
 // ===== v2.18 M2：rail 顶部「库切换」入口 + 库列表浮层（#rail-lib / #rail-lib-peek）=====
 //   行为等价于 #lib-select 的切库效果（走 switchLibrary 单一真源，不新写切库逻辑）；
