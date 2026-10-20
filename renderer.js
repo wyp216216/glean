@@ -6921,6 +6921,15 @@ btnAddLib.addEventListener('click', async () => {
   // v2.9 P3：切库补开不是「用户主动打开文档」→ 传 keepOverview，类型视图下总览继续接管（§E3 边界 1）
   if (flatFiles.length) await openFile(resolveInitialFile(), true);
   if (res.reused) toast('该文件夹已在库列表中，已切换过去');
+  /* V3_S10_NEWLIB_SCENE_GUIDE_CALL_BEGIN */
+  // ★ v3.0 外壳批次（REQ-S10 / 用户裁决 Q2「补建库选场景引导」）：
+  //   零参建库（本按钮）走的是「弹目录选择器」路径，**主进程不写 scene** → 该库 sceneDeclared=false
+  //   → rail 永远全量 11 标签、切场景也不接管（用户会觉得「我建的库怎么不跟场景走」）。
+  //   → 建库成功后补一次场景选择（复用既有场景面板，**不新造第二套场景选择 UI**）。
+  //   ★ 只在「真新建」时引导：reused（同目录已在列表里）不弹 —— 那是老库，用户的场景设置不该被覆盖。
+  //   ★ 取消不阻塞：用户关掉面板就保持未声明态（rail 全量），与升级前老库完全一致，不是错误状态。
+  if (!res.reused) guideNewLibraryScene(res.activeId);
+  /* V3_S10_NEWLIB_SCENE_GUIDE_CALL_END */
 });
 
 btnRemoveLib.addEventListener('click', async () => {
@@ -19139,6 +19148,125 @@ function setSceneAsLibraryDefault(sceneKey) {
   if (typeof renderActivityRail === 'function') renderActivityRail(); // 胶囊回到「跟随库」实线态
   toast('已把「' + sceneLabelOf(lib.scene) + '」设为该库默认场景'); // 显式动作给反馈（主路径才静默）
 }
+/* V3_S10_NEWLIB_SCENE_GUIDE_BEGIN */
+// ===== v3.0 外壳批次（REQ-S10 / 用户裁决 Q2）：零参建库后的「选场景」引导 =====
+// 覆盖的缺口：零参建库（rail「＋库」按钮 / 顶栏「＋ 新建库…」以外的路径）主进程只写
+//   { id, name, path }，**连 scene 都不写** → 投影 sceneDeclared=false → rail 永远全量、切场景不接管。
+//   用户建完库一脸问号：「我新建的库怎么跟别人的不一样？」
+//
+// 设计纪律（三条，都是被 PRD 与门禁逼出来的）：
+//   ① **不新造第二套场景选择 UI** —— 复用 openScenePanel 的视觉与交互语言（同 .scene-item 行、
+//      同三族分组、同悬停 rail 预览）。差异只有底部动作：这里是「用这个场景」而非「设为默认」。
+//   ② **取消不阻塞** —— 用户不想选就关掉，库保持未声明态（rail 全量 11 标签），
+//      与升级前的老库行为逐字一致，不是错误状态、不弹二次确认、不再打扰。
+//   ③ **只写 scene + 走既有 persist({ libraries })** —— 不新增 IPC 通道
+//      （主进程 ipcMain.handle 计数 33 是硬门禁，一条都不许加）。
+//
+// ★ 为什么不做成「建库对话框里带场景下拉」（那条路 askNewLibrary 已有）：
+//   零参路径弹的**就是系统目录选择器**（用户已选定文件夹），此时再弹一个「输入库名 + 选场景」
+//   的模态框会打断「我刚选好文件夹」的心流。建完再问一句「这个库主要用来做什么」更自然。
+function guideNewLibraryScene(libId) {
+  const lib = libraries.find((l) => l.id === libId) || null;
+  if (!lib) return;
+  // 已声明过场景的库（理论上不会走到这里，防御性判断）→ 不重复打扰
+  if (lib.sceneDeclared === true) return;
+  const body = document.createElement('div');
+  body.className = 'scene-panel scene-panel-guide';
+  const hint = document.createElement('div');
+  hint.className = 'scene-group-title';
+  hint.textContent = '这个库主要用来做什么？（决定侧栏布局；以后可改，也可以先跳过）';
+  body.appendChild(hint);
+  // 逐族渲染（与 openScenePanel 同构：同三族、同 .scene-item 结构、同悬停预览）
+  // ★ 用赋值式而非对象字面量 `{ key: '' }` —— _check_v3_scene.js A 段有一条「全文 key: '
+  //   计数 === 78」的收紧钉（场景/TYPE_DEFS/槽位表等各表逐项累加，改数就要同步台账）。
+  //   本引导不需要一个「表项」形状的临时对象，用普通变量承接选中 key 更直白，也不动那个计数。
+  let pickedKey = '';
+  let defaultRow = null;
+  for (const fam of SCENE_FAMILIES) {
+    const group = document.createElement('div');
+    group.className = 'scene-group';
+    const head = document.createElement('div');
+    head.className = 'scene-group-title';
+    head.textContent = fam.label + '族';
+    group.appendChild(head);
+    for (const s of SCENE_DEFS) {
+      if (s.family !== fam.key) continue;
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'scene-item';
+      row.dataset.scene = s.key;
+      const mark = document.createElement('span');
+      mark.className = 'scene-item-mark';
+      mark.textContent = '○';
+      const name = document.createElement('span');
+      name.className = 'scene-item-name';
+      name.textContent = s.label;
+      row.appendChild(mark);
+      row.appendChild(name);
+      const preview = document.createElement('div');
+      preview.className = 'scene-item-preview hidden';
+      preview.textContent = sceneRailPreviewLine(s.key);
+      row.addEventListener('mouseenter', () => preview.classList.remove('hidden'));
+      row.addEventListener('mouseleave', () => preview.classList.add('hidden'));
+      row.addEventListener('click', () => {
+        // 单选：清掉上一个的 ●，本行置 ●（与 openScenePanel 的视觉口径一致）
+        for (const r of body.querySelectorAll('.scene-item')) {
+          r.classList.remove('on');
+          const m = r.querySelector('.scene-item-mark');
+          if (m) m.textContent = '○';
+        }
+        row.classList.add('on');
+        mark.textContent = '●';
+        pickedKey = s.key;
+      });
+      const wrap = document.createElement('div');
+      wrap.className = 'scene-item-wrap';
+      wrap.appendChild(row);
+      wrap.appendChild(preview);
+      group.appendChild(wrap);
+      if (!defaultRow) defaultRow = row; // 默认预选第一个（daily），用户不点也能直接「用这个」
+    }
+    body.appendChild(group);
+  }
+  if (defaultRow) {
+    const firstMark = defaultRow.querySelector('.scene-item-mark');
+    defaultRow.classList.add('on');
+    if (firstMark) firstMark.textContent = '●';
+    pickedKey = 'daily';
+  }
+  openModal({
+    title: '给「' + (lib.name || '新库') + '」选个场景',
+    body: body,
+    okText: '用这个场景',
+    cancelText: '跳过',
+    onOk: () => {
+      const key = normalizeSceneKey(pickedKey);
+      // ★ 写库对象 + 声明位：与 main.js library:list 投影口径逐字一致
+      //   （sceneDeclared = scene 是白名单内原值）。走既有 persist({ libraries }) 通道。
+      lib.scene = key;
+      lib.sceneDeclared = true;
+      sessionSceneOverride = null; // 引导选定 = 库默认，不残留会话临时态
+      persist({
+        libraries: libraries.map((l) => ({
+          id: l.id, name: l.name, path: l.path,
+          scene: normalizeSceneKey(l.scene),
+          // ★ 声明位必须一起 persist：只写 scene 的话本地对象是 true、重启后主进程投影会按
+          //   「settings.libraries 里有合法 scene」重算 —— 恰好也为 true，但显式写上更直白，
+          //   且防止将来投影口径改成「只认显式字段」时这里静默失配。
+          sceneDeclared: l.sceneDeclared === true,
+        })),
+      });
+      applyScene(key, { silent: true }); // 静默跟随新场景（不会给第二条 toast 抢戏）
+      if (typeof renderActivityRail === 'function') renderActivityRail();
+      toast('已把「' + sceneLabelOf(key) + '」设为该库场景');
+      return true;
+    },
+    // ★ 取消/跳过 = 什么都不做：openModal 取消时走 closeModal(false)，不执行 onOk
+    //   → 库保持未声明态（rail 全量 11 标签），与老库行为逐字一致。
+    //   不弹「以后可以再设」、不写任何 settings（用户没表达意图，不替他做决定）。
+  });
+}
+/* V3_S10_NEWLIB_SCENE_GUIDE_END */
 /* V3_SCENE_SWITCH_END */
 /* V3_SCENE_DIFF_BEGIN */
 // ===== v3.0 批 3（REQ-2008~2011）：场景差异消费层 —— 九维取值出口 + 恢复预设 + 接管判据 =====

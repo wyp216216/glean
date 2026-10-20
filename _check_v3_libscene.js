@@ -25,7 +25,11 @@ const fs = require('fs');
 const path = require('path');
 
 const ROOT = __dirname;
-const readSrc = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
+// ★ 换行归一（v3.0 外壳批次统一修）：renderer.js 是 **CRLF**，而本仓所有跨行切片锚都写成 '\n}\n' 这种 LF 形式。
+//   indexOf 在 CRLF 里永远找不到 → region() 的「找不到 end 就切到文件尾」兜底会把**后面的函数**整片框进来，
+//   谓词就判到邻居代码上。实测代价：新增一个排在后面的函数，就会让前面已有的牙集体失效
+//   （pristine=true/mutated=true 假绿）。统一成 LF 后切片才真的只切目标函数。
+const readSrc = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8').replace(/\r\n/g, '\n');
 
 let pass = 0, fail = 0;
 const fails = [];
@@ -195,6 +199,40 @@ section('E. #lib-select 动态「新建库…」option + 最小对话框 + creat
     '既有「＋库」按钮零参调用原样保留（_check_v28/v28 API_METHODS stub 兼容）');
 }
 
+// ---------- G. 零参建库后的场景引导（v3.0 外壳批次 REQ-S10 / 用户裁决 Q2） ----------
+section('G. 零参建库补场景引导（复用既有场景面板，不新造第二套 UI）');
+{
+  const gb = '/* V3_S10_NEWLIB_SCENE_GUIDE_BEGIN */';
+  const ge = '/* V3_S10_NEWLIB_SCENE_GUIDE_END */';
+  // ★ 用原始 R 判标记存在 —— RNC 是 codeOnly 剥过注释的，标记本身就是块注释，会被剥掉。
+  ok(R.indexOf(gb) >= 0 && R.indexOf(ge) > R.indexOf(gb), '★ 引导标记区存在（V3_S10_NEWLIB_SCENE_GUIDE_BEGIN/END）');
+  const g = region(R, gb, ge);
+  ok(/function guideNewLibraryScene\(libId\)/.test(g), '★ guideNewLibraryScene(libId) 已定义');
+  // ★ 用户裁决 Q2 明文：**禁止新造第二套场景选择 UI**
+  ok(/for \(const fam of SCENE_FAMILIES\)/.test(g) && /for \(const s of SCENE_DEFS\)/.test(g),
+    '★★ 复用既有三族 × SCENE_DEFS 渲染结构（不新造第二套场景选择 UI）');
+  ok(/scene-item/.test(g) && /scene-item-preview/.test(g),
+    '★ 复用既有 .scene-item / .scene-item-preview 视觉语言（同款行 + 同款悬停 rail 预览）');
+  ok(/openModal\(/.test(g), '★ 走既有 openModal 外壳（不新造浮层）');
+  // ★ 用户裁决 Q2 明文：选了写 scene + 落 sceneDeclared
+  ok(/lib\.scene = key;/.test(g) && /lib\.sceneDeclared = true;/.test(g),
+    '★★ 选中后写 library.scene + library.sceneDeclared（两者缺一都会让接管失效）');
+  ok(/persist\(\{/.test(g) && /libraries:/.test(g),
+    '★ 走既有 persist({ libraries }) 通道（不新增 IPC —— ipcMain.handle 计数 33 是硬门禁）');
+  // ★ 用户裁决 Q2 明文：取消不阻塞
+  ok(/cancelText: '跳过'/.test(g), '★★ 取消按钮文案「跳过」（明确告知不选也能用）');
+  ok(g.indexOf('onCancel') < 0, '★★ 反向钉：引导内零 onCancel 写盘（跳过就是不写，不许替用户做决定）');
+  // ★ 只对真新建弹（reused = 同目录已在列表 = 老库，场景不该被覆盖）
+  ok(/if \(!res\.reused\) guideNewLibraryScene\(res\.activeId\);/.test(RNC),
+    '★★ 只在真新建时引导（reused 不弹 —— 老库的场景设置不该被覆盖）');
+  // ★ 零参调用点必须原样保留（_check_v28 兼容）
+  ok(RNC.indexOf('const res = await window.api.addLibrary();') >= 0,
+    '★ 零参调用点原样保留（本批只在其后补引导，不改调用方式）');
+  // ★ 引导自身幂等守卫
+  ok(/if \(lib\.sceneDeclared === true\) return;/.test(g),
+    '★ 防御性幂等：已声明场景的库不重复打扰');
+}
+
 // ---------- F. 有牙自证 ----------
 section('F. 有牙自证（变异锚全部为本批新增字符串，无共锚）');
 {
@@ -237,6 +275,32 @@ section('F. 有牙自证（变异锚全部为本批新增字符串，无共锚�
   hasTeeth('投影下发 sceneDeclared（缺失即红）',
     (s) => /sceneDeclared: LIB_SCENE_KEYS\.indexOf\(l\.scene\) >= 0/.test(s),
     M, repAll(M, 'sceneDeclared: LIB_SCENE_KEYS.indexOf(l.scene) >= 0', 'sceneDeclared: true'));
+
+  /* V3_NEWLIB_GUIDE_TEETH_BEGIN */
+  // 7 ★ REQ-S10 / Q2 牙：建库成功后必须调引导（删掉调用即红）
+  hasTeeth('零参建库后补场景引导',
+    (s) => codeOnly(s).indexOf('guideNewLibraryScene(res.activeId)') >= 0,
+    R, repAll(R, 'guideNewLibraryScene(res.activeId);', 'void 0;'));
+  // 8 ★ 牙：reused（同目录已在列表）不许引导（老库场景不该被覆盖）
+  hasTeeth('reused 不弹引导',
+    (s) => /if \(!res\.reused\) guideNewLibraryScene\(res\.activeId\);/.test(codeOnly(s)),
+    R, repAll(R, 'if (!res.reused) guideNewLibraryScene(res.activeId);', 'guideNewLibraryScene(res.activeId);'));
+  // 9 ★ 牙：引导必须同时写 scene 与 sceneDeclared（只写 scene 即红 —— 重算会漂）
+  hasTeeth('引导写 scene + sceneDeclared',
+    (s) => {
+      const b = region(s, '/* V3_S10_NEWLIB_SCENE_GUIDE_BEGIN */', '/* V3_S10_NEWLIB_SCENE_GUIDE_END */');
+      return /lib\.scene = key;/.test(b) && /lib\.sceneDeclared = true;/.test(b);
+    },
+    R, repAll(R, '      lib.sceneDeclared = true;', '      void 0;'));
+  // 10 ★ 牙：取消/跳过不写 settings（引导里不许有「跳过时也 persist」）
+  hasTeeth('引导跳过不写 settings',
+    (s) => {
+      const b = region(s, '/* V3_S10_NEWLIB_SCENE_GUIDE_BEGIN */', '/* V3_S10_NEWLIB_SCENE_GUIDE_END */');
+      return b.indexOf('onCancel') < 0;
+    },
+    R, repAll(R, "    // ★ 取消/跳过 = 什么都不做：openModal 取消时走 closeModal(false)，不执行 onOk",
+      "    onCancel: () => { persist({ libraries: [] }); return true; },\n    // ★ 取消/跳过"));
+  /* V3_NEWLIB_GUIDE_TEETH_END */
 }
 
 // ---------- 收口 ----------

@@ -25,7 +25,13 @@ const fs = require('fs');
 const path = require('path');
 
 const ROOT = __dirname;
-const readSrc = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
+// ★ 换行归一（本批修）：renderer.js 是 **CRLF**，而本文件所有跨行切片锚都写成 '\n}\n'。
+//   indexOf 在 CRLF 里永远找不到 → region() 的「找不到 end 就切到文件尾」兜底会把**后面的函数**
+//   整片框进来 → 谓词判到邻居代码上（实测：R09 的三颗牙全变 pristine=true/mutated=true 假绿，
+//   undo 的零-theme 反向钉则变红）。统一成 LF 后切片才真的只切目标函数。
+//   ★ 为什么以前没炸：那时这些函数正好是文件里最后几个，切到尾部也还是自己 → 侥幸绿。
+//     本次新增 guideNewLibraryScene 排在它们之后 → 隐患立刻显形。
+const readSrc = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8').replace(/\r\n/g, '\n');
 
 let pass = 0, fail = 0;
 const fails = [];
@@ -492,8 +498,17 @@ section('J. 有牙自证（变异锚全部为本批新增字符串，无共锚�
     (s) => /sessionSceneOverride = o\.temp \? normalizeSceneKey\(sceneKey\) : null;/.test(region(s, WB, WE)),
     R, repAll(R, 'sessionSceneOverride = o.temp ? normalizeSceneKey(sceneKey) : null;', 'sessionSceneOverride = null;'));
   // 7 ★ 批 2 回归修正（D-76）：声明位判据退回 lib.scene 合法即接管 → 红（真机老库会误接管）
+  //   ★ 口径收紧（REQ-S10 引导引入后）：谓词从「SWITCH 区内出现过 lib.sceneDeclared === true」
+  //     改为「**declared 那一行**是 sceneDeclared 判据」。原因：新建库引导里也有
+  //     `sceneDeclared: l.sceneDeclared === true`（写盘用），旧谓词会被它蹭成恒定 PASS ——
+  //     实测就是这样绿的（pristine=true mutated=true）。这类「同款兄弟字符串蹭绿」是本仓
+  //     有牙自证的老坑，判据必须钉到**具体那一行**。
   hasTeeth('迁移策略 declared 只认 sceneDeclared',
-    (s) => /lib\.sceneDeclared === true/.test(region(s, WB, WE)),
+    (s) => {
+      const line = (region(s, WB, WE).match(/const declared = [^\n]*/) || [''])[0];
+      return /lib\.sceneDeclared === true/.test(line)
+        && !/SCENE_DEFS\.some\(\(s\) => s\.key === lib\.scene\)/.test(line);
+    },
     R, repAll(R, 'const declared = !!(lib && lib.sceneDeclared === true);',
       'const declared = !!(lib && SCENE_DEFS.some((s) => s.key === lib.scene));'));
 
