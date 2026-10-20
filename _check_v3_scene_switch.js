@@ -196,13 +196,28 @@ section('F. T-06 六拍：applyScene 读单点出口 + 淡入 200ms + toast 文�
 {
   const reg = region(R, WB, WE);
   ok(/function applyScene\(sceneKey, opts\)/.test(reg), 'applyScene(sceneKey, opts) 已定义（切换引擎）');
-  ok(/resolveSceneValue\(/.test(reg), '★ 切换引擎读 resolveSceneValue 单点出口（不新写解析）');
+  // ★ v3.0 外壳批次（REQ-S09）重基线：原断言 /resolveSceneValue\(/ 钉的是「切场景会读 theme 覆盖」，
+  //   本条口径已退役（切场景不碰主题）。但「读单点出口」本身仍必须钉住 —— 现由
+  //   sceneSwitchTarget / effectiveLibSceneKey 两处经 RESOLVE 区取值，故改为钉这两处：
+  ok(/resolveSceneValue\(/.test(region(R, RB, RE)),
+    '★ 切换引擎读 resolveSceneValue 单点出口（不新写解析；入口经 RESOLVE 区）');
+  ok(/sceneSwitchTarget\(/.test(reg) && /effectiveLibSceneKey\(/.test(reg),
+    '★ applyScene 走 sceneSwitchTarget / effectiveLibSceneKey 单点出口（S09 重基线：不再直接读 theme）');
   ok(/if \(!o\.silent\)/.test(reg), '★ silent 分支：静默路径不弹 toast（T-07 用）');
   ok(/已切到「' \+ .*label|已切到「/.test(reg) && /你的文档一篇没动/.test(reg), '★ toast 文案含「已切到「X」…你的文档一篇没动」');
   ok(/'撤销'/.test(reg), 'toastAction 撤销动作就位');
   ok(/prevSnap/.test(reg) && /function undoSceneSwitch\(/.test(reg), '★ 切换前存快照 + undoSceneSwitch 回滚');
   ok(/scene-switch-fade/.test(reg) && /200/.test(reg), '★ 淡入过渡 ~200ms（scene-switch-fade，无骨架屏）');
-  ok(/applyTheme\(\);/.test(reg) && /applyCollapse\(\);/.test(reg), '主题走 applyTheme 既有链路 + applyCollapse 收口重算侧栏');
+  // ★ v3.0 外壳批次（REQ-S09）重基线：原断言 `applyTheme();` + `applyCollapse();` 均被调用
+  //   → 现退役为「applyCollapse 保留 + applyTheme 反向钉（切场景不刷主题）」。
+  //   ★ 这是**收紧口径**不是删断言：断言条数不减（1 条拆 2 条），且新增一条更硬的反向钉。
+  ok(/applyCollapse\(\);/.test(reg), '★ applyCollapse 收口重算侧栏（REQ-S09 后仍保留）');
+  ok(!/applyTheme\(\)/.test(reg),
+    '★★ 反向钉：applyScene 区代码内零 applyTheme()（REQ-S09「主题稳、工具变」——切场景不刷主题）');
+  ok(!/settings\.theme\s*=/.test(region(R, WB, WE)),
+    '★★ 反向钉：applyScene 区代码内零 settings.theme 赋值（切场景绝不改主题）');
+  ok(!/patch\.theme/.test(reg),
+    '★★ 反向钉：patch 里不出现 theme 字段（不随场景 persist 主题）');
 }
 
 // ---------- G. 切库静默跟随（T-07）+ 边界 4 ----------
@@ -258,7 +273,16 @@ section('I. 沙箱实跑：applyScene 各路径（silent / toast / temp / undo /
   ok(toasts.length === 0, '★ silent=true → 零 toast（T-07 静默跟随）', 'n=' + toasts.length);
   ok(S.sideTab === 'docs', '★ 切到 write（daily 的 diary 被隐藏）→ sideTab 回落场景默认 docs', S.sideTab);
   ok(patches.some((p) => p.sideTab === 'docs'), 'patch 显式携带 sideTab（越界才回落并 persist）');
-  ok(S.themeApplied === true && S.collapsed === true, 'applyTheme / applyCollapse 均被调用（既有链路收口）');
+  // ★ v3.0 外壳批次（REQ-S09）重基线：原断言 `themeApplied === true && collapsed === true`
+  //   → 退役为「applyTheme 零调用 + applyCollapse 必须调用」。
+  //   ★ 关键点：baseSettings() 初始 theme='zhi'，切到 write（SCENE_DEFS 里 theme='mo'）。
+  //     若代码仍在写主题，前后会变成 mo —— 这条钉的就是「用户没点主题按钮，主题不许变」。
+  ok(S.themeApplied !== true, '★★ 沙箱：切场景后 applyTheme 零调用（REQ-S09）', 'themeApplied=' + String(S.themeApplied));
+  ok(S.theme === 'zhi', '★★ 沙箱：切 daily→write 后 settings.theme 原样 = zhi（主题不变）', 'theme=' + S.theme);
+  ok(!patches.some((p) => Object.prototype.hasOwnProperty.call(p, 'theme')),
+    '★★ 沙箱：persist 的 patch 里不含 theme 键（不落盘主题）',
+    'patches=' + JSON.stringify(patches));
+  ok(S.collapsed === true, 'applyCollapse 仍被调用（既有链路收口）');
 
   // I2 非 silent：一次 toastAction，文案含六拍口径 + 撤销
   toasts = []; patches = [];
@@ -283,14 +307,27 @@ section('I. 沙箱实跑：applyScene 各路径（silent / toast / temp / undo /
   ok(X && X.sceneRailTabIds(X.effectiveLibSceneKey()).join(',') === 'docs,note,search,recent,ai',
     '★ 单点出口即时反映临时场景的 rail 顺序', X ? X.sceneRailTabIds(X.effectiveLibSceneKey()).join(',') : '沙箱失败');
 
-  // I4 undo：快照回滚（sideTab / theme / 会话）
+  // I4 undo：快照回滚（sideTab / 折叠态 / 会话）★ REQ-S09 起**不含 theme**
   S = baseSettings();
   patches = [];
   X = makeSwitchSandbox(R, { RAIL_TABS: TABS8, settings: S, libraries: libs(), activeLibId: 'L1', persist: (p) => patches.push(p) });
   if (X) X.applyScene('write', { temp: true, silent: true });
+  const themeAfterSwitch = S.theme;
   if (X) X.undoSceneSwitch({ sideTab: 'diary', theme: 'zhi', sidebarLevel: 0, session: null });
-  ok(X && X.getSession() === null && S.sideTab === 'diary' && S.theme === 'zhi',
-    '★ 撤销 = 回滚 sideTab/theme/会话快照（不残留临时态）');
+  ok(X && X.getSession() === null && S.sideTab === 'diary',
+    '★ 撤销 = 回滚 sideTab / 会话快照（不残留临时态）');
+  // ★ REQ-S09 重基线：原断言额外要求 S.theme === 'zhi'（撤销把主题「恢复」回来）。
+  //   现在「撤销不碰主题」才是对的 —— 快照里即便带 theme 字段也必须被忽略。
+  //   ★ 这条是**最容易漏的回归点**：只删 applyScene 的写入、不删这里的恢复，
+  //     用户明明没切过主题，撤个销主题却变了。
+  ok(S.theme === themeAfterSwitch && S.theme === 'zhi',
+    '★★ 撤销不恢复主题：快照里带 theme=zhi 也被忽略（主题保持切场景后的值）',
+    'theme=' + S.theme + ' snapshot.theme=zhi');
+  ok(!patches.some((p) => Object.prototype.hasOwnProperty.call(p, 'theme')),
+    '★★ 撤销的 persist 里不含 theme 键（撤销只回滚场景差异）', 'patches=' + JSON.stringify(patches));
+  const undoBody = region(R, 'function undoSceneSwitch(snap) {', '\n}\n');
+  ok(!/settings\.theme\s*=/.test(undoBody) && !/applyTheme\(\)/.test(undoBody),
+    '★★ 反向钉：undoSceneSwitch 代码内零 settings.theme 赋值、零 applyTheme()');
 
   // I5 设默认：写 library.scene + 清会话（不落 override）
   S = baseSettings();
@@ -378,6 +415,34 @@ section('J. 有牙自证（变异锚全部为本批新增字符串，无共锚�
     (s) => /lib\.sceneDeclared === true/.test(region(s, WB, WE)),
     R, repAll(R, 'const declared = !!(lib && lib.sceneDeclared === true);',
       'const declared = !!(lib && SCENE_DEFS.some((s) => s.key === lib.scene));'));
+
+  // 8 ★ v3.0 外壳批次（REQ-S09）牙：applyScene 不再写 settings.theme
+  //   原样：SWITCH 区代码内零 settings.theme 赋值 → PASS
+  //   变异：把批 2 原那两行塞回 patch → FAIL
+  hasTeeth('REQ-S09 applyScene 不写 settings.theme',
+    (s) => !/settings\.theme\s*=/.test(region(s, WB, WE)) && !/patch\.theme/.test(region(s, WB, WE)),
+    R, repAll(R, '  Object.assign(settings, patch);\n  if (Object.keys(patch).length) persist(patch);',
+      '  patch.theme = resolveSceneValue(activeLibId, \'theme\');\n'
+      + '  Object.assign(settings, patch);\n  if (Object.keys(patch).length) persist(patch);'));
+
+  // 9 ★ REQ-S09 牙：applyScene 不再因切场景调 applyTheme()
+  //   原样：SWITCH 区零 applyTheme() → PASS
+  //   变异：在 applyCollapse() 后插一行 applyTheme() → FAIL
+  hasTeeth('REQ-S09 applyScene 不调 applyTheme',
+    (s) => !/applyTheme\(\)/.test(region(s, WB, WE)),
+    R, repAll(R, '  // 第 3 拍：应用（折叠/rail/面板整链重算；不动任何数据文件、不动主题）\n  applyCollapse();',
+      '  // 第 3 拍：应用\n  applyTheme();\n  applyCollapse();'));
+
+  // 10 ★ REQ-S09 牙：undoSceneSwitch 不恢复主题
+  //   原样：undo 体内零 settings.theme 赋值 → PASS
+  //   变异：把 settings.theme = snap.theme; 塞回 undo 体 → FAIL
+  hasTeeth('REQ-S09 undoSceneSwitch 不恢复 theme',
+    (s) => {
+      const b = region(s, 'function undoSceneSwitch(snap) {', '\n}\n');
+      return b.length > 0 && !/settings\.theme\s*=/.test(b) && !/applyTheme\(\)/.test(b);
+    },
+    R, repAll(R, '  settings.sidebarLevel = snap.sidebarLevel;',
+      '  settings.sidebarLevel = snap.sidebarLevel;\n  settings.theme = snap.theme;'));
 }
 
 // ---------- 收口 ----------

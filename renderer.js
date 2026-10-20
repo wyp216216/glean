@@ -757,7 +757,15 @@ for (const t of THEMES) THEME_MAP[t.id] = t;
 //   六键 daily/collect/office/project/conference/write，会议场景用 conference 不用 meeting）。
 // ★ 全文 key: ' 计数收紧钉 = TYPE_DEFS 4 + 本表 6 = 34（_check_v3_scene.js）。
 // workbenchView 值域：tree / list / cardwall（批 6 建）/ outline（批 6 建）——批 1 只存值不消费。
-// theme 只从既有 18 套 THEMES 取值，矩阵产品名映射：书卷→paper（米白）/ 清晰→zhi（纸）/ 墨迹→mo（墨）。
+// ★★ theme 字段（★ 不是死字段，别删）：v3.0 外壳批次（REQ-S09）起**界面层不再消费**它 ——
+//   用户 2026-10-20 拍板「主题稳、工具变」，切场景绝不再改主题（applyScene / undoSceneSwitch 里的
+//   theme 读写与 applyTheme 调用已全部删除，见 V3_S09_NO_THEME / V3_S09_UNDO_NO_THEME 标记区）。
+//   ★ 保留原因 = **导入导出契约字段**：scene/index.js 的 SCENE_FIELDS / SCENE_USER_KEYS 都是 17 字段同构，
+//     少一个字段会让老用户导出的场景文件导不进来（或被静默截断），round-trip 直接断。
+//   ★ 处置规矩：**六条的值原样保留**（paper / zhi / mo），不改不删；将来若要做「主题随场景（可开关）」，
+//     只需在消费侧复活，不用做数据迁移。
+//   ★ 取值口径（保留说明用）：只从既有 18 套 THEMES 取值，矩阵产品名映射：
+//     书卷→paper（米白）/ 清晰→zhi（纸）/ 墨迹→mo（墨）。
 // typeKeys/cardTypes/newDefault 中尚未建设的类型键（clip/tag/doc/prd/milestone/task/stakeholder/
 //   minutes/action/chapter/character/setting 等）为批 4~6 规划值，批 1 只存不消费。
 // ★★ 批 7b（REQ-2303）cardTypes 悬空键清理 —— 消费链是 sceneCardPool() → cardTypeDef(raw)，
@@ -18701,15 +18709,16 @@ function toastAction(msg, opts) {
   return item;
 }
 
-// —— 切换引擎（六拍）：读 resolveSceneValue 单点出口，只落「最小三项可见差异」——
+// —— 切换引擎（六拍）：读 resolveSceneValue 单点出口，只落「场景可见差异」——
 //   ① H1 rail 顺序/默认选中/隐藏（railTabsForRender + sceneSwitchTarget）
-//   ② 主题（resolveSceneValue('theme') → applyTheme 既有链路）③ 折叠态（collapse 维度，批 1 全 null 即不接管）
+//   ② 折叠态（collapse 维度，批 1 全 null 即不接管）
+//   ③ v3.0 外壳批次（REQ-S09）：**主题不再参与** —— 切场景绝不动 settings.theme，也绝不因切场景调 applyTheme()。
+//      口径来源：用户 2026-10-20 拍板「主题稳、工具变」；本批起主题只由用户手动（#btn-theme）改。
 function applyScene(sceneKey, opts) {
   const o = opts || {};
   const prevIds = sceneRailTabIds(effectiveLibSceneKey());
   const prevSnap = {
     sideTab: settings.sideTab,
-    theme: settings.theme,
     sidebarLevel: settings.sidebarLevel,
     session: (typeof sessionSceneOverride === 'string' ? sessionSceneOverride : null),
   };
@@ -18718,14 +18727,20 @@ function applyScene(sceneKey, opts) {
   const target = sceneSwitchTarget(sceneKey);
   const patch = {};
   if (settings.sideTab !== target.sideTab) patch.sideTab = target.sideTab;
-  const theme = resolveSceneValue(activeLibId, 'theme');
-  if (theme && settings.theme !== theme) patch.theme = theme;
+  /* V3_S09_NO_THEME_BEGIN */
+  // ★ v3.0 外壳批次（REQ-S09）：原此处两行是
+  //     const theme = resolveSceneValue(activeLibId, 'theme');
+  //     if (theme && settings.theme !== theme) patch.theme = theme;
+  //   已删除 —— 切场景不再写 settings.theme、不再 persist('theme')、不再因切场景调 applyTheme()。
+  //   ★ 为什么连 applyTheme() 一起删：它的唯一作用是把 settings.theme 刷到 DOM。既然 theme 不可能被本函数
+  //     改动，再调一次就是无副作用的空转（且会让读代码的人以为「这里还在管主题」，与本条口径相反）。
+  //     主题的手动切换走 openThemePanel → 自己的 persist + applyTheme，与本函数无关。
+  /* V3_S09_NO_THEME_END */
   // ★ 批 3 修正：批 2 这里读 col.sidebarLevel 是死代码（collapse 字段本身是 0/1/2 或 null，不是对象），
   //   折叠态统一由下方 applySceneCollapse 收口（null 不接管 / 有值才应用）。
   Object.assign(settings, patch);
   if (Object.keys(patch).length) persist(patch);
-  // 第 3 拍：应用（主题既有链路 + 折叠/rail/面板整链重算；不动任何数据文件）
-  applyTheme();
+  // 第 3 拍：应用（折叠/rail/面板整链重算；不动任何数据文件、不动主题）
   applyCollapse();
   // v3.0 批 3（T-08 H5 / T-09 collapse）：工作台视图与折叠态的场景接管 —— 老库不接管（sceneTakesOver）。
   //   放在 applyCollapse 之后：applyCollapse 已重算 rail/sideTab，这里只补「视图档位」一层。
@@ -18749,10 +18764,17 @@ function undoSceneSwitch(snap) {
   if (!snap) return;
   sessionSceneOverride = snap.session || null;
   settings.sideTab = snap.sideTab;
-  settings.theme = snap.theme;
   settings.sidebarLevel = snap.sidebarLevel;
-  persist({ sideTab: snap.sideTab, theme: snap.theme, sidebarLevel: snap.sidebarLevel, sidebarCollapsed: snap.sidebarLevel === 2 });
-  applyTheme();
+  /* V3_S09_UNDO_NO_THEME_BEGIN */
+  // ★ v3.0 外壳批次（REQ-S09）：原此处是
+  //     settings.theme = snap.theme;
+  //     persist({ sideTab, theme: snap.theme, sidebarLevel, sidebarCollapsed });
+  //     applyTheme();
+  //   三处 theme 相关已全部删除。**这是本条最容易漏的地方**：只删 applyScene 的写入、不删这里的话，
+  //   撤销会把主题「恢复」成切场景前的值 —— 用户明明没切过主题，撤个销主题却变了。
+  //   ★ 注意：settings.theme 本身不动、也不 persist —— 撤销只回滚「场景带来的差异」（sideTab / 折叠态 / 会话层）。
+  /* V3_S09_UNDO_NO_THEME_END */
+  persist({ sideTab: snap.sideTab, sidebarLevel: snap.sidebarLevel, sidebarCollapsed: snap.sidebarLevel === 2 });
   applyCollapse();
 }
 
