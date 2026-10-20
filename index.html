@@ -277,6 +277,11 @@
         <!-- 阅读背景层（§14.2）：最底层，z-index 0，恒在内容层之下；关闭时整体移除渲染 -->
         <div id="bg-layer" class="bg-layer hidden"></div>
         <div id="empty-state">从左侧选择一篇文档开始阅读</div>
+        <!-- v3.1 走查批次七（#2）：创作工作台主页 —— 创作视图下未打开文档时接管主区，
+             不再显示「从左侧选择一篇文档开始阅读」这种与场景无关的阅读空态。
+             内容全 JS 生成（renderStudioHome）：分页入口全景（卡数）+ 最近编辑。
+             显隐唯一真源 = syncStudioHome()（view==='studio' 且未打开文档）。 -->
+        <div id="studio-home" class="hidden"></div>
         <!-- v2.9 P3（UI 规范块 E §E3/E4）：类型视图（日记/摘抄/会议；待办为增量）的右侧总览页。
              接管边界（E3 五条）：仅在「进入类型视图且用户未主动打开文档」时显示；点条目 / Ctrl+E
              进编辑立即让位给 #content；不写 settings.lastFile；zen 态不渲染；退出类型视图即隐藏。
