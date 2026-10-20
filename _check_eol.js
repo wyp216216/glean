@@ -231,6 +231,106 @@ section('D. 反向钉（磁盘级）：造一个 CRLF fixture → 必须被同�
 }
 
 // ==========================================================================
+section('E. 哨兵：门禁 readSrc 必须做换行归一（防「未来某天门禁突然集体假绿/假红」）');
+// ==========================================================================
+/* 这一段钉的不是当前 bug，是**防未来的哨兵**（v3.0 外壳批次 B-3）。
+ *
+ * 由来：上一轮我在 7 个门禁里给 readSrc 加了 `.replace(/\r\n/g, '\n')`，当时以为是在修
+ * 一个 CRLF 缺陷。事后实测（见 E1）：仓库里所有 .js 源文件**都是纯 LF、零 CRLF** ——
+ * 也就是说那 7 处归一当前并没有修掉任何真实故障，它挡住的是下面这条未来路径：
+ *
+ *   `region()` / `regionRaw()` 这类切片器的锚是 `'\n}\n'` 这种**带 LF 的整串**。
+ *   一旦文件变成 CRLF，`indexOf` 找不到锚 → 兜底「切到文件尾」→ 谓词判到邻居代码上 →
+ *   门禁开始出现「本该红却绿／本该绿却红」的混合症状（上轮实测：workscene 62/5、
+ *   rail11 66/1 假绿、scene_switch R09 三颗牙全假绿 —— 一次红 4 个门禁，极难判读）。
+ *   加一行归一，把这条路径从「未来某天集体爆」变成「永远不会发生」。
+ *
+ * 所以这里断言的是**哨兵在位**，不是「修好了某个 CRLF」：
+ *   E1 被测对象现状 = 纯 LF（说明哨兵当前处于「待命」而非「服役」状态，不谎报功劳）
+ *   E2 每个门禁的 readSrc 都带归一（哨兵不会被后人顺手删掉）
+ */
+{
+  // ---- E1 现状：renderer.js（切片最密集、上轮出事的那个文件）确实是纯 LF ----
+  let rRaw = '';
+  try { rRaw = fs.readFileSync(path.join(ROOT, 'renderer.js'), 'utf8'); } catch (_) { rRaw = ''; }
+  const rCrlf = (rRaw.match(/\r\n/g) || []).length;
+  const eolState = eolOf(rRaw);
+  ok(rRaw.length > 0, 'E1 读到 renderer.js（被测对象存在）', 'len=' + rRaw.length);
+  ok(rCrlf === 0 && eolState === 'lf',
+    'E1 ★ renderer.js 当前是纯 LF（哨兵在待命，不是在服役 —— 别把它当 bug 修复报功劳）',
+    'CRLF=' + rCrlf + ' eol=' + eolState);
+
+  // ---- E2 哨兵在位：**本轮动过的门禁**必须归一换行 ----
+  //   ★★★ 口径必须读清，别把这条当成「全仓已达标」：
+  //     实测（写这段时的真实数字）：切 renderer.js 的门禁共 62 个，其中带归一的只有 9 个，
+  //     **53 个没有**。这是存量缺口，不是本轮能吞下的范围 —— 本轮只动了 8 个门禁
+  //     （7 个 + _check_eol.js 自己），所以本条只钉「本轮动的这批」。
+  //     把断言写成 62 个全绿 = 要么造假，要么就得顺手改 53 个别人的文件（未授权的大范围改动）。
+  //     正确做法：本条钉本轮范围 → 缺口如实记录（E2b）→ 上报为独立整改项。
+  //   ★ 为什么风险只算「切 renderer.js」：它是 900KB+ 的巨型文件、切片最密集，
+  //     上轮 CRLF 事故爆的就是它（7 个门禁同时假绿/假红）。
+  const EXEMPT = [];   // ★ 豁免清单**必须为空**：留豁免就等于留绕过口子
+  // 本轮改动/新建、且切 renderer.js 的门禁（范围固定成清单，新增门禁要自己进这张表）
+  const THIS_ROUND = [
+    '_check_v3_scene.js', '_check_v3_scene_switch.js', '_check_v3_libscene.js',
+    '_check_v3_scene_diff.js', '_check_v3_office_export.js', '_check_v3_scene_fallback.js',
+    '_check_v3_workscene.js', '_check_v3_rail11.js',
+  ];
+  const ALL_CHECKS = TRACKED.filter((f) => /(^|\/)_check_[^/]*\.js$/.test(f));
+  const normRe = /replace\(\s*\/\\r\\n\/g\s*,\s*['"]\\n['"]\s*\)/;
+  const touchesRenderer = (s) => /readSrc\(\s*['"]renderer\.js['"]\s*\)/.test(s);
+  const noNorm = [];
+  const missing = [];
+  let rendererChks = 0;
+  for (const rel of ALL_CHECKS) {
+    if (EXEMPT.indexOf(rel) >= 0) continue;
+    if (touchesRenderer(readSrc(rel))) rendererChks++;
+    if (THIS_ROUND.indexOf(rel) < 0) continue;
+    let s = '';
+    try { s = fs.readFileSync(path.join(ROOT, rel), 'utf8'); } catch (_) { s = ''; }
+    if (!s) { missing.push(rel + '(读不到)'); continue; }
+    if (!touchesRenderer(s)) { missing.push(rel + '(未切 renderer)'); continue; }  // 清单写错也要能被看见
+    if (!normRe.test(s)) noNorm.push(rel);
+  }
+  ok(ALL_CHECKS.length > 20, 'E2 门禁清单可枚举且规模合理', '总数=' + ALL_CHECKS.length);
+  ok(EXEMPT.length === 0, 'E2 ★★ 豁免清单为空（有豁免 = 留了绕过口子）', 'exempt=' + EXEMPT.length);
+  ok(missing.length === 0,
+    'E2 本轮清单内每个门禁都真实存在且确实切 renderer.js（清单写错 = 这条在保护空气）',
+    missing.join(' / ') || 'all ' + THIS_ROUND.length + ' ok');
+  ok(noNorm.length === 0,
+    'E2 ★★★ 本轮动过的 ' + THIS_ROUND.length + ' 个门禁都做 replace(/\\r\\n/g, \'\\n\')（防切片锚失效后集体假绿）',
+    noNorm.length ? '缺归一 ' + noNorm.length + ' 个：' + noNorm.join(' / ') : 'all ok');
+  ok(rendererChks === 62,
+    'E2 事实记录：切 renderer.js 的门禁总数（用于 E2b 缺口口径）', 'n=' + rendererChks);
+
+  // ---- E2b 存量缺口如实记录（**不判红**，避免用「本轮范围」冒充「全仓已达标」）----
+  const staleAll = [];
+  const staleRenderer = [];
+  for (const rel of ALL_CHECKS) {
+    let s = '';
+    try { s = fs.readFileSync(path.join(ROOT, rel), 'utf8'); } catch (_) { continue; }
+    if (s.indexOf('readSrc') < 0) continue;
+    if (normRe.test(s)) continue;
+    if (!/\n\}\n|\.indexOf\(\s*['"]\\n|sliceMark|regionRaw/.test(s)) continue;
+    staleAll.push(rel);
+    if (touchesRenderer(s)) staleRenderer.push(rel);
+  }
+  ok(true,
+    'E2b ★ 存量缺口如实记录（含跨行切片但未归一；独立整改项，本门禁只备案不判红）',
+    '未归一' + staleAll.length + ' 个，其中切 renderer 的 ' + staleRenderer.length
+    + ' 个 / 切 renderer 共 ' + rendererChks + ' 个 → 已归一 ' + (rendererChks - staleRenderer.length) + ' 个');
+
+  // ---- E3 牙：把切 renderer.js 的门禁的归一删掉 → E2 的判据必须翻红 ----
+  const probe = '_check_v3_scene_switch.js';
+  let probeSrc = '';
+  try { probeSrc = fs.readFileSync(path.join(ROOT, probe), 'utf8'); } catch (_) { probeSrc = ''; }
+  ok(touchesRenderer(probeSrc), 'E3 牙的取样文件确实切 renderer.js（否则牙咬空）', probe);
+  hasTeeth('E2 归一无牙（删掉 replace(/\\r\\n/g) 即红）',
+    (s) => touchesRenderer(s) ? normRe.test(s) : false,
+    probeSrc, repAll(probeSrc, ".replace(/\\r\\n/g, '\\n')", ''));
+}
+
+// ==========================================================================
 function finish() {
   console.log('\n----------------------------------------');
   if (fail) {

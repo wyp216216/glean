@@ -23,7 +23,12 @@ const os = require('os');
 const crypto = require('crypto');
 
 const ROOT = __dirname;
-const readSrc = (p) => { try { return fs.readFileSync(path.join(ROOT, p), 'utf8'); } catch (_) { return ''; } };
+// ★ 换行归一：本文件多处用 `'\n}\n'` 这类带 LF 的整串当切片锚，源文件一旦变 CRLF，
+//   indexOf 找不到锚 → 兜底切到文件尾 → 谓词判到邻居代码上（假绿/假红混合）。
+//   当前仓库源文件都是纯 LF（_check_eol.js E1 钉住），这行是防未来的哨兵。
+const readSrc = (p) => {
+  try { return fs.readFileSync(path.join(ROOT, p), 'utf8').replace(/\r\n/g, '\n'); } catch (_) { return ''; }
+};
 const codeOnly = (s) => String(s == null ? '' : s).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
 const repAll = (s, a, b) => String(s == null ? '' : s).split(a).join(b);
 
