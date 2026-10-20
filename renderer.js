@@ -10156,6 +10156,13 @@ const AI_SYSTEM = '你是 Markdown 文档编辑助手。' + AI_NO_NET
   + '直接输出处理后的 Markdown 正文，不要解释、不要客套、不要包裹代码围栏。';
 const AI_SYSTEM_NET = '你是 Markdown 文档编辑助手。' + AI_NO_NET_ONLINE
   + '直接输出处理后的 Markdown 正文，不要解释、不要客套、不要包裹代码围栏。';
+// v3.1 批次二 REQ #11：分段输出约定（可选，非强制）
+//   ★ 为什么是「可选」：绝大多数模型不会主动用这套标签，逼它用会污染正文产出质量。
+//     所以只把约定**告诉**模型（想写就写），渲染侧 aiSplitSegments 对无标签输出**完全兼容**（单段 body）。
+//   ★ 纪律：正文之外的段（思考 / 说明）**默认不写进文档** —— 用户抱怨的正是「思考过程跑进正文」。
+const AI_SEG_PROTOCOL = '\n\n【分段约定 · 可选】如果你的回复里包含「推理过程」或「补充说明」，'
+  + '请分别用 <think>...</think> 与 <note>...</note> 包起来，真正要写进文档的正文放在 <body>...</body> 里。'
+  + '不写这些标签也可以 —— 那就默认整份回复都是正文。正文里不要出现这些标签本身。';
 
 let aiCfg = { provider: '', keyRequired: false, baseUrl: '', model: '', hasKey: false, keyTail: '' };
 let aiBusyReqId = '';    // 当前进行中的请求 id（'' = 空闲）
@@ -10697,11 +10704,88 @@ function aiWriteEditor(text, how, wasSelected) {
   renderAiScope();
   toast('已' + (how === 'replace' ? '替换' : '插入') + ' AI 结果');
 }
+// ==================================================================
+// v3.1 批次二 REQ #8 + REQ #11：AI 结果分段 + 全部通过 / 全部放弃
+//   #8 需求原文：AI 改完文档要能「全部通过」或「全部放弃」，不要一处一处点。
+//   #11 需求原文：AI 的思考过程不要写进正文；结果要能挑着写。
+//   ★ 分段契约（纯函数 aiSplitSegments，区内零 DOM / 零 IO，门禁可 new Function 直跑）：
+//     模型若按约定的 XML 标签返回，就拆成 正文 / 思考 / 说明 三类；
+//     模型没给标签（绝大多数情况）→ **降级为单段「正文」**，整段可写，不退化成「什么都不给」。
+//       —— 降级是「分段信息缺失」，不是「结果丢了一半」：未识别到标签时不猜、不臆造分段。
+//   ★ 安全口径：**只有「正文」类默认勾选**；思考 / 说明默认不勾 → 思考过程不会静默进文档。
+//   ★ 全部通过 = 把勾选段按顺序拼成一份文本，**一次** aiWriteEditor（合并原「替换」语义，选区场景照样替换选区）。
+//   ★ 全部放弃 = 只关卡片，**不碰文档**：不 markDirty、不 dispatch input、不产生 undo 条目。
+//   —— 本卡片的「放弃」是**丢弃一次待审结果**，不是撤销一次已发生的编辑，故绝不能触脏标记
+//      （否则用户会看到「文档被改了」的红点却什么都没改，且保存时写出与打开时逐字节相同的文件）。
+// ==================================================================
+/* v3.1_AI_SEG_BEGIN */
+const AI_SEG_KINDS = ['body', 'think', 'note'];
+const AI_SEG_LABEL = { body: '正文', think: '思考', note: '说明' };
+const AI_SEG_HINT = {
+  body: '会写进文档',
+  think: 'AI 的推理过程，默认不写',
+  note: '附带的解释 / 建议，默认不写',
+};
+// 拆段：入参 = 模型返回的原始文本；返回 [{ kind, text, title }]（永远非空数组）
+//   ① 无任何约定的段标签 → 单段 body（降级，不猜）
+//   ② 有标签 → 按标签切；标签外的零散文字若去空白后非空，并入最近的 body 段（不丢内容）
+//   ③ 标签对不闭合（模型写了一半）→ 该标签残留当普通文字处理，仍不丢
+function aiSplitSegments(raw) {
+  const src = String(raw == null ? '' : raw);
+  const re = /<(body|think|note)\b[^>]*>([\s\S]*?)<\/\1>/gi;
+  const out = [];
+  let last = 0;
+  let m;
+  while ((m = re.exec(src)) !== null) {
+    const loose = src.slice(last, m.index);
+    if (loose.trim()) {
+      const prev = out[out.length - 1];
+      if (prev && prev.kind === 'body') prev.text += loose;
+      else if (prev) prev.text += loose;
+      else out.push({ kind: 'body', text: loose, title: '' });
+    }
+    out.push({ kind: String(m[1]).toLowerCase(), text: m[2], title: '' });
+    last = m.index + m[0].length;
+  }
+  const tail = src.slice(last);
+  if (tail.trim()) {
+    const prev = out[out.length - 1];
+    if (prev) prev.text += tail;
+    else out.push({ kind: 'body', text: tail, title: '' });
+  }
+  // 清掉每段首尾的空行（写进文档时不该带着标签产生的空行）
+  for (const s of out) s.text = s.text.replace(/^\n+/, '').replace(/\n+$/, '');
+  const kept = out.filter((s) => s.text.trim() !== '' || s.kind === 'body');
+  if (!kept.length) return [{ kind: 'body', text: '', title: '' }];
+  // 只出现一种段时不必分段（UI 更干净）；思考/说明单独出现也保段（用户要能看见「这只是说明」）
+  return kept;
+}
+// 拼接：按勾选集合把段拼成最终文本（顺序 = 模型给的顺序，不重排）
+function aiJoinSegments(segs, checked) {
+  const list = Array.isArray(segs) ? segs : [];
+  const pick = list.filter((s, i) => (checked && typeof checked.has === 'function' ? checked.has(i) : true));
+  if (!pick.length) return '';
+  return pick.map((s) => s.text).join('\n\n');
+}
+// 默认勾选集合：只有 body 类；若一份结果里**没有** body（全是思考 / 说明），
+//   则退回「全勾」——否则默认一个都不勾，用户点「全部通过」写空，等于静默丢结果。
+function aiDefaultChecked(segs) {
+  const set = new Set();
+  const list = Array.isArray(segs) ? segs : [];
+  const hasBody = list.some((s) => s.kind === 'body');
+  list.forEach((s, i) => { if (!hasBody || s.kind === 'body') set.add(i); });
+  return set;
+}
+/* v3.1_AI_SEG_END */
+
 function aiAppendDiff(before, after, scope) {
-  // v2.9 P4-B：只读作用域（待办清单 / 通用问答）——结果只给复制，不出「替换 / 插入」写入按钮
+  // v2.9 P4-B：只读作用域（待办清单 / 通用问答）——结果只给复制，不出写入按钮
   const ro = !!(scope && scope.readonly);
   // v2.17：与原文逐字相同（模型把原文复述回来）→ 不出任何写入钮，否则「点了插入 = 又把原文插一遍」
   const same = aiDiffIsSame(before, after);
+  // v3.1 #11：整份结果按约定标签拆段（无标签则单段 body，降级不退化）
+  const segs = aiSplitSegments(after);
+  const checked = aiDefaultChecked(segs);
   const rows = same ? [] : lineDiff(before, after);
   const adds = rows.filter((r) => r.t === 'add').length;
   const dels = rows.filter((r) => r.t === 'del').length;
@@ -10728,6 +10812,42 @@ function aiAppendDiff(before, after, scope) {
     dl.textContent = (r.t === 'add' ? '+ ' : r.t === 'del' ? '− ' : '  ') + r.s;
     body.appendChild(dl);
   }
+  card.appendChild(head);
+  card.appendChild(body);
+  // ---- #11 分段勾选区：只在「可写入且确有差异」时出现（只读 / 无差异不给假开关）----
+  if (!ro && !same && segs.length > 0) {
+    const segBox = document.createElement('div');
+    segBox.className = 'ai-segs';
+    const segHead = document.createElement('div');
+    segHead.className = 'ai-segs-head';
+    segHead.textContent = '写入范围 · 勾选的部分会写进文档（共 ' + segs.length + ' 段）';
+    segBox.appendChild(segHead);
+    segs.forEach((s, i) => {
+      const row = document.createElement('label');
+      row.className = 'ai-seg ai-seg-' + s.kind + (checked.has(i) ? ' on' : '');
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = checked.has(i);
+      cb.addEventListener('change', () => {
+        if (cb.checked) checked.add(i); else checked.delete(i);
+        row.classList.toggle('on', cb.checked);
+        syncActs();
+      });
+      const tag = document.createElement('span');
+      tag.className = 'ai-seg-tag';
+      tag.textContent = AI_SEG_LABEL[s.kind] || s.kind;
+      tag.title = AI_SEG_HINT[s.kind] || '';
+      const txt = document.createElement('span');
+      txt.className = 'ai-seg-text';
+      const one = s.text.replace(/\s+/g, ' ').trim();
+      txt.textContent = one.length > 60 ? one.slice(0, 60) + '…' : one || '（空）';
+      row.appendChild(cb);
+      row.appendChild(tag);
+      row.appendChild(txt);
+      segBox.appendChild(row);
+    });
+    card.appendChild(segBox);
+  }
   const acts = document.createElement('div');
   acts.className = 'ai-diff-actions';
   const mk = (label, title, fn) => {
@@ -10737,6 +10857,7 @@ function aiAppendDiff(before, after, scope) {
     b.title = title;
     b.addEventListener('click', fn);
     acts.appendChild(b);
+    return b;
   };
   const canWrite = () => {
     if (!isWritable()) {
@@ -10746,23 +10867,53 @@ function aiAppendDiff(before, after, scope) {
     }
     return true;
   };
+  let btnPass = null;
+  const syncActs = () => {
+    if (!btnPass) return;
+    const n = checked.size;
+    btnPass.textContent = n === segs.length ? (n > 1 ? '全部通过（' + n + ' 段）' : '全部通过') : '写入勾选的 ' + n + ' 段';
+    btnPass.disabled = n === 0;
+    btnPass.title = n === 0
+      ? '至少勾一段才能写入；想整份丢掉请点「全部放弃」'
+      : '把勾选的 ' + n + ' 段写进文档';
+  };
   if (ro || same) {
     mk('复制结果', '复制 AI 结果到剪贴板', async () => {
       try { await navigator.clipboard.writeText(after); toast('已复制'); }
       catch (_) { toast('复制失败', true); }
     });
+  } else if (segs.length > 1) {
+    // 多段：主钮 = 全部通过 / 写入勾选段（一个动作走完，不再逼用户逐段点）
+    btnPass = mk('全部通过', '', () => {
+      const text = aiJoinSegments(segs, checked);
+      if (!text) { toast('没有勾选任何内容', true); return; }
+      if (!canWrite()) return;
+      aiWriteEditor(text, 'replace', scope.selected);
+      card.remove();
+      aiAppendBubble('note', '已写入 ' + checked.size + ' 段（' + (scope.selected ? '替换选区' : '替换全文')
+        + '）；未勾选的 ' + (segs.length - checked.size) + ' 段没有写进文档');
+    });
+    mk('插入到光标', '在光标处插入勾选内容，原内容保留', () => {
+      const text = aiJoinSegments(segs, checked);
+      if (!text) { toast('没有勾选任何内容', true); return; }
+      if (!canWrite()) return;
+      aiWriteEditor(text, 'insert', false);
+      card.remove();
+    });
   } else {
+    // 单段（绝大多数情况）：保持原两个动作，语义不变
     mk(scope.selected ? '替换选区' : '替换全文', '用 AI 结果替换原文', () => {
-      if (canWrite()) aiWriteEditor(after, 'replace', scope.selected);
+      if (canWrite()) { aiWriteEditor(after, 'replace', scope.selected); card.remove(); }
     });
     mk('插入到光标', '在光标处插入 AI 结果，原内容保留', () => {
-      if (canWrite()) aiWriteEditor(after, 'insert', false);
+      if (canWrite()) { aiWriteEditor(after, 'insert', false); card.remove(); }
     });
   }
-  mk('丢弃', '不写入文档，仅保留在对话框里', () => { card.remove(); });
-  card.appendChild(head);
-  card.appendChild(body);
+  // ★ #8：全部放弃 —— 只关卡片，**不碰文档**（不 markDirty / 不 dispatch input / 不产生 undo）
+  mk('全部放弃', '丢弃这次 AI 结果，文档一个字都不改', () => { card.remove(); });
+  // 多段时按钮顺序：全部通过 / 插入 / 全部放弃 —— 主次分明
   card.appendChild(acts);
+  syncActs();
   aiLogEl.appendChild(card);
   aiLogEl.scrollTop = aiLogEl.scrollHeight;
 }
@@ -10994,17 +11145,25 @@ function renderReviewBar() {
   count.title = '行号为待审预览的连续行号，非磁盘文档行号';
   const acts = document.createElement('span');
   acts.className = 'rv-acts';
-  const mk = (label, cls, fn) => {
+  const mk = (label, cls, fn, tip) => {
     const b = document.createElement('button');
     b.type = 'button';
     b.className = cls;
     b.textContent = label;
+    if (tip) b.title = tip;
     b.disabled = pending === 0 && cls !== 'rv-btn-cancel';
     b.addEventListener('click', fn);
     acts.appendChild(b);
+    return b;
   };
-  mk('全部放弃', 'rv-btn-danger', () => reviewCommitRejectAll());
-  mk('全部确认', 'rv-btn-primary', () => reviewCommitAcceptAll());
+  // ★ v3.1 REQ #8：措辞对齐需求原文（「全部通过 / 全部放弃」），语序「放弃在前、通过在右」不动
+  //   —— 危险动作仍在左，符合块 H §H3 的既有约定。
+  mk('全部放弃', 'rv-btn-abort',
+    () => reviewCommitRejectAll(),
+    '一处都不写进文档，文档保持原样（不标脏、不产生撤销记录）');
+  mk('全部通过', 'rv-btn-pass',
+    () => reviewCommitAcceptAll(),
+    '把下面所有改动一次性写进文档');
   reviewBarEl.appendChild(count);
   reviewBarEl.appendChild(acts);
 }
@@ -11026,34 +11185,52 @@ function reviewDecide(hunkId, accept) {
   }
 }
 
-// 全部确认：二次确认弹层（§H3）
+// 全部通过：二次确认弹层（§H3）
+// v3.1 REQ #8：确认文案对齐「一次性写进文档」，且不再提示「逐块确认」——
+//   需求原话是「不要一处一处点」，弹层要给的是「这一步之后就完了」的确定感。
 function reviewCommitAcceptAll() {
   if (!reviewSession) return;
   const s = reviewSession;
+  const total = s.hunks.length;
   const pending = s.hunks.filter((h) => !s.accepted.has(h.id) && !s.rejected.has(h.id));
+  // 已全部决完 / 只剩已决块 → 直接提交，不再弹层（避免「确认完还要再确认一次」）
   if (pending.length === 0) { reviewCommit(); return; }
   let a = 0, d = 0;
   for (const h of pending) { a += h.add.length; d += h.del.length; }
   askConfirm(
-    '确认应用全部改动？',
-    '将应用 ' + pending.length + ' 处改动，共 +' + a + ' 行 / −' + d + ' 行。应用后写入文档并退出待审。',
-    '全部确认'
+    '全部通过？',
+    '将应用 ' + pending.length + ' 处改动（共 ' + total + ' 处），+ ' + a + ' 行 / − ' + d + ' 行。'
+      + '一次写入文档后即退出审阅。',
+    '全部通过'
   ).then((ok) => { if (ok) { for (const h of s.hunks) s.accepted.add(h.id); reviewCommit(); } });
 }
 
 // 全部放弃：二次确认弹层（§H3）
+// ★★ v3.1 REQ #8 核心口径：**真放弃 = 文档一个字节都不变**。
+//   实现要点（三条缺一即「假放弃」）：
+//     ① 只把虚拟视图换回原文（cm.setValue 走 cmSilent 抑制 change→input 桥）；
+//     ② **不 markDirty** —— 待审期文档本来就没被改过，标脏等于谎报「有未保存修改」；
+//     ③ **不 dispatch input** —— 否则字数 / 预览 / 脏标记全被牵连重算。
+//   验证口径：放弃后 `currentRaw` 与进入前逐字节相同、`dirty === false`、CM 撤销栈里没有新条目。
 function reviewCommitRejectAll() {
   if (!reviewSession) return;
   const s = reviewSession;
   const pending = s.hunks.filter((h) => !s.accepted.has(h.id) && !s.rejected.has(h.id));
   if (pending.length === 0) { reviewExit(true); return; }
-  let a = 0, d = 0;
-  for (const h of pending) { a += h.add.length; d += h.del.length; }
+  let a = 0;
+  for (const h of pending) { a += h.add.length; }
   askConfirm(
-    '放弃全部改动？',
-    '将丢弃 ' + pending.length + ' 处改动（+' + a + ' 行不会被写入），文档保持原样。',
-    '放弃全部'
-  ).then((ok) => { if (ok) { for (const h of s.hunks) s.rejected.add(h.id); reviewExit(true); } });
+    '全部放弃？',
+    '将丢弃 ' + pending.length + ' 处改动（+ ' + a + ' 行不会被写入）。'
+      + '文档保持原样，不会标记为已修改。',
+    '全部放弃'
+  ).then((ok) => {
+    if (!ok) return;
+    for (const h of s.hunks) s.rejected.add(h.id);
+    const n = s.hunks.length;
+    reviewExit(true);
+    aiAppendBubble('note', '已全部放弃：' + n + ' 处改动都没有写入，文档保持原样。');
+  });
 }
 
 // 一次性提交：生成终稿 → aiWriteEditor（§H2）
@@ -12897,6 +13074,8 @@ async function runAi(kind, cmd) {
   let sys = generalQA
     ? ('你是通用问答助手，直接回答用户的问题，不要客套、不要包裹代码围栏。' + (aiNetToolsOn() ? AI_NO_NET_ONLINE : AI_NO_NET))
     : (aiNetToolsOn() ? AI_SYSTEM_NET : AI_SYSTEM);
+  // v3.1 #11：只在**编辑意图**下告知分段约定（通用问答没有「写进文档」这回事，不需要）
+  if (!generalQA && editIntent) sys += AI_SEG_PROTOCOL;
   let userText = (s.text && !generalQA) ? (instr + '\n\n---\n\n' + s.text) : instr;
   const v210notes = [];
   const agentSys = await buildAiAgentContent(v210notes);

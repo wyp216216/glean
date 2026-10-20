@@ -283,6 +283,7 @@ section('E. 哨兵：门禁 readSrc 必须做换行归一（防「未来某天�
     '_check_v301_shell.js',   // v3.0 外壳批次新增（切 renderer.js 的 COLS_MIN_WIDTH）
     '_check_v302_s05.js',     // v3.0 外壳批次 REQ-S05 新增（切 renderer.js 的 toggleGitPanel / CMD_ITEMS）
     '_check_v31_wysiwyg.js',  // v3.1 REQ #7 新增（切 renderer.js 的 WYSIWYG 接线 / 11 个写入口守卫）
+    '_check_v31_aiwrite.js',  // v3.1 批次二 REQ #8/#11 新增（切 renderer.js 的 aiAppendDiff / 审阅条 / 分段纯函数）
   ];
   const ALL_CHECKS = TRACKED.filter((f) => /(^|\/)_check_[^/]*\.js$/.test(f));
   const normRe = /replace\(\s*\/\\r\\n\/g\s*,\s*['"]\\n['"]\s*\)/;
@@ -310,8 +311,9 @@ section('E. 哨兵：门禁 readSrc 必须做换行归一（防「未来某天�
     noNorm.length ? '缺归一 ' + noNorm.length + ' 个：' + noNorm.join(' / ') : 'all ok');
   // ★ 口径：这个数只做「事实记录 + E2b 分母」，不是能力门。新增门禁若切 renderer.js 就必须跟着涨。
   //   64 → 65（v3.1 加 _check_v31_wysiwyg.js，它读 renderer.js 断言 WYSIWYG 接线）。
+  //   65 → 66（v3.1 批次二加 _check_v31_aiwrite.js，它读 renderer.js 断言 #8/#11 写入链路）。
   //   跌回去 = 有门禁丢了被测对象（或被静默删除），涨上去 = 必须显式改这里并说明来由。
-  ok(rendererChks === 65,
+  ok(rendererChks === 66,
     'E2 事实记录：切 renderer.js 的门禁总数（用于 E2b 缺口口径）', 'n=' + rendererChks);
 
   // ---- E2b 存量缺口如实记录（**不判红**，避免用「本轮范围」冒充「全仓已达标」）----

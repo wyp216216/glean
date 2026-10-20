@@ -1503,7 +1503,9 @@ body.side-tab-ai #search-pane { display: none; }
 .rv-acts { display: flex; gap: 8px; }
 #review-bar .rv-btn-primary,
 #review-bar .rv-btn-danger,
-#review-bar .rv-btn-cancel {
+#review-bar .rv-btn-cancel,
+#review-bar .rv-btn-pass,
+#review-bar .rv-btn-abort {
   font-size: 12px;
   padding: 4px 12px;
   border-radius: 6px;
@@ -1521,6 +1523,19 @@ body.side-tab-ai #search-pane { display: none; }
   color: var(--danger);
   border-color: var(--danger);
   background: transparent; /* 危险描边，不给实底（§H3） */
+}
+/* v3.1 批次二 REQ #8：审阅条的「全部通过 / 全部放弃」加厚用色
+   ★ 另起同选择器规则而不是改上面那块 —— 逐字正则门禁钉着上面那组的属性原文。 */
+#review-bar .rv-btn-pass {
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+#review-bar .rv-btn-abort {
+  color: var(--danger);
+  border-color: var(--danger);
+  background: transparent;
 }
 #review-bar button:disabled { opacity: 0.4; cursor: not-allowed; }
 /* CM diff gutter 列（块 G 列序：行号列 | diff 标记列 | 正文） */
@@ -3390,6 +3405,27 @@ body.ai-narrow #ai-pane .ai-dock-divider { display: none; }
 .ai-diff-body .dl.same { color: var(--text-dim); }
 .ai-diff-actions { display: flex; gap: 6px; padding: 8px 10px; border-top: 1px solid var(--line); }
 .ai-diff-actions button { flex: 1; font-size: 11px; }
+/* v3.1 批次二 REQ #11：写入范围勾选区（正文默认勾、思考/说明默认不勾） */
+.ai-segs { border-top: 1px solid var(--line); padding: 6px 0; }
+.ai-segs-head { font-size: 11px; color: var(--text-dim); padding: 0 10px 4px; }
+.ai-seg {
+  display: flex; align-items: center; gap: 6px;
+  padding: 3px 10px; font-size: 11px; cursor: pointer; line-height: 1.5;
+}
+.ai-seg:hover { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.ai-seg input { flex: none; margin: 0; cursor: pointer; }
+.ai-seg-tag {
+  flex: none; padding: 0 5px; border-radius: 3px; font-size: 10px; line-height: 16px;
+  border: 1px solid var(--line); color: var(--text-dim); background: var(--panel);
+}
+.ai-seg-body .ai-seg-tag { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.ai-seg-think .ai-seg-tag { opacity: 0.75; font-style: italic; }
+.ai-seg-text {
+  flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--text-dim);
+}
+.ai-seg.on .ai-seg-text { color: var(--text); }
+.ai-seg:not(.on) .ai-seg-text { opacity: 0.65; }
 
 /* ---------- v2.15 M2：AI 面板「我的指令」（自定义 Prompt 模板，块 B）——就地展开、零弹层 ---------- */
 .ai-prompt-row { display: flex; align-items: center; gap: 8px; padding: 0 0 6px; flex-wrap: wrap; }
