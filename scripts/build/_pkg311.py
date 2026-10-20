@@ -178,6 +178,10 @@ if os.path.isfile(RCEDIT):
                         "--set-icon", os.path.join(ROOT, "build", "icon.ico"),
                         "--set-version-string", "ProductName", "Glean",
                         "--set-version-string", "FileDescription", "Glean 拾穗 - Markdown 文档管理编辑器",
+                        "--set-version-string", "OriginalFilename", "Glean.exe",
+                        "--set-version-string", "InternalName", "Glean",
+                        "--set-version-string", "CompanyName", "Glean",
+                        "--set-version-string", "LegalCopyright", "Copyright © 2026 Glean",
                         "--set-file-version", "3.1.1.0",
                         "--set-product-version", "3.1.1"],
                        stdin=subprocess.DEVNULL, capture_output=True)

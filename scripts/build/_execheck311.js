@@ -57,11 +57,13 @@ for (let i = 0; i < count; i++) {
 }
 ok(frames > 0 && hit === frames, `icon.ico 全部 ${frames} 帧的字节指纹都能在 exe 里找到（图标真的写进去了）`, `命中 ${hit}/${frames}`);
 
-// 与上一版同口径核对：OriginalFilename / InternalName 继承 electron.exe 原值（rcedit 不改这两项），
-// CompanyName 与 LegalCopyright 同样继承。断言它们**没被误删**，而不是断言变成 Glean
-//（原脚本此处写成「应出现 Glean」，是一条永远不可能通过的死断言）。
-ok(u.includes('GitHub, Inc.'), 'CompanyName / LegalCopyright 仍为 electron 原值（与 2.9.0 同口径，未误删）');
-ok(u.includes('electron.exe'), 'OriginalFilename / InternalName 继承 electron.exe（与 2.9.0 同口径）');
+// v3.1.1 出包修正：本机 rcedit（winCodeSign 2.6.0 缓存版）会重写全部字符串表 ——
+//   旧断言「继承 electron.exe 原值」永远不可能再通过。改为显式写全后断言**更强的契约**：
+//   OriginalFilename = Glean.exe / InternalName = Glean / CompanyName = Glean / 版权含 Glean。
+ok(u.includes('Glean.exe\u0000'), 'OriginalFilename = Glean.exe（v3.1.1 显式写全）');
+ok(/InternalName\u0000Glean/.test(u), 'InternalName = Glean（v3.1.1 显式写全）');
+ok(/CompanyName\u0000{1,4}Glean/.test(u), 'CompanyName = Glean（v3.1.1 显式写全，容忍对齐填充 null）');
+ok(u.includes('Copyright © 2026 Glean'), 'LegalCopyright 含 Glean（本机 rcedit 自动生成）');
 const prevExe = path.join(ROOT, 'build-tmp', 'pkg2191', 'Glean-便携版-2.19.1', 'Glean.exe');
 if (fs.existsSync(prevExe)) {
   const pu = fs.readFileSync(prevExe).toString('utf16le');
