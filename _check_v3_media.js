@@ -346,11 +346,15 @@ function loadSbFrom(src) {
   ok(V28.indexOf(CLOSED) >= 0, 'F3 \u2605\u2605\u2605 _check_v28 的 API_METHODS 闭集已补三名（不补 = init TypeError 整条炸）');
   ok(V29.indexOf(CLOSED) >= 0, 'F4 \u2605\u2605\u2605 _check_v29 的 API_METHODS 闭集已补三名');
   const files = (PKG.build && PKG.build.files) || [];
-  // ★ 批 10 口径变化：「storyboard/** 是末尾」→「storyboard/** 在册且其后是 scene/**（本批新增，仍在末尾）」。
-  //   意图不变：**新模块必须真的在 build.files 里，且追加式维护**（纯白名单无兜底，漏加 = 打包后静默失效）。
-  ok(files.indexOf('storyboard/**') >= 0 && files.indexOf('scene/**') > files.indexOf('storyboard/**')
-    && files[files.length - 1] === 'scene/**',
-    'F5 \u2605\u2605\u2605 build.files 含 storyboard/** 与 scene/**（后者追加在末尾；纯白名单无兜底，漏加 = 打包后静默失效）',
+  // ★ 批 10 口径变化：「storyboard/** 是末尾」→「storyboard/** 在册且其后是 scene/**」。
+  // ★ v3.1 批次二（REQ #12）：末尾再迁一格 scene/** → **cards/**（cards/index.js 八通道必须在包里，
+  //   否则打包后主进程 require 失败、整个工作台静默不可用）。迁移不改意图：仍然是
+  //   **新模块必须真的在 build.files 里，且追加式维护**（纯白名单无兜底，漏加 = 打包后静默失效）。
+  ok(files.indexOf('storyboard/**') >= 0
+    && files.indexOf('scene/**') > files.indexOf('storyboard/**')
+    && files.indexOf('cards/**') > files.indexOf('scene/**')
+    && files[files.length - 1] === 'cards/**',
+    'F5 \u2605\u2605\u2605 build.files 含 storyboard/** → scene/** → cards/**（依次追加，cards 在末尾；纯白名单无兜底，漏加 = 打包后静默失效）',
     '末尾=' + files[files.length - 1]);
   ok(/\['storyboard', 'storyboard\/index\.js'\]/.test(DIAG),
     'F6 \u2605\u2605\u2605 diag 门禁 MODS 纳入 storyboard（diag 通道数 ⟷ 模块活代码数自动对账）');
@@ -480,12 +484,16 @@ function loadSbFrom(src) {
         && exp.every((n) => new RegExp('\\b' + n + ':\\s*\\(args\\)\\s*=>\\s*ipcRenderer\\.invoke\\(\'storyboard:').test(s)),
       PRELOAD, repAll(PRELOAD, "storyboardOpenOutput: (args) => ipcRenderer.invoke('storyboard:openOutput', args),", ''));
 
-    // G18 build.files 末尾（批 10：末尾锚从 storyboard/** 搬到 scene/**；摘掉 storyboard/** 仍要翻红）
+    // G18 build.files 末尾（批 10：末尾锚从 storyboard/** 搬到 scene/**；
+    //   v3.1 批次二：再迁到 cards/**。★ 谓词必须与 F5 用**完全相同**的判据，否则 pristine=false
+    //   只是「谓词本来就没命中」，不是「变异生效」——牙会变成死的还报绿）
     hasTeeth('F5 build.files 在册且顺序（把 storyboard/** 摘掉，打包后模块整个不在包里）',
       (p) => {
         const f = (p.build && p.build.files) || [];
-        return f.indexOf('storyboard/**') >= 0 && f.indexOf('scene/**') > f.indexOf('storyboard/**')
-          && f[f.length - 1] === 'scene/**';
+        return f.indexOf('storyboard/**') >= 0
+          && f.indexOf('scene/**') > f.indexOf('storyboard/**')
+          && f.indexOf('cards/**') > f.indexOf('scene/**')
+          && f[f.length - 1] === 'cards/**';
       },
       PKG, { build: { files: ((PKG.build && PKG.build.files) || []).filter((x) => x !== 'storyboard/**') } });
   }

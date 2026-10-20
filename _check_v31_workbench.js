@@ -210,6 +210,39 @@ for (const k of ['character', 'faction', 'place', 'item', 'system', 'event', 're
   ok(pageKeys.indexOf(k) >= 0, 'F1 分页含 ' + k);
 }
 
+/* ---------------------------------------------------------------------------
+ * F1b ★★★ 布局默认页必须是真实分页键（跨源一致性钉）
+ *
+ * 真事故：cards/index.js 的 cards:layout 默认页写死 'people'，而渲染层八个分页键里
+ * 压根没有 'people'（人的那一页叫 'character'）。后果不是报错，是**静默错位**：
+ *   ① 全新库第一次进工作台 → studioState.page='people' 与八个键全不等 → **一个分页都不高亮**；
+ *   ② studioPageDef('people') 落兜底 → 工具条按兜底页渲染，与用户看到的页不一致。
+ * 三处必须同时钉：迁移 DDL 的 DEFAULT、cards 模块的 pageOf 白名单、渲染层 STUDIO_PAGES。
+ * ------------------------------------------------------------------------- */
+const layoutSeg = between(CARDS, '// ---- layout', "diag('创作工作台卡库已挂载");
+ok(layoutSeg.length > 300, 'F1b-0 cards:layout 段可切片（长度 ' + layoutSeg.length + '）');
+const ddlDefaultPage = (() => {
+  const m = /active_page\s+TEXT\s+NOT\s+NULL\s+DEFAULT\s+'([a-z]+)'/i.exec(DDL);
+  return m ? m[1] : '';
+})();
+ok(pageKeys.indexOf(ddlDefaultPage) >= 0,
+  'F1b-1 ★ 迁移 DDL 里 active_page 默认值是真实分页键', '默认=' + (ddlDefaultPage || '(无)'));
+const modPageKeys = (() => {
+  const m = /const\s+PAGE_KEYS\s*=\s*\[([^\]]*)\]/.exec(layoutSeg);
+  return m ? (m[1].match(/'([a-z]+)'/g) || []).map((s) => s.replace(/'/g, '')) : [];
+})();
+ok(modPageKeys.length === 8, 'F1b-2 主进程 PAGE_KEYS 有 8 项', '实得 ' + modPageKeys.length + '：' + modPageKeys.join('/'));
+ok(setEq(modPageKeys, pageKeys), 'F1b-3 ★★ 主进程 PAGE_KEYS ⟷ 渲染层 STUDIO_PAGES 同集合（防再写野值）',
+  'mod=' + modPageKeys.join('/') + ' ren=' + pageKeys.join('/'));
+const modDefaultPage = (() => {
+  const m = /const\s+DEFAULT_PAGE\s*=\s*'([a-z]+)'/.exec(layoutSeg);
+  return m ? m[1] : '';
+})();
+ok(pageKeys.indexOf(modDefaultPage) >= 0,
+  'F1b-4 ★★ 主进程 DEFAULT_PAGE 是真实分页键（' + (modDefaultPage || '无') + '）');
+ok(layoutSeg.indexOf("|| 'people'") < 0 && layoutSeg.indexOf("'people'") < 0,
+  'F1b-5 ★ 回归钉：layout 段里不再出现野值 \'people\'');
+
 // F2 提示式导入：必须「先扫 → 提示 → 用户点了才写」
 ok(/cardsImportScan/.test(STUDIO), 'F2 工作台调 cardsImportScan 扫未入库卡');
 ok(/renderStudioImportBar/.test(STUDIO) && /studio-import-bar/.test(STUDIO), 'F3 有导入提示条（不是静默导入）');
@@ -233,6 +266,19 @@ ok(STUDIO.indexOf('modal') < 0, 'F12 工作台不新增弹层（就地编辑，�
 ok(/不能把一张卡连到它自己/.test(STUDIO), 'F13 自连被拒（关系语义上无意义）');
 ok(/cardsRelRemove/.test(STUDIO), 'F14 关系可删（只加不删 = 用户被锁死）');
 
+/* F13b ★★ 两个就地编辑器必须同 id（capability 一致性）
+ * 真事故：建卡编辑器把容器 .id 设成 'studio-editor'，关系编辑器只给了 class 没给 id
+ * → 「编辑区开没开」在关系页上无法判定（真机探针点 .se-save 点了个 null，整段关系断言全红）。
+ * 这里钉住：凡 studio-editor 容器都必须挂 id，且数量与 `studio-editor` 类用点一致。 */
+const editorBoxes = (STUDIO.match(/const\s+\w+\s*=\s*studioEl\('div',\s*'studio-editor'\)/g) || []).length;
+const editorIds = (STUDIO.match(/\.id\s*=\s*'studio-editor'/g) || []).length;
+ok(editorBoxes >= 2, 'F13b-1 工作台有 2 个就地编辑容器（建卡 / 连关系）', '实得 ' + editorBoxes);
+ok(editorIds === editorBoxes, 'F13b-2 ★★ 每个就地编辑容器都挂了 id=studio-editor（探针与无障碍都要靠它）',
+  'id 数=' + editorIds + ' 容器数=' + editorBoxes);
+const saveIds = (STUDIO.match(/btnSave\.id\s*=\s*'studio-save'/g) || []).length;
+ok(saveIds >= 2, 'F13b-3 ★★ 两个编辑器的「保存」按钮同 id=studio-save（关系页此前只有 class 没 id）',
+  '实得 ' + saveIds);
+
 // F5 正文创作页不重复造轮子
 ok(/setView\('writing'\)|gotoWriting|去写作台/.test(STUDIO), 'F15 正文创作页指向既有写作台（不另造一套）');
 
@@ -253,6 +299,15 @@ const mainHandles = (MAIN.match(/ipcMain\.handle\(/g) || []).length;
 ok(mainHandles === 33, 'G9 main.js ipcMain.handle 仍 33（cards 走模块注册）', '实测 ' + mainHandles);
 ok(/cardsMod\.register\(ipcMain,/.test(MAIN), 'G10 cards 模块在 main.js 已挂载');
 ok(/catch[\s\S]{0,200}cards 模块挂载失败/.test(MAIN), 'G11 挂载失败有 diag 日志（不静默）');
+
+// ★★ G12 build.files 必须含 cards/** —— 纯白名单无兜底，漏加 = 打包后 require 失败、
+//   整个工作台静默不可用（本轮真踩过：写完模块忘了登记，门禁全绿但包里没有这个模块）。
+const PKGJSON = (() => { try { return JSON.parse(readSrc('package.json')); } catch (_) { return {}; } })();
+const pkgFiles = (PKGJSON.build && PKGJSON.build.files) || [];
+ok(pkgFiles.indexOf('cards/**') >= 0, 'G12 ★★★ build.files 白名单含 cards/**（漏加 = 打包后模块整个不在包里）',
+  pkgFiles.indexOf('cards/**') >= 0 ? '' : '实测末尾=' + pkgFiles.slice(-2).join(','));
+// db/** 已覆盖 migrations；这里只钉「迁移文件确实在会进包的目录里」
+ok(pkgFiles.indexOf('db/**') >= 0, 'G13 build.files 含 db/**（0002_cards.sql 随包走）');
 
 // ============================================================
 section('H. 样式（类名覆盖 / 零字面色值 / 可访问性）');
@@ -349,6 +404,34 @@ hasTeeth('I-t11 零字面色值断言有牙',
     return (seg.match(/#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/g) || []).length === 0;
   },
   CSS, CSS + '\n.studio-x { color: #ffffff; }');
+
+// ★ F1b 的牙：把主进程默认页改回野值 'people'，三条断言必须同时翻红。
+//   变异必须落在 cards:layout 切片内（PAGE_KEYS / DEFAULT_PAGE 都在段内）。
+hasTeeth('I-t12 布局默认页是否为真实分页键断言有牙',
+  (s) => {
+    const seg = between(s, '// ---- layout', "diag('创作工作台卡库已挂载");
+    if (seg.length < 300) return false;
+    const d = (/const\s+DEFAULT_PAGE\s*=\s*'([a-z]+)'/.exec(seg) || [])[1] || '';
+    const ks = ((/const\s+PAGE_KEYS\s*=\s*\[([^\]]*)\]/.exec(seg) || [])[1] || '').match(/'([a-z]+)'/g) || [];
+    const keys = ks.map((x) => x.replace(/'/g, ''));
+    return keys.indexOf(d) >= 0 && keys.length === 8 && seg.indexOf("'people'") < 0;
+  },
+  CARDS,
+  CARDS.replace("const DEFAULT_PAGE = 'character';", "const DEFAULT_PAGE = 'people';")
+    .replace("'rel', 'writing']", "'rel', 'writing', 'people']"));
+
+// ★ F13b 的牙：把关系编辑器的 id 赋值删掉，F13b-2 必须翻红
+hasTeeth('I-t13 两个就地编辑器同 id 断言有牙',
+  (s2) => {
+    const boxes = (s2.match(/const\s+\w+\s*=\s*studioEl\('div',\s*'studio-editor'\)/g) || []).length;
+    const ids = (s2.match(/\.id\s*=\s*'studio-editor'/g) || []).length;
+    return boxes >= 2 && ids === boxes;
+  },
+  REN, REN.replace("  box.id = 'studio-editor';\n", ''));
+
+hasTeeth('I-t14 两个编辑器保存按钮同 id 断言有牙',
+  (s2) => (s2.match(/btnSave\.id\s*=\s*'studio-save'/g) || []).length >= 2,
+  REN, REN.replace("  btnSave.id = 'studio-save'; // ★ 与建卡编辑器同名（关系页保存按钮此前只有 class 没有 id，点不到）\n", ''));
 
 // ============================================================
 console.log('\n===== 小结 =====');

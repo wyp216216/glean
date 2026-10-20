@@ -4340,12 +4340,16 @@ function openStudioRelEditor() {
   }
   studioBodyEl.innerHTML = '';
   const box = studioEl('div', 'studio-editor');
+  // ★ id 与建卡编辑器对齐（两边都叫 studio-editor）：此前只有 .class 没有 id，
+  //   于是「编辑区开了没有」这件事在关系页上**无法被判**——先被自己的探针当成 bug 抓到。
+  box.id = 'studio-editor';
   const bar = studioEl('div', 'se-bar');
   bar.appendChild(studioEl('span', 'se-title', '加一条关系'));
   const acts = studioEl('span', 'se-acts');
   const btnCancel = studioEl('button', 'se-cancel', '取消');
   const btnSave = studioEl('button', 'se-save', '保存');
   btnSave.type = 'button';
+  btnSave.id = 'studio-save'; // ★ 与建卡编辑器同名（关系页保存按钮此前只有 class 没有 id，点不到）
   acts.appendChild(btnCancel); acts.appendChild(btnSave);
   bar.appendChild(acts);
   box.appendChild(bar);

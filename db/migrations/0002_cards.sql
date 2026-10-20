@@ -75,7 +75,7 @@ CREATE INDEX IF NOT EXISTS ix_rel_to   ON card_relations(library_id, to_id);
 CREATE TABLE IF NOT EXISTS workbench_layout (
   library_id  TEXT PRIMARY KEY,
   pages       TEXT NOT NULL DEFAULT '',  -- JSON：当前可用的分页与顺序（与内置页合并）
-  active_page TEXT NOT NULL DEFAULT 'people',
+  active_page TEXT NOT NULL DEFAULT 'character',
   view_mode   TEXT NOT NULL DEFAULT 'grid', -- grid / list
   updated_ms  INTEGER NOT NULL
 );

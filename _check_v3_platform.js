@@ -465,8 +465,12 @@ async function runT31() {
     && /NOT_IN_LAUNCH = \[[^\]]*'scene'/.test(DIAG_CHK),
     '★ C5 diag 门禁 MODS 纳入 scene + NOT_IN_LAUNCH 含 scene（启动脚本没它的 chk，不伪造）');
   const files = (PKG.build && PKG.build.files) || [];
-  ok(files.indexOf('scene/**') >= 0 && files[files.length - 1] === 'scene/**',
-    '★ C5 build.files 追加 scene/** 且在末尾（纯白名单无兜底，漏加 = 打包后静默失效）',
+  // ★ 末尾锚点随新增目录迁移（批 10 先例）：v3.1 #12 追加 cards/** 后，末尾变成 cards/**。
+  //   本断言真正要保的是「scene/** 仍在白名单里」，不是「它必须是最后一个」——
+  //   把 scene/** 换成「indexOf >= 0」+ 末尾锚指到当前末尾目录，两边都钉。
+  ok(files.indexOf('scene/**') >= 0 && files.indexOf('cards/**') >= 0
+    && files[files.length - 1] === 'cards/**',
+    '★ C5 build.files 含 scene/** 与 cards/**，末尾锚 = cards/**（纯白名单无兜底，漏加 = 打包后静默失效）',
     '末尾=' + files[files.length - 1]);
   ok(countOf(codeOnly(SCENE_MOD), 'ipcMain.handle(') === 2
     && !/require\(\s*['"]electron['"]\s*\)/.test(codeOnly(SCENE_MOD)),

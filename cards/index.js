@@ -330,6 +330,14 @@ function register(ipcMain, ctx) {
   }));
 
   // ---- layout（工作台分页记忆；读不到就返回内置默认，不报错）----
+  //   ★★ 默认页必须是渲染层 STUDIO_PAGES 里真实存在的键。
+  //      这里曾写死一个渲染层根本不存在的键（人的那一页叫 character，不是 people），后果是
+  //      **全新库第一次进工作台一个分页都不高亮**（页面态与八个键全不等），
+  //      而且 studioPageDef 落到兜底页 → 工具条与实际页错位。
+  //      门禁 K 段把 DEFAULT_PAGE 与 STUDIO_PAGES 的 key 表钉在一起，防止再写野值。
+  const DEFAULT_PAGE = 'character';
+  const PAGE_KEYS = ['character', 'faction', 'place', 'item', 'system', 'event', 'rel', 'writing'];
+  const pageOf = (v) => (PAGE_KEYS.indexOf(String(v || '')) >= 0 ? String(v) : DEFAULT_PAGE);
   ipcMain.handle('cards:layout', (_e, a) => guard(async () => {
     const db = dbOf();
     if (!db) return fail(E.NO_DB, '数据库未就绪');
@@ -340,13 +348,15 @@ function register(ipcMain, ctx) {
     if (!hasWrite) {
       return ok({
         layout: cur
-          ? { pages: cur.pages || '', activePage: cur.active_page || 'people', viewMode: cur.view_mode || 'grid' }
-          : { pages: '', activePage: 'people', viewMode: 'grid' },
+          ? { pages: cur.pages || '', activePage: pageOf(cur.active_page), viewMode: cur.view_mode || 'grid' }
+          : { pages: '', activePage: DEFAULT_PAGE, viewMode: 'grid' },
         existed: !!cur,
       });
     }
     const pages = a.pages === undefined ? (cur ? cur.pages : '') : String(a.pages || '');
-    const activePage = a.activePage === undefined ? (cur ? cur.active_page : 'people') : String(a.activePage || 'people');
+    const activePage = a.activePage === undefined
+      ? (cur ? pageOf(cur.active_page) : DEFAULT_PAGE)
+      : pageOf(a.activePage);
     const viewMode = a.viewMode === undefined ? (cur ? cur.view_mode : 'grid') : (a.viewMode === 'list' ? 'list' : 'grid');
     const now = Date.now();
     if (cur) {
