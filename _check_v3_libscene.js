@@ -107,6 +107,26 @@ section('A2. 零参路径不变（弹目录选择器仍是 fallback 主路径）
   ok(handler.indexOf("name: path.basename(picked) || picked") >= 0, '零参路径的库名推导原样保留');
 }
 
+// ---------- A3. create 分支落盘时写显式声明位（v3.0 外壳批次 REQ-S10 / #6 根因修复） ----------
+//   缺陷：create 分支原来只往 settings.libraries 里写 scene，库对象**不带 sceneDeclared**；
+//     而 library:list 投影是按 `LIB_SCENE_KEYS.indexOf(l.scene) >= 0` 现算的 —— 两者口径虽同源，
+//     但一旦有人把投影改成读「存下来的声明位」（或反过来只写 scene 不写声明位而投影改读 l.sceneDeclared），
+//     就会出现「新建库选了场景，重启后切场景工具栏还是没变」的静默回归。
+//   故在此**钉死「create 落盘的库对象自带声明位，且与投影同一条表达式」**，让两侧永不漂移。
+//   ★ 断言范围限定在 create 分支代码体内（between），不全局搜 —— 避免被 library:list 的同名表达式蹭绿。
+{
+  const srcCreate = regionRaw(M, CB, CE);
+  ok(srcCreate.indexOf('sceneDeclared: LIB_SCENE_KEYS.indexOf(scene) >= 0') >= 0,
+    '★ create 分支落盘的库对象自带 sceneDeclared（与 library:list 投影同一条白名单表达式，防两侧漂移）');
+  ok(!/sceneDeclared:\s*true/.test(srcCreate),
+    '★ create 分支的 sceneDeclared 不得硬编码 true（必须与 scene 白名单同源判定）');
+  // 有牙：把 create 分支里的声明位改回硬编码 / 删掉 → 断言必红
+  hasTeeth('create 分支落盘带声明位',
+    (s) => regionRaw(s, CB, CE).indexOf('sceneDeclared: LIB_SCENE_KEYS.indexOf(scene) >= 0') >= 0,
+    M,
+    repAll(M, 'sceneDeclared: LIB_SCENE_KEYS.indexOf(scene) >= 0', 'sceneDeclared: undefined'));
+}
+
 // ---------- B. library:list 投影含 scene ----------
 section('B. library:list 投影 map 加 scene 键（缺省 daily，双端归一的主进程侧）');
 {

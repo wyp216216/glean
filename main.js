@@ -1061,7 +1061,14 @@ function bootstrap() {
       try { fs.mkdirSync(target, { recursive: true }); } catch (err) { return { ok: false, error: '创建目录失败: ' + err.message }; }
       writeLibSkeleton(target);
       const scene = LIB_SCENE_KEYS.indexOf(opts.create.scene) >= 0 ? opts.create.scene : 'daily';
-      const lib = { id: 'lib-' + Date.now(), name: name, path: target, scene: scene };
+      // ★ v3.0 外壳批次（REQ-S10 / 诊断）：显式声明位必须**写进 settings**，不能只靠「scene 值合法」推断。
+      //   原实现在此只写 scene → 重启后 library:list 投影 sceneDeclared 仍为 false → railTabsForRender()
+      //   继续返回全量 11 标签 →「新建库选了场景，重启后切场景工具栏还是没变」（#6 的根因之一）。
+      //   口径与 library:list 投影逐字一致（见 main.js 上方 sceneDeclared 注释）：
+      //     sceneDeclared = true ⇔ scene 是白名单内原值。此处 create 分支恒显式写 scene（缺省 daily 也是
+      //     用户在建库表单里可改的显式选项），故恒为 true；仍写成同一条白名单表达式，防将来改动漂移。
+      const lib = { id: 'lib-' + Date.now(), name: name, path: target, scene: scene,
+        sceneDeclared: LIB_SCENE_KEYS.indexOf(scene) >= 0 };
       settings.libraries.push(lib);
       settings.activeLibraryId = lib.id;
       saveSettings();
