@@ -55,9 +55,16 @@ const CLOUD_SCENE_CATALOG_URL = null;
 // 场景 key 禁用四值（与 renderer.js 同口径：rail 标签 id，硬约束 11）
 const SCENE_KEY_FORBIDDEN = ['diary', 'note', 'meeting', 'todo'];
 // 条目字段集（顺序即序列化顺序 → 导出/导入/再导出逐字段相等的前提）
+// ★★ 19 字段 = renderer.js SCENE_DEFS 的 18 个内容字段 + custom。
+//   加字段的规矩（v3.0 外壳批次 B-2 教训）：**SCENE_DEFS 新增一个字段，本表 + renderer.js 的
+//   SCENE_USER_KEYS 必须同时在同一个提交里补上**，否则该字段在导出→导入链路上被 canonicalScene
+//   重建时静默丢弃（用户导出的文件看起来「成功」，实际少了那一维设置）。
+//   tools（REQ-S10 ①）就是这么漏的：SCENE_DEFS 加了、两个字段表都没加。
 const SCENE_FIELDS = ['key', 'label', 'family', 'railOrder', 'railHidden', 'defaultTab', 'typeKeys',
-  'cardTypes', 'newDefault', 'workbenchView', 'templateSet', 'agent', 'theme',
+  'cardTypes', 'newDefault', 'workbenchView', 'templateSet', 'agent', 'theme', 'tools',
   'officeOn', 'exportFormat', 'searchSort', 'collapse', 'custom'];
+// 工具组 key 白名单（与 renderer.js 的 SCENE_TOOL_KEYS 同口径；这里**只做过滤**，不持有第二份取值表）
+const SCENE_TOOL_KEYS = ['office', 'writing', 'meeting', 'collect'];
 // key / 来源 id 的合法形状（与 cloud/trust.js 的 ID_RE 同口径，保证将来能被 setTrustLocal 写入）
 const SCENE_KEY_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const SOURCE_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
@@ -74,6 +81,23 @@ function strList(v) {
   if (!Array.isArray(v)) return null;
   const out = [];
   for (const x of v) { if (typeof x !== 'string') return null; out.push(x); }
+  return out;
+}
+/**
+ * 工具组数组归一：**白名单过滤**（不是报错），与 renderer.js getSceneTools 同口径 ——
+ * 未知 key 一律丢掉、重复去重、保持原顺序。
+ * 缺省（undefined / null）视为空数组：老文件（REQ-S10 之前导出的）没有 tools 字段，
+ * 必须能导进来（缺失 ≠ 类型错）。非数组且非缺省 → null（调用方按「整份拒绝」处理）。
+ * @returns {string[]|null}
+ */
+function toolList(v) {
+  if (v === undefined || v === null) return [];
+  if (!Array.isArray(v)) return null;
+  const out = [];
+  for (const x of v) {
+    if (typeof x !== 'string') return null;         // 元素不是字符串 = 结构坏，拒绝整份
+    if (SCENE_TOOL_KEYS.indexOf(x) >= 0 && out.indexOf(x) < 0) out.push(x);
+  }
   return out;
 }
 function sanitizeSourceId(v) {
@@ -97,6 +121,8 @@ function canonicalScene(raw) {
   const typeKeys = strList(raw.typeKeys);
   const cardTypes = strList(raw.cardTypes);
   if (!railOrder || !railHidden || !typeKeys || !cardTypes) return null;
+  const tools = toolList(raw.tools);
+  if (!tools) return null;
   const family = str(raw.family, 32) || 'custom';
   const optStr = (v, max) => (v === null || v === undefined || v === '') ? '' : (str(v, max) || null);
   const defaultTab = optStr(raw.defaultTab, 32);
@@ -127,6 +153,7 @@ function canonicalScene(raw) {
   out.templateSet = templateSet;
   out.agent = agent;
   out.theme = theme;
+  out.tools = tools;
   out.officeOn = raw.officeOn;
   out.exportFormat = exportFormat;
   out.searchSort = searchSort;

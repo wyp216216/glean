@@ -23,7 +23,8 @@
  *   `new Function('settings','libraries','persist', 区体)` 注入 —— 与 _check_v3_scene_fallback.js 同范式。
  * ========================================================================== */
 'use strict';
-/* TEETH_COUNT: 11 —— 本文件 B 段 hasTeeth 调用数（G 段自校验；改牙必改这里，机器会咬）。 */
+/* TEETH_COUNT: 14 —— 本文件 B 段 hasTeeth 调用数（G 段自校验；改牙必改这里，机器会咬）。
+ *   T-30 七颗 + T-31/T-32 四颗 + REQ-S10 tools 三颗（B-2 整改新增）。 */
 const fs = require('fs');
 const path = require('path');
 
@@ -473,6 +474,183 @@ async function runT31() {
   try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (_) { }
 }
 
+// 解析 renderer.js 的 SCENE_USER_KEYS 数组字面量（**按数组解析，不靠正则猜**）
+function userKeysList(src) {
+  const raw = regionRaw(src || '', 'const SCENE_USER_KEYS = [', '];');
+  if (!raw) return [];
+  const inner = codeOnly(raw).replace('const SCENE_USER_KEYS = [', '').replace(/[\s\n]+/g, ' ');
+  try { return JSON.parse('[' + inner.split("'").join('"').replace(/,\s*$/, '') + ']'); } catch (_) { return []; }
+}
+
+// canonicalScene 的 out.xx 赋值是否覆盖 SCENE_FIELDS 全字段（C2-1 用）
+function canonicalHasAllFields() {
+  const body = codeOnly(regionRaw(SCENE_MOD, 'const out = {};', 'return out;'));
+  if (!body) return false;
+  const FIELDS = (() => { try { return require('./scene/index').SCENE_FIELDS; } catch (_) { return []; } })();
+  return FIELDS.length > 0 && FIELDS.every((k) => body.indexOf('out.' + k + ' =') >= 0);
+}
+
+// ---------- C2. REQ-S10 工具组 round-trip（B-2 专项：会丢用户数据的那一类）----------
+//   ★ 这一段的由来不是「再加点覆盖率」，是一次真实缺陷：REQ-S10 给 SCENE_DEFS 加了 tools，
+//     但 scene/index.js 的 SCENE_FIELDS 与 renderer.js 的 SCENE_USER_KEYS 都没加 →
+//     导出→导入后 tools 被 canonicalScene 重建时**静默丢弃**（导出报告成功、文件看着也对）。
+//   ★ 所以这里的断言口径不是「代码里有 tools 这个词」（那挡不住下一次漏字段），而是
+//     **三条真跑出来的性质**：
+//       ① 三张表字段集逐项相等（含顺序）—— 任意一处漏字段立刻红，不依赖我这次记得写哪张表；
+//       ② 承载工具组的场景条目真的过一遍 导出→导入→再导出，tools 数组实测相等；
+//       ③ 白名单外的值被过滤、非数组被整份拒（不能靠「宽容」蒙过去）。
+async function runC2Tools() {
+  section('C2 REQ-S10 工具组 round-trip（B-2：SCENE_DEFS / SCENE_FIELDS / SCENE_USER_KEYS 三表同构）');
+  const sceneMod = require('./scene/index');
+  const os = require('os');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'glean-b2-tools-'));
+
+  // ---- C2-1 三张表字段集逐项相等（唯一能挡住「下次又漏一个字段」的断言）----
+  const FIELDS = sceneMod.SCENE_FIELDS;
+  ok(Array.isArray(FIELDS) && FIELDS.length > 0, '★ C2-1 scene/index.js 导出 SCENE_FIELDS 供比对',
+    'n=' + (Array.isArray(FIELDS) ? FIELDS.length : 'null'));
+  ok(FIELDS.indexOf('tools') >= 0, '★★ C2-1 SCENE_FIELDS 含 tools（B-2 的直接修点）',
+    'tools@' + FIELDS.indexOf('tools'));
+
+  // 取 renderer.js 的 SCENE_USER_KEYS（数组字面量解析，不靠正则猜）
+  const USER_KEYS = userKeysList(R);
+  ok(Array.isArray(USER_KEYS) && USER_KEYS.length > 0, '★ C2-1 解析到 renderer.js 的 SCENE_USER_KEYS',
+    'n=' + (Array.isArray(USER_KEYS) ? USER_KEYS.length : 'null'));
+  ok(Array.isArray(USER_KEYS) && USER_KEYS.indexOf('tools') >= 0,
+    '★★ C2-1 SCENE_USER_KEYS 含 tools（B-2 的直接修点）',
+    Array.isArray(USER_KEYS) ? 'tools@' + USER_KEYS.indexOf('tools') : 'n/a');
+
+  // SCENE_DEFS 六条的**实际键集**（这才是真源：字段表漏了它，这里立刻对不上）
+  const defsKeysRaw = regionRaw(R, SB, SE);
+  const defsKeySet = (() => {
+    const out = [];
+    const re = /\{\s*key:\s*'[a-z-]+'[\s\S]*?collapse:/g;
+    const hits = defsKeysRaw.match(re) || [];
+    const first = hits[0] || '';
+    if (!first) return out;
+    const m = first.match(/([a-zA-Z]+):/g) || [];
+    for (const t of m) { const k = t.replace(':', ''); if (k !== 'key' || out.length === 0) { if (out.indexOf(k) < 0) out.push(k); } }
+    return out;
+  })();
+  const userKeysNoCustom = (USER_KEYS || []).filter((k) => k !== 'custom');
+  const fieldsNoCustom = (FIELDS || []).filter((k) => k !== 'custom');
+  ok(userKeysNoCustom.join(',') === fieldsNoCustom.join(','),
+    '★★★ C2-1 SCENE_USER_KEYS 与 SCENE_FIELDS 逐项相等（含顺序；任一处漏字段即红）',
+    'USER=' + userKeysNoCustom.join('|') + '  IO=' + fieldsNoCustom.join('|'));
+  ok(defsKeySet.length > 0 && userKeysNoCustom.every((k) => defsKeySet.indexOf(k) >= 0),
+    '★★★ C2-1 SCENE_DEFS 实际键集 ⊇ 两张字段表（字段表里不许出现在 SCENE_DEFS 没有的键）',
+    'defs=' + defsKeySet.join('|') + ' 缺=' + JSON.stringify(userKeysNoCustom.filter((k) => defsKeySet.indexOf(k) < 0)));
+  ok(canonicalHasAllFields(),
+    '★★ C2-1 canonicalScene 序列化 19 字段一个不少（SCENE_FIELDS 顺序 = 输出键顺序）',
+    '缺=' + JSON.stringify(FIELDS.filter((k) => codeOnly(regionRaw(SCENE_MOD, 'const out = {};', 'return out;')).indexOf('out.' + k + ' =') < 0)));
+
+  // ---- C2-2 真跑 round-trip：带非平凡 tools 的场景导出→导入→再导出，tools 实测相等 ----
+  const mkCtx = () => {
+    const ctx = {
+      settings: {
+        userScenes: [
+          { // 三组全开：能证明「多值、有顺序」都被带过去
+            key: 'scene', label: '工地甲', family: 'custom',
+            railOrder: ['docs', 'note'], railHidden: ['diary'], defaultTab: 'docs',
+            typeKeys: ['note'], cardTypes: [], newDefault: 'note',
+            workbenchView: 'list', templateSet: 'daily', agent: '记录助手', theme: 'mo',
+            tools: ['office', 'writing', 'meeting'],
+            officeOn: true, exportFormat: 'md', searchSort: 'mtime', collapse: 1, custom: true,
+          }, { // 空数组：证明「空 ≠ 缺失」（空是合法值，不能被当成没填而回填默认）
+            key: 'scene-2', label: '工地乙', family: 'custom',
+            railOrder: ['docs'], railHidden: ['diary', 'note'], defaultTab: 'docs',
+            typeKeys: [], cardTypes: [], newDefault: '', workbenchView: 'cardwall', templateSet: 'collect',
+            agent: '采集助手', theme: 'paper', tools: [],
+            officeOn: false, exportFormat: 'docx', searchSort: 'due', collapse: null, custom: true,
+          },
+        ],
+      },
+      saveSettings: () => { ctx.__saves++; },
+      __saves: 0,
+      dialog: {
+        showSaveDialog: async () => ({ canceled: false, filePath: ctx.__savePath }),
+        showOpenDialog: async () => ({ canceled: false, filePaths: [ctx.__openPath] }),
+      },
+      __savePath: path.join(tmpDir, 't1.json'),
+      __openPath: path.join(tmpDir, 't1.json'),
+      getWindow: () => null,
+      builtinSceneKeys: () => BUILTIN6.slice(),
+      diag: () => {},
+      gateInvoke: async (id, args) => {
+        const api = sceneMod.getApi();
+        if (!api) return { ok: false, denied: true, error: 'api 未绑定' };
+        const out = (id === 'glean.scene_export') ? await api.exportNow(args) : await api.importNow(args);
+        return { ok: out.ok === true, denied: false, extra: out };
+      },
+    };
+    return ctx;
+  };
+  const ctx = mkCtx();
+  const ipc = { handle: (ch, fn) => { ipc.h[ch] = fn; }, h: {} };
+  sceneMod.register(ipc, ctx);
+
+  const before = clone(ctx.settings.userScenes);
+  const r1 = await ipc.h['scene:export'](null, { scenes: ctx.settings.userScenes, source: 'file' });
+  const file1 = r1 && r1.data ? r1.data.file : '';
+  const docText1 = file1 ? fs.readFileSync(file1, 'utf8') : '';
+  ok(docText1.indexOf('"tools"') >= 0,
+    '★★ C2-2 导出文件里真的有 tools 键（不是被 canonicalScene 丢掉）',
+    'tools 出现 ' + countOf(docText1, '"tools"') + ' 次 / 期望 2');
+
+  // 模拟「换一台机器」：清空自建场景，从刚导出的文件导入
+  ctx.settings.userScenes = [];
+  ctx.__openPath = file1;
+  const i1 = await ipc.h['scene:import'](null, { source: 'file' });
+  const after = clone(ctx.settings.userScenes);
+  ok(i1 && i1.ok === true && after.length === 2, '★ C2-2 导入成功（2 条）',
+    i1 ? 'code=' + (i1.code || 'ok') : 'no result');
+
+  // ★★ 核心断言：tools 数组逐项相等（深比对，不只看长度）
+  const toolsOf = (list) => (Array.isArray(list) ? list.map((s) => JSON.stringify(s && s.tools)) : []);
+  ok(JSON.stringify(toolsOf(before)) === JSON.stringify(toolsOf(after)),
+    '★★★ C2-2 导出→导入后 tools 数组逐条深比对相等（B-2 的验收点）',
+    'before=' + JSON.stringify(toolsOf(before)) + ' after=' + JSON.stringify(toolsOf(after)));
+  ok(JSON.stringify(before) === JSON.stringify(after),
+    '★★★ C2-2 整条场景对象深比对相等（tools 之外也没被顺手改掉）');
+
+  // 再导出：两份 JSON 除 exportedAt 外必须完全一致
+  ctx.__savePath = path.join(tmpDir, 't2.json');
+  const r2 = await ipc.h['scene:export'](null, {});
+  const file2 = r2 && r2.data ? r2.data.file : '';
+  const strip = (t) => { try { const d = JSON.parse(t); delete d.exportedAt; return JSON.stringify(d); } catch (_) { return 'PARSE_FAIL'; } };
+  const docText2 = file2 ? fs.readFileSync(file2, 'utf8') : '';
+  ok(file2 && strip(docText1) === strip(docText2),
+    '★★★ C2-2 round-trip 两份 JSON 除 exportedAt 外完全相同（tools 含在内）');
+
+  // ---- C2-3 白名单过滤 + 类型守卫（不能靠「宽容」蒙过去）----
+  const M = loadSceneModuleFrom(SCENE_MOD);
+  const withJunk = M.canonicalScene(Object.assign({}, VALID_SCENE, { tools: ['office', 'bogus', 'office', 42] }));
+  ok(withJunk === null, '★★ C2-3 tools 里混非字符串 → 整条拒绝（结构坏不猜）',
+    withJunk ? '未拒绝' : 'null');
+
+  const filtered = M.canonicalScene(Object.assign({}, VALID_SCENE, { tools: ['office', 'bogus', 'writing', 'office'] }));
+  ok(filtered && JSON.stringify(filtered.tools) === JSON.stringify(['office', 'writing']),
+    '★★ C2-3 白名单外的 key 被过滤、重复去重、保持原顺序',
+    filtered ? JSON.stringify(filtered.tools) : 'null');
+
+  const notArr = M.canonicalScene(Object.assign({}, VALID_SCENE, { tools: 'office' }));
+  ok(notArr === null, '★★ C2-3 tools 不是数组 → 整条拒绝（不静默包成单元素数组）',
+    notArr ? '未拒绝' : 'null');
+
+  const legacy = M.canonicalScene(Object.assign({}, VALID_SCENE, { tools: undefined }));
+  ok(legacy && Array.isArray(legacy.tools) && legacy.tools.length === 0,
+    '★★ C2-3 老文件（无 tools 字段）仍能导入，tools 归一为 []（缺失 ≠ 类型错）',
+    legacy ? JSON.stringify(legacy.tools) : 'null');
+
+  const legacyDoc = JSON.stringify({ schemaVersion: 1, scenes: [Object.assign({}, VALID_SCENE)] });
+  const vLegacy = M.validateSceneDoc(legacyDoc, BUILTIN6);
+  ok(vLegacy.ok === true && Array.isArray(vLegacy.scenes[0].tools) && vLegacy.scenes[0].tools.length === 0,
+    '★★ C2-3 REQ-S10 之前导出的文件 validateSceneDoc 真跑通过（向后兼容实测）',
+    vLegacy.ok ? JSON.stringify(vLegacy.scenes[0].tools) : vLegacy.code);
+
+  try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (_) { }
+}
+
 // ---------- D. T-32 云端目录对齐（客户端侧）----------
 //   ★ 本段全部是**实际返回**断言：不看代码像不像，看真调用回什么、真有没有写。
 async function runT32() {
@@ -685,6 +863,38 @@ section('B 有牙自证（变异全局替换 / 锚为本处独有整串 / 不与
     },
     SCENE_MOD, repAll(SCENE_MOD, 'if (isPlainObject(m) && isPlainObject(m[id]) && m[id].on === true) return true;',
       'return true;'));
+
+  // ---- B-2 的三颗牙：字段漏删 / 归一丢失 / 白名单被拆，必须咬 ----
+  //   ★ 变异一律**限在本处独有的整串**上（不用全局 repAll 裸串，防同款兄弟字符串蹭绿）。
+  //   ★ 第一颗钉的是**契约本身**（三张表同构），不是「删代码就变行为」：
+  //     SCENE_FIELDS 只是被导出做契约声明，运行时 canonicalScene 是手写赋值 → 删它不改行为。
+  //     把它删掉时的真实后果是「下次照着字段表加字段会漏」，所以牙就必须咬在契约一致性上。
+  // 12 契约表漏 tools → 与 SCENE_USER_KEYS 不再同构（门禁 C2-1 立刻红）
+  hasTeeth('B-2 契约定：SCENE_FIELDS 漏 tools（与 SCENE_USER_KEYS 不再同构）',
+    (src) => {
+      const M = loadSceneModuleFrom(src);
+      const F = (M.SCENE_FIELDS || []).filter((k) => k !== 'custom');
+      const U = userKeysList(R).filter((k) => k !== 'custom');
+      return F.length > 0 && U.length > 0 && F.join(',') === U.join(',');
+    },
+    SCENE_MOD, repAll(SCENE_MOD, "'templateSet', 'agent', 'theme', 'tools',", "'templateSet', 'agent', 'theme',"));
+  // 13 canonicalScene 的 out.tools 赋值被删 → 字段表有、输出没有（漏在最后一米，真改行为）
+  hasTeeth('B-2 契约定：canonicalScene 不输出 tools',
+    (src) => {
+      const M = loadSceneModuleFrom(src);
+      const c = M.canonicalScene(Object.assign({}, VALID_SCENE, { tools: ['office'] }));
+      return !!(c && Array.isArray(c.tools));
+    },
+    SCENE_MOD, repAll(SCENE_MOD, '  out.tools = tools;\n', ''));
+  // 14 白名单过滤被拆 → 未知 key 混进导出文件（越权的第二真源）
+  hasTeeth('B-2 契约定：tools 不过白名单（未知 key 会写进导出文件）',
+    (src) => {
+      const M = loadSceneModuleFrom(src);
+      const c = M.canonicalScene(Object.assign({}, VALID_SCENE, { tools: ['office', 'bogus'] }));
+      return !!(c && JSON.stringify(c.tools) === JSON.stringify(['office']));
+    },
+    SCENE_MOD, repAll(SCENE_MOD, 'if (SCENE_TOOL_KEYS.indexOf(x) >= 0 && out.indexOf(x) < 0) out.push(x);',
+      'out.push(x);'));
 }
 
 // ---------- G. 自述计数自洽 ----------
@@ -697,11 +907,12 @@ section('G 自述计数自洽（TEETH_COUNT ⟷ hasTeeth 调用数）');
     '声明=' + (m ? m[1] : '缺失') + ' 实测=' + n);
 }
 
-// T-31 段是异步的（真跑 fs + 假 dialog）：它跑完才收口，避免读数是「半份结果」。
+// T-31 / C2 / T-32 都是异步段（真跑 fs + 假 dialog）：全部跑完才收口，避免读数是「半份结果」。
 runT31()
+  .then(runC2Tools)
   .then(runT32)
   .then(finish)
-  .catch((e) => { ok(false, 'T-31/T-32 段异常：' + ((e && e.message) || e)); finish(); });
+  .catch((e) => { ok(false, 'T-31/C2/T-32 段异常：' + ((e && e.message) || e)); finish(); });
 function finish() {
   console.log('\n===== 结果：' + pass + ' pass / ' + fail + ' fail =====');
   if (fail) { console.log('失败项：'); for (const f of fails) console.log('  - ' + f); }

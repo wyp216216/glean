@@ -940,9 +940,12 @@ function resolveSceneValue(libId, key) {
 const USER_SCENE_MAX = 20;                                          // 自建上限（再多胶囊面板就不可用）
 const SCENE_KEY_FORBIDDEN = ['diary', 'note', 'meeting', 'todo'];   // 硬约束 11：rail 标签 id 禁用四值
 const SCENE_LABEL_MAX = 12;                                         // 胶囊/面板放得下的长度
-// 与 SCENE_DEFS 条目同构的 17 字段（自建条目逐个继承「日常记录」的默认值）
+// 与 SCENE_DEFS 条目同构的 18 字段（自建条目逐个继承「日常记录」的默认值）
+// ★★ 加字段的规矩（v3.0 外壳批次 B-2）：**SCENE_DEFS 增一个字段，本表与 scene/index.js 的
+//   SCENE_FIELDS 必须在同一提交里一起补**。漏一个 = 该字段在导出入链路上被静默丢弃
+//   （tools 就是这么漏的：建库/建场景时继承到 undefined，导出再导入就少一维）。
 const SCENE_USER_KEYS = ['key', 'label', 'family', 'railOrder', 'railHidden', 'defaultTab', 'typeKeys',
-  'cardTypes', 'newDefault', 'workbenchView', 'templateSet', 'agent', 'theme',
+  'cardTypes', 'newDefault', 'workbenchView', 'templateSet', 'agent', 'theme', 'tools',
   'officeOn', 'exportFormat', 'searchSort', 'collapse'];
 
 function userSceneList() {
