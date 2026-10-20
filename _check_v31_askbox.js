@@ -186,8 +186,14 @@ ok(/hideSelbar\(\)/.test(fnBody(REN, 'function showAskbox(at) {')),
 // ============================================================
 section('G. 样式：零字面色值 / 层级 / 窄窗');
 // ============================================================
+// ★★ 切片必须收在**本段自己的终点**（下一节标记），不能 CSS.slice(cssStart) 一路吃到文末 ——
+//   否则后续批次往 styles.css 追加任何带 transition 的段落都会让 G8（无过渡/动画）假红。
+//   v3.1 批次四加卡片 3D 段时就是这么红的：askbox 本身一个 transition 都没有。
 const cssStart = CSS.indexOf('.ai-askbox {');
-const cssSeg = cssStart < 0 ? '' : CSS.slice(cssStart);
+const cssEndMark = '/* v3.1 批次三 REQ #16 入口②：WYSIWYG 档（默认档）的选区小钮（#ai-wys-ask）';
+const cssEnd = CSS.indexOf(cssEndMark);
+const cssSeg = (cssStart < 0) ? ''
+  : (cssEnd > cssStart ? CSS.slice(cssStart, cssEnd) : CSS.slice(cssStart));
 ok(cssSeg.length > 400, 'G1 样式段可切片（' + cssSeg.length + ' 字符）');
 const hexHits = cssSeg.match(/#[0-9a-fA-F]{3,8}\b/g) || [];
 ok(hexHits.length === 0, 'G2 ★ 样式段零字面色值', hexHits.length ? '命中：' + hexHits.join(',') : '');

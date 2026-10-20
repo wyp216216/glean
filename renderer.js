@@ -17120,6 +17120,90 @@ buildSelbar();
 window.addEventListener('blur', hideSelbar);
 
 // ==================================================================
+// v3.1 批次四 REQ #17：卡片 3D 立体效果（跟指针倾斜 + 高光）
+//
+// 用户原话：「卡片都加入 3D 效果吧，感觉 3D 效果很不错」。程度选「两者叠加」：
+// 静态基线由 CSS 给（分层阴影 + 顶边受光 + 1px 上浮），指针进来时再由本段写两个自定义属性：
+//   --c3d-rx / --c3d-ry  → 卡片绕 X/Y 轴倾斜（CSS 的 transform 消费）
+//   --c3d-mx / --c3d-my  → 高光圆心在卡片内的百分比（CSS 的 radial-gradient 消费）
+//
+// ★ 实现要点（三条硬约束）：
+//   ① **单一委托监听**，不给每张卡绑 listener —— 卡片墙是每次 render 重建的，
+//      逐卡绑定必然漏绑/泄漏（v2.x 踩过：重渲后新卡没绑、旧卡被 GC 但监听挂在天上）。
+//      用 `pointermove` 冒泡到 document，按 closest() 自底向上找最近一张卡。
+//   ② **只写 CSS 变量，不写 style.transform** —— 让 CSS 是唯一真源（含 hover 抬起量、
+//      reduced-motion 归零、zen 归零），JS 只负责「指针在哪」这一份数据。
+//   ③ **rAF 合帧 + 同卡短路** —— pointermove 触发频率可达 120Hz，直接写变量会强制每次
+//      重算样式；用 requestAnimationFrame 合并到每帧一次，且指针还在同一张卡上时只在
+//      像素位移 ≥ 2px 才重算。
+const C3D_SEL = [
+  '.studio-card', '.theme-card', '.tpl-card', '.ov-card', '.tool-meta-card',
+  '.cloud-card', '.conflict-card', '.sync-strategy .s-card', '.rp-card',
+  '.writing-item',
+].join(', ');
+// ★ 外壳四块**故意不在列表里**：正文区倾斜会让 CodeMirror 光标命中区偏离（见 styles.css §⑤）。
+//   它们只吃 CSS 的静态厚度，不跟指针。
+const C3D_TILT = 5;        // 与 CSS 的 --c3d-tilt 同值；实际最大角取 min(本值, CSS 变量)
+let c3dCard = null;        // 当前指针所在的卡
+let c3dRaf = 0;            // 合帧句柄
+let c3dLast = { x: -999, y: -999 }; // 上一次已落盘指针坐标（2px 短路用）
+
+function c3dClear(card) {
+  const c = card || c3dCard;
+  if (!c) return;
+  c.style.removeProperty('--c3d-rx');
+  c.style.removeProperty('--c3d-ry');
+  c.style.removeProperty('--c3d-mx');
+  c.style.removeProperty('--c3d-my');
+}
+
+function c3dApply() {
+  c3dRaf = 0;
+  if (!c3dCard || !c3dCard.isConnected) { c3dCard = null; return; }
+  const b = c3dCard.getBoundingClientRect();
+  if (!(b.width > 0) || !(b.height > 0)) return;
+  const px = (c3dLast.x - b.left) / b.width;   // 0..1
+  const py = (c3dLast.y - b.top) / b.height;   // 0..1
+  const cx = Math.max(0, Math.min(1, px));
+  const cy = Math.max(0, Math.min(1, py));
+  // 倾斜：指针在右半 → 卡片右边往前压（rotateY 正），上下同理（rotateX 取反，鼠标在上 = 上沿后仰）
+  const ry = (cx - 0.5) * 2 * C3D_TILT;
+  const rx = (0.5 - cy) * 2 * C3D_TILT;
+  c3dCard.style.setProperty('--c3d-rx', rx.toFixed(2) + 'deg');
+  c3dCard.style.setProperty('--c3d-ry', ry.toFixed(2) + 'deg');
+  c3dCard.style.setProperty('--c3d-mx', (cx * 100).toFixed(1) + '%');
+  c3dCard.style.setProperty('--c3d-my', (cy * 100).toFixed(1) + '%');
+}
+
+function c3dOnMove(e) {
+  if (motionReduce()) return; // 减弱动效：整段不生效（CSS 侧也有闸，这里是省掉计算）
+  const t = e.target && e.target.closest ? e.target.closest(C3D_SEL) : null;
+  if (t !== c3dCard) {
+    if (c3dCard) c3dClear(c3dCard); // 离开旧卡：清掉变量 → 回静态基线
+    c3dCard = t;
+    c3dLast = { x: -999, y: -999 };
+  }
+  if (!c3dCard) return;
+  // 2px 短路：同一张卡内小幅抖动不重算（指针定位精度内无意义，纯烧 CPU）
+  if (Math.abs(e.clientX - c3dLast.x) < 2 && Math.abs(e.clientY - c3dLast.y) < 2) return;
+  c3dLast = { x: e.clientX, y: e.clientY };
+  if (!c3dRaf) c3dRaf = requestAnimationFrame(c3dApply);
+}
+
+function c3dOnLeave() {
+  // 指针移出视口/窗口（pointerleave 不冒泡，用 pointerout 判 relatedTarget 为空）
+  if (c3dCard) { c3dClear(c3dCard); c3dCard = null; }
+}
+document.addEventListener('pointermove', c3dOnMove, { passive: true });
+document.addEventListener('pointerout', (e) => { if (!e.relatedTarget) c3dOnLeave(); }, { passive: true });
+// 滚动时卡片位置在动，指针相对卡片的位置也变 —— 重算一次（否则倾斜会「粘」在旧角度）
+document.addEventListener('scroll', () => {
+  if (!c3dCard) return;
+  if (!c3dRaf) c3dRaf = requestAnimationFrame(c3dApply);
+}, { passive: true, capture: true });
+
+
+// ==================================================================
 // v3.1 批次三 REQ #16：就近问答输入框（「问 AI」不跳面板，就地出小输入框）
 //
 // 用户原话（需求文档 #16）：选中一段文字后要问 AI，现在是「焦点跳到右边 AI 面板输入框」，
