@@ -85,16 +85,29 @@ hasTeeth('B3 防抖回写接线',
   REN, REN.replace("contentEl.addEventListener('input', () => {", "contentEl.addEventListener('inputx', () => {"));
 ok(HAS(REN, 'const md = WYSIWYG.toMarkdown(contentEl);'), 'B4 回写调 WYSIWYG.toMarkdown');
 ok(HAS(REN, 'editorEl.value = md;'), 'B5 回写落 editorEl.value（CM 代理 = 唯一真源）');
-ok(/editorEl\.value = md;[\s\S]{0,120}dispatchEvent\(new Event\('input'/.test(REN),
-  'B6 回写后 dispatch input（脏标记/字数/预览全链复用）');
+// ★ 用「三处都在、且顺序正确」判，不用固定字符窗口（注释一长窗口就不够 → 假红）
+const wynStr = (o) => o.iVal + '/' + o.iRaw + '/' + o.iEvt;
+const wysFlow = (() => {
+  const iVal = REN.indexOf('editorEl.value = md;');
+  const iRaw = REN.indexOf('currentRaw = md;');
+  const iEvt = REN.indexOf("dispatchEvent(new Event('input'", iVal);
+  return { iVal, iRaw, iEvt };
+})();
+ok(wysFlow.iVal > 0 && wysFlow.iRaw > wysFlow.iVal && wysFlow.iEvt > wysFlow.iRaw,
+  'B6 回写三步顺序正确：editorEl.value = md → currentRaw = md → dispatch input（脏标记/字数/预览全链复用）',
+  'idx=' + wynStr(wysFlow));
 // flush 三处：save / setMode / 防抖
 ok(/async function save\(\) \{[\s\S]{0,400}if \(isWys\(\)\) flushWys\(\);/.test(REN),
   'B7 ★ save() 先 flushWys（否则存的是 300ms 前的旧内容）');
 hasTeeth('B7 save 前 flush',
   (src) => /async function save\(\) \{[\s\S]{0,400}if \(isWys\(\)\) flushWys\(\);/.test(src),
   REN, REN.replace('if (isWys()) flushWys(); // v3.1：WYSIWYG 档先把 DOM 改动落到 md，否则存的是旧内容', ''));
-ok(/if \(isWys\(\) && m !== 'edit'\) \{ flushWys\(\); WYSIWYG\.exit\(contentEl\);/.test(REN),
-  'B8 ★ setMode 离开 WYSIWYG 前 flush + exit（mode 赋值前执行）');
+// ★ 已扩充为多行块：flush → exit → 摘 class → 作废 wysDomRel（四件事缺一不可）
+ok(/if \(isWys\(\) && m !== 'edit'\) \{[\s\S]{0,300}flushWys\(\);[\s\S]{0,300}WYSIWYG\.exit\(contentEl\);[\s\S]{0,400}wysDomRel = null;/.test(REN),
+  'B8 ★ setMode 离开 WYSIWYG：flush → exit → 摘 class → 作废 wysDomRel（mode 赋值前执行）');
+hasTeeth('B8 离开档位四件事',
+  (src) => /if \(isWys\(\) && m !== 'edit'\) \{[\s\S]{0,300}flushWys\(\)[\s\S]{0,400}wysDomRel = null;/.test(src),
+  REN, REN.replace('    wysDomRel = null;                    // 离开编辑档 → DOM 与磁盘内容不再对应，标记作废', ''));
 ok(/contentEl\.addEventListener\('paste'[\s\S]{0,200}getData\('text\/plain'\)/.test(REN),
   'B9 粘贴转纯文本（防外部 HTML 连样式灌进 contenteditable）');
 ok(/k === 'b' \|\| k === 'i'/.test(REN), 'B10 Ctrl+B / Ctrl+I 格式化快捷键（WYSIWYG 档）');
@@ -157,12 +170,32 @@ section('E. wysiwyg.js 白名单摘取器');
 // ============================================================
 ok(HAS(WYS, "annotation[encoding=\"application/x-tex\"]"), 'E1 KaTeX 摘取锚 annotation[x-tex]');
 ok(HAS(WYS, '$$'), 'E2 块级公式回 $$ 定界');
-ok(HAS(WYS, 'data-mmd-src'), 'E3 mermaid 从 data-mmd-src 取源码');
+// ★ 真机改判：mermaid 源码改从 wrap 内 pre.md-mermaid>code 取（data-mmd-src 在某些时序下读不到）
+ok(HAS(WYS, 'pre.md-mermaid code'), 'E3 ★ mermaid 从 pre.md-mermaid>code 取源码（不依赖 data-mmd-src 时序）');
 ok(HAS(WYS, '```mermaid'), 'E4 mermaid 围栏回写');
 ok(HAS(WYS, 'data-md-video-src'), 'E5 素材视频从 data-md-video-src 取路径');
 ok(HAS(WYS, 'language-'), 'E6 代码块语言标注 → ```lang');
 ok(HAS(WYS, "node.type === 'checkbox'") || /type === 'checkbox'/.test(WYS), 'E7 task list checkbox 回写');
 ok(HAS(WYS, 'cloneNode'), 'E8 摘取在 clone 上做（永不动真 DOM）');
+
+// ---- E9~E12：真机走查逮到的 4 个「静态看不出来、真机必炸」的点，逐条钉住防回潮 ----
+//   ★ 这四条是 v3.1 真机走查（_probe_v31_wysiwyg.js）用血换来的，全部是「门禁全绿但功能全废」的形态。
+ok(!/createElement\('template'\)/.test(WYS),
+  'E9 ★★★ 占位载体不用 <template>（子节点在 .content、childNodes 恒空 → turndown 整块丢弃）');
+ok(/s\.textContent = HOLDER_TEXT/.test(WYS),
+  'E10 ★★★ 占位必须含非空文本（turndown 先 isBlank，空元素属性再全也被判空白丢掉）');
+ok(/function cleanFence/.test(WYS) && /function \(\) \{ return '\\n\$\$'; \}/.test(WYS),
+  'E11 ★★★ cleanFence 用函数式替换（替换串里 $$ 会被解释成字面 $ → 块公式被削成单个 $）');
+ok(/wysDomRel === currentRel/.test(REN) && /wysDomRel = currentRel/.test(REN),
+  'E12 ★★★ renderCurrent 在 WYSIWYG 档同篇不重渲（否则磁盘内容整块覆盖用户现场）');
+// E12 配套：flush 必须同时更新 currentRaw，否则切档链路 renderCurrent 会把它盖回去
+ok(/currentRaw = md;/.test(REN) && /if \(md === editorEl\.value && md === currentRaw\) return;/.test(REN),
+  'E13 ★★★ wysWriteBack 同步 currentRaw（只写 CM 会被 renderCurrent 的 editorEl.value=currentRaw 覆盖）');
+
+hasTeeth('E10 占位非空', (src) => /s\.textContent = HOLDER_TEXT/.test(src),
+  WYS, WYS.replace('s.textContent = HOLDER_TEXT;', ''));
+hasTeeth('E13 currentRaw 同步', (src) => /currentRaw = md;/.test(src),
+  REN, REN.replace('  currentRaw = md;', ''));
 
 // ============================================================
 section('F. CSS 编辑态（零字面色值）');

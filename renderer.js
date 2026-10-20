@@ -9309,6 +9309,14 @@ async function renderCurrent() {
   if (isWritable()) {
     if (isWys()) {
       // ---- v3.1（REQ #7）WYSIWYG 档：预览形态 + contenteditable ----
+      // ★★★ 若已在该档编辑同一篇：**不重渲**（v3.1 真机走查逮到，两层伤害）
+      //   ① 重渲会用磁盘内容整块覆盖 contentEl → 防抖窗口内的击键、光标、选区、滚动全丢；
+      //   ② setMode 末尾无条件调 renderCurrent，切档 flush 进去的内容也会被磁盘旧值盖回去。
+      //   WYSIWYG 档的 DOM 就是当前内容的呈现，没有"需要刷新"的理由；
+      //   真正需要重渲的三种情况（切文档 / 首次进档 / 外部改动）由 wysDomRel 这个标记区分。
+      if (contentEl.getAttribute('contenteditable') === 'true' && wysDomRel === currentRel) {
+        return; // 现场就是最新的，保持不动（含光标与撤销栈）
+      }
       const res = await window.api.readFile(currentRel);
       if (!res.ok) { toast('读取失败：' + res.error, true); return; }
       currentRaw = res.raw;
@@ -9319,6 +9327,7 @@ async function renderCurrent() {
       enhanceMdVideo(contentEl);
       enhanceSbGenerate(contentEl);
       WYSIWYG.enter(contentEl);
+      wysDomRel = currentRel;    // ★ 标记「contentEl 当前呈现的是哪一篇」——renderCurrent 靠它判「要不要重渲」
       contentEl.classList.remove('hidden');
       contentEl.classList.remove('doc-enter');
       editorEl.classList.add('hidden');
@@ -9514,7 +9523,12 @@ async function setMode(m) {
   }
   // v3.1：离开 WYSIWYG 档前必须 flush（防抖窗口内最后几键否则丢）+ 剥 contenteditable。
   //   ★ flush 要在 mode 赋值**前**（isWys() 还是旧值时执行回写）。
-  if (isWys() && m !== 'edit') { flushWys(); WYSIWYG.exit(contentEl); contentEl.classList.remove('wysiwyg-editing'); }
+  if (isWys() && m !== 'edit') {
+    flushWys();                          // 先把防抖窗口内的击键落到 CM/currentRaw
+    WYSIWYG.exit(contentEl);
+    contentEl.classList.remove('wysiwyg-editing');
+    wysDomRel = null;                    // 离开编辑档 → DOM 与磁盘内容不再对应，标记作废
+  }
   mode = m;
   // v2.9 P3（§E3 边界 3）：进可写档（编辑 / Markdown）即让位（Ctrl+E 与点「编辑」是同一路径）；
   // 回预览档不自动抢回，用户再点类型入口即重新接管——避免「切模式 / 开关预览」把总览反复弹进弹出。
@@ -9576,6 +9590,11 @@ editorEl.addEventListener('keyup', () => {
 //   ④ 撤销：contenteditable 原生 DOM undo 栈，与 CM undo 栈互不污染（我们从不改 DOM）。
 // ==================================================================
 let wysFlushTimer = 0;
+// ★ contentEl 当前呈现的是哪一篇（null = 没渲染过 / 已失效）
+//   用途：renderCurrent 在 WYSIWYG 档靠它判「要不要重渲」——同篇且已在编辑态就跳过，
+//   避免用磁盘内容覆盖用户现场（含光标、选区、撤销栈、防抖窗口内的击键）。
+//   ★ 凡「内容来源换成磁盘」的地方（openFile / 保存后 / 外部改动）都要把它置 null 或更新。
+let wysDomRel = null;
 function wysWriteBack() {
   if (!isWys() || !currentRel) return;
   const md = WYSIWYG.toMarkdown(contentEl);
@@ -9584,8 +9603,14 @@ function wysWriteBack() {
     toast('所见即所得转换失败（turndown 未加载），本次改动未入保存链', true);
     return;
   }
-  if (md === editorEl.value) return; // 无变化不折腾
+  if (md === editorEl.value && md === currentRaw) return; // 无变化不折腾
   editorEl.value = md;               // CM 镜像（defineProperty 代理）
+  // ★★★ 必须同步 currentRaw（v3.1 真机走查逮到：只写 CM 会被 renderCurrent 盖回去）
+  //   renderCurrent 的 markdown 分支首行是 `editorEl.value = currentRaw`，
+  //   currentRaw 只在 openFile / save 时更新。切档链路 = flushWys → setMode → renderCurrent，
+  //   若这里不更新 currentRaw，刚 flush 进去的最后几键会被**整块覆盖回旧值**（静默丢字）。
+  //   防抖路径不重渲，所以它一直是对的 —— 这正是「只有切档才丢」的成因。
+  currentRaw = md;
   try { editorEl.dispatchEvent(new Event('input', { bubbles: true })); } catch (_) {}
 }
 function flushWys() {
