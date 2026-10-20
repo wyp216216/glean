@@ -115,8 +115,10 @@ ok(/data-mm?d/.test(R) && /dataset\.mmd/.test(R), 'D12 幂等标记落 dataset.m
 ok(/theme:\s*'neutral'/.test(R), 'D13 mermaid 主题 neutral');
 ok(/suppressErrorRendering:\s*true/.test(R), 'D14 suppressErrorRendering:true（防 mermaid 往 body 塞错误图）');
 
+// ★ v3.1 注：renderCurrent 的 WYSIWYG 分支也挂了 enhanceMermaid(contentEl)（第二处）——
+//   变异必须全局替换，只换第一处会让牙失效（mutated=true 假绿）。
 hasTeeth('D 两处挂钩', (src) => src.indexOf('enhanceMermaid(previewPaneEl)') >= 0 && src.indexOf('enhanceMermaid(contentEl)') >= 0,
-  R, R.replace('enhanceMermaid(contentEl)', 'void 0'));
+  R, R.split('enhanceMermaid(contentEl)').join('void 0'));
 hasTeeth('D 失败回退', (src) => /err\.hidden = false/.test(src), R, R.replace('err.hidden = false', 'err.hidden = true'));
 
 // ============================================================

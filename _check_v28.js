@@ -429,7 +429,9 @@ const DEFAULT_SETTINGS = {
   panelSections: { theme: true, font: true, reader: true, bg: true },
 };
 // #3 场景：双栏态（edit + previewOn）重启；编辑器滚动记忆 0.5
-const SETTINGS_OVERRIDE = { mode: 'edit', previewOn: true, scroll: { 'edit:lib-1:a.md': 0.5 } };
+// ★ v3.1 重基线（REQ #7）：'edit' 档 = WYSIWYG（contenteditable 渲染态编辑，无 CM 双栏）；
+//   本场景测的「可写 + CM 源码 + 同步预览双栏」载体整体迁到 markdown 档 —— 场景随语义搬家，断言不变。
+const SETTINGS_OVERRIDE = { mode: 'markdown', previewOn: true, scroll: { 'edit:lib-1:a.md': 0.5 } };
 apiStub.getSettings = () => Promise.resolve(Object.assign({}, DEFAULT_SETTINGS, SETTINGS_OVERRIDE));
 apiStub.setSettings = (patch) => { apiCalls.push({ name: 'setSettings', args: [patch] }); return Promise.resolve(patch); };
 apiStub.listLibraries = () => Promise.resolve({ libraries: [{ id: 'lib-1', name: '库一', path: 'D:/a', exists: true }], activeId: 'lib-1' });
@@ -485,6 +487,13 @@ const sandbox = {
   localStorage: { _s: {}, getItem(k) { return this._s[k] || null; }, setItem(k, v) { this._s[k] = String(v); }, removeItem(k) { delete this._s[k]; } },
 };
 sandbox.window.document = sandbox.document;
+// v3.1：renderer.js 现引用全局 WYSIWYG（wysiwyg.js 提供，script 顺序保证先于 renderer 加载）。
+//   vm 沙箱只加载 renderer.js 单文件 → 必须补同形 stub，否则 renderCurrent 当场 ReferenceError。
+//   ★ 裸标识符解析落在 context global（=sandbox 本体）而非 sandbox.window → 两处都挂。
+//   stub 用「不可用」形态（toMarkdown 返回 null = 降级路径），不影响本门禁关注的启动/双栏逻辑。
+const WYSIWYG_STUB = { available: () => false, enter() {}, exit() {}, toMarkdown: () => null };
+sandbox.WYSIWYG = WYSIWYG_STUB;
+sandbox.window.WYSIWYG = WYSIWYG_STUB;
 sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
 

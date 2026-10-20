@@ -158,11 +158,14 @@ section('S3. 谓词拆分 isWritable() / isRichEdit()（step3 · 零行为变化
     'S3-2 两谓词定义唯一（单一真源）');
   ok(/function isWritable\(m = mode\) \{ return m !== 'preview'; \}/.test(R),
     'S3-3 isWritable(m = mode) = 入参/全局同一真源（m !== \'preview\'，编辑 / Markdown 可写）');
-  ok(/function isRichEdit\(\) \{ return mode === 'edit'; \}/.test(R),
-    'S3-4 isRichEdit() = mode === \'edit\'（仅编辑叠增强）');
-  // ★ 全仓零裸判据：codeOnly 后全局 mode 比较只剩两谓词体内各 1 处
+  // ★ v3.1 重基线（REQ #7 WYSIWYG）：isRichEdit() 的判据从 'edit' 迁到 'markdown'
+  //   （edit 档 = WYSIWYG 预览即编辑，CM 系增强只在 markdown 源码档）——断言随实现搬家。
+  ok(/function isRichEdit\(\) \{ return mode === 'markdown'; \}/.test(R),
+    'S3-4 isRichEdit() = mode === \'markdown\'（v3.1：CM 系增强只在源码档）');
+  // ★ 全仓零裸判据：codeOnly 后全局 mode 比较只剩具名谓词体内各 1 处
+  //   （v3.1：'edit' 判据搬进 isWys()（WYSIWYG 档谓词），仍是恰 1 处）
   ok(cnt(RNC, "mode === 'edit'") === 1 && cnt(RNC, "mode !== 'edit'") === 0,
-    'S3-5 ★ 裸 mode-edit 判据仅剩 isRichEdit() 内 1 处',
+    'S3-5 ★ 裸 mode-edit 判据仅剩 isWys() 内 1 处（v3.1 起由 isWys 持有）',
     'eqEdit=' + cnt(RNC, "mode === 'edit'") + ' neEdit=' + cnt(RNC, "mode !== 'edit'"));
   ok(cnt(RNC, "m !== 'preview'") === 1 && cnt(RNC, "mode !== 'preview'") === 0,
     'S3-6 ★ 裸 preview 判据仅剩 isWritable() 体内 1 处（全局 mode 比较已清零）',
@@ -271,7 +274,7 @@ section('Z. 有牙自证（原样 PASS / 变异 FAIL）');
     R, repAll(R, "function isWritable(m = mode) { return m !== 'preview'; }", "function isWritable(m = mode) { return mode === 'edit'; }"));
   hasTeeth('S3-5 全仓零裸 mode-edit 判据',
     (src) => cnt(codeOnly(src), "mode === 'edit'") === 1,
-    R, repAll(R, "function isRichEdit() { return mode === 'edit'; }", "function isRichEdit() { return mode === 'edit' || mode === 'edit'; }"));
+    R, repAll(R, "function isWys() { return mode === 'edit'; }", "function isWys() { return mode === 'edit' || mode === 'edit'; }"));
   // S3-8：谓词与断言同一 reqModeBody 切片（收窄后仍须翻红：守门改为裸判据即失去 isWritable(m)）
   hasTeeth('S3-8 入参侧走真源 isWritable(m)',
     (src) => cnt(reqModeBody(src), 'isWritable(m)') === 1,

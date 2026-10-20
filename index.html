@@ -694,10 +694,17 @@
   <script src="lib/codemirror/mode/xml/xml.js"></script>
   <script src="lib/codemirror/mode/javascript/javascript.js"></script>
   <script src="lib/codemirror/mode/markdown/markdown.js"></script>
+  <!-- v3.1（REQ #7 WYSIWYG）：turndown HTML→md（UMD 全局 TurndownService，26KB 单文件随包）。
+       只在「WYSIWYG 编辑档保存」时用：contenteditable DOM → md 源码。加载失败不炸启动
+       （renderer 侧 typeof 检查，缺失时 WYSIWYG 档保存走降级提示）。纯本地 script，CSP 'self' 允许。 -->
+  <script src="lib/turndown/turndown.js"></script>
   <!-- v2.19.1：图标集须先于 renderer.js 加载（renderer 的 renderBubbleRing / renderActivityRail
        在渲染时就调全局 iconSvg()；顺序反了 → 图标全缺、只剩兜底空壳。纯本地 script，CSP 'self' 允许；
        图标一律内联 <svg> 元素，不走 <img src>、不走 CDN、不引图标字体）。 -->
   <script src="icons.js"></script>
+  <!-- v3.1（REQ #7）：WYSIWYG「预览即编辑」模块（挂 window.WYSIWYG；须先于 renderer.js ——
+       renderer 初始化时即读 WYSIWYG.available() 决定编辑档行为）。 -->
+  <script src="wysiwyg.js"></script>
   <script src="renderer.js"></script>
 </body>
 </html>

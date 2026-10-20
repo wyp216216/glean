@@ -86,7 +86,7 @@ if (!fs.existsSync(ZIP)) {
     ok(rels.has('main.js') && rels.has('preload.js') && rels.has('index.html'), 'asar 顶层入口三件套在');
     const newMods = ['tools/registry.js', 'tools/net-tools.js', 'history/index.js', 'git/index.js',
       'ai-ext/index.js', 'workbench/index.js', 'prompts/index.js', 'lib/mermaid/mermaid.min.js',
-      'lib/codemirror/lib/codemirror.js', 'node_modules/katex/dist/katex.min.css',
+      'lib/codemirror/lib/codemirror.js', 'lib/turndown/turndown.js', 'node_modules/katex/dist/katex.min.css',
       // v2.18（M1–M11）新增模块：云端化 cloud/ 五件（M6/M7/M8）+ 悬浮球/多开/AI 活动栏落在既有文件
       'cloud/index.js', 'cloud/trust.js', 'cloud/verify.js', 'cloud/manifest.js', 'cloud/builtin.js',
       // v2.18 M9 二期【修订版】：桌面客户端图标五件（独立球窗）+ build/icon.png（球窗 HTML 引用，漏则打包后图标 404）

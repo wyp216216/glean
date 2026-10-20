@@ -483,6 +483,7 @@ function closeFindBar(refocus) {
 }
 function findReplaceCurrent() {
   if (!cm || !findBarEl || !findInputEl) return;
+  if (!wysGuard('替换')) return; // v3.1
   if (!findMatches.length) runFind(false);
   if (!findMatches.length) return;
   const q = findInputEl.value;
@@ -497,6 +498,7 @@ function findReplaceCurrent() {
 }
 function findReplaceAll() {
   if (!cm || !findBarEl || !findInputEl) return;
+  if (!wysGuard('全部替换')) return; // v3.1
   if (!findMatches.length) runFind(false);
   if (!findMatches.length) { toast('没有可替换的命中'); return; }
   const q = findInputEl.value;
@@ -9305,6 +9307,33 @@ async function renderCurrent() {
   if (mindmapOpen) closeMindmap(); // v2.4 F2：切换文档/模式时退出脑图，回到正常渲染
 
   if (isWritable()) {
+    if (isWys()) {
+      // ---- v3.1（REQ #7）WYSIWYG 档：预览形态 + contenteditable ----
+      const res = await window.api.readFile(currentRel);
+      if (!res.ok) { toast('读取失败：' + res.error, true); return; }
+      currentRaw = res.raw;
+      editorEl.value = res.raw; // CM 镜像先就位（字数/AI 上下文/保存链读它；此时与 DOM 一致）
+      WYSIWYG.exit(contentEl); // 防重入：先剥再灌
+      contentEl.innerHTML = res.html;
+      enhanceMermaid(contentEl);
+      enhanceMdVideo(contentEl);
+      enhanceSbGenerate(contentEl);
+      WYSIWYG.enter(contentEl);
+      contentEl.classList.remove('hidden');
+      contentEl.classList.remove('doc-enter');
+      editorEl.classList.add('hidden');
+      contentEl.classList.add('wysiwyg-editing');
+      emptyEl.style.display = 'none';
+      const erRatio2 = settings.scroll['edit:' + activeLibId + ':' + currentRel] || 0;
+      requestAnimationFrame(() => {
+        if (contentEl.clientHeight <= 0) return;
+        const erMax = contentEl.scrollHeight - contentEl.clientHeight;
+        if (erMax > 0 && erRatio2 > 0) contentEl.scrollTop = erRatio2 * erMax;
+      });
+      contentEl.focus();
+      if (findOpen) closeFindBar(false); // 文档内查找 v1 只在源码档（CM 坐标系）
+    } else {
+      // ---- markdown 档：原编辑分支原样（CM 源码）----
     editorEl.value = currentRaw;
     editorEl.classList.remove('hidden');
     cmRefresh();              // v2.12：CM 容器转可见后重测（与下面 rAF 滚动恢复同帧队列）
@@ -9329,6 +9358,7 @@ async function renderCurrent() {
     // 顺带修复「编辑态下切换文档预览不同步」的同源问题。
     if (document.body.dataset.preview === 'on') schedulePreviewRender(0);
     if (findOpen) runFind(); // v2.12：切文档后重算查找命中（查找条开着时不残留上一文档的命中）
+    } // ---- /markdown 档分支 ----
   } else {
     const res = await window.api.readFile(currentRel);
     contentEl.innerHTML = res.ok ? res.html : '<p>读取失败：' + res.error + '</p>';
@@ -9438,7 +9468,21 @@ const MODE_CYCLE = { preview: 'edit', edit: 'markdown', markdown: 'preview' };
 //   isRichEdit()  富编辑档（仅编辑）：在可写之上叠全部「编辑增强」（斜杠 / 选区浮条 / 同步预览 /
 //                 语法提示 / 打字机 / 脑图对照 / 格式化快捷键）。Markdown 档剥的是编辑增强，不是写入能力。
 function isWritable(m = mode) { return m !== 'preview'; }
-function isRichEdit() { return mode === 'edit'; }
+// v3.1（REQ #7）：edit 档 = WYSIWYG「预览即编辑」（contenteditable 渲染态编辑，wysiwyg.js）；
+//   markdown 档 = CodeMirror 源码编辑（原 edit 档的全部能力原样搬到这一档）。
+function isWys() { return mode === 'edit'; }
+// CM 系编辑增强（斜杠菜单/选区浮条/打字机/文档内查找/格式化快捷键/脑图对照）v1 只在源码档提供。
+//   原 isRichEdit() 的调用点全是「CM 光标/选区/行坐标」类操作，WYSIWYG DOM 上不成立 → 统一改判 markdown 档。
+function isRichEdit() { return mode === 'markdown'; }
+// ★ WYSIWYG 数据安全守卫：源码级写操作（CM 区间替换/全文替换）改的是「防抖镜像」，
+//   DOM 不知道 → 下一次 DOM 回写会**静默覆盖**这些改动 = 用户数据丢失。
+//   所有源码级写入口第一行必须 wysGuard()，WYSIWYG 档下拦截并指引去 Markdown 档。
+//   门禁 _check_v31_wysiwyg.js 逐入口钉住「有守卫」，漏一个即红。
+function wysGuard(actionLabel) {
+  if (!isWys()) return true;
+  toast((actionLabel || '此操作') + '在所见即所得档暂不支持 —— 切到 Markdown 视图（Ctrl+E）后使用', true);
+  return false;
+}
 async function requestMode(m) {
   m = normalizeMode(m);
   if (modeInFlight || m === mode) return;
@@ -9468,14 +9512,19 @@ async function setMode(m) {
     persist({ typewriter: false });
     toast('已退出编辑，打字机定位已关闭');
   }
+  // v3.1：离开 WYSIWYG 档前必须 flush（防抖窗口内最后几键否则丢）+ 剥 contenteditable。
+  //   ★ flush 要在 mode 赋值**前**（isWys() 还是旧值时执行回写）。
+  if (isWys() && m !== 'edit') { flushWys(); WYSIWYG.exit(contentEl); contentEl.classList.remove('wysiwyg-editing'); }
   mode = m;
   // v2.9 P3（§E3 边界 3）：进可写档（编辑 / Markdown）即让位（Ctrl+E 与点「编辑」是同一路径）；
   // 回预览档不自动抢回，用户再点类型入口即重新接管——避免「切模式 / 开关预览」把总览反复弹进弹出。
   if (isWritable() && overviewWant) overviewWant = false;
   syncModeSeg(m);
   btnSave.classList.toggle('hidden', !isWritable());
-  editorEl.classList.toggle('hidden', !isWritable());
-  if (isWritable()) cmRefresh(); // v2.12：CM 容器转可见后重测（display:none 期间量不到尺寸）
+  // v3.1：WYSIWYG 档 CM 容器保持隐藏（编辑的是 contentEl），只有 markdown 档才显示 CM
+  editorEl.classList.toggle('hidden', !isWritable() || isWys());
+  contentEl.classList.toggle('hidden', isWritable() && !isWys()); // WYSIWYG 档显示渲染容器
+  if (isWritable() && !isWys()) cmRefresh(); // v2.12：CM 容器转可见后重测（display:none 期间量不到尺寸）
   else closeFindBar(false);      // v2.12：离开可写档即收起「文档内查找条」（不抢焦点，编辑器已不可见）
   if (!isWritable()) {
     hideInsertPanel();
@@ -9517,6 +9566,55 @@ editorEl.addEventListener('keyup', () => {
   typewriterTick();
 });
 
+// ==================================================================
+// v3.1（REQ #7）WYSIWYG「预览即编辑」接线
+//   数据流：contentEl（渲染 DOM，contenteditable）--防抖--> WYSIWYG.toMarkdown
+//           --> editorEl.value（=CM doc，唯一真源）--> dispatch input（脏标记/字数/同步预览全链复用）
+//   ① editorEl.value 是 defineProperty 代理（renderer.js:189 起），41 处既有读取零改动；
+//   ② 源码级写操作在 wysGuard() 拦截（防 DOM 回写覆盖镜像改动 = 数据丢失）；
+//   ③ 切档/保存前必须 flushWys()，否则最后 300ms 内的击键丢失；
+//   ④ 撤销：contenteditable 原生 DOM undo 栈，与 CM undo 栈互不污染（我们从不改 DOM）。
+// ==================================================================
+let wysFlushTimer = 0;
+function wysWriteBack() {
+  if (!isWys() || !currentRel) return;
+  const md = WYSIWYG.toMarkdown(contentEl);
+  if (md == null) {
+    // turndown 缺失/转换异常：明确报错，绝不静默（静默 = 用户以为存了其实存的是旧内容）
+    toast('所见即所得转换失败（turndown 未加载），本次改动未入保存链', true);
+    return;
+  }
+  if (md === editorEl.value) return; // 无变化不折腾
+  editorEl.value = md;               // CM 镜像（defineProperty 代理）
+  try { editorEl.dispatchEvent(new Event('input', { bubbles: true })); } catch (_) {}
+}
+function flushWys() {
+  if (wysFlushTimer) { clearTimeout(wysFlushTimer); wysFlushTimer = 0; }
+  wysWriteBack();
+}
+contentEl.addEventListener('input', () => {
+  if (!isWys()) return;
+  if (wysFlushTimer) clearTimeout(wysFlushTimer);
+  wysFlushTimer = setTimeout(() => { wysFlushTimer = 0; wysWriteBack(); }, 300);
+});
+// WYSIWYG 档格式化快捷键（execCommand 在 Chromium 里仍可用，deprecated 但无替代品）
+contentEl.addEventListener('keydown', (e) => {
+  if (!isWys()) return;
+  const k = (e.key || '').toLowerCase();
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && (k === 'b' || k === 'i')) {
+    e.preventDefault();
+    try { document.execCommand(k === 'b' ? 'bold' : 'italic'); } catch (_) {}
+  }
+});
+// 粘贴转纯文本：浏览器默认会把外部 HTML 结构连样式灌进 contenteditable → 保存出脏 md
+contentEl.addEventListener('paste', (e) => {
+  if (!isWys()) return;
+  const t = e.clipboardData && e.clipboardData.getData ? String(e.clipboardData.getData('text/plain') || '') : '';
+  if (!t) return;
+  e.preventDefault();
+  try { document.execCommand('insertText', false, t); } catch (_) {}
+});
+
 async function save() {
   if (!currentRel) {
     // v3.0 批 7c（REQ-2308）：报告骨架草稿态 —— 用户按 Ctrl+S 就是「我确认了，存吧」。
@@ -9525,6 +9623,7 @@ async function save() {
     return false;
   }
   if (!isWritable()) return true;
+  if (isWys()) flushWys(); // v3.1：WYSIWYG 档先把 DOM 改动落到 md，否则存的是旧内容
   const res = await window.api.writeFile(currentRel, editorEl.value);
   if (!res.ok) {
     toast('保存失败：' + res.error, true);
@@ -9621,6 +9720,7 @@ function mdSyntaxItem(label) {
 // 注：与旧实现一致，插入面板的插入**不触发编辑同步预览刷新**——既有行为，本轮不改（已记入实施记录）。
 function insertText(text, opts) {
   if (!cm) return;
+  if (!wysGuard('插入文本')) return; // v3.1：源码级写入，WYSIWYG 档拦截（防 DOM 回写覆盖）
   opts = opts || {};
   const value = editorEl.value;
   const start = editorEl.selectionStart;
@@ -10550,6 +10650,7 @@ function diffHunks(rows) {
 // 末尾「补发 input」一字不动（门禁锚点，也是脏标记 / 预览的统一入口）。
 function aiWriteEditor(text, how, wasSelected) {
   if (!cm) return;
+  if (!wysGuard('AI 写入文档')) return; // v3.1：AI 写入改源码镜像，WYSIWYG 档拦截（去 Markdown 档用）
   const val = editorEl.value;
   cmSilent++; // 抑制 CM 自身的 change→input 桥，统一由下方显式 dispatch 触发（避免同一次写入触发两次）
   try {
@@ -10659,6 +10760,7 @@ function inReview() { return !!reviewSession; }
 function reviewEnter(before, after, scope) {
   if (aiDiffIsSame(before, after)) return false; // 无差异不进待审
   if (!scope || scope.readonly) return false;    // 只读作用域不进待审
+  if (!wysGuard('AI 修改审阅')) return false; // v3.1：审阅应用走 CM 源码，WYSIWYG 档拦截
   // 确保 CM 可用
   if (!cm) return false;
   // 若已在待审态，先收尾上一个会话（防御性，理论上 runAi 不会重叠）
@@ -15752,6 +15854,7 @@ function v215ApplyEdit(repFrom, repTo, repText, selFrom, selTo) {
 // Ctrl+I：斜体 toggle（选区两侧正好是 token → 拆掉；否则包上）
 function v215ToggleWrap(token) {
   if (!cm) return;
+  if (!wysGuard('格式化')) return; // v3.1
   const value = editorEl.value;
   const s = editorEl.selectionStart, e = editorEl.selectionEnd, t = token.length;
   if (value.slice(s - t, s) === token && value.slice(e, e + t) === token) {
@@ -15764,6 +15867,7 @@ function v215ToggleWrap(token) {
 // Ctrl+Shift+1..6 / 7 / 8 / 9：按行前缀 toggle（选区覆盖的每一行；无选区则光标所在行）
 function v215BlockTransform(kind, level) {
   if (!cm) return;
+  if (!wysGuard('格式化')) return; // v3.1
   const value = editorEl.value;
   const s0 = editorEl.selectionStart, e0 = editorEl.selectionEnd;
   const from = value.lastIndexOf('\n', s0 - 1) + 1;
@@ -15795,6 +15899,7 @@ function v215BlockTransform(kind, level) {
 //   （v2.16 M2-a 键位迁移：原 Ctrl+K 改为 Ctrl+Shift+K，Ctrl+K 让给命令面板）
 function v215InsertLink() {
   if (!cm) return;
+  if (!wysGuard('插入链接')) return; // v3.1
   const value = editorEl.value;
   const s = editorEl.selectionStart, e = editorEl.selectionEnd;
   const sel = value.slice(s, e);
@@ -18143,6 +18248,7 @@ function editorLineImgAtCursor() {
 }
 
 async function uploadAndReplace(oldPath) {
+  if (!wysGuard('图床上传回填')) return; // v3.1：URL 回填走源码替换
   if (uploadingRels.has(oldPath)) { toast('正在上传该图片…', true); return; }
   uploadingRels.add(oldPath);
   toast('正在上传 ' + oldPath.split('/').pop() + '…');
@@ -18173,6 +18279,7 @@ async function uploadAndReplace(oldPath) {
 //   与 uploadAndReplace 同款「替换语义」，但目标是本地路径而非外链。读盘只在主进程（assets:import）。
 async function saveToAssets(oldPath) {
   if (!activeLibId) { toast('请先在左侧选择一个文档库', true); return; }
+  if (!wysGuard('图片规范到 assets')) return; // v3.1：路径回填走源码替换
   const base = String(oldPath).split(/[\\/]/).pop();
   toast('正在保存 ' + base + ' 到库内 assets…');
   try {
@@ -22541,6 +22648,7 @@ async function openDiffPanel(rel) {
 // ==================================================================
 async function openTablePanel() {
   if (!isWritable()) { toast('阅读态不能编辑表格，切到编辑态再试', true); return; }
+  if (!wysGuard('表格编辑')) return; // v3.1：表格写回走源码，WYSIWYG 档拦截
   if (!currentRel) { toast('请先打开一篇文档', true); return; }
   const text = String(editorEl.value == null ? '' : editorEl.value);
   const line = cm ? cm.getCursor().line : 0;

@@ -86,6 +86,7 @@ function ok(c, label, extra) {
   const multiLevel = [
     ['lib/codemirror/lib/codemirror.js', 'CodeMirror 内核'],
     ['lib/codemirror/addon/edit/closebrackets.js', 'CM 附加功能'],
+    ['lib/turndown/turndown.js', 'turndown HTML→md（WYSIWYG 保存链）'],
     ['lib/mermaid/mermaid.min.js', 'mermaid 懒加载库'],
     ['node_modules/katex/dist/katex.min.css', 'KaTeX 样式'],
     ['node_modules/isomorphic-git/index.js', 'isomorphic-git 入口'],

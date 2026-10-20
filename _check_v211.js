@@ -335,9 +335,11 @@ function mkEl(id) {
   {
     // v2.15 批2 留痕（老陈）：dependencies 基线由 5 项 → 6 项 —— 经《v2.15 批2 KaTeX 派单稿》§1.2 授权
     //   新增 katex（本批唯一新增依赖）。本断言原意「本批零新依赖」不变，仅同步钉现值。
+    // v3.1 留痕：基线 6 → 7 项 —— REQ #7 WYSIWYG 授权新增 turndown（HTML→md 保存链，UMD 单文件
+    //   已拷入 lib/turndown/ 随包；dependencies 条目仅为溯源，运行时零 require）。
     const deps = Object.keys(PKG.dependencies || {}).sort().join(',');
-    ok(deps === 'echarts,highlight.js,isomorphic-git,katex,marked,node-sqlite3-wasm',
-      'M5-b1/零新依赖：dependencies 仍为基线 6 项（三态为一等栏 CSS/JS，纯原生 pointer 事件，不引库）', deps);
+    ok(deps === 'echarts,highlight.js,isomorphic-git,katex,marked,node-sqlite3-wasm,turndown',
+      'M5-b1/零新依赖：dependencies 仍为基线 7 项（v3.1 追加 turndown）', deps);
   }
   ok(!/hammer|use-gesture|interact\.?js|interactjs|sortablejs|dragabilly/i.test(readSrc('package.json')),
     'M5-b1/零新依赖：package.json 未出现手势/拖拽库（反向对照——拖宽为纯原生 pointer 事件）');

@@ -271,8 +271,8 @@ section('C. 接线：index.html 顺序 + build.files 白名单 + 环注入点 + 
   const iIconsF = FILES.indexOf('icons.js');
   const iStyles = FILES.indexOf('styles.css');
   ok(iIconsF >= 0, 'C3 ★★ package.json build.files 含 "icons.js"（白名单无兜底通配，漏了 = 打包后 404 静默）');
-  ok(iRenderer >= 0 && iStyles >= 0 && iIconsF === iRenderer + 1 && iStyles === iIconsF + 1,
-    'C4 ★ 白名单相邻性契约：renderer.js → icons.js → styles.css（顺序即契约，别插队）',
+  ok(iRenderer >= 0 && iStyles >= 0 && iIconsF === iRenderer + 1 && iStyles === iIconsF + 2,
+    'C4 ★ 白名单相邻性契约：renderer.js → icons.js → wysiwyg.js(v3.1) → styles.css（顺序即契约，别插队）',
     'renderer=' + iRenderer + ' icons=' + iIconsF + ' styles=' + iStyles);
 
   const RS = ringSlice(R);

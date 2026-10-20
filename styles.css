@@ -1919,6 +1919,15 @@ body[data-ai-state='expanded']:not(.ai-narrow) #ai-pane { padding-right: var(--r
    消费式 min() 保证永不溢出可用宽度（02 §3.2.6）。缺值时回落 720px（出厂「标准」档）。 */
 #content { max-width: min(var(--content-max, 720px), calc(100% - 64px)); margin: 0 auto; padding: 48px 48px 96px; }
 
+/* ===== v3.1（REQ #7）WYSIWYG「预览即编辑」编辑态 =====
+   色值全走变量（--accent），零字面色值（02 §4.1 红线）。 */
+/* 编辑态侧边细描边：与预览同一排版（不另起尺寸），仅提示「现在可编辑」；焦点内再加 accent 左条 */
+#content.wysiwyg-editing { outline: 1px dashed var(--line); outline-offset: 12px; border-radius: 8px; }
+#content.wysiwyg-editing:focus { outline-color: var(--accent); }
+/* 编辑态光标与选中反馈：contenteditable 默认 caret 在深浅主题下可能对比不足 */
+#content.wysiwyg-editing { caret-color: var(--accent); }
+#content.wysiwyg-editing ::selection { background: color-mix(in srgb, var(--accent) 25%, transparent); }
+
 #content h1 { font-size: calc(var(--reader-fs) * 1.6); margin: 0 0 8px; font-weight: 600; letter-spacing: 1px; }
 #content h2 {
   font-size: calc(var(--reader-fs) * 1.18);

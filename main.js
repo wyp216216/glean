@@ -1419,7 +1419,11 @@ function bootstrap() {
   let mathCount = 0; // v2.15 批2 KaTeX 计数闸（每篇 parse 前重置；>200 条回落转义文本，防超大文档被公式拖死）
   // v2.15 批2 KaTeX 渲染选项（**模块级共享单一真源**；displayMode 由 renderMath 逐次按行内/块级覆盖）。
   //   ★ 出错不抛异常：坏公式由 KaTeX 输出 .katex-error 节点而非向外抛（配合 renderMath 的逐条兜底）。
-  const KATEX_OPTS = { throwOnError: false, output: 'html' };
+  // v3.1（REQ #7 WYSIWYG）：output 改 'htmlAndMathml' —— 阅读视觉不变（mathml 分支不显示），
+  //   但 DOM 里多了 <annotation encoding="application/x-tex">TeX 源</annotation>，
+  //   WYSIWYG 保存链的 wysiwyg.js 据此把公式摘回 $…$ / $$…$$，否则公式编辑一次就毁一次。
+  //   （0.19 实测：output:'html' 分支不含 annotation，摘不回源。）
+  const KATEX_OPTS = { throwOnError: false, output: 'htmlAndMathml' };
   // v2.14 M1 修：第 2 参 docRel = 当前文档的库内相对路径（Markdown 相对图按**文档所在目录**解析的基准）。
   //   缺 docRel 时退化为按库根解析（老调用 file:preview 等不炸）。
   function renderMarkdown(raw, docRel) {
