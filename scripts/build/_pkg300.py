@@ -19,8 +19,22 @@
 import os, shutil, hashlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-SHELL = os.path.join(ROOT, "build-tmp", "pkg270", "Glean-便携版-2.7.0")
-PREV = os.path.join(ROOT, "build-tmp", "pkg2191", "Glean-便携版-2.19.1")
+# ★ 壳基座回退链（2026-10-20 补充）：build-tmp/ 是清目录即丢的产物区，
+#   pkg270 丢失后原写法整条出包链断在第一行断言。
+#   回退源 = dist/Glean-便携版-3.0.0/Glean-便携版-3.0.0（上一次成功出的便携版目录，
+#   本身就是「完整 Electron 33 壳 + Glean 自有件」），语义等价于 pkg270 的用法。
+_SHELL_CANDIDATES = [
+    os.path.join(ROOT, "build-tmp", "pkg270", "Glean-便携版-2.7.0"),
+    os.path.join(ROOT, "dist", "Glean-便携版-3.0.0", "Glean-便携版-3.0.0"),
+]
+SHELL = next((p for p in _SHELL_CANDIDATES if os.path.isdir(p)), _SHELL_CANDIDATES[0])
+print("壳基座:", os.path.relpath(SHELL, ROOT))
+# ★ 上一版说明正文的回退链：pkg2191 没了就用上一次出的说明（已含 3.0 段 + 2.10–2.18 + 2.8/2.9 累进）。
+_PREV_CANDIDATES = [
+    os.path.join(ROOT, "build-tmp", "pkg2191", "Glean-便携版-2.19.1"),
+    os.path.join(ROOT, "dist", "Glean-便携版-3.0.0", "Glean-便携版-3.0.0"),
+]
+PREV = next((p for p in _PREV_CANDIDATES if os.path.isdir(p)), _PREV_CANDIDATES[0])
 PKG = os.path.join(ROOT, "build-tmp", "pkg300")
 DST = os.path.join(PKG, "Glean-便携版-3.0.0")
 ASAR = os.path.join(ROOT, "build-tmp", "app-300.asar")
@@ -71,8 +85,15 @@ if os.path.exists(PKG):
     shutil.rmtree(PKG)
 shutil.copytree(SHELL, DST)
 
-# 1) Glean.exe：用当前 electron 发行 exe 覆盖（rcedit 随后补名称/版本/图标）
-shutil.copy2(ELECTRON_EXE, os.path.join(DST, "Glean.exe"))
+# 1) Glean.exe：壳里没有时才用 electron 发行 exe 覆盖（rcedit 随后补名称/版本/图标）。
+#    ★ 2026-10-20：回退壳（dist 里上次出的便携版）自带已 rcedit 过的 Glean.exe，
+#      此时再覆盖成裸 electron.exe 会**丢图标与版本元信息**，且无 rcedit 可补救 → 保留原 exe。
+_shell_has_glean = os.path.isfile(os.path.join(SHELL, "Glean.exe"))
+if _shell_has_glean:
+    print("  Glean.exe：壳自带（已 rcedit），保留不覆盖")
+else:
+    shutil.copy2(ELECTRON_EXE, os.path.join(DST, "Glean.exe"))
+    print("  Glean.exe：壳无 → 复制 electron.exe 待 rcedit")
 
 # 2) 换成按白名单 stage 的 asar
 shutil.copy2(ASAR, os.path.join(DST, "resources", "app.asar"))
@@ -83,18 +104,30 @@ assert os.path.isdir(os.path.join(DST, "resources")), "resources 缺失"
 for f in ("glean.cmd", "glean-mcp.cmd"):
     assert os.path.isfile(os.path.join(DST, f)), f + " 缺失"
 
-# 4) 使用说明：取上一版（2.19）正文（自动保住 2.10–2.18 + 2.19 + 2.8/2.9 段）→ 改头 → 插入 3.0 段
+# 4) 使用说明：取上一版正文（自动保住 2.10–2.18 + 2.19 + 2.8/2.9 段）→ 改头 → 插入 3.0 段
+#    ★ 2026-10-20：pkg2191 丢失时回退到 dist 里上一份说明（已是 3.0 头 + 四段累进），
+#      此时「改头」是幂等的（old_head 已不存在 → 跳过），但仍须断言四段都在，防静默丢段。
 prev_txt = open(os.path.join(PREV, "使用说明.txt"), encoding="utf-8").read()
 old_head = "Glean（拾穗）2.19.1 —— Markdown 文档管理编辑器（便携版）"
 new_head = "Glean（拾穗）3.0.0 —— Markdown 文档管理编辑器（便携版）"
-assert old_head in prev_txt, "上一版说明头部未匹配（期望 2.19.1 头）"
-txt = prev_txt.replace(old_head, new_head, 1)
-assert "「Glean-便携版-2.19.1」文件夹" in txt, "说明内文件夹名未匹配"
-txt = txt.replace("「Glean-便携版-2.19.1」文件夹", "「Glean-便携版-3.0.0」文件夹")
+if old_head in prev_txt:
+    txt = prev_txt.replace(old_head, new_head, 1)
+    print("  说明头部：2.19.1 → 3.0.0（改头生效）")
+else:
+    assert new_head in prev_txt, "上一版说明头部既不是 2.19.1 也不是 3.0.0 —— 来源可疑，停"
+    txt = prev_txt
+    print("  说明头部：已是 3.0.0（回退源=已出的 3.0.0 说明，改头幂等跳过）")
+if "「Glean-便携版-2.19.1」文件夹" in txt:
+    txt = txt.replace("「Glean-便携版-2.19.1」文件夹", "「Glean-便携版-3.0.0」文件夹")
+assert "「Glean-便携版-3.0.0」文件夹" in txt, "说明内文件夹名未匹配 3.0.0"
 mark = "\n换电脑怎么用\n"
 assert mark in txt, "插入锚点「换电脑怎么用」未找到"
 notes = open(NOTES, encoding="utf-8").read().strip("\n")
-txt = txt.replace(mark, "\n" + notes + "\n\n" + mark.strip("\n") + "\n", 1)
+# ★ 幂等保护：回退源已含 3.0 段时不再重复插入（重复插入 = 说明里同一段出现两遍）
+if notes[:60] in txt:
+    print("  3.0 段已在正文内（回退源携带），跳过插入")
+else:
+    txt = txt.replace(mark, "\n" + notes + "\n\n" + mark.strip("\n") + "\n", 1)
 assert ("3.0 版新增了什么" in txt and "2.10 – 2.18 版新增了什么" in txt
         and "2.8 / 2.9 版新增了什么" in txt), "三段变更说明都应在正文里（累进：3.0 / 2.10–2.18 / 2.8 / 2.9）"
 open(os.path.join(DST, "使用说明.txt"), "w", encoding="utf-8", newline="\r\n").write(txt)
@@ -117,27 +150,41 @@ print("说明行数:", len(txt.splitlines()), " 字节:", os.path.getsize(os.pat
 assert a1 == a2, "便携版内 app.asar 与打包产物不一致 —— 忘了换 asar 的高频事故"
 
 # ---------- 5. rcedit 补元信息与图标（必须早于 dist 拷贝，否则 dist 副本是未改的 exe） ----------
+# ★ 2026-10-20 回退：rcedit 丢失且 electron-builder 缓存已空（本机无 winCodeSign），
+#   但从 dist 里来的壳自带 Glean.exe，其元信息已是 ProductName=Glean / 3.0.0.0 /
+#   ProductVersion=3.0.0 / FileDescription「Glean 拾穗 - Markdown 文档管理编辑器」/ 图标已嵌。
+#   此时**不覆盖 exe**（覆盖成裸 electron.exe 反而会丢掉元信息与图标）→ 用 EXE_PROFILE 分支。
 RCEDIT = os.path.join(ROOT, "build-tmp", "tools", "rcedit-x64.exe")
-assert os.path.isfile(RCEDIT), (
-    "缺 rcedit-x64.exe。本机 electron-builder 缓存里的 winCodeSign 已被重建过（2026-10-08），"
-    "从 npmmirror 取一份：\n"
-    "  curl -sSL -o build-tmp/tools/wcs.7z "
-    "https://npmmirror.com/mirrors/electron-builder-binaries/winCodeSign-2.6.0/winCodeSign-2.6.0.7z\n"
-    "  7za e -y -obuild-tmp/tools build-tmp/tools/wcs.7z rcedit-x64.exe")
-before = md5(os.path.join(DST, "Glean.exe"))
+EXE_PROFILE = os.path.join(DST, "Glean.exe")
 import subprocess
-r = subprocess.run([RCEDIT, os.path.join(DST, "Glean.exe"),
-                    "--set-icon", os.path.join(ROOT, "build", "icon.ico"),
-                    "--set-version-string", "ProductName", "Glean",
-                    "--set-version-string", "FileDescription", "Glean 拾穗 - Markdown 文档管理编辑器",
-                    "--set-file-version", "3.0.0.0",
-                    "--set-product-version", "3.0.0"],
-                   stdin=subprocess.DEVNULL, capture_output=True)
-assert r.returncode == 0, "rcedit 失败 rc=%s out=%s err=%s" % (
-    r.returncode, r.stdout.decode("utf-8", "replace"), r.stderr.decode("utf-8", "replace"))
-after = md5(os.path.join(DST, "Glean.exe"))
-assert after != before, "rcedit 跑完 exe 却没变化 —— 元信息没写进去"
-print("rcedit rc=0   exe md5 %s → %s" % (before[:12], after[:12]))
+if os.path.isfile(RCEDIT):
+    before = md5(EXE_PROFILE)
+    r = subprocess.run([RCEDIT, EXE_PROFILE,
+                        "--set-icon", os.path.join(ROOT, "build", "icon.ico"),
+                        "--set-version-string", "ProductName", "Glean",
+                        "--set-version-string", "FileDescription", "Glean 拾穗 - Markdown 文档管理编辑器",
+                        "--set-file-version", "3.0.0.0",
+                        "--set-product-version", "3.0.0"],
+                       stdin=subprocess.DEVNULL, capture_output=True)
+    assert r.returncode == 0, "rcedit 失败 rc=%s out=%s err=%s" % (
+        r.returncode, r.stdout.decode("utf-8", "replace"), r.stderr.decode("utf-8", "replace"))
+    after = md5(EXE_PROFILE)
+    assert after != before, "rcedit 跑完 exe 却没变化 —— 元信息没写进去"
+    print("rcedit rc=0   exe md5 %s → %s" % (before[:12], after[:12]))
+else:
+    # 壳基座的 exe 必须已经是 Glean 而非裸 electron —— 用大小与元信息双重确认（fail-closed）
+    exe_sz = os.path.getsize(EXE_PROFILE)
+    shell_sz = os.path.getsize(os.path.join(SHELL, "Glean.exe")) if os.path.isfile(os.path.join(SHELL, "Glean.exe")) else 0
+    assert exe_sz == shell_sz, (
+        "无 rcedit 且壳内 Glean.exe 尺寸异常（%d vs %d）—— 无法确认元信息，停" % (exe_sz, shell_sz))
+    ps = subprocess.run(["powershell", "-NoProfile", "-Command",
+                         "(Get-Item '%s').VersionInfo | "
+                         "ForEach-Object { \"$($_.ProductName)|$($_.FileVersion)|$($_.ProductVersion)\" }" % EXE_PROFILE],
+                        stdin=subprocess.DEVNULL, capture_output=True)
+    info = ps.stdout.decode("utf-8", "replace").strip()
+    assert info.startswith("Glean|3.0.0.0|3.0.0"), (
+        "无 rcedit 且壳内 exe 元信息不符（实测 %r，期望 Glean|3.0.0.0|3.0.0）—— 停" % info)
+    print("rcedit 缺位 → 沿用壳自带 Glean.exe（元信息已核：%s）" % info)
 
 # ---------- 6. 再拷一份到 dist（分发位；四方 md5 对表的第 ④ 方） ----------
 DIST_PKG = os.path.join(ROOT, "dist", "Glean-便携版-3.0.0")

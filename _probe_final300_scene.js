@@ -7,7 +7,7 @@
  *
  * 七段：
  *   A  场景胶囊与面板：胶囊可见 / 点开面板 / 六个内置场景条目齐且只六个
- *   B  六场景逐个切换：rail 条目集合与主题**逐场景实测**，并存成一张对照表打印
+ *   B  六场景逐个切换：rail 条目集合**逐场景不同** + 主题**不随场景变**（REQ-S09 改判），存成对照表打印
  *   C  边界 8 条：缺字段 / 空串 / 非法值 / 撞内容类型四值 / 无库 / 临时覆盖 / 悬空自建 / 非法 override
  *   D  自建：建 → 面板多一项 → 切过去 → 重命名 → 删除 → 库回落 daily
  *   E  云端：未信任源 / 云端目录未上线 的两个**实际返回码**
@@ -68,7 +68,12 @@ const J = (v) => { try { return JSON.stringify(v); } catch (_) { return String(v
   await P.frame();
 
   /* ---------------- B. 六场景逐个切换 ---------------- */
-  console.log('\n--- B. 六场景逐个切换（rail 集合 + 主题逐场景实测）---');
+  console.log('\n--- B. 六场景逐个切换（rail 集合 + 主题不随场景变）---');
+  // ★ REQ-S09（2026-10 外壳批次）已让「切场景不改主题」，原 B 段「主题逐场景不同」断言
+  //   与现行产品意图相反 → 改判为「六个场景主题完全一致，且等于切换前的主题」。
+  //   基线与切换后各自实测，避免「本来就一种主题」这种巧合造成的假绿。
+  const themeBefore = String(await P.ev('String(document.body.dataset.theme||"")'));
+  console.log('    切换前主题（基线）：' + themeBefore);
   const table = [];
   for (const k of ['daily', 'collect', 'office', 'project', 'conference', 'write']) {
     // ★ 必须用 temp（会话级临时覆盖）才真的切：silent 只重放当前库默认场景，会六行读数一模一样。
@@ -90,8 +95,13 @@ const J = (v) => { try { return JSON.stringify(v); } catch (_) { return String(v
     table.map((r) => r.scene + '=' + r.eff).join(' '));
   ok(uniqIds.size >= 5, '六个场景的 rail 集合**逐场景不同**（至少 5 种，实测 ' + uniqIds.size + ' 种）',
     '不同集合数=' + uniqIds.size);
-  ok(uniqTheme.size >= 3, '六个场景的主题**逐场景不同**（实测 ' + uniqTheme.size + ' 种）',
+  // ★ REQ-S09 改判：主题**不随**场景变。三道判据一起上，防「本来就只有一种主题」的假绿：
+  //   ① 六个场景只出现 1 种主题 ② 该主题 === 切换前基线 ③ 基线本身非空（没读到 = 不能证明）
+  ok(uniqTheme.size === 1, '六个场景的主题**全都一样**（REQ-S09：主题稳、工具变，实测 ' + uniqTheme.size + ' 种）',
     [...uniqTheme].join(','));
+  ok(themeBefore.length > 0 && [...uniqTheme][0] === themeBefore,
+    '切场景前后主题**保持不变**（等于切换前基线）',
+    '前=' + themeBefore + ' 后=' + [...uniqTheme].join(','));
   ok(table.every((r) => r.n > 0), '每个场景下 rail 都非空（没有把功能栏整条藏掉）',
     table.map((r) => r.n).join('/'));
   // 契约点：project / task / meetings 必须紧邻 todo（批 7c 顺序契约）
