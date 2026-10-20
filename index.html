@@ -390,11 +390,14 @@
              语义 = AI 输入框旁的 `/img` 指令行内提示（仍由 updateImgSyntaxHint() 依 #ai-input 内容显隐）。
              TODO(v2.16 M5)：随 #ai-pane 改 flex 一等栏，本条随之迁入对应页签。 -->
         <span id="syntax-img-hint" class="hidden"></span>
+        <!-- v3.1 批次五 REQ #13：agents/skills/工具/MCP 调用入口 ——「＋」弹出菜单（仿通用 AI 客户端交互） -->
         <div class="ai-input-row">
+          <button id="ai-plus" class="ai-plus" type="button" title="调用：专家 / 技能 / 内置工具 / MCP 连接器">＋</button>
           <textarea id="ai-input" rows="2" placeholder="指挥 AI 操作这篇文档…（Enter 发送 / Shift+Enter 换行）"></textarea>
           <button id="ai-send" class="primary" title="发送">发送</button>
           <button id="ai-stop" class="hidden" title="中止生成">停止</button>
         </div>
+        <div id="ai-plus-menu" class="ai-plus-menu hidden" role="menu" aria-label="调用菜单"></div>
         <div class="ai-prompt-save">
           <button id="ai-prompt-save" class="link-btn" type="button" title="把当前输入框内容存为指令">＋ 存为指令</button>
         </div>

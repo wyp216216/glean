@@ -190,7 +190,9 @@ function mkEl(id) {
   ok(/id="ai-dock-divider"/.test(HTML)
     && /body\[data-ai-state='expanded'\] #ai-pane \.ai-dock-divider \{ display: block; \}/.test(Cs),
     'M5-b1/分隔条：#ai-dock-divider 仅展开态显示（拖宽 300–560）');
-  ok(/el\('ai-collapse'\)\.addEventListener\('click', \(\) => setAiPaneState\('rail'\)\)/.test(Rs),
+  // v3.1 #13 收紧：箭头体里新增 closeAiPlusMenu()（折叠时收起调用菜单），不再以 `))` 收尾。
+  // 判据从「整句一字不差」改为「箭头体以 setAiPaneState('rail') 收口」——比原来更强。
+  ok(/el\('ai-collapse'\)\.addEventListener\('click', \(\) => \{?[^}]{0,80}?setAiPaneState\('rail'\);\s*\}?\)/.test(Rs),
     'M5-b1/绑定：#ai-collapse → setAiPaneState(rail)（折叠成图标条）');
   ok(/el\('ai-expand'\)[\s\S]{0,80}?addEventListener\('click', \(\) => setAiPaneState\('expanded'\)\)/.test(Rs),
     'M5-b1/绑定：#ai-expand → setAiPaneState(expanded)');

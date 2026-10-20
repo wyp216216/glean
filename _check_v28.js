@@ -70,7 +70,10 @@ ok(/body\[data-ai-state='hidden'\] #ai-pane \{ display: none; \}/.test(S)
   '#2 三态载体 body[data-ai-state]（hidden→display:none / rail→48px；原浮层 visibility+transform 退役）');
 ok(/function closeAiPane\(\) \{[\s\S]{0,400}?aiAbort/.test(R),
   '#2 closeAiPane 关面板时中止在途请求（浮层状态清干净：reqId/按钮态由 runAi finally 复位）');
-ok(/el\('ai-collapse'\)\.addEventListener\('click', \(\) => setAiPaneState\('rail'\)\)/.test(R),
+// v3.1 #13 收紧：箭头体里新增 closeAiPlusMenu()（折叠时收起调用菜单），
+// 故不再以 `))` 收尾。判据从「整句一字不差」改为「箭头体必以 setAiPaneState('rail') 收口」——
+// 比原判据更强（原判据只认两种合法体，任何附加语句都误红）。
+ok(/el\('ai-collapse'\)\.addEventListener\('click', \(\) => \{?[^}]{0,80}?setAiPaneState\('rail'\);\s*\}?\)/.test(R),
   '#2 #ai-collapse 绑定折叠成图标条（全隐藏入口改走顶栏 ✦ / Ctrl+Shift+A / 命令面板）');
 
 console.log('  --- A3. #3 预览恢复 ---');

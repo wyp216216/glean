@@ -71,9 +71,14 @@ var ICON_PATHS = {
     '<path d="M6.1 3.6h7L19 9.5v9.4a1.6 1.6 0 0 1-1.6 1.6H6.1a1.6 1.6 0 0 1-1.6-1.6V5.2a1.6 1.6 0 0 1 1.6-1.6Z"/>' +
     '<path d="M13 3.7v5.9h5.8"/>' +
     '<path d="M7.8 13.2h7.2M7.8 16.5h4.9"/>',
+  // v3.1 批次六（走查 #4）：创作工作台 —— 卡片墙四方块（2×2，右下块留口示「待建」）
+  'studio':
+    '<rect x="4.2" y="4.2" width="7" height="7" rx="1.4"/>' +
+    '<rect x="13.2" y="4.2" width="7" height="7" rx="1.4"/>' +
+    '<rect x="4.2" y="13.2" width="7" height="7" rx="1.4"/>' +
+    '<path d="M16.7 13.6v6.2M13.6 16.7h6.2"/>',
   // 摘抄笔记：成对引号（左侧实心圆点 + 下垂尾）
-  'quote':
-    '<circle cx="8.5" cy="9.4" r="2.3" fill="currentColor" stroke="none"/>' +
+  'quote':    '<circle cx="8.5" cy="9.4" r="2.3" fill="currentColor" stroke="none"/>' +
     '<path d="M10.7 9.7c0 3.2-1.5 5.6-4 7.2"/>' +
     '<circle cx="16.3" cy="9.4" r="2.3" fill="currentColor" stroke="none"/>' +
     '<path d="M18.5 9.7c0 3.2-1.5 5.6-4 7.2"/>',

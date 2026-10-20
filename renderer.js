@@ -801,20 +801,20 @@ const SCENE_TOOL_KEYS = ['office', 'writing', 'meeting', 'collect'];
 const SCENE_DEFS = [
   { key: 'daily', label: '日常记录', family: 'life',
     railOrder: ['diary', 'note', 'todo', 'docs', 'search', 'recent', 'ai'],
-    railHidden: ['meeting', 'project', 'task', 'meetings'],
+    railHidden: ['meeting', 'project', 'task', 'meetings', 'studio'],
     defaultTab: 'diary', typeKeys: ['diary', 'note', 'todo'], cardTypes: [], newDefault: 'diary',
     workbenchView: 'list', templateSet: 'daily', agent: '记录助手', theme: 'paper',
     tools: [], officeOn: false, exportFormat: 'md', searchSort: 'mtime', collapse: null },
   { key: 'collect', label: '素材收集', family: 'life',
     railOrder: ['note', 'docs', 'search', 'recent', 'ai'],
-    railHidden: ['diary', 'meeting', 'todo', 'project', 'task', 'meetings'],
+    railHidden: ['diary', 'meeting', 'todo', 'project', 'task', 'meetings', 'studio'],
     defaultTab: 'note', typeKeys: ['note', 'clip', 'tag'], cardTypes: [], newDefault: 'note',
     workbenchView: 'cardwall', templateSet: 'collect', agent: '采集助手', theme: 'paper',
     tools: ['collect'], officeOn: false, exportFormat: 'md', searchSort: 'mtime', collapse: null },
   { key: 'office', label: '通用办公', family: 'work',
     // ★ 批 7c：办公 = 工作总台 → protocol 三入口（project/task/meetings）都挂，紧跟 todo
     railOrder: ['meeting', 'docs', 'todo', 'project', 'task', 'meetings', 'search', 'recent', 'ai'],
-    railHidden: ['diary', 'note'],
+    railHidden: ['diary', 'note', 'studio'],
     defaultTab: 'meeting', typeKeys: ['meeting', 'doc', 'prd'], cardTypes: ['term', 'client'], newDefault: 'doc',
     workbenchView: 'list', templateSet: 'office', agent: '办公助手', theme: 'zhi',
     tools: ['office', 'meeting'], officeOn: true, exportFormat: 'docx', searchSort: 'mtime', collapse: null },
@@ -823,20 +823,23 @@ const SCENE_DEFS = [
     //   「切到这个场景，第一眼该看到的就是它的主工作台」；railOrder 只是顺序数组，self-reference 无技术问题。
     //   同步把 project 从 railHidden 摘掉（railHidden 必须恒等于 池 − railOrder，门禁 B3 钉住精确补集）。
     railOrder: ['project', 'todo', 'task', 'docs', 'meeting', 'search', 'recent', 'ai'],
-    railHidden: ['diary', 'note', 'meetings'],
+    railHidden: ['diary', 'note', 'meetings', 'studio'],
     defaultTab: 'todo', typeKeys: ['milestone', 'task', 'stakeholder'], cardTypes: ['project', 'colleague'], newDefault: 'task',
     workbenchView: 'list', templateSet: 'project', agent: '项目助手', theme: 'zhi',
     tools: ['office'], officeOn: true, exportFormat: 'docx', searchSort: 'due', collapse: null },
   { key: 'conference', label: '会议跟踪', family: 'work',
     // ★ 批 7c：会议聚合入口 meetings 与既有 meeting（会议周报）相邻并存（裁决 A：两个 id 两种语义）
     railOrder: ['meeting', 'meetings', 'todo', 'docs', 'search', 'recent', 'ai'],
-    railHidden: ['diary', 'note', 'project', 'task'],
+    railHidden: ['diary', 'note', 'project', 'task', 'studio'],
     defaultTab: 'meeting', typeKeys: ['minutes', 'action'], cardTypes: ['client', 'colleague', 'term'], newDefault: 'meeting',
     workbenchView: 'list', templateSet: 'conference', agent: '会议助手', theme: 'zhi',
     tools: ['office', 'meeting'], officeOn: true, exportFormat: 'md', searchSort: 'meetingDate', collapse: null },
   { key: 'write', label: '长篇创作', family: 'create',
-    railOrder: ['docs', 'note', 'search', 'recent', 'ai'],
-    railHidden: ['diary', 'meeting', 'todo', 'project', 'task', 'meetings'],
+    // v3.1 批次六（走查 #4）：创作 rail 大变 —— 挂「创作工作台」专属标签（studio），
+    //   收起 recent / note（摘抄是素材收集场景的主入口，创作场景不默认露出）。
+    //   railHidden 恒等于 池(12) − railOrder（门禁 B3 钉精确补集）。
+    railOrder: ['docs', 'studio', 'search', 'ai'],
+    railHidden: ['recent', 'diary', 'note', 'meeting', 'todo', 'project', 'task', 'meetings'],
     defaultTab: 'docs', typeKeys: ['chapter', 'character', 'setting'], cardTypes: ['character', 'faction', 'location', 'item'], newDefault: 'chapter',
     workbenchView: 'outline', templateSet: 'write', agent: '责编', theme: 'mo',
     tools: ['writing'], officeOn: false, exportFormat: 'docx', searchSort: 'chapterOrder', collapse: null },
@@ -7843,6 +7846,13 @@ function setView(v) {
   if (relPaneEl) relPaneEl.classList.toggle('hidden', v !== 'rel'); // 批 6b 关系图
   if (writingPaneEl) writingPaneEl.classList.toggle('hidden', v !== 'writing'); // 批 6c 写作台
   if (studioPaneEl) studioPaneEl.classList.toggle('hidden', v !== 'studio'); // v3.1 #12 创作工作台
+  // v3.1 批次六（走查 #3）：侧栏工具头（#side-tools：搜索文档 / 目录树·列表 / 搜正文 / 工作台绑定）
+  //   只属于「结构视图 / 类型视图 / 聚合面板」——工作台族（大纲 / 卡片墙 / 关系图 / 写作台 / 创作工作台）
+  //   自带工具条，再顶一排文档树工具头就是「功能点了目录树和列表后列表没东西」的错位态（用户原话）。
+  //   ★ 只动显隐，不动 #side-tools 内部结构（既有门禁按内容切片，display 不在契约内）。
+  const sideToolsBox = el('side-tools');
+  if (sideToolsBox) sideToolsBox.classList.toggle('hidden',
+    ['outline', 'cardwall', 'rel', 'writing', 'studio'].indexOf(v) >= 0);
   renderTypeOps(); // v2.19 B1：类型操作条随 view 显隐（view ∈ 四类时显示；承接原 #type-dock 六件套）
   persist({ sidebarView: v });
   applyCollapse(); // v2.9：收起状态下切视图 → 列表条 / 整收形态跟随当前视图重算
@@ -14280,7 +14290,7 @@ try {
 //   AI 入口改由 AI 面板折叠态 rail #ai-rail-ai（展开 AI 栏）+ Ctrl+Shift+A + 命令面板 'ai' 项三重承接。
 // v2.16 M5-b1：头部第三钮 ×（#ai-close）退役 → 「折叠成图标条」（设计规范 §3.1/§3.2）。
 //   全隐藏入口 = #ai-rail-ai / Ctrl+Shift+A / 命令面板 'ai' 项，头部不再放 ×。
-el('ai-collapse').addEventListener('click', () => setAiPaneState('rail'));
+el('ai-collapse').addEventListener('click', () => { closeAiPlusMenu(); setAiPaneState('rail'); }); // #13：折叠时收起调用菜单
 // v2.16 M5-b1：48px 图标条（rail 态）入口——主图标 / 展开钮回 expanded；
 //   💬 / ⚡ 先回 expanded（对应页签选择属 M5-b2 四页签，本批不做）。
 {
@@ -15803,6 +15813,165 @@ el('ai-agent-sel').addEventListener('change', (e) => {
   toast(aiAgentSel ? '已切换专家（下次对话生效）' : '已切回通用助手');
 });
 loadAiAgents(); // 启动即扫（无 glean-ai/ 时不报错不弹窗）
+
+// ==================================================================
+// v3.1 批次五 REQ #13：agents / skills / 内置工具 / MCP 调用入口
+// （AI 面板底部「＋」弹出菜单，仿通用 AI 客户端的「＋ → 分组菜单」交互）
+//
+// 用户原话（需求文档 #13 + 截图）：「这是其他软件的，agents、skills、MCP 调用时候的
+//   交互形式，你也可以模仿下」。拍板：底部「＋」弹出菜单 + 四分组。
+//
+// ★ 四条硬约束：
+//   ① **不另开状态**：专家 = #ai-agent-sel 下拉同步、技能 = aiMountedSkills（与技能库页签
+//      同一 Set）、内置工具 = aiNetToolsOn 闸（AI_CHAT_TOOL_IDS 的现有唯一开关）、
+//      MCP = 打开 AI 资源面板落到 mcp 页签（activateResTab('mcp')）。
+//      菜单只是**同一份真源的第四个入口**，不复制任何状态（v2.18 M11 的教训：入口并存
+//      而状态分裂 → 两处勾选互不同步）。
+//   ② **每次打开重建**：agents/skills 列表随库切、工具元数据异步到 —— 菜单内容不缓存
+//      （buildPlusMenu 每次 open 都重拉快照），避免「切库后菜单还挂着上一库的专家」。
+//   ③ **定位 = 贴着 #ai-plus 按钮上方**（面板底部空间小，向上弹）；越界兜底夹视口。
+//   ④ **点外即关**：document 级 click 收口（与 #more-menu 同款范式），Esc 也可关。
+const aiPlusBtn = el('ai-plus');
+const aiPlusMenuEl = el('ai-plus-menu');
+let aiPlusOpen = false;
+
+function apmItem(mark, name, desc, on, run) {
+  const it = document.createElement('div');
+  it.className = 'apm-item' + (on ? ' on' : '');
+  it.setAttribute('role', 'menuitem');
+  it.tabIndex = 0;
+  const mk = document.createElement('span');
+  mk.className = 'apm-mark';
+  mk.textContent = on ? '✓' : mark;
+  const nm = document.createElement('span');
+  nm.className = 'apm-name';
+  nm.textContent = name;
+  const ds = document.createElement('span');
+  ds.className = 'apm-desc';
+  ds.textContent = desc || '';
+  it.appendChild(mk); it.appendChild(nm); it.appendChild(ds);
+  const act = (e) => { e.stopPropagation(); closeAiPlusMenu(); run(e); };
+  it.addEventListener('click', act);
+  it.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); act(e); } });
+  return it;
+}
+
+function apmGroup(label) {
+  const g = document.createElement('div');
+  g.className = 'apm-group';
+  g.textContent = label;
+  return g;
+}
+
+function apmEmpty(text) {
+  const e = document.createElement('div');
+  e.className = 'apm-empty';
+  e.textContent = text;
+  return e;
+}
+
+function buildPlusMenu() {
+  aiPlusMenuEl.innerHTML = '';
+  // ── 专家（agents）：单一真源 = aiAgents + aiAgentSel（同步 #ai-agent-sel）──
+  aiPlusMenuEl.appendChild(apmGroup('专家（agents/）'));
+  aiPlusMenuEl.appendChild(apmItem('◎', '通用助手', '不挂人设，直接对话', !aiAgentSel, () => {
+    aiAgentSel = '';
+    persist({ aiAgent: '' });
+    const sel = document.getElementById('ai-agent-sel');
+    if (sel) sel.value = '';
+    toast('已切回通用助手');
+  }));
+  for (const a of aiAgents) {
+    aiPlusMenuEl.appendChild(apmItem('◎', a.title || a.name, a.description || '',
+      aiAgentSel === a.rel, () => {
+        aiAgentSel = a.rel;
+        persist({ aiAgent: aiAgentSel });
+        const sel = document.getElementById('ai-agent-sel');
+        if (sel) sel.value = a.rel;
+        toast('已选用专家「' + (a.title || a.name) + '」（下次对话生效）');
+      }));
+  }
+  if (!aiAgents.length) aiPlusMenuEl.appendChild(apmEmpty('本库还没有专家：glean-ai/agents/<名>.md'));
+  aiPlusMenuEl.appendChild(Object.assign(document.createElement('div'), { className: 'apm-sep' }));
+
+  // ── 技能（skills）：单一真源 = aiSkills + aiMountedSkills（与技能库页签同一 Set）──
+  aiPlusMenuEl.appendChild(apmGroup('技能（skills/）'));
+  for (const sk of aiSkills) {
+    const on = aiMountedSkills.has(sk.rel);
+    aiPlusMenuEl.appendChild(apmItem('⚡', sk.title || sk.name, sk.description || '', on, () => {
+      if (aiMountedSkills.has(sk.rel)) aiMountedSkills.delete(sk.rel);
+      else aiMountedSkills.add(sk.rel);
+      toast((aiMountedSkills.has(sk.rel) ? '已挂载技能「' : '已卸载技能「') + (sk.title || sk.name) + '」');
+    }));
+  }
+  if (!aiSkills.length) aiPlusMenuEl.appendChild(apmEmpty('本库还没有技能：glean-ai/skills/<名>/SKILL.md'));
+  aiPlusMenuEl.appendChild(Object.assign(document.createElement('div'), { className: 'apm-sep' }));
+
+  // ── 内置工具：单一真源 = aiNetToolsOn()（#ai-net-tools 开关，AI_CHAT_TOOL_IDS 唯一闸）──
+  aiPlusMenuEl.appendChild(apmGroup('内置工具'));
+  aiPlusMenuEl.appendChild(apmItem('✦', '联网查资料', '热搜榜 / 抓网页（每次联网仍需审批）',
+    aiNetToolsOn(), () => {
+      const next = !aiNetToolsOn();
+      const chk = document.getElementById('ai-net-tools');
+      if (chk) { chk.checked = next; chk.dispatchEvent(new Event('change', { bubbles: true })); }
+    }));
+  aiPlusMenuEl.appendChild(apmItem('✦', '工具总览', '查看全部内置工具的用途与档位', false, () => {
+    if (typeof openAiToolCards === 'function') openAiToolCards();
+  }));
+  aiPlusMenuEl.appendChild(Object.assign(document.createElement('div'), { className: 'apm-sep' }));
+
+  // ── MCP 连接器：真源在 AI 资源面板 mcp 页签，这里只是跳转入口 ──
+  aiPlusMenuEl.appendChild(apmGroup('MCP 连接器'));
+  aiPlusMenuEl.appendChild(apmItem('⇄', 'MCP 配置与授权', '外部工具服务器：配置 / 授权 / 探活', false, async () => {
+    // 复用 AI 资源面板的既有打开链路（openAiLibManager 内部会 ensureAiResPanel + activateResTab）
+    await openAiLibManager();
+    await activateResTab('mcp');
+  }));
+}
+
+function openAiPlusMenu() {
+  if (!aiPlusMenuEl || !aiPlusBtn) return;
+  buildPlusMenu();
+  aiPlusMenuEl.classList.remove('hidden');
+  aiPlusBtn.classList.add('on');
+  aiPlusOpen = true;
+  // 定位：贴按钮上方（面板底部空间小，向上弹），左缘对齐按钮；越界夹视口
+  // ★ v3.1 批次六：内容重建后首帧 offsetHeight 可能小于终值（先量后长 → 菜单底边压到按钮上），
+  //   故 place() 跑两遍：同步一遍 + rAF 一遍（布局稳定后复测重设）。
+  const place = () => {
+    const b = aiPlusBtn.getBoundingClientRect();
+    aiPlusMenuEl.style.left = '0px';
+    aiPlusMenuEl.style.top = '0px';
+    const mw = aiPlusMenuEl.offsetWidth, mh = aiPlusMenuEl.offsetHeight;
+    let x = b.left, y = b.top - mh - 8;
+    if (x + mw > window.innerWidth - 8) x = window.innerWidth - 8 - mw;
+    if (x < 8) x = 8;
+    if (y < 8) y = Math.min(b.bottom + 8, window.innerHeight - mh - 8); // 上方放不下 → 翻下方
+    aiPlusMenuEl.style.left = Math.round(x) + 'px';
+    aiPlusMenuEl.style.top = Math.round(y) + 'px';
+  };
+  place();
+  requestAnimationFrame(place);
+}
+
+function closeAiPlusMenu() {
+  if (!aiPlusMenuEl) return;
+  aiPlusMenuEl.classList.add('hidden');
+  if (aiPlusBtn) aiPlusBtn.classList.remove('on');
+  aiPlusOpen = false;
+}
+
+if (aiPlusBtn) {
+  aiPlusBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    aiPlusOpen ? closeAiPlusMenu() : openAiPlusMenu();
+  });
+  document.addEventListener('click', (e) => {
+    if (aiPlusOpen && aiPlusMenuEl && !aiPlusMenuEl.contains(e.target) && e.target !== aiPlusBtn) closeAiPlusMenu();
+  });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && aiPlusOpen) closeAiPlusMenu(); });
+}
+
 
 function markDirty() {
   dirty = true;
@@ -20200,6 +20369,11 @@ const RAIL_TABS = [
   // v2.18 M11（V18-09 二期 · T6）：AI 资源（Skill / MCP）从 #modal-body 迁入 rail 侧栏。
   //   ★ glyph \u2699（⚙ 齿轮）与顶排 #ai-cfg 的 ⚙ 同族但**不同元素**（此处是 rail 标签，标题明确「AI 资源」）。
   { id: 'ai', glyph: '\u2699', icon: 'spark', title: 'AI 资源（AI 技能库 / MCP 连接器；点击展开 / 收起侧栏）' },
+  // v3.1 批次六（走查 #4）：创作工作台直选标签 —— 「场景专属标签」的第一个成员。
+  //   用户原话：「切了场景这边是大变，比如日常切了创作，这边至少有个设定卡的选项，现在就没有」。
+  //   池 11 → 12（_check_v3_rail11.js A1/A9/B1/C1 与 _check_v3_scene.js POOL 已同步重基线）。
+  //   ★ 只有场景 railOrder 点名它的场景（现为 write）才渲染它 —— 老库不声明场景仍全量 12 项。
+  { id: 'studio', glyph: '\u2726', icon: 'studio', title: '创作工作台（设定卡 / 关系图 / 正文创作；点击展开 / 收起侧栏）' },
 ];
 /* V219_B1B_RAILTABS_END */
 /* V3_SCENE_SWITCH_BEGIN */
@@ -20209,7 +20383,7 @@ const RAIL_TABS = [
 //   隐藏 = 渲染时过滤（railTabsForRender），绝不删数组项、绝不重赋值。
 // ★ 分层：纯函数（sceneRailTabIds / sceneSwitchTarget / sceneRailPreviewLine / sceneRailDiffSummary）
 //   与副作用（applyScene / buildScenePill / openScenePanel）分离 —— 纯函数可直接沙箱实跑（门禁 I 段）。
-const RAIL_SHORT_LABELS = { docs: '文档', recent: '最近', search: '搜索', diary: '日记', note: '摘抄', meeting: '会议', todo: '待办', project: '项目', task: '任务', meetings: '会议台', ai: 'AI' };
+const RAIL_SHORT_LABELS = { docs: '文档', recent: '最近', search: '搜索', diary: '日记', note: '摘抄', meeting: '会议', todo: '待办', project: '项目', task: '任务', meetings: '会议台', ai: 'AI', studio: '创作' };
 // 场景胶囊短名（48px rail 内放不下全名；面板仍用 SCENE_DEFS 全名）
 const SCENE_SHORT_LABELS = { daily: '日常', collect: '素材', office: '办公', project: '项目', conference: '会议', write: '创作' };
 // 六拍第 6 拍：撤销窗口 5s（远超 toast 默认 3s，故 toastAction 会撤原计时重挂）
@@ -21959,12 +22133,15 @@ function applySideTab() {
   const isProject = settings.sideTab === 'project';
   const isTask = settings.sideTab === 'task';
   const isMeetings = settings.sideTab === 'meetings';
+  // v3.1 批次六（走查 #4）：第十二路 studio（创作工作台直选标签）
+  const isStudio = settings.sideTab === 'studio';
   document.body.classList.toggle('side-tab-search', isSearch);
   document.body.classList.toggle('side-tab-recent', isRecent);
   document.body.classList.toggle('side-tab-ai', isAi);
   document.body.classList.toggle('side-tab-project', isProject);
   document.body.classList.toggle('side-tab-task', isTask);
   document.body.classList.toggle('side-tab-meetings', isMeetings);
+  document.body.classList.toggle('side-tab-studio', isStudio);
   if (searchPaneEl) searchPaneEl.classList.toggle('hidden', !isSearch);
   if (recentPaneEl) recentPaneEl.classList.toggle('hidden', !isRecent);
   if (aiResPaneEl) aiResPaneEl.classList.toggle('hidden', !isAi);
@@ -21986,6 +22163,10 @@ function applySideTab() {
   taskPaneShown = isTask;
   if (isMeetings && !meetingsPaneShown) renderMeetingsPane();
   meetingsPaneShown = isMeetings;
+  // v3.1 批次六（走查 #4）：离开 studio 档时把视图从工作台拉回结构视图 ——
+  //   否则「侧栏头是文档头、内容还是工作台」的错位态（走查 #3 的同族问题）。
+  //   ★ setView 内部 persist 的是 sidebarView，不碰 sideTab，不会递归回本函数。
+  if (!isStudio && view === 'studio') setView('tree');
   /* V219_B1B_SIDETAB_BEGIN */
   // 八路分发（档位副作用）——面板显隐已在上方按三档 body class 收口，此处只做「切档时该做的事」：
   //   四类内容标签（3–6 路）走 enterTypeView（唯一入口）预置 view = key；其余路无额外副作用。
@@ -22012,6 +22193,11 @@ function applySideTab() {
     case 'task': // 10 任务视图（跨计划文件任务段）
       break;
     case 'meetings': // 11 会议（工作台）：会议记录 + 行动项汇总
+      break;
+    // v3.1 批次六（走查 #4）：12 创作工作台 —— 内容显隐走 setView('studio')（与命令面板 view-studio 同一落点），
+    //   #studio-pane 的显隐真源在 setView（v !== 'studio'），这里只负责进视图。
+    case 'studio':
+      if (view !== 'studio') setView('studio');
       break;
     default:
       break;

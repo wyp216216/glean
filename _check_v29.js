@@ -1026,9 +1026,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       const TYPE_IDS = ['diary', 'note', 'meeting', 'todo'];
 
       ok(loaded, 'renderer.js 在 vm 环境完整加载（真 renderer，不是静态锚）');
-      // ★ 批 7c（REQ-2307）口径迁移：8 → 11（project / task / meetings 紧跟 todo、ai 收尾）
-      ok(railIds().join('/') === 'docs/recent/search/diary/note/meeting/todo/project/task/meetings/ai',
-        '★ v2.19 B1 + 批 7c：rail 11 标签顺序（工作族三标签相邻、ai 收尾）', railIds().join('/'));
+      // ★ 批 7c（REQ-2307）口径迁移：8 → 11；v3.1 批次六（走查 #4）：11 → 12（studio 收尾）
+      ok(railIds().join('/') === 'docs/recent/search/diary/note/meeting/todo/project/task/meetings/ai/studio',
+        '★ v2.19 B1 + 批 7c + v3.1 批次六：rail 12 标签顺序（工作族相邻、studio 收尾）', railIds().join('/'));
       ok(TYPE_IDS.every((id) => !!railTab(id)),
         '★ 四类内容标签齐备（日记 / 摘抄 / 会议 / 待办；原 #type-dock 四行入口搬家到 rail）',
         TYPE_IDS.map((id) => !!railTab(id)).join(','));

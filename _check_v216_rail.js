@@ -537,14 +537,15 @@ const AST = sliceBetween(R, 'function applySideTab() {', '\n}\n');
   // v2.18 T4：口径变化（标签数 3 → 4）→ 收紧计数并追加 recent 判据（一律不删断言）。
   // v2.18 M11：口径变化（标签数 4 → 5）→ 收紧计数并追加 ai 判据（一律不删断言）。
   // ★ v2.19 B1：口径变化（标签数 5 → 8）→ types 退役 + 四类内容标签入列，再收紧计数（一律不删断言）。
-  // ★ 批 7c（REQ-2307）口径迁移：8 → 11（project / task / meetings 紧随 todo、ai 收尾）。
+  // ★ 批 7c（REQ-2307）口径迁移：8 → 11；v3.1 批次六（走查 #4）：11 → 12（+studio 收尾）。
   //   本断言只钉「id 齐备 + 计数」，顺序精确归 _check_v219_b1b.js A2 与 _check_v3_rail11.js A2。
   ok(/id: 'docs'/.test(RAILB) && /id: 'search'/.test(RAILB) && /id: 'diary'/.test(RAILB)
     && /id: 'note'/.test(RAILB) && /id: 'meeting'/.test(RAILB) && /id: 'todo'/.test(RAILB)
     && /id: 'recent'/.test(RAILB) && /id: 'ai'/.test(RAILB)
     && /id: 'project'/.test(RAILB) && /id: 'task'/.test(RAILB) && /id: 'meetings'/.test(RAILB)
-    && (RAILB.match(/\{ id: '/g) || []).length === 11,
-    'H3 ★ M2-a③/M3/T4/M11/B1/7c：RAIL_TABS = 11 项（既有八项 + project/task/meetings；侧栏折叠白名单归一自动纳入新 tab）');
+    && /id: 'studio'/.test(RAILB)
+    && (RAILB.match(/\{ id: '/g) || []).length === 12,
+    'H3 ★ M2-a③/M3/T4/M11/B1/7c/批次六：RAIL_TABS = 12 项（既有八项 + 工作族三 + studio；侧栏折叠白名单归一自动纳入新 tab）');
   hasTeeth('H3 RAIL_TABS 含 search',
     (src) => /id: 'search'/.test(sliceBetween(src, 'const RAIL_TABS = [', '];')),
     R, repAll(R, "{ id: 'search', glyph:", "{ id: 'search2', glyph:"));

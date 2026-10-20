@@ -89,7 +89,8 @@ const ALL_REQUIRED = [...new Set([...BUBBLE_REQUIRED, ...RAIL_REQUIRED, ...SHARE
      check-box/check-clock/clock/spark + folder/file/dot）→ 新增 history = 17。
      批 7c（REQ-2307）rail 8 → 11 → 新增 progress / check-list / calendar-stack = **20**。
      口径变了 → 收紧计数（一律不删断言）；再新增图标须同步本条。 */
-const EXPECT_ICON_TOTAL = 20;
+// v3.1 批次六：21（新增 studio —— 创作工作台 rail 标签的卡片墙四方块）
+const EXPECT_ICON_TOTAL = 21;
 
 /* ------------------------------------------------------------------ *
  * A. icons.js 本体规格（唯一真源）
@@ -371,9 +372,11 @@ section('D. rail 八标签：RAIL_TABS.icon → iconSvg 注入');
     ['docs', 'docs'], ['search', 'search'], ['diary', 'sun'], ['note', 'quote'],
     ['meeting', 'calendar'], ['todo', 'check-box'], ['recent', 'history'],
     ['project', 'progress'], ['task', 'check-list'], ['meetings', 'calendar-stack'], ['ai', 'spark'],
+    // v3.1 批次六（走查 #4）：场景专属标签 studio（创作工作台）
+    ['studio', 'studio'],
   ];
   const missId = EXPECT_RAIL.filter(([id]) => RA.indexOf("id: '" + id + "'") < 0).map(([id]) => id);
-  ok(missId.length === 0, 'D2 ★ rail 11 标签 id 齐备（既有八项 + project/task/meetings；批 7c）',
+  ok(missId.length === 0, 'D2 ★ rail 12 标签 id 齐备（既有八项 + 工作族三 + studio；v3.1 批次六）',
     '缺=' + (missId.join(',') || '无'));
 
   const RE_RAIL_ITEM = /\{ id: '([a-z-]+)', glyph: '(?:\\u[0-9A-Fa-f]{4}|[^']*)', icon: '([a-z-]+)'/g;
@@ -381,8 +384,8 @@ section('D. rail 八标签：RAIL_TABS.icon → iconSvg 注入');
   let mm;
   RE_RAIL_ITEM.lastIndex = 0;
   while ((mm = RE_RAIL_ITEM.exec(RA)) !== null) pairs[mm[1]] = mm[2];
-  ok(Object.keys(pairs).length === 11,
-    'D3 ★★ 11 标签逐项带 icon 字段（glyph 保留在第二字段：既有门禁按 { id: \'x\', glyph: 定位，删不得）',
+  ok(Object.keys(pairs).length === 12,
+    'D3 ★★ 12 标签逐项带 icon 字段（glyph 保留在第二字段：既有门禁按 { id: \'x\', glyph: 定位，删不得）',
     'n=' + Object.keys(pairs).length);
 
   const wrongMap = EXPECT_RAIL.filter(([id, want]) => pairs[id] !== want)
@@ -510,7 +513,7 @@ section('E. 有牙自证（pristine PASS / mutated FAIL）');
       const got = {};
       let m;
       while ((m = re.exec(ra)) !== null) got[m[1]] = m[2];
-      if (Object.keys(got).length !== 11) return false; // 批 7c：8 → 11
+      if (Object.keys(got).length !== 12) return false; // 批 7c：11；v3.1 批次六：12
       return Object.keys(got).every((id) => names.indexOf(got[id]) >= 0);
     };
     hasTeeth('E6 rail icon 取值必须是既有图标名',
@@ -589,9 +592,9 @@ section('E. 有牙自证（pristine PASS / mutated FAIL）');
     const pred = (src) => {
       let M2 = null;
       try { M2 = evalIcons(src); } catch (_) { return false; }
-      return M2.iconNames().length === 20;
+      return M2.iconNames().length === 21; // v3.1 批次六：21
     };
-    hasTeeth('E12 图标总数 20（少一枚即翻红）',
+    hasTeeth('E12 图标总数 21（少一枚即翻红）',
       pred, ICON_SRC, repAll(ICON_SRC, "  'progress':", "  'docs':"));
   }
 }

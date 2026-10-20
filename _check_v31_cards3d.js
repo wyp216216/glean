@@ -129,7 +129,7 @@ const MUST = [
   ['.studio-empty', '设定空态卡'],
 ];
 // 公共纸面段 = ② 段（到 ③ 段之前）
-const BASE = between(CSS, '/* ② 公共 3D 纸面：所有卡片共用一套立体基线。', '/* ★ 外壳四块原本各有 box-shadow');
+const BASE = between(CSS, '/* ② 公共 3D 纸面：所有卡片共用一套立体基线。', '/* ★ v3.1 批次六（走查 #1 + #13 探针实锤）');
 MUST.forEach(([sel, name]) => {
   ok(BASE.indexOf(sel + ',') >= 0 || BASE.indexOf(sel) >= 0,
     'B1 ' + name + '（' + sel + '）进 3D 公共纸面', BASE.indexOf(sel) >= 0 ? '' : 'MISSING');
@@ -143,19 +143,26 @@ ok(!/(^|\n)\s*\*\s*\{[^}]*perspective/.test(BASE),
 section('C. 外壳四块：吃静态厚度，不吃指针倾斜');
 // ============================================================
 const SHELL4 = ['#shell-row > .activity-rail', '#shell-row > #sidebar', '#shell-row > #reader-wrap', '#shell-row > #ai-pane'];
+// v3.1 批次六改判（走查 #1 + #13 探针实锤）：外壳四块**整体退出 3D** ——
+//   ① 用户走查「活动栏和侧栏是一体的，中间不该有缝」（上浮 1px 拆出分离感）；
+//   ② position:fixed 的包含块 = 带 transform 的最近祖先，#ai-pane 一旦 translate3d，
+//      面板内 fixed 浮层（#ai-plus-menu）定位整体漂移（探针实测 4358 vs 2185）。
+//   改判口径：C1 从「进 3D 基线」反钉成「**不进** 3D 基线」；C4 从「有 translate3d」改「transform:none」。
 SHELL4.forEach((s) => {
-  ok(BASE.indexOf(s) >= 0, 'C1 外壳四块之一进 3D 基线：' + s);
+  ok(BASE.indexOf(s) < 0, 'C1 ★★ 反钉：外壳四块**不在** 3D 公共纸面（批次六整体退出）：' + s,
+    BASE.indexOf(s) >= 0 ? '仍在纸面组' : '');
 });
-// ⑤ 段：外壳只保留 translate3d，不许有 rotateX/rotateY
+// ⑤ 段：外壳恒 transform:none（不浮、不倾、不产生 fixed 包含块）
 const SHELL_SEG = between(CSS,
-  '/* ⑤ 外壳四块（合体卡片）：它们不是点击目标，**不跟指针倾斜**，只给静态厚度 + 轻微加深。',
+  '/* ⑤ 外壳四块（合体卡片）：**整块退出 3D**',
   '/* ⑥ 减弱动效闸：');
 ok(SHELL_SEG.length > 200, 'C2 ⑤ 外壳段可切片（' + SHELL_SEG.length + ' 字符）');
 // 把 ⑥ 之前的注释剥掉再判（注释里逐字提到了 CodeMirror，会假红）
 const shellCode = SHELL_SEG.replace(/\/\*[\s\S]*?\*\//g, '');
 ok(shellCode.indexOf('rotateX(') < 0 && shellCode.indexOf('rotateY(') < 0,
   'C3 ★★★ 外壳四块的 transform **零** rotate（正文倾了 CM 光标命中区会偏离）');
-ok(shellCode.indexOf('translate3d') >= 0, 'C4 外壳仍有 translate3d（浮起来，不是躺平）');
+ok(/transform:\s*none;/.test(shellCode) && shellCode.indexOf('translate3d') < 0,
+  'C4 ★★ 外壳 transform 恒 none（含 fixed 包含块归位：面板内浮层坐标=视口坐标）');
 // JS 侧也必须把它们排除在倾斜列表外
 ok(JS_SEG.indexOf('#shell-row') < 0 && JS_SEG.indexOf('reader-wrap') < 0,
   'C5 ★★★ JS 倾斜选择器列表里没有外壳/正文（双保险：CSS 与 JS 都不倾正文）');
@@ -294,22 +301,22 @@ hasTeeth('G2 零字面色值',
 
 hasTeeth('G3 卡片墙覆盖',
   (s) => {
-    const base = between(s, '/* ② 公共 3D 纸面：所有卡片共用一套立体基线。', '/* ★ 外壳四块原本各有 box-shadow');
+    const base = between(s, '/* ② 公共 3D 纸面：所有卡片共用一套立体基线。', '/* ★ v3.1 批次六（走查 #1 + #13 探针实锤）');
     return base.indexOf('.studio-card') >= 0;
   },
   CSS,
-  mut(CSS, '.studio-card,\n.theme-card,\n.tpl-card,\n.ov-card,\n.tool-meta-card,\n.cloud-card,\n.conflict-card,\n.sync-strategy .s-card,\n.rp-card,\n.writing-item,\n.card-peek,\n.studio-empty,', '.theme-card,\n.tpl-card,\n.ov-card,\n.tool-meta-card,\n.cloud-card,\n.conflict-card,\n.sync-strategy .s-card,\n.rp-card,\n.writing-item,\n.card-peek,\n.studio-empty,'));
+  mut(CSS, '.studio-card,\n.theme-card,\n.tpl-card,\n.ov-card,\n.tool-meta-card,\n.cloud-card,\n.conflict-card,\n.sync-strategy .s-card,\n.rp-card,\n.writing-item,\n.card-peek,\n.studio-empty {', '.theme-card,\n.tpl-card,\n.ov-card,\n.tool-meta-card,\n.cloud-card,\n.conflict-card,\n.sync-strategy .s-card,\n.rp-card,\n.writing-item,\n.card-peek,\n.studio-empty,'));
 
-hasTeeth('G4 外壳零 rotate',
+hasTeeth('G4 外壳恒 none（退出 3D，批次六）',
   (s) => {
-    const seg = between(s, '/* ⑤ 外壳四块（合体卡片）：它们不是点击目标，**不跟指针倾斜**，只给静态厚度 + 轻微加深。', '/* ⑥ 减弱动效闸：');
+    const seg = between(s, '/* ⑤ 外壳四块（合体卡片）：**整块退出 3D**', '/* ⑥ 减弱动效闸：');
     const code = seg.replace(/\/\*[\s\S]*?\*\//g, '');
-    return code.indexOf('rotateX(') < 0 && code.indexOf('rotateY(') < 0;
+    return code.indexOf('rotateX(') < 0 && code.indexOf('rotateY(') < 0 && /transform:\s*none;/.test(code);
   },
   CSS,
-  // ★ 锚写成实际的四选择器并列形态（我第一版写成了单条选择器，源码里根本没有 → mut 空转 → 变异 == 原样）
-  mut(CSS, "  transform: perspective(var(--c3d-persp))\n             translate3d(0, calc(-1 * var(--c3d-lift)), 0);\n  box-shadow: var(--c3d-shade-hover), inset 0 1px 0 var(--highlight);\n}",
-    "  transform: perspective(var(--c3d-persp))\n             translate3d(0, calc(-1 * var(--c3d-lift)), 0) rotateX(3deg);\n  box-shadow: var(--c3d-shade-hover), inset 0 1px 0 var(--highlight);\n}"));
+  // ★ 变异把段内**所有** transform:none 改回 translate3d（含 fixed 包含块 bug 的老写法）→ 必须翻红。
+  //   只换单块不够：其余三块的 none 仍会让谓词为真、牙变死（本次实测）。
+  mut(CSS, "transform: none;", "transform: perspective(var(--c3d-persp)) translate3d(0, calc(-1 * var(--c3d-lift)), 0)"));
 
 hasTeeth('G5 减弱动效显式归零',
   (s) => {
@@ -353,13 +360,13 @@ hasTeeth('G9 .card-peek 不得进 relative 名单',
 
 hasTeeth('G10 禁止通配符一把梭',
   (s) => {
-    const base = between(s, '/* ② 公共 3D 纸面：所有卡片共用一套立体基线。', '/* ★ 外壳四块原本各有 box-shadow');
+    const base = between(s, '/* ② 公共 3D 纸面：所有卡片共用一套立体基线。', '/* ★ v3.1 批次六（走查 #1 + #13 探针实锤）');
     return !/(^|\n)\s*\*\s*\{[^}]*perspective/.test(base);
   },
   CSS,
   // ★ 变异必须落在**切片区间内**：原先把 * 规则插在标记注释之前，切片从注释之后起 → 变异看不见 → 牙死。
   //   改成挂在 ② 段内部的第一条规则之前（切片起点之后）。
-  mut(CSS, '.studio-card,\n.theme-card,\n.tpl-card,\n.ov-card,\n.tool-meta-card,\n.cloud-card,\n.conflict-card,\n.sync-strategy .s-card,\n.rp-card,\n.writing-item,\n.card-peek,\n.studio-empty,', '* { transform: perspective(600px) rotateX(2deg); }\n.studio-card,\n.theme-card,\n.tpl-card,\n.ov-card,\n.tool-meta-card,\n.cloud-card,\n.conflict-card,\n.sync-strategy .s-card,\n.rp-card,\n.writing-item,\n.card-peek,\n.studio-empty,'));
+  mut(CSS, '.studio-card,\n.theme-card,\n.tpl-card,\n.ov-card,\n.tool-meta-card,\n.cloud-card,\n.conflict-card,\n.sync-strategy .s-card,\n.rp-card,\n.writing-item,\n.card-peek,\n.studio-empty {', '* { transform: perspective(600px) rotateX(2deg); }\n.studio-card,\n.theme-card,\n.tpl-card,\n.ov-card,\n.tool-meta-card,\n.cloud-card,\n.conflict-card,\n.sync-strategy .s-card,\n.rp-card,\n.writing-item,\n.card-peek,\n.studio-empty {'));
 
 // ============================================================
 console.log('\n===== 汇总 =====');

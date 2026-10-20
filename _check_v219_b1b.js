@@ -73,8 +73,9 @@ const E_OPS = '/* V219_B1B_OPS_END */';
 //     工作族入口必须是独立 id，否则两种语义挤一个标签，门禁与用户都分不清（裁决 A）。
 // v2.19.1 #6：recent 自第 7 位提到 docs 之后（「最近」与「文档」同属按时间找文档，相邻才顺手）。
 //   原顺序 docs/search/diary/note/meeting/todo/recent/ai 已退役 —— 断言随实现搬家，本数组只收紧、不放松。
+// v3.1 批次六（走查 #4）：11 → 12（studio 收尾）
 const ORDER = ['docs', 'recent', 'search', 'diary', 'note', 'meeting', 'todo',
-  'project', 'task', 'meetings', 'ai'];
+  'project', 'task', 'meetings', 'ai', 'studio'];
 const TABS_IN = (region) => (region.match(/\{\s*id:\s*'([a-z]+)'/g) || [])
   .map((m) => (m.match(/'([a-z]+)'/) || [])[1]);
 
@@ -83,13 +84,13 @@ console.log('===== v2.19 B批2 门禁：B1 四类内容视图与文档标签解�
 /* ==========================================================================
  * A. RAIL_TABS = 11 项 + 顺序精确
  * ========================================================================== */
-section('A. RAIL_TABS 11 项 + 顺序精确 = …todo/project/task/meetings/ai（批 7c 口径）');
+section('A. RAIL_TABS 12 项 + 顺序精确 = …todo/project/task/meetings/ai/studio（批 7c + 批次六口径）');
 {
   const reg = sliceMark(R, B_RAIL, E_RAIL);
   ok(reg.length > 0, 'A0 RAIL_TABS 标记区存在（V219_B1B_RAILTABS_BEGIN/END）');
   const ids = TABS_IN(reg);
-  ok(ids.length === 11, 'A1 ★ RAIL_TABS 恰 11 项（批 7c：8 → 11）', 'n=' + ids.length + ' → ' + ids.join(','));
-  ok(ids.join(',') === ORDER.join(','), 'A2 ★ 顺序精确匹配（…todo/project/task/meetings/ai；ai 永远最后）', ids.join(','));
+  ok(ids.length === 12, 'A1 ★ RAIL_TABS 恰 12 项（批 7c：11；批次六 +studio）', 'n=' + ids.length + ' → ' + ids.join(','));
+  ok(ids.join(',') === ORDER.join(','), 'A2 ★ 顺序精确匹配（…todo/project/task/meetings/ai/studio；studio 收尾）', ids.join(','));
   ok(!ids.includes('types'), 'A3 ★ 反向：RAIL_TABS 不含 types（退役整族）');
 }
 
@@ -101,7 +102,8 @@ section('B. applySideTab() 11 路分发（批 7c：8 → 11）');
   const reg = sliceMark(R, B_STAB, E_STAB);
   ok(reg.length > 0, 'B0 applySideTab 分发标记区存在（V219_B1B_SIDETAB_BEGIN/END）');
   const cases = (reg.match(/case\s+'[a-z]+'/g) || []);
-  ok(cases.length === 11, 'B1 ★ applySideTab 分支数 = 11（批 7c：8 → 11）', 'n=' + cases.length + ' → ' + cases.join(','));
+  // v3.1 批次六（走查 #4）：11 → 12（+case 'studio'）
+  ok(cases.length === 12, 'B1 ★ applySideTab 分支数 = 12（批 7c：11；批次六 +studio）', 'n=' + cases.length + ' → ' + cases.join(','));
   const cn = codeOnly(reg);
   ok(/case\s+'diary'/.test(cn) && /case\s+'note'/.test(cn) && /case\s+'meeting'/.test(cn) && /case\s+'todo'/.test(cn),
     'B2 ★ 四类各自一路（diary/note/meeting/todo 四个 case）');
@@ -204,7 +206,7 @@ section('Z. 有牙自证（原样 PASS / 变异 FAIL）');
     (src) => !TABS_IN(sliceMark(src, B_RAIL, E_RAIL)).includes('types'),
     R, repAll(R, "{ id: 'recent', glyph:", "{ id: 'types', glyph:"));
   hasTeeth('B applySideTab 11 分支',
-    (src) => (sliceMark(src, B_STAB, E_STAB).match(/case\s+'[a-z]+'/g) || []).length === 11,
+    (src) => (sliceMark(src, B_STAB, E_STAB).match(/case\s+'[a-z]+'/g) || []).length === 12,
     R, repAll(R, "case 'recent':", 'case "recent":'));
   hasTeeth('C index.html 零 id="type-pane"',
     (src) => !/id="type-pane"/.test(htmlCode(src)),

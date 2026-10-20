@@ -6108,7 +6108,9 @@ body.scene-switch-fade #sidebar, body.scene-switch-fade #activity-rail { animati
 
 /* —— 内容区 —— */
 .studio-body { display: block; }
-.studio-cards { display: grid; gap: 6px; }
+/* v3.1 批次六（走查 #2）：卡片间距 6 → 10px —— 用户走查「卡片与卡片中间的缝隙是不是有点窄了」，
+   卡片化后每张卡自带描边，6px 时两条描边几乎贴在一起，10px 让每张卡的立体轮廓读得开。 */
+.studio-cards { display: grid; gap: 10px; }
 .studio-cards.grid { grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); }
 .studio-cards.row { grid-template-columns: 1fr; }
 .studio-card { padding: 7px 9px; cursor: pointer; text-align: left;
@@ -6394,11 +6396,7 @@ body[data-ai-side] #shell-row > #ai-pane { transition: width var(--motion-fold) 
 .rp-card,
 .writing-item,
 .card-peek,
-.studio-empty,
-#shell-row > .activity-rail,
-#shell-row > #sidebar,
-#shell-row > #reader-wrap,
-#shell-row > #ai-pane {
+.studio-empty {
   transform-style: flat;
   transform: perspective(var(--c3d-persp))
              translate3d(0, calc(-1 * var(--c3d-lift)), 0)
@@ -6415,9 +6413,14 @@ body[data-ai-side] #shell-row > #ai-pane { transition: width var(--motion-fold) 
      transform 本身已触发合成，浏览器自会按需提层。 */
 }
 
-/* ★ 外壳四块原本各有 box-shadow（inset 受光）——上面这条已覆盖，这里只把它们抬到 hover 档的起点，
-   不再重复写字面量（避免与 #shell-row 那段 528 行的逐字正则门禁打架：那条钉的是**原块**，
-   本段是同选择器的**追加**规则，符合「逐字正则门禁钉住的 CSS 块只能另起同选择器规则改」的口径）。 */
+/* ★ v3.1 批次六（走查 #1 + #13 探针实锤）：外壳四块**整体退出 3D**，恢复 REQ-S06 原观感。
+   两条硬理由：
+   ① 用户走查：「活动栏和侧栏这俩中间不应该有缝隙，他们是一体的」—— 外壳上浮 1px
+      把「合体卡片」拆出了分离感；
+   ② position:fixed 的包含块 = 带 transform 的最近祖先 —— #ai-pane 一旦 translate3d，
+      面板内所有 fixed 浮层（#ai-plus-menu 等）的 left/top 就从视口坐标变成面板内坐标，
+      定位整体漂移（探针实测 menuLeft 4358 vs 按钮左 2185）。
+   外壳的层次感仍由既有描边 + inset 受光承担（见 528 行原块，一字未动）。 */
 
 /* ③ 悬停 / 聚焦：抬起 + 倾斜到指针位置（角度由 JS 写 --c3d-rx/--c3d-ry），高光跟随 */
 .studio-card:hover,
@@ -6502,22 +6505,20 @@ body[data-ai-side] #shell-row > #ai-pane { transition: width var(--motion-fold) 
   box-shadow: var(--c3d-shade-hover), inset 0 0 0 1px var(--accent), inset 0 1px 0 var(--highlight);
 }
 
-/* ⑤ 外壳四块（合体卡片）：它们不是点击目标，**不跟指针倾斜**，只给静态厚度 + 轻微加深。
-   理由：正文区倾斜会让 CodeMirror 光标定位与命中区偏离，得不偿失；壳要的是「浮起来」而不是「晃」。 */
+/* ⑤ 外壳四块（合体卡片）：**整块退出 3D**（见上方批次六注释：缝隙 + fixed 包含块两条硬理由）。
+   transform 恒 none —— 悬停也不浮不倾（壳不是点击目标），层次感仍由描边 + inset 受光承担。 */
 #shell-row > .activity-rail,
 #shell-row > #sidebar,
 #shell-row > #reader-wrap,
 #shell-row > #ai-pane {
-  transform: perspective(var(--c3d-persp))
-             translate3d(0, calc(-1 * var(--c3d-lift)), 0);
+  transform: none;
 }
 #shell-row > .activity-rail:hover,
 #shell-row > #sidebar:hover,
 #shell-row > #reader-wrap:hover,
 #shell-row > #ai-pane:hover {
-  transform: perspective(var(--c3d-persp))
-             translate3d(0, calc(-1 * var(--c3d-lift)), 0);
-  box-shadow: var(--c3d-shade-hover), inset 0 1px 0 var(--highlight);
+  transform: none;
+  box-shadow: inset 0 1px 0 var(--highlight);
 }
 /* zen 无干扰：壳整体不浮（与 REQ-S06「zen 下卡片化规则整体不生效」同口径） */
 body[data-zen] #shell-row > .activity-rail,
@@ -6587,3 +6588,75 @@ body[data-reduced-motion] .writing-item:hover::after { opacity: 0; }
   .tool-meta-card::after, .cloud-card::after, .conflict-card::after,
   .sync-strategy .s-card::after, .rp-card::after, .writing-item::after { opacity: 0; }
 }
+
+/* ============================================================================
+   v3.1 批次五 REQ #13：agents/skills/内置工具/MCP 调用入口（AI 面板「＋」弹出菜单）
+   ----------------------------------------------------------------------------
+   用户原话（需求文档 #13 + 截图）：「这是其他软件的，agents、skills、MCP 调用时候的
+   交互形式，你也可以模仿下」—— 仿通用 AI 客户端：输入框左下「＋」→ 弹出分组菜单。
+   四分组：专家（agents）/ 技能（skills）/ 内置工具 / MCP 连接器。
+   选中行为：
+     · 专家   → 同步 #ai-agent-sel 下拉（同一真源，不另开状态）
+     · 技能   → 注入 SKILL.md（aiMountedSkills，与技能库页签同一 Set）
+     · 内置工具 → 开「联网查资料」开关（AI_CHAT_TOOL_IDS 的现有唯一闸，不另造通道）
+     · MCP    → 打开 AI 资源面板并落到 MCP 页签（配置态在 res-pane-mcp，零新增通道）
+   零字面色值全走变量表；浮层族 z-index 与 #ctx-menu 同档。
+   ============================================================================ */
+.ai-plus {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  transition: border-color var(--motion-fast) var(--ease-out),
+              background var(--motion-fast) var(--ease-out);
+}
+.ai-plus:hover,
+.ai-plus.on { border-color: var(--accent); color: var(--accent); background: var(--quote-bg); }
+.ai-plus:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.ai-plus-menu {
+  position: fixed;
+  z-index: 30;                     /* 与 #ctx-menu / #selbar / #ai-askbox 同浮层族 */
+  min-width: 232px;
+  max-width: 320px;
+  max-height: 60vh;
+  overflow-y: auto;
+  padding: 4px;
+  background: var(--panel);
+  border: 1px solid color-mix(in srgb, var(--line) 62%, var(--text-dim));
+  border-radius: 10px;
+  box-shadow: 0 4px 16px var(--shadow), inset 0 1px 0 var(--highlight);
+}
+.ai-plus-menu .apm-group {
+  padding: 6px 8px 2px;
+  font-size: 10px;
+  letter-spacing: .05em;
+  color: var(--text-dim);
+}
+.ai-plus-menu .apm-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.5;
+  transition: background var(--motion-fast) var(--ease-out);
+}
+.ai-plus-menu .apm-item:hover,
+.ai-plus-menu .apm-item:focus-visible { background: var(--quote-bg); outline: none; }
+.ai-plus-menu .apm-item.on { color: var(--accent); }
+.ai-plus-menu .apm-item .apm-mark { flex: none; width: 14px; text-align: center; color: var(--accent); }
+.ai-plus-menu .apm-item .apm-name { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.ai-plus-menu .apm-item .apm-desc { flex: 1; min-width: 0; color: var(--text-dim); font-size: 11px;
+  overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.ai-plus-menu .apm-empty { padding: 8px; color: var(--text-dim); font-size: 11px; line-height: 1.7; }
+.ai-plus-menu .apm-sep { height: 1px; margin: 4px 8px; background: var(--line); }

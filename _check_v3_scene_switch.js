@@ -121,6 +121,8 @@ const TABS8 = [
   { id: 'task', glyph: 'j', icon: 'check-list', title: '任务' },
   { id: 'meetings', glyph: 'k', icon: 'calendar-stack', title: '会议（工作台）' },
   { id: 'ai', glyph: 'h', icon: 'ai', title: 'AI' },
+  // v3.1 批次六：池加 studio（否则 write 的 studio 会被池过滤掉）
+  { id: 'studio', glyph: 'l', icon: 'studio', title: '创作工作台' },
 ];
 
 console.log('===== v3.0 批 2 门禁：场景切换交互（胶囊 / 面板 / 临时态 / 六拍 / 切库跟随）=====');
@@ -325,7 +327,7 @@ section('H. 反向钉：RAIL_TABS 池子保持 11 项不动（隐藏 = 渲染时
   const re = /\{\s*id:\s*'([a-z]+)'/g;
   let m;
   while ((m = re.exec(rb))) ids.push(m[1]);
-  ok(ids.length === 11, '★ RAIL_TABS 恰 11 项（批 7c：8 → 11；改池必须同步本夹具）', 'n=' + ids.length);
+  ok(ids.length === 12, '★ RAIL_TABS 恰 12 项（批 7c：11；批次六 +studio；改池必须同步本夹具）', 'n=' + ids.length);
   ok((RNC.match(/RAIL_TABS\s*=\s*\[/g) || []).length === 1, '★ RAIL_TABS 全文唯一定义（无重赋值/无运行时改写）');
   const reg = region(R, WB, WE);
   ok(/RAIL_TABS\.map\(\(t\) => t\.id\)/.test(reg), 'scene 非法 → 回落 RAIL_TABS 原序全量（不空 rail）');
@@ -391,7 +393,8 @@ section('I. 沙箱实跑：applyScene 各路径（silent / toast / temp / undo /
   if (X) X.applyScene('write', { temp: true, silent: true });
   ok(X && X.getSession() === 'write', '★ temp=true → sessionSceneOverride = write');
   ok(X && X.effectiveLibSceneKey() === 'write', '有效场景 = 临时场景（库默认仍是 daily）');
-  ok(X && X.sceneRailTabIds(X.effectiveLibSceneKey()).join(',') === 'docs,note,search,recent,ai',
+  // v3.1 批次六（走查 #4）：write railOrder 改为挂 studio 专属标签、收起 recent/note
+  ok(X && X.sceneRailTabIds(X.effectiveLibSceneKey()).join(',') === 'docs,studio,search,ai',
     '★ 单点出口即时反映临时场景的 rail 顺序', X ? X.sceneRailTabIds(X.effectiveLibSceneKey()).join(',') : '沙箱失败');
 
   // I4 undo：快照回滚（sideTab / 折叠态 / 会话）★ REQ-S09 起**不含 theme**
@@ -443,7 +446,8 @@ section('I. 沙箱实跑：applyScene 各路径（silent / toast / temp / undo /
   S = baseSettings();
   X = makeSwitchSandbox(R, { RAIL_TABS: inj, settings: S, libraries: libs(), activeLibId: 'L1' });
   if (X) X.applyScene('collect', { silent: true });
-  ok(inj.length === 11, '★ 切换后注入池子仍 11 项（渲染时过滤，不改数组；批 7c：8 → 11）', 'n=' + inj.length);
+  // v3.1 批次六：11 → 12
+  ok(inj.length === 12, '★ 切换后注入池子仍 12 项（渲染时过滤，不改数组；批 7c：11；批次六 +studio）', 'n=' + inj.length);
 
   // I8 ★ 迁移策略（D-76）：老库（投影补了 scene:'daily' 但无 sceneDeclared）→ 全量 11 标签，
   //    显式声明的库 → 场景过滤；老库 + 临时切 → 过滤生效（用户显式动作不等库声明）
@@ -451,7 +455,8 @@ section('I. 沙箱实跑：applyScene 各路径（silent / toast / temp / undo /
   const oldLib = () => [{ id: 'L1', name: '老库', path: '/x', scene: 'daily' }]; // 投影补值，未声明
   X = makeSwitchSandbox(R, { RAIL_TABS: TABS8, settings: S, libraries: oldLib(), activeLibId: 'L1' });
   const r8 = X ? X.railTabsForRender() : null;
-  ok(r8 && r8.length === 11, '★ 老库（无 sceneDeclared）→ 11 标签全量，升级不静默少标签',
+  // v3.1 批次六：11 → 12
+  ok(r8 && r8.length === 12, '★ 老库（无 sceneDeclared）→ 12 标签全量，升级不静默少标签',
     r8 ? r8.map((t) => t.id).join(',') : '沙箱失败');
   const newLib = () => [{ id: 'L1', name: '新库', path: '/x', scene: 'collect', sceneDeclared: true }];
   X = makeSwitchSandbox(R, { RAIL_TABS: TABS8, settings: S, libraries: newLib(), activeLibId: 'L1' });
@@ -463,7 +468,7 @@ section('I. 沙箱实跑：applyScene 各路径（silent / toast / temp / undo /
   const r5b = X ? X.railTabsForRender() : null;
   ok(r5b && r5b.length === 5, '★ 老库 + 临时切 collect → 过滤生效（临时态优先于声明位）',
     r5b ? r5b.map((t) => t.id).join(',') : '沙箱失败');
-  ok(r8 && r5b && r8.length === 11 && r5b.length === 5, '★ 同一函数两种库两种结果（声明位真的在起作用）');
+  ok(r8 && r5b && r8.length === 12 && r5b.length === 5, '★ 同一函数两种库两种结果（声明位真的在起作用）');
 }
 
 // ---------- J. 有牙自证 ----------

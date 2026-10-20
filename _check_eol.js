@@ -289,6 +289,7 @@ section('E. 哨兵：门禁 readSrc 必须做换行归一（防「未来某天�
     '_check_v31_aiside.js',   // v3.1 批次三 REQ #14② 新增（切 renderer.js 的 aiPaneSide / 拖拽换边阈值）
     '_check_v31_askbox.js',   // v3.1 批次三 REQ #16 新增（切 renderer.js 的 showAskbox / 翻边定位 / 发送链路）
     '_check_v31_cards3d.js',  // v3.1 批次四 REQ #17 新增（切 renderer.js 的 c3dApply / c3dOnMove 指针倾斜）
+    '_check_v31_plusmenu.js', // v3.1 批次五 REQ #13 新增（切 renderer.js 的 buildPlusMenu / openAiPlusMenu 调用菜单）
   ];
   const ALL_CHECKS = TRACKED.filter((f) => /(^|\/)_check_[^/]*\.js$/.test(f));
   const normRe = /replace\(\s*\/\\r\\n\/g\s*,\s*['"]\\n['"]\s*\)/;
@@ -321,8 +322,9 @@ section('E. 哨兵：门禁 readSrc 必须做换行归一（防「未来某天�
   //   67 → 68（v3.1 批次二加 _check_v31_workbench.js，它读 renderer.js 断言 #12 工作台接线）。
   //   68 → 70（v3.1 批次三加两个门禁，各读 renderer.js 断言 #14② 换位 / #16 就近问答框）。
   //   70 → 71（v3.1 批次四加 _check_v31_cards3d.js，读 renderer.js 断言 #17 卡片 3D 的指针倾斜）。
+  //   71 → 72（v3.1 批次五加 _check_v31_plusmenu.js，读 renderer.js 断言 #13 调用菜单四分组接线）。
   //   跌回去 = 有门禁丢了被测对象（或被静默删除），涨上去 = 必须显式改这里并说明来由。
-  ok(rendererChks === 71,
+  ok(rendererChks === 72,
     'E2 事实记录：切 renderer.js 的门禁总数（用于 E2b 缺口口径）', 'n=' + rendererChks);
 
   // ---- E2b 存量缺口如实记录（**不判红**，避免用「本轮范围」冒充「全仓已达标」）----
