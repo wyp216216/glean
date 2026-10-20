@@ -782,26 +782,37 @@ for (const t of THEMES) THEME_MAP[t.id] = t;
 //     （差异矩阵在这一格上失效）。拍板默认集 = 会议场景最常见的三类：
 //     客户（外部参会方）/ 同事（内部参会人）/ 术语（行业黑话）。门禁 B7 钉住「work 三场景非空」。
 // collapse：场景初始侧栏折叠位——批 1 未拍板各场景取值，统一 null = 不接管（回落用户当前值），批 2/3 再填。
+// ★★ tools 字段（v3.0 外壳批次 REQ-S10 ①）：**场景工具组**，界面层真正消费的维度。
+//   为什么加它：REQ-S09 把 theme 摘掉后，切场景只剩 rail 布局一处可见差异；用户点「切换场景」时
+//   界面变化太小（「切了跟没切一样」）。tools 把「这个场景启用哪几组能力」显式化：
+//     值是工具组 key 数组（'office' 办公 / 'writing' 写作 / 'meeting' 会议 / 'collect' 采集），
+//     空数组 = 该场景不启用任何工具组（日常记录就是「什么都不要，只要记录」）。
+//   ★ officeOn 的处置：**保留但降为派生值**，由 tools 是否含 'office' 推出（下方 hasTool 单一判据）。
+//     这么做的原因 —— officeOn 是 scene/index.js 的 SCENE_FIELDS 契约字段（导入导出 17 字段同构），
+//     直接删会让老场景文件导不进来；且 main.js:1194 有一份逐场景相等的 SCENE_OFFICE_ON 母表做门控。
+//     派生 = 「一个真源（tools） + 一个兼容投影（officeOn）」，两份值不会漂移（门禁钉逐场景相等）。
+//   ★ 消费纪律：新增的工具组能力一律问 hasTool(libId, 'xxx')，**禁止再写 isOfficeEnabled 之外的临时判据**。
+const SCENE_TOOL_KEYS = ['office', 'writing', 'meeting', 'collect'];
 const SCENE_DEFS = [
   { key: 'daily', label: '日常记录', family: 'life',
     railOrder: ['diary', 'note', 'todo', 'docs', 'search', 'recent', 'ai'],
     railHidden: ['meeting', 'project', 'task', 'meetings'],
     defaultTab: 'diary', typeKeys: ['diary', 'note', 'todo'], cardTypes: [], newDefault: 'diary',
     workbenchView: 'list', templateSet: 'daily', agent: '记录助手', theme: 'paper',
-    officeOn: false, exportFormat: 'md', searchSort: 'mtime', collapse: null },
+    tools: [], officeOn: false, exportFormat: 'md', searchSort: 'mtime', collapse: null },
   { key: 'collect', label: '素材收集', family: 'life',
     railOrder: ['note', 'docs', 'search', 'recent', 'ai'],
     railHidden: ['diary', 'meeting', 'todo', 'project', 'task', 'meetings'],
     defaultTab: 'note', typeKeys: ['note', 'clip', 'tag'], cardTypes: [], newDefault: 'note',
     workbenchView: 'cardwall', templateSet: 'collect', agent: '采集助手', theme: 'paper',
-    officeOn: false, exportFormat: 'md', searchSort: 'mtime', collapse: null },
+    tools: ['collect'], officeOn: false, exportFormat: 'md', searchSort: 'mtime', collapse: null },
   { key: 'office', label: '通用办公', family: 'work',
     // ★ 批 7c：办公 = 工作总台 → protocol 三入口（project/task/meetings）都挂，紧跟 todo
     railOrder: ['meeting', 'docs', 'todo', 'project', 'task', 'meetings', 'search', 'recent', 'ai'],
     railHidden: ['diary', 'note'],
     defaultTab: 'meeting', typeKeys: ['meeting', 'doc', 'prd'], cardTypes: ['term', 'client'], newDefault: 'doc',
     workbenchView: 'list', templateSet: 'office', agent: '办公助手', theme: 'zhi',
-    officeOn: true, exportFormat: 'docx', searchSort: 'mtime', collapse: null },
+    tools: ['office', 'meeting'], officeOn: true, exportFormat: 'docx', searchSort: 'mtime', collapse: null },
   { key: 'project', label: '项目管理', family: 'work',
     // ★ 批 7c 收口补丁（主理人裁决，缺口 1 关闭）：项目管理场景**自己挂自己**且放第一位 ——
     //   「切到这个场景，第一眼该看到的就是它的主工作台」；railOrder 只是顺序数组，self-reference 无技术问题。
@@ -810,20 +821,20 @@ const SCENE_DEFS = [
     railHidden: ['diary', 'note', 'meetings'],
     defaultTab: 'todo', typeKeys: ['milestone', 'task', 'stakeholder'], cardTypes: ['project', 'colleague'], newDefault: 'task',
     workbenchView: 'list', templateSet: 'project', agent: '项目助手', theme: 'zhi',
-    officeOn: true, exportFormat: 'docx', searchSort: 'due', collapse: null },
+    tools: ['office'], officeOn: true, exportFormat: 'docx', searchSort: 'due', collapse: null },
   { key: 'conference', label: '会议跟踪', family: 'work',
     // ★ 批 7c：会议聚合入口 meetings 与既有 meeting（会议周报）相邻并存（裁决 A：两个 id 两种语义）
     railOrder: ['meeting', 'meetings', 'todo', 'docs', 'search', 'recent', 'ai'],
     railHidden: ['diary', 'note', 'project', 'task'],
     defaultTab: 'meeting', typeKeys: ['minutes', 'action'], cardTypes: ['client', 'colleague', 'term'], newDefault: 'meeting',
     workbenchView: 'list', templateSet: 'conference', agent: '会议助手', theme: 'zhi',
-    officeOn: true, exportFormat: 'md', searchSort: 'meetingDate', collapse: null },
+    tools: ['office', 'meeting'], officeOn: true, exportFormat: 'md', searchSort: 'meetingDate', collapse: null },
   { key: 'write', label: '长篇创作', family: 'create',
     railOrder: ['docs', 'note', 'search', 'recent', 'ai'],
     railHidden: ['diary', 'meeting', 'todo', 'project', 'task', 'meetings'],
     defaultTab: 'docs', typeKeys: ['chapter', 'character', 'setting'], cardTypes: ['character', 'faction', 'location', 'item'], newDefault: 'chapter',
     workbenchView: 'outline', templateSet: 'write', agent: '责编', theme: 'mo',
-    officeOn: false, exportFormat: 'docx', searchSort: 'chapterOrder', collapse: null },
+    tools: ['writing'], officeOn: false, exportFormat: 'docx', searchSort: 'chapterOrder', collapse: null },
 ];
 // 场景 key 白名单归一（照 settings.sideTab 的 RAIL_TABS.some 归一范式）：
 //   缺失 / 空 / 非法值（含四值撞名）→ 'daily'。边界 8：库缺 scene 字段回落日常记录，不报错。
@@ -18668,10 +18679,51 @@ function sceneRailDiffSummary(fromIds, toIds) {
   if (fromIds.join(',') !== toIds.join(',')) return '顺序变了';
   return '布局已更新';
 }
+/* V3_S10_TOOL_DIFF_BEGIN */
+// ===== v3.0 外壳批次（REQ-S10 ③）：toast 带工具组 diff =====
+//   为什么要它：REQ-S09 摘掉主题后，「切场景」的可见反馈只剩 rail 一句「多了/少了 X」。
+//   当两个场景 rail 恰好一样（如 collect 与 write 渲染集都是 文档·摘抄·搜索·最近·AI）时，
+//   diff 退化成「布局已更新」—— 用户完全不知道到底换了什么。工具组差异是这时唯一说得清的东西。
+//   ★ 口径：只报「开关」不报「全量」，且只报变化项；没变化返回空串（由调用方决定要不要提）。
+const SCENE_TOOL_LABELS = { office: '办公', writing: '写作', meeting: '会议', collect: '采集' };
+function sceneToolsDiffSummary(fromTools, toTools) {
+  const from = Array.isArray(fromTools) ? fromTools : [];
+  const to = Array.isArray(toTools) ? toTools : [];
+  const added = to.filter((k) => from.indexOf(k) < 0).map((k) => '「' + (SCENE_TOOL_LABELS[k] || k) + '」');
+  const removed = from.filter((k) => to.indexOf(k) < 0).map((k) => '「' + (SCENE_TOOL_LABELS[k] || k) + '」');
+  const parts = [];
+  if (added.length) parts.push('启用' + added.join('、'));
+  if (removed.length) parts.push('收起' + removed.join('、'));
+  return parts.join(' · ');
+}
+// 场景 → 工具组数组（纯查表，不读 settings —— 供 applyScene 在「切换前后」各取一次做 diff）
+function sceneToolsOf(sceneKey) {
+  const def = allSceneDefs().find((s) => s.key === normalizeSceneKey(sceneKey));
+  const arr = (def && Array.isArray(def.tools)) ? def.tools : [];
+  return arr.filter((k) => SCENE_TOOL_KEYS.indexOf(k) >= 0);
+}
+/* V3_S10_TOOL_DIFF_END */
 function effectiveLibSceneKey() {
   if (typeof sessionSceneOverride === 'string' && sessionSceneOverride) return sessionSceneOverride;
   return sceneOfLib(activeLibId);
 }
+/* V3_S10_RAIL_HOME_BEGIN */
+// ===== v3.0 外壳批次（REQ-S10 ②）：rail 上给「当前场景主入口」加默认标记 =====
+//   ★ 要解决的问题（与 REQ-S09 同源）：切场景后主题不动了，rail 只是重排一下 —— 用户看不出
+//     「这个场景的主入口在哪」。主入口 = SCENE_DEFS[scene].defaultTab（切场景时自动选中的那个标签）。
+//   ★ 实现纪律（门禁硬约束）：**绝不新增 .rail-tab 元素** —— _check_v3_rail11.js A2 按
+//     `document.querySelectorAll('.rail-tab').length === 11` 计数，多一个元素整片翻红。
+//     故本标记一律走「在既有标签按钮上挂 data 属性 + class」，零新元素。
+//   ★ 语义与选中态区分：.on 是「当前正在看的标签」（用户可能手点走了），home 标记是「场景主入口」
+//     （跟着场景走，不跟用户点击走）。两者可以落在同一按钮上（刚切场景时），也可以分开。
+function sceneHomeTab(sceneKey) {
+  const def = allSceneDefs().find((s) => s.key === normalizeSceneKey(sceneKey));
+  if (!def || typeof def.defaultTab !== 'string') return '';
+  // 主入口必须真在渲染集里 —— 否则标记会指向一个被隐藏的标签（用户看不到标记，等于没标记）
+  const ids = sceneRailTabIds(sceneKey);
+  return ids.indexOf(def.defaultTab) >= 0 ? def.defaultTab : '';
+}
+/* V3_S10_RAIL_HOME_END */
 function railTabsForRender() {
   const lib = libraries.find((l) => l.id === activeLibId) || null;
   // ★ v3.0 批 2 迁移策略（D-76 修正后口径）：只有库**真·显式声明过场景**（主进程投影的 sceneDeclared）
@@ -18717,6 +18769,11 @@ function toastAction(msg, opts) {
 function applyScene(sceneKey, opts) {
   const o = opts || {};
   const prevIds = sceneRailTabIds(effectiveLibSceneKey());
+  /* V3_S10_TOOL_DIFF_SNAP_BEGIN */
+  // ★ REQ-S10 ③：工具组也要在切换**前**取一次 —— 否则拿到的是切换后的值，diff 恒为空。
+  //   注意取的是「当前有效场景」的工具组（含会话临时态），与 prevIds 同口径。
+  const prevTools = sceneToolsOf(effectiveLibSceneKey());
+  /* V3_S10_TOOL_DIFF_SNAP_END */
   const prevSnap = {
     sideTab: settings.sideTab,
     sidebarLevel: settings.sidebarLevel,
@@ -18752,8 +18809,15 @@ function applyScene(sceneKey, opts) {
   // 第 5/6 拍：反馈 + 撤销（静默路径不弹）
   if (!o.silent) {
     const nextIds = sceneRailTabIds(effectiveLibSceneKey());
-    const diff = sceneRailDiffSummary(prevIds, nextIds);
-    toastAction('已切到「' + sceneLabelOf(sceneKey) + '」：rail ' + diff + ' · 你的文档一篇没动', {
+    const railDiff = sceneRailDiffSummary(prevIds, nextIds);
+    /* V3_S10_TOOL_DIFF_TOAST_BEGIN */
+    // ★ REQ-S10 ③：rail diff 与工具组 diff 拼在同一条 toast 里（**不弹第二条** —— 一次切换一个反馈，
+    //   弹两条会互相盖掉，且用户要读两遍才知道发生了什么）。
+    //   拼接规矩：工具组只有真变化时才出现（空串不占位、不留「工具组：」这种空标签）。
+    const toolDiff = sceneToolsDiffSummary(prevTools, sceneToolsOf(effectiveLibSceneKey()));
+    const sceneDiffLine = 'rail ' + railDiff + (toolDiff ? ' · 工具组 ' + toolDiff : '');
+    /* V3_S10_TOOL_DIFF_TOAST_END */
+    toastAction('已切到「' + sceneLabelOf(sceneKey) + '」：' + sceneDiffLine + ' · 你的文档一篇没动', {
       label: '撤销',
       ms: UNDO_WINDOW_MS,
       onAct: () => undoSceneSwitch(prevSnap),
@@ -19097,7 +19161,21 @@ function getSceneNewDefault(libId) { return resolveSceneValue(libId, 'newDefault
 function getSceneWorkbenchView(libId) { return SCENE_VIEW_FALLBACK[resolveSceneValue(libId, 'workbenchView')] || 'list'; }
 function getSceneTemplateSet(libId) { return resolveSceneValue(libId, 'templateSet') || ''; }
 function getSceneAgent(libId) { return resolveSceneValue(libId, 'agent') || ''; }
-function isOfficeEnabled(libId) { return resolveSceneValue(libId, 'officeOn') === true; }
+// ★★ REQ-S10 ①：工具组取值出口（唯一判据）——
+//   getSceneTools(libId) 走 resolveSceneValue 三层回退（override ?? 库级场景 ?? 全局 daily），
+//   返回值一律裁成 SCENE_TOOL_KEYS 内的合法 key（脏值不炸、不静默生效半个工具）。
+//   hasTool(libId, toolKey) = 唯一谓词；officeOn 降为它的投影（isOfficeEnabled = hasTool('office')）。
+function getSceneTools(libId) {
+  const raw = resolveSceneValue(libId, 'tools');
+  const arr = Array.isArray(raw) ? raw : (raw === null || raw === undefined ? [] : [raw]);
+  const out = [];
+  for (const t of arr) if (SCENE_TOOL_KEYS.indexOf(t) >= 0 && out.indexOf(t) < 0) out.push(t);
+  return out;
+}
+function hasTool(libId, toolKey) { return getSceneTools(libId).indexOf(toolKey) >= 0; }
+// ★ officeOn 的兼容投影：**必须**由 tools 推出，不能各自读值（否则 tools 与 officeOn 会漂移）。
+//   main.js:1194 的 SCENE_OFFICE_ON 母表是同一口径的主进程侧副本（门禁钉住逐场景相等）。
+function isOfficeEnabled(libId) { return hasTool(libId, 'office'); }
 function getSceneExportFormat(libId) { return resolveSceneValue(libId, 'exportFormat') || 'md'; }
 function getSceneSearchSort(libId) {
   const v = resolveSceneValue(libId, 'searchSort');
@@ -19212,6 +19290,12 @@ function renderActivityRail() {
   libBtn.appendChild(document.createTextNode(curLib && curLib.name ? Array.from(curLib.name)[0] : '\u2261'));
   libBtn.addEventListener('click', (e) => { e.stopPropagation(); toggleLibPeek(libBtn); });
   railEl.appendChild(libBtn);
+  /* V3_S10_RAIL_HOME_RENDER_BEGIN */
+  // ★ REQ-S10 ②：先算出「当前场景主入口」一次（循环内不再重复查表），再逐标签只挂属性/类。
+  //   ★ 元素数不变：只给既有 <button class="rail-tab"> 加 dataset.home / class is-scene-home，
+  //     不 createElement 第二个节点（_check_v3_rail11.js A2 按 .rail-tab 计数 === 11）。
+  const homeTabId = sceneHomeTab(effectiveLibSceneKey());
+  /* V3_S10_RAIL_HOME_RENDER_END */
   for (const t of railTabsForRender()) {
     // 用 <button> 而非 <div@click>（前端红线：有语义标签就不得用 div 承接点击）
     const b = document.createElement('button');
@@ -19220,6 +19304,19 @@ function renderActivityRail() {
     b.dataset.tab = t.id;
     b.title = t.title;
     b.setAttribute('aria-label', t.title);
+    /* V3_S10_RAIL_HOME_MARK_BEGIN */
+    // ★ 场景主入口标记（REQ-S10 ②）：挂 data-home="1" 供 CSS 画小圆点，title / aria-label 追加一句说明
+    //   （纯视觉标记对读屏用户无意义，必须说出来）。
+    //   ★ 必须放在 title / aria-label 赋值**之后** —— 放前面会被后面的赋值覆盖掉，标记就白挂了。
+    //   ★ 只在「真有主入口且该入口在渲染集内」时挂 —— homeTabId 为空（老库/场景非法）时零标记，
+    //     不硬凑一个「大概算主入口」的标签（那比没有更误导）。
+    if (t.id === homeTabId) {
+      b.dataset.home = '1';
+      b.classList.add('is-scene-home');
+      b.title = t.title + '｜本场景主入口';
+      b.setAttribute('aria-label', b.title);
+    }
+    /* V3_S10_RAIL_HOME_MARK_END */
     // v2.18 M2：roving tabindex —— 选中项 tabindex=0（Tab 键落点），其余 -1（用 ↑/↓ 在标签间移动焦点）。
     //   焦点移动不改变选中（焦点≠选中）；只有 Enter/Space/点击才切选中（见 onRailKeydown / onRailTabClick）。
     b.tabIndex = (t.id === active) ? 0 : -1;

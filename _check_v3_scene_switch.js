@@ -10,10 +10,11 @@
  *   F  T-06 六拍：applyScene(sceneKey,{temp,silent}) 读 resolveSceneValue 单点出口 + 淡入 200ms（无骨架屏）
  *      + toast 文案「已切到「X」：rail … · 你的文档一篇没动」+ 5s 撤销快照回滚
  *   G  T-07 切库静默跟随：switchLibrary 内 applyScene(...,{silent:true})（不给 toast）；边界 4 询问文案
- *   H  反向钉：RAIL_TABS 池子保持 8 项不动（隐藏 = 渲染时过滤；数组不得重赋值/增删）
+ *   H  反向钉：RAIL_TABS 池子保持 11 项不动（隐藏 = 渲染时过滤；数组不得重赋值/增删）
+ *   H2 v3.0 外壳批次 REQ-S10：tools 真源消费 / rail 场景主入口标记（零新元素）/ toast 工具组 diff
  *   I  沙箱实跑：applyScene 各路径（silent 无 toast / 非 silent 一次 toastAction / temp 走单点出口 /
  *      undo 回滚 / setSceneAsLibraryDefault 持久 / sceneSwitchTarget 越界回落）
- *   J  有牙自证（≥5 处，变异锚全部为本批新增字符串，无共锚）
+ *   J  有牙自证（13 处，变异锚全部为标记区内字符串，无共锚）
  *
  * 纪律：纯 Node 可跑（env -u ELECTRON_RUN_AS_NODE node _check_v3_scene_switch.js）。
  *   切片用 V3_SCENE_SWITCH_BEGIN/END 标记区；沙箱 = SCENE 区 + RESOLVE 区 + SWITCH 区拼接
@@ -89,6 +90,8 @@ function makeSwitchSandbox(src, opt) {
       ' sceneRailPreviewLine: sceneRailPreviewLine, sceneRailDiffSummary: sceneRailDiffSummary,' +
       ' undoSceneSwitch: undoSceneSwitch, setSceneAsLibraryDefault: setSceneAsLibraryDefault,' +
       ' effectiveLibSceneKey: effectiveLibSceneKey, getSession: () => sessionSceneOverride,' +
+      ' sceneHomeTab: sceneHomeTab, sceneToolsOf: sceneToolsOf,' +
+      ' sceneToolsDiffSummary: sceneToolsDiffSummary,' +
       ' railTabsForRender: railTabsForRender,' +
       ' setSession: (v) => { sessionSceneOverride = v; } };';
     return new Function('RAIL_TABS', 'settings', 'libraries', 'activeLibId', 'persist', 'applyTheme',
@@ -230,7 +233,85 @@ section('G. T-07 切库静默跟随 + 边界 4 询问');
     '★ 询问仅在「当前临时场景 ≠ 目标库场景」时弹（同场景不打扰）');
 }
 
-// ---------- H. 反向钉：RAIL_TABS 池子 11 项不动（批 7c：8 → 11） ----------
+// ---------- H2. REQ-S10 三项：tools 维度 / rail 主入口标记 / toast 工具组 diff ----------
+section('H2. REQ-S10：切场景可见性补强（tools 真源 + rail 主入口标记 + toast 工具组 diff）');
+{
+  const reg = region(R, WB, WE);
+  const defs = region(R, SB, SE);
+
+  // —— ② rail 场景主入口标记（不新增 .rail-tab 元素）——
+  ok(/function sceneHomeTab\(/.test(reg), '★ sceneHomeTab(sceneKey) 已定义（场景主入口查表）');
+  ok(/def\.defaultTab/.test(region(R, 'function sceneHomeTab(sceneKey) {', '\n}\n')),
+    '★ 主入口 = SCENE_DEFS[scene].defaultTab（切场景时自动选中的那个标签）');
+  ok(/ids\.indexOf\(def\.defaultTab\) >= 0 \? def\.defaultTab : ''/.test(reg),
+    '★ 主入口必须真在渲染集内 —— 被隐藏时不标记（否则标记指向用户看不到的标签）');
+  const railFn = region(R, 'function renderActivityRail() {', '\n}\n');
+  ok(/const homeTabId = sceneHomeTab\(effectiveLibSceneKey\(\)\);/.test(railFn),
+    '★ renderActivityRail 循环外算一次 homeTabId（循环内不重复查表）');
+  ok(/b\.dataset\.home = '1'/.test(railFn) && /is-scene-home/.test(railFn),
+    '★ 标记走 dataset.home + class is-scene-home（零新元素）');
+  // ★★ 门禁硬约束：_check_v3_rail11.js A2 按 .rail-tab 计数 === 11
+  const markBlock = region(R, '/* V3_S10_RAIL_HOME_MARK_BEGIN */', '/* V3_S10_RAIL_HOME_MARK_END */');
+  ok(markBlock.indexOf('createElement') < 0,
+    '★★ 反向钉：主入口标记区内零 createElement（不新增 .rail-tab 元素 → rail11 A2 计数不破）');
+  ok(markBlock.indexOf('appendChild') < 0,
+    '★★ 反向钉：主入口标记区内零 appendChild（只改既有按钮属性，不插节点）');
+  // ★ 标记必须在 title / aria-label 赋值之后（放前面会被覆盖）
+  //   ★ 用 regionRaw 不是 region —— region 会剥掉注释，而 V3_S10_RAIL_HOME_MARK_BEGIN 本身就是块注释，
+  //     剥完就找不到锚了（踩坑：第一版用 region 断言恒红）。
+  const railRaw = regionRaw(R, 'function renderActivityRail() {', '\n}\n');
+  const iTitle = railRaw.indexOf("b.setAttribute('aria-label', t.title);");
+  const iMark = railRaw.indexOf('/* V3_S10_RAIL_HOME_MARK_BEGIN */');
+  ok(iTitle >= 0 && iMark > iTitle,
+    '★ 标记块位于 title/aria-label 赋值之后（放前面会被后面的赋值覆盖，标记白挂）',
+    'title@' + iTitle + ' mark@' + iMark);
+  ok(/t\.title \+ '｜本场景主入口'/.test(railFn),
+    '★ 主入口标签 title 追加「本场景主入口」（纯视觉标记对读屏无意义，必须说出来）');
+
+  // —— ③ toast 带工具组 diff ——
+  ok(/function sceneToolsDiffSummary\(/.test(reg), '★ sceneToolsDiffSummary(fromTools, toTools) 已定义');
+  ok(/function sceneToolsOf\(sceneKey\)/.test(reg), '★ sceneToolsOf(sceneKey) 纯查表（不读 settings，供前后各取一次）');
+  ok(/const prevTools = sceneToolsOf\(effectiveLibSceneKey\(\)\);/.test(reg),
+    '★★ 工具组必须在切换**前**取一次（切换后取 → diff 恒为空）');
+  ok(/sceneToolsDiffSummary\(prevTools, sceneToolsOf\(effectiveLibSceneKey\(\)\)\)/.test(reg),
+    '★ 切换后取新值做 diff');
+  ok(/toolDiff \? ' · 工具组 ' \+ toolDiff : ''/.test(reg),
+    '★ 工具组无变化时不占位（不留「工具组：」空标签）');
+  // ★ 注意：toastAction 的**函数定义**本身也在 SWITCH 区内（本区同时承载切换引擎与 toast 封装），
+  //   故不能数 /toastAction\(/ —— 要数「applyScene 函数体内」的调用点。
+  const applyBody = region(R, 'function applyScene(sceneKey, opts) {', '\nfunction undoSceneSwitch(');
+  ok((applyBody.match(/toastAction\(/g) || []).length === 1,
+    '★★ 反向钉：applyScene 内恰一处 toastAction（rail diff 与工具组 diff 拼同一条，不弹第二条）',
+    'n=' + (applyBody.match(/toastAction\(/g) || []).length);
+
+  // —— 沙箱实跑：diff 与主入口逐场景 ——
+  const S0 = () => ({ sideTab: 'diary', sidebarLevel: 0, sceneOverrides: {} });
+  const libs0 = () => [{ id: 'L1', name: '库一', path: '/x', scene: 'daily', sceneDeclared: true }];
+  const X = makeSwitchSandbox(R, { RAIL_TABS: TABS8, settings: S0(), libraries: libs0(), activeLibId: 'L1' });
+  ok(X && X.sceneToolsOf('daily').length === 0,
+    '★★ 沙箱：daily 工具组为空（日常记录「什么都不要，只要记录」）', X ? JSON.stringify(X.sceneToolsOf('daily')) : '沙箱失败');
+  ok(X && X.sceneToolsOf('write').join(',') === 'writing',
+    '★★ 沙箱：write 工具组 = writing（REQ-S09 摘 theme 后，这是切到 write 的主要可见差异）',
+    X ? X.sceneToolsOf('write').join(',') : '沙箱失败');
+  ok(X && X.sceneToolsOf('office').join(',') === 'office,meeting',
+    '★ 沙箱：office 工具组 = office + meeting', X ? X.sceneToolsOf('office').join(',') : '沙箱失败');
+  ok(X && X.sceneToolsDiffSummary([], ['writing']) === '启用「写作」',
+    '★★ 沙箱：daily → write 播报「启用「写作」」', X ? X.sceneToolsDiffSummary([], ['writing']) : '沙箱失败');
+  ok(X && X.sceneToolsDiffSummary(['office', 'meeting'], ['writing']) === '启用「写作」 · 收起「办公」、「会议」',
+    '★★ 沙箱：office → write 同时报启用与收起（开关都说得清）',
+    X ? X.sceneToolsDiffSummary(['office', 'meeting'], ['writing']) : '沙箱失败');
+  ok(X && X.sceneToolsDiffSummary(['office'], ['office']) === '',
+    '★★ 沙箱：工具组无变化 → 空串（调用方不占位）', JSON.stringify(X ? X.sceneToolsDiffSummary(['office'], ['office']) : null));
+  ok(X && X.sceneHomeTab('daily') === 'diary', '★ 沙箱：daily 主入口 = diary', X ? X.sceneHomeTab('daily') : '沙箱失败');
+  ok(X && X.sceneHomeTab('write') === 'docs', '★★ 沙箱：write 主入口 = docs（与 daily 的 diary 不同 → 切场景看得见）',
+    X ? X.sceneHomeTab('write') : '沙箱失败');
+  ok(X && X.sceneHomeTab('collect') === 'note', '★ 沙箱：collect 主入口 = note', X ? X.sceneHomeTab('collect') : '沙箱失败');
+  ok(X && ['daily', 'collect', 'office', 'project', 'conference', 'write'].every((k) => X.sceneHomeTab(k) !== ''),
+    '★★ 沙箱：六场景主入口全部非空（每场景都有自己的主入口，聚合不塌成空）',
+    X ? ['daily', 'collect', 'office', 'project', 'conference', 'write'].map((k) => k + '=' + X.sceneHomeTab(k)).join(',') : '沙箱失败');
+}
+
+
 section('H. 反向钉：RAIL_TABS 池子保持 11 项不动（隐藏 = 渲染时过滤）');
 {
   const rb = (R.match(/const RAIL_TABS = \[([\s\S]*?)\n\];/) || ['', ''])[1];
@@ -443,6 +524,45 @@ section('J. 有牙自证（变异锚全部为本批新增字符串，无共锚�
     },
     R, repAll(R, '  settings.sidebarLevel = snap.sidebarLevel;',
       '  settings.sidebarLevel = snap.sidebarLevel;\n  settings.theme = snap.theme;'));
+
+  /* V3_S10_TEETH_BEGIN */
+  // 11 ★ REQ-S10 ② 牙：主入口标记不新增元素
+  //   原样：标记区内零 createElement / appendChild → PASS
+  //   变异：在标记区里 createElement('span') 挂小圆点 → FAIL
+  //   ★ 这条钉的是 _check_v3_rail11.js A2 的「.rail-tab 计数 === 11」——
+  //     用 span 不会破那个计数，但会开「用子元素做标记」的口子，下一个做徽标的就会用 div，
+  //     最终有人给 .rail-tab 外面套一层 → 计数破。故从源头钉「标记零新元素」。
+  hasTeeth('REQ-S10 主入口标记零新元素',
+    (s) => {
+      const b = region(s, '/* V3_S10_RAIL_HOME_MARK_BEGIN */', '/* V3_S10_RAIL_HOME_MARK_END */');
+      return b.length > 0 && b.indexOf('createElement') < 0 && b.indexOf('appendChild') < 0;
+    },
+    R, repAll(R, "      b.dataset.home = '1';",
+      "      b.dataset.home = '1';\n      b.appendChild(document.createElement('span'));"));
+
+  // 12 ★ REQ-S10 ② 牙：主入口必须真在渲染集内
+  //   原样：有 ids.indexOf 守卫 → PASS
+  //   变异：去掉守卫直接返回 def.defaultTab → FAIL
+  hasTeeth('REQ-S10 主入口必须在渲染集内',
+    (s) => /ids\.indexOf\(def\.defaultTab\) >= 0 \? def\.defaultTab : ''/.test(region(s, WB, WE)),
+    R, repAll(R, "return ids.indexOf(def.defaultTab) >= 0 ? def.defaultTab : '';",
+      'return def.defaultTab || \'\';'));
+
+  // 13 ★ REQ-S10 ③ 牙：工具组必须在切换前取
+  //   原样：prevTools 在 applyScene 开头取（先于 applyCollapse）→ PASS
+  //   变异：把 prevTools 的定义挪到 applyCollapse() 之后（= 切换后取）→ FAIL
+  //   ★ 这是本项最容易写错的地方：写在后面照样能跑、不报错，只是 diff 恒为空串 —— 静默失效。
+  //     所以变异不是「删掉」而是「挪位置」：删掉会报 ReferenceError，那是另一种红，测不出真正的坑。
+  hasTeeth('REQ-S10 工具组快照先于切换',
+    (s) => {
+      const fn = region(s, 'function applyScene(sceneKey, opts) {', '\nfunction undoSceneSwitch(');
+      const iSnap = fn.indexOf('const prevTools = sceneToolsOf(');
+      const iApply = fn.indexOf('applyCollapse();');
+      return iSnap >= 0 && iApply >= 0 && iSnap < iApply;
+    },
+    R, repAll(repAll(R, '  const prevTools = sceneToolsOf(effectiveLibSceneKey());\n', ''),
+      '  applyCollapse();', '  applyCollapse();\n  const prevTools = sceneToolsOf(effectiveLibSceneKey());'));
+  /* V3_S10_TEETH_END */
 }
 
 // ---------- 收口 ----------

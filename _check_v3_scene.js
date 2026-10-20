@@ -4,7 +4,7 @@
  * 覆盖（对应开工包批 1 T-01 验收标准）：
  *   A  落点与切片安全（避开 _check_v27.js:251 的 TYPE_DEFS→function typeDef 切片区间；
  *      全文 `key: '` 计数收紧钉 = TYPE_DEFS 4 + SCENE_DEFS 6）
- *   B  枚举数 === 6 + 每场景字段键集精确（17 字段、顺序敏感）+ key 禁用四值
+ *   B  枚举数 === 6 + 每场景字段键集精确（18 字段、顺序敏感）+ key 禁用四值
  *      （diary/note/meeting/todo，_check_v29.js:204 全文件计数的镜像守）
  *   C  值域对齐基线 §3.5.4 差异矩阵 + 批 1 拍板：
  *      workbenchView ∈ tree/list/cardwall/outline（P-5：时间线/看板砍掉暂存 'list'）；
@@ -56,9 +56,13 @@ const RNC = codeOnly(R);
 
 const SB = '/* V3_SCENE_DEFS_BEGIN */';
 const SE = '/* V3_SCENE_DEFS_END */';
-// 17 字段（顺序敏感，与基线 §3.5.4 差异矩阵 + 批 1 任务书字段清单一致）
+// 18 字段（顺序敏感，与基线 §3.5.4 差异矩阵 + 批 1 任务书字段清单一致）
+// ★ v3.0 外壳批次（REQ-S10 ①）口径迁移：17 → 18，新增 `tools`（场景工具组数组）。
+//   ★ 位置在 `theme` 之后、`officeOn` 之前 —— 因为 tools 是 officeOn 的**真源**（officeOn 由它推出），
+//     读代码时「因 → 果」顺序顺；
+//   ★ 这是**收紧**不是放松：字段总数从 17 变 18，键集断言强度不变（仍然顺序敏感、精确相等）。
 const FIELDS = ['key', 'label', 'family', 'railOrder', 'railHidden', 'defaultTab', 'typeKeys',
-  'cardTypes', 'newDefault', 'workbenchView', 'templateSet', 'agent', 'theme',
+  'cardTypes', 'newDefault', 'workbenchView', 'templateSet', 'agent', 'theme', 'tools',
   'officeOn', 'exportFormat', 'searchSort', 'collapse'];
 const FOUR = ['diary', 'note', 'meeting', 'todo']; // ★ 场景 key 禁用四值（TYPE_DEFS 内容视图真源）
 
@@ -128,7 +132,7 @@ section('B. 枚举数 === 6 + 字段键集精确 + key 禁用四值');
   ok(S && S.map((s) => s.key).join(',') === 'daily,collect,office,project,conference,write',
     '★ 六键 = daily/collect/office/project/conference/write（禁用 meeting，改用 conference）');
   ok(S && S.every((s) => Object.keys(s).join(',') === FIELDS.join(',')),
-    '★ 每场景字段键集精确 17 项且顺序一致');
+    '★ 每场景字段键集精确 18 项且顺序一致');
   ok(S && S.every((s) => FOUR.indexOf(s.key) < 0), '★ 场景 key 不含 diary/note/meeting/todo 四值');
   ok((RNC.match(/key: '(diary|note|meeting|todo)'/g) || []).length === 4,
     '★ 全文 key: \u0027(diary|note|meeting|todo) 计数仍 === 4（TYPE_DEFS 真源独占）');
@@ -220,7 +224,7 @@ section('E. 命名铁律：family 仅展示分组、六场景平铺无嵌套层�
     if (Array.isArray(v)) return v.every((x) => typeof x === 'string');
     return false; // 对象等嵌套结构 → 违反命名铁律（family 不构成嵌套层级）
   }));
-  ok(flat, '★ 每场景 17 字段全为 string/bool/null/字符串数组（零嵌套对象，无第二真源温床）');
+  ok(flat, '★ 每场景 18 字段全为 string/bool/null/字符串数组（零嵌套对象，无第二真源温床）');
 }
 
 // ---------- F. 有牙自证 ----------
@@ -231,11 +235,15 @@ section('F. 有牙自证（变异锚全部为本批新增字符串，无共锚�
   hasTeeth('枚举数 === 6（注入第 7 场景即红）',
     (s) => (region(s, SB, SE).match(/key: '/g) || []).length === 6,
     R, R.replace('const SCENE_DEFS = [',
-      "const SCENE_DEFS = [\n  { key: 'zzz', label: '注入', family: 'life', railOrder: [], railHidden: [], defaultTab: null, typeKeys: [], cardTypes: [], newDefault: null, workbenchView: 'list', templateSet: 'zzz', agent: '注入', theme: 'paper', officeOn: false, exportFormat: 'md', searchSort: 'mtime', collapse: null },"));
-  // 2 字段键集（替换型：newDefault 全批唯一）
-  hasTeeth('字段键集精确 17 项（改名 newDefault 即红）',
+      "const SCENE_DEFS = [\n  { key: 'zzz', label: '注入', family: 'life', railOrder: [], railHidden: [], defaultTab: null, typeKeys: [], cardTypes: [], newDefault: null, workbenchView: 'list', templateSet: 'zzz', agent: '注入', theme: 'paper', tools: [], officeOn: false, exportFormat: 'md', searchSort: 'mtime', collapse: null },"));
+  // 2 字段键集（替换型：把 tools 整段删掉 → 键集少一项即红）
+  //   ★ REQ-S10 ① 口径迁移：原变异锚是 'newDefault' → 'newDefaultX'（改名即红），换成删 tools。
+  //     为什么换：tools 是本批**新增字段**，它的真实回归风险不是「被改名」而是「被顺手删掉」
+  //     （觉得「没几个地方用」就直接删 → 工具组维度静默消失、officeOn 派生链断）。
+  //     ★ 锚 'tools: ' 在本仓唯一（只在 SCENE_DEFS 六条里出现），无共锚。
+  hasTeeth('字段键集精确 18 项（删掉 tools 即红）',
     (s) => evalScene(s).SCENE_DEFS.every((x) => Object.keys(x).join(',') === FIELDS.join(',')),
-    R, repAll(R, 'newDefault', 'newDefaultX'));
+    R, repAll(R, 'tools: ', 'toolsRemoved: '));
   // 3 四值禁用（替换型：把 daily 撞成 todo）
   hasTeeth('key 禁用四值（daily→todo 即红）',
     (s) => {

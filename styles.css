@@ -1190,6 +1190,27 @@ body.sidebar-collapsed.sidebar-peek .activity-rail { display: flex; }
 .rail-tab:hover { border-color: var(--accent); color: var(--accent); }
 .rail-tab.on,
 .rail-tab.on:hover { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+/* v3.0 外壳批次（REQ-S10 ②）：rail「当前场景主入口」标记 = 右上角小圆点。
+   ★ 零新元素：圆点用 ::after 伪元素画，不 createElement（_check_v3_rail11.js A2 按 .rail-tab 计数 === 11，
+     多一个真实子元素就破计数；伪元素不进 DOM 树，安全）。
+   ★ 与 .on 的区分：.on = 用户此刻在看的标签（会跟着手动点击走）；.is-scene-home = 场景主入口
+     （跟着场景走）。两者可同时落在同一按钮上（刚切场景时）——此时圆点会被 .on 的反色底盖住，
+     故 .on 态把圆点改成更亮的 --on-accent，保证「选中 + 主入口」时标记仍然看得见。
+   ★ 全走变量表：色值一律 --accent / --on-accent / --line，零字面色值。 */
+.rail-tab.is-scene-home { position: relative; }
+.rail-tab.is-scene-home::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+  pointer-events: none; /* 点缀不可点：点击一律落在 button 上（与 .rail-tab svg 同口径） */
+}
+.rail-tab.is-scene-home.on::after,
+.rail-tab.is-scene-home.on:hover::after { background: var(--on-accent); }
 /* v2.19.1：标签图形 = 内联 SVG（icons.js 同一套图标）。尺寸写在这里（不改 .rail-tab 的 flex 居中布局，
    也不动 34×34 / gap / padding）：20px 图形落在 34 方框内留 7px 呼吸；margin:0 auto 让它在
    非 flex 兜底布局下也居中；pointer-events:none 保证点击/键盘事件都落在 button 上。 */

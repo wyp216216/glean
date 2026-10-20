@@ -115,14 +115,37 @@ section('A. 取值出口层：9 个维度全部只走 resolveSceneValue（禁第
   const dims = [
     ['getSceneTypeKeys', 'typeKeys'], ['getSceneCardTypes', 'cardTypes'], ['getSceneNewDefault', 'newDefault'],
     ['getSceneWorkbenchView', 'workbenchView'], ['getSceneTemplateSet', 'templateSet'],
-    ['getSceneAgent', 'agent'], ['isOfficeEnabled', 'officeOn'],
-    ['getSceneExportFormat', 'exportFormat'], ['getSceneSearchSort', 'searchSort'],
+    ['getSceneAgent', 'agent'], ['getSceneExportFormat', 'exportFormat'], ['getSceneSearchSort', 'searchSort'],
   ];
   for (const [fn, key] of dims) {
     const m = new RegExp('function ' + fn + '\\(([^)]*)\\) \\{([\\s\\S]*?)\\n\\}').exec(reg);
     ok(!!m && m[2].indexOf("'" + key + "'") >= 0,
       '★ ' + fn + '() 经 resolveSceneValue 取 ' + key, m ? '' : '未找到函数');
   }
+  /* V3_S10_TOOLS_GATE_BEGIN */
+  // ★ REQ-S10 ① 口径迁移：isOfficeEnabled 不再自己读 officeOn，而是 hasTool('office') 的投影。
+  //   原断言是 ['isOfficeEnabled','officeOn'] 走上面那条「函数体内含字段名」的通用判据 ——
+  //   现在它体内不该再出现 'officeOn'（那是要禁的第二真源），故从 dims 摘出、单独钉三层：
+  //   ① getSceneTools 走 resolveSceneValue 取 'tools'（新真源）
+  //   ② hasTool 是唯一谓词，内部走 getSceneTools
+  //   ③ isOfficeEnabled 是 hasTool 的投影，**体内零 'officeOn'**（反向钉：不许退回自己取值）
+  const mTools = new RegExp('function getSceneTools\\(([^)]*)\\) \\{([\\s\\S]*?)\\n\\}').exec(reg);
+  ok(!!mTools && mTools[2].indexOf("'tools'") >= 0,
+    '★ getSceneTools() 经 resolveSceneValue 取 tools（REQ-S10 ① 新真源）', mTools ? '' : '未找到函数');
+  const mHasTool = new RegExp('function hasTool\\(([^)]*)\\) \\{([\\s\\S]*?)\\n\\}').exec(reg);
+  ok(!!mHasTool && mHasTool[2].indexOf('getSceneTools(') >= 0,
+    '★ hasTool() 内部走 getSceneTools（唯一谓词，不自建第二套取值）', mHasTool ? '' : '未找到函数');
+  // ★ 注意：isOfficeEnabled 是**单行函数**，不能用上面那条跨行非贪婪正则取体
+  //   （`([\s\S]*?)\n\}` 会越过它一直吃到下一个函数的 `\n}` → 误把邻居体内的 resolveSceneValue 算成它的）。
+  //   故这里按行取：定位到 'function isOfficeEnabled' 所在行，只判这一行。
+  const officeLine = (reg.match(/^function isOfficeEnabled[^\n]*$/m) || [''])[0];
+  ok(officeLine.indexOf("hasTool(") >= 0 && officeLine.indexOf("'office'") >= 0,
+    '★ isOfficeEnabled() 是 hasTool(\'office\') 的投影（officeOn 降为派生值）', officeLine || '未找到函数');
+  ok(officeLine.length > 0 && officeLine.indexOf('officeOn') < 0,
+    '★★ 反向钉：isOfficeEnabled 体内零 officeOn（禁止退回自己读字段 → tools/officeOn 会漂移）');
+  ok(officeLine.length > 0 && officeLine.indexOf('resolveSceneValue(') < 0,
+    '★★ 反向钉：isOfficeEnabled 体内零 resolveSceneValue 直调（必须经 hasTool 这一层）');
+  /* V3_S10_TOOLS_GATE_END */
   ok((reg.match(/resolveSceneValue\(/g) || []).length >= 9, 'DIFF 区 resolveSceneValue 调用 ≥ 9（九维各自一次）',
     'n=' + (reg.match(/resolveSceneValue\(/g) || []).length);
 }
@@ -396,6 +419,26 @@ section('H. 有牙自证（变异锚全部为本批新增字符串，无共锚�
   hasTeeth('templates:list 透传 scene',
     (s) => /scene: t\.scene \|\| ''/.test(s),
     T, repAll(T, "scene: t.scene || '',", ''));
+
+  /* V3_S10_TOOLS_TEETH_BEGIN */
+  // 9 ★ REQ-S10 ①：工具组脏值过滤（tools 里塞非法 key → 不许原样生效）
+  //   原样：getSceneTools 有 SCENE_TOOL_KEYS.indexOf 白名单 → PASS
+  //   变异：把白名单判据去掉（accept 一切）→ FAIL
+  hasTeeth('REQ-S10 getSceneTools 过滤非法工具组 key',
+    (s) => /SCENE_TOOL_KEYS\.indexOf\(t\) >= 0/.test(region(s, DB, DE)),
+    R, repAll(R, 'if (SCENE_TOOL_KEYS.indexOf(t) >= 0 && out.indexOf(t) < 0) out.push(t);',
+      'if (out.indexOf(t) < 0) out.push(t);'));
+  // 10 ★ REQ-S10 ①：isOfficeEnabled 必须是 hasTool 的投影（变异：退回自己读 officeOn → FAIL）
+  //   ★ 这条钉的是**漂移**：那两处都读得到正确值，但一个读 tools 一个读 officeOn，
+  //     将来只改一处就静默不一致 —— 正是本升格要消灭的东西。
+  hasTeeth('REQ-S10 isOfficeEnabled 是 hasTool 投影',
+    (s) => {
+      const line = (region(s, DB, DE).match(/^function isOfficeEnabled[^\n]*$/m) || [''])[0];
+      return line.indexOf('hasTool(') >= 0 && line.indexOf('officeOn') < 0;
+    },
+    R, repAll(R, "function isOfficeEnabled(libId) { return hasTool(libId, 'office'); }",
+      "function isOfficeEnabled(libId) { return resolveSceneValue(libId, 'officeOn') === true; }"));
+  /* V3_S10_TOOLS_TEETH_END */
 }
 
 // ---------- 收口 ----------
