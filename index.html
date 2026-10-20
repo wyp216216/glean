@@ -219,7 +219,6 @@
       <div id="studio-pane" class="pane hidden">
         <div id="studio-tabs" class="studio-tabs" role="tablist" aria-label="创作工作台分页"></div>
         <div id="studio-toolbar" class="studio-toolbar"></div>
-        <div id="studio-body" class="studio-body"></div>
       </div>
       <!-- v2.18 M2：T2「搜索」标签的**全库搜索面板**——与 #tree/#list/#todo-pane **同级**（同一父容器
            #sidebar），复用 .pane 显隐族。显隐唯一真源 = applySideTab()（按 settings.sideTab 互斥：
@@ -277,11 +276,11 @@
         <!-- 阅读背景层（§14.2）：最底层，z-index 0，恒在内容层之下；关闭时整体移除渲染 -->
         <div id="bg-layer" class="bg-layer hidden"></div>
         <div id="empty-state">从左侧选择一篇文档开始阅读</div>
-        <!-- v3.1 走查批次七（#2）：创作工作台主页 —— 创作视图下未打开文档时接管主区，
-             不再显示「从左侧选择一篇文档开始阅读」这种与场景无关的阅读空态。
-             内容全 JS 生成（renderStudioHome）：分页入口全景（卡数）+ 最近编辑。
-             显隐唯一真源 = syncStudioHome()（view==='studio' 且未打开文档）。 -->
-        <div id="studio-home" class="hidden"></div>
+        <!-- v3.1 走查批次八（#2/#3）：#studio-body 迁入主区（原在 #studio-pane 侧栏内）。
+             侧栏 = 选择（tabs + 搜索/新建工具条）；主区 = 详情展示 / 就地编辑（卡片网格、
+             关系、章节页、卡编辑器全在这里渲染，占满全宽不限 --content-max）。
+             显隐唯一真源 = syncStudioMain()（view==='studio' 且未打开文档）。 -->
+        <div id="studio-body" class="studio-body hidden"></div>
         <!-- v2.9 P3（UI 规范块 E §E3/E4）：类型视图（日记/摘抄/会议；待办为增量）的右侧总览页。
              接管边界（E3 五条）：仅在「进入类型视图且用户未主动打开文档」时显示；点条目 / Ctrl+E
              进编辑立即让位给 #content；不写 settings.lastFile；zen 态不渲染；退出类型视图即隐藏。

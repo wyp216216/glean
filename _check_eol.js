@@ -290,7 +290,7 @@ section('E. 哨兵：门禁 readSrc 必须做换行归一（防「未来某天�
     '_check_v31_askbox.js',   // v3.1 批次三 REQ #16 新增（切 renderer.js 的 showAskbox / 翻边定位 / 发送链路）
     '_check_v31_cards3d.js',  // v3.1 批次四 REQ #17 新增（切 renderer.js 的 c3dApply / c3dOnMove 指针倾斜）
     '_check_v31_plusmenu.js', // v3.1 批次五 REQ #13 新增（切 renderer.js 的 buildPlusMenu / openAiPlusMenu 调用菜单）
-    '_check_v31_b7.js',       // v3.1 批次七走查新增（切 renderer.js 的 syncStudioHome 双调用点 / renderStudioHome + styles.css 预览占位）
+    '_check_v31_b8.js',       // v3.1 批次八走查新增（切 renderer.js 的 syncStudioMain 双调用点 / 预览常显 + styles.css 主区全宽 + 零缝）
   ];
   const ALL_CHECKS = TRACKED.filter((f) => /(^|\/)_check_[^/]*\.js$/.test(f));
   const normRe = /replace\(\s*\/\\r\\n\/g\s*,\s*['"]\\n['"]\s*\)/;

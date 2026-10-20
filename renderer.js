@@ -3777,8 +3777,8 @@ const studioPaneEl = el('studio-pane');
 const studioTabsEl = el('studio-tabs');
 const studioToolbarEl = el('studio-toolbar');
 const studioBodyEl = el('studio-body');
-// v3.1 走查批次七（#2）：创作工作台主页（主区接管，未打开文档时）
-const studioHomeEl = el('studio-home');
+// v3.1 走查批次八（#2/#3）：#studio-body 已迁入主区 #reader（index.html DOM 搬家），
+//   侧栏 #studio-pane 只留 tabs + 工具条（选择），中间做详情展示 / 就地编辑。
 
 // 固定分页定义（★ 单一真源：分页条 / 空态文案 / 新建默认类型都从这里取）
 const STUDIO_PAGES = [
@@ -4199,72 +4199,22 @@ function renderStudio() {
   renderStudioTabs();
   renderStudioToolbar();
   renderStudioBody();
-  // 主页可见时随数据刷新（首次进视图 loadStudio 是异步的，等卡片清单回来再补一次卡数）
-  if (studioHomeEl && !studioHomeEl.classList.contains('hidden')) renderStudioHome();
 }
 
-// ---------- v3.1 走查批次七（#2）：创作工作台主页（主区接管） ----------
-// ★ 用户原话：「切了场景这边感觉荒废了啊」——创作视图下没打开文档时，主区只会显示
-//   「从左侧选择一篇文档开始阅读」（阅读场景的空态文案），与场景语义完全错位。
-//   这里接管主区：分页入口全景（带卡数）+ 最近编辑，全部点击都能落到既有能力，不新造通道。
-//   显隐唯一真源 = syncStudioHome()（view==='studio' 且未打开文档；开文档即让位，退出视图即交还）。
-function renderStudioHome() {
-  if (!studioHomeEl) return;
-  studioHomeEl.innerHTML = '';
-  const lib = (settings.libraries || []).find((l) => l && l.id === activeLibId);
-  const head = studioEl('div', 'sh-head');
-  head.appendChild(studioEl('div', 'sh-title', '创作工作台'));
-  head.appendChild(studioEl('div', 'sh-sub',
-    (lib && lib.name ? '「' + lib.name + '」' : '')
-    + '点下面的入口进入对应分页（左侧栏同步切换）；设定卡的新建 / 编辑在左侧栏完成。'));
-  studioHomeEl.appendChild(head);
-  // 分页入口全景（固定 8 页，单一真源 = STUDIO_PAGES；类型页挂卡数）
-  const grid = studioEl('div', 'sh-grid');
-  for (const p of STUDIO_PAGES) {
-    const card = studioEl('button', 'sh-entry');
-    card.type = 'button';
-    card.title = p.hint;
-    card.appendChild(studioEl('div', 'sh-entry-label', p.label));
-    const n = p.type ? studioState.allCards.filter((c) => c.typeKey === p.type).length : null;
-    card.appendChild(studioEl('div', 'sh-entry-hint', p.hint));
-    if (n != null) card.appendChild(studioEl('div', 'sh-entry-n' + (n ? '' : ' zero'), n ? n + ' 张卡' : '还没有卡'));
-    card.addEventListener('click', () => {
-      if (studioState.page === p.key) return;
-      studioState.page = p.key;
-      studioState.keyword = '';
-      saveStudioLayout({ activePage: p.key });
-      loadStudio({});
-    });
-    grid.appendChild(card);
-  }
-  studioHomeEl.appendChild(grid);
-  // 最近编辑（与「最近」侧栏同一数据口径：items 全字段 + recentDocs 按库过滤，复用 recentCard）
-  const byFile = new Map();
-  for (const it of items) byFile.set(it.file, it);
-  const recents = recentList('recentDocs')
-    .filter((e) => e && e.libraryId === activeLibId && byFile.has(e.rel))
-    .map((e) => byFile.get(e.rel)).slice(0, 6);
-  const sec = studioEl('div', 'sh-recent');
-  sec.appendChild(studioEl('div', 'sh-sec-title', '最近编辑'));
-  if (!recents.length) {
-    sec.appendChild(studioEl('div', 'sh-empty-tip', '还没有编辑记录；从「文档」里打开一篇正文开始创作。'));
-  } else {
-    const list = studioEl('div', 'sh-recent-list');
-    for (const it of recents) list.appendChild(recentCard(it, false));
-    sec.appendChild(list);
-  }
-  studioHomeEl.appendChild(sec);
-}
-/** 主区归属同步：创作视图 + 未打开文档 → 主页接管；其余情况交还默认裁决（renderCurrent 口径） */
-function syncStudioHome() {
-  if (!studioHomeEl) return;
+// ---------- v3.1 走查批次八（#2/#3）：创作工作台「侧边选择、中间详情」 ----------
+// ★ 用户原话：「两边还是浪费了，工作台模式就把这块都占满」「中间这个和侧边的有功能重合，
+//   不如让侧边进行选择，中间进行详情展示或者编辑修改」。
+//   落法：#studio-body 从侧栏迁入 #reader 主区（index.html DOM 搬家，渲染代码零改动），
+//   全宽展示（不限 --content-max）；侧栏只剩 tabs（选择）+ 工具条（搜索/新建/视图模式）。
+//   显隐唯一真源 = syncStudioMain()：view==='studio' 且未打开文档 → 主区详情；开文档即让位。
+function syncStudioMain() {
+  if (!studioBodyEl) return;
   const show = view === 'studio' && !currentRel;
-  studioHomeEl.classList.toggle('hidden', !show);
+  studioBodyEl.classList.toggle('hidden', !show);
   if (show) {
     emptyEl.style.display = 'none';
     contentEl.classList.add('hidden');
     editorEl.classList.add('hidden');
-    renderStudioHome();
   } else if (view !== 'studio' && !currentRel && !ovVisible() && !mindmapOpen && !isWritable()) {
     emptyEl.style.display = '';
   }
@@ -7944,7 +7894,7 @@ function setView(v) {
   else if (v === 'studio') { loadStudio({ reloadLayout: true }); }
   else renderList();
   updateOverview(); // v2.9 P3：统一裁决右侧归属（总览页 ↔ 文档区）
-  syncStudioHome(); // v3.1 走查批次七（#2）：创作视图主区接管（在 updateOverview 之后，归属唯一裁决仍收口）
+  syncStudioMain(); // v3.1 走查批次八（#2/#3）：创作视图主区详情（在 updateOverview 之后，归属唯一裁决仍收口）
   // v2.11 R-B5：切视图同步刷新 AI 作用域（原先只在开面板 / 编辑操作时刷，切视图后标签陈旧）
   if (aiPaneEl && aiPaneEl.classList.contains('open')) renderAiScope();
 }
@@ -8472,7 +8422,7 @@ function hideOverview() {
     editorEl.classList.add('hidden');
     emptyEl.style.display = '';
   }
-  syncStudioHome(); // v3.1 走查批次七（#2）：开/关文档后主页 ↔ 空态即时交接
+  syncStudioMain(); // v3.1 走查批次八（#2/#3）：开/关文档后主区详情 ↔ 文档即时交接
 }
 
 async function ovRender(type) {
@@ -20833,10 +20783,8 @@ function openScenePanel(anchor) {
     const preview = document.createElement('div');
     preview.className = 'scene-item-preview';
     preview.textContent = sceneRailPreviewLine(s.key);
-    // ★ 走查反馈：hover 弹出预览行曾用 .hidden（display:none）切换 → 弹窗高度随鼠标进出跳动。
-    //   改为「始终占位 + visibility 切换」：布局恒定，只控制可见（配 .scene-item-preview.show）。
-    row.addEventListener('mouseenter', () => preview.classList.add('show'));
-    row.addEventListener('mouseleave', () => preview.classList.remove('show'));
+    // ★ 走查批次八：预览行**常显**（曾试过 hover 才显 / hover 切 visibility，用户仍反馈
+    //   「移来移去还是总活动」）—— 任何随 hover 变化的东西都会有动感，干脆常显，零变化。
     itemWrap.appendChild(row);
     itemWrap.appendChild(ops);
     itemWrap.appendChild(preview);
