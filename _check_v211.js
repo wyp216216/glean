@@ -380,8 +380,22 @@ function mkEl(id) {
     && /window\.addEventListener\('pointerup', onAiDividerUp\)/.test(Rs)
     && /window\.addEventListener\('pointercancel', onAiDividerUp\)/.test(Rs),
     'C3/绑定：pointermove/up/cancel 挂 window（指针移出分隔条不丢手势）');
-  ok(/function onAiDividerMove\(e\) \{[\s\S]{0,300}?paintAiPaneW\(/.test(Rs),
-    'C3/跟手：拖动期只写内联宽（不落盘）');
+  // ★ v3.1 REQ #14② 改判（过期断言改「更强」，不是放宽数字）：
+  //   原判据是「onAiDividerMove 起 300 字符内出现 paintAiPaneW(」—— 它钉的其实是**字符距离**，
+  //   而非要钉的性质。换位逻辑插进来后这条路径被推远，字符距离自然变长，但性质一字没变。
+  //   性质 = 「拖动期只写内联宽（不落盘）」→ 直接钉它本身：①Move 体内**必须**调 paintAiPaneW；
+  //   ②Move 体内**不得**出现 persist / settings.aiPaneW = （落盘只许在 pointerup）。
+  //   这样即便日后换位分支再怎么长，判据也不会误红；而一旦有人把落盘塞进跟手期，立刻翻红（比原判据更严）。
+  const _mvSeg = (() => {
+    const i = Rs.indexOf('function onAiDividerMove(e) {');
+    if (i < 0) return '';
+    const j = Rs.indexOf('\n}\n', i);
+    return j < 0 ? '' : Rs.slice(i, j + 3);
+  })();
+  ok(_mvSeg.length > 100 && _mvSeg.indexOf('paintAiPaneW(') >= 0,
+    'C3/跟手：拖动期写内联宽（onAiDividerMove 体内调用 paintAiPaneW）');
+  ok(_mvSeg.indexOf('persist(') < 0 && _mvSeg.indexOf('settings.aiPaneW =') < 0,
+    'C3/跟手：拖动期不落盘（Move 体内零 persist / 零 settings.aiPaneW 赋值）');
   ok(/aiPaneEl\.classList\.add\('ai-dragging'\)/.test(Rs) && /aiPaneEl\.classList\.remove\('ai-dragging'\)/.test(Rs),
     'C3/跟手：拖动期挂/摘 #ai-pane.ai-dragging（transition:none）');
   ok(/function onAiDividerUp\(\) \{[\s\S]{0,400}?persist\(\{ aiPaneW: w \}\)/.test(Rs),

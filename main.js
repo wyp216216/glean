@@ -717,6 +717,11 @@ function bootstrap() {
       //   （原 v2.11 的悬浮窗几何 + 贴边停靠两键随 #ai-pane 改一等栏整体退役，旧值直接丢弃）
       aiPaneState: 'expanded', // AI 一等栏态：'expanded'|'rail'|'hidden'（三态单一真源）
       aiPaneW: 380, // AI 一等栏展开态宽（px，钳制 [300,560]）
+      // ---- v3.1 批次三 REQ #14② 新增（AI 面板左中右换位）：Object.assign 兜底即兼容旧配置，无需迁移 ----
+      //   位置真源：'right'（默认，现状）| 'left'（插到左侧栏与正文之间）。
+      //   ★ 「左侧栏」= 活动栏 + 文档树那一整块合体卡片，换位时它不动，只把 AI 插到它右边。
+      //   DOM 载体：body[data-ai-side]；实际换位由 CSS 的 order 完成（见 styles.css 同名段）。
+      aiPaneSide: 'right',
       // ---- v2.18 M9 新增（V18-10 悬浮球回归 · 路线 B）：Object.assign 兜底即兼容旧配置，无需迁移 ----
       //   bubbleOn：悬浮球总开关（默认开，可在「主题/外观」弹窗里关掉）；渲染层 applyBubble() 是唯一消费者。
       bubbleOn: true,

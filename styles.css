@@ -6210,3 +6210,57 @@ body.scene-switch-fade #sidebar, body.scene-switch-fade #activity-rail { animati
 @media (prefers-reduced-motion: reduce) {
   .studio-tab, .studio-card { transition: none; }
 }
+
+/* ============================================================================
+   v3.1 批次三 REQ #14②：AI 面板左中右换位（body[data-ai-side]）
+   ----------------------------------------------------------------------------
+   用户原话：「AI 助手的对话框不能全屏化也不好，最好是可以灵活拖拽换位置，
+             按照左中右进行位置切换」。
+   已拍板语义：**左侧栏（活动栏 + 文档树）是一体的，恒在最左**；
+   换位只把 AI 面板在「左侧栏右边 / 正文右边」之间搬，左侧栏本身一个像素都不动。
+
+   实现 = 纯 CSS order，DOM 零搬迁（理由见 renderer.js 同名段的 ★ 注）：
+     · 右侧位（默认，data-ai-side='right' / 无属性）→ 不动任何 order，保持自然 DOM 序
+       「活动栏 | 文档树 | 正文 | AI」= v2.16 以来的现状，零回归。
+     · 左侧位 → AI 的 order 提到正文之前，正文 order 再往后一格：
+       「活动栏(0) | 文档树(0) | AI(1) | 正文(2)」。
+   ★ order 只在同一 flex 容器内生效，#shell-row 是唯一容器，四件都是它的直接子项。
+
+   卡片圆角（REQ-S06 统一卡面）：AI 面板原本贴右缘、只有外壳统一规则给的圆角；
+   换到左侧位后它夹在文档树与正文之间，四角都得是圆的，且不能和文档树共用一条竖缝
+   —— 这里按「文档树右侧圆角收回 / AI 左右都圆」处理，与 sidebar-rail 态同一手法。
+   本段零字面色值：圆角 / 间距 / 描边全部走既有变量。
+   ========================================================================== */
+/* 默认（右侧位）：显式写 0，让「从左侧位切回来」有确定落点，不依赖属性移除的时序。 */
+body[data-ai-side='right'] #shell-row > #ai-pane { order: 0; }
+body[data-ai-side='right'] #shell-row > #reader-wrap { order: 0; }
+
+/* 左侧位：AI 提到正文之前。侧栏两件保持 order 0，天然排在 AI 前面。 */
+body[data-ai-side='left'] #shell-row > #ai-pane { order: 1; }
+body[data-ai-side='left'] #shell-row > #reader-wrap { order: 2; }
+
+/* 左侧位下 AI 面板夹在两块之间、窗口右缘那个位置改由正文卡承担 ——
+   ① .ai-pane 自带的 border-left（右侧位时它顶上窗口右缘）在这里多余，收回；
+   ② AI 卡自己的圆角 / 描边 / 底色全部沿用上面统一规则，不再覆盖（覆盖成同值只是噪音）。 */
+body[data-ai-side='left'] #shell-row > #ai-pane { border-left: none; }
+/* 左侧位下文档树右边不再是窗口边缘，而是 AI 卡片 → 收回右侧圆角（衔接位本该是方角）。
+   注：.activity-rail 的圆角已是「左两侧圆、右侧方」（L546 合体规则），换位时无需再改。 */
+body[data-ai-side='left'] #shell-row > #sidebar { border-radius: 0; }
+/* 左侧位下正文卡吃下原来 AI 卡让出的窗口右缘 → 右侧两角必须圆（L527 统一规则给的是四角圆，
+   这里显式重述一次，防日后统一规则改成「只给左侧圆」时静默破掉）。 */
+body[data-ai-side='left'] #shell-row > #reader-wrap { border-radius: var(--shell-radius); }
+
+/* 分隔条换边：右侧位贴面板左缘（现状），左侧位贴面板右缘。位置随面板块换，命中区仍 8px。 */
+body[data-ai-side='left'] #ai-pane .ai-dock-divider { left: auto; right: 1px; }
+body[data-ai-side='left'] #ai-pane .ai-dock-divider::after { left: auto; right: 3px; }
+
+/* zen 无干扰：换位表现一并归零（卡片化在 zen 下整体不生效，order 无视觉意义但保持确定性）。 */
+body[data-zen][data-ai-side='left'] #shell-row > #ai-pane { order: 0; }
+body[data-zen][data-ai-side='left'] #shell-row > #reader-wrap { order: 0; }
+
+/* 换位瞬间只让宽度走过渡（拖宽手感），位置切换本身不加过渡 ——
+   两个 flex 项同时换 order 会产生跳变，加位移过渡反而更晃。 */
+body[data-ai-side] #shell-row > #ai-pane { transition: width var(--motion-fold) var(--ease-inout); }
+@media (prefers-reduced-motion: reduce) {
+  body[data-ai-side] #shell-row > #ai-pane { transition: none; }
+}

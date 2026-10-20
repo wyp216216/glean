@@ -567,6 +567,7 @@ let settings = { theme: 'auto', fontSize: 16, lineHeight: 2, mode: 'preview', si
   clipSaveImages: false,                                       // v3.0 批 5（REQ-2106）预留开关：剪藏时保存图片副本到库内（默认关＝仅保留链接）
   aiPaneState: 'expanded',                                      // v2.16 M5-b1：AI 一等栏三态真源（'expanded'|'rail'|'hidden'）
   aiPaneW: 380,                                                 // v2.16 M5-b1：一等栏展开态宽（px，钳制 [300,560]）
+  aiPaneSide: 'right',                                          // v3.1 REQ #14②：AI 面板位置 'right'（默认）| 'left'
   // v2.18 M9（V18-10 悬浮球回归 · 路线 B）：真正的默认值由主进程 loadSettings 兜底下发，此处仅为 init 前的访问安全
   bubbleOn: true,                                               // 悬浮球总开关（默认开；「主题/外观」弹窗里可关）
   bubblePos: null,                                              // 拖动位置记忆 { left, top }（视口坐标）| null = 默认右下角
@@ -11256,6 +11257,55 @@ function applyAiPaneState() {
 }
 
 // ==================================================================
+// v3.1 批次三 REQ #14②：AI 面板左中右换位（用户原话「灵活拖拽换位置，按左中右切换」）
+//
+// 语义（已拍板）：**左侧栏（活动栏 + 文档树）是一体的，恒在最左**。换位只把 AI 面板
+//   在「左侧栏右边 / 正文右边」之间搬，左侧栏本身不动。
+//
+// 实现：**纯 CSS order**，DOM 一个节点都不搬。
+//   #shell-row 是 flex 行，四个子项是 .activity-rail / #sidebar / #reader-wrap / #ai-pane；
+//   order 默认 0，同序按 DOM 顺序排 → 现状天然就是「活动栏 | 文档树 | 正文 | AI」。
+//   左侧位只需把 #ai-pane 的 order 调到 reader-wrap 之前 —— 但同 order 0 时它仍排在 DOM 末位，
+//   所以给左侧位一个 **负 order**（-1）把 AI 提到最前，再靠「侧栏三件套各自 order=0」让它落在
+//   活动栏/文档树之后？不行 —— order -1 会跑到活动栏前面。正确做法：给正文一个更大的 order。
+//   ★ 定案：右侧位 = 全 0（DOM 序，零改动）；左侧位 = #ai-pane{order:1} + #reader-wrap{order:2}，
+//     侧栏两件保持 0 → 结果「活动栏(0) | 文档树(0) | AI(1) | 正文(2)」，正是要的。
+//
+// ★ 不搬 DOM 的理由：搬节点会让 #reader / #editor / CM 实例的祖先链变化（CM 对 detach 极敏感，
+//   v2.16 起 #reader-wrap 一直是三栏中段），也会打乱既有 focus 顺序与所有按 children 下标写的门禁。
+//   order 换位零副作用，滚动位置 / 选区 / CM 实例全部原位不动。
+// ==================================================================
+const AI_SIDE_SET = ['right', 'left'];
+/** 读位置真源；缺省 / 非法一律回落 'right'（= 现状，零回归）。 */
+function aiPaneSideOf() {
+  const s = settings && settings.aiPaneSide;
+  return AI_SIDE_SET.indexOf(s) >= 0 ? s : 'right';
+}
+/** 把位置真源落到 DOM：body[data-ai-side]。实际换位全由 CSS order 完成。 */
+function paintAiPaneSide() {
+  const side = aiPaneSideOf();
+  if (document && document.body && document.body.setAttribute) document.body.setAttribute('data-ai-side', side);
+  // 分隔条贴在 AI 面板的哪一边：右侧位贴左缘（现状），左侧位贴右缘 —— 由 CSS 换边，JS 不做。
+  if (aiPaneEl && aiPaneEl.setAttribute) {
+    aiPaneEl.setAttribute('data-side', side);
+  }
+}
+/** 换位（唯一写入口）：落真源 → 落 DOM → 落盘。返回换后的位置。 */
+function setAiPaneSide(side) {
+  const s = AI_SIDE_SET.indexOf(side) >= 0 ? side : 'right';
+  if (settings) settings.aiPaneSide = s;
+  paintAiPaneSide();
+  persist({ aiPaneSide: s });
+  ovResizeCharts(); // 栏位换了 → 正文容器宽变了，图表要重排（与拖宽同口径）
+  return s;
+}
+/** 启动恢复：把 settings.aiPaneSide 落到 DOM（缺省回落 'right' = 现状，零回归）。
+ *  与 applyAiPaneState() / applyAiPaneW() 并列，在启动链同一处调用。 */
+function applyAiPaneSide() {
+  paintAiPaneSide();
+}
+
+// ==================================================================
 // v2.16 M5-b1 C3(a)：左缘分隔条拖宽（展开态 300–560，设计规范 §6.3）
 //   · 跟手期只写 #ai-pane 内联 --aiw（不落盘、挂 .ai-dragging 禁过渡）
 //   · 松手才钳制到 [AI_W_MIN, AI_W_MAX] 并 persist({ aiPaneW })
@@ -11281,11 +11331,22 @@ function applyAiPaneW() {
   const saved = settings && settings.aiPaneW;
   paintAiPaneW(typeof saved === 'number' ? saved : AI_W_DEFAULT);
 }
-let aiDividerDrag = null; // 拖宽会话：{ startX, startW, last } | null（空闲 = null）
+let aiDividerDrag = null; // 拖宽会话：{ startX, startW, last, side, past, flipped } | null（空闲 = null）
+// ★ REQ #14②：拖过分隔条所在栏的一半宽度（夹在 [40, 200]）→ 判定为「要换边」。
+//   为什么不直接判「拖到窗口另一边」：那样要么永远够不着，要么一碰就翻；用「相对该栏一半宽」
+//   既随手、又和面板实际宽度挂钩（窄面板不会被要求拖很远，宽面板不会轻轻一碰就翻）。
+const AI_FLIP_MIN = 40;
+const AI_FLIP_MAX = 200;
+function aiFlipThreshold() {
+  const w = aiPaneEl ? (aiPaneEl.getBoundingClientRect().width || 0) : 0;
+  const half = w ? w / 2 : 190;
+  return Math.max(AI_FLIP_MIN, Math.min(AI_FLIP_MAX, Math.round(half)));
+}
 function onAiDividerDown(e) {
   if (!e) return;
   const w0 = clampAiPaneW(settings && settings.aiPaneW);
-  aiDividerDrag = { startX: e.clientX || 0, startW: w0, last: w0 };
+  const side = aiPaneSideOf();
+  aiDividerDrag = { startX: e.clientX || 0, startW: w0, last: w0, side: side, past: 0, flipped: false };
   if (aiPaneEl) aiPaneEl.classList.add('ai-dragging');
   try { if (e.target && e.target.setPointerCapture && e.pointerId != null) e.target.setPointerCapture(e.pointerId); } catch (_) {}
   if (e.preventDefault) e.preventDefault();
@@ -11293,8 +11354,26 @@ function onAiDividerDown(e) {
 function onAiDividerMove(e) {
   if (!aiDividerDrag || !e) return;
   const dx = (e.clientX || 0) - aiDividerDrag.startX;
-  // 分隔条贴 #ai-pane 左缘：向左拖（dx<0）→ 面板变宽（净宽 = 起点 - dx）
-  aiDividerDrag.last = paintAiPaneW(aiDividerDrag.startW - dx);
+  const side = aiDividerDrag.side;
+  // 分隔条贴在 AI 面板的**朝正文那一侧**：右侧位贴左缘（向左拖 → 面板变宽），左侧位贴右缘（向右拖 → 变宽）。
+  const grow = (side === 'left') ? dx : -dx;
+  aiDividerDrag.past = grow;
+  // 朝「反方向」拖过阈值 = 想换到另一边（此时不再改宽，避免换边前把宽度拖成怪值）
+  const flipDir = (side === 'left') ? -dx : dx;
+  if (!aiDividerDrag.flipped && flipDir >= aiFlipThreshold()) {
+    aiDividerDrag.flipped = true;
+    // 立刻换边 + 重锚起点，让用户松手后能继续拖宽（手感连贯，不是「松手才发现翻了」）
+    setAiPaneSide(side === 'left' ? 'right' : 'left');
+    aiDividerDrag.side = aiPaneSideOf();
+    aiDividerDrag.startX = e.clientX || 0;
+    aiDividerDrag.startW = clampAiPaneW(settings && settings.aiPaneW);
+    aiDividerDrag.last = aiDividerDrag.startW;
+    toast('AI 面板已移到' + (aiDividerDrag.side === 'left' ? '左侧' : '右侧'));
+    if (e.preventDefault) e.preventDefault();
+    return;
+  }
+  if (aiDividerDrag.flipped) { if (e.preventDefault) e.preventDefault(); return; }
+  aiDividerDrag.last = paintAiPaneW(aiDividerDrag.startW + grow);
   if (e.preventDefault) e.preventDefault();
 }
 function onAiDividerUp() {
@@ -24047,6 +24126,8 @@ async function openTablePanel() {
   // v2.16 M5-b1 C3：展开宽恢复（settings.aiPaneW）+ 窄窗保护首判
   applyAiPaneW();
   applyAiNarrow();
+  // v3.1 批次三 REQ #14②：AI 面板位置恢复（settings.aiPaneSide；缺省回落 'right'）
+  applyAiPaneSide();
 
   try {
     templates = (await window.api.listTemplates()) || [];
