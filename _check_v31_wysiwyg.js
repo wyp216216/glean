@@ -15,7 +15,10 @@ const fs = require('fs');
 const path = require('path');
 
 const ROOT = __dirname;
-const readSrc = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
+// ★★ EOL 归一：本门禁大量按整段切片（between / split 标记区）断言。文件一旦是 CRLF，
+//    同一条切片串就再也匹配不上 → 每条断言都"通过"但什么都没验（集体假绿）。
+//    _check_eol.js 的 E2/E2b 就是盯这件事的，新门禁一律必须做。
+const readSrc = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8').replace(/\r\n/g, '\n');
 
 let pass = 0, fail = 0; const fails = []; let teeth = 0;
 function ok(cond, label, extra) {
