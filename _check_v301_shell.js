@@ -195,6 +195,25 @@ ok(/\.rail-tab\.on \{[^}]*box-shadow: inset 0 1px 0 var\(--highlight\)/.test(str
   'F7 ★ .rail-tab.on 顶边受光');
 ok(/#scene-pill \.scene-pill-btn \{[^}]*box-shadow: inset 0 1px 0 var\(--highlight\);[^}]*\}/.test(stripC(CSS)),
   'F8 ★ 场景胶囊常态顶边受光');
+// ---- F9/F10（外壳批次补漏）：.scene-pill-btn 与 .scene-pill-restore 是同族按钮 ----
+// 恢复钮本就有 focus 环 + 按压反馈，切场景钮两样都缺 → 键盘 Tab 到胶囊上看不出焦点。
+// 判据反向：先证明「恢复钮两条都在」（口径基准成立），再要求切场景钮同款。
+const CSS_CODE = stripC(CSS);
+const ruleOf = (src, sel) => (src.match(new RegExp(sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ' \\{[^}]*\\}')) || [''])[0];
+const restoreFocus = ruleOf(CSS_CODE, '.scene-pill-restore:focus-visible');
+ok(/outline: 2px solid var\(--accent\)/.test(restoreFocus) && /outline-offset: 1px/.test(restoreFocus),
+  'F9-基准 ★ .scene-pill-restore:focus-visible 有 2px accent 环 + offset 1px（同族口径基准）');
+const btnFocus = ruleOf(CSS_CODE, '.scene-pill-btn:focus-visible');
+ok(/outline: 2px solid var\(--accent\)/.test(btnFocus) && /outline-offset: 1px/.test(btnFocus),
+  'F9 ★ .scene-pill-btn:focus-visible 补上同款 2px accent 环 + offset 1px（键盘可见焦点）');
+const btnActive = ruleOf(CSS_CODE, '.scene-pill-btn:active');
+ok(/transform: scale\(0\.97\)/.test(btnActive),
+  'F10 ★ .scene-pill-btn:active 补上 scale(0.97) 按压反馈（与恢复钮同款）');
+hasTeeth('F9 胶囊 focus 环', (src) => /outline: 2px solid var\(--accent\)/.test(ruleOf(stripC(src), '.scene-pill-btn:focus-visible')),
+  CSS, CSS.replace('.scene-pill-btn:focus-visible { border-color: var(--accent); color: var(--accent); outline: 2px solid var(--accent); outline-offset: 1px; }',
+    '.scene-pill-btn:focus-visible { border-color: var(--accent); color: var(--accent); }'));
+hasTeeth('F10 胶囊按压反馈', (src) => /transform: scale\(0\.97\)/.test(ruleOf(stripC(src), '.scene-pill-btn:active')),
+  CSS, CSS.replace('.scene-pill-btn:active { transform: scale(0.97); }', '.scene-pill-btn:active { opacity: 0.9; }'));
 hasTeeth('F1 按压内阴影', (src) => /box-shadow: inset 0 1px 2px var\(--shadow\);/.test(
   (stripC(src).match(/button:active:not\(:disabled\) \{[^}]*\}/) || [''])[0]),
   CSS, CSS.replace('button:active:not(:disabled) { transform: scale(0.97); box-shadow: inset 0 1px 2px var(--shadow); }',
