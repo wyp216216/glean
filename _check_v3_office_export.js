@@ -297,8 +297,22 @@ section('E. ★ round-trip 强验收：导出产物再走自己的导入解析�
 section('F. officeOn 门控（场景关闭时入口不出现）');
 // ==========================================================================
 {
-  ok(/function isOfficeEnabled\(libId\) \{ return resolveSceneValue\(libId, 'officeOn'\) === true; \}/.test(RNC),
-    'F1 开关真源 = resolveSceneValue(libId, \'officeOn\')（唯一解析出口，不另建一套）');
+  // ★ REQ-S10 ① 口径迁移：isOfficeEnabled 不再是「自己读 officeOn」，而是 hasTool('office') 的投影。
+  //   原断言钉的是 `isOfficeEnabled(libId) { return resolveSceneValue(libId, 'officeOn') === true; }` ——
+  //   那正是本批要消灭的第二真源（tools 与 officeOn 双读会漂移）。
+  //   改为钉三层，且**保持 F1 的原本意图**（唯一解析出口，不另建一套）：
+  //     ① isOfficeEnabled 是 hasTool('office') 的投影（不是自己算）
+  //     ② hasTool → getSceneTools → resolveSceneValue 单点出口（链没断）
+  //     ③ 反证：isOfficeEnabled 体内零 resolveSceneValue / 零 'officeOn'（不许退回老写法）
+  ok(/function isOfficeEnabled\(libId\) \{ return hasTool\(libId, 'office'\); \}/.test(RNC),
+    'F1 开关真源 = hasTool(\'office\') 的投影（REQ-S10：officeOn 降为派生值，tools 是真源）');
+  ok(/function hasTool\(libId, toolKey\) \{ return getSceneTools\(libId\)\.indexOf\(toolKey\) >= 0; \}/.test(RNC)
+    || /return getSceneTools\(libId\)\.indexOf\(toolKey\) >= 0/.test(RNC),
+    'F1b hasTool 走 getSceneTools（唯一谓词，不另建一套）');
+  ok(/function getSceneTools\(libId\)[\s\S]{0,120}resolveSceneValue\(libId, 'tools'\)/.test(RNC),
+    'F1c getSceneTools 走 resolveSceneValue(\'tools\')（唯一解析出口，链未断）');
+  ok(!/function isOfficeEnabled\(libId\) \{ return resolveSceneValue\(libId, 'officeOn'\)/.test(RNC),
+    'F1d 反向钉：isOfficeEnabled 不许退回自己读 officeOn（tools/officeOn 双读必然漂移）');
   const dirGate = /if \(isOfficeEnabled\(activeLibId\)\) \{\s*addCtxItem\('导入 Office 文档…'/.test(EXPORT_REGION) ||
     /if \(isOfficeEnabled\(activeLibId\)\) \{\s*addCtxItem\('导入 Office 文档…'/.test(RNC);
   ok(dirGate, 'F2 目录右键的导入项被 officeOn 包住（false 时**不生成**，不是灰显）');
