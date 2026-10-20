@@ -3041,6 +3041,31 @@ function bootstrap() {
       diag('novel 模块挂载失败（设定卡升格/并入不可用）: ' + (err && err.message));
     }
 
+    // ---------- v3.1 批次二（REQ #12）：创作工作台卡库（cards/ 模块，8 通道）----------
+    // cards:list / get / save / remove / relAdd / relRemove / importScan / layout —— 全在模块内 register
+    // → **main.js 的 ipcMain.handle 计数保持 33**。
+    // ★★ 三条线（与模块头注释同一份）：
+    //   ① md 仍是真源：cards 表是投影 + 增量，remove 只删表行**绝不删磁盘 md**；
+    //   ② 导入不静默：importScan 只读扫盘，写表由用户确认后逐条走 save(source='import')；
+    //   ③ 关系边 FK 到 cards.id，删卡必须连带删边（否则关系图会画出指向虚空的边）。
+    // ★ migration 0002_cards.sql 由 db.js 的编号式自动发现执行，无需在此处登记版本号。
+    try {
+      const cardsMod = require('./cards/index');
+      cardsMod.register(ipcMain, {
+        activeLib,
+        findLib,
+        diag,
+        db: dbLayer,
+        // 设定册卡的解析器真主在渲染层（parseCardHeader / splitCards）；
+        // 主进程侧只有「导入扫描」需要知道一篇 md 里有哪几张卡 → 用模块内同口径的最小替身。
+        // ★ 两侧一致性由门禁 K 段用同一批 fixture 对表钉住（不一致就红，不允许各说各话）。
+        parseCards: cardsMod.parseCardsForImport,
+      });
+      diag('cards 模块已挂载（8 通道：list / get / save / remove / relAdd / relRemove / importScan / layout）');
+    } catch (err) {
+      diag('cards 模块挂载失败（创作工作台设定卡不可用）: ' + (err && err.message));
+    }
+
     // ---------- v3.0 批 10（REQ-3001/3002）：场景配置导出 / 导入（scene/ 模块，2 通道）----------
     // scene:export（写盘）与 scene:import（读文件 + 写 settings.userScenes）两条通道全在本模块内 register
     // → **main.js 的 ipcMain.handle 计数保持 33**。两条都是写动作，动作本身在注册表工具

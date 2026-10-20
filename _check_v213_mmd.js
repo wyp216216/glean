@@ -125,7 +125,16 @@ hasTeeth('D 失败回退', (src) => /err\.hidden = false/.test(src), R, R.replac
 section('E. 样式：类全套 + svg 约束 + aria-pressed 态 + 零硬编码色');
 // ============================================================
 const segStart = SS.indexOf('v2.13 · mermaid 图/码切换');
-const SEG = segStart >= 0 ? SS.slice(segStart) : '';
+// ★ 段尾必须**显式收口**，不能「切到文件尾」——
+//   「切到文件尾 + 零硬编码色」= 后来追加的任何样式段都会把这条判红（与 mermaid 无关的改动也红）。
+//   收口方式：到下一个「vX.Y ... 段头注释」或文件尾为止（本段是本批新增的最后一段时即文件尾）。
+const SEG_END_MARK = '/* ============================================================================\n   v3.1 #12：创作工作台';
+const segStop = (() => {
+  if (segStart < 0) return -1;
+  const cands = [SS.indexOf(SEG_END_MARK, segStart), SS.indexOf('\n/* =====', segStart)].filter((n) => n > segStart);
+  return cands.length ? Math.min.apply(null, cands) : -1;
+})();
+const SEG = segStart >= 0 ? SS.slice(segStart, segStop > 0 ? segStop : undefined) : '';
 ok(segStart >= 0, 'E0 定位到 mermaid 样式段');
 ['.md-mermaid-wrap', '.md-mermaid-bar', '.md-mermaid-btn', '.md-mermaid-graph', '.md-mermaid-err', 'pre.md-mermaid']
   .forEach((cls, i) => ok(SEG.indexOf(cls) >= 0, 'E' + (i + 1) + ' 含选择器 ' + cls));

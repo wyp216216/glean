@@ -89,7 +89,11 @@ const runAiBody = sliceBetween(R, 'async function runAi(kind, cmd) {', 'function
 const runAiNewDocBody = sliceBetween(R, 'async function runAiNewDoc() {', 'async function runAiDeleteDoc() {');
 const globalKeyBody = sliceBetween(R, 'document.addEventListener(\'keydown\'', 'if (e.key === \'Escape\') {\n    // 优先级');
 // CSS 新增段（M2.3b 之后）
-const SS_NEW = SS.slice(SS.indexOf('v2.13 M2.3b · AI 工具调用卡片'));
+// ★ 段尾显式收口：不能「切到文件尾」——「切到文件尾 + 零硬编码色」会让后来追加的
+//   任何样式段把这条判红（与 AI 工具卡无关的改动也红）。收到下一个段头注释为止。
+const SS_NEW_START = SS.indexOf('v2.13 M2.3b · AI 工具调用卡片');
+const SS_NEW_STOP = SS_NEW_START < 0 ? -1 : SS.indexOf('\n/* =====', SS_NEW_START);
+const SS_NEW = SS_NEW_START < 0 ? '' : SS.slice(SS_NEW_START, SS_NEW_STOP > SS_NEW_START ? SS_NEW_STOP : undefined);
 
 // ============================================================================
 section('A 事件接线（renderer.js）');

@@ -6058,3 +6058,155 @@ body.scene-switch-fade #sidebar, body.scene-switch-fade #activity-rail { animati
   color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
 .sb-prompt-copy:hover { border-color: var(--accent); }
 .sb-prompt-copy:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ============================================================================
+   v3.1 #12：创作工作台（#studio-pane）
+   ----------------------------------------------------------------------------
+   结构：固定分页条（.studio-tabs）+ 工具条（.studio-toolbar）+ 内容区（.studio-body）。
+   内容区三态共用：卡片网格 / 关系列表 / 正文入口；就地编辑区 .studio-editor 覆盖在其上。
+
+   ★ 铁律（同全站）：
+     · **零字面色值** —— 颜色一律 var(--*)，18 套主题自动跟随，不写 #fff / rgba(0,0,0,.5)；
+     · 交互态走 :hover / :focus-visible / :disabled，不靠内联样式（CSP 无 unsafe-inline）；
+     · 焦点环统一 2px var(--accent) + offset，键盘可达；
+     · 尺寸只用 px/em，不写 vh/vw 硬撑（侧栏宽度由外层 flex 决定）；
+     · transition 只动 color / background / border-color / opacity，动 transform 要给
+       reduced-motion 兜底（见本段末尾媒体查询）。
+   ============================================================================ */
+
+/* —— 分页条 —— */
+.studio-tabs { display: flex; flex-wrap: wrap; gap: 2px; padding: 4px 2px 6px;
+  border-bottom: 1px solid var(--line); margin-bottom: 6px; }
+.studio-tab { display: inline-flex; align-items: center; gap: 5px;
+  padding: 4px 10px; font-size: 12px; line-height: 1.6; cursor: pointer;
+  color: var(--text-dim); background: transparent;
+  border: 1px solid transparent; border-radius: 6px;
+  transition: color 120ms ease, background 120ms ease, border-color 120ms ease; }
+.studio-tab:hover { color: var(--text); background: var(--quote-bg); }
+.studio-tab.active { color: var(--on-accent); background: var(--accent); border-color: var(--accent); }
+.studio-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.studio-tab-n { min-width: 16px; padding: 0 4px; font-size: 11px; line-height: 16px; text-align: center;
+  color: var(--text-dim); background: var(--quote-bg); border-radius: 8px; }
+.studio-tab.active .studio-tab-n { color: var(--on-accent); background: var(--panel); }
+
+/* —— 工具条：搜索框 + 排版切换 + 新建 —— */
+.studio-toolbar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 0 2px 6px; }
+.studio-toolbar-sp { flex: 1 1 auto; }
+.studio-search { flex: 1 1 120px; min-width: 90px; padding: 4px 8px; font-size: 12px;
+  color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
+.studio-search::placeholder { color: var(--text-dim); }
+.studio-search:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.studio-mode { padding: 4px 9px; font-size: 12px; cursor: pointer;
+  color: var(--text-dim); background: transparent; border: 1px solid var(--line); border-radius: 6px; }
+.studio-mode:hover { color: var(--text); border-color: var(--accent); }
+.studio-mode.on { color: var(--on-accent); background: var(--accent); border-color: var(--accent); }
+.studio-mode:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.studio-add { padding: 4px 10px; font-size: 12px; cursor: pointer;
+  color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
+.studio-add:hover { color: var(--accent); border-color: var(--accent); }
+.studio-add:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* —— 内容区 —— */
+.studio-body { display: block; }
+.studio-cards { display: grid; gap: 6px; }
+.studio-cards.grid { grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); }
+.studio-cards.row { grid-template-columns: 1fr; }
+.studio-card { padding: 7px 9px; cursor: pointer; text-align: left;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+  transition: border-color 120ms ease, background 120ms ease; }
+.studio-card:hover { border-color: var(--accent); background: var(--quote-bg); }
+.studio-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.sc-head { display: flex; align-items: baseline; gap: 6px; }
+.sc-name { flex: 1 1 auto; min-width: 0; font-size: 13px; font-weight: 600; color: var(--text);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sc-type { flex: 0 0 auto; padding: 0 5px; font-size: 11px; line-height: 16px;
+  color: var(--text-dim); background: var(--quote-bg); border-radius: 4px; }
+.sc-line { margin-top: 3px; font-size: 12px; line-height: 1.6; color: var(--text-dim);
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.sc-alias { margin-top: 3px; font-size: 11px; line-height: 1.6; color: var(--text-dim);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sc-rel { margin-top: 3px; font-size: 11px; color: var(--text-dim); }
+
+/* —— 空态 —— */
+.studio-empty { padding: 18px 10px; text-align: center; font-size: 12px; line-height: 1.9;
+  color: var(--text-dim); }
+.studio-empty .se-t { font-size: 13px; color: var(--text); margin-bottom: 2px; }
+.studio-empty .se-d { margin-bottom: 10px; }
+
+/* —— 提示式导入条（发现 N 张未入库 md 卡） —— */
+.studio-import-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  margin: 0 0 8px; padding: 6px 9px; font-size: 12px; line-height: 1.7;
+  color: var(--text); background: var(--quote-bg);
+  border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 6px; }
+.studio-import-bar .sib-text { flex: 1 1 140px; min-width: 0; }
+.studio-import-bar .sib-go { padding: 3px 10px; font-size: 12px; cursor: pointer;
+  color: var(--on-accent); background: var(--accent); border: 1px solid var(--accent); border-radius: 5px; }
+.studio-import-bar .sib-go:disabled { cursor: progress; opacity: 0.7; }
+.studio-import-bar .sib-no { padding: 3px 8px; font-size: 12px; cursor: pointer;
+  color: var(--text-dim); background: transparent; border: 1px solid transparent; border-radius: 5px; }
+.studio-import-bar .sib-no:hover { color: var(--text); border-color: var(--line); }
+.studio-import-bar .sib-go:focus-visible,
+.studio-import-bar .sib-no:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* —— 关系图（列表形态，不用 canvas：侧栏宽度不足，列表可读性更高） —— */
+.studio-rel-list { display: flex; flex-direction: column; gap: 4px; }
+.studio-rel-tip { padding: 4px 2px 6px; font-size: 11px; line-height: 1.7; color: var(--text-dim); }
+.studio-rel-row { display: flex; align-items: center; gap: 6px; padding: 5px 8px;
+  font-size: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
+.srr-name { font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.srr-arrow { flex: 0 0 auto; color: var(--text-dim); }
+.srr-label { flex: 0 0 auto; color: var(--text-dim); font-size: 11px;
+  padding: 0 5px; line-height: 16px; background: var(--quote-bg); border-radius: 4px; }
+.srr-del { margin-left: auto; padding: 2px 7px; font-size: 11px; cursor: pointer;
+  color: var(--text-dim); background: transparent; border: 1px solid var(--line); border-radius: 5px; }
+.srr-del:hover { color: var(--accent); border-color: var(--accent); }
+.srr-del:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* —— 正文创作入口页 —— */
+.studio-writing-page { display: block; }
+.swp-tip { padding: 2px 2px 8px; font-size: 11px; line-height: 1.7; color: var(--text-dim); }
+.swp-list { display: flex; flex-direction: column; gap: 3px; }
+.swp-row { padding: 5px 8px; font-size: 12px; cursor: pointer;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
+.swp-row:hover { border-color: var(--accent); background: var(--quote-bg); }
+.swp-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.swp-name { color: var(--text); }
+.swp-rel { margin-left: 6px; font-size: 11px; color: var(--text-dim); }
+
+/* —— 就地编辑区（新建 / 编辑卡 / 加一条关系 共用） —— */
+.studio-editor { padding: 8px 9px; background: var(--panel);
+  border: 1px solid var(--accent); border-radius: 8px; }
+.se-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  padding-bottom: 6px; margin-bottom: 8px; border-bottom: 1px solid var(--line); }
+.se-title { flex: 1 1 auto; min-width: 0; font-size: 12px; font-weight: 600; color: var(--text); }
+.se-acts { display: flex; gap: 5px; flex-wrap: wrap; }
+.se-save, .se-cancel, .se-del { padding: 3px 10px; font-size: 12px; cursor: pointer; border-radius: 5px; }
+.se-save { color: var(--on-accent); background: var(--accent); border: 1px solid var(--accent); }
+.se-save:disabled { cursor: progress; opacity: 0.7; }
+.se-cancel { color: var(--text); background: var(--panel); border: 1px solid var(--line); }
+.se-cancel:hover { border-color: var(--accent); }
+.se-del { color: var(--text-dim); background: transparent; border: 1px solid var(--line); }
+.se-del:hover { color: var(--accent); border-color: var(--accent); }
+.se-save:focus-visible, .se-cancel:focus-visible,
+.se-del:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.se-form { display: flex; flex-direction: column; gap: 8px; }
+.se-field { display: flex; flex-direction: column; gap: 3px; }
+.se-field-inline { flex-direction: row; align-items: center; }
+.se-label { font-size: 11px; color: var(--text-dim); }
+.se-hint { font-size: 11px; line-height: 1.6; color: var(--text-dim); }
+.se-input, .se-textarea { width: 100%; box-sizing: border-box; padding: 4px 7px; font-size: 12px;
+  color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 5px; }
+.se-input:focus-visible, .se-textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.se-textarea { min-height: 96px; resize: vertical; line-height: 1.75;
+  font-family: inherit; }
+.se-check { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--text); cursor: pointer; }
+.se-rels { display: flex; flex-direction: column; gap: 3px; }
+.se-rel-row { display: flex; align-items: center; gap: 5px; font-size: 11px; color: var(--text-dim); }
+.serr-other { color: var(--text); }
+.serr-label { padding: 0 4px; line-height: 15px; background: var(--quote-bg); border-radius: 4px; }
+.serr-arrow { color: var(--text-dim); }
+
+/* —— 弱动效兜底：分页/卡片只残色块，不做位移 —— */
+@media (prefers-reduced-motion: reduce) {
+  .studio-tab, .studio-card { transition: none; }
+}

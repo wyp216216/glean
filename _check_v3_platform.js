@@ -381,7 +381,8 @@ async function runT31() {
     '★ C1 模块内只注册 2 条通道（scene:export / scene:import）', Object.keys(ipc.h).join(','));
   ok(countOf(codeOnly(MAIN), 'ipcMain.handle(') === 33, '★ C1 main.js ipcMain.handle 仍 33（2 条全在模块内）',
     'n=' + countOf(codeOnly(MAIN), 'ipcMain.handle('));
-  ok(countOf(PRELOAD, 'ipcRenderer.invoke') === 130, '★ C1 preload ipcRenderer.invoke = 130',
+  // ★ v3.1 批次二（REQ #12）：130 → 138（cards 模块八条桥）。意图不变：逐条暴露，无通用转发。
+  ok(countOf(PRELOAD, 'ipcRenderer.invoke') === 138, '★ C1 preload ipcRenderer.invoke = 138（130 + 8：cards 八桥）',
     'n=' + countOf(PRELOAD, 'ipcRenderer.invoke'));
   ok(/sceneExport: \(args\) => ipcRenderer\.invoke\('scene:export', args\)/.test(PRELOAD)
     && /sceneImport: \(args\) => ipcRenderer\.invoke\('scene:import', args\)/.test(PRELOAD),

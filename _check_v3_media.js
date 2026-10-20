@@ -334,8 +334,10 @@ function loadSbFrom(src) {
   // ★ 批 10（REQ-3001/3002）口径变化：128 → **130**（scene/index.js 两条桥 sceneExport / sceneImport
   //   逐条显式暴露）。本钉的**意图不变**：preload 的 invoke 计数必须与「已登记的桥」逐条对齐，
   //   新增一条就要同步这里 —— 数字变大不是放宽，而是跟着「本批真的加了几条」一起收紧。
-  ok(grepCount(PRELOAD, 'ipcRenderer.invoke') === 130,
-    'F1 \u2605\u2605\u2605 preload 的 ipcRenderer.invoke 计数 = 130（128 + 2：sceneExport / sceneImport）',
+  // ★ v3.1 批次二（REQ #12）：130 → **138**（cards/index.js 八条桥逐条显式暴露）。意图不变：计数必须与
+  //   「已登记的桥」逐条对齐，新增一条就同步这里 —— 数字变大不是放宽，是跟着真实增量一起收紧。
+  ok(grepCount(PRELOAD, 'ipcRenderer.invoke') === 138,
+    'F1 \u2605\u2605\u2605 preload 的 ipcRenderer.invoke 计数 = 138（130 + 8：cards 模块八条桥）',
     '实测=' + grepCount(PRELOAD, 'ipcRenderer.invoke'));
   const exp = ['storyboardOutputs', 'storyboardEnsureDir', 'storyboardOpenOutput'];
   ok(exp.every((n) => new RegExp('\\b' + n + ':\\s*\\(args\\)\\s*=>\\s*ipcRenderer\\.invoke\\(\'storyboard:').test(PRELOAD)),
@@ -474,7 +476,7 @@ function loadSbFrom(src) {
 
     // G17 preload 三条
     hasTeeth('F1/F2 preload 三条暴露（删掉一条 invoke 就掉到 129）',
-      (s) => grepCount(s, 'ipcRenderer.invoke') === 130
+      (s) => grepCount(s, 'ipcRenderer.invoke') === 138
         && exp.every((n) => new RegExp('\\b' + n + ':\\s*\\(args\\)\\s*=>\\s*ipcRenderer\\.invoke\\(\'storyboard:').test(s)),
       PRELOAD, repAll(PRELOAD, "storyboardOpenOutput: (args) => ipcRenderer.invoke('storyboard:openOutput', args),", ''));
 

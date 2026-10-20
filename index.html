@@ -203,6 +203,24 @@
            ③ AI 注入的**常驻数字**（R-09）在本面板顶部，由 renderWriting 填 #writing-inject-note。
            内容全 JS 生成（renderWriting）——不得往 HTML 写内容。 -->
       <div id="writing-pane" class="pane hidden"></div>
+      <!-- ============================================================
+           v3.1 批次二（REQ #12）：创作工作台（#studio-pane）—— 同级的 .pane
+           ★ 用户原话：「在点击创作模式的时候，里面有几个固定的页面，设定，然后里面分人物、
+             背景、等等，当然也有关系图，再往下就是正文创作」。
+           ★ 结构 = 顶部**固定分页条**（人物 / 势力 / 地点 / 物品 / 体系 / 事件 / 关系图 / 正文创作）
+             + 下方内容区（列表 / 卡片网格 / 关系图 / 正文入口）。
+           ★ 与既有 #writing-pane（写作台）的关系：写作台是「本章提到谁」的**侧栏速查**，
+             本面板是「整个作品有哪些设定」的**管理台**。两者共用同一份 cards 数据，
+             但职责不重叠 —— 不合并、不互相顶替（合并会把「边写边查」压成「跳走管理」）。
+           ★ 数据真源 = SQLite cards / card_relations（cards/index.js 8 通道）；
+             md 文件仍是真源，本面板改的是表的投影，**不静默改写 md**。
+           ★ 内容全 JS 生成（renderStudio）——不得往 HTML 写内容。
+           ============================================================ -->
+      <div id="studio-pane" class="pane hidden">
+        <div id="studio-tabs" class="studio-tabs" role="tablist" aria-label="创作工作台分页"></div>
+        <div id="studio-toolbar" class="studio-toolbar"></div>
+        <div id="studio-body" class="studio-body"></div>
+      </div>
       <!-- v2.18 M2：T2「搜索」标签的**全库搜索面板**——与 #tree/#list/#todo-pane **同级**（同一父容器
            #sidebar），复用 .pane 显隐族。显隐唯一真源 = applySideTab()（按 settings.sideTab 互斥：
            搜索档显本面板、隐 T1 内容；互斥而非叠加，提案 §R3 L5）。

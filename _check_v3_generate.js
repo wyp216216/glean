@@ -193,8 +193,8 @@ async function waitFor(fn, ms) {
     (rb.match(/summary: '([^']*)'/) || ['', ''])[1]);
   ok(grepCount(MAIN, 'ipcMain.handle(') === 33,
     'A6 \u2605\u2605\u2605 main.js 的 ipcMain.handle( 仍 33（本批一条通道都不新开）', '实测=' + grepCount(MAIN, 'ipcMain.handle('));
-  ok(grepCount(PRELOAD, 'ipcRenderer.invoke') === 130,
-    'A7 \u2605\u2605\u2605 preload 的 ipcRenderer.invoke 仍 130（批 10 起 +2；本批生成动作不走新桥）', '实测=' + grepCount(PRELOAD, 'ipcRenderer.invoke'));
+  ok(grepCount(PRELOAD, 'ipcRenderer.invoke') === 138,
+    'A7 \u2605\u2605\u2605 preload 的 ipcRenderer.invoke 仍 138（批 10 起 +2；v3.1 批二 cards 模块 +8；本批生成动作不走新桥）', '实测=' + grepCount(PRELOAD, 'ipcRenderer.invoke'));
 
   /* ==========================================================================
    * B. danger 档真值（切片实跑 + 端到端两次审批）
@@ -538,10 +538,10 @@ async function waitFor(fn, ms) {
         "cost.textContent = '成本：';"));
 
     // G16 preload 闭集 + 计数
-    hasTeeth('F8/A7 preload 桥闭集三条 + invoke 130（偷偷加一条 bridge 就翻红）',
+    hasTeeth('F8/A7 preload 桥闭集三条 + invoke 138（偷偷加一条 bridge 就翻红）',
       (s) => {
         const keys = (codeOnly(s).match(/^\s*storyboard[A-Za-z0-9]*:/gm) || []).map((x) => x.trim().replace(':', '')).sort();
-        return grepCount(s, 'ipcRenderer.invoke') === 130
+        return grepCount(s, 'ipcRenderer.invoke') === 138
           && JSON.stringify(keys) === JSON.stringify(['storyboardEnsureDir', 'storyboardOpenOutput', 'storyboardOutputs']);
       },
       PRELOAD, repAll(PRELOAD, "storyboardEnsureDir: (args) => ipcRenderer.invoke('storyboard:ensureDir', args),", ''));

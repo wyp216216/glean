@@ -223,8 +223,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     'inListPaneView() 单处定义（列表指示条 / 日期过滤 / 全文搜索 / prev-next 四处共用，不各写一遍）');
   ok((R.match(/inListPaneView\(\)/g) || []).length >= 5,
     'inListPaneView() 调用点 ≥5', 'n=' + (R.match(/inListPaneView\(\)/g) || []).length);
-  ok(/\['list', 'diary', 'note', 'meeting', 'todo', 'outline', 'cardwall', 'rel', 'writing'\]\.includes\(settings\.sidebarView\)/.test(R),
-    '启动恢复支持**九**值（settings.sidebarView 直接容纳新值，无需迁移；批 6a 加 outline / cardwall，批 6b 加 rel，批 6c 加 writing）');
+  ok(/\['list', 'diary', 'note', 'meeting', 'todo', 'outline', 'cardwall', 'rel', 'writing', 'studio'\]\.includes\(settings\.sidebarView\)/.test(R),
+    '启动恢复支持**十**值（settings.sidebarView 直接容纳新值，无需迁移；批 6a 加 outline / cardwall，批 6b 加 rel，批 6c 加 writing，v3.1 #12 加 studio）');
   ok(/if \(v === 'note' \|\| v === 'meeting'\) \{[\s\S]{0,220}?currentType = d\.label; setTagMemory\(currentType\);/.test(sv),
     '★ 进 note / meeting 视图时把 currentType 对齐到该类型标签（否则启动恢复时列表会空）');
   ok(/const prev = view;[\s\S]{0,200}?view = v;/.test(sv)
@@ -1508,7 +1508,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   dbLayer.destroyAndRebuild(path.join(udPath, 'glean.db'));
   ok(!fs.existsSync(path.join(udPath, 'glean.db')), '场景②删库成功');
   const re = dbLayer.openDb({ dbPath: path.join(udPath, 'glean.db') });
-  ok(!!re && dbLayer.getStatus().schemaVersion === 1, '场景②删库后自动重建（schemaVersion=1）');
+  // ★ 口径变化：v3.1 批次二加 db/migrations/0002_cards.sql（创作工作台三表），
+  //   重建后 user_version / schema_meta 应为 **2**。断言强度不减（仍是「恰好等于最新迁移号」），
+  //   只把期望值跟着迁移链走 —— 别改成 >=1（那就变成「只要不是 0 都算过」，牙就没了）。
+  ok(!!re && dbLayer.getStatus().schemaVersion === 2, '场景②删库后自动重建（schemaVersion=2，最新迁移 0002_cards）',
+    'n=' + (dbLayer.getStatus() && dbLayer.getStatus().schemaVersion));
   ok(dbLayer.get('SELECT COUNT(*) AS c FROM documents').c === 0, '重建后索引为空（md 是真源，重扫即恢复）');
 
   // 场景：DB 全不可用时 stats 通道返 INDEX_UNAVAILABLE（前端画空图）

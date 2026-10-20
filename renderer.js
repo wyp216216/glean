@@ -3746,6 +3746,670 @@ function scheduleWritingSync() {
 }
 try { editorEl.addEventListener('input', () => { scheduleWritingSync(); }); } catch (_) { }
 /* V3_WRITING_UI_END */
+/* V3_STUDIO_BEGIN */
+// ===== v3.1 批次二（REQ #12）：创作工作台 =====
+// 用户原话：「设定卡…交互不怎么样…使用页面交互，数据存储到 sq 里…点击创作模式的时候，
+//   里面有几个固定的页面，设定，然后里面分人物、背景等等，当然也有关系图，再往下就是正文创作」
+//
+// 【与既有三个视图的分工，先说清，免得后人以为重复建设】
+//   · #writing-pane（v3.0 批 6c 写作台）= 「**这一章**提到了谁」的侧栏速查，边写边看；
+//   · #rel-pane（v3.0 批 6b 关系图）   = 只读的图谱视图，数据从 md 双链扫出来；
+//   · **#studio-pane（本节）**          = 「**整个作品**有哪些设定」的管理台：新建 / 编辑 / 删除 / 连关系。
+//   三者共用同一份 cards 数据（本节起为 SQLite 真源），职责不重叠，**不合并**：
+//   合并会把「边写边查」压成「跳走管理」——用户抱怨的正是「跳走」。
+//
+// 【固定分页】SEG 里 6 个设定类页 + 关系图 + 正文创作，顺序固定（用户明确要「固定的页面」）。
+//   分页顺序与可用性由 workbench_layout 记住（cards:layout），跨重启保持。
+//
+// 【md 仍是真源】
+//   · 工作台改的是 cards 表的投影，**不静默改写 md**；
+//   · 老库里已有的 md 卡走「提示式导入」：顶部出现一条「发现 N 张未入库的设定卡 → 导入」，
+//     用户点了才写表（source='import'），不点就一直是提示，永不自动动数据；
+//   · 「删除卡」只删表行，**绝不删磁盘 md**（删文件走树右键那条有确认的路）。
+/* V3_STUDIO_BEGIN */
+const studioPaneEl = el('studio-pane');
+const studioTabsEl = el('studio-tabs');
+const studioToolbarEl = el('studio-toolbar');
+const studioBodyEl = el('studio-body');
+
+// 固定分页定义（★ 单一真源：分页条 / 空态文案 / 新建默认类型都从这里取）
+const STUDIO_PAGES = [
+  { key: 'character', label: '人物', type: 'character', icon: 'user', hint: '出场的人物：主角、配角、反派' },
+  { key: 'faction', label: '势力', type: 'faction', icon: 'flag', hint: '门派、家族、阵营、组织' },
+  { key: 'place', label: '地点', type: 'place', icon: 'pin', hint: '城市、建筑、地形、场景' },
+  { key: 'item', label: '物品', type: 'item', icon: 'box', hint: '法器、兵器、关键道具' },
+  { key: 'system', label: '体系', type: 'system', icon: 'gear', hint: '力量体系、社会制度、规则' },
+  { key: 'event', label: '事件', type: 'event', icon: 'clock', hint: '历史大事、关键转折' },
+  { key: 'rel', label: '关系图', type: '', icon: 'share', hint: '人物之间的关系网' },
+  { key: 'writing', label: '正文创作', type: '', icon: 'file', hint: '进入章节正文的创作' },
+];
+// 本库工作台态（内存 + workbench_layout 持久化）
+let studioState = {
+  page: 'character',
+  cards: [],            // 当前页的卡
+  allCards: [],         // 全库卡（关系图 / 下拉选端点用）
+  layout: { pages: '', activePage: 'character', viewMode: 'grid' },
+  keyword: '',
+  loading: false,
+  pendingImport: 0,     // 发现多少张未入库的 md 卡（0 = 不显示提示条）
+  loadedLib: '',
+};
+function studioPageDef(key) {
+  return STUDIO_PAGES.find((p) => p.key === key) || STUDIO_PAGES[0];
+}
+// 按类型池给「新建」按钮的文字（用户在这个分页上点新建，显然是要建这一类的卡）
+function studioTypeLabel(t) {
+  const d = cardTypeDef(t);
+  return (d && d.label) || '其他';
+}
+
+/** 拉全库卡 + 当前页卡 + 布局（进视图 / 切页 / 改完数据都走它，单一入口） */
+async function loadStudio(opts) {
+  if (!studioPaneEl) return;
+  const o = opts || {};
+  const libId = activeLibId || '';
+  if (!libId) { studioState.cards = []; studioState.allCards = []; renderStudio(); return; }
+  if (studioState.loading) return;
+  studioState.loading = true;
+  try {
+    // ① 布局（首次进来才拉，避免每次切页都往返）
+    if (o.reloadLayout || studioState.loadedLib !== libId) {
+      try {
+        const lr = await window.api.cardsLayout({ libId: libId });
+        if (lr && lr.ok && lr.data && lr.data.layout) {
+          studioState.layout = lr.data.layout;
+          // 布局里记住的当前页优先（但只在「主动进视图」时用；切页时不覆盖用户刚点的）
+          if (o.reloadLayout && lr.data.layout.activePage) studioState.page = lr.data.layout.activePage;
+        }
+      } catch (_) { }
+    }
+    // ② 全库卡（关系图 / 选端点要）
+    const all = await window.api.cardsList({ libId: libId });
+    studioState.allCards = (all && all.ok && all.data && Array.isArray(all.data.cards)) ? all.data.cards : [];
+    // ③ 当前页卡（类型页按类型取；关系图 / 正文页不需要）
+    const pd = studioPageDef(studioState.page);
+    if (pd.type) {
+      const r = await window.api.cardsList({ libId: libId, typeKey: pd.type, keyword: studioState.keyword || '' });
+      studioState.cards = (r && r.ok && r.data && Array.isArray(r.data.cards)) ? r.data.cards : [];
+    } else {
+      studioState.cards = studioState.allCards.slice();
+    }
+    studioState.loadedLib = libId;
+    // ④ 背景扫一次「未入库的 md 卡」（只读；失败静默，不打断工作台）
+    try {
+      const ir = await window.api.cardsImportScan({ libId: libId });
+      studioState.pendingImport = (ir && ir.ok && ir.data && ir.data.total) || 0;
+    } catch (_) { studioState.pendingImport = 0; }
+  } catch (err) {
+    reportDiag('studio', (err && err.message) || String(err));
+    toast('读取设定卡失败：' + ((err && err.message) || '未知原因'), true);
+  } finally {
+    studioState.loading = false;
+  }
+  renderStudio();
+}
+
+/** 记一次布局（切页 / 换视图模式）—— 失败不打断，只 diag */
+function saveStudioLayout(patch) {
+  const libId = activeLibId || '';
+  if (!libId) return;
+  const next = Object.assign({}, studioState.layout, patch || {});
+  studioState.layout = next;
+  try {
+    window.api.cardsLayout({
+      libId: libId,
+      pages: next.pages || '',
+      activePage: next.activePage || 'character',
+      viewMode: next.viewMode || 'grid',
+    }).catch(() => { });
+  } catch (_) { }
+}
+
+// ---------- 渲染 ----------
+function studioEl(tag, cls, text) {
+  const d = document.createElement(tag);
+  if (cls) d.className = cls;
+  if (text != null) d.textContent = text;
+  return d;
+}
+
+/** 顶部固定分页条（唯一真源 = STUDIO_PAGES） */
+function renderStudioTabs() {
+  if (!studioTabsEl) return;
+  studioTabsEl.innerHTML = '';
+  for (const p of STUDIO_PAGES) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'studio-tab' + (studioState.page === p.key ? ' active' : '');
+    b.dataset.page = p.key;
+    b.setAttribute('role', 'tab');
+    b.setAttribute('aria-selected', studioState.page === p.key ? 'true' : 'false');
+    b.title = p.hint;
+    b.textContent = p.label;
+    // 类型页在标签上挂数量（关系图 / 正文页没有「条数」概念，不挂）
+    if (p.type) {
+      const n = studioState.allCards.filter((c) => c.typeKey === p.type).length;
+      if (n) {
+        const badge = studioEl('span', 'studio-tab-n', String(n));
+        b.appendChild(badge);
+      }
+    }
+    b.addEventListener('click', () => {
+      if (studioState.page === p.key) return;
+      studioState.page = p.key;
+      studioState.keyword = '';
+      saveStudioLayout({ activePage: p.key });
+      loadStudio({});
+    });
+    studioTabsEl.appendChild(b);
+  }
+}
+
+/** 工具条：搜索 / 新建 / 视图模式 /（关系图页：加关系）*/
+function renderStudioToolbar() {
+  if (!studioToolbarEl) return;
+  studioToolbarEl.innerHTML = '';
+  const pd = studioPageDef(studioState.page);
+  // ① 搜索（只在类型页有意义）
+  if (pd.type) {
+    const inp = document.createElement('input');
+    inp.type = 'text';
+    inp.className = 'studio-search';
+    inp.id = 'studio-search';
+    inp.placeholder = '在「' + pd.label + '」里搜…';
+    inp.value = studioState.keyword || '';
+    let timer = null;
+    inp.addEventListener('input', () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        studioState.keyword = inp.value.trim();
+        loadStudio({});
+      }, 200);
+    });
+    studioToolbarEl.appendChild(inp);
+  }
+  const sp = studioEl('span', 'studio-toolbar-sp');
+  studioToolbarEl.appendChild(sp);
+  // ② 视图模式（网格 / 列表）
+  if (pd.type) {
+    for (const m of [{ k: 'grid', t: '卡片' }, { k: 'list', t: '列表' }]) {
+      const b = studioEl('button', 'studio-mode' + (studioState.layout.viewMode === m.k ? ' on' : ''), m.t);
+      b.type = 'button';
+      b.dataset.mode = m.k;
+      b.title = m.k === 'grid' ? '按卡片网格看' : '按紧凑列表看';
+      b.addEventListener('click', () => {
+        studioState.layout.viewMode = m.k;
+        saveStudioLayout({ viewMode: m.k });
+        renderStudio();
+      });
+      studioToolbarEl.appendChild(b);
+    }
+    // ③ 新建
+    const add = studioEl('button', 'studio-add', '＋ 新建' + pd.label);
+    add.type = 'button';
+    add.id = 'studio-add';
+    add.title = '新建一张「' + pd.label + '」设定卡';
+    add.addEventListener('click', () => openStudioCardEditor(null, pd.type));
+    studioToolbarEl.appendChild(add);
+  } else if (pd.key === 'rel') {
+    const add = studioEl('button', 'studio-add', '＋ 加一条关系');
+    add.type = 'button';
+    add.id = 'studio-rel-add';
+    add.title = '选两张卡，连一条关系（师徒 / 宿敌 / 隶属…）';
+    add.addEventListener('click', () => openStudioRelEditor());
+    studioToolbarEl.appendChild(add);
+  } else if (pd.key === 'writing') {
+    const go = studioEl('button', 'studio-add', '去写作台');
+    go.type = 'button';
+    go.id = 'studio-goto-writing';
+    go.title = '写作台按「本章提到谁」列设定，边写边查';
+    go.addEventListener('click', () => setView('writing'));
+    studioToolbarEl.appendChild(go);
+  }
+}
+
+/** 导入提示条（只在「发现未入库的 md 卡」时出现；用户不点就永远不动数据）*/
+function renderStudioImportBar() {
+  if (!studioBodyEl || !studioState.pendingImport) return;
+  const bar = studioEl('div', 'studio-import-bar');
+  bar.id = 'studio-import-bar';
+  const txt = studioEl('span', 'sib-text',
+    '发现 ' + studioState.pendingImport + ' 张设定卡还在 Markdown 里、尚未进工作台');
+  bar.appendChild(txt);
+  const yes = studioEl('button', 'sib-go', '导入到工作台');
+  yes.type = 'button';
+  yes.title = '把已有的 md 设定卡读进工作台（md 文件不会被改动）';
+  yes.addEventListener('click', () => {
+    pendingTick(yes, () => doStudioImport(), { doneMs: 900, errText: '导入失败' });
+  });
+  bar.appendChild(yes);
+  const no = studioEl('button', 'sib-no', '先不用');
+  no.type = 'button';
+  no.title = '这次不导入（md 卡保持原样，随时可以回来导入）';
+  no.addEventListener('click', () => { studioState.pendingImport = 0; renderStudio(); });
+  bar.appendChild(no);
+  studioBodyEl.appendChild(bar);
+}
+
+/** 真正导入：逐张走 cards:save(source='import') —— 只写表，不碰 md */
+async function doStudioImport() {
+  const libId = activeLibId || '';
+  if (!libId) throw new Error('没有选中的库');
+  const ir = await window.api.cardsImportScan({ libId: libId });
+  const groups = (ir && ir.ok && ir.data && Array.isArray(ir.data.groups)) ? ir.data.groups : [];
+  if (!groups.length) { studioState.pendingImport = 0; renderStudio(); return 0; }
+  let okN = 0, dupN = 0, failN = 0;
+  for (const g of groups) {
+    try {
+      const r = await window.api.cardsSave({
+        libId: libId, rel: g.rel, typeKey: g.typeKey, name: g.name,
+        aliases: g.aliases, oneLine: g.oneLine, body: g.body, source: 'import',
+      });
+      if (r && r.ok) okN++;
+      else if (/重复/.test(String((r && r.message) || ''))) dupN++;
+      else failN++;
+    } catch (_) { failN++; }
+  }
+  studioState.pendingImport = 0;
+  await loadStudio({});
+  toast('已导入 ' + okN + ' 张设定卡'
+    + (dupN ? '（' + dupN + ' 张重名已跳过）' : '')
+    + (failN ? '（' + failN + ' 张失败）' : ''));
+  return okN;
+}
+
+/** 一张卡的卡片 / 行 */
+function renderStudioCard(c, mode) {
+  const it = studioEl(mode === 'grid' ? 'div' : 'div', 'studio-card' + (mode === 'grid' ? ' grid' : ' row'));
+  it.dataset.id = String(c.id);
+  it.setAttribute('role', 'button');
+  it.tabIndex = 0;
+  const head = studioEl('div', 'sc-head');
+  const nm = studioEl('div', 'sc-name', c.name);
+  head.appendChild(nm);
+  const tag = studioEl('span', 'sc-type', studioTypeLabel(c.typeKey));
+  head.appendChild(tag);
+  it.appendChild(head);
+  if (c.oneLine) it.appendChild(studioEl('div', 'sc-line', c.oneLine));
+  if (c.aliases && c.aliases.length) {
+    it.appendChild(studioEl('div', 'sc-alias', '别名：' + c.aliases.join(' / ')));
+  }
+  // 关系数（get 里带；列表里没有就跳过 —— 列表不做 N+1 查询）
+  if (c.relCount != null) it.appendChild(studioEl('div', 'sc-rel', c.relCount + ' 条关系'));
+  const open = () => openStudioCardEditor(c.id, c.typeKey);
+  it.addEventListener('click', open);
+  it.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); open(); } });
+  return it;
+}
+
+/** 卡片 / 空态 / 关系图 / 正文页 —— 主体渲染 */
+function renderStudioBody() {
+  if (!studioBodyEl) return;
+  studioBodyEl.innerHTML = '';
+  renderStudioImportBar();
+  const pd = studioPageDef(studioState.page);
+
+  if (pd.key === 'rel') { renderStudioRelations(); return; }
+  if (pd.key === 'writing') { renderStudioWritingPage(); return; }
+
+  if (!activeLibId) {
+    studioBodyEl.appendChild(studioEl('div', 'studio-empty', '先在左侧选一个文档库，再进创作工作台。'));
+    return;
+  }
+  if (!studioState.cards.length) {
+    const box = studioEl('div', 'studio-empty');
+    box.appendChild(studioEl('div', 'se-t', studioState.keyword
+      ? '「' + studioState.keyword + '」在「' + pd.label + '」里没有匹配'
+      : '还没有「' + pd.label + '」设定卡'));
+    box.appendChild(studioEl('div', 'se-d', pd.hint));
+    if (!studioState.keyword) {
+      const b = studioEl('button', 'studio-add', '＋ 新建第一张' + pd.label);
+      b.type = 'button';
+      b.addEventListener('click', () => openStudioCardEditor(null, pd.type));
+      box.appendChild(b);
+    }
+    studioBodyEl.appendChild(box);
+    return;
+  }
+  const mode = studioState.layout.viewMode === 'grid' ? 'grid' : 'list';
+  const wrap = studioEl('div', 'studio-cards ' + mode);
+  for (const c of studioState.cards) wrap.appendChild(renderStudioCard(c, mode));
+  studioBodyEl.appendChild(wrap);
+}
+
+/** 关系图页：列出所有边（点一条能删）+ 一句「怎么连」 */
+function renderStudioRelations() {
+  if (!studioBodyEl) return;
+  const libId = activeLibId || '';
+  if (!libId) { studioBodyEl.appendChild(studioEl('div', 'studio-empty', '先在左侧选一个文档库。')); return; }
+  const byId = {};
+  for (const c of studioState.allCards) byId[c.id] = c;
+  // 边没有 list 通道（关系只挂在单卡 get 上）→ 这里用 allCards 逐张 get 会 N+1。
+  //   ★ 取巧但正确的做法：只拉「有卡的那些卡」的关系，用一次 get 汇总成本高 →
+  //     本页对 20 张以内的库直接逐张 get（小库是绝大多数情况）；超过 20 张给一句提示，
+  //     引导用户从卡片详情里看关系（详情页永远准确）。
+  const wrap = studioEl('div', 'studio-rel-list');
+  if (studioState.allCards.length > 20) {
+    wrap.appendChild(studioEl('div', 'studio-empty',
+      '这个库有 ' + studioState.allCards.length + ' 张卡，关系太多不适合在这里平铺。'
+      + '打开某张卡的详情，就能看到它连出去 / 连进来的每一条关系。'));
+  }
+  const tip = studioEl('div', 'studio-rel-tip',
+    '一条关系 = 从一张卡连到另一张卡。「师徒」这类单向的连一次就够；'
+    + '「互怼」这类对称的，把方向勾成双向即可。');
+  wrap.appendChild(tip);
+  if (!studioState.allCards.length) {
+    wrap.appendChild(studioEl('div', 'studio-empty', '还没有任何设定卡 —— 先去「人物」「地点」等分页建几张，再来连关系。'));
+    studioBodyEl.appendChild(wrap);
+    return;
+  }
+  studioBodyEl.appendChild(wrap);
+  // 逐张 get 汇总（≤20 张时才做）
+  if (studioState.allCards.length > 20) return;
+  (async () => {
+    const seen = {};
+    for (const c of studioState.allCards) {
+      let rs = [];
+      try {
+        const r = await window.api.cardsGet({ libId: libId, id: c.id });
+        rs = (r && r.ok && r.data && Array.isArray(r.data.relations)) ? r.data.relations : [];
+      } catch (_) { rs = []; }
+      for (const rel of rs) {
+        if (seen[rel.id]) continue;
+        seen[rel.id] = true;
+        wrap.appendChild(renderStudioRelRow(rel, byId));
+      }
+    }
+    if (!Object.keys(seen).length) {
+      wrap.appendChild(studioEl('div', 'studio-empty', '还没有连过关系。点右上「＋ 加一条关系」开始。'));
+    }
+  })();
+}
+function renderStudioRelRow(rel, byId) {
+  const row = studioEl('div', 'studio-rel-row');
+  row.dataset.id = String(rel.id);
+  const a = byId[rel.fromId], b = byId[rel.toId];
+  const from = studioEl('span', 'srr-name', (a && a.name) || rel.fromName || '?');
+  const arrow = studioEl('span', 'srr-arrow', rel.directed ? ' → ' : ' ↔ ');
+  const to = studioEl('span', 'srr-name', (b && b.name) || rel.toName || '?');
+  const lab = studioEl('span', 'srr-label', rel.label || '（未命名关系）');
+  row.appendChild(from); row.appendChild(lab); row.appendChild(arrow); row.appendChild(to);
+  const del = studioEl('button', 'srr-del', '删除');
+  del.type = 'button';
+  del.title = '删掉这条关系（两张卡本身都还在）';
+  del.addEventListener('click', async () => {
+    const ok = await askConfirm('删除这条关系？',
+      '「' + ((a && a.name) || '?') + ' ' + (rel.label || '') + ' ' + ((b && b.name) || '?') + '」这条关系会被删掉。两张卡本身不受影响。',
+      '删除');
+    if (!ok) return;
+    try {
+      const r = await window.api.cardsRelRemove({ libId: activeLibId, id: rel.id });
+      if (r && r.ok) { row.remove(); toast('已删除关系'); }
+      else toast('删除失败：' + ((r && r.message) || '未知原因'), true);
+    } catch (err) { toast('删除失败：' + ((err && err.message) || '未知原因'), true); }
+  });
+  row.appendChild(del);
+  return row;
+}
+
+/** 正文创作页：本库章节一览（点一片进编辑器）+ 一句引导 */
+function renderStudioWritingPage() {
+  const wrap = studioEl('div', 'studio-writing-page');
+  wrap.appendChild(studioEl('div', 'swp-tip',
+    '设定是「有哪些人、哪些地方」，正文是「他们发生了什么」。这一页列本库的章节，点一片就开始写；'
+    + '写作台的侧栏会跟着正文，实时告诉你这一章提到了谁。'));
+  const chapters = (typeof flatFiles !== 'undefined' ? flatFiles : [])
+    .filter((f) => /\.md$/i.test(String(f.rel || '')) && !/^设定\//.test(String(f.rel || '')));
+  if (!chapters.length) {
+    wrap.appendChild(studioEl('div', 'studio-empty', '本库还没有正文文件。'));
+    const b = studioEl('button', 'studio-add', '＋ 新建一章');
+    b.type = 'button';
+    b.addEventListener('click', () => { const x = el('btn-new-file'); if (x) x.click(); });
+    wrap.appendChild(b);
+    studioBodyEl.appendChild(wrap);
+    return;
+  }
+  const list = studioEl('div', 'swp-list');
+  for (const f of chapters.slice(0, 200)) {
+    const row = studioEl('div', 'swp-row' + (f.rel === currentRel ? ' active' : ''));
+    row.setAttribute('role', 'button');
+    row.tabIndex = 0;
+    row.appendChild(studioEl('span', 'swp-name', f.title || f.rel));
+    row.appendChild(studioEl('span', 'swp-rel', f.rel));
+    const go = () => openFile(f.rel);
+    row.addEventListener('click', go);
+    row.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); go(); } });
+    list.appendChild(row);
+  }
+  wrap.appendChild(list);
+  studioBodyEl.appendChild(wrap);
+}
+
+/** 主渲染（唯一入口，所有改动都回到这里） */
+function renderStudio() {
+  if (!studioPaneEl) return;
+  renderStudioTabs();
+  renderStudioToolbar();
+  renderStudioBody();
+}
+
+// ---------- 卡片编辑器（页面交互，不是弹层） ----------
+// ★ 用户明确要「使用页面交互」。所以新建 / 编辑卡都不弹窗，而是在工作台里**就地展开一个编辑区**，
+//   顶部保留分页条（用户随时能切走），编辑区带「保存 / 取消 / 删除」。
+//   这比弹层的好处：不会挡住在另一分页上要找的东西，也不会因为误点遮罩丢掉已填内容。
+let studioEditState = null; // { id, typeKey, fields, body, rel } | null
+
+function openStudioCardEditor(id, typeKey) {
+  if (!studioBodyEl) return;
+  studioEditState = { id: id || 0, typeKey: cardTypeDef(typeKey).key };
+  if (id) {
+    window.api.cardsGet({ libId: activeLibId, id: id }).then((r) => {
+      if (!r || !r.ok || !r.data || !r.data.card) { toast('卡片不存在', true); return; }
+      const c = r.data.card;
+      studioEditState = { id: c.id, typeKey: c.typeKey, card: c, relations: r.data.relations || [] };
+      renderStudioEditor();
+    }).catch(() => { toast('读取卡片失败', true); });
+  } else {
+    renderStudioEditor();
+  }
+}
+
+function renderStudioEditor() {
+  if (!studioBodyEl || !studioEditState) return;
+  studioBodyEl.innerHTML = '';
+  const st = studioEditState;
+  const isNew = !st.id;
+  const c = st.card || { typeKey: st.typeKey, name: '', aliases: [], oneLine: '', fields: {}, body: '' };
+  const edit = studioEl('div', 'studio-editor');
+  edit.id = 'studio-editor';
+
+  const bar = studioEl('div', 'se-bar');
+  bar.appendChild(studioEl('span', 'se-title', (isNew ? '新建' : '编辑') + '「' + studioTypeLabel(c.typeKey) + '」'));
+  const acts = studioEl('span', 'se-acts');
+  const btnSave = studioEl('button', 'se-save', '保存');
+  btnSave.type = 'button'; btnSave.id = 'studio-save';
+  const btnCancel = studioEl('button', 'se-cancel', '取消');
+  btnCancel.type = 'button';
+  acts.appendChild(btnCancel);
+  acts.appendChild(btnSave);
+  if (!isNew) {
+    const btnDel = studioEl('button', 'se-del', '删除这张卡');
+    btnDel.type = 'button';
+    btnDel.title = '只删工作台里的这张卡，磁盘上的 md 文件不会被删';
+    btnDel.addEventListener('click', async () => {
+      const yes = await askConfirm('从工作台删除「' + (c.name || '') + '」？',
+        '只会删掉工作台里的这张卡和它的关系。磁盘上的 Markdown 文件不会被删除。', '删除');
+      if (!yes) return;
+      try {
+        const r = await window.api.cardsRemove({ libId: activeLibId, id: c.id });
+        if (r && r.ok) { toast('已从工作台删除（md 文件保留）'); studioEditState = null; await loadStudio({}); }
+        else toast('删除失败：' + ((r && r.message) || '未知原因'), true);
+      } catch (err) { toast('删除失败：' + ((err && err.message) || '未知原因'), true); }
+    });
+    acts.appendChild(btnDel);
+  }
+  bar.appendChild(acts);
+  edit.appendChild(bar);
+
+  // 表单字段
+  const form = studioEl('div', 'se-form');
+  const mkField = (label, node, hint) => {
+    const f = studioEl('div', 'se-field');
+    f.appendChild(studioEl('label', 'se-label', label));
+    f.appendChild(node);
+    if (hint) f.appendChild(studioEl('div', 'se-hint', hint));
+    form.appendChild(f);
+    return node;
+  };
+  const inpName = document.createElement('input');
+  inpName.type = 'text'; inpName.id = 'studio-f-name'; inpName.className = 'se-input';
+  inpName.value = c.name || '';
+  mkField('卡名', inpName, '同一个库里卡名不能重复（关系图靠名字对上）');
+
+  const inpAlias = document.createElement('input');
+  inpAlias.type = 'text'; inpAlias.id = 'studio-f-alias'; inpAlias.className = 'se-input';
+  inpAlias.value = (c.aliases || []).join('、');
+  mkField('别名', inpAlias, '正文里换个叫法也能认出是这张卡，用顿号隔开');
+
+  const inpLine = document.createElement('input');
+  inpLine.type = 'text'; inpLine.id = 'studio-f-line'; inpLine.className = 'se-input';
+  inpLine.value = c.oneLine || '';
+  mkField('一句话', inpLine, '列表和关系图上显示的短介绍');
+
+  const taBody = document.createElement('textarea');
+  taBody.id = 'studio-f-body'; taBody.className = 'se-textarea';
+  taBody.rows = 10;
+  taBody.value = c.body || '';
+  taBody.placeholder = '详细设定：外貌 / 性格 / 经历 / 说话方式…';
+  mkField('详细设定', taBody, '支持 Markdown；这段内容会作为卡片的正文');
+
+  // 关系区（只在编辑已有卡时出现）
+  if (!isNew && Array.isArray(st.relations) && st.relations.length) {
+    const relBox = studioEl('div', 'se-rels');
+    relBox.appendChild(studioEl('div', 'se-label', '关系（' + st.relations.length + ' 条）'));
+    for (const r of st.relations) {
+      const row = studioEl('div', 'se-rel-row');
+      const other = r.dir === 'out' ? r.toName : r.fromName;
+      const arrow = r.directed ? (r.dir === 'out' ? ' → ' : ' ← ') : ' ↔ ';
+      row.appendChild(studioEl('span', 'serr-label', r.label || '（未命名）'));
+      row.appendChild(studioEl('span', 'serr-arrow', arrow));
+      row.appendChild(studioEl('span', 'serr-other', other || '?'));
+      relBox.appendChild(row);
+    }
+    form.appendChild(relBox);
+  }
+  edit.appendChild(form);
+  studioBodyEl.appendChild(edit);
+
+  // 保存
+  btnSave.addEventListener('click', () => {
+    pendingTick(btnSave, async () => {
+      const name = String(inpName.value || '').trim();
+      if (!name) { toast('卡名不能为空', true); throw new Error('卡名不能为空'); }
+      const payload = {
+        libId: activeLibId,
+        id: st.id || undefined,
+        typeKey: c.typeKey,
+        name: name,
+        aliases: inpAlias.value,
+        oneLine: inpLine.value,
+        body: taBody.value,
+        rel: (c && c.rel) || '',
+        fields: (c && c.fields) || {},
+      };
+      const r = await window.api.cardsSave(payload);
+      if (!r || !r.ok) throw new Error((r && r.message) || '保存失败');
+      studioEditState = null;
+      await loadStudio({});
+      toast(st.id ? '已保存修改' : '已新建「' + name + '」');
+      return r.data;
+    }, { errText: '保存失败' });
+  });
+  btnCancel.addEventListener('click', () => { studioEditState = null; renderStudio(); });
+  // 名字输入框里按 Enter 直接保存（表单最短路径）
+  inpName.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); btnSave.click(); } });
+  setTimeout(() => { try { inpName.focus(); inpName.select(); } catch (_) { } }, 0);
+}
+
+// ---------- 关系编辑器（同样是页面交互） ----------
+function openStudioRelEditor() {
+  if (!studioBodyEl) return;
+  if (studioState.allCards.length < 2) {
+    toast('至少要两张卡才能连关系（先去人物 / 地点建两张）', true);
+    return;
+  }
+  studioBodyEl.innerHTML = '';
+  const box = studioEl('div', 'studio-editor');
+  const bar = studioEl('div', 'se-bar');
+  bar.appendChild(studioEl('span', 'se-title', '加一条关系'));
+  const acts = studioEl('span', 'se-acts');
+  const btnCancel = studioEl('button', 'se-cancel', '取消');
+  const btnSave = studioEl('button', 'se-save', '保存');
+  btnSave.type = 'button';
+  acts.appendChild(btnCancel); acts.appendChild(btnSave);
+  bar.appendChild(acts);
+  box.appendChild(bar);
+  const form = studioEl('div', 'se-form');
+  const mkSel = (label, id) => {
+    const s = document.createElement('select');
+    s.id = id; s.className = 'se-input';
+    for (const c of studioState.allCards) {
+      const o = document.createElement('option');
+      o.value = String(c.id);
+      o.textContent = c.name + '（' + studioTypeLabel(c.typeKey) + '）';
+      s.appendChild(o);
+    }
+    const f = studioEl('div', 'se-field');
+    f.appendChild(studioEl('label', 'se-label', label));
+    f.appendChild(s);
+    form.appendChild(f);
+    return s;
+  };
+  const selFrom = mkSel('从哪张卡', 'studio-rel-from');
+  const selTo = mkSel('连到哪张卡', 'studio-rel-to');
+  if (studioState.allCards.length > 1) selTo.value = String(studioState.allCards[1].id);
+  const inpLabel = document.createElement('input');
+  inpLabel.type = 'text'; inpLabel.id = 'studio-rel-label'; inpLabel.className = 'se-input';
+  inpLabel.placeholder = '师徒 / 宿敌 / 父子 / 隶属…';
+  {
+    const f = studioEl('div', 'se-field');
+    f.appendChild(studioEl('label', 'se-label', '关系是什么'));
+    f.appendChild(inpLabel);
+    form.appendChild(f);
+  }
+  const chkDir = document.createElement('input');
+  chkDir.type = 'checkbox'; chkDir.id = 'studio-rel-directed'; chkDir.checked = true;
+  {
+    const f = studioEl('div', 'se-field se-field-inline');
+    const lb = document.createElement('label');
+    lb.className = 'se-check';
+    lb.appendChild(chkDir);
+    lb.appendChild(document.createTextNode(' 单向（A → B）——不勾表示双向'));
+    f.appendChild(lb);
+    form.appendChild(f);
+  }
+  box.appendChild(form);
+  studioBodyEl.appendChild(box);
+  btnCancel.addEventListener('click', () => { renderStudio(); });
+  btnSave.addEventListener('click', () => {
+    pendingTick(btnSave, async () => {
+      const fromId = Number(selFrom.value), toId = Number(selTo.value);
+      if (!fromId || !toId) throw new Error('请选择两张卡');
+      if (fromId === toId) throw new Error('不能把一张卡连到它自己');
+      const r = await window.api.cardsRelAdd({
+        libId: activeLibId, fromId: fromId, toId: toId,
+        label: inpLabel.value.trim(), directed: chkDir.checked ? 1 : 0,
+      });
+      if (!r || !r.ok) throw new Error((r && r.message) || '保存失败');
+      await loadStudio({});
+      toast(r.data && r.data.existed ? '这条关系已经有了' : '已加上关系');
+      return r.data;
+    }, { errText: '加关系失败' });
+  });
+  try { inpLabel.focus(); } catch (_) { }
+}
+
+/* V3_STUDIO_END */
 /* V3_SUBMISSION_BEGIN */
 // ===== v3.0 批 6c（REQ-2216 / 2217 / 2218 / 2219；基线 §5.7）：投稿目标 —— 纯函数区 =====
 // ★★★ 本节真正的价值点：格式规则是**卡片里的数据**，不是代码里的分支。
@@ -7171,6 +7835,7 @@ function setView(v) {
   if (cardwallPaneEl) cardwallPaneEl.classList.toggle('hidden', v !== 'cardwall');
   if (relPaneEl) relPaneEl.classList.toggle('hidden', v !== 'rel'); // 批 6b 关系图
   if (writingPaneEl) writingPaneEl.classList.toggle('hidden', v !== 'writing'); // 批 6c 写作台
+  if (studioPaneEl) studioPaneEl.classList.toggle('hidden', v !== 'studio'); // v3.1 #12 创作工作台
   renderTypeOps(); // v2.19 B1：类型操作条随 view 显隐（view ∈ 四类时显示；承接原 #type-dock 六件套）
   persist({ sidebarView: v });
   applyCollapse(); // v2.9：收起状态下切视图 → 列表条 / 整收形态跟随当前视图重算
@@ -7187,6 +7852,8 @@ function setView(v) {
   else if (v === 'rel') renderRelations();
   // v3.0 批 6c：写作台（进视图先重扫设定册，避免拿陈旧卡清单算侧栏）
   else if (v === 'writing') { loadWritingCards().then(() => { syncWriting(); renderWriting(); }); }
+  // v3.1 #12：创作工作台（进视图重载设定卡清单 + 版式偏好；数据真源为 SQLite cards 表）
+  else if (v === 'studio') { loadStudio({ reloadLayout: true }); }
   else renderList();
   updateOverview(); // v2.9 P3：统一裁决右侧归属（总览页 ↔ 文档区）
   // v2.11 R-B5：切视图同步刷新 AI 作用域（原先只在开面板 / 编辑操作时刷，切视图后标签陈旧）
@@ -9977,6 +10644,8 @@ const CMD_ITEMS = [
   { id: 'view-rel',     group: '视图', label: '关系图',             hint: '',             alias: '关系图 人物关系 图谱 relations graph',  run: () => setView('rel') },
   // v3.0 批 6c（T-20）：写作台入口（同上：视图没有入口 = 建了没人能打开）
   { id: 'view-writing', group: '视图', label: '写作台',             hint: '',             alias: '写作台 本章 侧栏 人物 地点 writing desk',  run: () => setView('writing') },
+  // v3.1 #12：创作工作台入口（设定卡管理台：人物/势力/地点/物品/体系/事件 + 关系图 + 正文创作）
+  { id: 'view-studio',  group: '视图', label: '创作工作台',         hint: '',             alias: '创作工作台 设定 人物卡 势力 地点 物品 体系 事件 关系 studio workbench',  run: () => setView('studio') },
   // v3.0 批 6c（T-22）：投稿目标面板入口。★ 这是**工具级资源**，不是视图 —— 它不改你的稿件，
   //   只做「匹配 → 校验 → 清单 → 出包」四步提示与副本生成，所以走命令面板弹面板，不进侧栏视图。
   { id: 'submission',   group: '工具', label: '投稿目标 匹配/校验/出包', hint: '',         alias: '投稿 投稿目标 投稿信 出包 期刊 公众号 submission',  run: () => openSubmissionPanel() },
@@ -23384,7 +24053,7 @@ async function openTablePanel() {
   await loadLibraries();
   // v3.0 批 6a：八值视图全部可恢复（tree / list / diary / note / meeting / todo / outline / cardwall）
   // v3.0 批 6a：八值视图全部可恢复（tree / list / diary / note / meeting / todo / outline / cardwall）
-  view = ['list', 'diary', 'note', 'meeting', 'todo', 'outline', 'cardwall', 'rel', 'writing'].includes(settings.sidebarView) ? settings.sidebarView : 'tree'; // v2.4 F1 日记可恢复；v2.8 #4 待办可恢复；v2.9 P2 摘抄 / 会议可恢复；批 6a 大纲 / 卡片墙、批 6b 关系图、批 6c 写作台可恢复
+  view = ['list', 'diary', 'note', 'meeting', 'todo', 'outline', 'cardwall', 'rel', 'writing', 'studio'].includes(settings.sidebarView) ? settings.sidebarView : 'tree'; // v2.4 F1 日记可恢复；v2.8 #4 待办可恢复；v2.9 P2 摘抄 / 会议可恢复；批 6a 大纲 / 卡片墙、批 6b 关系图、批 6c 写作台、v3.1 #12 创作工作台可恢复
   setView(view);
 
   await refresh();

@@ -80,6 +80,18 @@ contextBridge.exposeInMainWorld('api', {
   //   ★ 产物落在 <库>/投稿/<target>/，该目录在 main.js 的 SKIP_DIRS 里（不进文档列表）。
   //   「打开产物目录」不新开通道：渲染层用既有 workbenchReveal 定位产物文件。
   novelSubmissionPacket: (args) => ipcRenderer.invoke('novel:submissionPacket', args),
+  // ---------- v3.1 批次二（REQ #12）：创作工作台卡库（cards/index.js，8 通道）----------
+  // 设定卡从「Markdown 里解析」升级为「SQLite 结构化存储」；md 仍是真源，表是投影 + 增量。
+  //   ★ 逐条显式暴露、无通用转发 —— 加通道必须同时补门禁的 API_METHODS 闭集（见下方既有约定）。
+  //   ★ 三条线：① remove 只删表行不删 md；② importScan 只读、写表由用户确认；③ 删卡连带删关系边。
+  cardsList: (args) => ipcRenderer.invoke('cards:list', args),
+  cardsGet: (args) => ipcRenderer.invoke('cards:get', args),
+  cardsSave: (args) => ipcRenderer.invoke('cards:save', args),
+  cardsRemove: (args) => ipcRenderer.invoke('cards:remove', args),
+  cardsRelAdd: (args) => ipcRenderer.invoke('cards:relAdd', args),
+  cardsRelRemove: (args) => ipcRenderer.invoke('cards:relRemove', args),
+  cardsImportScan: (args) => ipcRenderer.invoke('cards:importScan', args),
+  cardsLayout: (args) => ipcRenderer.invoke('cards:layout', args),
   // ---------- v3.0 批 9b-1（REQ-2506/2510）：AI 素材产出目录（storyboard/index.js，3 通道）----------
   // storyboardOutputs：列 <库>/素材/<分镜名>/ 的产出文件（只读，免审批；目录不存在返回空数组不是错误）
   // storyboardEnsureDir：建素材目录 + 目录内自写 .gitignore（写，走审批）
