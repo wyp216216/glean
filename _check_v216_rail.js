@@ -53,7 +53,10 @@ const fs = require('fs');
 const path = require('path');
 
 const ROOT = __dirname;
-const readSrc = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
+// ★ 换行归一（v3.0 外壳批次统一修）：renderer.js 是 **CRLF**，而本仓跨行切片锚都写成 '\n}\n' 这种 LF 形式。
+//   indexOf 在 CRLF 里找不到 → region() 兜底切到文件尾 → 谓词判到邻居代码上（牙失效 / 假绿）。
+//   统一 LF 后切片才真的只切目标函数。
+const readSrc = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8').replace(/\r\n/g, '\n');
 
 let pass = 0, fail = 0, skip = 0;
 const fails = [];

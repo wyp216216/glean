@@ -23,7 +23,11 @@ const fs = require('fs');
 const path = require('path');
 
 const ROOT = __dirname;
-const readSrc = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
+// ★ 换行归一（v3.0 外壳批次统一修）：renderer.js 是 **CRLF**，而本仓所有跨行切片锚都写成 '\n}\n' 这种 LF 形式。
+//   indexOf 在 CRLF 里永远找不到 → region() 的「找不到 end 就切到文件尾」兜底会把**后面的函数**整片框进来，
+//   谓词就判到邻居代码上。实测代价：新增一个排在后面的函数，就会让前面已有的牙集体失效
+//   （pristine=true/mutated=true 假绿）。统一成 LF 后切片才真的只切目标函数。
+const readSrc = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8').replace(/\r\n/g, '\n');
 
 let pass = 0, fail = 0;
 const fails = [];
