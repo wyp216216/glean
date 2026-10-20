@@ -348,6 +348,45 @@ ok(!/\.fab-ball|\.fab-item|#fab\b|#fab-menu|#fab-mask/.test(S), 'M5-a R6 styles.
 ok(H.indexOf('id="sidebar-hotzone"') >= 0 && H.indexOf('id="topbar-hotzone"') >= 0, 'M5-a R7 ★ .edge-hotzone 两条未被误删');
 ok(typeof todayISOStr !== 'undefined' || /const todayISOStr/.test(R), 'M5-a R8 ★ todayISOStr 未随 FAB 段被删');
 
+/* ============================ v3.0 外壳批次 REQ-S02：文件夹行三态可见 ============================ */
+console.log('\n--- v3.0 外壳批次 REQ-S02：文件夹「像不可选中」修复（DOM 态 + CSS 三态） ---');
+{
+  // ① DOM：renderNodes 必须把「已展开」写进 data-open（此前展开态只在 caret 字形上，整行零反馈）
+  ok(/row\.dataset\.open\s*=\s*\(expanded\.has\(node\.rel\)\s*\|\|\s*kw\)\s*\?\s*'1'\s*:\s*'0'/.test(R),
+    'S02-1 ★ renderNodes 给文件夹行写 row.dataset.open（展开态进 DOM）');
+  ok(/if \(node\.kind === 'dir'\) row\.dataset\.open/.test(R),
+    'S02-2 ★ data-open 只写在文件夹行（文件行不受影响）');
+  // ② CSS：文件夹行 hover 与文件行**同一组变量**（req ②「不得弱化」）
+  ok(/\.node:hover \{ background: var\(--accent-soft\); \}/.test(S),
+    'S02-3 ★ .node:hover 用 var(--accent-soft)（文件夹行与文件行同一组变量）');
+  // ③ CSS：展开态选择器存在且走变量表
+  ok(/\.node\.dir\[data-open="1"\]/.test(S), 'S02-4 ★ CSS 承接 .node.dir[data-open="1"] 展开态');
+  {
+    const i = S.indexOf('.node.dir[data-open="1"] {');
+    const seg = i < 0 ? '' : S.slice(i, S.indexOf('}', i) + 1);
+    ok(seg.indexOf('var(--accent-soft)') >= 0 && seg.indexOf('var(--accent)') >= 0,
+      'S02-5 ★ 展开态色值全走变量（--accent-soft / --accent），无硬编码');
+    ok(!/#[0-9a-fA-F]{3,8}\b/.test(seg) && !/rgba?\(/.test(seg),
+      'S02-6 ★ 反向钉：展开态块内零字面色值（02 §5.2 禁硬编码）');
+  }
+  // ④ CSS：active（当前库/聚焦）覆盖 open，且不靠 !important
+  ok(/\.node\.dir\.active,\s*\n?\.node\.dir\.active:hover/.test(S),
+    'S02-7 ★ 文件夹 active 态显式定义（含 :hover 变体，防 hover 把它盖回浅底）');
+  ok(!/\.node\.dir[^{]*\{[^}]*!important/.test(S), 'S02-8 ★ 反向钉：文件夹态样式零 !important（优先级靠顺序）');
+  // ⑤ 有牙：删掉 data-open 写入 → S02-1 红；CSS 展开态色值改字面色 → S02-6 红
+  hasTeeth('S02 文件夹展开态进 DOM',
+    (src) => /row\.dataset\.open\s*=\s*\(expanded\.has\(node\.rel\)\s*\|\|\s*kw\)\s*\?\s*'1'\s*:\s*'0'/.test(src),
+    R, R.replace("row.dataset.open = (expanded.has(node.rel) || kw) ? '1' : '0';", ''));
+  hasTeeth('S02 展开态零字面色值',
+    (src) => {
+      const i = src.indexOf('.node.dir[data-open="1"] {');
+      const seg = i < 0 ? '' : src.slice(i, src.indexOf('}', i) + 1);
+      return seg.length > 0 && !/#[0-9a-fA-F]{3,8}\b/.test(seg) && !/rgba?\(/.test(seg);
+    },
+    S, S.replace('.node.dir[data-open="1"] {\n  background: var(--accent-soft);',
+      '.node.dir[data-open="1"] {\n  background: #e7dccb;'));
+}
+
 console.log('\n==================================================================');
 console.log('断言：' + pass + ' 通过 / ' + fail + ' 失败');
 console.log(fail === 0 ? '结果：ALL PASS' : '结果：FAIL');

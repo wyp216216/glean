@@ -771,6 +771,37 @@ body.topbar-secondary-folded #btn-topbar-fold .fold-ico { transform: scaleX(-1);
 .node.dir .name { font-weight: 600; }
 .node.drop-target { outline: 1px dashed var(--accent); background: var(--accent-soft); }
 
+/* ---------- v3.0 外壳批次 REQ-S02：文件夹行的三态可见性 ----------
+   【实锤排查结论】文件夹「像不可选中」不是 CSS 弱化，是**没有对应态可画**：
+     · .node:hover 与 .node.active 都作用于 .node，文件夹行（div.node.dir）两者都能命中 ——
+       hover 背景本来就有，与被弱化无关（styles.css:766/767 是唯一来源，没有 .node.dir 的 opacity/color 覆写）。
+     · 真正的缺口是「展开态」：文件夹的选中语义是「已展开」，而这个态**从来没进 DOM**（见 renderer.js
+       renderNodes 的 data-open 写入），于是「展开了一个文件夹」这件事在视觉上零反馈 → 用户的体感是
+       「点它没反应 / 不像能被选中」。文件行有 .active 可画，文件夹行没有等价物。
+     · 另有一处真·观感差：文件夹行 hover 走 var(--accent-soft)（浅色主题下是米黄/浅绿，非常淡），
+       而 .dir .name 又是 font-weight:600 的深色粗体 → 浅底 + 粗体的对比度比文件行更弱，看上去更"木"
+   【修法】三态齐备，且全部走变量表（禁硬编码色值，02 §5.2）：
+     hover   = var(--accent-soft)（与文件行同一组变量，req S02-② 点名要求）
+     open    = 文件夹展开态：左侧 2px var(--accent) 竖标 + 底色 var(--accent-soft)
+     active  = 文件夹「当前库」/ 聚焦态：var(--accent) 底 + var(--on-accent) 字（与文件行 .active 同款）
+   ★ 为什么 open 用「左边竖标 + 底色」而不是再叠一层背景色：与 hover 共用同一底色时，两者叠加不产生
+     第三档视觉噪声；竖标是可独立识别的形状信号（不依赖颜色），色弱用户同样可辨。 */
+.node.dir[data-open="1"] {
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.node.dir[data-open="1"] .caret { color: var(--accent); }
+.node.dir[data-open="1"] .name { color: var(--text); }
+/* active 覆盖 open（同元素同时成立时以当前库为准）：位置在 open 之后 → 优先级靠顺序，不靠 !important */
+.node.dir.active,
+.node.dir.active:hover {
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.node.dir.active .caret,
+.node.dir.active .name { color: var(--on-accent); }
+
 .empty-tip { padding: 16px 10px; font-size: 12px; color: var(--text-dim); line-height: 1.6; }
 
 .type-header {

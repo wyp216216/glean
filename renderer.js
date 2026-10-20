@@ -7750,6 +7750,18 @@ function renderNodes(nodes, container, depth, kw) {
     caret.textContent = node.kind === 'dir' ? (expanded.has(node.rel) || kw ? '▾' : '▸') : '·';
     row.appendChild(caret);
 
+    /* V3_S02_DIR_OPEN_BEGIN */
+    // v3.0 外壳批次（REQ-S02）：把「文件夹已展开」这个态**写进 DOM**。
+    //   缺陷实锤：此前展开态只体现在 caret 字形（▸/▾，10px、--text-dim 灰）上，整行没有任何态样式 ——
+    //   而文件行的「选中」有 .active 实底可画。用户点文件夹后唯一反馈是那个 10px 小箭头翻了个面，
+    //   体感就是「点了没反应 / 这行不像能被选中」。
+    //   ★ 只加属性、不新增 class：CSS 侧用 .node.dir[data-open="1"] 承接（styles.css 同批），
+    //     .node / .node.dir / .node.active 三个既有选择器与既有门禁断言全部不受影响。
+    //   ★ 搜索态（kw 非空）时子树是强制展开的，不是用户意图 → 仍写 1（视觉与「看得到的内容」一致），
+    //     与 caret 的 kw 分支判定保持同一口径，避免「箭头说展开、行说没展开」的自相矛盾。
+    if (node.kind === 'dir') row.dataset.open = (expanded.has(node.rel) || kw) ? '1' : '0';
+    /* V3_S02_DIR_OPEN_END */
+
     const name = document.createElement('span');
     name.className = 'name';
     name.textContent = node.kind === 'dir' ? node.name : node.date ? node.date + '  ' + node.title : node.title;
