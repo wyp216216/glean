@@ -1,5 +1,7 @@
 # ---------- 依赖 ----------
 node_modules/
+# 重装依赖时 pnpm 会把旧目录改名成 node_modules.old-<pid> 留在原地（本机 2026-10-20 见 667MB 一份）
+node_modules.old-*/
 
 # ---------- 包管理器锁文件：本项目以 npm 为基线 ----------
 # 事实依据（取证于 2026-10-20）：package-lock.json（lockfileVersion 3）已入库 = 项目用 npm；
