@@ -267,6 +267,8 @@ section('E. 哨兵：门禁 readSrc 必须做换行归一（防「未来某天�
   //     （7 个 + _check_eol.js 自己），所以本条只钉「本轮动的这批」。
   //     ★ v3.0 外壳批次：新增 _check_v301_shell.js（切 renderer.js 的 COLS_MIN_WIDTH，已带归一）
   //       → 总数 62 → 63，已归一 9 → 10；缺口 53 → 53 不变（新门禁本身不在缺口里）。
+  //     ★ REQ-S05 批次：新增 _check_v302_s05.js（切 renderer.js 的 toggleGitPanel / CMD_ITEMS，已带归一）
+  //       → 总数 63 → 64，已归一 10 → 11；缺口不变（新门禁本身不在缺口里）。
   //       （E2b 实测随队友已带归一的门禁一同浮动：当前 未归一 64 / 切 renderer 52 / 已归一 11）
   //     把断言写成 62 个全绿 = 要么造假，要么就得顺手改 53 个别人的文件（未授权的大范围改动）。
   //     正确做法：本条钉本轮范围 → 缺口如实记录（E2b）→ 上报为独立整改项。
@@ -305,7 +307,7 @@ section('E. 哨兵：门禁 readSrc 必须做换行归一（防「未来某天�
   ok(noNorm.length === 0,
     'E2 ★★★ 本轮动过的 ' + THIS_ROUND.length + ' 个门禁都做 replace(/\\r\\n/g, \'\\n\')（防切片锚失效后集体假绿）',
     noNorm.length ? '缺归一 ' + noNorm.length + ' 个：' + noNorm.join(' / ') : 'all ok');
-  ok(rendererChks === 63,
+  ok(rendererChks === 64,
     'E2 事实记录：切 renderer.js 的门禁总数（用于 E2b 缺口口径）', 'n=' + rendererChks);
 
   // ---- E2b 存量缺口如实记录（**不判红**，避免用「本轮范围」冒充「全仓已达标」）----
