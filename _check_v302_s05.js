@@ -181,7 +181,10 @@ hasTeeth('E4 git 项不设 visible', (src) => !/visible\s*:/.test(cmdItemOf(src,
   R, R.replace("run: () => { toggleGitPanel(null); } },", "visible: () => false, run: () => { toggleGitPanel(null); } },"));
 
 // ============================================================================
-section('F. 顶栏其余瘦身本批未做（asar250/260/270 依赖 #btn-more / #more-menu 存在）');
+section('F. 顶栏其余瘦身本批未做（asar270 依赖 #btn-more / #more-menu 存在）');
+// ★ 2026-10-20 更新：asar250/260 已按「退役 → 反向钉」处置，不再断 #btn-more / #more-menu；
+//   「顶栏其余瘦身能不能做」的依赖方因此从 3 处降到 1 处（只剩 _check_asar270.js）。
+//   下批真要删 #btn-more 时，需同批改掉 asar270 那条（改成反向钉 + 能力替身：命令面板/折叠钮）。
 ok((H.match(/id="btn-more"/g) || []).length === 1, 'F1 #btn-more 仍在 index.html（1 处）',
   'n=' + (H.match(/id="btn-more"/g) || []).length);
 ok((H.match(/id="more-menu"/g) || []).length === 1, 'F2 #more-menu 仍在 index.html（1 处）',

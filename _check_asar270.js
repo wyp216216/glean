@@ -267,7 +267,11 @@ ok(/id="cmd-palette"/.test(html) && /id="cmd-trigger"/.test(html) && /\.cmd-pale
 // 四级 C：v2.4 F1 日记 + wiki + F2 脑图（保持项）
 // v2.9 P2：日记入口从 .view-toggle 迁出；★ v2.19 B1：入口升为 rail「日记」直选标签（#type-dock 中间面板已整族退役）。
 // 「独立按钮」不再存在，但 v2.4 F1 的日记能力（renderDiary / diaryList / DEFAULT_DIARY_TPL）一条没少，
-// 由下一行继续守着。版本留痕：_check_asar240/250/260.js 的同名正向断言保持不动。
+// 由下一行继续守着。
+// ★ 2026-10-20 更正（此前本句写「_check_asar240/250/260.js 的同名正向断言保持不动」——已不成立）：
+//   那三支是按「退役 → 反向钉」处置的旧版快照门禁（v2.4/v2.5/v2.6），现已不再读任何 asar、
+//   只钉「旧快照已退场 + 替身在位」。同类**正向**判据现在只剩本文件一支在守，
+//   这也意味着「#btn-more / #more-menu 是否存在」的依赖方已从三处降到**一处**。
 // 该断言查的是「源码新鲜度」（源码里没了 ≠ 旧快照里也没了）——产物快照早于本批 index.html 改动时记 SKIP。
 if (driftFiles.indexOf('index.html') >= 0) {
   sk('HTML 已移除独立日记按钮（入口已归 rail「日记」直选标签）', 'asar 的 index.html 早于本批改动；出包后重跑转 PASS');
