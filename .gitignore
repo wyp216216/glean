@@ -1,6 +1,16 @@
 # ---------- 依赖 ----------
 node_modules/
 
+# ---------- 包管理器锁文件：本项目以 npm 为基线 ----------
+# 事实依据（取证于 2026-10-20）：package-lock.json（lockfileVersion 3）已入库 = 项目用 npm；
+#   package.json 未声明 packageManager 字段。
+# 处置：pnpm 的两份文件只忽略、不删除（磁盘上保留，本地想用 pnpm 仍可用，只是不进版本库）。
+# 为什么必须忽略：两套锁文件同时存在，会让 `npm ci` 与 `pnpm i` 解析出可能不同的依赖树 ——
+#   同一个 commit 在两台机器上装出不同结果，比「少一个锁文件」危险得多。
+# ★ package-lock.json 不在此列：它是 npm 基线的一部分，删了就没有可复现安装。
+pnpm-lock.yaml
+pnpm-workspace.yaml
+
 # ---------- 打包产物 / 中间产物（可随时由打包链重建）----------
 dist/
 build-tmp/
