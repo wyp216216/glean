@@ -20,12 +20,15 @@ function hasTeeth(name, pred, pristine, mutated) {
   ok(a && !b, '有牙自证：' + name + '（原样 PASS / 变异 FAIL）', 'pristine=' + a + ' mutated=' + b);
 }
 
-const R = fs.readFileSync(path.join(__dirname, 'renderer.js'), 'utf8');
-const S = fs.readFileSync(path.join(__dirname, 'styles.css'), 'utf8');
-const H = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
-const M = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
-const P = fs.readFileSync(path.join(__dirname, 'preload.js'), 'utf8');
-const AI = fs.readFileSync(path.join(__dirname, 'ai', 'index.js'), 'utf8');
+// ★ 换行归一（_check_eol.js E2 哨兵要求的同款）：本文件大量用跨行锚切片，
+//   源文件一旦变 CRLF，indexOf 找不到锚 → 切到文件尾 → 谓词判到邻居代码上。
+const rd = (p) => fs.readFileSync(path.join(__dirname, p), 'utf8').replace(/\r\n/g, '\n');
+const R = rd('renderer.js');
+const S = rd('styles.css');
+const H = rd('index.html');
+const M = rd('main.js');
+const P = rd('preload.js');
+const AI = rd('ai/index.js');
 
 /* ============================ R1 主题面板（v2.16 M6 R3：浮层 → 共享大弹窗） ============================ */
 console.log('\n--- R1 主题面板（浮层形态退役 → 共享大弹窗承载 + 点击不再自关） ---');
@@ -408,9 +411,13 @@ console.log('\n--- v3.0 外壳批次 REQ-S03：标签类型 + 交互双层区分
       'S03-7 ★ md / markdown 返回空串（不挂徽标，保持纯 md 目录树清爽）');
   }
   // ④ 交互层：文件夹 click = 展开/收起，文件 click = 打开（既有实现，反向钉住别被改坏）
+  //   ★ 切成**整个函数体**，不写死 4200 字符窗口：窗口式切片在函数体增长时会把断言
+  //     挤出窗口，症状是「我没动这块代码，它却红了」（S-1 加注释时实测踩到：偏移 4200→4336）。
   {
     const i = R.indexOf('function renderNodes(');
-    const seg = R.slice(i, i + 4200);
+    const end = i < 0 ? -1 : R.indexOf('\nfunction ', i + 10);
+    const seg = (i >= 0) ? R.slice(i, end > i ? end : R.length) : '';
+    ok(seg.length > 0, 'S03-8 前置：切到 renderNodes 整个函数体', 'len=' + seg.length);
     ok(/row\.addEventListener\('click', \(\) => openFile\(node\.rel\)\)/.test(seg),
       'S03-8 ★ 文件行 click = openFile（打开文档）');
     ok(/expanded\.has\(node\.rel\)\) expanded\.delete\(node\.rel\);/.test(seg),
@@ -419,6 +426,26 @@ console.log('\n--- v3.0 外壳批次 REQ-S03：标签类型 + 交互双层区分
   // ⑤ 右键首项不同：文件夹分支无「打开」，有「打开文件夹位置」
   ok(R.indexOf("addCtxItem('打开', () => openFile(node.rel));") > R.indexOf("} else if (node.kind === 'dir') {"),
     'S03-10 ★ 反向钉：「打开」项只在文件分支（文件夹分支不出现）');
+  // ⑦ S-1 整改：文件夹标记用 icons.js 的 folder 图标，不用 emoji
+  //   ★ 判据钉**代码**不钉注释（注释里为了让后人看懂会提到 emoji 字样）：
+  //     ① 标记区内 iconSvg('folder') 存在
+  //     ② 标记区**代码**内零 emoji 字面量赋值（textContent = '<emoji>'）
+  //     ③ icons.js 真有 'folder' 这个键（否则 iconSvg 会静默回落 dot，图形一样是错的）
+  {
+    const i = R.indexOf('/* V3_S03_TYPE_MARK_BEGIN */');
+    const j = i < 0 ? -1 : R.indexOf('/* V3_S03_TYPE_MARK_END */', i);
+    const seg = (i >= 0 && j > i) ? R.slice(i, j) : '';
+    const segCode = seg.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+    ok(/iconSvg\('folder'/.test(segCode),
+      'S03-11 ★★ 文件夹标记走 iconSvg(\'folder\')（跨平台同形、跟随 currentColor）');
+    ok(!/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(segCode),
+      'S03-12 ★★ 标记区**代码**内零 emoji（emoji 不吃 currentColor，active 反色会割裂）');
+    const ICONS = rd('icons.js');
+    ok(/^\s*'folder':/m.test(ICONS),
+      'S03-13 ★ icons.js 真注册了 folder 路径（缺键时 iconSvg 静默回落 dot = 图形错但不报错）');
+    ok(/\.dir-mark svg \{/.test(S) && /\.node\.dir\.active \.dir-mark svg/.test(S),
+      'S03-14 ★ CSS 给 .dir-mark svg 定尺寸 + active 反色继承（否则 active 行图标不反色）');
+  }
   // ⑥ 有牙：md 也挂徽标 → S03-7 红；文件夹不再插 dir-mark → S03-1 红
   hasTeeth('S03 md 不挂徽标',
     (src) => {
@@ -430,6 +457,21 @@ console.log('\n--- v3.0 外壳批次 REQ-S03：标签类型 + 交互双层区分
   hasTeeth('S03 文件夹图形标记',
     (src) => /row\.insertBefore\(di, caret\)/.test(src),
     R, R.replace('row.insertBefore(di, caret);', 'row.appendChild(di);'));
+  // S-1 牙：图标换回 emoji 字面量 → 「零 emoji」翻红。
+  //   ★ 变异限定在标记区内 + 判据只看代码（注释里有 emoji 字样不算违规），
+  //     否则注释一写就被蹭成恒红/恒绿。
+  const markZone = (src) => {
+    const i = String(src == null ? '' : src).indexOf('/* V3_S03_TYPE_MARK_BEGIN */');
+    const j = i < 0 ? -1 : String(src).indexOf('/* V3_S03_TYPE_MARK_END */', i);
+    return (i >= 0 && j > i) ? String(src).slice(i, j) : '';
+  };
+  const markCode = (src) => markZone(src).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+  hasTeeth('S03 文件夹图标不用 emoji',
+    (src) => /iconSvg\('folder'/.test(markCode(src)) && !/[\u{1F300}-\u{1FAFF}]/u.test(markCode(src)),
+    R, (() => {
+      const seg = markZone(R);
+      return R.replace(seg, seg.split("iconSvg('folder', 13)").join("'\\u{1F4C1}'"));
+    })());
 }
 
 console.log('\n==================================================================');

@@ -811,11 +811,19 @@ body.topbar-secondary-folded #btn-topbar-fold .fold-ico { transform: scaleX(-1);
 .dir-mark {
   flex: none;
   width: 14px;
-  font-size: 11px;
-  line-height: 1;
-  text-align: center;
+  height: 14px;          /* 与 .node-ext 的 line-height:15px 视觉齐平（14+1 边框感） */
+  display: inline-flex;  /* 换 SVG 后要容器居中，emoji 时代的 text-align 对 svg 不生效 */
+  align-items: center;
+  justify-content: center;
   /* 与 .caret 同宽感：让文件夹的「图标 + 箭头」两枚前导不把标题推得太远 */
   opacity: 0.85;
+}
+/* folder 图标（icons.js 'folder'）：stroke 用 currentColor → active 行反色自动跟随，
+   不再像 emoji 那样在 --accent 底上留一块黄褐色（S-1 的设计理由） */
+.dir-mark svg {
+  width: 13px;
+  height: 13px;
+  display: block;
 }
 .node-ext {
   flex: none;
@@ -838,6 +846,9 @@ body.topbar-secondary-folded #btn-topbar-fold .fold-ico { transform: scaleX(-1);
   background: transparent;
   border-color: color-mix(in srgb, var(--on-accent) 40%, transparent);
 }
+/* SVG 的 stroke 是 currentColor → 容器 color 一变就跟随；
+   这里只需确保 svg 自身未被别处的固定色覆盖（.node-ext 的 color 规则不作用于它）。 */
+.node.dir.active .dir-mark svg { color: inherit; }
 
 .empty-tip { padding: 16px 10px; font-size: 12px; color: var(--text-dim); line-height: 1.6; }
 

@@ -7830,7 +7830,16 @@ function renderNodes(nodes, container, depth, kw) {
       const di = document.createElement('span');
       di.className = 'dir-mark';
       di.setAttribute('aria-hidden', 'true'); // 纯视觉；语义由 .caret + 行 role/text 承担
-      di.textContent = '📁';
+      // ★ 用 icons.js 的 folder 图标，不用 emoji（审查建议 S-1）：
+      //   ① emoji 由系统字体渲染，Windows / macOS / Linux 三套长相完全不同（同一行里文件夹
+      //      字形与 .caret 的 ▸ 也会因字体回退出现基线错位）；线性 SVG 则处处一致。
+      //   ② emoji 是彩色的、不吃 currentColor —— `.node.dir.active` 反色时，
+      //      文字与 .node-ext 徽标都变 --on-accent，只有那个字形仍是自己的黄褐色（割裂）。
+      //      换 SVG（stroke="currentColor"）后反色自然跟随。
+      //   ③ icons.js:116 早就有 'folder'，注释明写「后续『打开文件夹』等批次要用」——
+      //      本处正是它的第一个消费点，不新造图形。
+      //   守卫写法与 19458 / 19818 同范式（typeof 先探，避免 ReferenceError）；未加载则留空。
+      di.innerHTML = (typeof iconSvg === 'function') ? iconSvg('folder', 13) : '';
       row.insertBefore(di, caret);
     } else {
       const ext = fileExtBadge(node.name);
