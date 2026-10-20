@@ -4844,7 +4844,9 @@ const THEME_FONT_PRESETS = {
   xinghan:   { font: 'kai',   width: 640, paper: true },
 };
 const FONT_LABELS = { ui: '思源黑体', serif: '思源宋体', kai: '霞鹜文楷' };
-const COLS_MIN_WIDTH = 824; // 双栏可用断点：每栏 ≥340px（340×2 + 栏距 48 + 页边 96，02 §3.2.1）
+const COLS_MIN_WIDTH = 792; // 双栏可用断点：每栏 ≥340px（340×2 + 栏距 48 + 页边 96，02 §3.2.1）
+//   v3.0 外壳批次（REQ-S06 §G）：三栏卡片化新增 padding 8×2 + gap 8×3 − 原 gap 0 = 吃掉 32px 中栏宽
+//   → 824 − 32 = 792（既保住「每栏 ≥340px」，又不让 1280 窗直接掉双栏）。改此值必同步 _check_v301_shell.js G1。
 const CONTENT_WIDTHS = [640, 720, 880, 'full']; // 行宽四档（02 §3.2.6）
 
 // ===== v2.2 #12 快捷键一览（单一数据源）=====
@@ -9782,6 +9784,12 @@ const CMD_ITEMS = [
   { id: 'diary-today', group: '视图', label: '打开今天日记', hint: '',             alias: '今天 日记 today diary',        run: () => diaryEnsure(todayISOStr()) },
   { id: 'random',      group: '视图', label: '随机打开一篇', hint: '',             alias: '随机 random',                  run: () => { const b = el('btn-random'); if (b) b.click(); } },
   { id: 'top',         group: '视图', label: '回到顶部',     hint: '',             alias: '顶部 回到顶部 top scroll',     run: () => readerEl.scrollTo({ top: 0, behavior: 'smooth' }) },
+  // v3.0 外壳批次（REQ-S05 / U-14）：云同步与 Git 三件迁入底栏后，禅模式（#statusbar 被隐藏）
+  //   下的能力兜底 —— 与既有 CMD_ITEMS 同口径：run 一律转调既有函数，不复制业务逻辑；
+  //   不设 needEdit / visible（设了等于换一种方式丢能力），hint 留空（这三条本来就没有快捷键）。
+  { id: 'sync-now',      group: '工具', label: '立即同步',           hint: '', alias: '同步 立即同步 云 sync now 上传 备份',   run: () => { onSyncNow(); } },
+  { id: 'sync-settings', group: '工具', label: '云同步与图床设置…',   hint: '', alias: '同步 设置 云 图床 账号 sync settings config', run: () => { openSyncSettings(); } },
+  { id: 'git',           group: '工具', label: '库内 Git 提交 / 推送', hint: '', alias: 'git 提交 推送 版本 commit push',        run: () => { toggleGitPanel(null); } },
 ];
 
 // v2.16 M4-4：承接被删的「插入 ▾」——把 MD_SYNTAX 全部项生成为命令面板「插入」分组条目。
@@ -16595,9 +16603,20 @@ function toggleGitPanel(anchor) {
   p.classList.remove('hidden');
   renderGitPanel();
   const r = anchor ? anchor.getBoundingClientRect() : null;
-  if (r) {
-    p.style.left = Math.max(8, Math.min(r.left, window.innerWidth - p.offsetWidth - 8)) + 'px';
-    p.style.top = Math.max(8, Math.min(r.bottom + 6, window.innerHeight - p.offsetHeight - 8)) + 'px';
+  // v3.0 外壳批次（REQ-S05）：锚点由顶栏改到底栏后，原 `r.bottom + 6` 会被 Math.min 拉到窗口中部
+  //   （面板悬在半空、离按钮一整屏）→ 改为「下方放得下就向下、放不下就向上」。
+  //   ★ r.width || r.height 是必要判别：getBoundingClientRect() 对 display:none 元素返回全 0 矩形，
+  //     只判 r 真值会把浮层定位到左上角 (8,8)。
+  const PW = p.offsetWidth || 340;
+  if (r && (r.width || r.height)) {
+    const below = r.bottom + 6;
+    const above = r.top - p.offsetHeight - 6;
+    p.style.left = Math.max(8, Math.min(r.left, window.innerWidth - PW - 8)) + 'px';
+    p.style.top = (below + p.offsetHeight <= window.innerHeight - 8) ? below + 'px' : Math.max(8, above) + 'px';
+  } else {
+    // 无锚点（命令面板 'git' 项 / 锚点不可见）：右下角贴边 + 垂直偏上，避免落在 (0,0)
+    p.style.left = (window.innerWidth - PW - 24) + 'px';
+    p.style.top = Math.max(24, (window.innerHeight - p.offsetHeight) / 2 - 40) + 'px';
   }
   refreshGit();
 }
@@ -16913,7 +16932,8 @@ async function doSyncNow(strategy) {
     if (res.ok && res.code === 0) {
       const d = res.data || {};
       toast('同步完成：推送 ' + (d.pushed || 0) + ' · 拉取 ' + (d.pulled || 0) + ' · 删除 ' + (d.deleted || 0));
-      // v2.9 P4（块 A §A2）：同步成功 → 流光掠行，y 取侧栏同步条中线（与成功 toast 同帧）
+      // v2.9 P4（块 A §A2）：同步成功 → 流光掠行，y 取同步条中线（与成功 toast 同帧）
+      //   v3.0 外壳批次：同步条已迁底栏 → y 落在窗口底部，观感由「顶栏下方掠光」变「底栏掠光」（预期变化，非缺陷）
       try {
         const sb = syncBarEl ? syncBarEl.getBoundingClientRect() : null;
         if (sb && sb.height) FX.streak(sb.top + sb.height / 2);
@@ -20810,7 +20830,7 @@ const FX = {
   streak(y) {
     if (!fxAllowed() || fxDegraded) return;                    // 精简档禁 streak（§A4）
     const n = fxSceneCount(14);
-    const x0 = window.innerWidth * (0.2 + Math.random() * 0.8); // 侧栏同步条左侧 20%–100% 采样
+    const x0 = window.innerWidth * (0.2 + Math.random() * 0.8); // 同步条（v3.0 起在底栏）左侧 20%–100% 水平采样
     for (let i = 0; i < n; i++) {
       fxSpawn(x0 + (Math.random() - 0.5) * 40, y + (Math.random() - 0.5) * 12, {
         angle: 0,                                              // 向右

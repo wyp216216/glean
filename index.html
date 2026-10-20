@@ -90,15 +90,8 @@
              #sync-info 是 <div>（不在 `#topbar button` 的 no-drag 兜底清单里）→ 必须由 CSS
              `#topbar .sync-bar #sync-info{-webkit-app-region:no-drag}` 单独放行，否则点了没反应。
            ★ 形态：#sync-info 收成「状态点 + 文字」；窄态由样式段降级为只留状态点（文字走 #sync-text 自身省略）。 -->
-      <div id="sync-bar" class="sync-bar">
-        <div id="sync-info" class="sync-info" title="云同步与图床设置">
-          <span id="sync-icon">☁</span>
-          <span id="sync-text" class="txt">云同步未配置</span>
-        </div>
-        <button id="btn-sync-now" title="立即同步">⟳</button>
-        <!-- v2.15 M3：库内 Git 提交 / 推送入口（浮层 #git-panel） -->
-        <button id="btn-git" title="库内 Git 提交 / 推送">Git</button>
-      </div>
+      <!-- v3.0 外壳批次（REQ-S05）：云 / Git 簇整块迁入底栏 #statusbar（原 .tb-right 内），
+           id 与 renderer 接线零改动。 -->
       <!-- v2.19 B-批1 B4：顶栏常驻 AI 入口 #btn-ai-topbar 已退役（能力由 AI 面板折叠态 rail
            #ai-rail-ai + Ctrl+Shift+A + 命令面板 'ai' 项三重承接，零能力损失）。 -->
       <button id="btn-theme" title="切换主题（多套配色）">◐ 主题</button>
@@ -408,6 +401,18 @@
        ★ 门禁：_check_v216_topbar.js §7g（body 直属末行 + 不在 #reader-wrap 内）随实现新增钉。 -->
   <div id="statusbar">
     <span id="status-file">—</span>
+    <!-- v3.0 外壳批次（REQ-S05 / U-14）：云 / Git 簇自顶栏 .tb-right 迁入（整块原样搬，id 一个未改）。
+         放在 status-file 之后、flex-sp 之前 → 视觉上归「状态信息组」，不吃右侧图标组的位置。
+         ★ 底栏不是 -webkit-app-region:drag 的拖拽区 → 原 #topbar 的 no-drag 放行规则随之退役。 -->
+    <div id="sync-bar" class="sync-bar">
+      <div id="sync-info" class="sync-info" title="云同步与图床设置">
+        <span id="sync-icon">☁</span>
+        <span id="sync-text" class="txt">云同步未配置</span>
+      </div>
+      <button id="btn-sync-now" title="立即同步">⟳</button>
+      <!-- v2.15 M3：库内 Git 提交 / 推送入口（浮层 #git-panel） -->
+      <button id="btn-git" title="库内 Git 提交 / 推送">Git</button>
+    </div>
     <span class="flex-sp"></span>
     <span id="status-count"></span>
     <span id="status-page" class="hidden"></span>

@@ -151,24 +151,32 @@ ok(REGION.indexOf('class="tb-cmd-ico"') >= 0 && REGION.indexOf('class="tb-cmd-te
   '1j #cmd-trigger 内含 tb-cmd-ico / tb-cmd-text / tb-cmd-kbd 三件');
 
 // ============================================================================
-// §1k. ★ v2.19.1 #5：云 / Git 簇自侧栏 #sync-bar 迁入 .tb-right（只搬 DOM，id 与 renderer 接线零改动）
+// §1k. ★ v3.0 外壳批次（REQ-S05）：云 / Git 簇由 .tb-right 再迁 #statusbar（只搬 DOM，id 与 renderer 接线零改动）
+//   v2.19.1 #5 版本（簇在 .tb-right 内、save→sync-bar→theme 顺序、no-drag 放行）已随搬迁整段退役，
+//   改为底栏版判据 + 新增「#topbar 内零 sync 元素」反向钉（防回流顶栏）。
 // ============================================================================
 {
   const SIDE = sliceBetween(H, '<aside id="sidebar"', '</aside>');
-  const SYNC_IDS = ['sync-bar', 'sync-info', 'sync-text', 'btn-sync-now', 'btn-git'];
-  const inRight = SYNC_IDS.filter((id) => RIGHT_SEG.indexOf('id="' + id + '"') >= 0);
-  ok(inRight.length === SYNC_IDS.length,
-    '1k ★ v2.19.1 #5：云/Git 簇 5 个 id（sync-bar/info/text/btn-sync-now/btn-git）全在 .tb-right 段内（真迁位）',
-    'in-right=' + inRight.length + '/5');
-  ok(inOrder(RIGHT_SEG, ['id="btn-save"', 'id="sync-bar"', 'id="btn-theme"']),
-    '1k2 ★ v2.19.1 #5 顺序钉：.tb-right 内 save → sync-bar → theme（簇钉在 #btn-save 之后、#btn-theme 之前）');
+  // ★ 不能按 '</div>' 切：#statusbar 内首个 </div> 是 #sync-bar 自己的闭合 → 只切到簇，后面 10 个子件全丢。
+  //   改切到紧随其后的兄弟 #toc-panel 之前（底栏区间 = 整块 #statusbar）。
+  const SB = sliceBetween(H, '<div id="statusbar">', '<div id="toc-panel"');
+  const SYNC_IDS = ['sync-bar', 'sync-info', 'sync-icon', 'sync-text', 'btn-sync-now', 'btn-git'];
+  const inStatus = SYNC_IDS.filter((id) => SB.indexOf('id="' + id + '"') >= 0);
+  ok(inStatus.length === SYNC_IDS.length,
+    '1k ★ v3.0 REQ-S05：云/Git 簇 6 个 id（sync-bar/info/icon/text/btn-sync-now/btn-git）全在 #statusbar 区间内',
+    'in-statusbar=' + inStatus.length + '/' + SYNC_IDS.length);
+  ok(inOrder(SB, ['id="status-file"', 'id="sync-bar"', 'class="flex-sp"']),
+    '1k2 ★ v3.0 REQ-S05 位置钉：#statusbar 内 status-file 之后、flex-sp 之前');
   ok(SIDE.indexOf('id="sync-bar"') < 0 && SIDE.indexOf('id="sync-info"') < 0 && SIDE.indexOf('id="btn-git"') < 0,
-    '1k3 ★ v2.19.1 #5 反向钉：#sidebar 区间内零 sync-bar / sync-info / btn-git（不留空壳、不许回流）');
-  // 拖拽区陷阱（本仓特有）：#topbar 是 -webkit-app-region:drag，<div> 形态的 #sync-info 必须显式 no-drag
-  ok(/#topbar \.sync-bar,\s*\n#topbar \.sync-bar #sync-info \{ -webkit-app-region: no-drag; \}/.test(S),
-    '1k4 ★ v2.19.1 #5：#sync-info（div）显式 no-drag（否则顶栏拖拽区吃掉点击 = 「点了没反应」）');
-  ok(/#topbar \.sync-bar \{ display: flex;[\s\S]{0,120}?padding: 0; border: none; background: transparent;/.test(S),
-    '1k5 ★ v2.19.1 #5：顶栏语境覆写侧栏基线（border-top/背景/padding 归零，高度交给 #topbar 内边距）');
+    '1k3 ★ 反向钉：#sidebar 区间内零 sync-bar / sync-info / btn-git（不留空壳、不许回流）');
+  ok(REGION.indexOf('id="sync-bar"') < 0 && REGION.indexOf('id="sync-info"') < 0 && REGION.indexOf('id="btn-git"') < 0,
+    '1k3b ★ 反向钉：#topbar 区间内零 sync 元素（防回流顶栏 —— 顶栏是拖拽区，<div> 形态会被吃掉点击）');
+  ok(/#statusbar \.sync-bar \{ display: flex;[\s\S]{0,200}?padding: 0; border: none; background: transparent;[\s\S]{0,80}?font-size: 11px;/.test(S),
+    '1k4 ★ v3.0 REQ-S05：底栏语境覆写侧栏基线（border/背景/padding 归零 + font-size: 11px 与底栏同档）');
+  // ★ 判「无 #topbar .sync-bar 残留」必须先剥注释：搬迁说明里会提到这串历史选择器，裸判会误命中。
+  ok(/#statusbar \.sync-bar #sync-info \{ flex: 0 1 auto; min-width: 0; max-width: 220px;/.test(S)
+    && !/#topbar \.sync-bar/.test(S.replace(/\/\*[\s\S]*?\*\//g, '')),
+    '1k5 ★ v3.0 REQ-S05：#sync-info 放宽到 220px；且 styles.css 已无 #topbar .sync-bar 残留（不留假真源）');
 }
 
 // ============================================================================
@@ -274,7 +282,9 @@ ok(/\.ai-pane \{[\s\S]{0,300}?height: 100%;/.test(S), '7f7 .ai-pane 仍吃满 #s
   ok(H.indexOf('<div id="toc-panel"') > H.indexOf('</div>', iSb),
     '7g3 ★ #statusbar 仍在 #toc-panel 等浮层容器之前（body 直属行次序稳定，不被浮层插队）');
   // 子元素 id 一个不删、不改名（10 个）+ .flex-sp 弹性占位
-  const SB = sliceBetween(H, '<div id="statusbar">', '</div>');
+  // ★ v3.0 外壳批次：底栏内新增了 #sync-bar 子块（其自身有 </div>）→ 仍按 '</div>' 切只会切到 sync-bar 闭合处，
+  //   后面 9 个子件全落空。改切到紧随其后的兄弟 #toc-panel 之前（底栏区间 = 整块 #statusbar）。
+  const SB = sliceBetween(H, '<div id="statusbar">', '<div id="toc-panel"');
   const SB_IDS = ['status-file', 'status-count', 'status-page', 'status-dirty', 'status-cols',
     'status-mmdual', 'status-zen', 'status-fullscreen', 'status-shortcuts', 'status-clock'];
   const missSb = SB_IDS.filter((id) => SB.indexOf('id="' + id + '"') < 0);
@@ -516,15 +526,25 @@ const backToSidebar = (src) => src.replace('<div class="dir-hint">',
   + '<span id="sync-text" class="txt">云同步未配置</span></div>'
   + '<button id="btn-sync-now" title="立即同步">⟳</button>'
   + '<button id="btn-git" title="库内 Git 提交 / 推送">Git</button></div>\n      <div class="dir-hint">');
-hasTeeth('1k 云/Git 簇在 .tb-right（删簇须翻红）',
+// v3.0 外壳批次（REQ-S05）：1k3b 变异体 = 把云/Git 簇注回顶栏 .tb-right（回流顶栏即翻红）
+const backToTopbar = (src) => src.replace('<button id="btn-theme" title="切换主题（多套配色）">',
+  '<div id="sync-bar" class="sync-bar"><div id="sync-info" class="sync-info"><span id="sync-icon">☁</span>'
+  + '<span id="sync-text" class="txt">云同步未配置</span></div>'
+  + '<button id="btn-sync-now" title="立即同步">⟳</button>'
+  + '<button id="btn-git" title="库内 Git 提交 / 推送">Git</button></div>\n      '
+  + '<button id="btn-theme" title="切换主题（多套配色）">');
+hasTeeth('1k 云/Git 簇在 #statusbar（从底栏删簇须翻红）',
   (src) => {
-    const r = topbarRegion(src).slice(topbarRegion(src).indexOf('<div class="tb-right">'));
-    return ['sync-bar', 'sync-info', 'sync-text', 'btn-sync-now', 'btn-git'].every((id) => r.indexOf('id="' + id + '"') >= 0);
+    const sb = sliceBetween(src, '<div id="statusbar">', '<div id="toc-panel"');   // 同 1k：切到兄弟容器前
+    return ['sync-bar', 'sync-info', 'sync-icon', 'sync-text', 'btn-sync-now', 'btn-git'].every((id) => sb.indexOf('id="' + id + '"') >= 0);
   },
   H, delSyncBar(H));
 hasTeeth('1k3 云/Git 簇不许回流 #sidebar（注回侧栏须翻红）',
   (src) => sliceBetween(src, '<aside id="sidebar"', '</aside>').indexOf('id="sync-bar"') < 0,
   H, backToSidebar(H));
+hasTeeth('1k3b 云/Git 簇不许回流 #topbar（注回顶栏须翻红）',
+  (src) => topbarRegion(src).indexOf('id="sync-bar"') < 0,
+  H, backToTopbar(H));
 
 // ---- v2.19.1 #9 有牙（2 条：末行在 body 直属 / 子 id 齐备）----
 const putStatusbarInReaderWrap = (src) => src.replace('<main id="reader-wrap">',
@@ -538,12 +558,18 @@ hasTeeth('7g1 #statusbar 是 body 直属末行（注回 #reader-wrap 内须翻�
   H, putStatusbarInReaderWrap(H));
 hasTeeth('7g4 底栏 10 子 id + flex-sp 齐备（删占位须翻红）',
   (src) => {
-    const SB = sliceBetween(src, '<div id="statusbar">', '</div>');
+    const SB = sliceBetween(src, '<div id="statusbar">', '<div id="toc-panel"');   // 同 7g4：切到兄弟容器前
     const IDS = ['status-file', 'status-count', 'status-page', 'status-dirty', 'status-cols',
       'status-mmdual', 'status-zen', 'status-fullscreen', 'status-shortcuts', 'status-clock'];
     return IDS.every((id) => SB.indexOf('id="' + id + '"') >= 0) && SB.indexOf('class="flex-sp"') >= 0;
   },
-  H, H.replace('    <span class="flex-sp"></span>\n    <span id="status-count">', '<span id="status-count">'));
+  // ★ v3.0 外壳批次：底栏内插入了 #sync-bar 簇，原「4 空格缩进的 flex-sp + status-count」相邻锚已不成立
+  //   → 变异体改为「删掉底栏的 flex-sp 弹性占位」（用底栏区间内唯一的那一处 flex-sp 定位，防咬空）。
+  H, (() => {
+    const i = H.indexOf('<div id="statusbar">');
+    const j = H.indexOf('    <span class="flex-sp"></span>', i);
+    return H.slice(0, j) + H.slice(j + '    <span class="flex-sp"></span>'.length);
+  })());
 hasTeeth('7g5 #statusbar flex:0 0 auto（删掉即翻红）',
   (src) => /#statusbar \{[\s\S]{0,320}?flex: 0 0 auto/.test(src),
   S, S.replace('  gap: 10px;\n  flex: 0 0 auto; /* v2.19.1 #9：底栏贴底、不参与高度伸缩（剩余高度归 #shell-row） */',

@@ -1174,7 +1174,13 @@ body.topbar-secondary-folded #btn-topbar-fold .fold-ico { transform: scaleX(-1);
   #topbar .tb-cmd-kbd { display: none; }                       /* 第一级：先收快捷键角标 */
   #topbar .tb-left > #btn-add-lib,
   #topbar .tb-left > #btn-remove-lib { padding: 0 5px; }       /* 第二级：库管理两钮收窄形 */
-  #topbar .sync-bar #sync-text { display: none; }              /* 云/Git 簇：窄态只留状态点 */
+}
+/* v3.0 外壳批次（REQ-S05）：云/Git 簇已迁底栏 → 窄态降级改在底栏语境判定。
+   底栏比顶栏宽裕（含 #status-file 上限 45% + 10 个原有子件 + flex-sp），到 900px 才需只留状态点；
+   原 @media (max-width:1100px) 里的 #topbar .sync-bar #sync-text 已随搬迁整条删除（元素不在顶栏，
+   留着就是一条永远不命中的假真源）。 */
+@media (max-width: 900px) {
+  #statusbar .sync-bar #sync-text { display: none; }            /* 云/Git 簇：窄态只留状态点 */
 }
 @media (max-width: 980px) {
   #mode-seg .mode-opt:not(.active) { display: none; }          /* 第三级：mode-seg 只留当前项文字 */
@@ -1182,18 +1188,17 @@ body.topbar-secondary-folded #btn-topbar-fold .fold-ico { transform: scaleX(-1);
 }
 /* ===== /v2.19.1 #11 ===== */
 
-/* ===== v2.19.1 #5：云 / Git 簇自侧栏 #sync-bar 迁入顶栏 .tb-right（只搬 DOM，id 与 renderer 接线零改动）=====
-   ★ 拖拽区陷阱（必须钉住，别删）：#topbar 是 -webkit-app-region:drag 的标题栏拖拽区，
-     `#topbar button` 的 no-drag 兜底覆盖不了 <div> 形态的 #sync-info → 不写这条点击就没反应。
-   ★ 顶栏语境覆写侧栏基线（.sync-bar 的 border-top / 背景 / padding 属侧栏语境，顶栏内全部归零，
-     高度交给 #topbar 的 8px 上下内边距——与三区化「不设纵向 padding」口径一致）。
-   ★ #sync-info 收成「状态点 + 文字」：flex 由 1 改 0 1 auto + max-width，文字走 .txt 自带省略三件套。 */
-#topbar .sync-bar,
-#topbar .sync-bar #sync-info { -webkit-app-region: no-drag; }
-#topbar .sync-bar { display: flex; align-items: center; gap: 6px; padding: 0; border: none; background: transparent; }
-#topbar .sync-bar #sync-info { flex: 0 1 auto; min-width: 0; max-width: 132px; padding: 2px 6px; }
-#topbar .sync-bar #sync-icon { flex: none; }
-/* ===== /v2.19.1 #5 ===== */
+/* ===== v3.0 外壳批次（REQ-S05）：云 / Git 簇自顶栏 .tb-right 再迁底栏 #statusbar =====
+   ★ 原 #topbar 的 no-drag 放行规则已随搬迁退役：#statusbar 不是 -webkit-app-region:drag 的
+     标题栏拖拽区，<div> 形态的 #sync-info 在底栏可直接点击（v2.19.1 #5 当年那条陷阱不复存在）。
+   ★ 底栏语境覆写侧栏基线（.sync-bar 的 border-top / 背景 / padding 属侧栏语境，底栏内全部归零）。
+   ★ font-size: 11px 必写：.sync-bar 侧栏基线是 12px，而 #statusbar 全栏是 11px，不补会混排。
+   ★ #sync-info 收成「状态点 + 文字」：flex 由 1 改 0 1 auto + max-width（底栏有 flex-sp 让位，
+     132px → 220px 放宽，长文案「上次同步 HH:MM · N 处未同步」不再被截断）。 */
+#statusbar .sync-bar { display: flex; align-items: center; gap: 6px; padding: 0; border: none; background: transparent; font-size: 11px; }
+#statusbar .sync-bar #sync-info { flex: 0 1 auto; min-width: 0; max-width: 220px; padding: 2px 6px; }
+#statusbar .sync-bar #sync-icon { flex: none; }
+/* ===== /v3.0 外壳批次（REQ-S05）===== */
 
 /* ===== v2.16 M3-a：侧栏三档折叠（语义经 v2.18 M1 升级）=====
    ★ v2.18 M1 语义升级：1 档由「面板自身收成 48px 圆标条」改为「**面板整体隐藏**（让出 264px），

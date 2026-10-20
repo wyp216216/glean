@@ -279,6 +279,7 @@ section('E. 哨兵：门禁 readSrc 必须做换行归一（防「未来某天�
     '_check_v3_scene_diff.js', '_check_v3_office_export.js', '_check_v3_scene_fallback.js',
     '_check_v3_workscene.js', '_check_v3_rail11.js',
     '_check_v301_shell.js',   // v3.0 外壳批次新增（切 renderer.js 的 COLS_MIN_WIDTH）
+    '_check_v302_s05.js',     // v3.0 外壳批次 REQ-S05 新增（切 renderer.js 的 toggleGitPanel / CMD_ITEMS）
   ];
   const ALL_CHECKS = TRACKED.filter((f) => /(^|\/)_check_[^/]*\.js$/.test(f));
   const normRe = /replace\(\s*\/\\r\\n\/g\s*,\s*['"]\\n['"]\s*\)/;
