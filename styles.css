@@ -6264,3 +6264,85 @@ body[data-ai-side] #shell-row > #ai-pane { transition: width var(--motion-fold) 
 @media (prefers-reduced-motion: reduce) {
   body[data-ai-side] #shell-row > #ai-pane { transition: none; }
 }
+
+/* ============================================================================
+   v3.1 批次三 REQ #16：就近问答输入框（#ai-askbox）—— 贴选区下方的小输入框
+   ----------------------------------------------------------------------------
+   用户原话：选中一段文字后问 AI 要「焦点跳到右边面板」，视线横跨整屏来回两趟。
+   本框就地弹出，写完 Enter 即送；结果显示仍在 AI 面板（单一住处，不另造第二套渲染）。
+   定位由 positionAskbox() 写入 inline left/top（fixed 基准 = 视口，随 cm.charCoords('window')）。
+     · 优先贴选区**下方** b.bottom + 8（顺着阅读方向续写）
+     · 下方放不下 → 翻上方 a.top - h - 8（用户拍板「下方放不下就翻上方」）
+     · 上下都放不下（超高选区）→ 夹到视口内保底可见
+     data-flip 只用于翻阴影方向（纯表现，无逻辑分支）。
+   零字面色值：圆角/字号/阴影全部沿用 #selbar 同一档真机令牌。
+   ========================================================================== */
+.ai-askbox {
+  position: fixed;
+  z-index: 30;                 /* 与 #ctx-menu / #selbar 同层（浮层族口径） */
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 4px;
+  box-shadow: 0 6px 20px var(--shadow);
+}
+/* 翻转态：阴影朝上（浮框此刻贴在选区下沿，阴影往上打才不显「浮在空中」） */
+.ai-askbox[data-flip='up'] { box-shadow: 0 -6px 20px var(--shadow); }
+.ai-askbox .ai-ask-input {
+  width: 320px;
+  height: 26px;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  padding: 0 6px;
+  outline: none;
+}
+.ai-askbox .ai-ask-input::placeholder { color: var(--dim); }
+.ai-askbox button {
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  min-width: 26px;
+  height: 26px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.ai-askbox button.primary { background: var(--accent); color: var(--on-accent); font-weight: 700; padding: 0 10px; }
+.ai-askbox button.primary:hover { filter: brightness(1.06); }
+.ai-askbox button.link-btn { color: var(--dim); }
+.ai-askbox button.link-btn:hover { background: var(--accent-soft); color: var(--text); }
+/* 窄窗：输入框收窄（320 在 480 以下会顶出视口） */
+@media (max-width: 560px) {
+  .ai-askbox .ai-ask-input { width: 180px; }
+}
+
+/* v3.1 批次三 REQ #16 入口②：WYSIWYG 档（默认档）的选区小钮（#ai-wys-ask）
+   ----------------------------------------------------------------------------
+   为什么需要它：v3.1 REQ #7 把编辑档改成 WYSIWYG 后，isRichEdit() 只认 markdown 档，
+   而 #selbar 只在 isRichEdit() 时出现 → 默认档选中文字时没有任何「问 AI」入口，
+   只挂 selbar 等于把这个能力关进 2% 的角落。故编辑档自带一颗小钮。
+   样式取 #selbar .ai 那一档（accent 底 + on-accent 字），尺寸更小（它是单个动作不是工具条）。
+   零字面色值：底/字/阴影全走既有令牌。 */
+.ai-wys-ask {
+  position: fixed;
+  z-index: 30;                 /* 与 #selbar / #ctx-menu / #ai-askbox 同浮层族 */
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 26px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 4px 14px var(--shadow);
+}
+.ai-wys-ask:hover { filter: brightness(1.06); }

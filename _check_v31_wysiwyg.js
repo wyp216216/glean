@@ -214,6 +214,29 @@ hasTeeth('E13 currentRaw 同步', (src) => /currentRaw = md;/.test(src),
   REN, REN.replace('  currentRaw = md;', ''));
 
 // ============================================================
+section('E2. 显隐判据两处同口径（批次三真机逮到的真事故）');
+// ============================================================
+// ★★★ 事故复盘：REQ #7 把「编辑档」改成 WYSIWYG 后，setMode() 的显隐判据改成了
+//   `!isWritable() || isWys()`，但**启动恢复那一处漏改**，仍写 `!isWritable()`。
+//   后果：用编辑档（默认档）重开 app → #editor 仍带 hidden、contentEl 也没被显式显示 →
+//     正文区空白、CM 拿不到焦点、#selbar 永不出现。全量门禁 106/0 当时全绿，
+//     因为**没有任何一条钉住「启动链的判据要与 setMode 一致」**。
+//   本条就是补这个洞：两处必须同串，改一处不改另一处立刻红。
+const SHOW_EDITOR_RE = /editorEl\.classList\.toggle\('hidden', !isWritable\(\) \|\| isWys\(\)\);/g;
+const showEditorHits = (REN.match(SHOW_EDITOR_RE) || []).length;
+ok(showEditorHits === 2,
+  'E2-1 ★★★ 编辑器显隐判据在 setMode 与启动恢复两处同口径（!isWritable() || isWys()）',
+  '命中 ' + showEditorHits + ' 处（必须 2：setMode + 启动恢复）');
+ok((REN.match(/contentEl\.classList\.toggle\('hidden', isWritable\(\) && !isWys\(\)\);/g) || []).length === 2,
+  'E2-2 ★★★ 渲染容器显隐同样两处同口径（WYSIWYG 档要显示 contentEl）',
+  '命中 ' + (REN.match(/contentEl\.classList\.toggle\('hidden', isWritable\(\) && !isWys\(\)\);/g) || []).length + ' 处');
+// 反向钉：旧写法 `!isWritable());`（不带 isWys）不许残留任何一处
+ok(!/editorEl\.classList\.toggle\('hidden', !isWritable\(\)\);/.test(REN),
+  'E2-3 ★★ 旧判据（只判 !isWritable）零残留 —— 它是启动白屏的直接成因');
+hasTeeth('E2-1 两处同口径', (src) => (src.match(SHOW_EDITOR_RE) || []).length === 2,
+  REN, REN.replace(/editorEl\.classList\.toggle\('hidden', !isWritable\(\) \|\| isWys\(\)\);/, "editorEl.classList.toggle('hidden', !isWritable());"));
+
+// ============================================================
 section('F. CSS 编辑态（零字面色值）');
 // ============================================================
 // ★ F2 第一版把「本文件后续全部 CSS」都切进了 wysCss（结尾标记 '===== /' 在本块不存在）

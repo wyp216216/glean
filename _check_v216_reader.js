@@ -117,8 +117,19 @@ ok(UPD.indexOf("el('zen-exit')") >= 0 && UPD.indexOf('readerClean() && !zenActiv
 ok(SETM.indexOf('syncReaderChrome();') >= 0, 'B9 ★ setMode() 末尾调 syncReaderChrome()（模式切换收口）');
 // v2.16 M4-4：applySyntaxBar() 已随 #syntax-bar 取消，init 处相邻形态变为 editorEl 显隐 → syncReaderChrome()。
 // 原断言（留痕）：ok(RNC.indexOf('applySyntaxBar();\n  syncReaderChrome();') >= 0, 'B10 启动 init 处调 syncReaderChrome()（落初态）');
-ok(RNC.indexOf("editorEl.classList.toggle('hidden', !isWritable());\n  syncReaderChrome();") >= 0,
-  'B10 启动 init 处调 syncReaderChrome()（落初态）');
+// v3.1 批次三：编辑档改 WYSIWYG 后，启动链里 editorEl / contentEl 两句显隐连排，中间插了说明注释，
+// 相邻性断言（钉死「syncReaderChrome() 紧跟在 editorEl 显隐下一行」）随实现搬家 → 改为钉**性质**：
+// 启动 init 段（RNC）内必须调 syncReaderChrome()，且位置在 mode 恢复之后（否则落的是旧态）。
+{
+  // ★ 切片必须锚到**启动那一段**（syncModeSeg(mode) 全仓唯一），不能在全仓里比序号 ——
+  //   全仓第一处 syncReaderChrome() 在 setMode()（325018）里，比启动段（780344）靠前，直接比会恒假红。
+  const iMode = RNC.indexOf('syncModeSeg(mode);');
+  const initSeg = iMode >= 0 ? RNC.slice(iMode, iMode + 4000) : '';
+  const iSync = initSeg.indexOf('syncReaderChrome();');
+  ok(iMode >= 0 && iSync >= 0 && iSync > initSeg.indexOf('contentEl.classList.toggle'),
+    'B10 启动 init 处调 syncReaderChrome()（落初态，且晚于显隐落位）',
+    JSON.stringify({ iMode: iMode, iSync: iSync, hasContentEl: initSeg.indexOf('contentEl.classList.toggle') }));
+}
 ok(/if \(e\.key === 'Alt' && readerClean\(\) && !zenActive\(\)/.test(RNC) && RNC.indexOf('showZenBar();') >= 0,
   'B11 ★ Alt 唤出分支在位（阅读态 + 非 zen + 无修饰键 → showZenBar）');
 // v2.16 M4-1b1：#zen-edit 出口

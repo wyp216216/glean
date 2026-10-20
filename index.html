@@ -300,6 +300,14 @@
              容器、编辑态实际滚动在 CM 内层，absolute 锚点会漂）。空壳仅占位；显示/隐藏/定位的
              唯一真源 = syncSelbar()。 -->
         <div id="selbar" class="hidden"></div>
+        <!-- v3.1 批次三 REQ #16：就近问答输入框（「问 AI」不跳面板，就地出小输入框）。
+             用户拍板：「两者都要：下方放不下就翻上方」—— 与 #selbar 同一翻边策略
+             （优先选区上方 a.top - h - 8；上方 < 8 则落到 b.bottom + 8）。
+             ★ 与 #selbar 是两块独立浮层：selbar 9 动作里「✦ 问 AI」这一项改成打开本框，
+               其余 8 个格式化动作行为不变（mousedown preventDefault 保焦点那条规矩只属 selbar，
+               本框需要**真正拿到焦点**，所以绝不能继承 selbar 的容器级 preventDefault）。
+             控件由 renderer.js 的 buildAskbox() 生成；显隐唯一真源 = showAskbox()/hideAskbox()。 -->
+        <div id="ai-askbox" class="ai-askbox hidden" role="dialog" aria-label="就近问 AI"></div>
         <!-- v2.16 M4-3：/ 斜杠命令菜单（仅编辑态）。为 M4-4「删 #syntax-bar」补齐另一半替代品
              （M4-4 已完成，已删）。行首独占 '/' 触发；条目由 renderer.js 生成（照 showInsertPanel
              范式 + mdSyntaxItem）；键盘由 #editor 捕获阶段 keydown 接管（ArrowUp/Down/Enter/Tab/Esc）；

@@ -112,12 +112,30 @@ const ACTS = [
   ["run: () => v215BlockTransform('quote')", "引用 → v215BlockTransform('quote')"],
   ["run: () => v215InsertLink()", "链接 → v215InsertLink()"],
   ["run: () => runCtxAi('translate')", "翻译 → runCtxAi('translate')"],
-  ["run: () => { openAiPane();", "问 AI → openAiPane()（随后聚焦 #ai-input）"],
+  // ★ v3.1 REQ #16 改判（第 9 项，其余 8 项一字未动）：
+  //   原形态 "run: () => { openAiPane();" 钉的是「问 AI 跳到面板并聚焦输入框」——
+  //   那正是 #16 要消灭的痛点（视线横跨整屏），已按需求改为就地弹框 showAskbox()。
+  //   改判后仍然钉「路由到既有唯一入口」这条性质，只是入口换了：要求 run 体**只**调 showAskbox()，
+  //   且旧形态必须消失（防两套并存 → 有的入口就近、有的入口还跳面板）。
+  ["run: () => { showAskbox(); }", "问 AI → showAskbox()（就地弹框；结果仍长在 AI 面板）"],
 ];
 let actsOk = 0;
 for (const [form] of ACTS) if (R.indexOf(form) >= 0) actsOk++;
 ok(actsOk === ACTS.length, 'B1 ★ 9 个动作各自路由到指定既有 v215 函数（唯一形态 run: () => …）', actsOk + '/' + ACTS.length);
-ok(R.indexOf('aiInputEl.focus()') >= 0, 'B1b 问 AI 动作聚焦 #ai-input（作用域由 aiScope() 自动识别选区）');
+// ★ v3.1 #16 改判：原判据 `R.indexOf('aiInputEl.focus()') >= 0` 是**全仓搜索**——
+//   只要别的地方（面板回车、快捷钮…）有一处聚焦就绿，跟 selbar 那项到底做什么无关，
+//   属于「判据范围过大 = 恒假绿」。改判为直接钉 selbar 那一项自己的 run 体：
+//   ① 它调 showAskbox()（就地弹框）；② 它**不**再自己 openAiPane（旧形态已退役）。
+//   真正的「结果仍进面板」由 _check_v31_askbox 的 E2/E3/E4 三条钉
+//   （openAiPane + 灌 aiInputEl.value + aiSendBtn.click）。
+const AI_ITEM_RE = /\{ act: 'ai', label: '✦ 问 AI'[\s\S]{0,400}?run: \(\) => \{([\s\S]{0,120}?)\} \},/;
+const aiRunBody = (AI_ITEM_RE.exec(R) || [])[1] || '';
+ok(aiRunBody.length > 0, 'B1b-0 能切到 selbar「问 AI」项的 run 体（切片失败 = 下面两条在保护空气）',
+  'len=' + aiRunBody.length);
+ok(aiRunBody.indexOf('showAskbox()') >= 0,
+  'B1b ★ 问 AI 动作就地弹框（钉 selbar 自己那一项，不是全仓搜 focus）', aiRunBody.trim());
+ok(aiRunBody.indexOf('openAiPane') < 0,
+  'B1c ★ 问 AI 动作不再自己跳面板（旧形态退役，防两套入口并存）');
 ok(cnt(R, 'function syncSelbar(') === 1, 'B2 ★ syncSelbar() 存在且定义唯一（显示/隐藏/定位唯一真源）');
 ok(CMBIND.indexOf("cm.on('cursorActivity'") >= 0 && CMBIND.indexOf('syncSelbar') >= 0,
   'B3 ★ syncSelbar 挂 cm.on(\'cursorActivity\')（选区变化跟随）', 'bindLen=' + CMBIND.length);

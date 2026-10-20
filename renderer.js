@@ -76,6 +76,8 @@ function themePanelOpen() { return !!(themePanelHost && themePanelHost.isConnect
 const insertPanelEl = el('insert-panel');
 // v2.16 M4-2：选区浮动工具条容器（编辑态；按钮由 buildSelbar() 动态生成，见文件后段 M4-2 区段）
 const selbarEl = el('selbar');
+// v3.1 批次三 REQ #16：就近问答输入框容器（编辑态；控件由 buildAskbox() 生成，见文件后段 #16 区段）
+const askboxEl = el('ai-askbox');
 // v2.16 M4-3：/ 斜杠命令菜单容器（编辑态；条目由 buildSlash() 动态生成，见文件后段 M4-3 区段）
 const slashEl = el('slash');
 // v2.15 第 5 件 / v2.16 M4-4：/img 斜杠指令行内提示（宿主自 #syntax-bar 迁入 AI 面板，见 index.html）
@@ -17024,8 +17026,10 @@ async function runCtxAi(act) {
 // ==================================================================
 // 动作数据表（照 showInsertPanel() 的「数据驱动 + 动态生成」范式：省 HTML，且便于门禁从 JS 侧钉）
 const SELBAR_ACTIONS = [
-  { act: 'ai', label: '✦ 问 AI', title: '对此选区下达 AI 指令', cls: 'ai',
-    run: () => { openAiPane(); try { aiInputEl.focus(); } catch (_) {} } },
+  // ★ v3.1 REQ #16：改成就地弹输入框（原行为 = openAiPane + 焦点跳面板，视线要横跨整屏）。
+  //   信息（选区 + 光标位置）此刻正在手边，就地写最省一次来回；结果显示仍在面板（单一住处）。
+  { act: 'ai', label: '✦ 问 AI', title: '就这段问 AI（就地输入，结果显示在右侧 AI 面板）', cls: 'ai',
+    run: () => { showAskbox(); } },
   { sep: true },
   { act: 'bold', html: '<b>B</b>', title: '加粗', run: () => v215ToggleWrap('**') },
   { act: 'italic', html: '<i>I</i>', title: '斜体', run: () => v215ToggleWrap('*') },
@@ -17111,7 +17115,259 @@ function hideSelbar() {
 
 buildSelbar();
 // 窗口失焦：隐藏（选区附属态，失焦即收）
+// ★ v3.1 #16：就近问答框**不跟这条** —— 它是「真输入框」，用户可能切出去复制点东西再回来，
+//   失焦就关会让输入白费。它的收尾是 Esc / 点外部 / 发送（见 #16 段）。
 window.addEventListener('blur', hideSelbar);
+
+// ==================================================================
+// v3.1 批次三 REQ #16：就近问答输入框（「问 AI」不跳面板，就地出小输入框）
+//
+// 用户原话（需求文档 #16）：选中一段文字后要问 AI，现在是「焦点跳到右边 AI 面板输入框」，
+//   视线要从正文横跨到面板、再回头看选区，来回两趟。希望**就近**问。
+// 用户拍板（本轮）：位置「两者都要：下方放不下就翻上方」—— 与 #selbar 同一翻边策略。
+//
+// 交互定案：
+//   · 触发有**两个入口**（缺一不可，理由见下方 ★★）：
+//       ① #selbar 首项「✦ 问 AI」（markdown 源码档，原行为 = openAiPane + 焦点跳面板，现改为就地弹框）
+//       ② WYSIWYG 档里选中文字后的**就地按钮**（编辑档没有 selbar —— 见下方 ★★）
+//   · 问完 → 结果**仍显示在 AI 面板**（面板是结果的唯一住处，不另造第二套渲染）
+//     → 发送时 openAiPane() + 把问题灌进 #ai-input + 触发 #ai-send.click()
+//       ★ 不复用 sendAiMessage/runAi 直调：走按钮 click 才与「用户自己敲回车」逐字节同一条路
+//         （斜杠指令 /img 分流、updateImgSyntaxHint、清空输入框全都在那条路上）。
+//   · 收尾 = Esc / 点外部 / 发送后自动关（发送后用户视线本来就该去面板看结果）
+//   · **失焦不关**（见上方 window blur 注）—— 它是真输入框，不是选区附属浮条
+//
+// ★★ 为什么必须开第二个入口（本批真机走查逮到，差点做成 2% 覆盖率的假功能）：
+//   v3.1 REQ #7 把「编辑档」改成了 WYSIWYG —— isRichEdit() 现在只认 markdown 档，
+//   而 #selbar **只在 isRichEdit() 时显示**。编辑档是默认档、占绝大多数使用时间，
+//   于是「只挂 selbar」= 用户在默认档选中文字时根本看不到任何入口，#16 等于没做。
+//   故本框自带一个 WYSIWYG 档的选区按钮：选中 → 选区上方浮出一个小「✦ 问 AI」→ 点它弹本框。
+//   （不给 WYSIWYG 档做完整 9 动作 selbar：格式化在 contenteditable 上走的是 DOM 命令，
+//     与 CM 那套 v215ToggleWrap 是**两条不同的写回链**，不在 #16 范围内，硬塞会引入新写入口。）
+//
+// ★ 与 #selbar 的关键差别（踩了就是「按钮点不动」）：
+//   #selbar 容器上挂了无条件 mousedown preventDefault（为保 CM 焦点与选区）；
+//   本框必须**真正拿到焦点**，所以既不能继承那条，也不能被 #selbar 的 preventDefault 波及
+//   —— 它由 selbar 的按钮 click 派发创建，click 晚于 mousedown，不受影响。
+//   WYSIWYG 入口那颗「✦ 问 AI」小钮则必须在 mousedown 里 preventDefault（保住 DOM 选区），
+//   再在 click 里弹本框 —— 两颗钮的焦点纪律**相反**，各自独立，不许互相抄。
+// ==================================================================
+const ASKBOX_TAG = '[data-ask="1"]';
+let askboxOpen = false;
+/** 选中文本 → 预填到面板输入框时的引用包装（让 AI 知道「这是用户选中的原文」而不是整篇）。 */
+function askboxPrompt(q, text) {
+  const sel = (text || '').trim();
+  if (!sel) return q;
+  // 引用块 + 问题：模型对引用块的语境识别稳定，且用户在面板里能一眼看出「问的是这段」
+  return q + '\n\n> ' + sel.split('\n').join('\n> ');
+}
+/** 当前选区（两档统一口径）：返回 { text, rect } 或 null。
+ *  · markdown 档 / 阅读态 → CM 选区（rect 由 charCoords 算）
+ *  · 编辑档（WYSIWYG）→ DOM Selection（rect 由 Range 算）
+ *  rect = { left, top, bottom } 视口坐标（与 positionAskbox 的输入口径一致）。 */
+function askboxSelection() {
+  if (isRichEdit() && cm) {
+    const sel = cm.getSelection();
+    if (!sel || !sel.trim()) return null;
+    const a = cm.charCoords(cm.getCursor('from'), 'window');
+    const b = cm.charCoords(cm.getCursor('to'), 'window');
+    return { text: sel, rect: { left: a.left, top: a.top, bottom: b.bottom, right: b.right } };
+  }
+  if (isWys()) {
+    const sel = window.getSelection && window.getSelection();
+    if (!sel || !sel.rangeCount || !sel.toString().trim()) return null;
+    // 只认选区落在正文容器里（防误抓 AI 面板/文档树里的选中文字）
+    const r = sel.getRangeAt(0);
+    const node = r.commonAncestorContainer;
+    const host = node && (node.nodeType === 1 ? node : node.parentNode);
+    if (!host || !contentEl || !contentEl.contains(host)) return null;
+    const b = r.getBoundingClientRect();
+    if (!(b.width > 0 || b.height > 0)) return null;
+    return { text: sel.toString(), rect: { left: b.left, top: b.top, bottom: b.bottom, right: b.right } };
+  }
+  return null;
+}
+function buildAskbox() {
+  if (!askboxEl || askboxEl.childElementCount) return;
+  const inp = document.createElement('input');
+  inp.type = 'text';
+  inp.id = 'ai-ask-input';
+  inp.className = 'ai-ask-input';
+  inp.setAttribute('data-ask', '1');
+  inp.placeholder = '就这段问点什么…（Enter 发送 / Esc 关闭）';
+  inp.setAttribute('autocomplete', 'off');
+  inp.setAttribute('spellcheck', 'false');
+  inp.setAttribute('aria-label', '就近问 AI');
+  const go = document.createElement('button');
+  go.type = 'button';
+  go.id = 'ai-ask-send';
+  go.className = 'primary';
+  go.textContent = '问';
+  go.title = '发送到 AI 面板（Enter）';
+  go.setAttribute('data-ask', '1');
+  const x = document.createElement('button');
+  x.type = 'button';
+  x.id = 'ai-ask-close';
+  x.className = 'link-btn';
+  x.textContent = '✕';
+  x.title = '关闭（Esc）';
+  x.setAttribute('data-ask', '1');
+  askboxEl.appendChild(inp);
+  askboxEl.appendChild(go);
+  askboxEl.appendChild(x);
+  // 输入框里按 Enter 发送（Shift+Enter 没意义：单行 input，不做换行）
+  inp.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); submitAskbox(); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); hideAskbox(); }
+  });
+  go.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); submitAskbox(); });
+  x.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); hideAskbox(); });
+  // 框内点击不冒泡到 document（否则「点外部关闭」会把自己点关）
+  askboxEl.addEventListener('mousedown', (e) => { e.stopPropagation(); });
+}
+/**
+ * 定位：与 #selbar 同一翻边策略（用户拍板「下方放不下就翻上方」的落地）。
+ *   横向：先对齐选区**左缘**（问句输入框左对齐更像「接在选区下面写批注」），
+ *        放不下再 clamp 到 [8, innerWidth - w - 8]。
+ *   纵向：优先**下方** b.bottom + 8；下方放不下（超出视口）则翻上方 a.top - h - 8；
+ *        上方也放不下（超高选区）→ 夹到视口内 [8, innerHeight - h - 8] 保底可见。
+ *   ★ 与 positionSelbar 方向相反是有意的：selbar 是「操作条」贴选区上沿（不挡正文起始行），
+ *     本框是「写东西的地方」贴下沿（顺着阅读方向往下续写），且它更高，更需要翻边兜底。
+ */
+function positionAskbox(at) {
+  const w = askboxEl.offsetWidth || 420;
+  const h = askboxEl.offsetHeight || 38;
+  // ★ 入参 = askboxSelection() 的统一 rect（两档同口径），不再直接用 cm.charCoords ——
+  //   否则 WYSIWYG 档（无 CM 光标）会直接抛异常，框永远定位不了。
+  const b = (at && at.rect) || null;
+  if (!b) return;
+  const left = Math.max(8, Math.min(b.left, window.innerWidth - w - 8));
+  let top = b.bottom + 8;
+  if (top + h > window.innerHeight - 8) top = b.top - h - 8; // 下方放不下 → 翻上方
+  top = Math.max(8, Math.min(top, window.innerHeight - h - 8)); // 上下都不放得下 → 夹视口内保底
+  askboxEl.style.left = Math.round(left) + 'px';
+  askboxEl.style.top = Math.round(top) + 'px';
+  // 方向标记（纯表现：翻转时把阴影翻个方向，否则浮框「贴着一半」的视觉会错）
+  askboxEl.setAttribute('data-flip', top < b.top ? 'up' : 'down');
+}
+/** 显示在选区附近（唯一开真源）。at 可由调用方传入（避免重复量选区）。 */
+function showAskbox(at) {
+  if (!askboxEl) return;
+  const sel = at || askboxSelection();
+  if (!sel) return;
+  hideSelbar();   // 与选区浮条互斥：两块都在选区旁边，同屏会叠
+  hideWysAsk();   // v3.1 #16：与 WYSIWYG 档入口小钮也互斥（同理）
+  buildAskbox();
+  askboxOpen = true;
+  askboxEl.classList.remove('hidden'); // 先转可见才量得到 offsetWidth/Height
+  positionAskbox(sel);
+  const inp = askboxEl.querySelector('#ai-ask-input');
+  if (inp) { try { inp.focus(); } catch (_) {} }
+  // 把「问的是哪一段」记在手边：WYSIWYG 档里 focus 输入框会清掉 DOM 选区，
+  //   提交时再问 selection 就空了（真机上表现为「引用块不见了」）→ 打开时快照一次。
+  askboxText = (sel.text || '');
+}
+/** 隐藏（唯一关真源）：关掉即清空，下次是干净的一句新问题。 */
+function hideAskbox() {
+  if (!askboxEl) return;
+  askboxOpen = false;
+  askboxEl.classList.add('hidden');
+  const inp = askboxEl.querySelector('#ai-ask-input');
+  if (inp) inp.value = '';
+  askboxText = '';
+}
+/** 发送：把问题 + 选中的原文一起送进 AI 面板（结果仍长在面板里，单一住处）。 */
+function submitAskbox() {
+  if (!askboxEl) return;
+  const inp = askboxEl.querySelector('#ai-ask-input');
+  const q = (inp && inp.value || '').trim();
+  if (!q) { toast('先写一句要问的', true); if (inp) inp.focus(); return; }
+  // ★ 优先用打开时快照的原文（见 showAskbox 末尾注：WYSIWYG 档 focus 输入框会清掉 DOM 选区）；
+  //   快照为空（理论上不会）才现取一次兜底。
+  let text = askboxText;
+  if (!text) { const at = askboxSelection(); text = at ? at.text : ''; }
+  const content = askboxPrompt(q, text);
+  hideAskbox();
+  openAiPane();
+  if (aiInputEl) {
+    aiInputEl.value = content;
+    updateImgSyntaxHint();
+  }
+  // ★ 走按钮 click 而不是直调 runAi：与「用户自己敲回车」逐字节同一条路
+  //   （/img 分流、清空输入框、updateImgSyntaxHint 都在那条路上，直调会漏掉）
+  if (aiSendBtn) aiSendBtn.click();
+}
+
+// ==================================================================
+// #16 入口②：WYSIWYG 档（默认档）的选区小钮
+//   编辑档没有 #selbar（isRichEdit() 只认 markdown 档）→ 必须自带入口，否则默认档用户
+//   选中文字时看不到任何「问 AI」的东西（见上方 ★★ 段）。
+//   小钮本身**不显示任何文字以外的能力**，只做一件事：把选区交给 showAskbox。
+//   焦点纪律与 #selbar 相反：mousedown 必须 preventDefault 保住 DOM 选区，
+//   否则点钮瞬间选区塌陷 → Range 丢失 → 引用块为空。
+// ==================================================================
+let wysAskEl = null;     // 小钮（懒建，只在编辑档用）
+let askboxText = '';     // 打开那一刻的选中原文快照
+function getWysAskEl() {
+  if (wysAskEl) return wysAskEl;
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.id = 'ai-wys-ask';
+  b.className = 'ai-wys-ask hidden';
+  b.textContent = '✦ 问 AI';
+  b.title = '就这段问 AI（就地输入，结果显示在 AI 面板）';
+  b.setAttribute('aria-label', '就这段问 AI');
+  // ★ 必须 preventDefault：保住 contenteditable 里的 DOM 选区（与 #selbar 同一手法）
+  b.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); });
+  b.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    // 小钮自身先收，再弹框（否则两块同屏）
+    hideWysAsk();
+    const at = askboxSelection();
+    if (!at) { toast('先选中一段文字', true); return; }
+    showAskbox(at);
+  });
+  document.body.appendChild(b);
+  wysAskEl = b;
+  return b;
+}
+/** WYSIWYG 档选区跟随：有选区 → 小钮浮在选区上方；无选区 / 非编辑档 / zen → 收起。 */
+function syncWysAsk() {
+  const b = wysAskEl || null;
+  const show = isWys() && !zenActive();
+  if (!show) { if (b) b.classList.add('hidden'); return; }
+  const at = askboxSelection();
+  if (!at) { if (b) b.classList.add('hidden'); return; }
+  if (askboxOpen) { if (b) b.classList.add('hidden'); return; } // 框开着就别再放钮
+  const el = getWysAskEl();
+  el.classList.remove('hidden'); // 先可见才量得到尺寸
+  const w = el.offsetWidth || 76;
+  const h = el.offsetHeight || 26;
+  const r = at.rect;
+  const left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8));
+  // 与 #selbar 同口径：贴选区**上方**（操作条不挡正文起始行）；上方放不下则贴下方
+  let top = r.top - h - 6;
+  if (top < 8) top = r.bottom + 6;
+  el.style.left = Math.round(left) + 'px';
+  el.style.top = Math.round(Math.max(8, Math.min(top, window.innerHeight - h - 8))) + 'px';
+}
+function hideWysAsk() { if (wysAskEl) wysAskEl.classList.add('hidden'); }
+// 选区变化 → 跟随。document 级 selectionchange 覆盖 contenteditable 的全部来源
+//   （鼠标拖选 / 双击选词 / Shift+方向键 / Ctrl+A），比挂 mouseup 全；
+//   滚动要重定位 → 挂 contentEl 的 scroll（capture 才能收到内层滚动）。
+document.addEventListener('selectionchange', () => { if (isWys()) syncWysAsk(); });
+if (contentEl) contentEl.addEventListener('scroll', () => { if (isWys()) syncWysAsk(); }, true);
+buildAskbox();
+// 点外部关闭（capture 阶段，先于任何业务 handler；用 data-ask 标记而不是 contains 判，
+//   因为浮框是 fixed 定位、视觉在正文里，但 DOM 上不在 #reader 内，contains 判法会误判）
+document.addEventListener('mousedown', (e) => {
+  if (!askboxOpen) return;
+  const t = e && e.target;
+  if (t && t.closest && t.closest(ASKBOX_TAG)) return; // 点在框内 → 不关
+  hideAskbox();
+}, true);
+
 // v2.18 M4：关窗保护（§H4）—— 待审态下关窗拦截
 window.addEventListener('beforeunload', (e) => {
   if (inReview()) {
@@ -24105,7 +24361,15 @@ async function openTablePanel() {
   }
   syncModeSeg(mode); // v2.3 B8：分段滑块落位（重开无动画，§15.4.2）
   btnSave.classList.toggle('hidden', !isWritable());
-  editorEl.classList.toggle('hidden', !isWritable());
+  // ★★★ v3.1 批次三修：#7 把「编辑档」改成 WYSIWYG（编辑的是 contentEl，CM 只在 markdown 档显示），
+  //   setMode() 的显隐判据已同步改成 `!isWritable() || isWys()`，但**启动恢复这一处漏改** →
+  //   用编辑档（默认）重开 app 时 #editor 仍带 hidden，而 contentEl 也没被显式显示 →
+  //   正文区空白、CM 拿不到焦点、#selbar 永不出现（真机走查 1b/1c/2e/3a 全红的根因）。
+  //   ★ 教训：同一份显隐语义在两处实现（setMode / 启动恢复）必须写成同一判据，
+  //     且判据本身要在门禁里被钉（见 _check_v31_wysiwyg 的「两处同判据」条）。
+  editorEl.classList.toggle('hidden', !isWritable() || isWys());
+  contentEl.classList.toggle('hidden', isWritable() && !isWys()); // WYSIWYG 档显示渲染容器
+  if (isWritable() && !isWys()) cmRefresh(); // CM 容器转可见后重测（启动期 display:none 量不到尺寸）
   syncReaderChrome(); // v2.16 M4-1b：启动即按 mode 落「阅读态零 chrome」初态
   syncSelbar();       // v2.16 M4-2：启动即落选区浮条初态（默认隐藏）
   applyReducedMotion(); // v2.3：减弱动效闸（手动开=强制，手动关=跟随系统，启动读一次系统值）

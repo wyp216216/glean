@@ -286,6 +286,8 @@ section('E. 哨兵：门禁 readSrc 必须做换行归一（防「未来某天�
     '_check_v31_aiwrite.js',  // v3.1 批次二 REQ #8/#11 新增（切 renderer.js 的 aiAppendDiff / 审阅条 / 分段纯函数）
     '_check_v31_feedback.js', // v3.1 批次二 REQ #9 新增（切 renderer.js 的 pendingTick / 就地查询 / 静默守卫）
     '_check_v31_workbench.js', // v3.1 批次二 REQ #12 新增（切 renderer.js 的 STUDIO_PAGES / setView 接线 / CMD_ITEMS）
+    '_check_v31_aiside.js',   // v3.1 批次三 REQ #14② 新增（切 renderer.js 的 aiPaneSide / 拖拽换边阈值）
+    '_check_v31_askbox.js',   // v3.1 批次三 REQ #16 新增（切 renderer.js 的 showAskbox / 翻边定位 / 发送链路）
   ];
   const ALL_CHECKS = TRACKED.filter((f) => /(^|\/)_check_[^/]*\.js$/.test(f));
   const normRe = /replace\(\s*\/\\r\\n\/g\s*,\s*['"]\\n['"]\s*\)/;
@@ -316,8 +318,9 @@ section('E. 哨兵：门禁 readSrc 必须做换行归一（防「未来某天�
   //   65 → 66（v3.1 批次二加 _check_v31_aiwrite.js，它读 renderer.js 断言 #8/#11 写入链路）。
   //   66 → 67（v3.1 批次二加 _check_v31_feedback.js，它读 renderer.js 断言 #9 弱反馈三条规则）。
   //   67 → 68（v3.1 批次二加 _check_v31_workbench.js，它读 renderer.js 断言 #12 工作台接线）。
+  //   68 → 70（v3.1 批次三加两个门禁，各读 renderer.js 断言 #14② 换位 / #16 就近问答框）。
   //   跌回去 = 有门禁丢了被测对象（或被静默删除），涨上去 = 必须显式改这里并说明来由。
-  ok(rendererChks === 68,
+  ok(rendererChks === 70,
     'E2 事实记录：切 renderer.js 的门禁总数（用于 E2b 缺口口径）', 'n=' + rendererChks);
 
   // ---- E2b 存量缺口如实记录（**不判红**，避免用「本轮范围」冒充「全仓已达标」）----
