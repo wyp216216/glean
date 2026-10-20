@@ -7716,6 +7716,23 @@ function nodeMatches(node, kw) {
   return node.children.some((c) => nodeMatches(c, kw));
 }
 
+/* V3_S03_EXT_BADGE_BEGIN */
+// v3.0 外壳批次（REQ-S03）:树视图的文件类型徽标文案（零 IO：只看文件名后缀）。
+//   返回 '' = 不画徽标（保持老库纯 md 目录树的清爽；md 才是主力格式，每行都挂 MD 反而变噪声）。
+//   ★ 只读文件（PDF / Office）**恒画**：这类文件在树里与 md 长得一样、但双击行为完全不同（交系统程序），
+//     不标出来用户会双击后才明白「为什么改不了」。
+//   ★ 与 #list 的 .fmt-badge 同口径取后缀（it.file.split('.').pop().toUpperCase()），不引第二套映射表。
+const TREE_BADGE_EXT = { pdf: 'PDF', docx: 'DOCX', xlsx: 'XLSX', pptx: 'PPTX', txt: 'TXT' };
+function fileExtBadge(fileName) {
+  const nm = String(fileName || '');
+  const i = nm.lastIndexOf('.');
+  if (i < 0) return '';
+  const ext = nm.slice(i + 1).toLowerCase();
+  if (ext === 'md' || ext === 'markdown') return ''; // 主力格式不挂徽标（避免每行都是 MD）
+  return TREE_BADGE_EXT[ext] || ext.toUpperCase();
+}
+/* V3_S03_EXT_BADGE_END */
+
 function renderTree() {
   treeEl.innerHTML = '';
   if (!flatFiles.length && !tree.length) {
@@ -7766,6 +7783,36 @@ function renderNodes(nodes, container, depth, kw) {
     name.className = 'name';
     name.textContent = node.kind === 'dir' ? node.name : node.date ? node.date + '  ' + node.title : node.title;
     row.appendChild(name);
+
+    /* V3_S03_TYPE_MARK_BEGIN */
+    // v3.0 外壳批次（REQ-S03 / 反馈 #10）：「标签类型」层 —— 文件夹与文件一眼可分。
+    //   ★ 既有能力核查（先查后造，别新造平行系统）：
+    //     · 文件夹侧：caret 已有 ▸/▾ 折叠箭头（1748 上方），缺的是**文件夹图形本身**（全仓无 folder 图标）。
+    //     · 文件侧：`#list` 的二进制文件已有 .fmt-badge（styles.css:5549，renderList 里画 ext），
+    //       但那套只在列表视图、且只覆盖 PDF；树视图对**所有**文件都没有类型标记 —— 所以 md 与 pdf 在树里
+    //       长得一模一样，用户分不清「能编辑的 md」与「双击交系统程序的 pdf」。
+    //   ★ 为什么不在主进程给 tree 节点补 type 字段：树视图**没有** it.type 的来源（excerpts:list 才有，
+    //     它要读全文；tree:list 刻意不读全文 —— 否则每次重绘目录树都要全库 IO）。用统一后缀徽标
+    //     （MD / TXT / PDF）是唯一**零额外 IO** 的类型信号，且与 .fmt-badge 同一套视觉语言（不新造样式族）。
+    //   ★ 不动 name.textContent 的既有格式（date + title）：门禁与用户习惯都依赖它，徽标只**追加**在后。
+    if (node.kind === 'dir') {
+      const di = document.createElement('span');
+      di.className = 'dir-mark';
+      di.setAttribute('aria-hidden', 'true'); // 纯视觉；语义由 .caret + 行 role/text 承担
+      di.textContent = '📁';
+      row.insertBefore(di, caret);
+    } else {
+      const ext = fileExtBadge(node.name);
+      if (ext) {
+        const b = document.createElement('span');
+        b.className = 'node-ext' + (node.binary ? ' ro' : '');
+        b.textContent = ext;
+        // title 说清「能不能编辑」—— 这与 #list 的 fmt-badge 同口径（只读文件双击交系统程序）
+        b.title = node.binary ? '只读文件，双击用系统程序打开' : '可编辑的 Markdown 文档';
+        row.appendChild(b);
+      }
+    }
+    /* V3_S03_TYPE_MARK_END */
 
     if (node.kind === 'file') {
       row.draggable = true;

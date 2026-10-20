@@ -387,6 +387,51 @@ console.log('\n--- v3.0 外壳批次 REQ-S02：文件夹「像不可选中」修
       '.node.dir[data-open="1"] {\n  background: #e7dccb;'));
 }
 
+/* ============================ v3.0 外壳批次 REQ-S03：文件夹/文件标签类型区分 ============================ */
+console.log('\n--- v3.0 外壳批次 REQ-S03：标签类型 + 交互双层区分 ---');
+{
+  // ① 文件夹：图形标记（此前全仓无 folder 图标，只有 10px caret 箭头）
+  ok(/di\.className = 'dir-mark'/.test(R) && /row\.insertBefore\(di, caret\)/.test(R),
+    'S03-1 ★ 文件夹行插入 .dir-mark 图形标记（位于 caret 之前）');
+  ok(/\.dir-mark \{/.test(S), 'S03-2 ★ CSS .dir-mark 已定义');
+  // ② 文件：后缀类型徽标（零额外 IO，只看 node.name）
+  ok(/function fileExtBadge\(/.test(R), 'S03-3 ★ fileExtBadge() 已定义（后缀 → 徽标文案，纯本地零 IO）');
+  ok(/const TREE_BADGE_EXT = \{/.test(R), 'S03-4 ★ 后缀映射表 TREE_BADGE_EXT 单一真源');
+  ok(/b\.className = 'node-ext' \+ \(node\.binary \? ' ro' : ''\)/.test(R),
+    'S03-5 ★ 文件行挂 .node-ext 徽标，只读文件加 .ro 档');
+  ok(/\.node-ext \{/.test(S) && /\.node-ext\.ro \{/.test(S), 'S03-6 ★ CSS .node-ext / .node-ext.ro 已定义');
+  // ③ md 主力格式不挂徽标（否则每行都是 MD = 噪声）
+  {
+    const i = R.indexOf('function fileExtBadge(');
+    const seg = R.slice(i, R.indexOf('/* V3_S03_EXT_BADGE_END */', i));
+    ok(/ext === 'md' \|\| ext === 'markdown'/.test(seg) && /return '';/.test(seg),
+      'S03-7 ★ md / markdown 返回空串（不挂徽标，保持纯 md 目录树清爽）');
+  }
+  // ④ 交互层：文件夹 click = 展开/收起，文件 click = 打开（既有实现，反向钉住别被改坏）
+  {
+    const i = R.indexOf('function renderNodes(');
+    const seg = R.slice(i, i + 4200);
+    ok(/row\.addEventListener\('click', \(\) => openFile\(node\.rel\)\)/.test(seg),
+      'S03-8 ★ 文件行 click = openFile（打开文档）');
+    ok(/expanded\.has\(node\.rel\)\) expanded\.delete\(node\.rel\);/.test(seg),
+      'S03-9 ★ 文件夹行 click = 切换展开态（不打开文档）');
+  }
+  // ⑤ 右键首项不同：文件夹分支无「打开」，有「打开文件夹位置」
+  ok(R.indexOf("addCtxItem('打开', () => openFile(node.rel));") > R.indexOf("} else if (node.kind === 'dir') {"),
+    'S03-10 ★ 反向钉：「打开」项只在文件分支（文件夹分支不出现）');
+  // ⑥ 有牙：md 也挂徽标 → S03-7 红；文件夹不再插 dir-mark → S03-1 红
+  hasTeeth('S03 md 不挂徽标',
+    (src) => {
+      const i = src.indexOf('function fileExtBadge(');
+      const seg = i < 0 ? '' : src.slice(i, src.indexOf('/* V3_S03_EXT_BADGE_END */', i));
+      return /ext === 'md' \|\| ext === 'markdown'/.test(seg) && /return '';/.test(seg);
+    },
+    R, R.replace("if (ext === 'md' || ext === 'markdown') return '';", ''));
+  hasTeeth('S03 文件夹图形标记',
+    (src) => /row\.insertBefore\(di, caret\)/.test(src),
+    R, R.replace('row.insertBefore(di, caret);', 'row.appendChild(di);'));
+}
+
 console.log('\n==================================================================');
 console.log('断言：' + pass + ' 通过 / ' + fail + ' 失败');
 console.log(fail === 0 ? '结果：ALL PASS' : '结果：FAIL');

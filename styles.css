@@ -802,6 +802,43 @@ body.topbar-secondary-folded #btn-topbar-fold .fold-ico { transform: scaleX(-1);
 .node.dir.active .caret,
 .node.dir.active .name { color: var(--on-accent); }
 
+/* ---------- v3.0 外壳批次 REQ-S03：文件夹 / 文件的「标签类型」层区分 ----------
+   （「交互」层的区分已在 renderer.js renderNodes：文件夹 click = 展开/收起，文件 click = 打开；
+     右键首项也不同 —— 文件夹无「打开」，有「新建 / 打开文件夹位置」。两处合起来才是完整 REQ-S03）
+   ★ 视觉语言与 .fmt-badge（styles.css:5549，列表视图二进制徽标）同族：同为 1px --line 描边 + 4px 圆角
+     + 10px 字号 —— 同一个「类型标签」概念在全应用只用一套长相，不新造第二套。
+   ★ 色值/尺寸一律走变量表（02 §5.2）；.ro 是只读强调，用 --text-dim 压一档（不引新色）。 */
+.dir-mark {
+  flex: none;
+  width: 14px;
+  font-size: 11px;
+  line-height: 1;
+  text-align: center;
+  /* 与 .caret 同宽感：让文件夹的「图标 + 箭头」两枚前导不把标题推得太远 */
+  opacity: 0.85;
+}
+.node-ext {
+  flex: none;
+  margin-left: auto;
+  padding: 0 5px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font-size: 10px;
+  line-height: 15px;
+  letter-spacing: 0.4px;
+  color: var(--text-dim);
+  background: var(--panel);
+}
+/* 只读文件（PDF / Office）：描边与字同时压一档，与「可编辑 md」区分开 */
+.node-ext.ro { border-style: dashed; }
+/* active 行（当前打开文档）上的徽标要跟着反色，否则深底浅字压在 --panel 底上会糊 */
+.node.active .node-ext,
+.node.dir.active .dir-mark {
+  color: var(--on-accent);
+  background: transparent;
+  border-color: color-mix(in srgb, var(--on-accent) 40%, transparent);
+}
+
 .empty-tip { padding: 16px 10px; font-size: 12px; color: var(--text-dim); line-height: 1.6; }
 
 .type-header {
