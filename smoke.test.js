@@ -141,7 +141,8 @@ function call(ch, ...args) {
   const ids = tpls.map((t) => t.id);
   console.log('[3] 模板 %d 套：%s', tpls.length, ids.join(', '));
   // v3.0 批 6a：内容类 7 → 8（新增「设定卡」模板）→ 内嵌兜底 15 → 16
-  ok(tpls.length === 16, `内嵌兜底模板应 16 套（8 内容 + 8 AI 文档），实际 ${tpls.length}`); // v2.12：6→7→15；批 6a：15→16
+  // v3.1 批次九出包前重基线：16 → 18（交付物模板扩容新增 plan-iteration / plan-project，漏账补记）
+  ok(tpls.length === 18, `内嵌兜底模板应 18 套（9 内容 + 8 AI 文档 + 2 计划），实际 ${tpls.length}`); // v2.12：6→7→15；批 6a：15→16；v3.0 交付物模板：16→18
   for (const need of ['blank', 'excerpt', 'reading', 'diary', 'meeting', 'tech', 'todo']) {
     ok(ids.includes(need), `缺少模板 ${need}`);
   }
