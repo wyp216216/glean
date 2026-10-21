@@ -1829,7 +1829,8 @@ body[data-ai-state='expanded']:not(.ai-narrow) #ai-pane { padding-right: var(--r
 /* ===== v2.18 M8：END ===== */
 
 /* rail 顶部「库切换」入口（#rail-lib）——独立 .rail-lib 类（**不复用 .rail-tab**：避免污染「标签数」语义
-   与该类断言面，清单 §3.1 E6）。形态 = 当前库首字（无库回落 ≡），与标签同尺寸族、下留 6px 与标签区分。 */
+   与该类断言面，清单 §3.1 E6）。形态 = 库图标（icons.js 'library'；v3.2 REQ #4 起由「当前库首字」改来），
+   与标签同尺寸族、下留 6px 与标签区分。 */
 .rail-lib {
   width: 34px;
   height: 34px;
@@ -1850,6 +1851,9 @@ body[data-ai-state='expanded']:not(.ai-narrow) #ai-pane { padding-right: var(--r
               border-color var(--motion-fast) var(--ease-out);
 }
 .rail-lib:hover { border-color: var(--accent); color: var(--accent); }
+/* v3.2 REQ #4：库入口图标尺寸 —— 18px 是给 34px 容器留足呼吸（四边各 8px），
+   也让 stroke-width 1.6 缩放后 ≈1.2px（不发虚）；与 .rail-tab 的 svg 尺寸同族。 */
+.rail-lib svg { width: 18px; height: 18px; display: block; }
 /* 库列表浮层（#rail-lib-peek）：与 #doc-peek 同族（fixed + z-index:30 + 可滚 + --shadow，对齐浮层族口径） */
 .rail-lib-peek {
   position: fixed;

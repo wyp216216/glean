@@ -82,7 +82,9 @@ const BUBBLE_REQUIRED = ['search', 'save', 'sun', 'shuffle', 'palette', 'arrow-u
 // ★ 批 7c（REQ-2307）：三新标签图标登记 —— progress（项目/进度）/ check-list（任务清单）/ calendar-stack（会议聚合）
 const RAIL_REQUIRED = ['docs', 'search', 'quote', 'calendar', 'check-box', 'check-clock', 'clock', 'history', 'spark',
   'progress', 'check-list', 'calendar-stack'];
-const SHARED_REQUIRED = ['folder', 'file', 'dot'];
+const SHARED_REQUIRED = ['folder', 'file', 'dot',
+  // ★ v3.2 REQ #4：#rail-lib 库入口改用图标（原为「当前库首字」）
+  'library'];
 const ALL_REQUIRED = [...new Set([...BUBBLE_REQUIRED, ...RAIL_REQUIRED, ...SHARED_REQUIRED])];
 /* ★ 图标总数口径（唯一真源 = icons.js ICON_PATHS 键数）：
      v2.19.1 起批前基线 16（search/save/sun/shuffle/palette/arrow-up + docs/quote/calendar/
@@ -90,7 +92,8 @@ const ALL_REQUIRED = [...new Set([...BUBBLE_REQUIRED, ...RAIL_REQUIRED, ...SHARE
      批 7c（REQ-2307）rail 8 → 11 → 新增 progress / check-list / calendar-stack = **20**。
      口径变了 → 收紧计数（一律不删断言）；再新增图标须同步本条。 */
 // v3.1 批次六：21（新增 studio —— 创作工作台 rail 标签的卡片墙四方块）
-const EXPECT_ICON_TOTAL = 21;
+// v3.2 REQ #4：22（新增 library —— #rail-lib 库入口图标，替代原「当前库首字」）
+const EXPECT_ICON_TOTAL = 22;
 
 /* ------------------------------------------------------------------ *
  * A. icons.js 本体规格（唯一真源）
@@ -114,12 +117,24 @@ let ICONS = null;
       'n=' + NAMES.length);
 
     const missReq = ALL_REQUIRED.filter((n) => NAMES.indexOf(n) < 0);
-    ok(missReq.length === 0, 'A3 ★ 需求清单逐名在册（悬浮环 6 + rail 9（含 v2.19.1 #6 新增 history）+ 通用 3）',
+    ok(missReq.length === 0, 'A3 ★ 需求清单逐名在册（悬浮环 6 + rail 12（含 v2.19.1 #6 新增 history）+ 通用 4（含 v3.2 library））',
       '缺=' + (missReq.join(',') || '无'));
 
     /* v2.19.1 #6：数量断言随口径收紧 16 → 17（新增 history）。再新增图标须同步本条与 EXPECT_ICON_TOTAL。 */
-    ok(NAMES.length === EXPECT_ICON_TOTAL, 'A3b ★★ 图标总数恰 ' + EXPECT_ICON_TOTAL + '（16 → 17 新增 history → 20 新增 progress/check-list/calendar-stack）',
+    ok(NAMES.length === EXPECT_ICON_TOTAL, 'A3b ★★ 图标总数恰 ' + EXPECT_ICON_TOTAL + '（16 → 17 history → 20 progress/check-list/calendar-stack → 21 studio → 22 v3.2 library）',
       'n=' + NAMES.length);
+
+    /* v3.2 REQ #4 正向钉：library 真有非空图形（防「只改了 rail-lib 渲染、图标没加」→ 静默兜底小圆） */
+    {
+      const lbSvg = ICONS.iconSvg('library');
+      const lbBody = ICONS.ICON_PATHS['library'] || '';
+      ok(lbSvg.indexOf('<svg viewBox="0 0 24 24"') === 0 && lbBody.length > 80
+        && /<(path|rect)\b/.test(lbBody),
+        'A14 ★ v3.2 REQ #4：library 图标在册且产出非空 <svg>（书架 = 两本直立 + 一本斜倚 + 底板）',
+        'svgLen=' + lbSvg.length + ' bodyLen=' + lbBody.length);
+      ok(ICONS.iconSvg('library') !== ICONS.iconSvg('docs') && ICONS.iconSvg('library') !== ICONS.iconSvg('dot'),
+        'A15 ★ 反向钉：library 不得与 docs / dot 同形（防「复制粘贴忘了改」→ 库入口与「文档」标签撞脸）');
+    }
 
     /* v2.19.1 #6 正向钉：history 真有非空图形且可产出合规 <svg>（防「只改了映射没加图标」→ 静默兜底小圆） */
     {
@@ -436,6 +451,26 @@ section('D. rail 八标签：RAIL_TABS.icon → iconSvg 注入');
 }
 
 /* ------------------------------------------------------------------ *
+ * D2. #rail-lib 库入口：图标注入（v3.2 REQ #4）
+ *   原形态 = 「当前库首字」（中文库里是「书」「工」这类无信息量的字，且切库就变）；
+ *   新形态 = icons.js 'library' 图标。此处钉「换成图标」的方向 + 「不许回流首字」的反向。
+ * ------------------------------------------------------------------ */
+section('D2. #rail-lib 库入口改用 library 图标（原「当前库首字」）');
+{
+  ok(/if \(typeof iconSvg === 'function'\) libBtn\.innerHTML = iconSvg\('library', 18\);/.test(R),
+    'D15 ★★ #rail-lib 内容 = iconSvg(\'library\', 18)（typeof 守卫保留：vm stub 无 icons.js 时不抛）');
+  ok(!/libBtn\.appendChild\(document\.createTextNode/.test(R),
+    'D16 ★★ 反向钉：#rail-lib 不再写「当前库首字」（辨识度差 + 随切库变化，不许回流）');
+  ok(/libBtn\.title = '切换文档库';/.test(R) && /libBtn\.setAttribute\('aria-label', '切换文档库'\);/.test(R),
+    'D17 ★ 反向钉：title / aria-label 语义面不动（图标化不得减少可访问名）');
+  // .rail-lib svg 尺寸规则（34px 容器放 18px 图标）
+  const iSel = S.indexOf('\n.rail-lib svg {');
+  const body = iSel < 0 ? '' : S.slice(S.indexOf('{', iSel) + 1, S.indexOf('}', iSel));
+  ok(/width:\s*18px/.test(body) && /height:\s*18px/.test(body) && /display:\s*block/.test(body),
+    'D18 ★ .rail-lib svg 尺寸规则（18×18 + display:block）', body.trim().slice(0, 48));
+}
+
+/* ------------------------------------------------------------------ *
  * E. 有牙自证（每条变异锚唯一；见 _check_audit_coanchor.js）
  * ------------------------------------------------------------------ */
 section('E. 有牙自证（pristine PASS / mutated FAIL）');
@@ -585,17 +620,28 @@ section('E. 有牙自证（pristine PASS / mutated FAIL）');
       pred, ICON_SRC, repAll(ICON_SRC, 'A7.4 7.4 0 1 1', 'A7.4 7.4 0 1 0'));
   }
 
-  /* E12：数量口径有牙 —— 图标总数少一枚必须翻红（批 7c：17 → 20）
-     变异方式：把新图标 'progress' 的键改成已存在的 'docs'（对象字面量重复键 → 实际键数 −1），
-     这样「删一枚」是真实发生的，而不是改一个字面量数字。 */
+  /* E12：数量口径有牙 —— 图标总数少一枚必须翻红（批 7c：17 → 20；v3.2：22）
+     ★ 口径改为直接吃 EXPECT_ICON_TOTAL（单源）：此前这里另写死一个数字，
+       A3b 改了而 E12 忘了改就会「断言对了但牙钝了」—— 两处数字必须同源。 */
   {
     const pred = (src) => {
       let M2 = null;
       try { M2 = evalIcons(src); } catch (_) { return false; }
-      return M2.iconNames().length === 21; // v3.1 批次六：21
+      return M2.iconNames().length === EXPECT_ICON_TOTAL;
     };
-    hasTeeth('E12 图标总数 21（少一枚即翻红）',
+    hasTeeth('E12 图标总数 ' + EXPECT_ICON_TOTAL + '（少一枚即翻红）',
       pred, ICON_SRC, repAll(ICON_SRC, "  'progress':", "  'docs':"));
+  }
+
+  /* E13：v3.2 REQ #4 反向钉有牙 —— #rail-lib 退回「当前库首字」必须翻红
+     变异：把图标注入行换回 createTextNode 首字写法（正是本批删掉的旧实现）。 */
+  {
+    const pred = (src) => !/libBtn\.appendChild\(document\.createTextNode/.test(src)
+      && /libBtn\.innerHTML = iconSvg\('library', 18\);/.test(src);
+    hasTeeth('E13 #rail-lib 不回退「当前库首字」',
+      pred, R,
+      repAll(R, "if (typeof iconSvg === 'function') libBtn.innerHTML = iconSvg('library', 18);",
+        "libBtn.appendChild(document.createTextNode('L'));"));
   }
 }
 

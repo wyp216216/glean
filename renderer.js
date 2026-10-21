@@ -21038,8 +21038,13 @@ function renderActivityRail() {
   libBtn.title = '切换文档库';
   libBtn.setAttribute('aria-label', '切换文档库');
   libBtn.setAttribute('aria-haspopup', 'true');
-  const curLib = libraries.find((l) => l.id === activeLibId);
-  libBtn.appendChild(document.createTextNode(curLib && curLib.name ? Array.from(curLib.name)[0] : '\u2261'));
+  // v3.2 REQ #4：库入口内容由「当前库首字」改「库图标（icons.js 'library'）」——
+  //   首字在中文库里是「书」「工」这种没有信息量的字，且切库就变（位置记忆随之失效）；
+  //   图标比单字更小、更稳，也不与 rail 标签的文字语义抢。
+  //   ★ 保留 typeof 守卫：icons.js 未加载（vm 门禁 stub）时回落 ≡，与无库时的兜底同一符号，不抛错。
+  //   ★ title / aria-label 不动（「切换文档库」仍是唯一语义来源，悬停即可读）。
+  if (typeof iconSvg === 'function') libBtn.innerHTML = iconSvg('library', 18);
+  else libBtn.textContent = '\u2261';
   libBtn.addEventListener('click', (e) => { e.stopPropagation(); toggleLibPeek(libBtn); });
   railEl.appendChild(libBtn);
   /* V3_S10_RAIL_HOME_RENDER_BEGIN */
