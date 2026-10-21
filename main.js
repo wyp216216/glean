@@ -2007,11 +2007,34 @@ function bootstrap() {
   });
 
   // ---------- 全文搜索 ----------
-  ipcMain.handle('excerpts:search', (_e, kw) => {
+  // v3.2 REQ #16（REQ-D01③）：查询升级 —— 正则模式 + 每文件多命中。
+  //   ★ 入参兼容：裸字符串 = 旧口径（普通模式，每文件 1 条，上限 40 篇）；
+  //     { kw, regex } = 查询面板新口径。**渲染层两处旧调用零改动即可继续工作**（向后兼容是硬约束）。
+  //   ★ 返回结构只**增**字段：snippet（首个命中，旧字段一字不改）→ 新增 snippets[]（多命中明细）
+  //     与 matchCount（该文件命中总数）。旧渲染路径读 h.snippet 仍然正确，不会被新字段影响。
+  //   ★ 非法正则**不吞**：抛 Error('BAD_REGEX: …') 让 invoke 变 rejection，渲染层按前缀出红字提示；
+  //     主进程绝不返回半截结果、更不崩（面板层的试构造只是第一道闸，这里才是真闸）。
+  //   ★ 长度闸：pattern 上限 200 字符 —— 防「超长正则 + 全库逐文件执行」把主进程拖死（写路径之外最热的读路径）。
+  ipcMain.handle('excerpts:search', (_e, query) => {
     const lib = activeLib();
-    const k = String(kw || '').trim().toLowerCase();
-    if (!lib || !k || !fs.existsSync(lib.path)) return [];
+    const q = (query && typeof query === 'object') ? query : { kw: query };
+    const kw = String(q.kw == null ? '' : q.kw).trim();
+    const useRe = q.regex === true;
+    if (!lib || !kw || !fs.existsSync(lib.path)) return [];
+    if (kw.length > 200) throw new Error('BAD_QUERY: 关键词/正则过长（上限 200 字符）');
+    let re = null;
+    try {
+      // 普通模式：把字面量转义成等价正则 —— 与旧 indexOf 语义一致（忽略大小写由 i 标记承担），
+      // 好处是两种模式共用同一条「逐命中收集」通道，不再维护两套切片逻辑。
+      re = new RegExp(useRe ? kw : kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+    } catch (err) {
+      throw new Error('BAD_REGEX: ' + ((err && err.message) ? err.message : '正则表达式无效'));
+    }
+    const MAX_FILES = 40;              // 文件数上限（与旧口径相同，不放大扫描面）
+    const MAX_PER_FILE = useRe ? 5 : 1; // 多命中明细上限；普通模式保持「每文件 1 条」旧行为
+    const MAX_HITS = useRe ? 200 : 40;  // 总命中兜底（regex 命中可能远多于文件数）
     const out = [];
+    let hits = 0;
     for (const f of flatten(scanTree(lib.path, '', 0), [], '')) {
       if (f.binary) continue; // v3.0 批 4：PDF 不进全文搜索（二进制按 utf8 读只会命中噪声）
       let raw = '';
@@ -2020,17 +2043,35 @@ function bootstrap() {
       } catch {
         continue;
       }
-      const idx = raw.toLowerCase().indexOf(k);
-      if (idx >= 0) {
-        const start = Math.max(0, idx - 30);
-        out.push({
-          file: f.rel,
-          title: f.title,
-          date: f.date,
-          snippet: raw.slice(start, idx + k.length + 60).replace(/\s+/g, ' ').trim(),
-        });
-        if (out.length >= 40) break;
+      // 单次遍历同时做「明细收集」与「全量计数」：matchAll 对零宽正则会自动推进 lastIndex，
+      // 不会死循环；total 到 999 即停（只用于展示「共 n 处」，不值得为它把整个大文件走完）。
+      const found = [];
+      let total = 0;
+      for (const m of raw.matchAll(re)) {
+        total++;
+        if (found.length < MAX_PER_FILE) found.push({ index: m.index, length: m[0].length });
+        if (total >= 999) break;
       }
+      if (!total) continue;
+      const first = found[0];
+      const start = Math.max(0, first.index - 30);
+      const item = {
+        file: f.rel,
+        title: f.title,
+        date: f.date,
+        snippet: raw.slice(start, first.index + first.length + 60).replace(/\s+/g, ' ').trim(),
+      };
+      if (useRe) {
+        item.snippets = found.map((m) => ({
+          snippet: raw.slice(Math.max(0, m.index - 30), m.index + m.length + 60).replace(/\s+/g, ' ').trim(),
+          index: m.index,
+          length: m.length,
+        }));
+        item.matchCount = total;
+      }
+      out.push(item);
+      hits += (item.matchCount || 1);
+      if (out.length >= MAX_FILES || hits >= MAX_HITS) break;
     }
     return out;
   });

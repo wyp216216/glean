@@ -17,7 +17,10 @@ contextBridge.exposeInMainWorld('api', {
   // 目录树与列表
   listTree: () => ipcRenderer.invoke('tree:list'),
   listExcerpts: () => ipcRenderer.invoke('excerpts:list'),
-  searchFulltext: (kw) => ipcRenderer.invoke('excerpts:search', kw),
+  // v3.2 REQ #16（REQ-D01⑥）：入参从裸关键词升级为 { kw, regex }（查询面板口径）；
+  //   ★ 方法名与通道名**均未变**（不新增 API_METHODS 条目），旧字符串入参由主进程侧兼容判定，
+  //     故 _check_v28.js / _check_v29.js / _probe_v29_view.js 三处闭集清单条目数不受影响。
+  searchFulltext: (q) => ipcRenderer.invoke('excerpts:search', q),
 
   // 模板（v2.12：三层来源由主进程合并并在返回项带 source；createFromTemplate 新增第 5 参 vars
   // —— 模板自定义变量对象；旧 4 参调用不带 vars 时行为与之前完全一致）
