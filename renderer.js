@@ -4216,17 +4216,28 @@ function renderStudio() {
 //   落法：#studio-body 从侧栏迁入 #reader 主区（index.html DOM 搬家，渲染代码零改动），
 //   全宽展示（不限 --content-max）；侧栏只剩 tabs（选择）+ 工具条（搜索/新建/视图模式）。
 //   显隐唯一真源 = syncStudioMain()：view==='studio' 且未打开文档 → 主区详情；开文档即让位。
+// v3.2 REQ #19（需求 #19 后半句）：进「创作工作台」必须真的切主区（原判据要求 !currentRel，
+//   于是「已打开一篇文档」时点 studio 什么也不发生 —— 用户原话「点了没反应」）。
+//   改为 view === 'studio' 优先接管：暂存当前文档路径（返回锚点）→ 藏正文 / 编辑器 / 空态。
+//   ★ 不清 currentRel：它是保存链 / 状态栏 / AI 作用域的真源，清掉等于「静默关文档」；
+//     离开 studio 时若 currentRel 已被别的路径清空，再用暂存值回填并重渲（返回路径清晰）。
+let studioStashRel = null;
 function syncStudioMain() {
   if (!studioBodyEl) return;
-  const show = view === 'studio' && !currentRel;
-  studioBodyEl.classList.toggle('hidden', !show);
-  if (show) {
+  if (view === 'studio') {
+    if (currentRel) studioStashRel = currentRel;
+    studioBodyEl.classList.remove('hidden');
     emptyEl.style.display = 'none';
     contentEl.classList.add('hidden');
     editorEl.classList.add('hidden');
-  } else if (view !== 'studio' && !currentRel && !ovVisible() && !mindmapOpen && !isWritable()) {
-    emptyEl.style.display = '';
+    return;
   }
+  studioBodyEl.classList.add('hidden');
+  const back = studioStashRel;
+  studioStashRel = null;
+  // 离开 studio：暂存文档被中途清空（删除 / 切库）→ 回填并重渲，用户回到工作台前的阅读位
+  if (!currentRel && back) { currentRel = back; renderCurrent().catch(() => {}); return; }
+  if (!currentRel && !ovVisible() && !mindmapOpen && !isWritable()) emptyEl.style.display = '';
 }
 
 // ---------- 卡片编辑器（页面交互，不是弹层） ----------
@@ -20648,10 +20659,28 @@ function railTabsForRender() {
   //   原判据失效原因：library:list 投影已把老库缺 scene 补成 'daily' → lib.scene 恒为合法六值之一
   //   → declared 恒真 → 老库升级即静默少「会议周报」标签（vm 门禁 fixture 无 scene 字段才侥幸全绿）。
   const declared = !!(lib && lib.sceneDeclared === true);
-  if (!hasSession && !declared) return RAIL_TABS;
+  // ★ v3.2 REQ #19（+#14 声明式场景挂钩）：未声明场景的库**不再回落全量 12 项池**。
+  //   原行为 = 老库 / 新建库一进来就看见「创作工作台」等所有标签（#19 根因：日常使用被工作台入口塞满）。
+  //   新行为 = 回落到「日常记录（daily）」场景集（SCENE_DEFS.daily.railOrder - railHidden，
+  //   池内已剔除 studio / meetings）—— 与用户新建库时选 daily 看到的完全一致。
+  //   ★ RAIL_TABS 池本身仍是 12 项（5 处计数门禁不破）：本改动只决定「给谁看哪几项」，不删池。
+  if (!hasSession && !declared) return railDefaultTabs();
   const ids = sceneRailTabIds(effectiveLibSceneKey());
   const out = [];
   for (const id of ids) { const t = RAIL_TABS.find((x) => x.id === id); if (t) out.push(t); }
+  return out.length ? out : railDefaultTabs(); // 兜底同样不给全量池（否则场景表损坏时会「复活」全部标签）
+}
+/**
+ * v3.2 REQ #19（+#14）：未声明场景的库的缺省 rail 集 = daily 场景集（池内已剔除 studio / meetings）。
+ *   ★ 只在「池 → 渲染集」这一层收窄，RAIL_TABS 池 12 项与新建/声明场景路径一字未动。
+ *   ★ 返回值仍是 RAIL_TABS 的**同一批对象引用**（不 clone）：renderActivityRail 依赖 t.id 判 on / t.icon 等。
+ */
+function railDefaultTabs() {
+  const out = [];
+  for (const id of sceneRailTabIds('daily')) {
+    const t = RAIL_TABS.find((x) => x.id === id);
+    if (t) out.push(t);
+  }
   return out.length ? out : RAIL_TABS;
 }
 

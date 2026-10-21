@@ -1040,11 +1040,20 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
       ok(loaded, 'renderer.js 在 vm 环境完整加载（真 renderer，不是静态锚）');
       // ★ 批 7c（REQ-2307）口径迁移：8 → 11；v3.1 批次六（走查 #4）：11 → 12（studio 收尾）
-      ok(railIds().join('/') === 'docs/recent/search/diary/note/meeting/todo/project/task/meetings/ai/studio',
-        '★ v2.19 B1 + 批 7c + v3.1 批次六：rail 12 标签顺序（工作族相邻、studio 收尾）', railIds().join('/'));
-      ok(TYPE_IDS.every((id) => !!railTab(id)),
-        '★ 四类内容标签齐备（日记 / 摘抄 / 会议 / 待办；原 #type-dock 四行入口搬家到 rail）',
-        TYPE_IDS.map((id) => !!railTab(id)).join(','));
+      // ★ v3.2 REQ #19 重基线（不删断言、改判更强）：fixture 库**未声明场景**，post-#19 的兜底
+      //   不再是全量 12 项池，而是 daily 场景集（railOrder − railHidden）→ 期望值改为这 7 项。
+      //   同时把「池仍是 12 项」单独立钉：REQ #19 只收窄「渲染集」，池与 5 处计数门禁都不许动。
+      ok(railIds().join('/') === 'diary/note/todo/docs/search/recent/ai',
+        '★ v3.2 REQ #19：未声明场景的库 → rail 回落 daily 场景集（7 项，与新建库选日常记录一致）', railIds().join('/'));
+      ok(ev('RAIL_TABS.length') === 12,
+        '★ RAIL_TABS 池仍是 12 项（REQ #19 只改「给谁看哪几项」，不动池 → 5 处计数门禁不破）',
+        'pool=' + ev('RAIL_TABS.length'));
+      ok(railTab('studio') === undefined && railTab('meeting') === undefined,
+        '★★ v3.2 REQ #19：#19 根因反向钉 —— 日常兜底集里**不含** studio（创作工作台）与 meeting（会议周报）',
+        'studio=' + !!railTab('studio') + ' meeting=' + !!railTab('meeting'));
+      ok(['diary', 'note', 'todo'].every((id) => !!railTab(id)),
+        '★ 日常集三类内容标签齐备（日记 / 摘抄 / 待办；会议周报归办公/会议场景，需场景声明才出现）',
+        ['diary', 'note', 'todo'].map((id) => !!railTab(id)).join(','));
       // ★ v3.2 REQ #2：原「目录树态下筛选胶囊隐藏」改为状态级判据（容器已删，判显隐是空转）：
       //   结构视图下 currentType 必须为空字符串 —— 这是「列表不可能被看不见的筛子收窄」的直接证据。
       ok(ev("currentType") === '', '★★ v3.2 REQ #2：目录树态下 currentType 为空（结构视图零类型过滤）',
@@ -1139,6 +1148,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       ok(paneHidden('tree') === false && paneHidden('list') === true, '点「目录树」→ #tree 显示、#list 收起');
 
       // ⑥ 会议视图（与摘抄同构，验第二条复用路径）
+      // ★ v3.2 REQ #19：meeting 标签**不在** daily 兜底集里（会议周报属办公/会议场景）→
+      //   先显式声明场景（sessionSceneOverride，用户显式动作才生效的临时档）再点标签，
+      //   顺带实证「声明式场景挂钩」真的能换出 meeting（#14 并入口径）。
+      ev("sessionSceneOverride = 'conference'; applyCollapse(); 1");
+      await sleep(30);
+      ok(!!railTab('meeting'), '★ v3.2 REQ #19：显式声明会议跟踪场景后 rail 出现「会议周报」标签（场景挂钩生效）');
       fire(railTab('meeting'), 'click');
       await sleep(30);
       const meetItems = elById('list').querySelectorAll('.item').map((n) => (n.querySelector('.t') || {}).textContent);
@@ -1147,6 +1162,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       ok(railTab('meeting').classList.contains('on') === true
         && elById('activity-rail').querySelectorAll('.rail-tab').filter((b) => b.classList.contains('on')).length === 1,
         '会议行 active 且互斥');
+      // ★ v3.2 REQ #19：会议段的临时场景档用完即撤（否则后面「摘抄视图」用例会因 note 不在 conference
+      //   渲染集里而取不到标签 —— 那是测试串扰，不是实现缺陷）。
+      ev("sessionSceneOverride = null; applyCollapse(); 1");
+      await sleep(30);
 
       // ⑦ v2.9 P3：类型视图接管右侧「总览页」（§E3 边界五条 / §E5 图表卡规格）
       // 此刻 view='meeting'（⑥ 刚进），应已接管。

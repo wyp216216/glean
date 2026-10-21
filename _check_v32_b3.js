@@ -320,6 +320,46 @@ section('F. REQ-C06（#18）文档模式展示「库名/相对路径」+ title �
 }
 
 // ===========================================================================
+section('G. REQ-C07（#19+#14）studio 日常不显示 + 点 studio 切主区');
+// ---- 原状（真源 S14/S15）：railTabsForRender 对未声明场景的库回落**全量 12 项池**（含 studio）；
+//      syncStudioMain 要求 !currentRel 才接主区 → 已打开文档时点 studio「没反应」。
+// ---- 新契约：兜底改 daily 场景集（池内已剔 studio）；studio 优先接管主区并暂存/恢复 currentRel；
+//      RAIL_TABS 池 12 项不动（5 处计数门禁不破）。
+// ===========================================================================
+{
+  // G1 兜底不再是全量池
+  ok(/if \(!hasSession && !declared\) return railDefaultTabs\(\);/.test(R),
+    '★ 未声明场景的库 → railDefaultTabs()（不再 return RAIL_TABS 全量池 = #19 根因）');
+  ok(/function railDefaultTabs\(\) \{[\s\S]{0,260}?sceneRailTabIds\('daily'\)/.test(R),
+    '★ 缺省集 = daily 场景集（railOrder − railHidden；池内已剔除 studio / meetings）');
+  ok(/return out\.length \? out : railDefaultTabs\(\);/.test(R),
+    '★ 场景表损坏时的兜底同样不是全量池（否则「复活」全部标签）');
+  // G2 池本身不动（5 处 12 计数门禁的真源）
+  const pool = regionRaw(R, 'const RAIL_TABS = [', '];');
+  ok((pool.match(/\{ id: '/g) || []).length === 12,
+    '★ RAIL_TABS 池仍 12 项（REQ #19 只收窄「渲染集」，不动池）',
+    'n=' + (pool.match(/\{ id: '/g) || []).length);
+  // G3 syncStudioMain：view === 'studio' 优先接管（不看 currentRel）
+  const ssm = region(R, 'function syncStudioMain()', '// ---------- 卡片编辑器');
+  ok(/if \(view === 'studio'\) \{[\s\S]{0,160}?studioBodyEl\.classList\.remove\('hidden'\)/.test(ssm),
+    '★ view === \'studio\' 时无条件接管主区（原判据 && !currentRel = 已打开文档时点了没反应）');
+  ok(/if \(currentRel\) studioStashRel = currentRel;/.test(ssm),
+    '★ 进 studio 暂存当前文档路径（返回锚点）');
+  ok(/const back = studioStashRel;[\s\S]{0,200}?if \(!currentRel && back\) \{ currentRel = back; renderCurrent\(\)/.test(ssm),
+    '★ 离开 studio 时若 currentRel 被清空 → 用暂存值回填并重渲（返回路径清晰）');
+  ok(/contentEl\.classList\.add\('hidden'\);/.test(ssm) && /editorEl\.classList\.add\('hidden'\);/.test(ssm),
+    '★ 接管时正文 / 编辑器一并让位（不与 studio 内容打架）');
+
+  // ---- 有牙自证 ----
+  hasTeeth('兜底不得回到全量池（改回 RAIL_TABS 即红）',
+    (src) => /if \(!hasSession && !declared\) return railDefaultTabs\(\);/.test(src),
+    R, repAll(R, 'if (!hasSession && !declared) return railDefaultTabs();', 'if (!hasSession && !declared) return RAIL_TABS;'));
+  hasTeeth('studio 接管不看 currentRel（加回 && !currentRel 即红）',
+    (src) => /if \(view === 'studio'\) \{/.test(src),
+    ssm, repAll(ssm, "if (view === 'studio') {", "if (view === 'studio' && !currentRel) {"));
+}
+
+// ===========================================================================
 section('E. REQ-C05（#13）rail ✦ 改 expanded ↔ rail 真 toggle');
 // ---- 原状（真源 S13）：两个钮不同屏、各单向 —— expanded 只有 #ai-collapse（→ rail），
 //      rail 只有 ✦（#ai-rail-ai）/ »（#ai-expand）（→ expanded）。同一件事两套语义两个元素。
