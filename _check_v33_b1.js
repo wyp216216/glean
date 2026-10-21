@@ -549,6 +549,61 @@ try {
   }
 
   // ==================================================================
+  // E19 SWOT 素材字段的**变异牙**夹具（规格 §5.1 裁决④：每个字段要么有牙、要么进无牙清单）
+  //   独立库 lib-teeth，与 lib-stat 完全隔离（避免污染 E18 已算好的期望值）。
+  //   夹具（相对今天 D1）：
+  //     TA 昨天-3（D1-3）未完成 ← 只有「截至今天」口径会把它算成逾期
+  //     TB 今天未完成          ← 「按窗口末日算」的变异体会把它也算成逾期
+  //     TC 明天未完成          ← 谁都不该把明天的算逾期
+  //     TD 今天未完成 + updated_at_ms 拨到 30 天前 ← 唯一命中「长期未动」
+  //     P1~P3 无到期日 + plan=D1+3 09/10/11 点   ← 同日 3 条 = 堆积（阈值 3）
+  //     P4~P5 无到期日 + plan=D1+7 09/10 点      ← 同日 2 条 = 不堆积
+  // ==================================================================
+  const TEETH_LIB = 'lib-teeth';
+  const mkT = async (title, dueDate, planMs) => {
+    const r = await call('tasks:save', {
+      libraryId: TEETH_LIB, title: title, dueDate: dueDate, priority: 1, planAtMs: planMs,
+    });
+    return r.ok ? r.data.id : 0;
+  };
+  const tA = await mkT('TA 三天前逾期', relDay(-3), 0);
+  const tB = await mkT('TB 今天', D1, 0);
+  const tC = await mkT('TC 明天', D2, 0);
+  const tD = await mkT('TD 长期未动', D1, 0);
+  const tP1 = await mkT('P1 后天定时', '', parseMs(relDay(3), 9));
+  const tP2 = await mkT('P2 后天定时', '', parseMs(relDay(3), 10));
+  const tP3 = await mkT('P3 后天定时', '', parseMs(relDay(3), 11));
+  const tP4 = await mkT('P4 七天后定时', '', parseMs(relDay(7), 9));
+  const tP5 = await mkT('P5 七天后定时', '', parseMs(relDay(7), 10));
+  dbLayer.run('UPDATE tasks SET updated_at_ms = ? WHERE id = ?', [Date.now() - 30 * 86400000, tD]);
+
+  const sT1 = await call('tasks:stats', { libraryId: TEETH_LIB, from: D1, to: D2 });
+  const sd1 = sT1.data || {};
+  ok(sT1.ok === true && sd1.overdue === 1 && sd1.overdueAsOf === D1,
+    'E19 \u2605\u2605 overdue 只数「今天之前」的未完成任务（TA 命中 1 条；TB 今天、TC 明天都不算）',
+    'overdue=' + sd1.overdue);
+  const sT2 = await call('tasks:stats', { libraryId: TEETH_LIB, from: relDay(-1), to: D2 });
+  ok(sT2.data && sT2.data.overdue === 1,
+    'E19b \u2605\u2605 overdue 与窗口起点无关（from 挪到昨天，TA 仍在窗口外，仍是 1）',
+    'from=' + relDay(-1) + ' overdue=' + (sT2.data && sT2.data.overdue));
+  ok(sd1.stale && sd1.stale.count === 1 && sd1.stale.days === 14,
+    'E19c \u2605 长期未动：只有 TD 命中（其余未完成任务都刚改过）', JSON.stringify(sd1.stale));
+  const sT3 = await call('tasks:stats', { libraryId: TEETH_LIB, from: relDay(-3), to: D2 });
+  ok(sT3.data && sT3.data.gaps && sT3.data.gaps.count === 0,
+    'E19d \u2605 空档只数「今天及以后」：窗口从 D1-3 起，过去 3 天再空也不算（今天 TB、明天 TC 都有任务 → 0）',
+    JSON.stringify(sT3.data && sT3.data.gaps));
+  ok(sd1.plans && sd1.plans.clusters.length === 1 && sd1.plans.clusters[0].n === 3,
+    'E19e \u2605 定时堆积只报 ≥3 条的日子（后天 3 条进报，七天后 2 条不进）',
+    JSON.stringify(sd1.plans));
+  // E19f：窗口口径对 byDay / total 同样生效（TA 在窗口外 → 不进 byDay、不进 total）
+  ok(sd1.total === 3 && Array.isArray(sd1.byDay) && sd1.byDay.length === 2
+    && sd1.byDay[0].day === D1 && (sd1.byDay[0].open + sd1.byDay[0].done) === 2
+    && sd1.byDay[1].day === D2 && sd1.rate === 0,
+    'E19f \u2605\u2605 窗口口径对 byDay / total / rate 同样生效（窗口 D1..D2：D1 两条、D2 一条，'
+    + 'D1-3 的 TA 不进 byDay 也不进 total；rate=0 因为 0 条完成）',
+    JSON.stringify({ total: sd1.total, byDay: sd1.byDay, rate: sd1.rate }));
+
+  // ==================================================================
   // ★★ 审查 M3 交办：「F 段配一颗牙 —— 把 where 片段变异成拼接后，此断言必须红」。
   //   静态代理（只看源码长什么样）证明不了「拼串就真越库」，所以这里**真跑变异体**：
   //   变异源码 → 写临时文件 → require → 同一个临时库调同一个通道 → 看它是不是真越权。
@@ -593,6 +648,35 @@ try {
   ]), 'tasks:save', { libraryId: 'lib-test', title: 'S3 变异靶', dueDate: '2026-10-21', planAtMs: true, priority: null });
   const mutS3Row = mutS3 && mutS3.ok
     ? dbLayer.get('SELECT plan_at_ms, priority FROM tasks WHERE id = ?', [mutS3.data.id]) : null;
+  // ⑦ E19 系列：SWOT 素材四字段的变异牙（规格 §5.1 裁决④「每个字段要么有牙、要么进无牙清单」）
+  //   overdue 两个方向各一颗：① 边界值换成窗口末日 to（把今天/未来的算成逾期）；
+  //                          ② 加上 due_date >= from（把窗口外的老逾期漏掉）。
+  const mutOverdueTo = await runMutant(mutOf([[
+    "+ 'AND due_date IS NOT NULL AND due_date < ?', [libId, todayDay]) || {};",
+    "+ 'AND due_date IS NOT NULL AND due_date < ?', [libId, to]) || {};",
+  ]]), 'tasks:stats', { libraryId: TEETH_LIB, from: D1, to: D2 });
+  const mutOverdueFrom = await runMutant(mutOf([[
+    "+ 'AND due_date IS NOT NULL AND due_date < ?', [libId, todayDay]) || {};",
+    "+ 'AND due_date IS NOT NULL AND due_date < ? AND due_date >= ?', [libId, todayDay, from]) || {};",
+  ]]), 'tasks:stats', { libraryId: TEETH_LIB, from: relDay(-1), to: D2 });
+  const mutStale = await runMutant(mutOf([[
+    '      [libId, staleSince]) || {};', '      [libId, Date.now()]) || {};',
+  ]]), 'tasks:stats', { libraryId: TEETH_LIB, from: D1, to: D2 });
+  const mutGaps = await runMutant(mutOf([[
+    '      if (todayD && dayOf(fromD) < todayDay) d = todayD; // 从今天起算\n', '',
+  ]]), 'tasks:stats', { libraryId: TEETH_LIB, from: relDay(-3), to: D2 });
+  const mutPlans = await runMutant(mutOf([[
+    '.filter((k) => planMap[k] >= PLAN_CLUSTER_MIN)', '.filter((k) => planMap[k] >= 1)',
+  ]]), 'tasks:stats', { libraryId: TEETH_LIB, from: D1, to: D2 });
+  // ⑧⑨ E19f：窗口上下界写反（byDay）／参数顺序写反（total/rate）—— 两种最经典的「窗口条件写错」
+  const mutByDay = await runMutant(mutOf([[
+    "      + 'GROUP BY due_date ORDER BY due_date',\n      [libId, from, to]).map((r) => ({",
+    "      + 'GROUP BY due_date ORDER BY due_date',\n      [libId, to, from]).map((r) => ({",
+  ]]), 'tasks:stats', { libraryId: TEETH_LIB, from: D1, to: D2 });
+  const mutWin = await runMutant(mutOf([[
+    "      + 'FROM tasks WHERE library_id = ? AND due_date IS NOT NULL AND due_date >= ? AND due_date <= ?',\n      [libId, from, to]) || {};",
+    "      + 'FROM tasks WHERE library_id = ? AND due_date IS NOT NULL AND due_date >= ? AND due_date <= ?',\n      [libId, to, from]) || {};",
+  ]]), 'tasks:stats', { libraryId: TEETH_LIB, from: D1, to: D2 });
   // ⑥ E18b：byPriority 的 SQL 去掉窗口条件 → 优先级分布把窗口外任务也算进来
   const mutPrio = await runMutant(mutOf([[
     "      + 'FROM tasks WHERE library_id = ? AND due_date IS NOT NULL AND due_date >= ? AND due_date <= ? '\n"
@@ -612,6 +696,30 @@ try {
     prio: {
       pristine: prios.length,
       mutant: mutPrio && mutPrio.data && Array.isArray(mutPrio.data.byPriority) ? mutPrio.data.byPriority.length : -1,
+    },
+    overdue: {
+      pristine: sd1.overdue,
+      to: mutOverdueTo && mutOverdueTo.data ? mutOverdueTo.data.overdue : -1,
+      pristineWin: sT2.data ? sT2.data.overdue : null,
+      from: mutOverdueFrom && mutOverdueFrom.data ? mutOverdueFrom.data.overdue : -1,
+    },
+    stale: {
+      pristine: sd1.stale ? sd1.stale.count : null,
+      mutant: mutStale && mutStale.data && mutStale.data.stale ? mutStale.data.stale.count : -1,
+    },
+    gaps: {
+      pristine: sT3.data && sT3.data.gaps ? sT3.data.gaps.count : null,
+      mutant: mutGaps && mutGaps.data && mutGaps.data.gaps ? mutGaps.data.gaps.count : -1,
+    },
+    plans: {
+      pristine: sd1.plans ? sd1.plans.clusters.length : null,
+      mutant: mutPlans && mutPlans.data && mutPlans.data.plans ? mutPlans.data.plans.clusters.length : -1,
+    },
+    byDay: {
+      pristineRows: sd1.byDay ? sd1.byDay.length : null,
+      mutantRows: mutByDay && mutByDay.data && Array.isArray(mutByDay.data.byDay) ? mutByDay.data.byDay.length : -1,
+      pristineTotal: sd1.total,
+      mutantTotal: mutWin && mutWin.data ? mutWin.data.total : -1,
     },
   };
 } catch (e) {
@@ -777,6 +885,34 @@ const TR = teethRunData || {};
   teethRun('E18b 变异：byPriority 的 SQL 去掉窗口条件 → 优先级分布把窗口外任务也算进来（真模块 '
     + pr.pristine + ' 档，变异体 ' + pr.mutant + ' 档）',
   pr.pristine === 2, pr.mutant === 4, JSON.stringify(pr));
+
+  // ---- 裁决④：stats 每个字段要么有牙、要么进无牙清单（SWOT 四类素材逐字段过一遍）----
+  const od = TR.overdue || {};
+  teethRun('E19 变异①：overdue 的边界值 todayDay 换成窗口末日 to → 1 条老逾期 + 今天到期的 2 条(TB/TD)'
+    + '一共被算成 3 条逾期（真模块 ' + od.pristine + ' 条，变异体 ' + od.to + ' 条）',
+  od.pristine === 1, od.to === 3, JSON.stringify(od));
+  teethRun('E19b 变异②：overdue 追加 due_date >= from → 逾期退回「按窗口算」，窗口外的老逾期被漏掉'
+    + '（真模块 ' + od.pristineWin + ' 条，变异体 ' + od.from + ' 条）',
+  od.pristineWin === 1, od.from === 0, JSON.stringify(od));
+  const sl = TR.stale || {};
+  teethRun('E19c 变异：stale 的 14 天边界改成「此刻」→ 所有未完成任务都算长期未动'
+    + '（真模块 ' + sl.pristine + ' 条，变异体 ' + sl.mutant + ' 条）',
+  sl.pristine === 1, sl.mutant === 9, JSON.stringify(sl));
+  const gp = TR.gaps || {};
+  teethRun('E19d 变异：去掉 gaps 的「从今天起算」夹取 → 历史空档日（D1-2 / D1-1 两天，D1-3 那天有 TA）'
+    + '也计入机会格（真模块 ' + gp.pristine + ' 天，变异体 ' + gp.mutant + ' 天）',
+  gp.pristine === 0, gp.mutant === 2, JSON.stringify(gp));
+  const pl = TR.plans || {};
+  teethRun('E19e 变异：plans 的堆积阈值 3 改成 1 → 同日 2 条也报堆积'
+    + '（真模块 ' + pl.pristine + ' 组，变异体 ' + pl.mutant + ' 组）',
+  pl.pristine === 1, pl.mutant === 2, JSON.stringify(pl));
+  const bd = TR.byDay || {};
+  teethRun('E19f 变异①：byDay 的窗口参数写反（[from,to] → [to,from]）→ 窗口变空，byDay 从 '
+    + bd.pristineRows + ' 行变 ' + bd.mutantRows + ' 行',
+  bd.pristineRows === 2, bd.mutantRows === 0, JSON.stringify(bd));
+  teethRun('E19f 变异②：total/rate 的窗口参数写反 → 窗口内条数从 ' + bd.pristineTotal + ' 变 '
+    + bd.mutantTotal + '（完成率分母跟着错）',
+  bd.pristineTotal === 3, bd.mutantTotal === 0, JSON.stringify(bd));
 }
 // ★ 红线「handle 计数 33」的牙：多一条裸 ipcMain.handle 就必须红（IO 单点范式破防）
 hasTeeth('C2 变异：main.js 里多写一条裸 ipcMain.handle → 计数 34（tasks 该走模块内注册，不许加在 main）',
@@ -859,7 +995,7 @@ hasTeeth('H6 变异：口径行去掉 overdueAsOf → 「截至今天」这四�
 
 // ==========================================================================
 console.log('\n============================================');
-console.log('  v3.3 REQ #15 B1 任务工作台门禁（B1-1 数据层 + B1-2 视图段 + B1-3 分析模型）：'
+console.log('  v3.3 REQ #15 B1 任务工作台门禁（B1-1 数据层 + B1-2 视图段 + B1-3 分析模型 + B1-5 变异牙）：'
   + pass + ' 通过 / ' + fail + ' 失败');
 console.log('============================================');
 if (fail) {
