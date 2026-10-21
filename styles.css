@@ -1356,7 +1356,10 @@ body.sidebar-collapsed.sidebar-peek .activity-rail { display: flex; }
   width: 32px;
   height: 32px;
   padding: 0;
-  border-radius: 50%;
+  /* v3.2 REQ #3：首字母徽标由「正圆」改「圆角方形」——32px 圆在竖排浮层里像三个纽扣，
+     方形（6px 圆角，与 .rail-lib / 文档卡同一档圆角）更像「一页纸的缩略」，也不与操作类圆钮混族。
+     ★ 6px 不是随手取的：全应用「小块面」圆角档 = 6px（.rail-lib / .doc-dot 邻域按钮同档）。 */
+  border-radius: 6px;
   display: flex;
   align-items: center;
   justify-content: center;
