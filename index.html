@@ -141,9 +141,12 @@
     <aside id="sidebar">
       <div class="sidebar-head">
         <!-- v2.16 M6 R4：侧栏内容折叠钮已删（用户拍板「没用」）→ 其单钮容器一并移除；
-             #side-tools（搜索 / 视图 / 分类 / 类型）常显，不再可折叠。 -->
+             #side-tools（视图 / 日期 / 工作台绑定）常显，不再可折叠。
+             ★ v3.2 REQ #16（REQ-D01①）：原 #search 输入框与 #fulltext「搜正文」勾选**整族退役** ——
+               搜索三入口（侧栏标题过滤 / 侧栏正文搜索 / rail 全库搜索）合并为 rail 查询面板
+               （#search-pane，改名「查询」，支持普通 / 正则 / 替换）。释放的空间由视图切换行自然回收，
+               不塞新控件（主理人口径）。反向钉：_check_v32_query.js 断言 #search / #fulltext 全仓 0 引用。 -->
         <div id="side-tools">
-          <input id="search" type="search" placeholder="搜索文档…" autocomplete="off" />
           <div class="view-row">
             <!-- v3.2 REQ #17：默认视图由「目录树」改「列表」——active 初值随默认值一起挪到列表钮，
                  否则首帧会「列表内容 + 目录树钮高亮」错位（JS 的 setView 要等 init 跑完才校正）。 -->
@@ -161,7 +164,6 @@
                    四个内容类型视图（日记 / 摘抄 / 会议 / 待办）的入口一律归 rail 类型标签，形态统一。
                    view 值 'diary' 与 renderDiary() 渲染逻辑一字未动，只挪入口坐标。 -->
             </div>
-            <label class="chk" title="在正文内容中搜索"><input type="checkbox" id="fulltext" /> 搜正文</label>
           </div>
           <!-- v3.2 REQ #2：类型筛选胶囊行（「全部 N / 未分类 N」）整族退役 ——
                列表视图改为「全库排列」，类型筛选的唯一入口是 rail 类型标签（进类型视图）。
@@ -228,13 +230,14 @@
         <div id="studio-tabs" class="studio-tabs" role="tablist" aria-label="创作工作台分页"></div>
         <div id="studio-toolbar" class="studio-toolbar"></div>
       </div>
-      <!-- v2.18 M2：T2「搜索」标签的**全库搜索面板**——与 #tree/#list/#todo-pane **同级**（同一父容器
+      <!-- v2.18 M2：T2 面板 —— 与 #tree/#list/#todo-pane **同级**（同一父容器
            #sidebar），复用 .pane 显隐族。显隐唯一真源 = applySideTab()（按 settings.sideTab 互斥：
            搜索档显本面板、隐 T1 内容；互斥而非叠加，提案 §R3 L5）。
-           ★ 语义分工（防后人误判为与 T1 的 #search 重复，提案 §R1 + 清单 §4.1）：
-             · T1 的 #search（#side-tools 内）= 在**当前库列表 / 目录树内**快速定位（实时、轻）；
-             · T2 的 #search-pane = **全库搜索**（勾「搜正文」走主进程 excerpts:search 扫正文，
-               结果带路径与匹配摘要，点击跳转）——后者不抽走前者，也不改 #search 的 DOM 位置/id。
+           ★ v3.2 REQ #16（REQ-D01①）已合并为全仓**唯一**查询入口，名为「查询」：
+             T1 的 #search（标题实时过滤）+ #fulltext（侧栏正文搜索）整族退役；
+             本面板承接三种模式 —— 普通查询（文档名/正文子串）/ 正则查询（忽略大小写，非法就地报错）/
+             替换（先查后替，命中明细逐条预览，全部替换走二次确认）。
+           ★ 与文档内查找 #cm-find 是两个层面：本面板的「替换」是全库写盘，#cm-find 只管当前文档。
            初始带 hidden（防 FOUC）；结果区由 renderSearchPane() 填充（照 #list 卡片范式复用 .item / .snippet）。 -->
       <div id="search-pane" class="pane hidden">
         <div class="search-pane-bar">

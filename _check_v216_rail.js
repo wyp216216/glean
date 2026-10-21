@@ -279,8 +279,8 @@ hasTeeth('D18 #doc-peek 初值 hidden（精确串钉）',
 const RR = sliceBetween(R, 'function renderDocPeek() {', '\n}\n');
 ok(/function renderDocPeek\(\) \{/.test(R), 'D3 ★ renderDocPeek() 已实现（承接 renderRailDots 能力）');
 ok(/if \(!docPeekEl\) return;/.test(RR), 'D4 ★ 空容器守卫（index.html 未挂载 / vm stub 缺容器 → 静默不抛）');
-ok(/const shown = items\.filter\(\(it\) => matchesFilters\(it, kw\)\);/.test(RR),
-  'D5 ★ 显示集口径 = items + matchesFilters（与 #list 同一口径，随实现搬家）');
+ok(/const shown = items\.filter\(\(it\) => matchesFilters\(it\)\);/.test(RR),
+  'D5 ★ 显示集口径 = items + matchesFilters（与 #list 同一口径，随实现搬家；v3.2 #16 起 kw 形参已删）');
 ok(/dot\.className = 'doc-dot' \+ \(it\.file === currentRel \? ' on' : ''\);/.test(RR),
   'D6 ★ .on = 当前文档（currentRel）');
 ok(/dot\.appendChild\(document\.createTextNode\(t \? Array\.from\(t\)\[0\] : '•'\)\);/.test(RR),
@@ -330,9 +330,9 @@ hasTeeth('D17 浮层落位锚',
     && /docPeekEl\.style\.top = Math\.round\(r\.top\) \+ 'px';/.test(src),
   R, repAll(R, "docPeekEl.style.left = Math.round(r.right + 6) + 'px';", "void 0;"));
 hasTeeth('D5 显示集口径（搬家）',
-  (src) => /const shown = items\.filter\(\(it\) => matchesFilters\(it, kw\)\);/.test(sliceBetween(src, 'function renderDocPeek() {', '\n}\n')),
-  R, repAll(R, "  docPeekEl.innerHTML = '';\n  const kw = currentKw();\n  const shown = items.filter((it) => matchesFilters(it, kw));",
-    "  docPeekEl.innerHTML = '';\n  const kw = currentKw();\n  const shown = items.slice();"));
+  (src) => /const shown = items\.filter\(\(it\) => matchesFilters\(it\)\);/.test(sliceBetween(src, 'function renderDocPeek() {', '\n}\n')),
+  R, repAll(R, "  const shown = items.filter((it) => matchesFilters(it));",
+    "  const shown = items.slice();"));
 hasTeeth('D9 复用 openFile（搬家）',
   (src) => /dot\.addEventListener\('click', \(\) => openFile\(it\.file\)\);/.test(src),
   R, repAll(R, "dot.addEventListener('click', () => openFile(it.file));", "dot.addEventListener('click', () => {});"));
@@ -1483,8 +1483,8 @@ section('S04. 「文档」标签点击触发同款浮层（复用 #doc-peek，�
     && /if \(docPeekClickOpened && !docPeekEl\.classList\.contains\('hidden'\)\) \{ closeDocPeek\(\); return; \}/.test(R),
     'S04-11 ★ toggle：已由点击打开且可见 → 再点收起（真源仍是 .hidden，不引第二状态位）');
   // ⑧ 内容收口：renderDocPeek 的既有显示集口径未被改动（反向钉，防「顺手简化」）
-  ok(/const shown = items\.filter\(\(it\) => matchesFilters\(it, kw\)\);/.test(RR),
-    'S04-12 ★ 反向钉：renderDocPeek 显示集口径仍是 items + matchesFilters（与 #list 同源）');
+  ok(/const shown = items\.filter\(\(it\) => matchesFilters\(it\)\);/.test(RR),
+    'S04-12 ★ 反向钉：renderDocPeek 显示集口径仍是 items + matchesFilters（与 #list 同源；v3.2 #16 起无 kw 形参）');
   // 有牙
   hasTeeth('S04 点击路径复用 renderDocPeek',
     (src) => /renderDocPeek\(\);/.test(sliceBetween(src, '/* V3_S04_DOCPEEK_CLICK_BEGIN */', '/* V3_S04_DOCPEEK_CLICK_END */')),

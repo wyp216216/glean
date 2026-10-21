@@ -355,7 +355,7 @@ ok(typeof todayISOStr !== 'undefined' || /const todayISOStr/.test(R), 'M5-a R8 �
 console.log('\n--- v3.0 外壳批次 REQ-S02：文件夹「像不可选中」修复（DOM 态 + CSS 三态） ---');
 {
   // ① DOM：renderNodes 必须把「已展开」写进 data-open（此前展开态只在 caret 字形上，整行零反馈）
-  ok(/row\.dataset\.open\s*=\s*\(expanded\.has\(node\.rel\)\s*\|\|\s*kw\)\s*\?\s*'1'\s*:\s*'0'/.test(R),
+  ok(/row\.dataset\.open\s*=\s*expanded\.has\(node\.rel\)\s*\?\s*'1'\s*:\s*'0'/.test(R),
     'S02-1 ★ renderNodes 给文件夹行写 row.dataset.open（展开态进 DOM）');
   ok(/if \(node\.kind === 'dir'\) row\.dataset\.open/.test(R),
     'S02-2 ★ data-open 只写在文件夹行（文件行不受影响）');
@@ -378,8 +378,8 @@ console.log('\n--- v3.0 外壳批次 REQ-S02：文件夹「像不可选中」修
   ok(!/\.node\.dir[^{]*\{[^}]*!important/.test(S), 'S02-8 ★ 反向钉：文件夹态样式零 !important（优先级靠顺序）');
   // ⑤ 有牙：删掉 data-open 写入 → S02-1 红；CSS 展开态色值改字面色 → S02-6 红
   hasTeeth('S02 文件夹展开态进 DOM',
-    (src) => /row\.dataset\.open\s*=\s*\(expanded\.has\(node\.rel\)\s*\|\|\s*kw\)\s*\?\s*'1'\s*:\s*'0'/.test(src),
-    R, R.replace("row.dataset.open = (expanded.has(node.rel) || kw) ? '1' : '0';", ''));
+    (src) => /row\.dataset\.open\s*=\s*expanded\.has\(node\.rel\)\s*\?\s*'1'\s*:\s*'0'/.test(src),
+    R, R.replace("row.dataset.open = expanded.has(node.rel) ? '1' : '0';", ''));
   hasTeeth('S02 展开态零字面色值',
     (src) => {
       const i = src.indexOf('.node.dir[data-open="1"] {');

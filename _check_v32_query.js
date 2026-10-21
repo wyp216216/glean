@@ -191,6 +191,32 @@ ok(M.indexOf("ipcMain.handle('file:write'") >= 0 && P.indexOf("writeFile: (rel, 
   'E3 替换要复用的写通道（file:write）与读通道（file:read）均已在位（后续替换流程不加新通道）');
 
 // ==========================================================================
+section('G. 入口合并：T1 #search / #fulltext 退役零残留（REQ-D01①）');
+// 剥注释再计数：实现注释里写「原 #search 已退役」是规范留痕，不算引用（本仓 stripC/stripJs 同口径）
+const htmlCodeOnly = (s) => String(s || '').replace(/<!--[\s\S]*?-->/g, '');
+const jsCodeOnly = (s) => String(s || '')
+  .replace(/\/\*[\s\S]*?\*\//g, '')
+  .replace(/(^|[^:\\])\/\/[^\n]*/g, '$1');
+const HNC = htmlCodeOnly(H);
+const RC = jsCodeOnly(R);
+ok(HNC.indexOf('id="search"') < 0, 'G1 \u2605 index.html 无 #search 输入框（T1 标题过滤入口已退役）');
+ok(HNC.indexOf('id="fulltext"') < 0, 'G2 \u2605 index.html 无 #fulltext 勾选（侧栏正文搜索已退役）');
+ok(RC.indexOf("el('search')") < 0 && RC.indexOf("el('fulltext')") < 0,
+  'G3 renderer 无 searchEl / fulltextEl 取值（常量与事件接线一并删除）');
+ok(RC.indexOf('currentKw') < 0 && RC.indexOf('nodeMatches') < 0,
+  'G4 \u2605 currentKw / nodeMatches 零引用（树与列表不再有文本过滤层，查询统一走面板）');
+ok(RC.indexOf('renderFulltext') < 0,
+  'G5 renderFulltext 零引用（原职责由 renderSearchHits 覆盖：正则 + 多命中 + 高亮，能力严格不丢）');
+ok(!/function matchesFilters\(it,\s*\w+\)/.test(RC),
+  'G6 matchesFilters 已去掉 kw 形参（不留恒空的幽灵参数）');
+ok(/const shown = items\.filter\(\(it\) => matchesFilters\(it\)\);/.test(RC),
+  'G7 列表 / 浮层显示集口径 = items + matchesFilters(it)（两处调用同一实现）');
+ok(/id="side-tools"/.test(HNC),
+  'G8 #side-tools 容器仍保留（只删搜索控件，不删工具区本体，v2.16 M6 R4 口径不回退）');
+ok(/id="search-pane"/.test(HNC) && /id="search-pane-input"/.test(HNC),
+  'G9 唯一入口 #search-pane 与 #search-pane-input 在位（合并后的承接方）');
+
+// ==========================================================================
 section('F. 有牙自证（变异锚均为本批新增字符串，无共锚）');
 hasTeeth('A1 入参兼容判定（变异：object 判定失效 \u2192 旧字符串入参会被当对象）',
   (s) => /const q = \(query && typeof query === 'object'\) \? query : \{ kw: query \};/.test(s),
@@ -208,6 +234,12 @@ hasTeeth('C2 面板第一道闸（变异：条件写成 false \u2192 非法正�
 hasTeeth('C6 高亮标记语义（变异：mark \u2192 span \u2192 高亮段落失去语义且样式选择器失配）',
   (s) => /const m = document\.createElement\('mark'\);/.test(s),
   R, repAll(R, "const m = document.createElement('mark');", "const m = document.createElement('span');"));
+hasTeeth('G1 #search 零残留（变异：把输入框插回 #side-tools 即红）',
+  (s) => htmlCodeOnly(s).indexOf('id="search"') < 0,
+  H, repAll(H, '<div class="view-row">', '<input id="search" type="search" />\n          <div class="view-row">'));
+hasTeeth('G5 renderFulltext 零残留（变异：把旧函数插回即红）',
+  (s) => jsCodeOnly(s).indexOf('renderFulltext') < 0,
+  R, repAll(R, 'function renderList(silent) {', 'function renderFulltext(kw) {}\nfunction renderList(silent) {'));
 
 // ==========================================================================
 console.log('\n============================================');

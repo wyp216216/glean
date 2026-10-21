@@ -769,7 +769,10 @@ body.topbar-secondary-folded #btn-topbar-fold .fold-ico { transform: scaleX(-1);
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-top: 8px;
+  /* v3.2 REQ #16（REQ-D01①）：原 margin-top: 8px 是给上方 #search 输入框留的行间距；
+     #search / #fulltext 退役后本行成为 #side-tools 的首行 —— 8px 会变成一块悬空的顶白，
+     故归零（空间由视图切换行自然回收，不塞新控件）。 */
+  margin-top: 0;
 }
 .view-toggle { display: flex; }
 .view-toggle button { border-radius: 0; padding: 3px 10px; font-size: 11px; }

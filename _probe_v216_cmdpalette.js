@@ -147,9 +147,15 @@ function httpGetJson(url) {
   console.log('\n--- B. 输入框内 Ctrl+K 也能开（不被 inInput||mod 守卫吞掉） ---');
   await ev('__cmdp.close(); 1');
   await sleep(200);
-  const focusedSearch = await ev("(function(){ var s=document.getElementById('search'); if(!s) return false; s.focus(); return document.activeElement===s; })()");
-  ok(focusedSearch === true, 'B0 焦点已在真实输入框 #search 内', 'focused=' + focusedSearch);
-  await ev("__cmdp.key({ key: 'k', code: 'KeyK', ctrlKey: true }, '#search')");
+  // v3.2 REQ #16（REQ-D01①）：B 段要切查询档才能聚焦面板输入框 → 先记原档，G 段复原（settings 会 persist）
+  const origTab = await ev("(settings && settings.sideTab) || ''");
+  // v3.2 REQ #16（REQ-D01①）：T1 的 #search 已退役 → 焦点锚改 rail 查询面板输入框。
+  //   ★ 必须先切到查询档：面板带 hidden（display:none），隐藏元素 focus() 不生效 → 会假红。
+  await ev("(function(){ if (settings) settings.sideTab='search'; applySideTab(); return 1; })()");
+  await sleep(250);
+  const focusedSearch = await ev("(function(){ var s=document.getElementById('search-pane-input'); if(!s) return false; s.focus(); return document.activeElement===s; })()");
+  ok(focusedSearch === true, 'B0 焦点已在真实输入框 #search-pane-input 内（查询面板）', 'focused=' + focusedSearch);
+  await ev("__cmdp.key({ key: 'k', code: 'KeyK', ctrlKey: true }, '#search-pane-input')");
   await sleep(250);
   st = JSON.parse(await ev('__cmdp.st()'));
   ok(st.open === true, 'B1 ★ 输入框内按 Ctrl+K 仍能打开命令面板（早退守卫之前）', 'open=' + st.open);
@@ -252,6 +258,11 @@ function httpGetJson(url) {
   ok(cj.mode === snap.mode, 'G1 mode 已复原', snap.mode + ' -> ' + cj.mode);
   ok(cj.rel === snap.rel, 'G2 currentRel 已复原', J(cj.rel));
   ok(cj.paletteHidden === true, 'G3 命令面板已关闭（无残留）');
+  // v3.2 REQ #16：B 段切过查询档，这里复原（否则探针会改掉用户持久化的侧栏档）
+  await ev("(function(){ if (settings) settings.sideTab=" + J(origTab) + "; applySideTab(); return 1; })()");
+  await sleep(200);
+  ok(await ev("((settings && settings.sideTab) || '')") === origTab,
+    'G4 sideTab 已复原（探针不改用户的侧栏档）', 'tab=' + await ev("(settings && settings.sideTab) || ''"));
   await ev('if (window.__cmdp) delete window.__cmdp; 1'); // 移除注入助手
 
   console.log('\n============================================');

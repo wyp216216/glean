@@ -4,11 +4,11 @@ const el = (id) => document.getElementById(id);
 const libSelect = el('lib-select');
 // v2.16 M2-b2b：库完整路径改由 #lib-select 的 title 承载（悬停即见）；原路径行的引用 / 计时器 / 开合函数已废弃。
 // v2.16 M6 R4：侧栏内容折叠钮已删（用户拍板「没用」）→ 侧栏折叠机制整套退役（含持久化键），
-//   #side-tools（搜索 / 视图 / 分类 / 类型）常显，不再可折叠。
+//   #side-tools（视图 / 日期 / 工作台绑定）常显，不再可折叠。
+// v3.2 REQ #16（REQ-D01①）：原 `const searchEl = el('search')` 与 `const fulltextEl = el('fulltext')`
+//   连同 currentKw() 一并删除 —— 侧栏标题过滤与侧栏正文搜索整族退役，查询统一走 rail 查询面板。
 const btnAddLib = el('btn-add-lib');
 const btnRemoveLib = el('btn-remove-lib');
-const searchEl = el('search');
-const fulltextEl = el('fulltext');
 // v3.2 REQ #2：类型筛选胶囊整族退役 —— 原 `const typeChipsEl = el('type-chips')` 与 #type-chips 容器一并删除。
 //   列表视图恢复「结构视图 = 全库排列」语义；类型筛选唯一入口 = rail 类型标签（进类型视图）。
 // v2.19 B1：原 #type-dock（v2.7 R3 类型工具列）已随「类型速记」标签退役；其六件套能力迁至 #type-ops 操作条
@@ -8610,17 +8610,9 @@ function resolveInitialFile() {
 }
 
 // ===== 目录树 =====
-function currentKw() {
-  return (searchEl.value || '').trim().toLowerCase();
-}
-
-function nodeMatches(node, kw) {
-  if (!kw) return true;
-  if (node.kind === 'file') {
-    return (node.title || '').toLowerCase().includes(kw) || node.name.toLowerCase().includes(kw);
-  }
-  return node.children.some((c) => nodeMatches(c, kw));
-}
+// v3.2 REQ #16（REQ-D01①）：currentKw() 与 nodeMatches() 随 T1 #search 退役一并删除 ——
+//   树/列表不再有「文本过滤」这一层，查询统一走 rail 查询面板（全库范围、支持正则）。
+//   树因此恒为全量展开（caret 不再有「搜索态强制展开」分支）。
 
 /* V3_S03_EXT_BADGE_BEGIN */
 // v3.0 外壳批次（REQ-S03）:树视图的文件类型徽标文案（零 IO：只看文件名后缀）。
@@ -8648,19 +8640,17 @@ function renderTree() {
     treeEl.appendChild(tip);
     return;
   }
-  const kw = currentKw();
-  renderNodes(tree, treeEl, 0, kw);
+  renderNodes(tree, treeEl, 0);
   if (!treeEl.children.length) {
     const tip = document.createElement('div');
     tip.className = 'empty-tip';
-    tip.textContent = '没有匹配的文档';
+    tip.textContent = '没有可显示的文档';
     treeEl.appendChild(tip);
   }
 }
 
-function renderNodes(nodes, container, depth, kw) {
+function renderNodes(nodes, container, depth) {
   for (const node of nodes) {
-    if (!nodeMatches(node, kw)) continue;
     const row = document.createElement('div');
     row.className = 'node ' + (node.kind === 'dir' ? 'dir' : 'file');
     if (node.kind === 'file' && node.rel === currentRel) row.classList.add('active');
@@ -8670,7 +8660,7 @@ function renderNodes(nodes, container, depth, kw) {
 
     const caret = document.createElement('span');
     caret.className = 'caret';
-    caret.textContent = node.kind === 'dir' ? (expanded.has(node.rel) || kw ? '▾' : '▸') : '·';
+    caret.textContent = node.kind === 'dir' ? (expanded.has(node.rel) ? '▾' : '▸') : '·';
     row.appendChild(caret);
 
     /* V3_S02_DIR_OPEN_BEGIN */
@@ -8682,7 +8672,7 @@ function renderNodes(nodes, container, depth, kw) {
     //     .node / .node.dir / .node.active 三个既有选择器与既有门禁断言全部不受影响。
     //   ★ 搜索态（kw 非空）时子树是强制展开的，不是用户意图 → 仍写 1（视觉与「看得到的内容」一致），
     //     与 caret 的 kw 分支判定保持同一口径，避免「箭头说展开、行说没展开」的自相矛盾。
-    if (node.kind === 'dir') row.dataset.open = (expanded.has(node.rel) || kw) ? '1' : '0';
+    if (node.kind === 'dir') row.dataset.open = expanded.has(node.rel) ? '1' : '0';
     /* V3_S02_DIR_OPEN_END */
 
     const name = document.createElement('span');
@@ -8781,7 +8771,7 @@ function renderNodes(nodes, container, depth, kw) {
     treeEl.appendChild(row);
 
     if (node.kind === 'dir' && (expanded.has(node.rel) || kw)) {
-      renderNodes(node.children, container, depth + 1, kw);
+      renderNodes(node.children, container, depth + 1);
     }
   }
 }
@@ -9614,8 +9604,9 @@ function renderDateFilter() {
   dateFilterEl.appendChild(chip);
 }
 // 标签 + 日期联合过滤（供 renderList / sequence 共用，保证导航与列表一致）
-function matchesFilters(it, kw) {
-  if (kw && !(it.title.toLowerCase().includes(kw) || it.file.toLowerCase().includes(kw))) return false;
+function matchesFilters(it) {
+  // v3.2 REQ #16（REQ-D01①）：原 kw 形参与标题/路径文本判据随 T1 #search 退役删除 ——
+  //   列表不再有文本过滤层（查询走 rail 面板）。剩下的两条仍是结构视图的真实过滤维度。
   // v2.9 P2：类型筛选走 typeMatches（唯一实现，含类型匹配集）；REQ #2 后 currentType 只可能
   //   是「类型视图的类型标签」或 ''（结构视图零过滤），「未分类」哨兵随胶囊退役已删。
   if (!typeMatches(it, currentType)) return false;
@@ -9684,16 +9675,11 @@ function askAiAboutDoc(it) {
 }
 
 function renderList(silent) {
-  const kw = currentKw();
   listEl.innerHTML = '';
   // v2.18 M1：#doc-peek 浮层与 #list 同一显示集（items + matchesFilters 口径）→ 列表每次重渲都同步浮层，
   //   保证搜索 / 类型胶囊 / 日期过滤等直接调 renderList 的入口也把浮层一起收口（含下方两条 early return 分支）。
   renderDocPeek();
-  if (fulltextEl.checked && kw) {
-    renderFulltext(kw, silent);
-    return;
-  }
-  const shown = items.filter((it) => matchesFilters(it, kw));
+  const shown = items.filter((it) => matchesFilters(it));
   if (!shown.length) {
     const tip = document.createElement('div');
     tip.className = 'empty-tip';
@@ -9903,8 +9889,7 @@ function docDotTitle(it) {
 function renderDocPeek() {
   if (!docPeekEl) return; // index.html 未挂载 / vm stub 缺容器 → 静默（不抛）
   docPeekEl.innerHTML = '';
-  const kw = currentKw();
-  const shown = items.filter((it) => matchesFilters(it, kw));
+  const shown = items.filter((it) => matchesFilters(it));
   if (!shown.length) return;
   // 分组：先见即建桶 + sink 沉底（与 renderList 完全同款，保证浮层与卡片列组序一致）
   const buckets = new Map();
@@ -9991,48 +9976,15 @@ listEl.addEventListener('scroll', () => {
   listScrollTimer = setTimeout(() => listEl.classList.remove('is-scrolling'), 120);
 });
 
-async function renderFulltext(kw, silent) {
-  const hits = await window.api.searchFulltext(kw);
-  listEl.innerHTML = '';
-  if (!hits.length) {
-    const tip = document.createElement('div');
-    tip.className = 'empty-tip';
-    tip.textContent = '正文中没有匹配内容';
-    listEl.appendChild(tip);
-    return;
-  }
-  const label = document.createElement('div');
-  label.className = 'type-header';
-  label.textContent = '正文命中 ' + hits.length + ' 篇';
-  listEl.appendChild(label);
-  for (const h of hits) {
-    const div = document.createElement('div');
-    div.className = 'item' + (h.file === currentRel ? ' active' : '');
-    const t = document.createElement('div');
-    t.className = 't';
-    t.textContent = h.title;
-    const s = document.createElement('div');
-    s.className = 'snippet';
-    s.textContent = '…' + h.snippet + '…';
-    const d = document.createElement('div');
-    d.className = 'd';
-    d.textContent = h.file;
-    div.appendChild(t);
-    div.appendChild(s);
-    div.appendChild(d);
-    div.addEventListener('click', () => openFile(h.file));
-    listEl.appendChild(div);
-  }
-  applyListStagger(silent !== true); // v2.5 R9；v2.6 D9 静默刷新不重播
-  updateListIndicator(true);
-}
+// v3.2 REQ #16（REQ-D01①）：renderFulltext() 随 T1 #search/#fulltext 退役删除 ——
+//   原职责（在 #list 里画正文命中卡）已由 rail 查询面板的 renderSearchHits() 承接，
+//   且新实现支持正则 / 多命中 / 高亮，能力严格覆盖旧版（不是能力丢失）。
 
 // ===== 打开 / 渲染 =====
 function sequence() {
   // v2.9 P2：类型视图（note / meeting）下 prev/next 跟随该视图的过滤后列表（与列表视图同纪律）
-  if (inListPaneView() && !(fulltextEl.checked && currentKw())) {
-    const kw = currentKw();
-    return items.filter((it) => matchesFilters(it, kw)).map((it) => it.file);
+  if (inListPaneView()) {
+    return items.filter((it) => matchesFilters(it)).map((it) => it.file);
   }
   return flatFiles.map((f) => f.rel);
 }
@@ -16898,20 +16850,10 @@ document.addEventListener('click', (e) => {
   }
 });
 
-// ===== 搜索 =====
-let searchTimer = null;
-searchEl.addEventListener('input', () => {
-  clearTimeout(searchTimer);
-  const delay = fulltextEl.checked ? 350 : 0;
-  searchTimer = setTimeout(() => {
-    if (view === 'tree') renderTree();
-    else renderList();
-  }, delay);
-});
-fulltextEl.addEventListener('change', () => {
-  if (fulltextEl.checked && view === 'tree') setView('list');
-  else if (inListPaneView()) renderList(); // v2.9 P2：note / meeting 档下切「搜正文」同样即时重渲
-});
+// ===== 查询（v3.2 REQ #16：T1 搜索框退役，接线全在 rail 查询面板）=====
+//   原 #search 的 input 去抖 + #fulltext 的 change 联动（切列表视图 / 即时重渲）整族删除：
+//   侧栏不再有文本过滤入口，渲染也就不再需要「输入 → renderTree/renderList」这条链。
+//   查询面板自己的去抖在 renderSearchPane 的接线处（searchPaneTimer，唯一真源不搬）。
 
 btnNewFile.addEventListener('click', (e) => {
   // 同 btnExport：不阻止冒泡则菜单弹出即被 document 级监听关掉（新建看起来"没反应"）。
