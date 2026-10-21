@@ -494,6 +494,33 @@ function register(ipcMain, ctx) {
     return ok({ rel: r.rel, format: r.format, bytes: r.bytes, slides: r.slides || 0, degrade: r.degrade || [] });
   }));
 
+  // ---------- office:preview（v3.3 REQ #2：库内 office 文档 → md 的只读转换预览） ----------
+  // ★ 铁律①：预览**绝不复用 office:convert**（那是导入器：写库 + scheduleIndex，office/index.js importFiles）。
+  //   本通道只读：libOf → safeJoin → officeOff 三道前置与既有 5 条同口径 → readFileSync → convertToMd 纯函数内核。
+  //   ★★ 零副作用（规格 §4.1 第 3 条反向钉）：不写盘、不 scheduleIndex、不碰 importFiles、不动 mtime ——
+  //   _check_v33_rd.js 对本切片断言 writeFileSync / scheduleIndex / importFiles 零出现，变异插回即红。
+  //   老格式 .doc/.xls/.ppt：detectFormat 返回 '' → convertToMd 抛 E.FORMAT 415，
+  //   message 自带「请先另存为新格式」指引，由渲染层显形成提示条（不许静默失败）。
+  ipcMain.handle('office:preview', (_e, args) => guard(async () => {
+    if (!args || typeof args.rel !== 'string' || !args.rel) return fail(E.PARAM, '缺少 rel（要预览的库内文档）');
+    const lib = libOf(args.libId);
+    if (!lib) return fail(E.LOCAL_IO, '未选择文档库');
+    if (officeOff(lib)) return fail(E.OFFICE_OFF, OFF_MSG);
+    let abs = '';
+    try { abs = ctx.safeJoin(lib.path, args.rel); } catch { return fail(E.PATH_ESCAPE, '路径越界，已拒绝'); }
+    let buf;
+    try { buf = fs.readFileSync(abs); } catch (err) {
+      return fail(E.LOCAL_IO, '读取失败：' + String((err && err.message) || err));
+    }
+    try {
+      const r = convertToMd(buf, args.rel);
+      return ok({ format: r.format, md: r.md, degrade: r.degrade || [] });
+    } catch (err) {
+      const code = err && typeof err.code === 'number' ? err.code : E.LOCAL_IO;
+      return fail(code, String((err && err.message) || err));
+    }
+  }));
+
   // ---------- office:clipboardHtml（剪藏：读剪贴板里的网页片段，REQ-2105/2106） ----------
   // 只读不写：不下载图片、不落盘快照（D-64 口径：默认仅保留图片链接）。
   ipcMain.handle('office:clipboardHtml', () => guard(async () => {

@@ -1357,6 +1357,43 @@ function bootstrap() {
           title: e.name.replace(/\.pdf$/i, ''),
           binary: true,
         });
+      } else if (/\.(png|jpe?g|gif|webp|bmp|avif|svg|ico)$/i.test(e.name)) {
+        // v3.3 REQ #2：图片纳入库扫描 —— 与 pdf 分支**同构**（独立 else-if、只挂载不解析）：
+        //   binary: true 是硬要求（excerpts:list 靠它跳过 utf-8 读取，main.js 上方同一段；
+        //   忘标 = 二进制被当正文读成乱码元信息 + 白烧 IO）。预览走渲染层 file:// 直连（铁律③）。
+        //   ★ 上方 md 正则与 pdf 分支一个字节不动（_check_v210.js:212、_check_v3_office.js:386/393 逐字钉）。
+        let stat = { size: 0, mtimeMs: 0 };
+        try {
+          stat = fs.statSync(path.join(abs, e.name));
+        } catch {}
+        files.push({
+          kind: 'file',
+          name: e.name,
+          rel: childRel,
+          size: stat.size,
+          mtime: stat.mtimeMs,
+          date: '',
+          title: e.name.replace(/\.(png|jpe?g|gif|webp|bmp|avif|svg|ico)$/i, ''),
+          binary: true,
+        });
+      } else if (/\.(docx|xlsx|pptx|doc|xls|ppt)$/i.test(e.name)) {
+        // v3.3 REQ #2：Office 文档纳入库扫描 —— 同样只挂载不解析（转换预览走 office:preview 现算，零缓存零落盘）。
+        //   .doc/.xls/.ppt 老格式**不支持转换**，但必须进列表：点击时给「请另存为 .docx/.xlsx/.pptx」
+        //   的明确提示（规格 §一 事实 2 的裁决口径：不做老格式，但也不许静默失败）。
+        let stat = { size: 0, mtimeMs: 0 };
+        try {
+          stat = fs.statSync(path.join(abs, e.name));
+        } catch {}
+        files.push({
+          kind: 'file',
+          name: e.name,
+          rel: childRel,
+          size: stat.size,
+          mtime: stat.mtimeMs,
+          date: '',
+          title: e.name.replace(/\.(docx|xlsx|pptx|doc|xls|ppt)$/i, ''),
+          binary: true,
+        });
       }
     }
     dirs.sort((a, b) => a.name.localeCompare(b.name, 'zh'));
@@ -3101,7 +3138,8 @@ function bootstrap() {
       // ★ 批 8d 订正：批 5 给 office/index.js 加了 office:export 与 office:clipboardHtml（3 → 5），
       //   串没跟，三批没人发现 —— 因为 _check_v219_diag.js 的 MODS 表里从来没有 office
       //   （novel 当初同一个漏网户，补表才抓住）。现已纳入 MODS，本串与模块活代码计数由 §A 自动对账。
-      diag('office 模块已挂载（5 通道：import / convert / openExternal / export / clipboardHtml）');
+      // ★ v3.3 REQ #2：加 office:preview（库内文档转 md 只读预览，零副作用）→ 5 → 6。
+      diag('office 模块已挂载（6 通道：import / convert / openExternal / export / clipboardHtml / preview）');
     } catch (err) {
       diag('office 模块挂载失败（Office 导入不可用）: ' + (err && err.message));
     }

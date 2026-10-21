@@ -280,6 +280,14 @@
       if (e.inline !== oldText) { failed.push({ line: line, reason: 'STALE_ANCHOR' }); continue; }
       if (!newText.trim()) { failed.push({ line: line, reason: 'EMPTY' }); continue; }
       if (/[\r\n]/.test(newText)) { failed.push({ line: line, reason: 'FORMAT' }); continue; }
+      // FORMAT 判据（inlineSig 序列相等才放行）的边界（fix(review) S3，写明不写错）：
+      //   「标记签名**序列**相等」理论上可穿过 —— 如 old = `[甲](x)`、new = `[乙](y)`，两者 sig 同为
+      //   [ '[', ']', '(', ')' ]，会通过本判据把新文本整行写入 → 凭空造出一个链接。
+      //   但 UI 路径**不可达**：mmStartEdit 在进入编辑前就对 old inline 做了 inlineSig 非空拦截
+      //   （「该节点含行内格式，脑图只支持纯文本编辑」），能走到 planEdits 的 old 一定 sig===''；
+      //   此时本判据退化为「new 的 sig 也必须是 ''」—— 即纯文本编辑，链接/加粗凭空造不出来。
+      //   ★ 若未来出现绕过 mmStartEdit 的调用方（如 AI 直写），必须先在此加严：
+      //     `if (inlineSig(oldText) !== '' || inlineSig(newText) !== '') → FORMAT`。
       if (inlineSig(newText) !== inlineSig(oldText)) { failed.push({ line: line, reason: 'FORMAT' }); continue; }
       const out = patchLine(lines[line], newText);
       if (out == null) { failed.push({ line: line, reason: 'BAD_LINE' }); continue; }

@@ -209,14 +209,14 @@ section('Z. 有牙自证（原样 PASS / 变异 FAIL）');
   hasTeeth('A ai-agents diag 数 == ai/agents.js 活代码计数',
     (mainSrc) => diagCount(mainSrc, 'ai-agents') === liveAgents,
     MAIN, repAll(MAIN, 'ai-agents 模块已挂载（5 通道', 'ai-agents 模块已挂载（6 通道'));
-  // office 牙（批 8d 新增）：把串从 5 改回 3 → 必须红。
+  // office 牙（批 8d 新增；v3.3 REQ #2 起基线 6）：把串从 6 改回 3 → 必须红。
   //   ★ 这条补的是**真实事故**：批 5 给 office/index.js 加了 export / clipboardHtml（3 → 5），
   //     main.js 的串没跟，而 MODS 表里从来没有 office → 三个批次全绿。
   //     与 novel 那条同源（diag 串写小、模块实际更多），故本表纳入 office 后立刻补牙。
   const liveOffice = liveCount(readSrc('office/index.js'));
   hasTeeth('A office diag 数 == office/index.js 活代码计数',
     (mainSrc) => diagCount(mainSrc, 'office') === liveOffice,
-    MAIN, repAll(MAIN, 'office 模块已挂载（5 通道：', 'office 模块已挂载（3 通道：'));
+    MAIN, repAll(MAIN, 'office 模块已挂载（6 通道：', 'office 模块已挂载（3 通道：'));
   // 启动脚本牙：把启动脚本里的 26 改成 27 → 翻红
   hasTeeth('B 启动脚本 ai 期望数 == ai/index.js 活代码计数',
     (shSrc) => launchCount(shSrc, 'ai') === liveAi,

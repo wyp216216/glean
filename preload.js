@@ -74,6 +74,8 @@ contextBridge.exposeInMainWorld('api', {
   // v3.0 批 5（REQ-2102~2106）：导出 docx/xlsx + 剪藏读剪贴板 HTML
   officeExport: (args) => ipcRenderer.invoke('office:export', args),
   officeClipboardHtml: () => ipcRenderer.invoke('office:clipboardHtml'),
+  // v3.3 REQ #2：库内 office 文档 → md 的只读转换预览（零副作用：不写库、不建索引、不动 mtime）
+  officePreview: (args) => ipcRenderer.invoke('office:preview', args),
   // v3.0 批 6a（REQ-2202/2203）：创作内核写侧两桥
   novelCards: (args) => ipcRenderer.invoke('novel:cards', args),
   novelCardMove: (args) => ipcRenderer.invoke('novel:cardMove', args),

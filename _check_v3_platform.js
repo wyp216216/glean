@@ -383,7 +383,8 @@ async function runT31() {
     'n=' + countOf(codeOnly(MAIN), 'ipcMain.handle('));
   // ★ v3.1 批次二（REQ #12）：130 → 138（cards 模块八条桥）。意图不变：逐条暴露，无通用转发。
   // ★ v3.3 批次二（V3.2 遗留 #15 / B1-1）：138 → 143（tasks 模块五条桥）。同理。
-  ok(countOf(PRELOAD, 'ipcRenderer.invoke') === 143, '★ C1 preload ipcRenderer.invoke = 143（138 + 5：tasks 五桥）',
+  // ★ v3.3 REQ #2：143 → 144（office:preview 只读预览桥一条）。同理。
+  ok(countOf(PRELOAD, 'ipcRenderer.invoke') === 144, '★ C1 preload ipcRenderer.invoke = 144（138 + 5 tasks + 1 officePreview）',
     'n=' + countOf(PRELOAD, 'ipcRenderer.invoke'));
   ok(/sceneExport: \(args\) => ipcRenderer\.invoke\('scene:export', args\)/.test(PRELOAD)
     && /sceneImport: \(args\) => ipcRenderer\.invoke\('scene:import', args\)/.test(PRELOAD),

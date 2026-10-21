@@ -165,7 +165,8 @@ section('B. main.js 挂载 + officeCtx 注入面 + handle 计数');
     'B2 ★ 挂载行：require(\'./office/index\').register(ipcMain, officeCtx())');
   ok(/office 模块挂载失败（Office 导入不可用）/.test(MNC) && /catch \(err\) \{/.test(MNC),
     'B3 挂载失败只降级不阻塞启动（try/catch + diag）');
-  /* B4 ★★★ diag 串必须报**真实的 5 条**，并枚举命名空间。
+  /* B4 ★★★ diag 串必须报**真实的 6 条**（v3.3 REQ #2：5 → 6，加 office:preview 只读预览），
+     并枚举命名空间。
      踩过（批 8d 复核查出）：批 5 给 office 加了 `office:export` 与 `office:clipboardHtml` 两条，
      串却还写着「3 通道：导入/转换/外部打开」。更糟的是 `_check_v219_diag.js` 的 MODS 表里
      **从来没有 office** —— 于是「diag 数 ⟷ 模块活代码数」这条对账对 office 从未生效，
@@ -176,12 +177,12 @@ section('B. main.js 挂载 + officeCtx 注入面 + handle 计数');
     const m = /diag\('office 模块已挂载（[^']*）'\)/.exec(MNC);
     return m ? m[0] : '';
   })();
-  ok(/^diag\('office 模块已挂载（5 通道：/.test(officeDiag),
-    'B4 ★★★ diag 报真实通道数 5（批 5 加了 export / clipboardHtml 却没跟串，实际 5 条）', officeDiag);
-  const OFFICE_NS = ['import', 'convert', 'openExternal', 'export', 'clipboardHtml'];
+  ok(/^diag\('office 模块已挂载（6 通道：/.test(officeDiag),
+    'B4 ★★★ diag 报真实通道数 6（v3.3 REQ #2 加 office:preview；批 5 同款教训：加通道必须跟串）', officeDiag);
+  const OFFICE_NS = ['import', 'convert', 'openExternal', 'export', 'clipboardHtml', 'preview'];
   const missingNs = OFFICE_NS.filter((n) => officeDiag.indexOf(n) < 0);
   ok(officeDiag !== '' && missingNs.length === 0,
-    'B4b ★★★ diag 串枚举全部 5 个命名空间（漏一个 = 用户/排障者以为没这个能力）',
+    'B4b ★★★ diag 串枚举全部 6 个命名空间（漏一个 = 用户/排障者以为没这个能力）',
     '缺=' + JSON.stringify(missingNs));
   const ctxBody = (() => {
     const i = MNC.indexOf('function officeCtx()');

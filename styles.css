@@ -4526,6 +4526,74 @@ body[data-mindmap-dual='on'] #mindmap {
 #mindmap[data-mm-editable='on'] .markmap-foreign > div > div { cursor: text; }
 
 /* ==================================================================
+   v3.3 REQ #2 多类型阅读（图片原样预览 / Office 转 md 预览 / 老格式提示）
+   ★ 本段零字面色值：色一律取主题 Token（--panel / --line / --text-dim / --text /
+     --accent / --warning），门禁 _check_v33_rd.js 对本段切片做「无 #hex / rgb() / hsl()」断言 + 牙。
+   ================================================================== */
+/* 图片视图：figure 容器居中，img 自适应宽度；点击 img 在「自适应 ↔ 原始尺寸」间切换 */
+#content .media-view {
+  margin: 24px auto;
+  padding: 16px;
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+#content .media-img {
+  max-width: 100%;
+  height: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  cursor: zoom-in;
+}
+#content .media-view.media-zoom .media-img {
+  max-width: none;
+  cursor: zoom-out;
+}
+/* 老格式 / 加载失败：显式提示块（绝不静默失败）+ 系统查看器按钮 */
+#content .media-fallback {
+  margin: 48px auto;
+  padding: 20px 24px;
+  max-width: 560px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.7;
+  text-align: center;
+}
+#content .media-fallback p { margin: 0 0 12px; }
+#content .media-fallback .media-fallback-open {
+  padding: 6px 14px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--text);
+  cursor: pointer;
+}
+#content .media-fallback .media-fallback-open:hover { border-color: var(--accent); color: var(--accent); }
+/* Office 转换预览：顶部 degrade 提示条（{feature,count,where} 逐条显形）+ 正文 */
+#content .office-preview-note {
+  margin: 0 0 16px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--warning);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--text-dim);
+  font-size: 13px;
+  line-height: 1.7;
+}
+#content .office-preview-note strong { color: var(--warning); font-weight: 600; }
+#content .office-preview-note .office-preview-degrade-list {
+  margin: 6px 0 0;
+  padding-left: 20px;
+}
+#content .office-preview-body { max-width: 100%; }
+
+/* ==================================================================
    v2.4 C4 公共弹窗三档尺寸 ｜ v2.5 §15 登记 2 加大：S 400 / M 600 / L 800
    r2 反馈「弹窗也没调整」→ 不只挂类名，观感重调：
    字小一档（标题 15→14、正文 13）、行距放大（1.8）、留白加厚（18→22px）

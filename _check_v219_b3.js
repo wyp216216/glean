@@ -157,8 +157,14 @@ section('S3. 谓词拆分 isWritable() / isRichEdit()（step3 · 零行为变化
   ok(/function isRichEdit\s*\(/.test(RNC), 'S3-1 ★ 存在 isRichEdit() 函数');
   ok(cnt(RNC, 'function isWritable(') === 1 && cnt(RNC, 'function isRichEdit(') === 1,
     'S3-2 两谓词定义唯一（单一真源）');
-  ok(/function isWritable\(m = mode\) \{ return m !== 'preview'; \}/.test(R),
-    'S3-3 isWritable(m = mode) = 入参/全局同一真源（m !== \'preview\'，编辑 / Markdown 可写）');
+  // ★ v3.3 REQ #2 重基线：isWritable 体内第一行收了「binary 只读闸」（图片 / Office / PDF 任何档位都不可写），
+  //   一行式实现变多行 —— 真源判据 `return m !== 'preview';` 仍在且唯一，binary 闸在其前。
+  const iswBody33 = R.indexOf('function isWys()') > 0
+    ? R.slice(R.indexOf('function isWritable(m = mode) {'), R.indexOf('function isWys()')) : '';
+  ok(/function isWritable\(m = mode\) \{/.test(R)
+    && iswBody33.indexOf("if (isBinaryRel(currentRel)) return false;") >= 0
+    && iswBody33.indexOf("return m !== 'preview';") >= 0,
+    "S3-3 isWritable(m = mode) = 入参/全局同一真源（m !== 'preview'；v3.3 REQ #2 起 binary 只读闸收在体内第一行）");
   // ★ v3.1 重基线（REQ #7 WYSIWYG）：isRichEdit() 的判据从 'edit' 迁到 'markdown'
   //   （edit 档 = WYSIWYG 预览即编辑，CM 系增强只在 markdown 源码档）——断言随实现搬家。
   ok(/function isRichEdit\(\) \{ return mode === 'markdown'; \}/.test(R),
@@ -269,10 +275,16 @@ section('Z. 有牙自证（原样 PASS / 变异 FAIL）');
   hasTeeth('G-3 同名异义双钉有牙',
     (src) => docReadLeft(src) === 0 && /const AI_TOOL_RISK_LEVELS = \['read'/.test(src),
     R, repAll(R, "const AI_TOOL_RISK_LEVELS = ['read', 'write', 'network', 'danger']", "const AI_TOOL_RISK_LEVELS = ['ro', 'write', 'network', 'danger']"));
-  // step3：谓词体一旦被改坏 / 裸判据回潮 → 必 FAIL
+  // step3：谓词体一旦被改坏 / 裸判据回潮 → 必 FAIL（v3.3 REQ #2 起变异面对准体内真源行）
   hasTeeth('S3-3 isWritable 判 preview',
-    (src) => /function isWritable\(m = mode\) \{ return m !== 'preview'; \}/.test(src),
-    R, repAll(R, "function isWritable(m = mode) { return m !== 'preview'; }", "function isWritable(m = mode) { return mode === 'edit'; }"));
+    (src) => {
+      const i0 = src.indexOf('function isWritable(m = mode) {');
+      const i1 = src.indexOf('function isWys()');
+      const body = (i0 >= 0 && i1 > i0) ? src.slice(i0, i1) : '';
+      return body.indexOf("if (isBinaryRel(currentRel)) return false;") >= 0
+        && body.indexOf("return m !== 'preview';") >= 0;
+    },
+    R, repAll(R, '  if (isBinaryRel(currentRel)) return false;\n  return m !== \'preview\';', '  return mode === \'edit\';'));
   hasTeeth('S3-5 全仓零裸 mode-edit 判据',
     (src) => cnt(codeOnly(src), "mode === 'edit'") === 1,
     R, repAll(R, "function isWys() { return mode === 'edit'; }", "function isWys() { return mode === 'edit' || mode === 'edit'; }"));

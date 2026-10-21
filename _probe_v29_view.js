@@ -317,6 +317,8 @@ const API_METHODS = ['getSettings', 'setSettings', 'listLibraries', 'addLibrary'
   'officeImport', 'officeConvert', 'officeOpenExternal',
   // v3.0 批 5（REQ-2102~2106）：导出 + 剪藏读剪贴板
   'officeExport', 'officeClipboardHtml',
+  // v3.3 REQ #2：office:preview 只读预览桥（三处闭集逐字同步：_check_v28 / _check_v29 / _probe_v29_view）
+  'officePreview',
   // v3.0 批 6a（REQ-2202/2203）：设定卡清单（只读）+ 升格并入（写）
   'novelCards', 'novelCardMove',
   // v3.0 批 6a（REQ-2209）：大纲落成（写）

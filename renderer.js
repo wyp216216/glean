@@ -8739,8 +8739,8 @@ function renderNodes(nodes, container, depth) {
         const b = document.createElement('span');
         b.className = 'node-ext' + (node.binary ? ' ro' : '');
         b.textContent = ext;
-        // title 说清「能不能编辑」—— 这与 #list 的 fmt-badge 同口径（只读文件双击交系统程序）
-        b.title = node.binary ? '只读文件，双击用系统程序打开' : '可编辑的 Markdown 文档';
+        // title 说清「能不能编辑 / 点了会发生什么」—— 与 #list 的 fmt-badge 同口径（v3.3 REQ #2：按类型分流）
+        b.title = node.binary ? binaryHint(node.name) : '可编辑的 Markdown 文档';
         row.appendChild(b);
       }
     }
@@ -9739,7 +9739,7 @@ function renderList(silent) {
       const badge = document.createElement('span');
       badge.className = 'fmt-badge';
       badge.textContent = ext;
-      badge.title = '只读文件，双击用系统程序打开';
+      badge.title = binaryHint(it.file);   // v3.3 REQ #2：按类型说清「点了会发生什么」（旧的一刀切文案已按类型分流）
       d.appendChild(badge);
     } else {
       d.textContent = bits.join(' · ') || it.name;
@@ -10009,6 +10009,41 @@ function sequence() {
  *   不触发「总览让位」——保住 §E2「启动恢复到类型视图时右侧同屏恢复总览页」。
  *   用户主动打开（点条目 / prev-next / 新建 / 随机 / 右键打开…）一律不传，默认让位（§E3 边界 1）。
  */
+// ==================================================================
+// v3.3 REQ #2：二进制只读文档（图片 / Office / PDF）—— 类型判据单点
+//   · PDF：维持交系统程序打开（不开 plugins、不引 pdf.js —— 主理人裁决）
+//   · 图片：应用内 file:// 原样预览（铁律③：不走 dataURL、不走 IPC 大字串）
+//   · docx/xlsx/pptx：office:preview 转 md 只读预览（零副作用，不落盘不建索引）
+//   · .doc/.xls/.ppt：不支持转换，走到时给「请另存为 .docx/.xlsx/.pptx」的明确提示（不许静默失败）
+//   ★ 铁律②：二进制绝不能进 file:read（utf-8 读二进制 = 乱码，乱码喂 renderMarkdown 会卡死）
+//     → openFile 里跳过 readFile，renderCurrent 里在 isWritable() 之前分流（顺序钉在 _check_v33_rd）
+// ==================================================================
+const IMG_EXT_RE = /\.(png|jpe?g|gif|webp|bmp|avif|svg|ico)$/i;
+const OFFICE_DOC_EXT_RE = /\.(docx|xlsx|pptx)$/i;   // 可转换（office:preview）
+const OFFICE_OLD_EXT_RE = /\.(doc|xls|ppt)$/i;      // 老格式：不支持转换，只提示
+function isBinaryRel(rel) {
+  const s = String(rel || '');
+  return /\.pdf$/i.test(s) || IMG_EXT_RE.test(s) || OFFICE_DOC_EXT_RE.test(s) || OFFICE_OLD_EXT_RE.test(s);
+}
+/** 二进制节点的悬停/徽标文案（树 #node-ext 与列表 .fmt-badge 同口径）：按类型说清「点它会发生什么」 */
+function binaryHint(name) {
+  const s = String(name || '');
+  if (/\.pdf$/i.test(s)) return '只读文件，双击用系统查看器打开';
+  if (IMG_EXT_RE.test(s)) return '只读文件，点击在应用内预览';
+  if (OFFICE_DOC_EXT_RE.test(s)) return '只读文件，点击应用内转换预览（版式可能与原文件不同）';
+  if (OFFICE_OLD_EXT_RE.test(s)) return '旧版格式不支持预览，请另存为 .docx / .xlsx / .pptx';
+  return '只读文件';
+}
+/**
+ * 库内相对路径 → file:// URL（与 main.js renderMarkdown 内 toFileUrl **同一口径**：
+ * 反斜杠统一正斜杠、逐段 encodeURIComponent 保留 / 分隔）。只在 <img src> 用（img 上下文不执行脚本，
+ * SVG 也不注入 innerHTML —— 规格 §五 风险 3 的处置）。
+ */
+function mediaFileUrl(rel) {
+  const base = String((libMeta && libMeta.path) || '').replace(/\\/g, '/').replace(/\/+$/, '').replace(/^\/+/, '');
+  const segs = String(rel || '').replace(/\\/g, '/').split('/').filter(Boolean).map(encodeURIComponent);
+  return 'file:///' + base + '/' + segs.join('/');
+}
 async function openFile(rel, keepOverview) {
   // v3.0 批 7c（REQ-2308）：打开真实文档 = 离开报告草稿态（否则 Ctrl+S 会把骨架写进该文档）。
   if (reportDraft != null) reportDraft = null;
@@ -10040,13 +10075,19 @@ async function openFile(rel, keepOverview) {
     return;
   }
   if (!(await guardDirty())) return; // 取消「放弃未保存改动」→ 状态不变、总览也不动（§E3 边界 2）
-  const res = await window.api.readFile(rel);
-  if (!res.ok) {
-    toast('打开失败：' + res.error, true);
-    return;
+  // v3.3 REQ #2：二进制只读文档**跳过 file:read**（utf-8 读二进制 = 乱码；currentRaw 留空，
+  //   预览所需的 html / md 在 renderCurrent 的类型分流里现取 —— 图片走 file://，Office 走 office:preview）。
+  //   除 PDF 外的二进制不再交系统程序：图片 / docx/xlsx/pptx 改为应用内预览（主理人裁决）。
+  let res = null;
+  if (!isBinaryRel(rel)) {
+    res = await window.api.readFile(rel);
+    if (!res.ok) {
+      toast('打开失败：' + res.error, true);
+      return;
+    }
   }
   currentRel = rel;
-  currentRaw = res.raw;
+  currentRaw = res ? res.raw : '';
   dirty = false;
   if (!keepOverview) overviewWant = false; // §E3 边界 1：用户主动打开 → 让位
   // renderCurrent 的阅读分支会在**同一个同步块**内「收起总览 + 揭示 #content」，
@@ -10087,6 +10128,13 @@ async function renderCurrent() {
   // v3.2 REQ #12：必须 await —— 退出脑图要先做「脑图改动写回」（行级补丁 + mtime CAS），
   //   不等它完成就往下走会与本次读盘/渲染交错（写回用的是进门时锚定的 mindmapDoc.rel，不会串写）
   if (mindmapOpen) await closeMindmap();
+
+  // v3.3 REQ #2：二进制只读文档（图片 / Office）按**类型**分流 —— 必须在 `if (isWritable())` **之前**
+  //   （顺序钉在 _check_v33_rd：分流在后 = binary 已被当文本处理过一遍；PDF 不进这里，openFile 已拦截）
+  if (currentRel && isBinaryRel(currentRel)) {
+    await renderBinaryCurrent();
+    return;
+  }
 
   if (isWritable()) {
     if (isWys()) {
@@ -10202,6 +10250,146 @@ function absPathOf(rel) {
   const sep = base.indexOf('\\') >= 0 ? '\\' : '/';
   return base.replace(/[\\/]+$/, '') + sep + rel.replace(/[\\/]+/g, sep);
 }
+/**
+ * v3.3 REQ #2：二进制只读文档的视图（图片原样预览 / Office 转 md 预览 / 老格式与失败提示）。
+ * 由 renderCurrent 顶部在 `if (isWritable())` 之前分流进来（binary 在 isWritable() 已恒 false，
+ * 走不到任何编辑分支；本函数再把档位归位 preview，档位滑块不能显示一个进不去的编辑档）。
+ *
+ * 三路（规格 §3.3）：
+ *   ① 图片 → <img src="file://…">（mediaFileUrl 与主进程 toFileUrl 同口径；CSP default-src 'self'
+ *      覆盖 img 的 file: —— 与 v3.0 批 9b-1 视频同一条实测结论，不走 dataURL，大图不爆内存）；
+ *   ② docx/xlsx/pptx → office:preview 拿 {md, degrade} → 既有 file:preview 渲染链出 HTML
+ *      → 顶部显形 degrade 提示条（{feature,count,where} 逐条列出，不许只 console）；
+ *   ③ .doc/.xls/.ppt / 读取失败 → 显式提示块 + 「用系统查看器打开」按钮（不许静默失败）。
+ */
+async function renderBinaryCurrent() {
+  const rel = currentRel;
+  const meta = flatFiles.find((f) => f.rel === rel);
+  // 档位归位：binary 永远停在预览档（若此前在 WYSIWYG，先按 setMode 同款次序 flush + 剥 contenteditable）。
+  //   判据走 normalizeMode 真源（B7 口径），不写裸 `mode !== 'preview'`（_check_v219_b3 S3-6 全仓裸判据清零）。
+  if (normalizeMode(mode) !== 'preview') {
+    if (isWys()) {
+      flushWys();
+      WYSIWYG.exit(contentEl);
+      contentEl.classList.remove('wysiwyg-editing');
+      wysDomRel = null;
+    }
+    mode = 'preview';
+    syncModeSeg('preview');   // ★ 字面量 'preview' 而非变量 mode：'syncModeSeg(mode);' 全仓唯一性属于启动 init 段（_check_v216_reader B10 靠它锚启动段）
+    closeFindBar(false);
+  }
+  if (typeof hideInsertPanel === 'function') hideInsertPanel();
+  btnSave.classList.add('hidden');
+  editorEl.classList.add('hidden');
+  emptyEl.style.display = 'none';
+  contentEl.classList.remove('doc-enter');
+  // 总览归属裁决与 md 阅读分支同口径（§E3 边界 1：总览接管时不揭示文档区）
+  if (ovTakeover()) {
+    contentEl.classList.add('hidden');
+  } else {
+    if (overviewEl && !overviewEl.classList.contains('hidden')) hideOverview();
+    contentEl.classList.remove('hidden');
+  }
+  contentEl.innerHTML = '';
+  const openExternal = async () => {
+    const r = await window.api.officeOpenExternal({ rel: rel });
+    if (!r || !r.ok) toast('打开失败：' + ((r && (r.message || r.error)) || '系统未能打开该文件'), true);
+  };
+  if (IMG_EXT_RE.test(rel)) {
+    // ---- ① 图片：file:// 直连。CSP 无内联事件 → error 兜底只能 addEventListener（与 md-video 同纪律）
+    const fig = document.createElement('figure');
+    fig.className = 'media-view';
+    const img = document.createElement('img');
+    img.className = 'media-img';
+    img.alt = (meta && meta.title) || rel;
+    img.src = mediaFileUrl(rel);                     // 不用 innerHTML 注入（SVG 不当可执行内容，规格 §五 风险 3）
+    img.addEventListener('error', () => {
+      const fb = document.createElement('div');
+      fb.className = 'media-fallback';
+      fb.textContent = '图片加载失败（文件可能已移动 / 已删除或格式不受支持）。';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'media-fallback-open';
+      btn.textContent = '用系统查看器打开';
+      btn.addEventListener('click', openExternal);
+      fb.appendChild(btn);
+      fig.replaceChildren(fb);
+    });
+    // 缩放：点击在「自适应宽度 ↔ 原始尺寸」间切换（键盘可达：包一层 <button> 语义由 figure + tabindex 提供）
+    img.addEventListener('click', () => fig.classList.toggle('media-zoom'));
+    fig.appendChild(img);
+    contentEl.appendChild(fig);
+  } else if (OFFICE_DOC_EXT_RE.test(rel) || OFFICE_OLD_EXT_RE.test(rel)) {
+    // ---- ② / ③ Office：转换预览或显式拒绝。officeOff / PATH_ESCAPE / FORMAT 全在这条通道里收口
+    //   （★ 返回封套 {ok, code, message, data:{format, md, degrade}}，业务字段在 r.data —— 见下方消费处）
+    const r = await window.api.officePreview({ rel: rel }).catch(() => null);
+    if (!r || !r.ok) {
+      const msg = (r && (r.message || r.error)) || '读取失败';
+      const fb = document.createElement('div');
+      fb.className = 'media-fallback';
+      fb.id = 'media-fallback';
+      const p = document.createElement('p');
+      // 老格式：明确指引「另存为」（规格 §二 裁决：不做老格式，但也不许静默失败 —— 门禁 §4.1 第 8 条）
+      p.textContent = OFFICE_OLD_EXT_RE.test(rel)
+        ? '该文件是旧版 Office 格式（.doc / .xls / .ppt），不支持应用内预览 —— 请用 Office / WPS 另存为 .docx / .xlsx / .pptx 后再打开。'
+        : '预览失败：' + msg;
+      fb.appendChild(p);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'media-fallback-open';
+      btn.textContent = '用系统查看器打开';
+      btn.addEventListener('click', openExternal);
+      fb.appendChild(btn);
+      contentEl.appendChild(fb);
+      updateMindmapBtn();
+      updateStatus();
+      updateNav();
+      syncAiDocActions();
+      return;
+    }
+    // degrade 提示条：**必须渲染进 DOM**（规格 §4.1 第 7 条）—— 无 degrade 也要有「只读转换预览」声明
+    const note = document.createElement('div');
+    note.className = 'office-preview-note';
+    note.id = 'office-preview-degrade';
+    const head = document.createElement('strong');
+    head.textContent = '只读转换预览：';
+    note.appendChild(head);
+    note.appendChild(document.createTextNode('版式可能与原文件不同，可用系统程序打开原文件。'));
+    const list = (r.data && r.data.degrade) || [];
+    if (list.length) {
+      const ul = document.createElement('ul');
+      ul.className = 'office-preview-degrade-list';
+      list.forEach((d) => {
+        const li = document.createElement('li');
+        li.textContent = (d && d.feature || '') + (d && d.count ? ' ×' + d.count : '')
+          + (d && d.where ? '（' + d.where + '）' : '');
+        ul.appendChild(li);
+      });
+      note.appendChild(ul);
+    }
+    contentEl.appendChild(note);
+    // 转换出的 md → 既有渲染链出 HTML（file:preview 渲染任意文本，零新增 IPC；marked/katex 在主进程）。
+    //   ★ previewFile 桥签名是 (content, rel)（preload.js:40），不是对象入参 —— 传对象会被 String() 成
+    //   "[object Object]" 灌进正文（真机探针 ③ 逮到）。失败原因**显形**在正文里（排障可见，不静默吞）。
+    let pv = null;
+    let pvErr = '';
+    try { pv = await window.api.previewFile(r.data.md, rel); } catch (e2) { pvErr = String((e2 && e2.message) || e2); }
+    const body = document.createElement('div');
+    body.className = 'office-preview-body';
+    body.innerHTML = (pv && pv.ok && pv.html)
+      ? pv.html
+      : '<p>转换结果渲染失败' + (pvErr ? '：' + pvErr : (pv && pv.message ? '：' + pv.message : '')) + '</p>';
+    contentEl.appendChild(body);
+    enhanceMermaid(contentEl);
+    enhanceMdVideo(contentEl);
+    enhanceSbGenerate(contentEl);
+  }
+  buildToc();            // binary 无 md 结构 → 清空上一文档残留的 TOC
+  updateMindmapBtn();    // 非 md → 脑图钮自动熄灭（isMd 判据）
+  updateStatus();
+  updateNav();
+  syncAiDocActions();
+}
 function updateStatus() {
   // v3.2 REQ #18（需求 #18）：文档模式展示「库名/相对路径」—— 用户原话「不知道这篇在哪个库」。
   //   title 补全为绝对路径（悬停可见），与 #lib-select.title 的库路径同源（libMeta.path）。
@@ -10290,7 +10478,14 @@ const MODE_CYCLE = { preview: 'edit', edit: 'markdown', markdown: 'preview' };
 //       将来加第四档只改这一处，不会漏掉入参侧（B7 收口 ③）。
 //   isRichEdit()  富编辑档（仅编辑）：在可写之上叠全部「编辑增强」（斜杠 / 选区浮条 / 同步预览 /
 //                 语法提示 / 打字机 / 脑图对照 / 格式化快捷键）。Markdown 档剥的是编辑增强，不是写入能力。
-function isWritable(m = mode) { return m !== 'preview'; }
+function isWritable(m = mode) {
+  // v3.3 REQ #2：二进制只读文档（图片 / Office / PDF）在**任何档位**都不可写 —— 这是保存链的第一道闸。
+  //   规格 §3.3：现有 binary 位只影响 UI 提示、不阻止进编辑档；若不在这里显式拦，
+  //   WYSIWYG 保存链会把「转换预览的产物 / 编辑器内容」整篇写回原二进制文件 = 毁用户文件。
+  //   收口在这里 → btnSave 显隐 / CM 显隐 / updateMindmapBtn / Ctrl+S 保存链全部自动跟随。
+  if (isBinaryRel(currentRel)) return false;
+  return m !== 'preview';
+}
 // v3.1（REQ #7）：edit 档 = WYSIWYG「预览即编辑」（contenteditable 渲染态编辑，wysiwyg.js）；
 //   markdown 档 = CodeMirror 源码编辑（原 edit 档的全部能力原样搬到这一档）。
 function isWys() { return mode === 'edit'; }
@@ -10311,6 +10506,12 @@ async function requestMode(m) {
   if (modeInFlight || m === mode) return;
   if (isWritable(m) && !currentRel) {
     toast('先选一篇文档再切换编辑 / 源码视图');
+    return;
+  }
+  // v3.3 REQ #2：二进制只读文档只许停在预览档（isWritable 已对 binary 恒 false，这里补「档位切换」入口的提示）。
+  //   判据走 normalizeMode（B7 收口：入参必经归一），不写裸 `m !== 'preview'`（_check_v219_b3 S3-6 全仓裸判据清零）。
+  if (isBinaryRel(currentRel) && normalizeMode(m) !== 'preview') {
+    toast('该文件是只读文件（图片 / Office / PDF），不支持编辑视图');
     return;
   }
   modeInFlight = true;
@@ -11941,6 +12142,8 @@ function reviewEnter(before, after, scope) {
   // 切 CM 到待审态：开行号 + 只读 + gutter
   setReviewMode(true);
   // §H5：自动收起到互斥视图（脑图 / 对照 / 预览 / zen）
+  // fix(review) S2：reviewEnter 是同步函数且返回布尔（调用方判 false），不为之改 async；
+  //   flush 并发已在 closeMindmap 内部串行化（mmFlushChain），这里 fire-and-forget 只做视图收起。
   reviewEnterViews();
   // 渲染虚拟视图（before + after 的合并序列，带 diff 标记）
   applyReviewVirtualView();
@@ -11970,9 +12173,11 @@ function setReviewGrays(on) {
 }
 // 进待审：自动收起到与审阅互斥的视图（§H5「硬规则：任何改变当前文档内容视图的入口必须先结束待审」）
 //   ★ 退出待审**不自动恢复**（§H5：回纯编辑态最可预期，避免「切回来看到脑图，不知道发生了什么」）
-function reviewEnterViews() {
+// fix(review) S2：改 async + await —— closeMindmap 现在带写回 flush（v3.2 REQ #12），不 await 就与
+//   后续 renderCurrent 的 closeMindmap 理论并发，第二发被 mtime CAS 拒会弹假警报「文档已被外部修改」。
+async function reviewEnterViews() {
   try { if (typeof zenActive === 'function' && zenActive()) exitZen(); } catch (_) {}
-  try { if (mindmapOpen) closeMindmap(); } catch (_) {}
+  try { if (mindmapOpen) await closeMindmap(); } catch (_) {}
   try { if (typeof mindmapDualOn !== 'undefined' && mindmapDualOn) setMindmapDual(false); } catch (_) {}
   try {
     if (settings.previewOn) { settings.previewOn = false; persist({ previewOn: false }); applyPreview(); }
@@ -16916,7 +17121,7 @@ document.addEventListener('keydown', async (e) => {
       return;
     }
     if (mindmapOpen) {
-      closeMindmap(); // v2.4 F2：脑图预览 Esc 返回阅读
+      await closeMindmap(); // v2.4 F2：脑图预览 Esc 返回阅读（fix(review) S2：await，flush 与其它退出路径串行）
       return;
     }
     if (mindmapDualOn) { setMindmapDual(false); return; } // v2.5 R7：对照 Esc 收起
@@ -18319,7 +18524,9 @@ async function onExternalChange() {
     const keep = currentRel;
     await refresh(true); // v2.6 D9：外部变更静默刷新，不重播列表交错入场
     if (!keep) return;
-    if (!flatFiles.some((f) => f.rel === keep)) return;
+    const keepMeta = flatFiles.find((f) => f.rel === keep);
+    if (!keepMeta) return;
+    if (keepMeta.binary) return; // ★ v3.3 REQ #2：binary 文档（图片/office/pdf）只读预览，禁把二进制灌进 readFile 做 raw 对比
     if (dirty) return; // 正在编辑时不覆盖内容
     const res = await window.api.readFile(keep);
     if (res.ok && res.raw !== currentRaw) {
@@ -23310,6 +23517,9 @@ function openMindmap() {
  * ★ 顺序有讲究：先把 mindmapOpen 落成 false，再 flush ——
  *   flush 成功后可能要调 renderCurrent() 同步正文，而 renderCurrent 里是
  *   `if (mindmapOpen) await closeMindmap()`，状态没先落就会自我重入。
+ * fix(review) S2：flush 的**串行化**收在 flushMindmapEdits 内部（mmFlushChain）——
+ *   多条退出路径（切文档 / Esc / 进待审）理论可并发，而 mtime CAS 只允许一发成功，
+ *   第二发会被拒并弹假警报「文档已被外部修改」；排队后第二发看到的已是第一发写完的状态。
  */
 async function closeMindmap() {
   mindmapOpen = false;
@@ -23752,8 +23962,18 @@ function mmStructOp(kind, dir, entry) {
 /**
  * 退出脑图时的合并写回（规格 §3.3）。
  * ★ 这里只用 mindmapDoc.rel —— 切文档时 currentRel 已指向新文档，读它会把 A 的改动写进 B（事实 8）。
+ * fix(review) S2：★ 串行化收口（在 closeMindmap 之前排队）—— 多条退出路径（切文档 / Esc / 进待审）
+ *   理论可并发调用，而 mtime CAS 只允许一发成功，第二发会被拒并弹假警报「文档已被外部修改」。
+ *   排队后第二发看到的已是第一发写完的状态（mmBaseRaw === mindmapDoc.raw → 不写盘），误报消失。
+ *   链条不因单发失败断裂（失败也是已完成的回合，后续照常排）。
  */
+let mmFlushChain = Promise.resolve();
 async function flushMindmapEdits() {
+  const run = mmFlushChain.then(() => flushMindmapEditsOnce());
+  mmFlushChain = run.then(() => undefined, () => undefined);
+  return run;
+}
+async function flushMindmapEditsOnce() {
   if (!mindmapDoc) { mmEdits = []; return { ok: true, changed: 0 }; }
   const ap = mmApplyPending();
   if (!ap.ok) {
