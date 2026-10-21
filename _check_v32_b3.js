@@ -263,6 +263,63 @@ section('D. REQ-C04（#10）顶栏 ☰ 侧栏折叠钮退役（能力等价入�
 }
 
 // ===========================================================================
+section('F. REQ-C06（#18）文档模式展示「库名/相对路径」+ title 绝对路径');
+// ---- 原状（真源 S18）：#status-file 只显示相对路径、title 也只是相对路径 → 用户不知道这篇在哪个库。
+// ---- 新契约：底栏「库名/相对路径」；title 补全为「库绝对路径 + 相对路径」；长路径 CSS 省略已有。
+// ===========================================================================
+{
+  // F1 库元信息模块态（唯一数据源，只由 refresh() 的 treeRes.library 写）
+  ok(/let libMeta = \{ name: '', path: '' \};/.test(R),
+    '★ 库名/绝对路径的真源是模块态 libMeta（不另调一次 IPC、不新造统计口径）');
+  ok(/libMeta = \{ name: lib\.name \|\| '', path: lib\.path \|\| '' \};/.test(R)
+    && /libMeta = \{ name: '', path: '' \};/.test(R),
+    '★ refresh() 两个分支都写 libMeta（有库 → 同步；无库 → 清空，不残留上一个库的路径）');
+  // F2 底栏文案判据：库名/相对路径
+  ok(/const fileLabel = rel \? \(libMeta\.name \? libMeta\.name \+ '\/' \+ rel : rel\) : '—';/.test(R),
+    '★ 底栏展示「库名/相对路径」（无库名回落纯相对路径；无文档回落 —）');
+  // F3 title 绝对路径
+  ok(/statusFileEl\.title = rel \? \(absPathOf\(rel\) \|\| rel\) : '';/.test(R),
+    '★ title 补全为绝对路径（库路径缺失时回落相对路径，不显示空 title）');
+  // F4 absPathOf 纯函数真跑：Windows / POSIX / 尾分隔符 / 空入参
+  const absBody = regionRaw(R, 'function absPathOf(rel) {', '\n}');
+  const mkAbs = (meta) => {
+    try {
+      return new Function('libMeta', 'function absPathOf(rel) {' + absBody + '\n}\nreturn absPathOf;')(meta);
+    } catch (_) { return null; }
+  };
+  const winAbs = mkAbs({ name: 'L', path: 'D:\\notes\\lib' });
+  const posixAbs = mkAbs({ name: 'L', path: '/home/u/lib' });
+  const noPath = mkAbs({ name: 'L', path: '' });
+  ok(typeof winAbs === 'function'
+    && winAbs('a/b.md') === 'D:\\notes\\lib\\a\\b.md'
+    && winAbs('a.md') === 'D:\\notes\\lib\\a.md',
+    '★ Windows 路径实测：反斜杠基路径 + 斜杠相对路径 → 统一反斜杠绝对路径（不会拼出「D:\\notes\\lib/a.md」）',
+    typeof winAbs === 'function' ? winAbs('a/b.md') : 'fn=null');
+  ok(typeof posixAbs === 'function' && posixAbs('x/y.md') === '/home/u/lib/x/y.md',
+    '★ POSIX 路径实测：斜杠基路径不引入反斜杠', typeof posixAbs === 'function' ? posixAbs('x/y.md') : 'fn=null');
+  ok(typeof posixAbs === 'function' && posixAbs('x.md') === '/home/u/lib/x.md',
+    '★ 基路径尾部分隔符被吸收（不会拼出 //）', typeof posixAbs === 'function' ? posixAbs('x.md') : 'fn=null');
+  ok(typeof noPath === 'function' && noPath('a.md') === '',
+    '★ 无库路径 → 空串（updateStatus 里回落相对路径，不会显示一个孤零零的分隔符）');
+  // F5 长路径省略 + title 兜底（CSS 已有，防止有人顺手删掉）
+  ok(/#status-file \{ max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; \}/.test(S),
+    '★ #status-file 长路径 CSS 省略在场（max-width 45% + ellipsis），title 作完整路径兜底');
+
+  // ---- 有牙自证 ----
+  hasTeeth('底栏必须带库名前缀（去掉前缀即红）',
+    (src) => /libMeta\.name \? libMeta\.name \+ '\/' \+ rel : rel/.test(src),
+    R, repAll(R, "const fileLabel = rel ? (libMeta.name ? libMeta.name + '/' + rel : rel) : '—';", "const fileLabel = rel || '—';"));
+  hasTeeth('绝对路径拼接（把 sep 逻辑删成裸 + 即红）',
+    (src) => {
+      try {
+        const f = new Function('libMeta', 'function absPathOf(rel) {' + src + '\n}\nreturn absPathOf;')({ name: 'L', path: 'D:\\notes\\lib' });
+        return f('a/b.md') === 'D:\\notes\\lib\\a\\b.md';
+      } catch (_) { return false; }
+    },
+    absBody, repAll(absBody, "return base.replace(/[\\\\/]+$/, '') + sep + rel.replace(/[\\\\/]+/g, sep);", "return base + rel;"));
+}
+
+// ===========================================================================
 section('E. REQ-C05（#13）rail ✦ 改 expanded ↔ rail 真 toggle');
 // ---- 原状（真源 S13）：两个钮不同屏、各单向 —— expanded 只有 #ai-collapse（→ rail），
 //      rail 只有 ✦（#ai-rail-ai）/ »（#ai-expand）（→ expanded）。同一件事两套语义两个元素。

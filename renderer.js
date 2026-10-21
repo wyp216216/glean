@@ -586,6 +586,9 @@ let settings = { theme: 'auto', fontSize: 16, lineHeight: 2, mode: 'preview', si
   userScenes: [] };
 let libraries = [];
 let activeLibId = null;
+// v3.2 REQ #18（需求 #18）：当前库的名称 / 磁盘绝对路径 —— 底栏「库名/相对路径」与 title 绝对路径的真源。
+//   只由 refresh() 的 treeRes.library 写（与 #dir-text / #npin / #lib-select.title 同源，不新造统计口径）。
+let libMeta = { name: '', path: '' };
 let tree = [];
 let flatFiles = [];
 let items = [];
@@ -8557,12 +8560,15 @@ async function refresh(silent) {
   flatFiles = treeRes.flat || [];
   const lib = treeRes.library;
   if (lib) {
+    // v3.2 REQ #18：库名/绝对路径同步进模块态（底栏路径展示的唯一数据源）
+    libMeta = { name: lib.name || '', path: lib.path || '' };
     // v2.16 M2-b2b：库完整路径收进库选择器悬停提示（原 #lib-path 常显行已撤下侧栏）
     libSelect.title = '切换文档库 · ' + lib.path;
     dirTextEl.textContent = lib.exists ? flatFiles.length + ' 篇 · ' + lib.name : '路径不存在：' + lib.path;
     // v2.16 M2-b2：#npin 复用同一处已算好的 flatFiles.length（不新造统计口径）
     if (npinEl) npinEl.textContent = String(flatFiles.length);
   } else {
+    libMeta = { name: '', path: '' }; // v3.2 REQ #18：无库 → 底栏回落「—」（不残留上一个库的路径）
     libSelect.title = '尚未添加文档库：点顶栏「＋库」添加一个文件夹';
     dirTextEl.textContent = '—';
     if (npinEl) npinEl.textContent = '—';
@@ -10206,9 +10212,25 @@ async function renderCurrent() {
   syncAiDocActions(); // v2.10 B：AI 面板「删除文档」禁用态跟随当前文档
 }
 
+/**
+ * v3.2 REQ #18：库内相对路径 → 磁盘绝对路径（只用于 title 兜底，不参与任何 IO）。
+ *   渲染层没有 node path（零打包器 + 渲染层零 require），故按库路径自身含哪种分隔符来定 sep，
+ *   再把 rel 里的混合分隔符统一成同一种 —— Windows 反斜杠 / POSIX 斜杠都不会拼出半截盘符。
+ */
+function absPathOf(rel) {
+  const base = (libMeta && libMeta.path) || '';
+  if (!base || !rel) return '';
+  const sep = base.indexOf('\\') >= 0 ? '\\' : '/';
+  return base.replace(/[\\/]+$/, '') + sep + rel.replace(/[\\/]+/g, sep);
+}
 function updateStatus() {
-  fadeSwap(statusFileEl, currentRel || '—'); // v2.6 R13：文件名切换淡入（同值不重播）
-  statusFileEl.title = currentRel || '';
+  // v3.2 REQ #18（需求 #18）：文档模式展示「库名/相对路径」—— 用户原话「不知道这篇在哪个库」。
+  //   title 补全为绝对路径（悬停可见），与 #lib-select.title 的库路径同源（libMeta.path）。
+  //   无文档 / 无库 → 回落「—」（工作台与空态显示不劣化：工作台无 currentRel 时同样是「—」）。
+  const rel = currentRel || '';
+  const fileLabel = rel ? (libMeta.name ? libMeta.name + '/' + rel : rel) : '—';
+  fadeSwap(statusFileEl, fileLabel); // v2.6 R13：文件名切换淡入（同值不重播）
+  statusFileEl.title = rel ? (absPathOf(rel) || rel) : '';
   statusDirtyEl.classList.toggle('hidden', !dirty);
   if (!currentRel) {
     statusCountEl.textContent = '';
