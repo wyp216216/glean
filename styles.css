@@ -5883,6 +5883,24 @@ button.is-done, button.is-error, button.is-pending { transition: color var(--mot
 .scene-export:hover, .scene-import:hover, .scene-import-cloud:hover { border-color: var(--accent); color: var(--accent); }
 /* 云端来源标注（REQ-3002）：只写事实，不写「即将上线」这种画饼话 */
 .scene-cloud-note { padding: 2px 8px 0; color: var(--text-dim); font-size: 11px; }
+/* ===== v3.2 REQ #5：场景面板底部动作区 —— 弹窗加宽到 M(600) 后改两列网格 =====
+   原状：七个整宽按钮在 S(400) 弹窗里竖排 → 又窄又长（用户原话「弹窗太窄」）。
+   现状：两列，成对的动作为一行（设为默认 | 恢复预设 / 新建场景 | 导出配置）；
+   单数项（从文件导入）与云端组（来源标注 + 从云端导入）各占整行收尾 —— 不留半个空格子。
+   ★ 只动布局，不动类名与 DOM 次序（门禁按 .scene-set-default / .scene-reset-presets 的
+     存在性与相对次序判定，二者仍相邻且前者在前）。
+   ★ 间距/字号/色值全走变量表与既有档位，零字面色值（02 §5.2）。 */
+.scene-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 6px;
+  align-items: stretch;
+}
+.scene-actions > button { width: 100%; margin-top: 0; }
+.scene-actions > .scene-import { grid-column: 1 / -1; }
+.scene-actions > .scene-cloud-note { grid-column: 1 / -1; margin: 0; padding: 2px 2px 0; }
+.scene-actions > .scene-import-cloud { grid-column: 1 / -1; }
 .toast-act { margin-left: 10px; padding: 0 4px; background: transparent; border: 0; color: var(--accent); font-size: 12px; cursor: pointer; text-decoration: underline; }
 body.scene-switch-fade #sidebar, body.scene-switch-fade #activity-rail { animation: scene-fade-in 200ms var(--ease-out); }
 @keyframes scene-fade-in { from { opacity: 0.55; } to { opacity: 1; } }

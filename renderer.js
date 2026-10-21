@@ -20761,13 +20761,19 @@ function openScenePanel(anchor) {
     cGroup.appendChild(itemWrap);
   }
   body.appendChild(cGroup);
+  // ★ v3.2 REQ #5：底部动作区收进一个容器 —— 弹窗从 S(400) 加宽到 M(600) 后，七个整宽按钮竖排
+  //   会拉出一条又长又空的「表单感」列表；改成两列网格后一屏装得下（云端口在末行整宽收尾）。
+  //   ★ 类名与 DOM 次序一字未改（只多一层容器）：门禁按 .scene-set-default / .scene-reset-presets
+  //     的存在性与相对次序判定，换父节点不影响。
+  const actions = document.createElement('div');
+  actions.className = 'scene-actions';
   // 底部「设为这个库的默认」（D-74）：写 library.scene 持久 + 清会话临时态
   const setDefault = document.createElement('button');
   setDefault.type = 'button';
   setDefault.className = 'scene-set-default';
   setDefault.textContent = '设为这个库的默认';
   setDefault.addEventListener('click', () => { closeModal(true); setSceneAsLibraryDefault(st.scene); });
-  body.appendChild(setDefault);
+  actions.appendChild(setDefault);
   // T-10（REQ-2011）恢复预设：删该库全部维度 override → 自动回落矩阵值（不动库级 scene 选择）。
   //   ★ 恢复后立即 applyScene(silent)：让 rail/主题/视图当场回到矩阵口径，不留「值变了界面没变」。
   const resetPresets = document.createElement('button');
@@ -20780,7 +20786,7 @@ function openScenePanel(anchor) {
     restoreScenePresets(activeLibId);
     applyScene(effectiveLibSceneKey(), { silent: true });
   });
-  body.appendChild(resetPresets);
+  actions.appendChild(resetPresets);
   // v3.0 批 10（REQ-3003）：新建自建场景 —— 只让用户填 label（key 由 label 归一，见 createUserScene）。
   const newScene = document.createElement('button');
   newScene.type = 'button';
@@ -20801,7 +20807,7 @@ function openScenePanel(anchor) {
       applyScene(r.key, { temp: true }); // 建完当场切过去：用户能立刻看到它长什么样
     });
   });
-  body.appendChild(newScene);
+  actions.appendChild(newScene);
   // v3.0 批 10（REQ-3001/3002）：导出 / 导入入口。两条都是**写动作** → 主进程侧经审批闸门，
   //   被拒绝时不会弹保存/选择对话框（先闸门、后落盘）。
   const btnExport = document.createElement('button');
@@ -20810,21 +20816,21 @@ function openScenePanel(anchor) {
   btnExport.textContent = '导出配置';
   btnExport.title = '把自建场景导出成一个 JSON 文件（会先弹审批卡）';
   btnExport.addEventListener('click', () => { closeModal(true); runSceneExport(); });
-  body.appendChild(btnExport);
+  actions.appendChild(btnExport);
   const btnImport = document.createElement('button');
   btnImport.type = 'button';
   btnImport.className = 'scene-import';
   btnImport.textContent = '从文件导入';
   btnImport.title = '从 JSON 文件导入自建场景（整份校验通过才写；会先弹审批卡）';
   btnImport.addEventListener('click', () => { closeModal(true); runSceneImport('file'); });
-  body.appendChild(btnImport);
+  actions.appendChild(btnImport);
   // v3.0 批 10（REQ-3002）：云端来源的导入入口 —— **来源如实标注**（不藏、不假装已经能用）。
   //   本版云端场景目录服务端未上线：点击会拿到 code='CLOUD_SCENE_UNAVAILABLE'，
   //   UI 照实说「尚未上线」，绝不显示任何伪造的云端场景。
   const cloudNote = document.createElement('div');
   cloudNote.className = 'scene-cloud-note';
   cloudNote.textContent = '云端来源：' + (SCENE_CLOUD_STATE.note || '未配置');
-  body.appendChild(cloudNote);
+  actions.appendChild(cloudNote);
   const btnImportCloud = document.createElement('button');
   btnImportCloud.type = 'button';
   btnImportCloud.className = 'scene-import-cloud';
@@ -20834,8 +20840,11 @@ function openScenePanel(anchor) {
     closeModal(true);
     runSceneImport('cloud', { sourceId: 'glean_scene_catalog' });
   });
-  body.appendChild(btnImportCloud);
-  openModal({ title: '切换场景', message: '选择场景：布局与默认项会变，你的文档一篇没动。', body: body, hideOk: true, cancelText: '关闭' });
+  actions.appendChild(btnImportCloud);
+  body.appendChild(actions);
+  // v3.2 REQ #5：S(400) → M(600)。原档位没传 size，落 .modal--s，七个动作按钮挤在 400px 里竖排。
+  //   ★ 不写死 .scene-panel 宽度：宽度真源只有弹窗档位（styles.css 三档），面板自适应。
+  openModal({ title: '切换场景', message: '选择场景：布局与默认项会变，你的文档一篇没动。', body: body, hideOk: true, cancelText: '关闭', size: 'm' });
 }
 // —— v3.0 批 10（REQ-3001）：场景配置导出 ——
 //   scenes 由渲染层下发（场景表唯一真源在 renderer.js；主进程不持第二份）。

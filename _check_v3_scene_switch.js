@@ -158,6 +158,15 @@ section('B. T-04 切换面板：openModal 外壳 + 三族视觉分组（禁造�
   ok(/scene-reset-presets/.test(reg) && /恢复预设/.test(reg), '★ 底部「恢复预设」入口（T-10：删本库 override 回落矩阵值）');
   ok(reg.indexOf('scene-set-default') < reg.indexOf('scene-reset-presets'),
     '「设为默认」在前、「恢复预设」在后（写入动作 → 撤销动作，视觉次序固定）');
+  // ---- v3.2 REQ #5：弹窗太窄 ----
+  //   原状：没传 size → 落 .modal--s(400px)，七个整宽动作按钮竖排又长又挤。
+  //   新契约：面板必须显式走 M 档(600px) + 底部动作区必须是 .scene-actions 两列网格容器。
+  ok(/openModal\(\{ title: '切换场景',[\s\S]{0,260}?size: 'm' \}\)/.test(reg),
+    '★ v3.2 REQ #5：切换场景弹窗显式走 M 档（600px），不再吃默认 S 档（400px）');
+  ok(/actions\.className = 'scene-actions'/.test(reg) && /body\.appendChild\(actions\)/.test(reg),
+    '★ v3.2 REQ #5：底部动作区收进 .scene-actions 容器（两列网格；类名与次序不变，只多一层）');
+  ok(reg.indexOf("actions.appendChild(setDefault)") >= 0 && reg.indexOf("actions.appendChild(btnImportCloud)") >= 0,
+    '★ v3.2 REQ #5：七个动作按钮全部挂进 .scene-actions（漏一个会掉到网格外、退化成整宽行）');
 }
 
 // ---------- C. 悬停差异预览（D-69） ----------
