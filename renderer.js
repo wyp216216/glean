@@ -10322,7 +10322,11 @@ async function setMode(m) {
     contentEl.classList.remove('wysiwyg-editing');
     wysDomRel = null;                    // 离开编辑档 → DOM 与磁盘内容不再对应，标记作废
   }
+  const prevMode = mode; // v3.2 REQ #8：预览进出判定要用「切换前」的档位
   mode = m;
+  // v3.2 REQ #8（需求 #8）：进预览自动折叠 AI 栏、退出恢复进入前状态（会话级，不写 settings）。
+  //   落在 mode 赋值之后、布局相关动作之前：同一次切档里 DOM 与三态一步到位，不出现「先展开后折叠」的抖动。
+  syncPreviewAiFold(prevMode, m);
   // v2.9 P3（§E3 边界 3）：进可写档（编辑 / Markdown）即让位（Ctrl+E 与点「编辑」是同一路径）；
   // 回预览档不自动抢回，用户再点类型入口即重新接管——避免「切模式 / 开关预览」把总览反复弹进弹出。
   if (isWritable() && overviewWant) overviewWant = false;
@@ -11270,8 +11274,36 @@ const AI_STATE_SET = ['expanded', 'rail', 'hidden']; // 三态取值闭集
 // v2.16 M5-b1 修复：setAiPaneState 内部会调 openAiPane()（rail/hidden 都要经此挂 .open + 初始化），
 // 置位后 openAiPane 不再把「刻意的 rail 折叠」误拉回 expanded（否则 #ai-collapse › 失效）。
 let aiPaneStateApplying = false;
-/** 读三态真源；缺省 / 非法值一律回落 'expanded'（旧浮层几何两键直接丢弃，不迁移）。 */
+// ==================================================================
+// v3.2 REQ #8（需求 #8）：预览模式 AI 栏「会话级」自动折叠
+//
+// 用户原话：「预览的时候，AI 栏自动折叠起来，把空间让给正文」。三条硬约束（主理人裁决）：
+//   ① 会话级 —— 临时折叠**不许**走 setAiPaneState 的 persist 路径，否则一次预览就把用户的
+//      「展开宽度偏好」永久改成 rail（下次启动 AI 栏自己缩成图标条，用户找不到原因）；
+//   ② 可恢复 —— 退出预览恢复**进入前的真实状态**（expanded / rail / hidden 三者之一）；
+//   ③ 不劫持 hidden —— 进入预览时 AI 本是 hidden 的，预览不得把它强制展开（那是反效果）。
+//
+// 实现：一个内存对象 + 一个纯函数，不新增第二个持久化键。
+//   previewAiFold === null      当前不在「预览临时态」（一切读写照旧走 settings.aiPaneState）
+//   previewAiFold !== null      预览临时态：{ saved: 进入前真实偏好, cur: 当前实际显示态 }
+//   ★ 临时态期间所有 setAiPaneState 调用（含用户手动点 ✦ / » / 命令面板）都只改 cur 与 DOM，
+//     settings 与磁盘一个字节不动 —— 于是「退出预览恢复 saved」永远是精确的。
+// ==================================================================
+let previewAiFold = null;
+/**
+ * 进入预览时 AI 栏的临时态判定（纯函数 → 门禁可直判，不必起 Electron）。
+ *   expanded → rail：预览是只读态，把宽度让给正文；
+ *   rail / hidden → 原样：already 最省宽 / 不可见，再折叠无意义，更重要的是**不能强制展开**。
+ * 非法入参（脏 settings）按 expanded 处理，与 aiPaneStateOf 的回落口径一致。
+ */
+function previewAiFoldState(base) {
+  const b = AI_STATE_SET.indexOf(base) >= 0 ? base : 'expanded';
+  return b === 'expanded' ? 'rail' : b;
+}
+/** 读三态真源；缺省 / 非法值一律回落 'expanded'（旧浮层几何两键直接丢弃，不迁移）。
+ *  ★ v3.2 REQ #8：预览临时态优先 —— 会话级的 cur 盖住持久化的 settings（磁盘值原样保留）。 */
 function aiPaneStateOf() {
+  if (previewAiFold) return previewAiFold.cur;
   const s = settings && settings.aiPaneState;
   return AI_STATE_SET.indexOf(s) >= 0 ? s : 'expanded';
 }
@@ -11284,11 +11316,9 @@ function paintAiPaneState() {
     if (aiPaneEl.setAttribute) aiPaneEl.setAttribute('aria-hidden', st === 'hidden' ? 'true' : 'false');
   }
 }
-/** 设三态真源 → 落 DOM → 落盘。.open 副作用链复用 openAiPane()/closeAiPane() 原子操作
- *  （hidden → closeAiPane：摘 .open + clearAiRefs + 中止在途；非 hidden → openAiPane：挂 .open + 初始化）。 */
-function setAiPaneState(state) {
-  const st = AI_STATE_SET.indexOf(state) >= 0 ? state : 'expanded';
-  if (settings) settings.aiPaneState = st;
+/** 把三态落到 DOM + 跑 .open 副作用链（不写 settings、不落盘 —— setAiPaneState 与预览临时态共用）。
+ *  hidden → closeAiPane：摘 .open + clearAiRefs + 中止在途；非 hidden → openAiPane：挂 .open + 初始化。 */
+function applyAiPaneStateNow(st) {
   // 置位守卫：下面 openAiPane() 不得把刻意的 rail/hidden 折叠拉回 expanded（见 openAiPane 注释）
   // try/finally：openAiPane 内 aiLogEmpty()/renderAiScope()/renderAiModel() 任一步抛异常时，
   //   守卫都必须在 finally 里复位 —— 否则会永久卡 true，把后续所有 setAiPaneState 静默劫持成「不拉回」。
@@ -11300,7 +11330,39 @@ function setAiPaneState(state) {
   } finally { aiPaneStateApplying = prevApplying; }
   paintAiPaneState();
   applyAiNarrow(); // v2.16 M5-b1 修复：切态后重判窄窗 —— hidden 态应摘掉 body.ai-narrow（防状态残留）
+}
+/** 设三态真源 → 落 DOM → 落盘。.open 副作用链复用 openAiPane()/closeAiPane() 原子操作。
+ *  ★ v3.2 REQ #8：预览临时态期间**只改 cur + DOM**，settings 与磁盘一个字节不动 —— 否则
+ *    「进入预览自动折叠」会把用户的展开偏好永久改成 rail（一次预览污染全生命周期）。 */
+function setAiPaneState(state) {
+  const st = AI_STATE_SET.indexOf(state) >= 0 ? state : 'expanded';
+  if (previewAiFold) {
+    previewAiFold.cur = st; // 会话级：只改内存（用户手动展开也属临时查看，退出预览仍回进入前状态）
+    applyAiPaneStateNow(st);
+    return;
+  }
+  if (settings) settings.aiPaneState = st;
+  applyAiPaneStateNow(st);
   persist({ aiPaneState: st });
+}
+/**
+ * v3.2 REQ #8：预览进出时同步 AI 栏临时折叠态（唯一入口，setMode 内调用）。
+ *   进入预览：记下进入前的真实偏好 saved，临时态 cur = previewAiFoldState(saved)（expanded → rail）；
+ *   离开预览：丢临时态 + 按持久偏好重画（此时 settings 从未被改动，恢复天然精确）；
+ *   同一档内重复 setMode（prev === next === 'preview'）不重记，避免把已折叠的 rail 当成「进入前状态」。
+ */
+function syncPreviewAiFold(prevMode, nextMode) {
+  if (prevMode === nextMode) return;
+  if (nextMode === 'preview') {
+    const saved = aiPaneStateOf(); // 此刻还没有临时态 → 读到的是真实持久偏好
+    previewAiFold = { saved: saved, cur: previewAiFoldState(saved) };
+    applyAiPaneStateNow(previewAiFold.cur);
+    return;
+  }
+  if (prevMode === 'preview' && previewAiFold) {
+    previewAiFold = null;
+    applyAiPaneStateNow(aiPaneStateOf()); // 临时态已清 → 读回持久偏好，精确恢复
+  }
 }
 /** 启动恢复：把 settings.aiPaneState 落到 DOM（缺省回落 'expanded'）。 */
 function applyAiPaneState() {

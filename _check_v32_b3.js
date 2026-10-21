@@ -92,6 +92,82 @@ section('A. REQ-C01（#7）日记视图不出「目录树 / 列表」两档');
     sv, repAll(sv, "if (viewToggleEl) viewToggleEl.classList.toggle('hidden', v === 'diary');", ''));
 }
 
+// ===========================================================================
+section('B. REQ-C02（#8）预览态 AI 栏会话级自动折叠');
+// ---- 原状（真源 S8）：AI 栏三态唯一真源 settings.aiPaneState，setAiPaneState 末端无条件 persist。
+//      → 进预览若要折叠，只能调它 → 一次预览就把用户「展开」偏好永久改成 rail（跨启动污染）。
+// ---- 新契约：内存态 previewAiFold 盖住持久值；临时态期间所有写入只改 cur + DOM。
+//      expanded → 临时 rail；rail / hidden 原样（不强制展开）；退出预览按持久值精确恢复。
+// ===========================================================================
+{
+  // B1 会话级载体存在（不是第二套 settings 键 —— 那是「持久化污染」的另一种写法）
+  ok(/let previewAiFold = null;/.test(R),
+    '★ 临时态载体是模块级内存变量 previewAiFold（不新增 settings 键：新增持久键 = 换个地方污染偏好）');
+  // B2 纯函数判定：expanded → rail；rail / hidden 原样；脏值按 expanded 口径
+  //   ★ 真跑一遍（new Function 注入 AI_STATE_SET 闭包值）—— 纯字符串匹配证明不了「hidden 不会被拿去做 rail」
+  const foldBody = regionRaw(R, 'function previewAiFoldState(base) {', '\n}');
+  const STATES = ['expanded', 'rail', 'hidden'];
+  let foldFn = null;
+  try {
+    foldFn = new Function('AI_STATE_SET',
+      'function previewAiFoldState(base) {' + foldBody + '\n}\nreturn previewAiFoldState;')(STATES);
+  } catch (_) { foldFn = null; }
+  ok(typeof foldFn === 'function' && foldFn('expanded') === 'rail'
+    && foldFn('rail') === 'rail' && foldFn('hidden') === 'hidden' && foldFn('bogus') === 'rail',
+    '★ 判定实测：expanded→rail、rail→rail、hidden→hidden、脏值→rail（不劫持 hidden、不把 rail 展开回去）',
+    typeof foldFn === 'function' ? ['expanded=' + foldFn('expanded'), 'rail=' + foldFn('rail'), 'hidden=' + foldFn('hidden'), 'bogus=' + foldFn('bogus')].join(' ') : 'fn=null');
+  // B3 读侧：临时态优先于持久值（顺序在 const s = settings 之前）
+  const stateOf = region(R, 'function aiPaneStateOf()', 'function paintAiPaneState');
+  ok(stateOf.indexOf('if (previewAiFold) return previewAiFold.cur;') >= 0
+    && stateOf.indexOf('if (previewAiFold) return previewAiFold.cur;') < stateOf.indexOf('const s = settings'),
+    '★ aiPaneStateOf 先判临时态再读 settings（顺序反了 = 临时折叠对 CSS/其它读点不可见）');
+  // B4 写侧：临时态分支必须先于「写 settings」且自带 return（不得落到 persist）
+  const setSt = region(R, 'function setAiPaneState(state)', 'function syncPreviewAiFold');
+  const iFold = setSt.indexOf('if (previewAiFold) {');
+  const iWrite = setSt.indexOf('settings.aiPaneState = st');
+  const iPersist = setSt.indexOf("persist({ aiPaneState: st })");
+  ok(iFold >= 0 && iWrite > iFold && iPersist > iWrite,
+    '★ setAiPaneState 分支顺序：临时态判断 → 写 settings → persist（临时态分支内 return，走不到持久化）');
+  ok(/previewAiFold\.cur = st;[\s\S]{0,40}?applyAiPaneStateNow\(st\);[\s\S]{0,20}?return;/.test(setSt),
+    '★ 临时态分支：只改 cur + 落 DOM 后立刻 return（用户预览态手动展开也属临时查看）');
+  // B5 DOM 落地共用同一函数（防「临时态走一套 DOM 逻辑」产生第二套三态实现）
+  ok(/function applyAiPaneStateNow\(st\)/.test(R)
+    && (setSt.match(/applyAiPaneStateNow\(st\);/g) || []).length >= 1
+    && (region(R, 'function syncPreviewAiFold', 'function applyAiPaneState').match(/applyAiPaneStateNow\(/g) || []).length >= 2,
+    '★ setAiPaneState 与 syncPreviewAiFold 共用 applyAiPaneStateNow（DOM 落地单点，避免双实现漂移）');
+  // B6 红线：进出预览全程不写 settings、不 persist
+  const sync = region(R, 'function syncPreviewAiFold', 'function applyAiPaneState');
+  ok(!/persist\(/.test(sync) && !/settings\.aiPaneState\s*=/.test(sync),
+    '★★ 预览进出零持久化：syncPreviewAiFold 内既无 persist(...) 也无 settings.aiPaneState 赋值');
+  // B7 挂点：setMode 里在 mode 赋值之后调用（之前调会拿到旧 prevMode 语义、之后调则晚于布局动作）
+  const sm = region(R, 'async function setMode(m)', 'function ');
+  const iPrev = sm.indexOf('const prevMode = mode;');
+  const iAssign = sm.indexOf('mode = m;');
+  const iSync = sm.indexOf('syncPreviewAiFold(prevMode, m);');
+  ok(iPrev >= 0 && iAssign > iPrev && iSync > iAssign,
+    '★ setMode 顺序：记 prevMode → 赋 mode → syncPreviewAiFold（同一档内不重记）');
+  // B8 幂等与恢复判据
+  ok(/if \(prevMode === nextMode\) return;/.test(sync),
+    '同档重复 setMode 直接返回（否则第二次进入 preview 会把已折叠的 rail 记成「进入前状态」）');
+  ok(/if \(prevMode === 'preview' && previewAiFold\) \{[\s\S]{0,120}?previewAiFold = null;/.test(sync),
+    '★ 只在「离开 preview」这一支恢复，且先清临时态再读持久值（顺序反了会读回临时 rail）');
+
+  // ---- 有牙自证 ----
+  hasTeeth('expanded 才折叠（rail/hidden 不得被动）',
+    (src) => {
+      const fn = new Function('AI_STATE_SET',
+        'function previewAiFoldState(base) {' + src + '\n}\nreturn previewAiFoldState;')(STATES);
+      return fn('expanded') === 'rail' && fn('rail') === 'rail' && fn('hidden') === 'hidden';
+    },
+    foldBody, repAll(foldBody, "b === 'expanded' ? 'rail' : b", "'rail'"));
+  hasTeeth('预览进出不得 persist（插入一行 persist 即红）',
+    (src) => !/persist\(/.test(src),
+    sync, repAll(sync, 'previewAiFold = null;', "previewAiFold = null;\n    persist({ aiPaneState: 'rail' });"));
+  hasTeeth('读侧临时态优先（删掉该行即红）',
+    (src) => src.indexOf('if (previewAiFold) return previewAiFold.cur;') >= 0,
+    stateOf, repAll(stateOf, 'if (previewAiFold) return previewAiFold.cur;', ''));
+}
+
 console.log('\n========================================');
 console.log('TOTAL pass=' + pass + ' fail=' + fail);
 if (fail) { console.log('\n失败项：'); fails.forEach((f) => console.log('  - ' + f)); }
