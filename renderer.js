@@ -14396,7 +14396,15 @@ el('ai-collapse').addEventListener('click', () => { closeAiPlusMenu(); setAiPane
 //   💬 / ⚡ 先回 expanded（对应页签选择属 M5-b2 四页签，本批不做）。
 {
   const railAi = el('ai-rail-ai');
-  if (railAi) railAi.addEventListener('click', () => setAiPaneState('expanded'));
+  // v3.2 REQ #13（需求 #13）：rail 主图标 ✦ 由「单向展开」改**真 toggle**（expanded ↔ rail）。
+  //   现状是两个钮不同屏、各单向：expanded 只有 #ai-collapse（→ rail），rail 只有 ✦ / » （→ expanded）
+  //   —— 同一件事两套语义、两个元素，用户读成「折叠钮不会展开、展开钮不会折叠」。
+  //   改为状态驱动：当前不是 expanded 就展开，是 expanded 就收成 rail（终态与 #ai-collapse 完全一致）。
+  //   ★ 语义零漂移：目标态仍是 AI_STATE_SET 三值之一，写入口仍是 setAiPaneState（不新增写入路径、
+  //     不绕过持久化）→ 折叠/展开的持久化语义与 v2.16 一致。
+  if (railAi) railAi.addEventListener('click', () => {
+    setAiPaneState(aiPaneStateOf() === 'expanded' ? 'rail' : 'expanded');
+  });
   const railExpand = el('ai-expand');
   if (railExpand) railExpand.addEventListener('click', () => setAiPaneState('expanded'));
   const railQa = el('ai-rail-qa');

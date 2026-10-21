@@ -75,6 +75,12 @@ ok(/function closeAiPane\(\) \{[\s\S]{0,400}?aiAbort/.test(R),
 // 比原判据更强（原判据只认两种合法体，任何附加语句都误红）。
 ok(/el\('ai-collapse'\)\.addEventListener\('click', \(\) => \{?[^}]{0,80}?setAiPaneState\('rail'\);\s*\}?\)/.test(R),
   '#2 #ai-collapse 绑定折叠成图标条（全隐藏入口改走顶栏 ✦ / Ctrl+Shift+A / 命令面板）');
+// ★ v3.2 REQ #13（需求 #13）重基线：rail 主图标 ✦ 由「单向展开」改**真 toggle**（expanded ↔ rail）。
+//   原判据只钉了 #ai-collapse 侧（→ rail），无法区分「✦ 是 toggle」还是「✦ 只会展开」——
+//   本条把 ✦ 侧也钉成状态驱动（判据更强：任何写死方向的实现都过不了），并要求仍经 setAiPaneState
+//   （不新开写入路径，折叠/展开的持久化语义与 v2.16 一致）。
+ok(/setAiPaneState\(aiPaneStateOf\(\) === 'expanded' \? 'rail' : 'expanded'\)/.test(R),
+  '#13 rail ✦ 改 expanded ↔ rail toggle（状态驱动，与 #ai-collapse 终态一致；不新开 persist 路径）');
 
 console.log('  --- A3. #3 预览恢复 ---');
 // v2.9 S3 修订：原窗口 {0,900} 因「滚动恢复改 rAF + 注释」变长而失真——改为

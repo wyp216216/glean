@@ -168,6 +168,52 @@ section('B. REQ-C02（#8）预览态 AI 栏会话级自动折叠');
     stateOf, repAll(stateOf, 'if (previewAiFold) return previewAiFold.cur;', ''));
 }
 
+// ===========================================================================
+section('E. REQ-C05（#13）rail ✦ 改 expanded ↔ rail 真 toggle');
+// ---- 原状（真源 S13）：两个钮不同屏、各单向 —— expanded 只有 #ai-collapse（→ rail），
+//      rail 只有 ✦（#ai-rail-ai）/ »（#ai-expand）（→ expanded）。同一件事两套语义两个元素。
+// ---- 新契约：✦ 变状态驱动 toggle（expanded → rail / 其余 → expanded）；#ai-collapse 保持单向 → rail
+//      （expanded 态唯一可见方向）；rail 其它入口（» / 💬 / ⚡）仍是单向 expanded，不在本条范围。
+// ===========================================================================
+{
+  const rail = region(R, "const railAi = el('ai-rail-ai');", "const railExpand");
+  // E1 状态驱动 toggle（不是又写死一个方向）
+  ok(/aiPaneStateOf\(\) === 'expanded' \? 'rail' : 'expanded'/.test(rail),
+    '★ rail ✦ 判据 = 状态驱动 toggle（aiPaneStateOf() === \'expanded\' ? \'rail\' : \'expanded\'）');
+  // E2 真跑：三态输入 → 目标态（expanded→rail / rail→expanded / hidden→expanded）
+  const exprMatch = rail.match(/(aiPaneStateOf\(\) === 'expanded' \? 'rail' : 'expanded')/);
+  let toggleFn = null;
+  try {
+    toggleFn = new Function('aiPaneStateOf', 'return ' + exprMatch[1] + ';');
+  } catch (_) { toggleFn = null; }
+  ok(typeof toggleFn === 'function'
+    && toggleFn(() => 'expanded') === 'rail'
+    && toggleFn(() => 'rail') === 'expanded'
+    && toggleFn(() => 'hidden') === 'expanded',
+    '★ toggle 实测：expanded → rail、rail → expanded、hidden → expanded（hidden 点 ✦ 仍能叫回面板）',
+    typeof toggleFn === 'function' ? ['expanded→' + toggleFn(() => 'expanded'), 'rail→' + toggleFn(() => 'rail'), 'hidden→' + toggleFn(() => 'hidden')].join(' ') : 'fn=null');
+  // E3 写入口仍是 setAiPaneState（不新开写入路径、不绕过持久化）
+  ok(/setAiPaneState\(aiPaneStateOf\(\) === 'expanded' \? 'rail' : 'expanded'\)/.test(rail)
+    && !/persist\(/.test(rail),
+    '★ 仍只经 setAiPaneState 写入（无新 persist 路径）→ 折叠/展开持久化语义与 v2.16 一致');
+  // E4 #ai-collapse 保持单向（expanded 态唯一可见方向）
+  ok(/el\('ai-collapse'\)\.addEventListener\('click', \(\) => \{ closeAiPlusMenu\(\); setAiPaneState\('rail'\); \}\)/.test(R),
+    '#ai-collapse 仍单向 → rail（不改判：它是 expanded 态唯一可见的折叠方向）');
+  // E5 不在本条范围：» / 💬 / ⚡ 仍单向 expanded（防止「顺手全改 toggle」扩散到未验收的交互）
+  ok(/if \(railExpand\) railExpand\.addEventListener\('click', \(\) => setAiPaneState\('expanded'\)\);/.test(R)
+    && /if \(railQa\) railQa\.addEventListener\('click', \(\) => setAiPaneState\('expanded'\)\);/.test(R)
+    && /if \(railQuick\) railQuick\.addEventListener\('click', \(\) => setAiPaneState\('expanded'\)\);/.test(R),
+    '» / 💬 / ⚡ 保持单向 expanded（本批只改 ✦ 一枚，其余入口语义不动）');
+
+  // ---- 有牙自证 ----
+  hasTeeth('✦ toggle 判据（把 rail 写成 expanded 即退化为单向）',
+    (src) => /aiPaneStateOf\(\) === 'expanded' \? 'rail' : 'expanded'/.test(src),
+    rail, repAll(rail, "? 'rail' : 'expanded'", "? 'expanded' : 'expanded'"));
+  hasTeeth('✦ 必须经 setAiPaneState（直接改 settings 即红）',
+    (src) => /setAiPaneState\(aiPaneStateOf\(\)/.test(src),
+    rail, repAll(rail, 'setAiPaneState(aiPaneStateOf()', '((settings.aiPaneState = aiPaneStateOf(), null), (0, aiPaneStateOf()'));
+}
+
 console.log('\n========================================');
 console.log('TOTAL pass=' + pass + ' fail=' + fail);
 if (fail) { console.log('\n失败项：'); fails.forEach((f) => console.log('  - ' + f)); }
