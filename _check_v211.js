@@ -196,8 +196,10 @@ function mkEl(id) {
     'M5-b1/绑定：#ai-collapse → setAiPaneState(rail)（折叠成图标条）');
   ok(/el\('ai-expand'\)[\s\S]{0,80}?addEventListener\('click', \(\) => setAiPaneState\('expanded'\)\)/.test(Rs),
     'M5-b1/绑定：#ai-expand → setAiPaneState(expanded)');
-  ok(/el\('ai-rail-ai'\)[\s\S]{0,80}?addEventListener\('click', \(\) => setAiPaneState\('expanded'\)\)/.test(Rs),
-    'M5-b1/绑定：#ai-rail-ai → setAiPaneState(expanded)');
+  // v3.2 REQ #13（C05）重基线：rail ✦ 由「单向展开」升为真 toggle（expanded ↔ rail），目标态仍落
+  //   setAiPaneState 且必须走 aiPaneStateOf() 状态判断 —— 判据从「固定 expanded」改判「状态驱动的两向终态」（更强）。
+  ok(/if \(railAi\) railAi\.addEventListener\('click',[\s\S]{0,160}?setAiPaneState\(aiPaneStateOf\(\) === 'expanded' \? 'rail' : 'expanded'\)/.test(Rs),
+    'M5-b1/绑定：#ai-rail-ai → setAiPaneState(expanded ↔ rail toggle)（v3.2 REQ #13：rail ✦ 真 toggle）');
   ok(/el\('ai-rail-qa'\)[\s\S]{0,80}?addEventListener\('click', \(\) => setAiPaneState\('expanded'\)\)/.test(Rs)
     && /el\('ai-rail-quick'\)[\s\S]{0,80}?addEventListener\('click', \(\) => setAiPaneState\('expanded'\)\)/.test(Rs),
     'M5-b1/绑定：#ai-rail-qa / #ai-rail-quick → setAiPaneState(expanded)（页签选择属 M5-b2）');
@@ -218,14 +220,23 @@ function mkEl(id) {
   section('F. 行为级：真跑三态函数（aiPaneStateOf / paintAiPaneState / setAiPaneState / applyAiPaneState）');
   {
     const setDecl = (R.match(/const AI_STATE_SET = \[[^\]]*\];/) || [''])[0];
+    // v3.2 REQ #8（C02）：setAiPaneState 的落 DOM 动作抽成了 applyAiPaneStateNow(st)（含置位守卫 + try/finally），
+    //   切片清单必须同步收编该函数，否则 eval 到 set() 就 ReferenceError。闭集由 4 函数扩到 5 函数（更严）。
     const parts = [setDecl, extractFn(R, 'aiPaneStateOf'), extractFn(R, 'paintAiPaneState'),
-      extractFn(R, 'setAiPaneState'), extractFn(R, 'applyAiPaneState')];
-    ok(parts.every((p) => p && p.length > 20), 'M5-b1/行为：三态函数源码切片齐全（闭集 + 4 函数）',
+      extractFn(R, 'applyAiPaneStateNow'), extractFn(R, 'setAiPaneState'), extractFn(R, 'applyAiPaneState')];
+    ok(parts.every((p) => p && p.length > 20), 'M5-b1/行为：三态函数源码切片齐全（闭集 + 5 函数）',
       parts.map((p) => p.length).join('/'));
     let B = null;
     try {
+      // v3.2 REQ #8（C02）：aiPaneStateOf 读侧新增会话级临时态 previewAiFold（预览态自动折叠）。
+      //   它是 renderer 顶层 let 绑定，源码切片里不会自带声明 → 沙箱必须显式注入同名绑定，
+      //   否则整段 eval 直接 ReferenceError（曾红：previewAiFold is not defined）。
+      //   注入方式保持"测试侧补外层作用域"，不改被测函数结构；同时通过 foldSet 暴露写入口，
+      //   让「临时态优先 / 临时态不落盘 / 退出回落 settings」三条语义可在同一沙箱里真跑。
       B = new Function('settings', 'document', 'aiPaneEl', 'persist', 'openAiPane', 'closeAiPane', 'applyAiNarrow',
-        'let aiPaneStateApplying = false;\n' + parts.join('\n') + '\n;return { of: aiPaneStateOf, paint: paintAiPaneState, set: setAiPaneState, apply: applyAiPaneState };');
+        'let aiPaneStateApplying = false;\nlet previewAiFold = null;\n' + parts.join('\n')
+        + '\n;return { of: aiPaneStateOf, paint: paintAiPaneState, set: setAiPaneState, apply: applyAiPaneState,'
+        + ' foldSet: (v) => { previewAiFold = v; } };');
     } catch (e) {
       ok(false, 'M5-b1/行为：三态函数拼装失败: ' + e.message);
     }
@@ -260,6 +271,25 @@ function mkEl(id) {
         'M5-b1/行为：set(非法值) → 规范化回落 expanded');
       stSettings.aiPaneState = 'nonsense';
       ok(box.of() === 'expanded', 'M5-b1/行为：aiPaneStateOf 对未知态回落 expanded', box.of());
+
+      // ---- v3.2 REQ #8（C02）会话级临时态：进预览自动折叠，退出精确恢复 ----
+      //   真源仍是 settings.aiPaneState；预览期间只读 previewAiFold.cur，且写操作**不落盘**。
+      stSettings.aiPaneState = 'expanded';
+      const fold = { saved: 'expanded', cur: 'rail' };
+      box.foldSet(fold);
+      ok(box.of() === 'rail',
+        'v3.2 C02/行为：临时态优先于 settings（预览自动折叠不被 settings 覆盖）', box.of());
+      persists.length = 0;
+      box.set('expanded');
+      ok(box.of() === 'expanded' && fold.cur === 'expanded' && persists.length === 0,
+        'v3.2 C02/行为：临时态激活时 set() 只改内存不落盘（会话级，禁 persist）',
+        'persists=' + persists.length + ' cur=' + fold.cur);
+      ok(stSettings.aiPaneState === 'expanded',
+        'v3.2 C02/行为：临时态期间 settings.aiPaneState 原值未被污染（退出能精确恢复）',
+        stSettings.aiPaneState);
+      box.foldSet(null);
+      ok(box.of() === 'expanded' && stBody.getAttribute('data-ai-state') === 'expanded',
+        'v3.2 C02/行为：退出预览（临时态清空）→ 读回 settings 真源', box.of());
     }
   }
 
@@ -516,10 +546,15 @@ function mkEl(id) {
   //   openAiPane()（非 setAiPaneState）→ rail/hidden 态点了没反应。修法＝本体收口拉回真源，调用点不动。
   ok(/function openAiPane\(\) \{[\s\S]{0,600}?if \(!aiPaneStateApplying && aiPaneStateOf\(\) !== 'expanded'\) setAiPaneState\('expanded'\);/.test(Rs),
     'L/修复：openAiPane 本体拉回三态真源（rail/hidden → expanded；aiPaneStateApplying 守卫防误拉刻意折叠）');
-  ok(/function setAiPaneState\(state\) \{[\s\S]{0,400}?aiPaneStateApplying = true;[\s\S]{0,200}?aiPaneStateApplying = prevApplying;/.test(Rs),
-    'L/修复：setAiPaneState 在 openAiPane 调用期置守卫（保 #ai-collapse 的 rail 折叠落得住）');
-  ok(/function setAiPaneState\(state\) \{[\s\S]{0,600}?applyAiNarrow\(\);/.test(Rs),
-    'L/修复：setAiPaneState 落 DOM 后重判窄窗（切 hidden 时摘掉 body.ai-narrow，状态不残留）');
+  // v3.2 REQ #8（C02）重基线：setAiPaneState 的落 DOM 动作已抽成 applyAiPaneStateNow(st)（守卫 + 窄窗都在里面），
+  //   两条判据从「setAiPaneState 函数体内 400/600 字符窗口命中」改判为「setAiPaneState → applyAiPaneStateNow 收口
+  //   且该函数内确有守卫/重判」—— 覆盖范围从单函数扩到调用链，比原判据更强。
+  ok(/function setAiPaneState\(state\) \{[\s\S]{0,400}?applyAiPaneStateNow\(st\);/.test(Rs)
+    && /function applyAiPaneStateNow\(st\) \{[\s\S]{0,900}?aiPaneStateApplying = true;[\s\S]{0,400}?aiPaneStateApplying = prevApplying;/.test(Rs),
+    'L/修复：setAiPaneState 经 applyAiPaneStateNow 置守卫（保 #ai-collapse 的 rail 折叠落得住）');
+  ok(/function setAiPaneState\(state\) \{[\s\S]{0,400}?applyAiPaneStateNow\(st\);/.test(Rs)
+    && /function applyAiPaneStateNow\(st\) \{[\s\S]{0,900}?applyAiNarrow\(\);/.test(Rs),
+    'L/修复：setAiPaneState 落 DOM 后经 applyAiPaneStateNow 重判窄窗（切 hidden 时摘掉 body.ai-narrow，状态不残留）');
   ok(/body\.ai-narrow #ai-pane \.ai-dock-divider \{ display: none; \}/.test(Cs),
     'L/修复：窄窗降级态隐藏 .ai-dock-divider（48px 下禁拖，防静默改写 settings.aiPaneW）');
   {
@@ -529,8 +564,9 @@ function mkEl(id) {
     try {
       O = new Function('settings', 'document', 'aiPaneEl', 'persist', 'closeAiPane', 'applyAiNarrow',
         'aiLogEl', 'aiLogEmpty', 'renderAiScope', 'renderAiModel', 'aiReady', 'aiInputEl', 'setTimeout',
-        stDecl2 + '\nlet aiPaneStateApplying = false;\n' + extractFn(R, 'aiPaneStateOf') + '\n' + extractFn(R, 'paintAiPaneState')
-        + '\n' + extractFn(R, 'setAiPaneState') + '\n' + fnOpen
+        stDecl2 + '\nlet aiPaneStateApplying = false;\nlet previewAiFold = null;\n'
+        + extractFn(R, 'aiPaneStateOf') + '\n' + extractFn(R, 'paintAiPaneState')
+        + '\n' + extractFn(R, 'applyAiPaneStateNow') + '\n' + extractFn(R, 'setAiPaneState') + '\n' + fnOpen
         + '\nreturn { open: openAiPane, set: setAiPaneState, of: aiPaneStateOf };');
     } catch (e) { ok(false, 'L/行为：openAiPane 拼装失败: ' + e.message); }
     if (O) {
@@ -568,8 +604,9 @@ function mkEl(id) {
   hasTeeth('有牙⑦：openAiPane 拉回三态真源',
     (s) => /function openAiPane\(\) \{[\s\S]{0,600}?if \(!aiPaneStateApplying && aiPaneStateOf\(\) !== 'expanded'\) setAiPaneState\('expanded'\);/.test(s),
     Rs, Rs.replace("if (!aiPaneStateApplying && aiPaneStateOf() !== 'expanded') setAiPaneState('expanded');", ''));
-  hasTeeth('有牙⑧：setAiPaneState 尾补 applyAiNarrow（切态状态卫生）',
-    (s) => /function setAiPaneState\(state\) \{[\s\S]{0,600}?applyAiNarrow\(\);/.test(s),
+  hasTeeth('有牙⑧：setAiPaneState 经 applyAiPaneStateNow 收口（含 applyAiNarrow 切态卫生）',
+    (s) => /function setAiPaneState\(state\) \{[\s\S]{0,400}?applyAiPaneStateNow\(st\);/.test(s)
+      && /function applyAiPaneStateNow\(st\) \{[\s\S]{0,900}?applyAiNarrow\(\);/.test(s),
     Rs, Rs.replace('  paintAiPaneState();\n  applyAiNarrow();', '  paintAiPaneState();'));
   hasTeeth('有牙⑨：窄窗降级隐藏分隔条（禁拖）',
     (s) => /body\.ai-narrow #ai-pane \.ai-dock-divider \{ display: none; \}/.test(s),
