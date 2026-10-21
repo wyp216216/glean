@@ -807,8 +807,24 @@ body.topbar-secondary-folded #btn-topbar-fold .fold-ico { transform: scaleX(-1);
   line-height: 1.5;
 }
 .node:hover { background: var(--accent-soft); }
-.node.active { background: var(--accent); color: var(--on-accent); }
-.node.active .caret { color: color-mix(in srgb, var(--on-accent) 70%, transparent); }
+/* v3.2 REQ #1：选中行不再整行 --accent 实底（大面积色块「太硬」）→ 极简三件套
+   = 柔和底（accent 12% 透明混合，随 18 主题自动派生）+ 左侧 2px accent 竖条 + accent 强调文字。
+   ★ 零字面色值：底 / 竖条 / 字全部由 var(--accent) 派生（02 §5.2）。
+   ★ 为什么名字是「accent 50% + text 50%」而不是纯 accent：纯 accent 字压在 12% accent 底上，
+     18 套主题实测最差 3.53:1（sepia）—— 8 套浅色主题跌破 4.5:1 正文门槛（WCAG 失败）。
+     50% 混合后最差 4.86:1（sujuan），既保留 accent 色调，又守 4.5:1（逐主题证据见 _wcag_v23.js）。 */
+.node.active {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: color-mix(in srgb, var(--accent) 50%, var(--text));
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+/* caret 与名字同族但再压一档（accent 40% + text 60%）：既跟着 accent 走，又与名字有层次差；
+   实测最差 5.04:1（sujuan）≥ 4.5:1。
+   ★ 带 `.node.dir.active` 选择器是必需的（不只是省事）：文件夹行常同时是「已展开」(data-open=1)，
+     而 `.node.dir[data-open="1"] .caret` 与本规则优先级相同且写得更早 —— 不显式抬一档，
+     选中文件夹的 caret 会退回展开态的纯 accent（对比度 3.5:1，低于正文门槛）。 */
+.node.active .caret,
+.node.dir.active .caret { color: color-mix(in srgb, var(--accent) 40%, var(--text)); }
 /* ★ text-align:center（S-1 返工）：盒宽固定 12px，但里面轮换三种字形 ——
      '·'(U+00B7) / '▸'(U+25B8) / '▾'(U+25BE)，10px 下三者的前进宽度并不相同。
      此前无 text-align（默认 left）→ 三个字形都从盒子左沿起排，箭头与中点各自偏一截，
@@ -839,15 +855,19 @@ body.topbar-secondary-folded #btn-topbar-fold .fold-ico { transform: scaleX(-1);
 }
 .node.dir[data-open="1"] .caret { color: var(--accent); }
 .node.dir[data-open="1"] .name { color: var(--text); }
-/* active 覆盖 open（同元素同时成立时以当前库为准）：位置在 open 之后 → 优先级靠顺序，不靠 !important */
+/* active 覆盖 open（同元素同时成立时以当前库为准）：位置在 open 之后 → 优先级靠顺序，不靠 !important
+   ★ v3.2 REQ #1：文件夹与文件同款极简选中（不再用 --accent 实底反色），三件套与 .node.active 一致 ——
+     同一个「选中」概念在全树只有一套长相（此前文件夹/文件各一套是差异化阴影的由来）。 */
 .node.dir.active,
 .node.dir.active:hover {
-  background: var(--accent);
-  color: var(--on-accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: color-mix(in srgb, var(--accent) 50%, var(--text));
   box-shadow: inset 2px 0 0 var(--accent);
 }
-.node.dir.active .caret,
-.node.dir.active .name { color: var(--on-accent); }
+/* 名字显式 inherit：压过 `.node.dir[data-open="1"] .name { color: var(--text) }`（展开 + 选中同真时
+   要显示选中色，不是展开色）；caret 不在此覆盖 —— 让它继续吃 `.node.active .caret` 的 40% 档，
+   否则文件夹行的 caret 会比文件行亮一档（同树两套）。 */
+.node.dir.active .name { color: inherit; }
 
 /* ---------- v3.0 外壳批次 REQ-S03：文件夹 / 文件的「标签类型」层区分 ----------
    （「交互」层的区分已在 renderer.js renderNodes：文件夹 click = 展开/收起，文件 click = 打开；
@@ -894,13 +914,16 @@ body.topbar-secondary-folded #btn-topbar-fold .fold-ico { transform: scaleX(-1);
 }
 /* 只读文件（PDF / Office）：描边与字同时压一档，与「可编辑 md」区分开 */
 .node-ext.ro { border-style: dashed; }
-/* active 行（当前打开文档）上的徽标要跟着反色，否则深底浅字压在 --panel 底上会糊 */
-.node.active .node-ext,
-.node.dir.active .dir-mark {
-  color: var(--on-accent);
-  background: transparent;
-  border-color: color-mix(in srgb, var(--on-accent) 40%, transparent);
+/* v3.2 REQ #1：选中底已从 --accent 实底改为 12% 柔和混合 → 行内徽标不再需要「反色」，
+   改为跟着选中色走，在浅底上依然清晰可辨（不再依赖 --on-accent，它只在 --accent 实底场景成立）。
+   ★ 扩展名徽标是 10px 正文级文字 → 用与名字同款 50% 混合（最差 4.86:1）；
+     文件夹图标是图形元素（3:1 门槛）→ 直接用 accent，与左侧竖条同色。 */
+.node.active .node-ext {
+  color: color-mix(in srgb, var(--accent) 50%, var(--text));
+  background: var(--panel);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
 }
+.node.dir.active .dir-mark { color: var(--accent); }
 /* SVG 的 stroke 是 currentColor → 容器 color 一变就跟随；
    这里只需确保 svg 自身未被别处的固定色覆盖（.node-ext 的 color 规则不作用于它）。 */
 .node.dir.active .dir-mark svg { color: inherit; }
@@ -6681,7 +6704,9 @@ body:not(.sidebar-rail) #shell-row > .activity-rail { margin-right: calc(-1 * va
 #reader > #studio-body .studio-empty { max-width: 560px; }
 
 /* ===== v3.1 走查批次九（#4）：目录树选中块与相邻行贴太紧（用户原话「贴的太紧了，有点丑」）=====
-   .node 行 padding 5px 8px 且零纵向外距 → .active 的 accent 底与上下行严丝合缝。
-   另起同选择器追加（不动上方被门禁逐字钉住的块），行间留 2px 呼吸位。 */
+   .node 行 padding 5px 8px 且零纵向外距 → 选中块与上下行严丝合缝。
+   另起同选择器追加（不动上方被门禁逐字钉住的块），行间留 2px 呼吸位。
+   ★ v3.2 REQ #1：原 `#tree .node.active` 的 4px 外阴影声明已撤 —— 它优先级高于 `.node.active`，
+     会把选中态的 `inset 2px 0 0` 左侧竖条整个顶掉（box-shadow 是整条覆盖，不叠加）。
+     选中态视觉真源收敛到 `.node.active` 单处（柔和底 + 左侧竖条 + accent 字），此处只管行间距。 */
 #tree .node { margin-top: 2px; margin-bottom: 2px; }
-#tree .node.active { box-shadow: 0 1px 4px color-mix(in srgb, var(--accent) 35%, transparent); }

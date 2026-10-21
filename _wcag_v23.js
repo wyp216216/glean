@@ -131,13 +131,63 @@ for (const id of ON_ACCENT_THEMES) {
 }
 ok(oaResolved === ON_ACCENT_THEMES.length, `套数一致性：renderer.js THEMES ${ON_ACCENT_THEMES.length} 套 = styles.css 实测 ${oaResolved} 套`);
 ok(oaMin >= 4.5, `${oaResolved} 套 on-accent 前景全部 ≥4.5:1（最低 ${oaMin}:1 @${oaWhere}）`);
-// 半透明派生前景（.node.active .caret 70% / .item.active .d 80%）必须 alpha 混到底色再算
-// （项目既有教训）。断言层补洞 ③：改为全量 18 套矩阵（原仅测墨单套，且「墨最不利」理由与
-//   事实相反——墨 accent 最浅、on-accent 深字，实为最有利组合，100% 已 13.14:1）。
-// 已知降级（如实登记，不谎报达标）：70% 合成 10 套、80% 合成 6 套低于 4.5:1，
-//   数字经本轮独立复算与沈核实测交叉验证一致；系历史半透明用法遗留，非本轮 M1 引入，
-//   主理人裁决本轮不动视觉值，下轮治理。断言 = 实测值须与登记数字一致（±0.015）。
-const MIX_UNDER_70 = { paper: 3.35, celadon: 3.42, sepia: 3.49, green: 3.5, sujuan: 3.78, yuguo: 3.82, taoyao: 3.88, night: 4.34, dark: 4.4, songci: 4.42 };
+// ---------------------------------------------------------------------------
+// v3.2 REQ #1：目录树选中行改「12% accent 柔和底 + 左侧 2px 竖条 + accent 混合字」
+//   原断言（`on-accent 70% 合成`，登记 10 套已知降级）随实现一起退役 —— 新方案不再把
+//   --on-accent 压在 --accent 实底上，改成在柔和底上算混合前景。
+//   ★ 断言强度不降反升：从「实测值须与登记数字一致（承认 10 套不达标）」升级为
+//     「18 套全部 ≥4.5:1，且色值比例必须与 styles.css 实现逐字一致（防门禁与实现漂移）」。
+//   ★ 为什么名字不是纯 accent：12% tint 底上纯 accent 实测最差 3.53:1（sepia），
+//     8 套浅色主题跌破正文门槛 → 必须 50% 混合（最差 4.86:1）。本段把这个结论钉成断言。
+// ---------------------------------------------------------------------------
+const NODE_TINT = 0.12, NODE_NAME_MIX = 0.5, NODE_CARET_MIX = 0.4;
+{
+  const na = (css.match(/\.node\.active \{([\s\S]*?)\n\}/) || [])[1] || '';
+  ok(/background: color-mix\(in srgb, var\(--accent\) 12%, transparent\);/.test(na),
+    '★ REQ #1 实现口径：.node.active 底色 = accent 12% 透明混合（与本节复算比例同源）');
+  ok(/color: color-mix\(in srgb, var\(--accent\) 50%, var\(--text\)\);/.test(na),
+    '★ REQ #1 实现口径：.node.active 文字 = accent 50% + text 50%（纯 accent 会跌破 4.5:1）');
+  ok(/box-shadow: inset 2px 0 0 var\(--accent\);/.test(na),
+    '★ REQ #1 实现口径：左侧 2px accent 竖条（box-shadow inset，不占布局宽）');
+  ok(!/(^|\n)\s*color: var\(--accent\);/.test(na),
+    '★ REQ #1 反向钉：.node.active 里不得出现裸 `color: var(--accent)`（那正是 3.53:1 的写法）');
+
+  const mixUnder = (base, over, p) => {
+    const b = base.replace('#', '').match(/../g).map((x) => parseInt(x, 16));
+    const o = over.replace('#', '').match(/../g).map((x) => parseInt(x, 16));
+    const out = b.map((c, i) => Math.round(c * (1 - p) + o[i] * p));
+    return '#' + out.map((c) => c.toString(16).padStart(2, '0')).join('');
+  };
+  let minName = 99, nameWhere = '', minCaret = 99, caretWhere = '', minBar = 99, barWhere = '';
+  for (const id of ON_ACCENT_THEMES) {
+    const v = themeVars(id) || {};
+    if (!v['accent'] || !v['text'] || !v['panel']) continue;
+    // 树在侧栏 --panel 上；同时复算 --bg（若某主题将来把树挪到 --bg 上，本断言仍然守得住）
+    const tintPanel = mixUnder(v['panel'], v['accent'], NODE_TINT);
+    const tintBg = mixUnder(v['bg'] || v['panel'], v['accent'], NODE_TINT);
+    const cName = Math.min(
+      r2(contrast(mixUnder(v['text'], v['accent'], NODE_NAME_MIX), tintPanel)),
+      r2(contrast(mixUnder(v['text'], v['accent'], NODE_NAME_MIX), tintBg)));
+    const cCaret = Math.min(
+      r2(contrast(mixUnder(v['text'], v['accent'], NODE_CARET_MIX), tintPanel)),
+      r2(contrast(mixUnder(v['text'], v['accent'], NODE_CARET_MIX), tintBg)));
+    // 左侧竖条 = 纯 accent，属「图形元素」→ WCAG 1.4.11 门槛 3:1
+    const cBar = Math.min(r2(contrast(v['accent'], tintPanel)), r2(contrast(v['accent'], tintBg)));
+    if (cName < minName) { minName = cName; nameWhere = id; }
+    if (cCaret < minCaret) { minCaret = cCaret; caretWhere = id; }
+    if (cBar < minBar) { minBar = cBar; barWhere = id; }
+    ok(cName >= 4.5, `[${id}] .node.active 名字（accent 50% 合成）on 12% 底 = ${cName}:1 ≥ 4.5`, `实测 ${cName}`);
+    ok(cCaret >= 4.5, `[${id}] .node.active .caret（accent 40% 合成）on 12% 底 = ${cCaret}:1 ≥ 4.5`, `实测 ${cCaret}`);
+    ok(cBar >= 3.0, `[${id}] .node.active 左侧竖条（纯 accent）on 12% 底 = ${cBar}:1 ≥ 3.0`, `实测 ${cBar}`);
+  }
+  ok(minName >= 4.5 && minCaret >= 4.5,
+    `★ v3.2 REQ #1：18 套选中态正文级前景全部 ≥4.5:1（名字最低 ${minName}@${nameWhere}、caret 最低 ${minCaret}@${caretWhere}）`);
+  ok(minBar >= 3.0, `★ v3.2 REQ #1：18 套选中竖条（图形元素）全部 ≥3:1（最低 ${minBar}@${barWhere}）`);
+}
+
+// 半透明派生前景（.item.active .d 80%）必须 alpha 混到底色再算（项目既有教训）。
+// 已知降级（如实登记，不谎报达标）：80% 合成 6 套低于 4.5:1 —— 系历史半透明用法遗留，
+//   主理人裁决不在本轮治理。断言 = 实测值须与登记数字一致（±0.015）。
 const MIX_UNDER_80 = { paper: 3.85, celadon: 3.96, sepia: 4.04, green: 4.05, sujuan: 4.43, yuguo: 4.45 };
 {
   const mix = (fg, bg, p) => {
@@ -146,19 +196,12 @@ const MIX_UNDER_80 = { paper: 3.85, celadon: 3.96, sepia: 4.04, green: 4.05, suj
     const out = f.map((c, i) => Math.round(c * p + b[i] * (1 - p)));
     return '#' + out.map((c) => c.toString(16).padStart(2, '0')).join('');
   };
-  let bad70 = 0, bad80 = 0;
+  let bad80 = 0;
   for (const id of ON_ACCENT_THEMES) {
     const v = themeVars(id) || {};
     if (!v['on-accent'] || !v['accent']) continue;
-    const c70 = r2(contrast(mix(v['on-accent'], v['accent'], 0.7), v['accent']));
     const c80 = r2(contrast(mix(v['on-accent'], v['accent'], 0.8), v['accent']));
-    const e70 = MIX_UNDER_70[id], e80 = MIX_UNDER_80[id];
-    if (e70 !== undefined) {
-      ok(Math.abs(c70 - e70) <= 0.015, `[${id}] .node.active .caret 70% 合成 = ${c70}:1 —— 已知降级（登记 ${e70}，非本轮引入，下轮治理）`);
-      if (c70 < 4.5) bad70++;
-    } else {
-      ok(c70 >= 4.5, `[${id}] .node.active .caret 70% 合成 = ${c70}:1 ≥ 4.5`, `实测 ${c70}`);
-    }
+    const e80 = MIX_UNDER_80[id];
     if (e80 !== undefined) {
       ok(Math.abs(c80 - e80) <= 0.015, `[${id}] .item.active .d 80% 合成 = ${c80}:1 —— 已知降级（登记 ${e80}，非本轮引入，下轮治理）`);
       if (c80 < 4.5) bad80++;
@@ -166,7 +209,7 @@ const MIX_UNDER_80 = { paper: 3.85, celadon: 3.96, sepia: 4.04, green: 4.05, suj
       ok(c80 >= 4.5, `[${id}] .item.active .d 80% 合成 = ${c80}:1 ≥ 4.5`, `实测 ${c80}`);
     }
   }
-  ok(bad70 === 10 && bad80 === 6, `已知降级台账核验：70% 合成 ${bad70}/10 套、80% 合成 ${bad80}/6 套低于 4.5:1（与登记一致）`);
+  ok(bad80 === 6, `已知降级台账核验：80% 合成 ${bad80}/6 套低于 4.5:1（与登记一致）`);
 }
 
 console.log('\n' + '='.repeat(60));
