@@ -59,14 +59,15 @@ function getJson(url) {
   });
 }
 
-// 一次取全：条目 / 桶 / 月格 / 档位 / 锚点 / 分析区文本
+// 一次取全：条目 / 桶 / 月格 / 档位 / 锚点 / 分析区文本（B1-3 整改后分析区挂主面板 #overview）
 const SNAP = "(function(){"
   + "var pane=document.getElementById('todo-pane');"
   + "if(!pane)return JSON.stringify({err:'no-pane'});"
   + "var rows=[].slice.call(pane.querySelectorAll('.todo-item'));"
   + "var groups=[].slice.call(pane.querySelectorAll('.todo-group'));"
   + "var months=[].slice.call(pane.querySelectorAll('.task-month'));"
-  + "var an=pane.querySelector('#task-analysis');"
+  + "var ov=document.getElementById('overview');"
+  + "var an=ov?ov.querySelector('#task-analysis'):null;"
   + "return JSON.stringify({"
   + "n:rows.length,"
   + "rows:rows.map(function(r){var t=r.querySelector('.todo-text');var m=r.querySelector('.task-meta');"
@@ -78,7 +79,10 @@ const SNAP = "(function(){"
   + "months:months.length,"
   + "monthRates:months.map(function(m){var r=m.querySelector('.task-month-rate');return r?r.textContent:'';}),"
   + "scope:String(taskScopeValue()),anchor:String(taskAnchorValue()),"
-  + "analysis:!!an,analysisText:an?an.textContent:''});})()";
+  + "analysis:!!an,analysisText:an?an.textContent:'',"
+  + "anInSidebar:!!(an&&pane.contains(an)),"
+  + "anW:an?Math.round(an.getBoundingClientRect().width):0,"
+  + "ovHidden:ov?ov.classList.contains('hidden'):true});})()";
 
 (async () => {
   const list = await getJson('http://127.0.0.1:' + PORT + '/json/list');
@@ -159,12 +163,23 @@ const SNAP = "(function(){"
   ok(!!lib && !!lib.id, '前置：隔离库就绪', J(lib.id));
 
   // ---- 进任务工作台（默认日档，锚点 = 今天）----
+  // ★ B1-3 整改：先收起 AI 栏再量宽 —— 主面板 = 视口(1200) − 32(gap) − 48(rail) − 264(sidebar)
+  //   = 856px ≥ 宽版容器断点 640 → SWOT 四格横排可验；AI 栏展开(380)时主面板只剩 476，只能验回落。
+  //   手法同 _probe_v33_a1「量宽前先 setAiPaneState('hidden')」；persist 后 phase b 重启仍是 hidden。
   await ev("setView('todo')");
-  const s0 = await waitSnap((s) => s.err === undefined && s.scope === 'day', 12000);
+  if (await poll("typeof setAiPaneState === 'function'", true, 5000)) {
+    await ev("setAiPaneState('hidden')");
+    await sleep(450); // 等 width 过渡（--motion-fold 240ms）走完，几何判据不吃中间态
+  }
+  const s0 = await waitSnap((s) => s.err === undefined && s.scope === 'day' && s.ovHidden === false, 12000);
   ok(!!s0 && s0.err === undefined, '前置：任务工作台已渲染（日档）', s0 && s0.anchor);
   const T = s0.anchor;                       // 锚点日 = 今天（后续所有期望值都相对它）
   ok(/^\d{4}-\d{2}-\d{2}$/.test(T), '锚点日是 YYYY-MM-DD（期望值基准）', T);
-  ok(s0.analysis === true, '分析区 #task-analysis 在（B1-3 常驻）');
+  ok(s0.analysis === true, '分析区 #task-analysis 在主面板（B1-3 常驻）');
+  ok(s0.anInSidebar === false, '★ 分析区不在 #todo-pane 子树（挂载归属改判：侧栏只留任务列表）');
+  // 几何判据（team-lead 派单）：主面板宽版下分析区要明显宽于原 280px 窄栏。
+  // 纸面：#overview ≈ 1200 − 32(gap) − 48(rail) − 264(sidebar) = 856；分析区减自身边框内距 ≈ 836。
+  ok(s0.anW > 500, '★ 分析区几何宽 > 500px（宽版生效，不再是 280px 窄栏竖摞）', 'anW=' + (s0 && s0.anW));
 
   if (PHASE === 'a') {
     // ---------- ① 新建任务：走真 UI（+ 新建任务 → 输入框 → 回车）----------
@@ -276,6 +291,9 @@ const SNAP = "(function(){"
       '⑦ 删除后统计与手工计数一致：0 条 / rate=0（不留幽灵统计）', J({ total: sd2.total, rate: sd2.rate }));
     const s3 = await waitSnap((s) => s.analysis === true, 6000);
     ok(!!s3 && s3.analysisText.length > 0, '⑦ 分析区仍常驻（空库也有口径与四格，不整块消失）');
+    ok(!!s3 && s3.anInSidebar === false && s3.anW > 500,
+      '⑦ 分析区仍在主面板且宽版几何不回落（挂主面板后的常驻语义）',
+      s3 && ('anW=' + s3.anW));
   }
 
   console.log('\n============================================');

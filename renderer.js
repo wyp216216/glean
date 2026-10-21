@@ -8349,6 +8349,9 @@ function ovBuildSkeleton(type) {
     s.appendChild(v); s.appendChild(l); sums.appendChild(s);
   }
   overviewEl.appendChild(sums);
+  // B1-3 整改：分析区（SWOT / 优先级分布 / 日趋势）挂主面板 —— 统计排（.ov-sums）下方、图卡之上。
+  //   原挂 #todo-pane（280px 窄栏）被走查打回：四格竖摞文字挤变形，主面板大片空白。
+  if (type === 'todo') overviewEl.appendChild(taskAnalysisEl());
   const grid = document.createElement('div');
   grid.className = 'ov-grid';
   (OV_CHARTS[type] || []).forEach((c) => {
@@ -8526,6 +8529,7 @@ async function ovRender(type) {
   overviewType = type;
   overviewData = null;
   ovBuildSkeleton(type);
+  if (type === 'todo') renderTaskAnalysis(); // B1-3：挂载后立即取数（不是切档才想起来取；paintTodo 里的同款触发管切档重绘）
   const to = ovTodayISO();
   const days = OV_RANGE_DAYS[type] || 30;
   let res = null;
@@ -24381,8 +24385,8 @@ function paintTodo(silent, errText) {
     for (const b of buckets) list.appendChild(taskBucketEl(b, collapsed));
     todoPaneEl.appendChild(list);
   }
-  // B1-3 分析区常驻：列表为空时统计同样有信息量（逾期几条、这一周还有几天空着、完成率 0）
-  todoPaneEl.appendChild(taskAnalysisEl());
+  // B1-3 分析区（整改后）：挂载点已挪主面板 #overview 统计排下方（见 ovBuildSkeleton），
+  //   侧栏只保留任务列表本身。这里保留取数触发：切档/重绘列表后同步刷新统计（host 不在时静默跳过）。
   applyTodoFocusables();
   applyTodoStagger(silent === true);
   renderTaskAnalysis();
@@ -24520,6 +24524,10 @@ function paintTaskAnalysis(host, st) {
   }
   host.appendChild(grid);
 
+  // ---- 下排容器：优先级分布 + 日完成趋势（宽版两栏并排，窄于断点回落竖排 —— CSS 容器查询管） ----
+  const lower = document.createElement('div');
+  lower.className = 'task-lower';
+
   // ---- 优先级分布（byPriority，已受窗口） ----
   const byPriority = Array.isArray(d.byPriority) ? d.byPriority : [];
   if (byPriority.length) {
@@ -24554,7 +24562,7 @@ function paintTaskAnalysis(host, st) {
       row.appendChild(num);
       box.appendChild(row);
     }
-    host.appendChild(box);
+    lower.appendChild(box);
   }
 
   // ---- 日完成趋势（byDay，柱高按窗口内单日最大值归一；有未完成的日子标 is-partial） ----
@@ -24588,8 +24596,10 @@ function paintTaskAnalysis(host, st) {
     foot.appendChild(first);
     foot.appendChild(last);
     box.appendChild(foot);
-    host.appendChild(box);
+    lower.appendChild(box);
   }
+  // 两块至少画出一块才挂下排（全空时不留空容器）
+  if (lower.children.length) host.appendChild(lower);
 }
 
 // 顶部工具条：五档 / 锚点导航 / 状态筛选 / 计数 / 新建。

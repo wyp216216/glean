@@ -5016,6 +5016,25 @@ body[data-mindmap-dual='on'] #mindmap {
   font-variant-numeric: tabular-nums;
 }
 
+/* ---- B1-3 整改：分析区挪主面板（#overview 统计排下方）后的宽版布局 ----
+   断点用**容器查询**量 #overview 的实际内容宽，不用视口 media query ——
+   主面板受 rail(48) + sidebar(264) + ai-pane(300~560) 三方挤压，视口宽度不是它的可靠代理。
+   640px 纸面下限：SWOT 四格横排每格 ≥145px、优先级/趋势两栏各 ≥300px。
+   窄于断点（如 AI 栏展开时 476px）整体回落竖排，四格退回两列不硬挤。 */
+#overview { container-type: inline-size; }
+.task-lower {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.task-lower .task-prio,
+.task-lower .task-trend { margin-top: 0; } /* 包进下排容器后用 gap 控距，原 10px 外边距清零防双倍 */
+@container (min-width: 640px) {
+  .task-analysis { padding: 14px 16px 12px; }
+  .task-swot { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+  .task-lower { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
 /* wiki 链接（[[目标]]）：虚线下划线区别于普通外链 */
 #content a.wikilink {
   color: var(--accent);

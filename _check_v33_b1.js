@@ -946,9 +946,19 @@ ok(PAINT.indexOf('todoItems') < 0,
   'H3 \u2605\u2605 **只画不算**：paintTaskAnalysis 一律不碰 todoItems —— 任何指标都由 stats 给，'
   + '渲染层自己 reduce/filter 就是把 SQL 聚合口径搬回来（规格 §2.2 末行 / §5.1）');
 ok(/id = 'task-analysis'/.test(RENC) || /sec\.id = 'task-analysis'/.test(RENC),
-  'H4 ★ 分析区容器 #task-analysis 由 paintTodo 挂载（列表为空时也在，空窗口照样有统计信息）');
-ok(/todoPaneEl\.appendChild\(taskAnalysisEl\(\)\)/.test(RENC) && /renderTaskAnalysis\(\);/.test(RENC),
-  'H4b ★★ 分析区在 paintTodo 里常驻挂载 + 挂载后立即取数（不是切档才想起来取）');
+  'H4 ★（B1-3 整改改判）分析区容器 #task-analysis 仍由 taskAnalysisEl 统一构造（构造器唯一，谁挂谁负责）');
+// ★ B1-3 整改改判：原「由 paintTodo 挂载（侧栏常驻）」随 280px 窄栏一起退役 —— 走查打回：
+//   分析区挂窄栏四格竖摞文字挤变形、主面板大片空白。现挂载归属 = 主面板 #overview 统计排下方。
+ok(/if \(type === 'todo'\) overviewEl\.appendChild\(taskAnalysisEl\(\)\);/.test(RENC)
+  && RENC.indexOf('todoPaneEl.appendChild(taskAnalysisEl())') < 0,
+  'H4 ★★ 改判：分析区挂载在主面板容器 #overview 内（统计排下方），#todo-pane 子树**零挂载**');
+hasTeeth('H4 变异：把挂载挪回侧栏 #todo-pane → 窄栏竖摞回归（走查打回的原样）',
+  (s) => /if \(type === 'todo'\) overviewEl\.appendChild\(taskAnalysisEl\(\)\);/.test(s)
+    && s.indexOf('todoPaneEl.appendChild(taskAnalysisEl())') < 0,
+  REN, repAll(REN, "if (type === 'todo') overviewEl.appendChild(taskAnalysisEl());",
+    'todoPaneEl.appendChild(taskAnalysisEl());'));
+ok(/renderTaskAnalysis\(\);/.test(RENC) && /if \(type === 'todo'\) renderTaskAnalysis\(\);/.test(RENC),
+  'H4b ★★ 改判：两个挂载/重绘时机都立即取数（ovBuildSkeleton 挂上即取 + paintTodo 切档重绘即取）');
 ok(/\['s', '优势', 'Strengths'\]/.test(RENC) && /\['w', '劣势', 'Weaknesses'\]/.test(RENC)
   && /\['o', '机会', 'Opportunities'\]/.test(RENC) && /\['t', '威胁', 'Threats'\]/.test(RENC),
   'H5 ★★ SWOT 四格齐（优势/劣势/机会/威胁，中英对照）');
@@ -991,6 +1001,39 @@ hasTeeth('H6 变异：口径行去掉 overdueAsOf → 「截至今天」这四�
   },
   REN, repAll(REN, "  asOf.textContent = '逾期截至 ' + (d.overdueAsOf || '—') + '（不受窗口约束）';",
     "  asOf.textContent = '逾期 ' + overdue + ' 条';"));
+
+// ---- B1-3 整改新增 H9：宽版布局（容器查询断点，量主面板实宽不量视口） ----
+{
+  const i = CSS.indexOf('v3.3 B1-3 任务分析区');
+  const j = CSS.indexOf('/* wiki 链接', i);
+  const seg = i >= 0 && j > i ? CSS.slice(i, j) : '';
+  ok(/#overview\s*\{\s*container-type:\s*inline-size;\s*\}/.test(seg)
+    && /@container \(min-width: 640px\)/.test(seg)
+    && /\.task-swot\s*\{[^}]*grid-template-columns:\s*repeat\(4, minmax\(0, 1fr\)\)/.test(seg)
+    && /\.task-lower\s*\{[^}]*grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)/.test(seg)
+    && /\.task-analysis-head/.test(seg),
+    'H9 ★★ 宽版布局（走查整改）：容器查询断点 640px（量 #overview 实宽 —— rail+sidebar+ai-pane '
+    + '三方挤压下视口宽不是主面板的可靠代理）；宽版 = 口径行置顶 + SWOT 四格一行四列 + '
+    + 'prio/trend 两栏并排；窄于断点回落竖排');
+  hasTeeth('H9 变异：宽版四格改回两列 → 四格横排失效（走查打回的拥挤原样）',
+    (s) => {
+      const a = s.indexOf('v3.3 B1-3 任务分析区'); const b = s.indexOf('/* wiki 链接', a);
+      const g2 = a >= 0 && b > a ? s.slice(a, b) : '';
+      return /\.task-swot\s*\{[^}]*repeat\(4, minmax\(0, 1fr\)\)/.test(g2);
+    },
+    CSS, repAll(CSS, '.task-swot { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }',
+      '.task-swot { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }'));
+  ok(/paintTaskAnalysis/.test(REN) && RENC.indexOf("lower.className = 'task-lower';") >= 0
+    && /if \(lower\.children\.length\) host\.appendChild\(lower\);/.test(RENC),
+    'H9b ★ prio/trend 包进 .task-lower 下排容器（宽版两栏的 DOM 载体；全空时不留空壳）');
+  hasTeeth('H9b 变异：下排容器拆掉（prio/trend 回到 host 平铺）→ 宽版两栏没有载体',
+    (s) => {
+      const b2 = fnBody(s, 'function paintTaskAnalysis(host, st) {');
+      return b2.indexOf("lower.className = 'task-lower';") >= 0
+        && /if \(lower\.children\.length\) host\.appendChild\(lower\);/.test(b2);
+    },
+    REN, repAll(REN, "  if (lower.children.length) host.appendChild(lower);", '  void lower;'));
+}
 
 
 // ==========================================================================
