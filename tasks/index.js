@@ -18,7 +18,9 @@
 //
 // ★★ 三条不可越的线：
 //   ① **只支持位置参数 `?`**。实测 node-sqlite3-wasm 0.8.5 的命名绑定（`:name` / `$name` /
-//      `@name`）三种前缀**全部**抛 `Unknown binding parameter`（db/db.js 头注释红线 2），
+//      `@name`）三种前缀**配对象参数时**才抛 `Unknown binding parameter`（db/db.js 头注释
+//      红线 2；实测 :name 配**数组**会按位置绑定且结果正确，故「位置参数」是团队口径、
+//      与 db.js/cards 模块保持一致，非引擎硬约束），
 //      故本模块一律数组参数 —— 门禁 F 段真跑 5 条通道，命名绑定会当场 throw。
 //   ② **聚合只在 SQL 里做**。byDay / byPriority / rate / overdue 全用 `GROUP BY` / `CASE WHEN`
 //      算完再回，渲染层不许自己遍历算（规格 §2.2 表格最后一行）。streak 是「连续段」语义，
