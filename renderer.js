@@ -22683,6 +22683,16 @@ async function replaceAllInLib() {
   try {
     for (const h of files) {
       const rel = h.file;
+      // ★ v3.2 审查整改（清单 #2）：没有 mtime 基准的文件**拒绝直写**。
+      //   主进程侧 `expectMtime` 取不到有效值（<=0）= 不做校验（新建文件场景的合法用法），
+      //   所以一旦这里放行，这批文件就成了整批替换里唯一的「无写闸通道」——
+      //   与「批量替换必须复用既有写闸」直接冲突（也正是审计口径里最难看的那种洞）。
+      //   取舍：宁可拒写并计入失败明细（用户重查一次就拿到新 mtime），也不开无校验的写路径。
+      if (!Number(h.mtime)) {
+        failN++;
+        reasons.push(rel + '：缺少 mtime 基准，已拒绝无校验写入（请重新查询后再替换）');
+        continue;
+      }
       let rd = null;
       try { rd = await window.api.readFile(rel); }
       catch (e1) { rd = { ok: false, error: String((e1 && e1.message) || e1) }; }

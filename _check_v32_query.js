@@ -316,6 +316,8 @@ const SEARCH_REPL = between(R, 'async function replaceAllInLib()', '\n}\n');
 ok(SEARCH_REPL.length > 800, 'H12 切到 replaceAllInLib 函数体（切片非空才谈得上后面断言）', 'len=' + SEARCH_REPL.length);
 ok(/await window\.api\.writeFile\(rel, next, \{ expectMtime: Number\(h\.mtime\) \|\| 0 \}\)/.test(SEARCH_REPL),
   'H13 \u2605 每个文件写盘都走既有 file:write 并带 expectMtime（写闸复用，不新造批量写通道）');
+ok(/if \(!Number\(h\.mtime\)\) \{[\s\S]{0,200}?缺少 mtime 基准，已拒绝无校验写入/.test(SEARCH_REPL),
+  'H13b \u2605 无 mtime 基准的文件拒绝直写（否则 expectMtime\|\|0 会退化成「不校验」，成为整批唯一无闸通道）');
 ok(/if \(wr && wr\.error === 'MTIME_CHANGED'\) reasons\.push\(rel \+ '：文件已被修改，已跳过'\);/.test(SEARCH_REPL),
   'H14 \u2605 MTIME_CHANGED 单文件跳过并计入失败明细（绝不把陈旧替换结果盖到新内容上）');
 ok(/if \(next === raw\) \{ skipN\+\+; continue; \}/.test(SEARCH_REPL),
@@ -395,6 +397,9 @@ hasTeeth('H13 替换写盘带 expectMtime（变异：opts 丢掉 \u2192 写闸�
   (s) => /expectMtime: Number\(h\.mtime\) \|\| 0/.test(s),
   R, repAll(R, 'await window.api.writeFile(rel, next, { expectMtime: Number(h.mtime) || 0 })',
     'await window.api.writeFile(rel, next)'));
+hasTeeth('H13b 无 mtime 拒绝直写（变异：校验恒 false \u2192 无基准文件照样无闸写盘）',
+  (s) => /if \(!Number\(h\.mtime\)\) \{/.test(s),
+  R, repAll(R, 'if (!Number(h.mtime)) {', 'if (false) {'));
 hasTeeth('H14 MTIME_CHANGED 归类（变异：并进泛化失败 \u2192 用户不知道「文件被改过，已跳过」）',
   (s) => /wr\.error === 'MTIME_CHANGED'/.test(s),
   R, repAll(R, "if (wr && wr.error === 'MTIME_CHANGED') reasons.push(rel + '：文件已被修改，已跳过');",
