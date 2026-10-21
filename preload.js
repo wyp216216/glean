@@ -51,7 +51,9 @@ contextBridge.exposeInMainWorld('api', {
   // v2.2 #11 沉浸全屏：按钮 / Esc 调 toggle；全屏态变化由主进程事件回推
   toggleFullscreen: () => ipcRenderer.invoke('app:toggle-fullscreen'),
   onFullscreenChanged: (cb) => ipcRenderer.on('app:fullscreen-changed', (_e, v) => cb(!!v)),
-  writeFile: (rel, content) => ipcRenderer.invoke('file:write', rel, content),
+  // v3.2 REQ #16（REQ-D01③）：第三参 opts 可选 { expectMtime }（全库替换的写前校验）；
+  //   ★ 不传时行为与旧版完全一致（既有 6 处调用零改动），通道名与方法名均不变。
+  writeFile: (rel, content, opts) => ipcRenderer.invoke('file:write', rel, content, opts),
   createEntry: (parentRel, name, kind) => ipcRenderer.invoke('file:create', parentRel, name, kind),
   renameEntry: (rel, newName) => ipcRenderer.invoke('file:rename', rel, newName),
   deleteEntry: (rel) => ipcRenderer.invoke('file:delete', rel),

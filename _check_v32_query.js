@@ -61,28 +61,37 @@ function between(s, a, b) {
 }
 
 // ==========================================================================
-section('A. 主进程 excerpts:search 注册段：入参兼容 / 正则双路 / 长度闸 / 多命中字段');
+section('A. 主进程 excerpts:search 注册段：入参兼容 / flags / 长度闸 / 逐命中明细');
 const SEG = between(M, "ipcMain.handle('excerpts:search'", '\n  });');
 ok(SEG.length > 500, 'A0 切到 excerpts:search 注册段（切片非空才谈得上后面断言）', 'len=' + SEG.length);
 ok(/const q = \(query && typeof query === 'object'\) \? query : \{ kw: query \};/.test(SEG),
-  'A1 \u2605 入参向后兼容：裸字符串落成 { kw: query }（旧的两处调用零改动继续工作）');
+  'A1 \u2605 入参向后兼容：裸字符串落成 { kw: query }（旧调用零改动继续工作）');
 ok(/const useRe = q\.regex === true;/.test(SEG),
   'A2 正则模式按 regex === true 严格判定（不用 truthy，防 "0"/"" 之类误开正则）');
+ok(/const extra = String\(q\.flags == null \? '' : q\.flags\)\.replace\(\/\[\^gimsuy\]\/g, ''\);/.test(SEG)
+  && /const base = q\.flags == null \? 'gi' : extra;/.test(SEG)
+  && /const flags = base\.indexOf\('g'\) >= 0 \? base : 'g' \+ base;/.test(SEG),
+  'A3 \u2605 flags 由渲染层下发（REQ-D01④）：未下发沿用旧口径 gi；下发只收 gimsuy 子集并强制带 g');
 ok(/if \(kw\.length > 200\) throw new Error\('BAD_QUERY/.test(SEG),
-  'A3 长度闸：pattern > 200 字符抛 BAD_QUERY（防超长正则 + 全库扫描拖死主进程）');
-ok(SEG.indexOf("kw.replace(/[.*+?^${}()|[\\]\\\\]/g") >= 0 && /, 'gi'\);/.test(SEG),
-  'A4 普通模式走字面量转义 + 两种模式共用同一逐命中通道（gi 标记承担忽略大小写）');
+  'A4 长度闸：pattern > 200 字符抛 BAD_QUERY（防超长正则 + 全库扫描拖死主进程）');
+ok(SEG.indexOf("kw.replace(/[.*+?^${}()|[\\]\\\\]/g") >= 0,
+  'A5 普通模式走字面量转义，两种模式共用同一逐命中收集通道');
 ok(/throw new Error\('BAD_REGEX: ' \+ \(\(err && err\.message\)/.test(SEG),
-  'A5 \u2605 非法正则抛 BAD_REGEX（invoke 变 rejection；不返回半截结果、主进程不崩）');
-ok(/const MAX_PER_FILE = useRe \? 5 : 1;/.test(SEG),
-  'A6 每文件明细上限：正则 5 / 普通 1（普通模式保持旧「每文件一条」口径）');
-ok(/item\.snippets = found\.map/.test(SEG) && /item\.matchCount = total;/.test(SEG),
-  'A7 多命中字段 snippets[] + matchCount 只在正则模式挂载（旧返回体不膨胀）');
-ok(/snippet: raw\.slice\(start, first\.index \+ first\.length \+ 60\)/.test(SEG),
-  'A8 旧字段 snippet 保留且语义不变（= 首个命中摘要，旧渲染路径读它仍然正确）');
+  'A6 \u2605 非法正则抛 BAD_REGEX（invoke 变 rejection；不返回半截结果、主进程不崩）');
+ok(/const MAX_PER_FILE = 200;/.test(SEG) && /truncated = true;/.test(SEG),
+  'A7 每文件明细上限 200 + truncated 标记（口径要「所有命中」，200 是防大文件打爆 IPC 的兜底）');
+ok(/line: curLine,/.test(SEG) && /raw\.charCodeAt\(i\) === 10/.test(SEG),
+  'A8 \u2605 行号走单向推进游标（O(n) 只扫一遍；不是每命中 slice 前缀数换行 = O(n\u00b2)）');
+ok(/before: raw\.slice\(Math\.max\(0, m\.index - CTX\), m\.index\)/.test(SEG)
+  && /after: raw\.slice\(m\.index \+ len, m\.index \+ len \+ CTX\)/.test(SEG),
+  'A9 \u2605 逐命中带前后文（各 30 字，CTX 常量单点）');
+ok(/mtime,\n/.test(SEG) && /mtime = fs\.statSync\(abs\)\.mtimeMs;/.test(SEG),
+  'A10 \u2605 返回项带 mtime（替换流程的写前校验基准，与 file:write 的 expectMtime 配对）');
+ok(/snippet: \(first\.before \+ first\.text \+ first\.after\)\.trim\(\)/.test(SEG),
+  'A11 旧字段 snippet 保留（= 首个命中前后文合成串，旧渲染路径读它仍然正确）');
 
 // ==========================================================================
-section('B. 行为级：真跑 handler（stub fs/scanTree/flatten/safeJoin，六组输入）');
+section('B. 行为级：真跑 handler（stub fs/scanTree/flatten/safeJoin，逐组输入）');
 {
   let Hd = null;
   try {
@@ -98,6 +107,7 @@ section('B. 行为级：真跑 handler（stub fs/scanTree/flatten/safeJoin，六
     const stubFs = {
       existsSync: () => true,
       readFileSync: (p) => { if (!(p in CONTENT)) throw new Error('ENOENT'); return CONTENT[p]; },
+      statSync: () => ({ mtimeMs: 1700000000000 }),
     };
     Hd = mk(stubFs, () => ({ id: 'L1', path: '/lib' }), () => files, (a) => a, (b, r) => b + '/' + r);
   } catch (e) {
@@ -108,36 +118,43 @@ section('B. 行为级：真跑 handler（stub fs/scanTree/flatten/safeJoin，六
     const legacy = Hd(null, 'foo');
     ok(Array.isArray(legacy) && legacy.length === 1,
       'B1 \u2605 旧口径：传裸字符串仍返回数组且 1 篇命中（向后兼容硬约束）', 'n=' + (legacy || []).length);
-    ok(legacy[0] && legacy[0].snippet && legacy[0].snippets === undefined && legacy[0].matchCount === undefined,
-      'B2 旧口径不挂 snippets/matchCount（普通模式每文件一条，返回体形态不变）');
-    ok(legacy[0] && legacy[0].title === '甲' && legacy[0].date === '2026-01-02',
-      'B3 旧字段 title/date 一字不变', legacy[0] ? legacy[0].title : '-');
+    ok(legacy[0] && legacy[0].snippet && legacy[0].matchCount === 3,
+      'B2 旧口径也拿到完整命中数（口径升级：不再每文件一条，但 snippet 仍在）',
+      'mc=' + ((legacy[0] || {}).matchCount));
+    ok(legacy[0] && legacy[0].title === '甲' && legacy[0].date === '2026-01-02'
+      && legacy[0].mtime === 1700000000000,
+      'B3 旧字段 title/date 一字不变 + mtime 透传', legacy[0] ? String(legacy[0].mtime) : '-');
     const re1 = Hd(null, { kw: 'foo', regex: true });
     ok(re1.length === 1 && re1[0].matchCount === 3 && re1[0].snippets.length === 3,
-      'B4 \u2605 正则模式多命中：a.md 3 处 \u2192 snippets 3 条 + matchCount 3',
+      'B4 \u2605 正则模式返回全部命中：a.md 3 处 \u2192 snippets 3 条 + matchCount 3',
       'mc=' + ((re1[0] || {}).matchCount));
-    ok(re1[0] && re1[0].snippet === re1[0].snippets[0].snippet,
-      'B5 snippet 与 snippets[0] 同源（旧字段 = 首个命中，不会出现两套口径）');
+    const s3 = re1[0] ? re1[0].snippets[2] : {};
+    ok(s3.line === 2 && s3.text === 'foo' && String(s3.before || '').trim() === 'foo bar foo',
+      'B5 \u2605 行号 1-based 且前后文正确（第 3 个命中在第 2 行）',
+      JSON.stringify({ line: s3.line, before: s3.before }));
+    ok(re1[0] && re1[0].snippet === (re1[0].snippets[0].before + 'foo' + re1[0].snippets[0].after).trim(),
+      'B6 snippet = 首个命中的 before+text+after（旧字段与新明细同源，不会两套口径）');
     const many = Hd(null, { kw: 'o', regex: true });
-    ok(many[0] && many[0].matchCount === 6 && many[0].snippets.length === 5,
-      'B6 \u2605 每文件明细上限 5，但 matchCount 报真实总数 6（用户知道还有几处）',
+    ok(many[0] && many[0].matchCount === 6 && many[0].snippets.length === 6,
+      'B7 \u2605 「所有命中」口径：o 出现 6 次 \u2192 明细 6 条（不再截到 5）',
       'mc=' + ((many[0] || {}).matchCount) + ' snips=' + ((many[0] || {}).snippets || []).length);
     let badMsg = null;
     try { Hd(null, { kw: '(', regex: true }); } catch (e) { badMsg = e.message; }
     ok(badMsg && /BAD_REGEX/.test(badMsg),
-      'B7 \u2605 非法正则 \u2192 抛 BAD_REGEX（不返回半截结果、不崩）', String(badMsg).slice(0, 50));
+      'B8 \u2605 非法正则 \u2192 抛 BAD_REGEX（不返回半截结果、不崩）', String(badMsg).slice(0, 50));
     let longMsg = null;
     try { Hd(null, { kw: 'a'.repeat(201), regex: true }); } catch (e) { longMsg = e.message; }
-    ok(longMsg && /BAD_QUERY/.test(longMsg), 'B8 超长 pattern \u2192 BAD_QUERY（长度闸真的在跑）');
+    ok(longMsg && /BAD_QUERY/.test(longMsg), 'B9 超长 pattern \u2192 BAD_QUERY（长度闸真的在跑）');
     ok(Hd(null, '').length === 0 && Hd(null, { kw: '   ' }).length === 0,
-      'B9 空串 / 纯空白 \u2192 []（不打全库）');
-    const upper = Hd(null, { kw: 'FOO', regex: true });
-    ok(upper[0] && upper[0].matchCount === 3, 'B10 正则忽略大小写（FOO 命中 foo 三处）',
-      'mc=' + ((upper[0] || {}).matchCount));
+      'B10 空串 / 纯空白 \u2192 []（不打全库）');
+    ok(Hd(null, { kw: 'FOO', regex: true })[0].matchCount === 3,
+      'B11 默认忽略大小写（FOO 命中 foo 三处）');
+    ok(Hd(null, { kw: 'foo', regex: false, flags: 'g' })[0].matchCount === 3,
+      "B12 flags 下发 'g' 也工作（强制带 g 的逻辑不破坏普通模式）");
     ok(Hd(null, { kw: 'a.md' }).length === 0,
-      'B11 普通模式只搜正文不搜路径（与旧语义严格一致）');
+      'B13 普通模式只搜正文不搜路径（与旧语义严格一致）');
     ok(Hd(null, { kw: 'foo', regex: true }).length === 1,
-      'B12 binary 文件不进搜索（PDF 按 utf8 读只会命中噪声）');
+      'B14 binary 文件不进搜索（PDF 按 utf8 读只会命中噪声）');
   }
 }
 
@@ -187,8 +204,12 @@ section('E. 不加通道 / 闭集不新增');
 }
 ok(/searchFulltext: \(q\) => ipcRenderer\.invoke\('excerpts:search', q\)/.test(P),
   'E2 preload 方法名与通道名均不变，仅入参变量改名（API_METHODS 闭集不新增条目）');
-ok(M.indexOf("ipcMain.handle('file:write'") >= 0 && P.indexOf("writeFile: (rel, content) => ipcRenderer.invoke('file:write', rel, content)") >= 0,
-  'E3 替换要复用的写通道（file:write）与读通道（file:read）均已在位（后续替换流程不加新通道）');
+ok(/writeFile: \(rel, content, opts\) => ipcRenderer\.invoke\('file:write', rel, content, opts\)/.test(P)
+  && /readFile: \(rel\) => ipcRenderer\.invoke\('file:read', rel\)/.test(P),
+  'E3 替换复用既有读写通道（file:write 增可选 opts / file:read 不变），不新增通道');
+ok(/const expect = opts && Number\(opts\.expectMtime\);/.test(M)
+  && /error: 'MTIME_CHANGED'/.test(M) && /Math\.abs\(cur - expect\) > 1/.test(M),
+  'E4 \u2605 写闸：file:write 支持 expectMtime，磁盘 mtime 不一致返回 MTIME_CHANGED（容差 1ms；不传则旧行为完全不变）');
 
 // ==========================================================================
 section('G. 入口合并：T1 #search / #fulltext 退役零残留（REQ-D01①）');
@@ -225,9 +246,9 @@ hasTeeth('A1 入参兼容判定（变异：object 判定失效 \u2192 旧字符�
 hasTeeth('A5 非法正则抛出（变异：throw 改成 return [] \u2192 用户看到空结果而不是「正则无效」）',
   (s) => /throw new Error\('BAD_REGEX: '/.test(s),
   M, repAll(M, "throw new Error('BAD_REGEX: '", "return []; // 'BAD_REGEX: '"));
-hasTeeth('A6 每文件上限（变异：5 \u2192 99 \u2192 明细数组失控）',
-  (s) => /const MAX_PER_FILE = useRe \? 5 : 1;/.test(s),
-  M, repAll(M, 'const MAX_PER_FILE = useRe ? 5 : 1;', 'const MAX_PER_FILE = useRe ? 99 : 1;'));
+hasTeeth('A7 每文件明细上限（变异：200 \u2192 100000 \u2192 明细数组失控）',
+  (s) => /const MAX_PER_FILE = 200;/.test(s),
+  M, repAll(M, 'const MAX_PER_FILE = 200;', 'const MAX_PER_FILE = 100000;'));
 hasTeeth('C2 面板第一道闸（变异：条件写成 false \u2192 非法正则照样发 IPC）',
   (s) => /if \(q instanceof Error\) \{/.test(s),
   R, repAll(R, 'if (q instanceof Error) {', 'if (false) {'));

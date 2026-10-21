@@ -1688,12 +1688,25 @@ function bootstrap() {
     return { ok: true, html: renderMarkdown(content, rel) };
   });
 
-  ipcMain.handle('file:write', (_e, rel, content) => {
+  ipcMain.handle('file:write', (_e, rel, content, opts) => {
     const lib = activeLib();
     if (!lib) return { ok: false, error: '未选择文档库' };
     try {
       const abs = safeJoin(lib.path, rel);
       const text = String(content == null ? '' : content);
+      // v3.2 REQ #16（REQ-D01③）：可选 expectMtime —— 全库替换的写前校验（与 todo:toggle 的「闸二」同口径）。
+      //   调用方带着「查询时读到的 mtime」来写；若磁盘已被别人改过，**拒写**并回传当前 mtime，
+      //   渲染层按「该文件已被修改，已跳过」汇总 —— 绝不把陈旧的替换结果盖到新内容上。
+      //   ★ 容差 1ms：Windows 上 mtimeMs 是浮点，跨进程读同一文件可能差亚毫秒。
+      //   ★ 文件不存在（新建场景）不校验；不传 opts 时行为与旧版**完全一致**（向后兼容硬约束）。
+      const expect = opts && Number(opts.expectMtime);
+      if (expect > 0) {
+        let cur = 0;
+        try { cur = fs.statSync(abs).mtimeMs; } catch (_) { cur = 0; }
+        if (cur > 0 && Math.abs(cur - expect) > 1) {
+          return { ok: false, error: 'MTIME_CHANGED', mtime: cur };
+        }
+      }
       // v2.9 P1：保存次数 + 净增字数（净增 = 新字数 − DB 里记录的旧字数）。
       // 旧字数取自 DB（不是再读一遍盘）：DB 没有该行时按 0 计 —— 宁可少记一次，
       // 也不能为记账多一次读盘（写路径是最热的路径）。
@@ -2007,14 +2020,17 @@ function bootstrap() {
   });
 
   // ---------- 全文搜索 ----------
-  // v3.2 REQ #16（REQ-D01③）：查询升级 —— 正则模式 + 每文件多命中。
-  //   ★ 入参兼容：裸字符串 = 旧口径（普通模式，每文件 1 条，上限 40 篇）；
-  //     { kw, regex } = 查询面板新口径。**渲染层两处旧调用零改动即可继续工作**（向后兼容是硬约束）。
-  //   ★ 返回结构只**增**字段：snippet（首个命中，旧字段一字不改）→ 新增 snippets[]（多命中明细）
-  //     与 matchCount（该文件命中总数）。旧渲染路径读 h.snippet 仍然正确，不会被新字段影响。
+  // v3.2 REQ #16（REQ-D01③④）：查询升级 —— 普通 / 正则双模式，**每文件返回所有命中**（含行号与前后文）。
+  //   ★ 入参兼容：裸字符串 = 旧口径（普通模式）；{ kw, regex, flags } = 查询面板新口径。
+  //     **渲染层旧调用零改动即可继续工作**（向后兼容是硬约束）。
+  //   ★ flags 由渲染层下发（REQ-D01④）：只接受 gimsuy 安全子集，且**强制带 g**（matchAll 需要全局游标）。
+  //   ★ 返回结构只增不减：snippet（首个命中摘要，旧字段一字不改）保留，新增
+  //     snippets[]（逐命中明细：line 行号 1-based / text 命中原文 / before+after 各 30 字前后文 / index 偏移）、
+  //     matchCount（该文件命中总数）、truncated（明细是否被兜底截断）、
+  //     mtime（**替换流程的写前校验基准**，与 file:write 的可选 expectMtime 配对使用）。
   //   ★ 非法正则**不吞**：抛 Error('BAD_REGEX: …') 让 invoke 变 rejection，渲染层按前缀出红字提示；
   //     主进程绝不返回半截结果、更不崩（面板层的试构造只是第一道闸，这里才是真闸）。
-  //   ★ 长度闸：pattern 上限 200 字符 —— 防「超长正则 + 全库逐文件执行」把主进程拖死（写路径之外最热的读路径）。
+  //   ★ 长度闸：pattern 上限 200 字符 —— 防「超长正则 + 全库逐文件执行」把主进程拖死（读路径里最热的一条）。
   ipcMain.handle('excerpts:search', (_e, query) => {
     const lib = activeLib();
     const q = (query && typeof query === 'object') ? query : { kw: query };
@@ -2022,56 +2038,78 @@ function bootstrap() {
     const useRe = q.regex === true;
     if (!lib || !kw || !fs.existsSync(lib.path)) return [];
     if (kw.length > 200) throw new Error('BAD_QUERY: 关键词/正则过长（上限 200 字符）');
+    const extra = String(q.flags == null ? '' : q.flags).replace(/[^gimsuy]/g, '');
+    // 未下发 flags 时沿用旧口径 'gi'（旧实现就是忽略大小写，普通搜索语义不能漂）；
+    // 下发了就按下发值走（只补 g，matchAll 需要全局游标）。
+    const base = q.flags == null ? 'gi' : extra;
+    const flags = base.indexOf('g') >= 0 ? base : 'g' + base;
     let re = null;
     try {
       // 普通模式：把字面量转义成等价正则 —— 与旧 indexOf 语义一致（忽略大小写由 i 标记承担），
       // 好处是两种模式共用同一条「逐命中收集」通道，不再维护两套切片逻辑。
-      re = new RegExp(useRe ? kw : kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+      re = new RegExp(useRe ? kw : kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), flags);
     } catch (err) {
       throw new Error('BAD_REGEX: ' + ((err && err.message) ? err.message : '正则表达式无效'));
     }
-    const MAX_FILES = 40;              // 文件数上限（与旧口径相同，不放大扫描面）
-    const MAX_PER_FILE = useRe ? 5 : 1; // 多命中明细上限；普通模式保持「每文件 1 条」旧行为
-    const MAX_HITS = useRe ? 200 : 40;  // 总命中兜底（regex 命中可能远多于文件数）
+    const MAX_FILES = 60;      // 命中文件数上限（不放大扫描面）
+    const MAX_PER_FILE = 200;  // 每文件命中明细上限 —— 口径要「所有命中」，这是防大文件打爆 IPC 的兜底
+    const MAX_HITS = 1000;     // 全局命中兜底
+    const CTX = 30;            // 前后文字符数
     const out = [];
-    let hits = 0;
+    let hitTotal = 0;
     for (const f of flatten(scanTree(lib.path, '', 0), [], '')) {
       if (f.binary) continue; // v3.0 批 4：PDF 不进全文搜索（二进制按 utf8 读只会命中噪声）
+      const abs = safeJoin(lib.path, f.rel);
       let raw = '';
+      let mtime = 0;
       try {
-        raw = fs.readFileSync(safeJoin(lib.path, f.rel), 'utf-8');
+        raw = fs.readFileSync(abs, 'utf-8');
+        mtime = fs.statSync(abs).mtimeMs;
       } catch {
         continue;
       }
-      // 单次遍历同时做「明细收集」与「全量计数」：matchAll 对零宽正则会自动推进 lastIndex，
-      // 不会死循环；total 到 999 即停（只用于展示「共 n 处」，不值得为它把整个大文件走完）。
-      const found = [];
-      let total = 0;
+      // 行号走「单向推进游标」：matchAll 的 index 单调不减，故全程只扫一遍原文（O(n)）。
+      //   ★ 绝不「每命中就 slice 前缀数换行」—— 那是 O(n²)，大文件上搜索会肉眼可见地卡。
+      const snippets = [];
+      let count = 0;
+      let truncated = false;
+      let curLine = 1;
+      let scanned = 0;
       for (const m of raw.matchAll(re)) {
-        total++;
-        if (found.length < MAX_PER_FILE) found.push({ index: m.index, length: m[0].length });
-        if (total >= 999) break;
+        if (m.index > scanned) {
+          for (let i = scanned; i < m.index; i++) if (raw.charCodeAt(i) === 10) curLine++;
+          scanned = m.index;
+        }
+        count++;
+        if (snippets.length < MAX_PER_FILE) {
+          const len = m[0].length;
+          snippets.push({
+            line: curLine,
+            index: m.index,
+            length: len,
+            text: m[0],
+            before: raw.slice(Math.max(0, m.index - CTX), m.index).replace(/\s+/g, ' '),
+            after: raw.slice(m.index + len, m.index + len + CTX).replace(/\s+/g, ' '),
+          });
+        } else {
+          truncated = true;
+        }
+        if (count >= 5000) { truncated = true; break; }
       }
-      if (!total) continue;
-      const first = found[0];
-      const start = Math.max(0, first.index - 30);
-      const item = {
+      if (!count) continue;
+      const first = snippets[0];
+      out.push({
         file: f.rel,
         title: f.title,
         date: f.date,
-        snippet: raw.slice(start, first.index + first.length + 60).replace(/\s+/g, ' ').trim(),
-      };
-      if (useRe) {
-        item.snippets = found.map((m) => ({
-          snippet: raw.slice(Math.max(0, m.index - 30), m.index + m.length + 60).replace(/\s+/g, ' ').trim(),
-          index: m.index,
-          length: m.length,
-        }));
-        item.matchCount = total;
-      }
-      out.push(item);
-      hits += (item.matchCount || 1);
-      if (out.length >= MAX_FILES || hits >= MAX_HITS) break;
+        mtime,
+        snippet: (first.before + first.text + first.after).trim(),
+        matchCount: count,
+        snippets,
+        truncated,
+      });
+      hitTotal += count;
+      if (out.length >= MAX_FILES || hitTotal >= MAX_HITS) break;
     }
     return out;
   });
