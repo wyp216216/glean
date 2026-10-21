@@ -109,7 +109,14 @@ section('A. RAIL_TABS 11 项 + 顺序精确（新三标签紧跟 todo、ai 收�
   ok(/项目工作台/.test(titles.project) && /报告骨架/.test(titles.project),
     'A4 ★ project 标签 title 说明它是「项目工作台 + 报告骨架」（不是笼统的「项目」）', titles.project);
   ok(/任务/.test(titles.task) && /计划/.test(titles.task),
-    'A5 ★ task 标签 title 说明数据源 = 计划文件的任务段（与「待办事项」todo 区分）', titles.task);
+    'A5 ★ task 标签 title 说明数据源 = 计划文件的任务段（与「任务工作台」todo 区分）', titles.task);
+  // ★ v3.3 批二（V3.2 遗留 #15 / B1-2）：todo 从「待办事项（md checkbox 聚合）」升级为
+  //   「任务工作台（SQLite 任务表 + 年月日视图 + 定时计划）」——A5 的「可区分」原意必须仍然成立，
+  //   故改判成三条更强判据：① todo 点明「任务工作台」② 两项 title 不相等（不是只靠措辞）
+  //   ③ task 仍指向计划文件（**数据源不同**才是真区分）。
+  ok(/任务工作台/.test(titles.todo) && titles.todo !== titles.task && /计划/.test(titles.task),
+    'A5b ★★ todo（任务工作台）与 task（计划文件任务清单）仍可区分：title 不同 + 数据源不同',
+    'todo=' + titles.todo + ' / task=' + titles.task);
   ok(/会议/.test(titles.meetings) && /工作台/.test(titles.meetings) && /行动项/.test(titles.meetings),
     'A6 ★★ meetings 标签 title 带「工作台」字样（与既有「会议周报」并存时不让用户猜）', titles.meetings);
   ok(titles.meeting === '会议周报（点击展开 / 收起侧栏）',

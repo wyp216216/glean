@@ -951,10 +951,22 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     apiStub.listTemplates = () => Promise.resolve([]);
     apiStub.readFile = () => Promise.resolve({ ok: true, raw: '# 标题\n\n正文', html: '<h1>标题</h1>' });
     apiStub.previewFile = () => Promise.resolve({ ok: true, html: '' });
-    apiStub.todoScan = () => Promise.resolve({ items: [
-      { rel: 'm1.md', line: 5, text: '跟进 A', done: false, fileTitle: '周会', mtime: 5 },
-      { rel: 'n1.md', line: 9, text: '记一句', done: true, fileTitle: '摘抄甲', mtime: 5 },
-    ], scannedFiles: 2, durationMs: 1 });
+    // v3.3 批二（V3.2 遗留 #15 / B1-2）重基线：待办视图的数据源从「md 扫描」换成「tasks 表」。
+    //   todoScan 仍保留在通道集里（项目 / 会议 / 报告四处还在用），但本视图**不再调它** ——
+    //   这里留空 stub 只为证明「就算它在，视图也不碰」；视图数据改由 tasksList 供。
+    apiStub.todoScan = () => Promise.resolve({ items: [], scannedFiles: 0, durationMs: 0 });
+    apiStub.tasksList = () => Promise.resolve({
+      ok: true, code: 0, data: {
+        items: [
+          { id: 21, title: '跟进 A', state: 'open', dueDate: '2026-10-21', dueTime: '', priority: 1, tags: [] },
+          { id: 22, title: '记一句', state: 'done', dueDate: '2026-10-21', dueTime: '', priority: 0, tags: [] },
+        ],
+        counts: { open: 1, done: 1 },
+      },
+    });
+    // 刻意返回失败：下方 C-P4C-3 断言的是「勾选瞬间 .todo-check 挂上 anim-bounce」，
+    //   走失败回滚路径可保证**不重绘**（节点不被替换），断言读到的就是当次那个节点。
+    apiStub.tasksToggle = () => Promise.resolve({ ok: false, code: 599, message: '（v29 探针：不落库）' });
     // v2.9 P3：总览页数据通道。渲染层 renderOverview → api.statsOverview({type, range})，
     // 契约 = main.js buildOverview 的 { ok, type, summaries[], charts{}, meta }。缺它会全卡失败态。
     apiStub.statsOverview = (args) => Promise.resolve({

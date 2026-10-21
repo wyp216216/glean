@@ -714,6 +714,16 @@ function bootstrap() {
       // ---- v2.8.0 新增（规范五）：Object.assign 兜底即兼容旧配置，无需迁移 ----
       todoFilter: 'all', // 待办视图筛选：all | open | done
       todoCollapsedRels: [], // 待办视图折叠态组（按来源文档 rel 记忆，[] = 全展开）
+      // ---- v3.3 批次二（V3.2 遗留 #15 / B1-2）：任务工作台三键（Object.assign 兜底即兼容旧配置）----
+      //   taskScope 五档与 tasks:list 的 scope 同名（day/week/month/year/all）；
+      //   taskState 三档与 tasks:list 的 state 同名（all = 不下发该参数）；
+      //   taskAnchor 空串 = 渲染层取「今天」（不在配置里写死日期，跨天/换机器都不会停在旧日子）。
+      //   ★ 上面两个旧键（todoFilter / todoCollapsedRels）保留：todoCollapsedRels 仍是折叠态真源，
+      //     只是语义从「来源文档 rel」改成「日期桶 key」；todoFilter 已被 taskState 取代但**不删键**
+      //     （老配置文件里可能有，删了反而要写迁移）。
+      taskScope: 'day',
+      taskState: 'all',
+      taskAnchor: '',
       // ---- v2.9.0 新增（P4 块 A 粒子预算）：Object.assign 兜底即兼容旧配置，无需迁移 ----
       fxLevel: 'standard', // 粒子强度（off/standard/rich）；reducedMotion 优先级更高（渲染层 fxAllowed 裁决）
       // ---- v2.16 M5-b1 新增（AI 一等栏三态）：Object.assign 兜底即兼容旧配置，无需迁移 ----

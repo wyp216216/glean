@@ -165,10 +165,15 @@ ok(/else if \(v === 'todo'\) renderTodo\(\)/.test(R) && /if \(view === 'todo'\) 
 ok(/if \(view === 'todo' && todoPaneEl[\s\S]{0,140}?setView\('list'\);/.test(R), '#4 全局 Esc → 回列表视图（固定去向）');
 ok(/if \(hadPanel\) return;[\s\S]{0,400}?if \(view === 'todo' && todoPaneEl/.test(R),
   '#4b(S1 复审) 待办 Esc 分支排在「先关浮层」之后（有浮层先关浮层，不抢视图切换）');
-ok(/askConfirm\('有未保存的修改', '勾选需要改动这篇文档/.test(R)
-  && /todoToggle\(\{ libraryId: activeLibId, rel, line, text, done: nextDone, mtime \}\)/.test(R)
-  && /res\.error === 'LINE_MOVED'/.test(R),
-  '#4 闸三（dirty → askConfirm+save 后再回写）+ LINE_MOVED 重扫分支齐备');
+// ★ v3.3 批二（#15 B1-2）重基线：勾选回写从「md 行号 + 三道写闸」改成「SQLite 按 id + 乐观回滚」。
+//   原断言的三件（dirty 协调 / LINE_MOVED 重扫 / 行号漂移补偿）随 md 回写整体退役 —— 不是少了校验，
+//   而是换成贴新实现的三件：① 数据源单一（tasksList，带 scope/anchor）② 勾选按 id 走 tasksToggle
+//   ③ 失败必须把视觉回滚（乐观更新的另一半，缺了就是「看着勾上了其实没存」）。
+ok(/const args = \{ libraryId: activeLibId, scope: taskScopeValue\(\), anchor: taskAnchorValue\(\) \}/.test(R)
+  && /window\.api\.tasksList\(args\)/.test(R)
+  && /window\.api\.tasksToggle\(\{ libraryId: activeLibId, id: id, done: nextDone \}\)/.test(R)
+  && /setTodoItemVisual\(el, !nextDone\); \/\/ 失败回滚/.test(R),
+  '#4 勾选回写：tasksList 取数（scope+anchor）+ 按 id tasksToggle + 失败回滚视觉（三件齐）');
 ok(M.includes('const TODO_LINE_RE = /^\\s*[-*]\\s+\\[( |x|X)\\]\\s+/;') && /const TODO_MAX_ITEMS = 2000;/.test(M)
   && /const lo = Math\.max\(0, target0 - 5\);/.test(M) && /const hi = Math\.min\(lines\.length - 1, target0 \+ 5\);/.test(M)
   && /error: 'LINE_MOVED'/.test(M),
@@ -459,15 +464,46 @@ apiStub.previewFile = (content) => { previewCalls.push(content); return Promise.
 let aiAbortCalls = [];
 apiStub.aiAbort = (id) => { aiAbortCalls.push(id); return Promise.resolve({ ok: true }); };
 
-// v2.8 #4：待办视图渲染/写闸协调用 stub（行为级，见 C5）
-const TODO_ITEMS = [
-  { rel: 'b.md', line: 2, text: '张三的待办', done: false, fileTitle: '会议B', mtime: 5 },
-  { rel: 'b.md', line: 7, text: '已办事项', done: true, fileTitle: '会议B', mtime: 5 },
-  { rel: 'a.md', line: 3, text: '任务甲', done: false, fileTitle: '文档A', mtime: 5 },
+// v3.3 批二（V3.2 遗留 #15 / B1-2）重基线：待办视图 → 任务工作台。
+//   行为级 stub 从 todoScan / todoToggle 改 tasksList / tasksToggle（数据源换成 tasks 表）。
+//   ★ 不删断言：原「计数 / 分桶 / 筛选 / 折叠 / roving / 键盘勾选 / Esc」全部保留，另**加强**三处：
+//     ① tasksList 的入参（scope / anchor / state）真被检查（切档必须重取，不许拿旧数据糊弄）；
+//     ② 勾选失败必须回滚视觉（乐观更新的另一半）；
+//     ③ 新能力：新建 / 就地改标题 / 删除二次确认。
+const TASKS = [
+  { id: 11, title: '写周报', state: 'open', dueDate: '2026-10-21', dueTime: '09:30', priority: 2, tags: ['工作'] },
+  { id: 12, title: '归档会议纪要', state: 'done', dueDate: '2026-10-21', dueTime: '', priority: 1, tags: [] },
+  { id: 13, title: '买牛奶', state: 'open', dueDate: '2026-10-22', dueTime: '', priority: 0, tags: [] },
 ];
-const todoToggleCalls = [];
-apiStub.todoScan = () => Promise.resolve({ items: TODO_ITEMS.map((x) => Object.assign({}, x)), scannedFiles: 2, durationMs: 1 });
-apiStub.todoToggle = (args) => { todoToggleCalls.push(args); return Promise.resolve({ ok: true, line: args.line, mtime: 9 }); };
+const taskListCalls = [];
+const taskToggleCalls = [];
+const taskSaveCalls = [];
+const taskRemoveCalls = [];
+let taskToggleFail = false;
+apiStub.tasksList = (args) => {
+  const a = args || {};
+  taskListCalls.push(a);
+  const items = TASKS
+    .filter((t) => !a.state || (a.state === 'open' ? t.state !== 'done' : t.state === 'done'))
+    .map((t) => Object.assign({}, t));
+  const openN = TASKS.filter((t) => t.state !== 'done').length;
+  return Promise.resolve({ ok: true, code: 0, data: { items, counts: { open: openN, done: TASKS.length - openN } } });
+};
+apiStub.tasksToggle = (args) => {
+  taskToggleCalls.push(args);
+  if (taskToggleFail) return Promise.resolve({ ok: false, code: 599, message: '模拟失败' });
+  const t = TASKS.find((x) => x.id === (args && args.id));
+  if (t) t.state = args.done ? 'done' : 'open';
+  return Promise.resolve({ ok: true, code: 0, data: { id: args && args.id, state: t ? t.state : 'open', doneAtMs: args && args.done ? 123 : null } });
+};
+apiStub.tasksSave = (args) => {
+  taskSaveCalls.push(args);
+  return Promise.resolve({ ok: true, code: 0, data: { id: (args && args.id) || 99 } });
+};
+apiStub.tasksRemove = (args) => {
+  taskRemoveCalls.push(args);
+  return Promise.resolve({ ok: true, code: 0, data: { removed: 1 } });
+};
 
 const sandbox = {
   console, setTimeout, clearTimeout, setInterval, clearInterval,
@@ -640,66 +676,127 @@ const F = (name) => sandbox[name];
   ok(!railTab('meeting'),
     '#4/v3.2 C07 反向钉：daily 缺省集不含会议标签（会议属 conference 场景，不日常常驻）');
   fire(railTab('todo'), 'click');
-  await sleep(30); // renderTodo 的异步 todoScan
+  await sleep(40); // renderTodo 的异步 tasksList
   const pane = elById('todo-pane');
   ok(elById('todo-pane').classList.contains('hidden') === false && railTab('todo').classList.contains('on') === true,
-    '#4 进视图 #todo-pane 显示 + 待办标签 .on（选中档跟 settings.sideTab 走）');
-  ok(pane.querySelectorAll('.todo-group-head').length === 2, '#4 按来源文档分组（a.md / b.md → 2 组）',
-    'groups=' + pane.querySelectorAll('.todo-group-head').length);
-  ok(pane.querySelectorAll('.todo-item').length === 3, '#4 3 条待办条目');
+    '#4 进视图 #todo-pane 显示 + 任务台标签 .on（选中档跟 settings.sideTab 走）');
+  // ★ 数据源换代：进来必须走 tasks:list（带 libraryId / scope=day / anchor=YYYY-MM-DD）
+  ok(taskListCalls.length === 1 && taskListCalls[0].libraryId === 'lib-1'
+    && taskListCalls[0].scope === 'day' && /^\d{4}-\d{2}-\d{2}$/.test(String(taskListCalls[0].anchor)),
+    '#4 ★★ 数据源已换：进视图走 tasks:list（libraryId + scope=day + anchor 日期）', JSON.stringify(taskListCalls[0] || {}));
+  ok(!apiCalls.some((c) => c.name === 'todoScan'),
+    '#4 ★★ 反向钉：任务工作台不再调 todoScan（老通道留着服务项目/会议/报告，但本视图一条都不许调）');
+  ok(pane.querySelectorAll('.todo-item').length === 3, '#4 3 条任务条目',
+    'items=' + pane.querySelectorAll('.todo-item').length);
+  ok(pane.querySelectorAll('.todo-group-head').length === 1, '#4 日档单桶（当天一个日期桶）',
+    'buckets=' + pane.querySelectorAll('.todo-group-head').length);
   ok(/2 未完成 · 1 已完成/.test(pane.querySelector('.todo-count').textContent),
-    '#4 顶部计数 n 未完成 · m 已完成', pane.querySelector('.todo-count').textContent);
+    '#4 顶部计数 n 未完成 · m 已完成（取主进程 counts，不是渲染层数的）', pane.querySelector('.todo-count').textContent);
   ok(pane.querySelector('.todo-count').getAttribute('aria-live') === 'polite', '#4 计数容器 aria-live=polite（勾选后播报）');
-  // 筛选
-  pane.querySelectorAll('.chip')[1].click(); // 待完成
-  await sleep(5);
-  ok(pane.querySelectorAll('.todo-item').length === 2 && !pane.querySelector('.todo-item.done'), '#4 筛选「待完成」只留未完成');
-  pane.querySelectorAll('.chip')[2].click(); // 已完成
-  await sleep(5);
+  // 五档：日 / 周 / 月 / 年 / 全部
+  const scopeChips = pane.querySelectorAll('.task-scope-chip');
+  ok(scopeChips.length === 5 && scopeChips[0].textContent === '日' && scopeChips[4].textContent === '全部',
+    '#4 ★ 五档齐（日 / 周 / 月 / 年 / 全部）', 'n=' + scopeChips.length);
+  const nBeforeScope = taskListCalls.length;
+  scopeChips[2].click(); // 月
+  await sleep(40);
+  ok(taskListCalls.length === nBeforeScope + 1 && taskListCalls[taskListCalls.length - 1].scope === 'month',
+    '#4 ★ 切月档 → **重取**（scope=month；切档不许拿旧数据糊弄）',
+    JSON.stringify(taskListCalls[taskListCalls.length - 1] || {}));
+  ok(pane.querySelectorAll('.todo-group-head').length === 2,
+    '#4 月档按日期分桶（10-21 / 10-22 → 2 桶）', 'buckets=' + pane.querySelectorAll('.todo-group-head').length);
+  // 状态筛选（下发给主进程）
+  const nBeforeState = taskListCalls.length;
+  pane.querySelectorAll('.task-state-chip')[1].click(); // 未完成
+  await sleep(40);
+  ok(taskListCalls.length === nBeforeState + 1 && taskListCalls[taskListCalls.length - 1].state === 'open',
+    '#4 ★ 筛选「未完成」→ state=open 下发给主进程（渲染层不自己筛）',
+    JSON.stringify(taskListCalls[taskListCalls.length - 1] || {}));
+  ok(pane.querySelectorAll('.todo-item').length === 2 && !pane.querySelector('.todo-item.done'), '#4 筛选「未完成」只留未完成');
+  pane.querySelectorAll('.task-state-chip')[2].click(); // 已完成
+  await sleep(40);
   ok(pane.querySelectorAll('.todo-item').length === 1 && pane.querySelector('.todo-item').classList.contains('done'), '#4 筛选「已完成」只留已完成');
-  pane.querySelectorAll('.chip')[0].click(); // 全部
-  await sleep(5);
-  ok(pane.querySelectorAll('.todo-item').length === 3, '#4 筛选「全部」复位');
+  pane.querySelectorAll('.task-state-chip')[0].click(); // 全部
+  await sleep(40);
+  ok(pane.querySelectorAll('.todo-item').length === 3 && taskListCalls[taskListCalls.length - 1].state === undefined,
+    '#4 筛选「全部」复位（all 档不下发 state 参数）');
   // 折叠（持久化）
   pane.querySelector('.todo-group-head').click();
-  await sleep(5);
-  ok(pane.querySelectorAll('.todo-group-body').length === 1, '#4 点组头折叠：该组 body 收起');
+  await sleep(10);
+  ok(pane.querySelectorAll('.todo-group-body').length === 1, '#4 点桶头折叠：该桶 body 收起');
   const collapsedHead = pane.querySelectorAll('.todo-group-head').find((h) => h.getAttribute('aria-expanded') === 'false');
-  ok(!!collapsedHead, '#4 折叠后组头 aria-expanded=false');
+  ok(!!collapsedHead, '#4 折叠后桶头 aria-expanded=false');
   await sleep(500);
-  ok(apiCalls.some((c) => c.name === 'setSettings' && c.args[0] && Array.isArray(c.args[0].todoCollapsedRels) && c.args[0].todoCollapsedRels.length === 1),
-    '#4 折叠态持久化（setSettings todoCollapsedRels）');
+  ok(apiCalls.some((c) => c.name === 'setSettings' && c.args[0] && Array.isArray(c.args[0].todoCollapsedRels) && c.args[0].todoCollapsedRels.length === 1
+    && /^\d{4}-\d{2}-\d{2}$/.test(String(c.args[0].todoCollapsedRels[0]))),
+    '#4 折叠态持久化（setSettings todoCollapsedRels，key = 日期桶）');
   collapsedHead.click();
-  await sleep(5);
+  await sleep(10);
   ok(pane.querySelectorAll('.todo-group-body').length === 2, '#4 再点展开：body 恢复');
   // roving tabindex + 键盘
   const focusables = pane.querySelectorAll('.todo-focusable');
-  ok(focusables.length === 5, '#4 roving 焦点集合 = 2 组头 + 3 条目', 'n=' + focusables.length);
+  ok(focusables.length === 5, '#4 roving 焦点集合 = 2 桶头 + 3 条目', 'n=' + focusables.length);
   ok(focusables[0].getAttribute('tabindex') === '0' && focusables[1].getAttribute('tabindex') === '-1', '#4 roving：仅首个 tabindex=0');
   sandbox.document.activeElement = focusables[0];
   fire(pane, 'keydown', { key: 'ArrowDown', target: focusables[0] });
-  ok(focusables[1].__focused === true && focusables[1].getAttribute('tabindex') === '0', '#4 ↑/↓ 在组头与条目间移动焦点');
-  todoToggleCalls.length = 0;
+  ok(focusables[1].__focused === true && focusables[1].getAttribute('tabindex') === '0', '#4 ↑/↓ 在桶头与条目间移动焦点');
+  taskToggleCalls.length = 0;
   fire(pane, 'keydown', { key: ' ', target: pane.querySelector('.todo-item') });
-  await sleep(30);
-  ok(todoToggleCalls.length === 1 && todoToggleCalls[0].done === true, '#4 Space 勾选 → todo:toggle(done=true)', JSON.stringify(todoToggleCalls[0] || {}));
-  // 闸三：dirty → askConfirm 先弹，未确认前不写盘
-  F('markDirty')();
-  todoToggleCalls.length = 0;
-  const aItem = pane.querySelectorAll('.todo-item').find((n) => n.dataset.rel === 'a.md');
-  ok(!!aItem, '#4 存在当前文档 a.md 的待办条目（闸三场景前置）');
-  fire(aItem, 'click', { target: aItem.querySelector('.todo-check') });
-  await sleep(30);
-  ok(elById('modal-mask').classList.contains('hidden') === false, '#4 闸三：rel=currentRel 且 dirty → 先弹 askConfirm，不静默写');
-  ok(todoToggleCalls.length === 0 && !apiCalls.some((c) => c.name === 'writeFile' && c.args[0] === 'a.md'),
-    '#4 闸三：未确认前既不写编辑器也不回写 checkbox');
-  elById('modal-ok').click(); // 保存并勾选
-  await sleep(50);
-  ok(apiCalls.some((c) => c.name === 'writeFile' && c.args[0] === 'a.md'), '#4 闸三：确认 → 先 save() 落盘编辑器内容');
-  ok(todoToggleCalls.length === 1 && todoToggleCalls[0].rel === 'a.md', '#4 闸三：保存成功后才回写 checkbox', JSON.stringify(todoToggleCalls[0] || {}));
-  // Esc → 回列表
-  fire(pane, 'keydown', { key: 'Escape', target: pane.querySelector('.todo-item') || pane });
+  await sleep(80);
+  ok(taskToggleCalls.length === 1 && taskToggleCalls[0].done === true && taskToggleCalls[0].id === 11,
+    '#4 Space 勾选 → tasks:toggle(done=true, 按 id)', JSON.stringify(taskToggleCalls[0] || {}));
+  // 勾选失败必须回滚视觉（乐观更新的另一半：看着勾上了其实没存是 P0 级误导）
+  taskToggleFail = true;
+  const backItem = pane.querySelectorAll('.todo-item').find((n) => n.getAttribute('aria-checked') === 'false');
+  ok(!!backItem, '#4 勾选失败场景前置：存在一条未勾选的条目');
+  fire(backItem, 'click', { target: backItem.querySelector('.todo-check') });
+  await sleep(80);
+  ok(backItem.getAttribute('aria-checked') === 'false' && !backItem.classList.contains('done'),
+    '#4 ★ 勾选失败 → 视觉回滚（aria-checked 回到 false，不骗用户）');
+  taskToggleFail = false;
+  // 新建任务（就地输入，不弹窗）
+  const newBtn = pane.querySelector('.task-new');
+  ok(!!newBtn && /新建任务/.test(newBtn.textContent), '#4 顶部有「+ 新建任务」入口');
+  newBtn.click();
   await sleep(10);
+  const composer = pane.querySelector('.task-composer');
+  ok(!!composer, '#4 点新建 → 就地展开输入行（不弹窗，不打断节奏）');
+  const composerInput = composer.querySelector('.task-composer-input');
+  composerInput.value = '新任务甲';
+  taskSaveCalls.length = 0;
+  fire(composerInput, 'keydown', { key: 'Enter' });
+  await sleep(80);
+  ok(taskSaveCalls.length === 1 && taskSaveCalls[0].title === '新任务甲'
+    && /^\d{4}-\d{2}-\d{2}$/.test(String(taskSaveCalls[0].dueDate)),
+    '#4 ★ 回车创建 → tasks:save(title + dueDate=当前锚点日)', JSON.stringify(taskSaveCalls[0] || {}));
+  // 就地改标题
+  const txtEl = pane.querySelector('.todo-text');
+  const txtRow = txtEl.parentNode;
+  fire(txtRow, 'click', { target: txtEl });
+  await sleep(10);
+  const editInput = pane.querySelector('.task-edit');
+  ok(!!editInput && editInput.value === txtEl.textContent, '#4 点标题 → 就地出现输入框（带原值）',
+    editInput ? editInput.value : '(无)');
+  editInput.value = '写周报（改）';
+  taskSaveCalls.length = 0;
+  fire(editInput, 'keydown', { key: 'Enter' });
+  await sleep(80);
+  ok(taskSaveCalls.length === 1 && taskSaveCalls[0].id === 11 && taskSaveCalls[0].title === '写周报（改）',
+    '#4 ★ 回车保存标题 → tasks:save(id + 新标题)', JSON.stringify(taskSaveCalls[0] || {}));
+  // 删除（二次确认）
+  const delBtn = pane.querySelector('.task-del');
+  ok(!!delBtn, '#4 条目有删除按钮');
+  fire(delBtn, 'click', { target: delBtn });
+  await sleep(20);
+  ok(elById('modal-mask').classList.contains('hidden') === false, '#4 ★ 删除先弹二次确认（不静默删）');
+  taskRemoveCalls.length = 0;
+  elById('modal-ok').click();
+  await sleep(80);
+  ok(taskRemoveCalls.length === 1 && taskRemoveCalls[0].id === 11,
+    '#4 ★ 确认后 tasks:remove(id)（硬删，不进回收站）', JSON.stringify(taskRemoveCalls[0] || {}));
+  // Esc → 回列表
+  fire(pane, 'keydown', { key: 'Escape', target: pane.querySelector('.todo-group-head') || pane });
+  await sleep(20);
   ok(elById('todo-pane').classList.contains('hidden') === true && elById('btn-view-list').classList.contains('active') === true,
     '#4 Esc → 固定回列表视图');
 

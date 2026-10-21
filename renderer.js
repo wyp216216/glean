@@ -11122,8 +11122,10 @@ function aiChatOpts() {
 // 无打开文档 → 通用问答（空上下文，结果只读）；readonly=true 时 aiAppendDiff 不出写入按钮。
 function aiScope() {
   if (view === 'todo') {
-    const lines = (todoItems || []).map((it) => (it.done ? '- [x] ' : '- [ ] ') + (it.text || ''));
-    return { text: lines.join('\n'), selected: false, readonly: true, label: '待办清单（只读）' };
+    // v3.3 批二（#15 B1-2）：任务工作台的数据源已换成 tasks 表，文本按「- [ ] 标题」序列化
+    //   （标题优先取 title，兼容历史条目里只有 text 的形态）。仍然只读 —— 结果不给写入路径。
+    const lines = (todoItems || []).map((it) => (it.done ? '- [x] ' : '- [ ] ') + (it.title || it.text || ''));
+    return { text: lines.join('\n'), selected: false, readonly: true, label: '任务清单（只读）' };
   }
   if (!currentRel) return { text: '', selected: false, readonly: true, label: '通用问答' };
   const raw = (isWritable() ? editorEl.value : currentRaw) || '';
@@ -20478,7 +20480,11 @@ const RAIL_TABS = [
   { id: 'diary', glyph: '\u2600', icon: 'sun', title: '日记（点击展开 / 收起侧栏）' },
   { id: 'note', glyph: '\u275D', icon: 'quote', title: '摘抄笔记（点击展开 / 收起侧栏）' },
   { id: 'meeting', glyph: '\u2630', icon: 'calendar', title: '会议周报（点击展开 / 收起侧栏）' },
-  { id: 'todo', glyph: '\u2611', icon: 'check-box', title: '待办事项（点击展开 / 收起侧栏）' },
+  // v3.3 批次二（V3.2 遗留 #15 / B1-2）：「待办事项」升级为「任务工作台」——
+  //   数据源从「扫 md 里的 - [ ]」换成 tasks 表（SQLite 独立存储），能力扩到
+  //   年月日视图 + 定时计划 + 完成情况分析。title 与既有 task（任务清单：跨计划文件的任务段）
+  //   必须能一眼分开，故这里点明「工作台」与三项能力。
+  { id: 'todo', glyph: '\u2611', icon: 'check-box', title: '任务工作台（年月日视图 + 定时计划 + SWOT 分析；点击展开 / 收起侧栏）' },
   // ★ 批 7c（REQ-2307）工作族三标签：紧跟 todo、ai 收尾（顺序即契约，_check_v3_rail11.js A2 钉住）。
   //   ★ 为什么 meetings 不复用既有 meeting（裁决 A）：meeting 是「四类内容视图」之一的文档类型
   //     （会议周报），而这里是**工作族聚合入口**（会议记录 + 行动项汇总）。两种语义挤一个 id，
@@ -20503,6 +20509,9 @@ const RAIL_TABS = [
 //   隐藏 = 渲染时过滤（railTabsForRender），绝不删数组项、绝不重赋值。
 // ★ 分层：纯函数（sceneRailTabIds / sceneSwitchTarget / sceneRailPreviewLine / sceneRailDiffSummary）
 //   与副作用（applyScene / buildScenePill / openScenePanel）分离 —— 纯函数可直接沙箱实跑（门禁 I 段）。
+// ★ v3.3 批二（#15 B1-2）：todo 的**短名保持「待办」不动** —— 它只是 rail / 场景预览行里的缩写
+//   （同「摘抄」之于摘抄笔记），完整语义由 RAIL_TABS 的 title「任务工作台（…）」承担；
+//   而场景预览行是 _check_v3_scene_switch.js 逐字钉的对外契约，为一个缩写去改那条字符串不划算。
 const RAIL_SHORT_LABELS = { docs: '文档', recent: '最近', search: '搜索', diary: '日记', note: '摘抄', meeting: '会议', todo: '待办', project: '项目', task: '任务', meetings: '会议台', ai: 'AI', studio: '创作' };
 // 场景胶囊短名（48px rail 内放不下全名；面板仍用 SCENE_DEFS 全名）
 const SCENE_SHORT_LABELS = { daily: '日常', collect: '素材', office: '办公', project: '项目', conference: '会议', write: '创作' };
@@ -23506,49 +23515,143 @@ function renderDiary() {
 }
 
 // ==================================================================
-// v2.8 #4 待办事项独立视图（规范五）
-// 现象：全库 `- [ ]` 待办散落在会议 / 日记 / 清单各处，没有聚合入口。
-// 根因：视图状态机只有 tree/list/diary 三档，缺跨文档聚合的第四档。
-// 修法：新增第四档视图 view='todo'（#todo-pane 与 #tree/#list 同级，阅读区不接管）。
-//   数据口径取「② 跨全库扫 checkbox 行」——主进程 todo:scan（按 libraryId + mtime 缓存）；
-//   本视图只管「看与勾」：勾选只回写状态位（todo:toggle，三道写闸），
-//   不改文字、不删行；内容改动一律回源文档打开（openTodoSource）。
+// v3.3 批次二（V3.2 遗留 #15 / B1-2）：任务工作台（重写原 v2.8 #4 待办视图）
+// 拍板（2026-10-21）：任务完全独立存 SQLite（tasks 表），**不碰 md**。
+//   故本视图数据源 = window.api.tasksList（任务表），不再扫文档里的 `- [ ]`；
+//   老库 md 里的 checkbox 不迁移、不展示（正文里仍能看到，但不再进工作台）。
+// ★ 与 todo:scan / todo:toggle 的关系：那两条通道**原样保留不动** —— 它们的出参仍被
+//   项目工作台 / 任务清单面板 / 会议工作台 / 报告骨架四处消费；本视图只是不再调用它们。
+// 五档：日 / 周 / 月 / 年 / 全部。时间窗与状态筛选**一律交给主进程**（scope + anchor + state），
+//   渲染层只做「按日期分桶」这类展示分组，不做统计口径的聚合。
+// 既有交互照旧：roving tabindex、面板内 Esc 回 list、外部变更后刷新（refresh → renderTodo(silent)）、
+//   折叠态（settings.todoCollapsedRels 的语义由「按来源文档 rel」改为「按日期桶」）。
 // ==================================================================
-let todoItems = [];      // 当前内存条目（渲染与回写共用）
-let todoScanSeq = 0;     // 异步渲染序号（竞态保护：过期扫描结果丢弃）
-let todoScanTipTimer = null;
+let todoItems = [];                       // 当前视野条目（渲染 + AI 作用域共用；保留 done / text 兼容字段）
+let taskCounts = { open: 0, done: 0 };    // 主进程给的整窗计数（不是渲染层自己数的）
+let taskSeq = 0;                          // 竞态序号：晚到的旧结果直接丢弃（快速切档必踩）
+let taskTipTimer = null;
 
-function todoFilterValue() {
-  const f = settings.todoFilter;
-  return f === 'open' || f === 'done' ? f : 'all';
+const TASK_SCOPES = [['day', '日'], ['week', '周'], ['month', '月'], ['year', '年'], ['all', '全部']];
+const TASK_STATES = [['all', '全部'], ['open', '未完成'], ['done', '已完成']];
+const TASK_PRI_LABELS = ['低', '普通', '高', '紧急'];
+const TASK_NODATE = '__nodate__';         // 无到期日的桶 key（折叠记忆也按它记）
+const TASK_WEEKDAY = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+
+function dayISO(d) {
+  const p2 = (n) => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate());
+}
+function parseISO(s) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s == null ? '' : s));
+  if (!m) return null;
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return isNaN(d.getTime()) ? null : d;
+}
+function taskScopeValue() {
+  const s = settings.taskScope;
+  return TASK_SCOPES.some((pair) => pair[0] === s) ? s : 'day';
+}
+function taskStateValue() {
+  const s = settings.taskState;
+  return s === 'open' || s === 'done' ? s : 'all';
+}
+function taskAnchorValue() {
+  return parseISO(settings.taskAnchor) ? String(settings.taskAnchor) : dayISO(new Date());
+}
+function taskScopeName(scope) {
+  return ({ day: '日', week: '周', month: '月', year: '年' })[scope] || '';
+}
+function shiftTaskAnchor(dir) {
+  const scope = taskScopeValue();
+  const d = parseISO(taskAnchorValue()) || new Date();
+  if (scope === 'day') d.setDate(d.getDate() + dir);
+  else if (scope === 'week') d.setDate(d.getDate() + 7 * dir);
+  else if (scope === 'month') d.setMonth(d.getMonth() + dir, 1);
+  else if (scope === 'year') d.setFullYear(d.getFullYear() + dir, 0, 1);
+  else return; // 全部档没有锚点概念
+  settings.taskAnchor = dayISO(d);
+  persist({ taskAnchor: settings.taskAnchor });
+  renderTodo(); // 时间窗在主进程算 → 必须重取，不能只重绘
+}
+function taskWindowLabel() {
+  const scope = taskScopeValue();
+  const d = parseISO(taskAnchorValue()) || new Date();
+  if (scope === 'day') return dayISO(d) + ' ' + TASK_WEEKDAY[d.getDay()];
+  if (scope === 'week') {
+    const dow = (d.getDay() + 6) % 7; // 周一起算（与主进程 windowOf 同口径）
+    const from = new Date(d.getFullYear(), d.getMonth(), d.getDate() - dow);
+    const to = new Date(from.getFullYear(), from.getMonth(), from.getDate() + 6);
+    return dayISO(from).slice(5) + ' ~ ' + dayISO(to).slice(5) + '（周一起算）';
+  }
+  if (scope === 'month') return d.getFullYear() + ' 年 ' + (d.getMonth() + 1) + ' 月';
+  if (scope === 'year') return d.getFullYear() + ' 年';
+  return '全部任务（不限时间窗）';
 }
 
-// 进视图全量扫：>100ms 出「正在扫描…」一行（量级小，不做骨架屏）；主进程 mtime 缓存让重扫近乎零成本
+// 进视图 / 切档 / 改筛选：一条通道把「时间窗 + 状态筛选」都交给主进程（不拉全库再自己筛）。
+// >220ms 才出「正在读取…」一行（本机 SQLite 毫秒级，提示只是防呆，不做骨架屏）。
 async function renderTodo(silent) {
   if (view !== 'todo') return;
-  if (!window.api || typeof window.api.todoScan !== 'function') return; // 无通道环境静默降级（探针）
-  const seq = ++todoScanSeq;
-  clearTimeout(todoScanTipTimer);
-  todoScanTipTimer = setTimeout(() => { if (seq === todoScanSeq && view === 'todo') showTodoScanning(); }, 100);
+  if (!window.api || typeof window.api.tasksList !== 'function') return; // 无通道环境静默降级（vm 探针）
+  const seq = ++taskSeq;
+  clearTimeout(taskTipTimer);
+  taskTipTimer = setTimeout(() => { if (seq === taskSeq && view === 'todo') showTodoScanning(); }, 220);
+  const args = { libraryId: activeLibId, scope: taskScopeValue(), anchor: taskAnchorValue() };
+  const st = taskStateValue();
+  if (st !== 'all') args.state = st; // all 不下发该参数（主进程按「不筛」处理）
   let res;
   try {
-    res = await window.api.todoScan({ libraryId: activeLibId });
+    res = await window.api.tasksList(args);
   } catch (e) {
-    clearTimeout(todoScanTipTimer);
-    if (seq !== todoScanSeq) return;
-    todoPaneEl.innerHTML = '';
-    todoPaneEl.appendChild(todoTip('待办扫描失败：' + (e && e.message ? e.message : e)));
+    clearTimeout(taskTipTimer);
+    if (seq !== taskSeq) return;
+    todoItems = [];
+    taskCounts = { open: 0, done: 0 };
+    paintTodo(silent === true, '读取任务失败：' + (e && e.message ? e.message : e));
     return;
   }
-  clearTimeout(todoScanTipTimer);
-  if (seq !== todoScanSeq) return; // 已被更新的渲染取代
-  todoItems = (res && res.items) || [];
-  paintTodo(silent === true, res);
+  clearTimeout(taskTipTimer);
+  if (seq !== taskSeq) return; // 已被更新的渲染取代（连点档位时常见）
+  if (!res || res.ok !== true) {
+    todoItems = [];
+    taskCounts = { open: 0, done: 0 };
+    paintTodo(silent === true, '读取任务失败：' + ((res && (res.message || res.error)) || '未知错误'));
+    return;
+  }
+  const data = res.data || {};
+  todoItems = (data.items || []).map(taskOf);
+  taskCounts = {
+    open: Number(data.counts && data.counts.open) || 0,
+    done: Number(data.counts && data.counts.done) || 0,
+  };
+  paintTodo(silent === true, null);
+}
+
+// 主进程任务对象 → 视图条目（字段名解耦：渲染层认 title / dueDate，不认 db 列名）
+function taskOf(it) {
+  const t = it || {};
+  const title = t.title == null ? '' : String(t.title);
+  const priority = Number(t.priority);
+  return {
+    id: Number(t.id) || 0,
+    title: title,
+    text: title, // aiScope / 历史取数口径的兼容字段（内容与 title 同源）
+    done: t.state === 'done',
+    state: t.state === 'done' ? 'done' : 'open',
+    note: t.note == null ? '' : String(t.note),
+    dueDate: t.dueDate || '',
+    dueTime: t.dueTime || '',
+    planAtMs: Number(t.planAtMs) || 0,
+    recurrence: t.recurrence || null,
+    priority: Number.isFinite(priority) ? Math.max(0, Math.min(3, priority)) : 1,
+    tags: Array.isArray(t.tags) ? t.tags : [],
+    createdAtMs: Number(t.createdAtMs) || 0,
+  };
 }
 
 function showTodoScanning() {
   todoPaneEl.innerHTML = '';
-  todoPaneEl.appendChild(todoTip('正在扫描全库待办…', 'todo-hint'));
+  todoPaneEl.appendChild(todoTip('正在读取任务…', 'todo-hint'));
 }
 
 function todoTip(text, cls) {
@@ -23558,94 +23661,279 @@ function todoTip(text, cls) {
   return tip;
 }
 
-function paintTodo(silent, res) {
+function paintTodo(silent, errText) {
   if (view !== 'todo') return;
   todoPaneEl.innerHTML = '';
-  const filter = todoFilterValue();
+  const scope = taskScopeValue();
+  const state = taskStateValue();
   const collapsed = new Set(Array.isArray(settings.todoCollapsedRels) ? settings.todoCollapsedRels : []);
 
-  const totalOpen = todoItems.filter((it) => !it.done).length;
-  const totalDone = todoItems.length - totalOpen;
+  // ---- 顶部（sticky）：五档 + 锚点导航 + 状态筛选 + 计数 + 新建 ----
+  todoPaneEl.appendChild(taskBarEl(scope, state));
 
-  // ---- 顶部筛选行（sticky）+ 计数（aria-live 播报） ----
-  const bar = document.createElement('div');
-  bar.className = 'todo-bar';
-  const chips = document.createElement('div');
-  chips.className = 'todo-chips';
-  [['all', '全部'], ['open', '待完成'], ['done', '已完成']].forEach(([key, label]) => {
-    const b = document.createElement('button');
-    b.className = 'chip' + (filter === key ? ' active' : '');
-    b.textContent = label;
-    b.addEventListener('click', () => {
-      if (todoFilterValue() === key) return;
-      settings.todoFilter = key;
-      persist({ todoFilter: key });
-      paintTodo(true, res); // 只切筛选：用内存条目重绘，不重扫
-    });
-    chips.appendChild(b);
-  });
-  bar.appendChild(chips);
-  const count = document.createElement('span');
-  count.className = 'todo-count';
-  count.setAttribute('aria-live', 'polite');
-  count.textContent = totalOpen + ' 未完成 · ' + totalDone + ' 已完成';
-  bar.appendChild(count);
-  todoPaneEl.appendChild(bar);
-
-  if (res && res.truncated) todoPaneEl.appendChild(todoTip('条目过多，仅显示前 ' + todoItems.length + ' 条', 'todo-hint'));
-
-  // ---- 全量分组（计数 / 组间排序用全量，显示按筛选裁剪） ----
-  const groups = new Map();
-  for (const it of todoItems) {
-    let g = groups.get(it.rel);
-    if (!g) { g = { rel: it.rel, fileTitle: it.fileTitle, items: [], openCount: 0 }; groups.set(it.rel, g); }
-    g.items.push(it);
-    if (!it.done) g.openCount++;
-  }
-  const shownGroups = [];
-  for (const g of groups.values()) {
-    const disp = g.items.filter((it) => filter === 'all' || (filter === 'open' ? !it.done : it.done));
-    if (!disp.length) continue;
-    disp.sort((a, b) => (a.done === b.done ? a.line - b.line : (a.done ? 1 : -1))); // 组内：未完成在前 + 行号升序
-    shownGroups.push({ g, disp });
-  }
-  if (!shownGroups.length) {
-    if (!todoItems.length) todoPaneEl.appendChild(todoTip('还没有待办。在任意文档里写一行 - [ ] 要做的事，就会出现在这里。'));
-    else if (filter === 'open') todoPaneEl.appendChild(todoTip('全部完成，今天很清爽 ☀'));
-    else if (filter === 'done') todoPaneEl.appendChild(todoTip('还没有已完成的待办。'));
-    else todoPaneEl.appendChild(todoTip('没有待办。'));
+  if (errText) {
+    todoPaneEl.appendChild(todoTip(errText, 'todo-hint'));
     applyTodoFocusables();
     return;
   }
-  // 组间：未完成数降序，全完成的组沉底
-  shownGroups.sort((a, b) => {
-    const af = a.g.openCount === 0 ? 1 : 0;
-    const bf = b.g.openCount === 0 ? 1 : 0;
-    if (af !== bf) return af - bf;
-    if (b.g.openCount !== a.g.openCount) return b.g.openCount - a.g.openCount;
-    return String(a.g.fileTitle || a.g.rel).localeCompare(String(b.g.fileTitle || b.g.rel), 'zh');
-  });
+  // 年档：先给 12 个月格（点格直接跳到该月档），下面是当月分桶列表的同年概览
+  if (scope === 'year') todoPaneEl.appendChild(taskYearGridEl());
 
+  const buckets = taskBuckets(todoItems, scope);
+  if (!buckets.length) {
+    todoPaneEl.appendChild(todoTip(taskEmptyText(scope, state)));
+    applyTodoFocusables();
+    return;
+  }
   const list = document.createElement('div');
   list.className = 'todo-list';
   list.setAttribute('role', 'list');
-  for (const { g, disp } of shownGroups) list.appendChild(todoGroupEl(g, disp, collapsed));
+  for (const b of buckets) list.appendChild(taskBucketEl(b, collapsed));
   todoPaneEl.appendChild(list);
   applyTodoFocusables();
-  applyTodoStagger(silent);
+  applyTodoStagger(silent === true);
 }
 
-function todoGroupEl(g, disp, collapsed) {
+// 顶部工具条：五档 / 锚点导航 / 状态筛选 / 计数 / 新建。
+// ★ 档位与筛选一变就**重取**（时间窗与状态过滤都在主进程的 SQL 里），不是重绘内存 —— 否则
+//   「切到月档还显示今天那几条」这种假象必现。
+function taskBarEl(scope, state) {
+  const bar = document.createElement('div');
+  bar.className = 'todo-bar';
+
+  const scopeRow = document.createElement('div');
+  scopeRow.className = 'todo-chips';
+  scopeRow.setAttribute('role', 'group');
+  scopeRow.setAttribute('aria-label', '时间范围（日 / 周 / 月 / 年 / 全部）');
+  TASK_SCOPES.forEach((pair) => {
+    const key = pair[0];
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'chip task-scope-chip' + (scope === key ? ' active' : '');
+    b.dataset.scope = key;
+    b.textContent = pair[1];
+    b.setAttribute('aria-pressed', scope === key ? 'true' : 'false');
+    b.addEventListener('click', () => {
+      if (taskScopeValue() === key) return;
+      settings.taskScope = key;
+      persist({ taskScope: key });
+      renderTodo();
+    });
+    scopeRow.appendChild(b);
+  });
+  bar.appendChild(scopeRow);
+
+  if (scope !== 'all') {
+    const nav = document.createElement('div');
+    nav.className = 'task-nav';
+    const unit = taskScopeName(scope);
+    nav.appendChild(taskNavBtn('‹', '上一' + unit, () => shiftTaskAnchor(-1)));
+    const label = document.createElement('span');
+    label.className = 'task-anchor';
+    label.setAttribute('aria-live', 'polite');
+    label.textContent = taskWindowLabel();
+    nav.appendChild(label);
+    nav.appendChild(taskNavBtn('›', '下一' + unit, () => shiftTaskAnchor(1)));
+    nav.appendChild(taskNavBtn('今天', '回到今天', () => {
+      settings.taskAnchor = dayISO(new Date());
+      persist({ taskAnchor: settings.taskAnchor });
+      renderTodo();
+    }));
+    bar.appendChild(nav);
+  }
+
+  const stateRow = document.createElement('div');
+  stateRow.className = 'todo-chips task-state-chips';
+  stateRow.setAttribute('role', 'group');
+  stateRow.setAttribute('aria-label', '状态筛选');
+  TASK_STATES.forEach((pair) => {
+    const key = pair[0];
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'chip task-state-chip' + (state === key ? ' active' : '');
+    b.dataset.state = key;
+    b.textContent = pair[1];
+    b.setAttribute('aria-pressed', state === key ? 'true' : 'false');
+    b.addEventListener('click', () => {
+      if (taskStateValue() === key) return;
+      settings.taskState = key;
+      persist({ taskState: key });
+      renderTodo(); // 状态筛选在主进程生效 → 计数才是真的
+    });
+    stateRow.appendChild(b);
+  });
+  bar.appendChild(stateRow);
+
+  const count = document.createElement('span');
+  count.className = 'todo-count';
+  count.setAttribute('aria-live', 'polite');
+  count.textContent = taskCounts.open + ' 未完成 · ' + taskCounts.done + ' 已完成';
+  bar.appendChild(count);
+
+  const add = document.createElement('button');
+  add.type = 'button';
+  add.className = 'task-new';
+  add.textContent = '+ 新建任务';
+  add.title = '在当前锚点日下新建一条任务';
+  add.addEventListener('click', (e) => { e.stopPropagation(); openTaskComposer(add); });
+  bar.appendChild(add);
+  return bar;
+}
+
+function taskNavBtn(text, label, fn) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'task-nav-btn';
+  b.textContent = text;
+  b.title = label;
+  b.setAttribute('aria-label', label);
+  b.addEventListener('click', fn);
+  return b;
+}
+
+// 分桶：纯展示分组（不做统计口径聚合）。日档单桶；其余按到期日；无到期日单独一桶沉底。
+function taskBuckets(items, scope) {
+  if (scope === 'day') {
+    return [{ key: taskAnchorValue(), label: taskWindowLabel(), items: items.slice() }];
+  }
+  const map = new Map();
+  for (const it of items) {
+    const k = it.dueDate || TASK_NODATE;
+    let b = map.get(k);
+    if (!b) { b = { key: k, label: '', items: [] }; map.set(k, b); }
+    b.items.push(it);
+  }
+  const out = [];
+  for (const b of map.values()) {
+    if (b.key === TASK_NODATE) continue; // 无日期沉底，最后再补
+    const d = parseISO(b.key);
+    b.label = b.key.slice(5) + (d ? ' ' + TASK_WEEKDAY[d.getDay()] : '');
+    out.push(b);
+  }
+  out.sort((x, y) => String(x.key).localeCompare(String(y.key)));
+  const noDate = map.get(TASK_NODATE);
+  if (noDate) { noDate.label = '未定日期'; out.push(noDate); }
+  return out;
+}
+
+// 年档 12 个月格：格内数字 = 该月 done/total（本视图条目的展示分组，不是统计口径的完成率）
+function taskYearGridEl() {
+  const anchor = parseISO(taskAnchorValue()) || new Date();
+  const y = anchor.getFullYear();
+  const grid = document.createElement('div');
+  grid.className = 'task-year-grid';
+  grid.setAttribute('role', 'group');
+  grid.setAttribute('aria-label', y + ' 年任务分布（点月度格进月档）');
+  const months = [];
+  for (let i = 0; i < 12; i++) months.push({ m: i + 1, done: 0, total: 0 });
+  for (const it of todoItems) {
+    const d = parseISO(it.dueDate);
+    if (!d || d.getFullYear() !== y) continue;
+    const cell = months[d.getMonth()];
+    cell.total++;
+    if (it.done) cell.done++;
+  }
+  for (const m of months) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'task-month' + (m.total > 0 && m.done === m.total ? ' all-done' : '');
+    b.dataset.month = String(m.m);
+    b.title = (m.m) + ' 月：完成 ' + m.done + ' / ' + m.total;
+    const nm = document.createElement('span');
+    nm.className = 'task-month-name';
+    nm.textContent = (m.m) + ' 月';
+    const rate = document.createElement('span');
+    rate.className = 'task-month-rate';
+    rate.textContent = m.total ? (m.done + '/' + m.total) : '—';
+    b.appendChild(nm);
+    b.appendChild(rate);
+    b.addEventListener('click', () => {
+      settings.taskScope = 'month';
+      settings.taskAnchor = y + '-' + String(m.m).padStart(2, '0') + '-01';
+      persist({ taskScope: 'month', taskAnchor: settings.taskAnchor });
+      renderTodo();
+    });
+    grid.appendChild(b);
+  }
+  return grid;
+}
+
+function taskEmptyText(scope, state) {
+  if (state === 'done') return '这个范围还没有已完成的任务。';
+  if (state === 'open') return '这个范围没有未完成的任务，清爽 ☀';
+  if (scope === 'all') return '还没有任务。点右上「+ 新建任务」写第一条。';
+  return '这个时间范围没有任务。点右上「+ 新建任务」加一条。';
+}
+
+// 新建：就地展开一行输入（新建任务是高频动作，弹窗会打断节奏）
+function openTaskComposer(addBtn) {
+  const bar = addBtn && addBtn.parentNode;
+  const existed = todoPaneEl.querySelector('.task-composer');
+  if (existed) {
+    const old = existed.querySelector('.task-composer-input');
+    if (old && old.focus) old.focus();
+    return;
+  }
+  const row = document.createElement('div');
+  row.className = 'task-composer';
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.className = 'task-composer-input';
+  input.placeholder = '任务标题（回车创建，Esc 取消）';
+  input.setAttribute('aria-label', '新建任务标题');
+  const okBtn = document.createElement('button');
+  okBtn.type = 'button';
+  okBtn.className = 'task-composer-ok';
+  okBtn.textContent = '创建';
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.className = 'task-composer-cancel';
+  cancel.textContent = '取消';
+  const close = () => { if (row.remove) row.remove(); };
+  const submit = async () => {
+    const title = String(input.value || '').trim();
+    if (!title) { if (input.focus) input.focus(); return; }
+    const dueDate = taskAnchorValue(); // 落在当前锚点日：建完立刻在本档看得见
+    let res;
+    try {
+      res = await window.api.tasksSave({ libraryId: activeLibId, title: title, dueDate: dueDate });
+    } catch (e) {
+      res = { ok: false, message: String(e && e.message ? e.message : e) };
+    }
+    if (!res || res.ok !== true) {
+      toast('新建任务失败：' + ((res && (res.message || res.error)) || 'IO'), true);
+      return;
+    }
+    close();
+    toast('已新建任务');
+    await renderTodo(true);
+  };
+  okBtn.addEventListener('click', (e) => { e.stopPropagation(); submit(); });
+  cancel.addEventListener('click', (e) => { e.stopPropagation(); close(); });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); submit(); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
+  });
+  row.appendChild(input);
+  row.appendChild(okBtn);
+  row.appendChild(cancel);
+  if (bar && bar.parentNode) bar.parentNode.insertBefore(row, bar.nextSibling);
+  else todoPaneEl.appendChild(row);
+  if (input.focus) input.focus();
+}
+
+// 日期桶（沿用 .todo-group 骨架：CSS 与交错入场/roving 都复用，只有「组」的语义从文档换成了日期）
+function taskBucketEl(b, collapsed) {
   const wrap = document.createElement('div');
   wrap.className = 'todo-group';
-  const isCollapsed = collapsed.has(g.rel);
+  const isCollapsed = collapsed.has(b.key);
 
   const head = document.createElement('div');
   head.className = 'todo-group-head todo-focusable';
   head.setAttribute('role', 'button');
   head.setAttribute('tabindex', '-1');
   head.setAttribute('aria-expanded', String(!isCollapsed));
-  head.dataset.rel = g.rel;
+  head.dataset.rel = b.key; // ★ 属性名沿用 rel（折叠记忆与既有取数口径按它记，改名只是换名词不换机制）
   const arrow = document.createElement('span');
   arrow.className = 'sec-arrow';
   arrow.setAttribute('aria-hidden', 'true');
@@ -23653,37 +23941,36 @@ function todoGroupEl(g, disp, collapsed) {
   head.appendChild(arrow);
   const title = document.createElement('span');
   title.className = 'todo-group-title';
-  title.textContent = g.fileTitle || g.rel;
-  title.title = g.rel;
+  title.textContent = b.label;
+  title.title = b.label;
   head.appendChild(title);
   const badge = document.createElement('span');
   badge.className = 'todo-group-badge';
-  badge.textContent = g.openCount ? String(g.openCount) : '✓';
+  const openN = b.items.filter((x) => !x.done).length;
+  badge.textContent = openN ? String(openN) : '✓';
   head.appendChild(badge);
-  head.addEventListener('click', (e) => { e.stopPropagation(); toggleTodoGroup(g.rel); });
+  head.addEventListener('click', (e) => { e.stopPropagation(); toggleTodoGroup(b.key); });
   wrap.appendChild(head);
 
   if (!isCollapsed) {
     const body = document.createElement('div');
     body.className = 'todo-group-body';
     body.setAttribute('role', 'list');
-    for (const it of disp) body.appendChild(todoItemEl(it));
+    for (const it of b.items) body.appendChild(taskItemEl(it));
     wrap.appendChild(body);
   }
   return wrap;
 }
 
-function todoItemEl(it) {
+function taskItemEl(it) {
   const row = document.createElement('div');
   row.className = 'todo-item todo-focusable' + (it.done ? ' done' : '');
   row.setAttribute('role', 'checkbox');
   row.setAttribute('aria-checked', it.done ? 'true' : 'false');
-  row.setAttribute('aria-label', it.text || '待办事项');
+  row.setAttribute('aria-label', (it.title || '任务') + (it.done ? '（已完成）' : ''));
   row.setAttribute('tabindex', '-1');
-  row.dataset.rel = it.rel;
-  row.dataset.line = String(it.line);
-  row.dataset.text = it.text == null ? '' : String(it.text);
-  row.dataset.mtime = String(it.mtime || 0);
+  row.dataset.id = String(it.id);
+  row.dataset.state = it.state;
 
   // 勾选框：自绘 18×18 + 外层 3px 内边距凑 ≥24px 点击热区（规范五 §4）
   const check = document.createElement('span');
@@ -23695,28 +23982,154 @@ function todoItemEl(it) {
   check.appendChild(box);
   row.appendChild(check);
 
+  // 优先级：0 低 / 1 普通 / 2 高 / 3 紧急；点一下升一档（3 → 0 循环），走 tasksSave 真落库
+  const pri = document.createElement('button');
+  pri.type = 'button';
+  pri.className = 'task-pri task-pri-' + it.priority;
+  pri.dataset.pri = String(it.priority);
+  pri.textContent = String(it.priority);
+  pri.title = '优先级：' + TASK_PRI_LABELS[it.priority] + '（点击切换）';
+  pri.setAttribute('aria-label', '优先级 ' + TASK_PRI_LABELS[it.priority] + '，点击切换');
+  pri.addEventListener('click', (e) => { e.stopPropagation(); cycleTaskPriority(it); });
+  row.appendChild(pri);
+
   const txt = document.createElement('span');
   txt.className = 'todo-text';
-  txt.textContent = it.text || '(空待办)';
+  txt.dataset.id = String(it.id);
+  txt.textContent = it.title || '(无标题)';
+  txt.title = '点击标题改，或按 F2 改标题';
   row.appendChild(txt);
 
-  const open = document.createElement('button');
-  open.type = 'button';
-  open.className = 'todo-open tadd';
-  open.title = '打开源文档并定位到该行';
-  open.setAttribute('aria-label', '打开源文档');
-  open.textContent = '↗';
-  open.addEventListener('click', (e) => { e.stopPropagation(); openTodoSource(it.rel, it.line); });
-  row.appendChild(open);
+  const meta = taskMetaEl(it);
+  if (meta) row.appendChild(meta);
 
-  // 行本体点击 = 打开源文档；点勾选框 = 勾选（规范五 §3/§4）；↗ 已自带 stopPropagation
+  const del = document.createElement('button');
+  del.type = 'button';
+  del.className = 'task-del';
+  del.textContent = '✕';
+  del.title = '删除任务（二次确认）';
+  del.setAttribute('aria-label', '删除任务');
+  del.addEventListener('click', (e) => { e.stopPropagation(); removeTask(it); });
+  row.appendChild(del);
+
+  // 行内分派：勾选框 = 勾选；标题文本 = 就地改标题；其余区域不响应（避免误触删除/勾选）
   row.addEventListener('click', (e) => {
     const t = e.target;
-    if (t && t.closest && t.closest('.todo-open')) return;
+    if (t && t.closest && t.closest('.task-del')) return;
+    if (t && t.closest && t.closest('.task-pri')) return;
     if (t && t.closest && t.closest('.todo-check')) { toggleTodoItem(row); return; }
-    openTodoSource(it.rel, it.line);
+    if (t && t.closest && t.closest('.todo-text')) startTaskTitleEdit(row, it);
   });
   return row;
+}
+
+// 条目元信息：到期时刻 / 定时计划 / 重复 / 标签（都没有就不占位）
+function taskMetaEl(it) {
+  const bits = [];
+  if (it.dueTime) bits.push(it.dueTime);
+  if (it.planAtMs > 0) {
+    const d = new Date(it.planAtMs);
+    if (!isNaN(d.getTime())) {
+      bits.push('⏰ ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'));
+    }
+  }
+  if (it.recurrence) bits.push('↻ 重复');
+  if (it.tags && it.tags.length) bits.push('#' + it.tags.join(' #'));
+  if (!bits.length) return null;
+  const meta = document.createElement('span');
+  meta.className = 'task-meta';
+  meta.textContent = bits.join(' · ');
+  return meta;
+}
+
+// 就地改标题：输入框顶替文本（回车/失焦保存，Esc 取消）—— 不弹窗、不跳页
+function startTaskTitleEdit(row, it) {
+  if (!row || !it) return;
+  if (row.querySelector('.task-edit')) return; // 已在编辑态
+  const txt = row.querySelector('.todo-text');
+  if (!txt) return;
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.className = 'task-edit';
+  input.value = it.title || '';
+  input.setAttribute('aria-label', '任务标题');
+  txt.classList.add('task-text-editing');
+  row.insertBefore(input, txt);
+  let closed = false;
+  const finish = async (save) => {
+    if (closed) return;
+    closed = true;
+    const next = String(input.value || '').trim();
+    if (input.remove) input.remove();
+    txt.classList.remove('task-text-editing');
+    if (!save || !next || next === it.title) return;
+    let res;
+    try {
+      res = await window.api.tasksSave({
+        libraryId: activeLibId, id: it.id, title: next,
+        dueDate: it.dueDate || null, dueTime: it.dueTime || null, priority: it.priority,
+        note: it.note || null, planAtMs: it.planAtMs || null,
+        recurrence: it.recurrence || null, tags: it.tags,
+      });
+    } catch (e) {
+      res = { ok: false, message: String(e && e.message ? e.message : e) };
+    }
+    if (!res || res.ok !== true) {
+      toast('改标题失败：' + ((res && (res.message || res.error)) || 'IO'), true);
+      return;
+    }
+    it.title = next;
+    it.text = next;
+    txt.textContent = next;
+    toast('已保存');
+  };
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); finish(true); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); }
+  });
+  input.addEventListener('blur', () => { finish(true); });
+  if (input.focus) input.focus();
+  if (input.select) input.select();
+}
+
+async function cycleTaskPriority(it) {
+  const next = ((Number(it.priority) || 0) + 1) % 4;
+  let res;
+  try {
+    res = await window.api.tasksSave({
+      libraryId: activeLibId, id: it.id, title: it.title,
+      dueDate: it.dueDate || null, dueTime: it.dueTime || null, priority: next,
+      note: it.note || null, planAtMs: it.planAtMs || null,
+      recurrence: it.recurrence || null, tags: it.tags,
+    });
+  } catch (e) {
+    res = { ok: false, message: String(e && e.message ? e.message : e) };
+  }
+  if (!res || res.ok !== true) {
+    toast('改优先级失败：' + ((res && (res.message || res.error)) || 'IO'), true);
+    return;
+  }
+  await renderTodo(true);
+}
+
+// 删除：二次确认（任务硬删、不进回收站，误点代价是「重建一条」）
+async function removeTask(it) {
+  if (!it || !it.id) return;
+  const choice = await askConfirm('删除任务',
+    '「' + (it.title || '未命名任务') + '」将被永久删除（不进回收站）。', '删除');
+  if (choice === null) return; // 取消 / 关弹层
+  let res;
+  try {
+    res = await window.api.tasksRemove({ libraryId: activeLibId, id: it.id });
+  } catch (e) {
+    res = { ok: false, message: String(e && e.message ? e.message : e) };
+  }
+  if (!res || res.ok !== true) {
+    toast('删除失败：' + ((res && (res.message || res.error)) || 'IO'), true);
+    return;
+  }
+  toast('已删除任务');
+  await renderTodo(true);
 }
 
 function applyTodoStagger(silent) {
@@ -23769,13 +24182,15 @@ function moveTodoFocus(dir) {
   if (nodes[ni].focus) nodes[ni].focus();
 }
 
-function toggleTodoGroup(rel) {
-  if (!rel) return;
+// 折叠态：key 从「来源文档 rel」改为「日期桶 key」（settings 键名保留 —— 老配置里存的是 rel，
+//   换语义后那些旧值匹配不到新 key，等价于「全部展开」，不需要迁移、也不会出错）
+function toggleTodoGroup(key) {
+  if (!key) return;
   const set = new Set(Array.isArray(settings.todoCollapsedRels) ? settings.todoCollapsedRels : []);
-  if (set.has(rel)) set.delete(rel); else set.add(rel);
+  if (set.has(key)) set.delete(key); else set.add(key);
   settings.todoCollapsedRels = Array.from(set);
   persist({ todoCollapsedRels: settings.todoCollapsedRels });
-  paintTodo(true, null); // 折叠只重绘内存条目，不重扫
+  paintTodo(true, null); // 折叠只重绘内存条目，不重取
 }
 
 // 面板级键盘：Esc 回列表 / ↑↓ roving / Space·Enter 勾选或折叠；
@@ -23785,8 +24200,24 @@ if (todoPaneEl) {
     if (view !== 'todo') return;
     const t = e.target;
     if (!t || !t.closest) return;
+    // ★ 输入框（就地改标题 / 新建任务）在面板里：空格与方向键属于输入框，不许被下面抢走
+    //   —— 少了这道守卫，标题里根本打不出空格（会被当成「勾选」）。
+    const tag = String(t.tagName || '').toLowerCase();
+    if (tag === 'input' || tag === 'textarea' || t.isContentEditable === true) return;
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setView('list'); return; }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); moveTodoFocus(e.key === 'ArrowDown' ? 1 : -1); return; }
+    // F2 = 就地改标题的键盘入口（鼠标点标题也能进；键盘用户不能只有鼠标一条路）
+    if (e.key === 'F2') {
+      const row = t.closest('.todo-item');
+      if (row) {
+        e.preventDefault();
+        e.stopPropagation();
+        const id = Number(row.dataset.id);
+        const rec = todoItems.find((x) => Number(x.id) === id) || null;
+        if (rec) startTaskTitleEdit(row, rec);
+        return;
+      }
+    }
     if (e.key === ' ' || e.key === 'Enter') {
       const item = t.closest('.todo-item');
       if (item) { e.preventDefault(); e.stopPropagation(); toggleTodoItem(item); return; }
@@ -23821,44 +24252,31 @@ function bounceTodoCheck(el) {
   check.addEventListener('animationend', () => check.classList.remove('anim-bounce'), { once: true });
 }
 
-// 勾选回写：闸三（dirty 协调）→ 乐观更新 → todo:toggle（主进程闸一/闸二）→ 失败回滚
+// 勾选：乐观更新 → tasksToggle → 失败回滚（照既有 todo 项的乐观/回滚模式，但那套的
+//   「闸三 dirty 协调 / LINE_MOVED 行号漂移」随 md 回写一起退役 —— 任务在 SQLite 里按 id 定位，
+//   不存在「行号漂移」这回事，也就不需要为勾选去保存编辑器）。
 async function toggleTodoItem(el) {
   if (!el) return;
-  const rel = el.dataset.rel;
-  const line = Number(el.dataset.line);
-  const text = el.dataset.text == null ? '' : el.dataset.text;
-  const mtime = Number(el.dataset.mtime) || 0;
+  const id = Number(el.dataset.id);
+  const rec = todoItems.find((it) => Number(it.id) === id) || null;
   const nextDone = el.getAttribute('aria-checked') !== 'true';
-
-  // 闸三：rel === currentRel 且有未保存改动 → 不静默写、也不直接拒；askConfirm + save（规范五 §3）
-  if (rel === currentRel && dirty) {
-    const choice = await askConfirm('有未保存的修改', '勾选需要改动这篇文档，先保存编辑器里的内容？', '保存并勾选');
-    if (choice === null) return; // 取消：回写不生效，视觉回弹（此处尚未乐观更新）
-    const saved = await save();
-    if (!saved) return;          // 保存失败：不回写
-  }
 
   setTodoItemVisual(el, nextDone); // 乐观更新（就地切 .done 类，不重绘面板 → opacity 过渡可原地播）
   bounceTodoCheck(el);             // v2.9 P4（块 C §C1）：勾选框弹跳（勾选框自身，不挂卡身）
 
   let res;
   try {
-    res = await window.api.todoToggle({ libraryId: activeLibId, rel, line, text, done: nextDone, mtime });
-  } catch (e2) {
-    res = { ok: false, error: String(e2 && e2.message ? e2.message : e2) };
+    res = await window.api.tasksToggle({ libraryId: activeLibId, id: id, done: nextDone });
+  } catch (e) {
+    res = { ok: false, message: String(e && e.message ? e.message : e) };
   }
-  if (!res || !res.ok) {
-    setTodoItemVisual(el, !nextDone); // 失败回滚
-    if (res && res.error === 'LINE_MOVED') {
-      toast('文件已变动，待办列表已刷新');
-      renderTodo(true); // 重扫该库（主进程已按 mtime 失效漂移文件缓存）
-    } else {
-      toast('勾选失败：' + ((res && res.error) || 'IO'), true);
-    }
+  if (!res || res.ok !== true) {
+    setTodoItemVisual(el, !nextDone); // 失败回滚：视觉必须回到真值，不能让用户以为勾上了
+    toast('更新失败：' + ((res && (res.message || res.error)) || 'IO'), true);
     return;
   }
 
-  // v2.9 P4（块 A §A2）：勾选**完成**（取消勾选不给）且回写成功 → 星屑内收；失败路径上方已 return
+  // v2.9 P4（块 A §A2）：勾选**完成**（取消勾选不给）且落库成功 → 星屑内收
   if (nextDone) {
     try {
       const r = el.getBoundingClientRect();
@@ -23866,52 +24284,20 @@ async function toggleTodoItem(el) {
     } catch (_) {}
   }
 
-  // 成功：同步内存（含主进程漂移补偿后的真实行号）
-  const realLine = res.line || line;
-  const rec = todoItems.find((it) => it.rel === rel && Number(it.line) === line && it.text === text);
-  if (rec) { rec.done = nextDone; rec.line = realLine; rec.mtime = res.mtime || mtime; }
-
-  // rel === currentRel：回写成功后重载该文档保持显示一致（滚动位置保留，参照 v2.8 #3 手法）
-  if (rel === currentRel && window.api && typeof window.api.readFile === 'function') {
-    const max = readerEl.scrollHeight - readerEl.clientHeight;
-    const ratio = max > 0 ? readerEl.scrollTop / max : 0;
-    const rr = await window.api.readFile(currentRel);
-    if (rr && rr.ok) {
-      currentRaw = rr.raw;
-      if (ratio > 0) settings.scroll[activeLibId + ':' + currentRel] = Math.round(ratio * 1000) / 1000;
-      await renderCurrent();
-    }
+  const data = (res && res.data) || {};
+  if (rec) {
+    rec.done = data.state ? data.state === 'done' : nextDone;
+    rec.state = rec.done ? 'done' : 'open';
+    rec.doneAtMs = Number(data.doneAtMs) || 0;
   }
-  // 重绘：按排序规则刷新（未完成在前 / 组间重排），焦点跟随原条目
-  paintTodo(true, null);
+  // 重取而不是就地重绘：计数（整窗）、分桶、以及「按状态筛选时这条该不该消失」都变了，
+  //   主进程是唯一真源，一次 IPC 换零口径分歧。
+  await renderTodo(true);
   let target = null;
   todoPaneEl.querySelectorAll('.todo-item').forEach((n) => {
-    if (!target && n.dataset.rel === rel && Number(n.dataset.line) === realLine) target = n;
+    if (!target && Number(n.dataset.id) === id) target = n;
   });
-  applyTodoFocusables(target);
-  if (target && target.focus) target.focus();
-}
-
-// 条目本体点击 / ↗：打开源文档并按行号占全文比例滚动到该行（规范五 §3）
-async function openTodoSource(rel, line) {
-  if (!rel) return;
-  if (rel === currentRel) { applyTodoScroll(rel, line); return; }
-  await openFile(rel);
-  if (currentRel === rel) applyTodoScroll(rel, line);
-}
-
-function applyTodoScroll(rel, line) {
-  if (currentRel !== rel) return;
-  const total = (currentRaw || '').split('\n').length || 1;
-  const ratio = Math.max(0, Math.min(1, (Number(line) - 1) / total));
-  const target = isWritable() ? editorEl : readerEl;
-  requestAnimationFrame(() => {
-    const max = target.scrollHeight - target.clientHeight;
-    if (max > 0) target.scrollTop = ratio * max;
-    const key = (isWritable() ? 'edit:' : '') + activeLibId + ':' + rel;
-    settings.scroll[key] = Math.round(ratio * 1000) / 1000;
-    persist({ scroll: settings.scroll });
-  });
+  if (target) { applyTodoFocusables(target); if (target.focus) target.focus(); }
 }
 
 // ---- wiki 链接：[[目标]] 点击跳转（主进程 marked 扩展渲染，此处解析库内文件） ----

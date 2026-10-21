@@ -1,16 +1,18 @@
 #!/usr/bin/env node
 /**
- * v3.3 批次二（V3.2 遗留 #15 / B1-1）门禁：任务工作台数据层
+ * v3.3 批次二（V3.2 遗留 #15）门禁：任务工作台
  *
- * 本批范围（规格 §六「分批」表 B1-1）：迁移 + tasks/index.js 5 通道 + 接线 + 门禁数据层段。
- * 视图段（renderTodo 重写 / 反向钉 todoScan）留 **B1-2**，本文件不越界断言。
+ * 覆盖两批（规格 §六「分批」表）：
+ *   B1-1 数据层：迁移 + tasks/index.js 5 通道 + 接线 + 闭集
+ *   B1-2 视图段：renderTodo 换数据源（零 todoScan 反向钉）/ 五档 / 设置三键 / 容器保留
  *
- * 六段判据：
+ * 判据分段：
  *   A 迁移 0003_tasks.sql：建表可重入 / 列齐（15 列逐列）/ 3 索引 / 版本推进 3 / **不搬数据**
  *   B 模块 tasks/index.js：5 通道齐 / ctx.db 注入 + 探活 / 四条错误码 / 零 require / 不写 stdout
  *   C 接线：main.js 注册点 + diag 数 + handle 计数 33 / build.files / diag 表的 MODS 与白名单
  *   D preload 五桥 + 三处 API_METHODS 闭集逐字一致
  *   E **真跑**：临时库（os.tmpdir）→ openDb 自动跑迁移 → 捕获 5 个 handler 真调 → 读回校验
+ *   G 视图段：renderTodo 零 todoScan / 五档 / 三动作三通道 / 容器保留 / 设置三键
  *   F hasTeeth：每条判据至少一处变异自证（pristine=true / mutated=false）
  *
  * ★ 为什么 E 段要「真跑」而不是只做字符串断言（与 _check_v32_query.js B 段同一理由）：
@@ -20,10 +22,13 @@
  *   ③ 规格验收标准就是「tasks:list 真跑返回空数组」，那必须真跑。
  *   E 段的临时库一律落 os.tmpdir()，跑完 reset + 删除，**不碰仓库、不碰用户库**。
  *
- * ★ 规格与实现的一处口径差（已上报）：规格 §二 的 SQL 块是 **15 列**，而 §五 写「13 列逐列断言」。
- *   以 SQL 块为准（它是可执行真源），本门禁按 15 列逐列钉；数字对不上的部分见交付回传。
+ * ★ 规格与实现的一处口径差（已上报并裁决：以 SQL 块为准）：规格 §二 的 SQL 块是 **15 列**，
+ *   而 §五 写「13 列逐列断言」——主理人 2026-10-21 确认是按 15 列，本门禁逐列钉 15 列。
  *
- * EOL 约定：readSrc() 归一换行（本门禁不切 renderer.js，故不进 _check_eol.js 的 renderer 分母）
+ * ★ 断言求值面：静态判据一律对 stripJs()/stripSql() 后的文本求值（注释里写到被测字符串不算数）。
+ *   ↑ 本轮踩过：断言里带 `// 注释` 尾巴会永远匹配不上（剥注释后那截没了）。
+ *
+ * EOL 约定：readSrc() 归一换行；本门禁从 B1-2 起读 renderer.js → 已进 _check_eol.js 的 renderer 分母（77）。
  */
 'use strict';
 const fs = require('fs');
@@ -421,8 +426,73 @@ hasTeeth('D2 变异：v28 闭集少写 tasksList → 三份闭集不再逐字一
     "'tasksSave', 'tasksRemove', 'tasksToggle', 'tasksStats'"));
 
 // ==========================================================================
+section('G. 视图段（B1-2）：renderTodo 换数据源 / 五档 / 设置三键 / 容器保留 / 零 todoScan');
+// ==========================================================================
+const REN = readSrc('renderer.js');
+const RENC = stripJs(REN);
+const IDXHTML = readSrc('index.html');
+{
+  const i = RENC.indexOf('async function renderTodo(silent) {');
+  const j = RENC.indexOf('\nfunction taskOf(', i);
+  const body = i >= 0 && j > i ? RENC.slice(i, j) : '';
+  ok(body.length > 200,
+    'G1 ★ renderTodo 函数体切片非空（切片失败 = 后面的反向钉全是假绿）', 'len=' + body.length);
+  ok(body.indexOf('todoScan') < 0,
+    'G2 ★★ renderTodo 函数体内**零** todoScan（md 扫描那套已整体下线；变异插回即红）');
+  ok(/window\.api\.tasksList\(args\)/.test(body) && /scope: taskScopeValue\(\)/.test(body)
+    && /anchor: taskAnchorValue\(\)/.test(body),
+    'G3 ★★ 数据源 = tasksList（scope + anchor 都取设置三键，时间窗交主进程算）');
+  hasTeeth('G2 变异：往 renderTodo 里插回 window.api.todoScan → 数据源又混回 md 扫描',
+    (s) => {
+      const a = stripJs(s).indexOf('async function renderTodo(silent) {');
+      const b = stripJs(s).indexOf('\nfunction taskOf(', a);
+      const bod = a >= 0 && b > a ? stripJs(s).slice(a, b) : '';
+      return bod.length > 200 && bod.indexOf('todoScan') < 0;
+    },
+    REN, repAll(REN, 'const args = { libraryId: activeLibId, scope: taskScopeValue(), anchor: taskAnchorValue() };',
+      'await window.api.todoScan({ libraryId: activeLibId });\n  const args = { libraryId: activeLibId, scope: taskScopeValue(), anchor: taskAnchorValue() };'));
+}
+ok((RENC.match(/window\.api\.todoScan\(/g) || []).length === 1,
+  'G4 ★★ 渲染层只剩 **1** 处 todoScan 调用（项目/会议/报告那一侧的共享入口）—— 任务工作台一处都不许有',
+  'n=' + (RENC.match(/window\.api\.todoScan\(/g) || []).length);
+ok(/const TASK_SCOPES = \[\['day', '日'\], \['week', '周'\], \['month', '月'\], \['year', '年'\], \['all', '全部'\]\];/.test(RENC),
+  'G5 ★★ 五档齐（日 / 周 / 月 / 年 / 全部，顺序即 UI 顺序）');
+hasTeeth('G5 变异：五档里删掉「年」→ 年档整档消失（只剩四档）',
+  (s) => /const TASK_SCOPES = \[\['day', '日'\], \['week', '周'\], \['month', '月'\], \['year', '年'\], \['all', '全部'\]\];/.test(stripJs(s)),
+  REN, repAll(REN, "['month', '月'], ['year', '年'], ['all', '全部']", "['month', '月'], ['all', '全部']"));
+ok(/const TASK_STATES = \[\['all', '全部'\], \['open', '未完成'\], \['done', '已完成'\]\];/.test(RENC),
+  'G6 ★ 状态筛选三档（全部 / 未完成 / 已完成）');
+ok(/window\.api\.tasksToggle\(\{ libraryId: activeLibId, id: id, done: nextDone \}\)/.test(RENC)
+  && /window\.api\.tasksRemove\(\{ libraryId: activeLibId, id: it\.id \}\)/.test(RENC)
+  && /window\.api\.tasksSave\(\{ libraryId: activeLibId, title: title, dueDate: dueDate \}\)/.test(RENC),
+  'G7 ★★ 条目三动作走三条通道：勾选 tasksToggle / 删除 tasksRemove / 新建 tasksSave（渲染层不直连 db）');
+// ★ 断言求值在 RENC（已剥注释）上 → 判据里不能带 `// 注释` 尾巴，否则永远匹配不上（本轮踩过）。
+ok(/askConfirm\('删除任务'/.test(RENC) && /setTodoItemVisual\(el, !nextDone\);/.test(RENC),
+  'G8 ★★ 删除二次确认 + 勾选失败回滚（破坏性动作与乐观更新各留一道防线）');
+ok(/if \(e\.key === 'F2'\)/.test(RENC) && /function startTaskTitleEdit\(row, it\)/.test(RENC),
+  'G8b ★ 改标题有键盘入口（F2；不许只留鼠标点击一条路）');
+ok(/id="todo-pane"/.test(IDXHTML) && /const todoPaneEl = el\('todo-pane'\)/.test(RENC),
+  'G9 ★★ 容器 #todo-pane 原样保留（不新增视图 / 不加 rail 槽位，波及面最小）');
+hasTeeth('G9 变异：把容器 id 改成 #task-pane → 既有 8 处 #todo-pane 断言与 el() 取点全断',
+  (s) => /id="todo-pane"/.test(s),
+  IDXHTML, repAll(IDXHTML, 'id="todo-pane"', 'id="task-pane"'));
+// 设置三键：主进程默认值是真源（渲染层只读它、不自己兜底成硬编码日期）
+ok(/taskScope: 'day',/.test(stripJs(MAIN)) && /taskState: 'all',/.test(stripJs(MAIN)) && /taskAnchor: '',/.test(stripJs(MAIN)),
+  'G10 ★★ 设置三键在主进程 defaults 里（taskScope / taskState / taskAnchor）');
+hasTeeth('G10 变异：删掉 taskScope 默认值 → 首启无档位，切档逻辑退化成兜底 day（用户选择存不住）',
+  (s) => /taskScope: 'day',/.test(stripJs(s)),
+  MAIN, repAll(MAIN, "taskScope: 'day',\n", ''));
+// ★ 两条「真 bug 修复」的有牙钉（lead 指定：不许只靠代码注释守着）
+hasTeeth('E16 变异：去掉 parseDay 的溢出回读校验 → 2026-13-40 被 Date 悄悄进位成合法日期写库',
+  (s) => /d\.getFullYear\(\) !== y \|\| d\.getMonth\(\) !== mo - 1 \|\| d\.getDate\(\) !== da/.test(stripJs(s)),
+  MOD, repAll(MOD, '  if (d.getFullYear() !== y || d.getMonth() !== mo - 1 || d.getDate() !== da) return null;\n', ''));
+hasTeeth('E17 变异：去掉 streak 的「未来日不参与」夹取 → to 传本月底时今天刚打卡也显示 streak=0',
+  (s) => /if \(todayD && dayOf\(toD\) > dayOf\(todayD\)\) cursor = todayD;/.test(stripJs(s)),
+  MOD, repAll(MOD, '    if (todayD && dayOf(toD) > dayOf(todayD)) cursor = todayD;\n', ''));
+
+// ==========================================================================
 console.log('\n============================================');
-console.log('  v3.3 REQ #15 B1-1 任务工作台数据层门禁：' + pass + ' 通过 / ' + fail + ' 失败');
+console.log('  v3.3 REQ #15 B1 任务工作台门禁（B1-1 数据层 + B1-2 视图段）：' + pass + ' 通过 / ' + fail + ' 失败');
 console.log('============================================');
 if (fail) {
   console.log('失败明细：');

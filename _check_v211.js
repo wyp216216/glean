@@ -318,8 +318,10 @@ function mkEl(id) {
     st.view = 'todo'; st.todoItems = [{ done: false, text: '甲' }, { done: true, text: '乙' }];
     const todoText = ['- [ ] 甲', '- [x] 乙'].join('\n');
     draw();
-    ok(scopeEl.textContent === '作用域：🔒 待办清单（只读） · ' + todoText.length + ' 字',
-      'R-B5/行为：切待办视图 → 清单文本（只读，v2.19 B8 §5.3 加 🔒）', scopeEl.textContent);
+    // v3.3 批二（V3.2 遗留 #15 / B1-2）重基线：待办视图改造成「任务工作台」（数据源 tasks:list），
+    //   作用域标签从「待办清单」改为「任务清单」；断言强度不变（仍是「清单文本 + 🔒 只读 + 字数」）。
+    ok(scopeEl.textContent === '作用域：🔒 任务清单（只读） · ' + todoText.length + ' 字',
+      'R-B5/行为：切任务工作台视图 → 清单文本（只读，v2.19 B8 §5.3 加 🔒）', scopeEl.textContent);
     st.view = 'tree'; st.currentRel = '';
     draw();
     ok(scopeEl.textContent === '作用域：🔒 通用问答（无文档上下文） · 0 字', 'R-B5/行为：无文档 → 通用问答（v2.19 B8 §5.3 加 🔒）', scopeEl.textContent);
