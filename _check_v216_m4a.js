@@ -66,7 +66,9 @@ ok(HNC.indexOf('id="now-title"') < 0, 'A3 ★ index.html 不再有 id="now-title
 ok(cnt(TB_LEFT, 'class="tb-sep"') === 1, 'A4 ★ .tb-left 内 .tb-sep 恰 1 个（第二个随三元素迁出）',
   'n=' + cnt(TB_LEFT, 'class="tb-sep"'));
 // 正向：左区仍含第一组的 6 件（迁出未误伤）
-['id="brand"', 'id="npin"', 'id="lib-select"', 'id="tb-sidebar-toggle"', 'id="mode-seg"'].forEach((m) => {
+// v3.2 REQ #9：`id="mode-seg"` 已整块迁出顶栏（→ #reader-wrap 的 #doc-toolbar），从本组摘除；
+//   其「仍在 HTML 里、且在 #doc-toolbar 内」由 _check_v216_topbar.js §5 与 _check_v32_b3.js C 段承接。
+['id="brand"', 'id="npin"', 'id="lib-select"', 'id="tb-sidebar-toggle"'].forEach((m) => {
   ok(TB_LEFT.indexOf(m) >= 0, 'A5 正向：.tb-left 仍含 ' + m);
 });
 hasTeeth('A1 无 btn-prev',

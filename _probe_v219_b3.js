@@ -92,6 +92,11 @@ async function main() {
   // P1. 静态 / 几何
   // =====================================================================
   log('\n--- P1. 三段控件静态 / 几何 ---');
+  // ★ v3.2 REQ #9：#mode-seg 已从顶栏搬进 #reader-wrap > #doc-toolbar，而工具条在「无文档 / 工作台 /
+  //   zen」时是 .hidden（display:none）—— 隐藏态量到的 rect 全是 0，几何断言会假红。
+  //   本段只验「控件自身几何」，故先强制显形（只动 class，不动业务状态；后续切档断言仍走真实路径）。
+  await ev("(function(){ var tb=document.getElementById('doc-toolbar'); if(tb) tb.classList.remove('hidden'); return 1; })()");
+  await sleep(120);
   const d0 = await ev("(function(){ var s=document.getElementById('mode-seg'); return s ? s.dataset.mode : '(no #mode-seg)'; })()");
   ok(['edit', 'preview', 'markdown'].indexOf(d0) >= 0, 'P1-0 #mode-seg 存在且 data-mode ∈ {edit,preview,markdown}', 'data-mode=' + d0);
   const btns = await ev("(function(){ return ['btn-mode-edit','btn-mode-preview','btn-mode-markdown','btn-mode-read'].map(function(i){return i+'='+!!document.getElementById(i);}).join(' '); })()");

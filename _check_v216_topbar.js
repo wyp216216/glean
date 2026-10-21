@@ -82,21 +82,30 @@ const RIGHT_SEG = REGION.slice(REGION.indexOf('<div class="tb-right">'));
 const LEFT_SEG = REGION.slice(REGION.indexOf('<div class="tb-left">'), REGION.indexOf('<div class="tb-mid">'));
 // ---- v2.16 M2-b2 具名判据（供 §1 断言 + §10 有牙自证共用同一真源）----
 const tbLeftSlice = (src) => { const reg = topbarRegion(src); return reg.slice(reg.indexOf('<div class="tb-left">'), reg.indexOf('<div class="tb-mid">')); };
-// 左区第一组「品牌→npin→竖线→库切换→＋库→移除→列表开关→mode-seg」**连续相邻**（跨度内不得插入其它具名元素）
+// 左区第一组「品牌→npin→竖线→库切换→＋库→移除→列表开关」**连续相邻**（跨度内不得插入其它具名元素）
 //   v2.16 M2-b2b：＋库/移除 自侧栏迁入（紧贴 #lib-select）后，本组由 6 项扩为 8 项。
+//   ★ v3.2 REQ #9：末项由 #mode-seg 改为 #tb-sidebar-toggle —— mode-seg 已整块搬去主区 #doc-toolbar。
 function leftFirstGroupContiguous(src) {
   const L = tbLeftSlice(src);
-  const iB = L.indexOf('id="brand"'), iM = L.indexOf('id="mode-seg"');
+  const END = 'id="tb-sidebar-toggle"';
+  const iB = L.indexOf('id="brand"'), iM = L.indexOf(END);
   if (iB < 0 || iM < 0 || iM < iB) return false;
-  const span = L.slice(iB, iM + 'id="mode-seg"'.length);
+  const span = L.slice(iB, iM + END.length);
   const marks = span.match(/id="[^"]+"|class="tb-sep"/g) || [];
   // v2.16 M2-b2b：＋库/移除 自侧栏迁入（紧贴 #lib-select）→ 由 6 项扩为 8 项。
-  const want = ['id="brand"', 'id="npin"', 'class="tb-sep"', 'id="lib-select"', 'id="btn-add-lib"', 'id="btn-remove-lib"', 'id="tb-sidebar-toggle"', 'id="mode-seg"'];
+  const want = ['id="brand"', 'id="npin"', 'class="tb-sep"', 'id="lib-select"', 'id="btn-add-lib"', 'id="btn-remove-lib"', 'id="tb-sidebar-toggle"'];
   return marks.length === want.length && want.every((w, i) => marks[i] === w);
 }
 function modeSegNotInRight(src) {
   const reg = topbarRegion(src);
   return reg.slice(reg.indexOf('<div class="tb-right">')).indexOf('id="mode-seg"') < 0;
+}
+// ★ v3.2 REQ #9：#mode-seg 不在 #topbar 任何一区（整块迁出顶栏），且落在 #reader-wrap 的 #doc-toolbar 内。
+function modeSegInDocToolbar(src) {
+  const reg = topbarRegion(src);
+  if (reg.indexOf('id="mode-seg"') >= 0) return false;
+  const rw = sliceBetween(src, '<main id="reader-wrap">', '<main id="reader">');
+  return rw.indexOf('id="doc-toolbar"') >= 0 && rw.indexOf('id="mode-seg"') >= 0;
 }
 function libSelectInLeftNotSidebar(src) {
   return tbLeftSlice(src).indexOf('id="lib-select"') >= 0
@@ -125,13 +134,15 @@ ok(cnt(REGION, 'class="tb-left"') === 1 && cnt(REGION, 'class="tb-mid"') === 1 &
   '1e 三区容器各恰 1 个（无重复/无残留）');
 // v2.16 M2-b2：左区重排为「设计稿第一组 + 遗留导航第二组」（设计稿 :665-680 / :1052 / :1058-1059）。
 // v2.16 M4-1a：第二组（#btn-prev/#btn-next/#now-title + 第二个 .tb-sep）已整体迁出 → 本断言收敛为第一组。
-ok(inOrder(LEFT_SEG, ['id="brand"', 'id="npin"', 'class="tb-sep"', 'id="lib-select"', 'id="tb-sidebar-toggle"', 'id="mode-seg"']),
-  '1f .tb-left 内部次序：brand → npin → tb-sep → lib-select → tb-sidebar-toggle → mode-seg');
+// ★ v3.2 REQ #9：#mode-seg 已整块迁出顶栏 → 本组末项回落 #tb-sidebar-toggle。
+//   改判更强：不但钉「左区次序」，还钉「mode-seg 不在 #topbar 任何一区 + 落在 #doc-toolbar 内」（1h3）。
+ok(inOrder(LEFT_SEG, ['id="brand"', 'id="npin"', 'class="tb-sep"', 'id="lib-select"', 'id="tb-sidebar-toggle"']),
+  '1f .tb-left 内部次序：brand → npin → tb-sep → lib-select → tb-sidebar-toggle（mode-seg 已迁出顶栏）');
 // v2.16 M4-1a：第二个 .tb-sep 随 #btn-prev/#btn-next/#now-title 一并迁出，本断言退役（前提消失）。
 //   覆盖：1d 已钉「左区含 .tb-sep」；新增门禁 _check_v216_m4a.js 用 cnt() 精确钉「.tb-left 内 .tb-sep 恰 1 个」。
 //（原断言：ok(LEFT_SEG.indexOf('id="mode-seg"') < LEFT_SEG.lastIndexOf('class="tb-sep"'), '1f1 第二组 .tb-sep 在 #mode-seg 之后（两组之间的分隔）');）
 ok(leftFirstGroupContiguous(H),
-  '★ 1f2 左区第一组连续相邻：brand→npin→tb-sep→lib-select→tb-sidebar-toggle→mode-seg（跨度内无其它具名元素插入）');
+  '★ 1f2 左区第一组连续相邻：brand→npin→tb-sep→lib-select→＋库→移除→tb-sidebar-toggle（跨度内无其它具名元素插入）');
 ok(libSelectInLeftNotSidebar(H), '★ 1f3 #lib-select 已在 .tb-left 内、且不在侧栏 #sidebar 内（真迁位）');
 ok(tbToggleInLeft(H), '1f4 #tb-sidebar-toggle 在 .tb-left 内');
 ok(npinInLeft(H), '1f5 #npin 在 .tb-left 内（品牌右侧计数徽标）');
@@ -144,7 +155,10 @@ ok(npinInLeft(H), '1f5 #npin 在 .tb-left 内（品牌右侧计数徽标）');
 //   退役以 §2 反向钉承接（顶栏不再有 #btn-ai-topbar），能力替身见 §2b。
 ok(inOrder(RIGHT_SEG, ['id="btn-new-file"', 'id="btn-preview"', 'id="btn-save"', 'id="btn-theme"', 'id="btn-more"', 'id="btn-topbar-fold"', 'id="topbar-tray"']),
   '1h .tb-right 内部次序：new-file → preview → save → theme → more → fold → tray（#mode-seg / #btn-ai-topbar 均已迁出/退役）');
-ok(modeSegNotInRight(H), '★ 1h2 #mode-seg 不在 .tb-right 内（已整块迁入 .tb-left）');
+ok(modeSegNotInRight(H), '★ 1h2 #mode-seg 不在 .tb-right 内（v3.2 REQ #9 起整块迁出顶栏，见 1h3）');
+// ★ v3.2 REQ #9 新增（比原 1h2 更强）：不但在右区没有，在**顶栏任何一区**都没有；且真的落在主区工具条里。
+ok(modeSegInDocToolbar(H),
+  '★ 1h3 v3.2 REQ #9：#mode-seg 已整块迁出 #topbar，落到 #reader-wrap > #doc-toolbar 内（三钮 + thumb 随块搬）');
 ok(/id="btn-export"[\s\S]*?<\/button>\s*<\/div>\s*<\/div>\s*<\/div>\s*$/.test(REGION),
   '1i #topbar-tray 是 .tb-right 的末子元素（结构收尾 = 三区闭合）');
 ok(REGION.indexOf('class="tb-cmd-ico"') >= 0 && REGION.indexOf('class="tb-cmd-text"') >= 0 && REGION.indexOf('class="tb-cmd-kbd"') >= 0,
@@ -205,7 +219,8 @@ ok(/id="btn-more"/.test(H) && /id="more-menu"/.test(H), '3 id="btn-more" + id="m
 ok(H.indexOf('id="more-menu"') >= 0 && REGION.indexOf('id="more-menu"') < 0, '3b #more-menu 仍在 #topbar 区间**外**（未误搬进顶栏）');
 ok(/id="btn-topbar-fold"/.test(H) && /fold-ico/.test(H), '4 id="btn-topbar-fold" + fold-ico 仍在');
 ok(/<button id="btn-topbar-fold"[^>]*>\s*<span class="fold-ico"/.test(H), '4b fold-ico 是 #btn-topbar-fold 的子元素');
-ok(/mode-seg/.test(H), '5 .mode-seg 仍在 HTML');
+// ★ v3.2 REQ #9：原判据只钉「还在 HTML 里」，搬完位置后已不足以防回归 → 改判「在 #doc-toolbar 内」。
+ok(modeSegInDocToolbar(H), '5 .mode-seg 仍在 HTML，且位置 = #reader-wrap > #doc-toolbar（v3.2 REQ #9 迁入主区）');
 ok(/body\.topbar-secondary-folded/.test(S), '5b CSS 仍有 body.topbar-secondary-folded（asar 门禁钉住）');
 
 // ============================================================================
@@ -491,6 +506,17 @@ hasTeeth('1f2 左区第一组连续相邻',
 hasTeeth('1h2 #mode-seg 不在 .tb-right 内',
   (src) => modeSegNotInRight(src),
   H, moveModeSegToRight(H));
+// ★ v3.2 REQ #9：1h3 的牙 —— 把 mode-seg 整块搬回 .tb-left（真正回到顶栏）必须翻红。
+hasTeeth('1h3 #mode-seg 在 #doc-toolbar 内（搬回顶栏即红）',
+  (src) => modeSegInDocToolbar(src),
+  H, (() => {
+    const i = H.indexOf('<div id="mode-seg"');
+    const j = H.indexOf('</div>', H.indexOf('<button id="btn-mode-markdown"')) + '</div>'.length;
+    const block = H.slice(H.lastIndexOf('\n', i) + 1, j);
+    const without = H.slice(0, H.lastIndexOf('\n', i) + 1) + H.slice(j);
+    const anchor = without.indexOf('<div class="tb-mid">');
+    return without.slice(0, anchor) + block + '\n      ' + without.slice(anchor);
+  })());
 hasTeeth('1f3 #lib-select 在 .tb-left 且不在侧栏',
   (src) => libSelectInLeftNotSidebar(src),
   H, moveLibSelectToSidebar(H));

@@ -1102,7 +1102,8 @@ body.topbar-secondary-folded #btn-topbar-fold .fold-ico { transform: scaleX(-1);
 /* ===== v2.16 M2-b2：顶栏左区（库切换 / 列表开关 / npin 计数）===== */
 /* 设计稿依据 docs/设计稿/v2.16 视觉重构（小张）.html：:665-680（主顶栏左区）/ :1052（分区）/
    :1058-1059（品牌后 1px 竖分隔再接库切换；.mode-seg 位置移入顶栏左区第一组）。
-   左区次序＝品牌 → #npin → .tb-sep → #lib-select → #tb-sidebar-toggle → #mode-seg → .tb-sep → 导航。
+   左区次序＝品牌 → #npin → .tb-sep → #lib-select → (＋库 / 移除) → #tb-sidebar-toggle。
+   ★ v3.2 REQ #9：#mode-seg 已整块迁出顶栏 → 落到 #reader-wrap 内的 #doc-toolbar（主区工具条）。
    纪律：零字面色值（全走 --bg/--panel/--line/--text/--text-dim/--accent/--accent-soft）；
    字号只用既有 10/11/12/13/15 档；顶栏高度不变（不设纵向 padding）。 */
 
@@ -3915,6 +3916,25 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   pointer-events: none;
 }
 .list-indicator.no-anim { transition: none; }
+
+/* ===== v3.2 REQ #9（需求 #9）：文档工具条 —— 模式三档自主区之外的顶栏搬进 #reader-wrap ===== */
+/* 为什么是 #reader-wrap 的直系子项而不是塞进 #reader：*/
+/*   #reader 是 overflow-y:auto 的滚动容器，工具条放进去会跟着正文一起滚走；#reader-wrap 是 */
+/*   flex column，本行 flex:none 占一行、#reader flex:1 吃剩余高度 → 结构上就不会滚。 */
+/* ★ 这是「预览态三钮不可达」的结构性修复：body.reader-clean 下 #topbar 整条 max-height:0 +
+   visibility:hidden，而工具条在主区，阅读态照样能切档（不必先唤出 zen-bar）。 */
+/* 零字面色值：本行不设 color/background，全部继承既有 token（正文容器底色与文字色）。 */
+.doc-toolbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 6px 14px 2px;
+}
+/* 阅读态零 chrome 下把工具条压薄一点（不抢正文注意力，但仍可达 —— 需求 #9 的硬要求） */
+body.reader-clean .doc-toolbar { padding: 4px 14px 0; opacity: .72; }
+body.reader-clean .doc-toolbar:hover { opacity: 1; }
 
 /* ---- B8 阅读/编辑分段滑块（§15.4，修正 #7：thumb 用 var(--bg) 非白色）---- */
 .mode-seg {

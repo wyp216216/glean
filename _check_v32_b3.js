@@ -169,6 +169,65 @@ section('B. REQ-C02（#8）预览态 AI 栏会话级自动折叠');
 }
 
 // ===========================================================================
+section('C. REQ-C03（#9）mode-seg 整块迁入主区文档工具条');
+// ---- 原状（真源 S9）：#mode-seg 在 .tb-left；预览态 body.reader-clean 下 #topbar 整条
+//      max-height:0 + visibility:hidden → 三钮在预览态**实际不可达**（唯一出口是 #zen-bar）。
+// ---- 新契约：整块（含三钮 id 与 .mode-thumb）物理迁入 #reader-wrap > #doc-toolbar；
+//      无文档 / 工作台五视图 / zen 态隐藏；其余（含预览态）显示 → 缺陷由结构本身修掉。
+// ===========================================================================
+{
+  // C1 物理位置：#doc-toolbar 是 #reader-wrap 的直系子项，且在 #reader 之前（flex column 首行）
+  const rw = regionRaw(H, '<main id="reader-wrap">', '<main id="reader">');
+  ok(rw.indexOf('id="doc-toolbar"') >= 0,
+    '★ #doc-toolbar 在 #reader-wrap 内、#reader 之前（flex column 首行：工具条 flex:none + #reader flex:1）');
+  ok(rw.indexOf('id="mode-seg"') >= 0 && rw.indexOf('id="mode-seg"') > rw.indexOf('id="doc-toolbar"'),
+    '★ #mode-seg 整块落在 #doc-toolbar 之内（不是散落成兄弟节点）');
+  // C2 顶栏已无三档（含任何一区）—— 必须在**剥 HTML 注释**后判：注释里提到旧位置不等于元素还在
+  const hNoCmt = H.replace(/<!--[\s\S]*?-->/g, '');
+  ok(regionRaw(hNoCmt, '<div id="topbar"', '<div id="shell-row"').indexOf('id="mode-seg"') < 0,
+    '★ #topbar 内已无 #mode-seg（剥注释后判，不是复制双份：DOM 只有一处）');
+  ok((H.match(/id="mode-seg"/g) || []).length === 1,
+    'DOM 里 #mode-seg 恰 1 份（双份会造成状态双源：syncModeSeg 只认 modeSegEl 一个引用）');
+  // C3 三钮 id / thumb 随块搬（id 不变 → renderer 零改动）
+  ['btn-mode-edit', 'btn-mode-preview', 'btn-mode-markdown'].forEach((id) => {
+    ok(rw.indexOf('id="' + id + '"') >= 0, '#doc-toolbar 内含 ' + id + '（id 未改名 → syncModeSeg / 事件绑定零改动）');
+  });
+  ok(/class="mode-thumb"/.test(rw), '.mode-thumb 滑块随块搬入工具条（三档滑动体的几何参照仍是 .mode-seg）');
+  // C4 显隐判据：无文档 / 工作台五视图 / zen 三条件齐备
+  const sync = region(R, 'function syncDocToolbar()', 'let modeInFlight');
+  ok(/!currentRel \|\| zenActive\(\) \|\| DOC_TOOLBAR_HIDE_VIEWS\.indexOf\(view\) >= 0/.test(sync),
+    '★ 隐藏判据三条件齐备：无文档 / zen 态 / 工作台族视图');
+  ok(/const DOC_TOOLBAR_HIDE_VIEWS = \['outline', 'cardwall', 'rel', 'writing', 'studio'\];/.test(R),
+    '工作台五视图清单与 setView 的 side-tools 隐藏集合同源（大纲 / 卡片墙 / 关系图 / 写作台 / 创作工作台）');
+  // C5 调用点：updateOverview 顶部（视图/模式/开关文档/zen 全过它）+ refresh（删除文档等不经过 updateOverview 的路径）
+  const uo = region(R, 'function updateOverview()', '// §E8 生命周期');
+  ok(uo.indexOf('syncDocToolbar();') >= 0
+    && uo.indexOf('syncDocToolbar();') < uo.indexOf('if (!overviewEl) return;'),
+    '★ updateOverview 顶部调用（在早退之前：overviewEl 缺失时工具条也要判）');
+  ok(/syncDocToolbar\(\);\s*\n\s*renderTypeOps\(\);/.test(R),
+    'refresh() 内也补一次（删除当前文档 / 切库 / 外部变更不经过 updateOverview）');
+  // C6 预览态可达（结构层）：reader-clean 收的是 #topbar，工具条不在其中 → 天然可达；CSS 还给了可见性兜底
+  const css = S;
+  ok(/body\.reader-clean #topbar \{[\s\S]{0,200}?visibility: hidden;/.test(css),
+    '前提仍在：body.reader-clean 把 #topbar 整条收掉（这正是原缺陷的根因）');
+  ok(/body\.reader-clean \.doc-toolbar \{[^}]*padding:/.test(css) && !/body\.reader-clean \.doc-toolbar \{[^}]*display: none/.test(css),
+    '★ 阅读态零 chrome 下工具条**不被隐藏**（只压薄 + 降透明度，悬停恢复）→ 三钮在预览态可达');
+  ok(/\.doc-toolbar \{[\s\S]{0,160}?flex: none;/.test(css),
+    '.doc-toolbar flex:none（不参与伸缩；#reader flex:1 吃剩余高度，故正文不被挤变形）');
+
+  // ---- 有牙自证 ----
+  hasTeeth('工具条隐藏判据需三条件齐（删掉 zen 一支即红）',
+    (src) => /!currentRel \|\| zenActive\(\) \|\| DOC_TOOLBAR_HIDE_VIEWS\.indexOf\(view\) >= 0/.test(src),
+    sync, repAll(sync, 'zenActive() || ', ''));
+  hasTeeth('mode-seg 单份（复制一份到顶栏即红）',
+    (src) => (src.match(/id="mode-seg"/g) || []).length === 1 && regionRaw(src, '<main id="reader-wrap">', '<main id="reader">').indexOf('id="doc-toolbar"') >= 0,
+    H, H.replace('<div class="tb-mid">', '<div id="mode-seg" class="mode-seg"></div>\n    <div class="tb-mid">'));
+  hasTeeth('阅读态不得隐藏工具条（写成 display:none 即红）',
+    (src) => /body\.reader-clean \.doc-toolbar \{[^}]*padding:/.test(src) && !/body\.reader-clean \.doc-toolbar \{[^}]*display: none/.test(src),
+    css, repAll(css, 'body.reader-clean .doc-toolbar { padding: 4px 14px 0; opacity: .72; }', 'body.reader-clean .doc-toolbar { display: none; }'));
+}
+
+// ===========================================================================
 section('E. REQ-C05（#13）rail ✦ 改 expanded ↔ rail 真 toggle');
 // ---- 原状（真源 S13）：两个钮不同屏、各单向 —— expanded 只有 #ai-collapse（→ rail），
 //      rail 只有 ✦（#ai-rail-ai）/ »（#ai-expand）（→ expanded）。同一件事两套语义两个元素。

@@ -103,10 +103,11 @@ function diskSidebarLevel() { try { return JSON.parse(fs.readFileSync(SETTINGS_J
   const zones = JSON.parse(await ev("JSON.stringify({l:!!document.querySelector('#topbar > .tb-left'), m:!!document.querySelector('#topbar > .tb-mid'), r:!!document.querySelector('#topbar > .tb-right'), direct:document.getElementById('topbar').children.length})"));
   ok(zones.l && zones.m && zones.r, 'A1 .tb-left / .tb-mid / .tb-right 三区都是 #topbar 的直接子元素');
   ok(zones.direct === 3, 'A2 #topbar 直接子元素恰 3 个（三区化，无残留散元素）', 'n=' + zones.direct);
-  // v2.16 M2-b2：左区新元素齐备 + DOM 次序（brand→npin→lib-select→tb-sidebar-toggle→mode-seg）
-  const lz = JSON.parse(await ev("(function(){var l=document.querySelector('#topbar > .tb-left');var ids=['npin','lib-select','tb-sidebar-toggle','mode-seg'];var present=ids.map(function(id){var e=document.getElementById(id);return !!e && l.contains(e);});var ord=[];for(var i=0;i<ids.length-1;i++){ord.push(!!(document.getElementById(ids[i]).compareDocumentPosition(document.getElementById(ids[i+1])) & Node.DOCUMENT_POSITION_FOLLOWING));}var bf=!!(document.getElementById('brand').compareDocumentPosition(document.getElementById('npin')) & Node.DOCUMENT_POSITION_FOLLOWING);return JSON.stringify({present:present,ordered:ord.every(function(x){return x;}),brandFirst:bf,leftW:Math.round(l.getBoundingClientRect().width)});})()"));
-  ok(lz.present.every(function (x) { return x; }), 'A7 ★ 顶栏左区含 #npin / #lib-select / #tb-sidebar-toggle / #mode-seg（4 件齐备且都在 .tb-left 内）', J(lz.present));
-  ok(lz.brandFirst && lz.ordered, 'A8 ★ 左区 DOM 次序 brand→npin→lib-select→tb-sidebar-toggle→mode-seg', 'ordered=' + lz.ordered + ' leftW=' + lz.leftW);
+  // v2.16 M2-b2：左区新元素齐备 + DOM 次序（brand→npin→lib-select→tb-sidebar-toggle）
+  // ★ v3.2 REQ #9：#mode-seg 已整块迁出顶栏 → 从本组摘除，改在 A13 钉它的新家与新几何。
+  const lz = JSON.parse(await ev("(function(){var l=document.querySelector('#topbar > .tb-left');var ids=['npin','lib-select','tb-sidebar-toggle'];var present=ids.map(function(id){var e=document.getElementById(id);return !!e && l.contains(e);});var ord=[];for(var i=0;i<ids.length-1;i++){ord.push(!!(document.getElementById(ids[i]).compareDocumentPosition(document.getElementById(ids[i+1])) & Node.DOCUMENT_POSITION_FOLLOWING));}var bf=!!(document.getElementById('brand').compareDocumentPosition(document.getElementById('npin')) & Node.DOCUMENT_POSITION_FOLLOWING);return JSON.stringify({present:present,ordered:ord.every(function(x){return x;}),brandFirst:bf,leftW:Math.round(l.getBoundingClientRect().width)});})()"));
+  ok(lz.present.every(function (x) { return x; }), 'A7 ★ 顶栏左区含 #npin / #lib-select / #tb-sidebar-toggle（3 件齐备且都在 .tb-left 内；mode-seg 已迁出）', J(lz.present));
+  ok(lz.brandFirst && lz.ordered, 'A8 ★ 左区 DOM 次序 brand→npin→lib-select→tb-sidebar-toggle', 'ordered=' + lz.ordered + ' leftW=' + lz.leftW);
   const li = JSON.parse(await ev("(function(){var s=document.getElementById('lib-select');var t=document.getElementById('tb-sidebar-toggle');var n=document.getElementById('npin');var d=document.getElementById('dir-text');return JSON.stringify({selVis:s.offsetParent!==null,selOpts:s.options.length,togVis:t.offsetParent!==null,npin:n.textContent,dir:d.textContent,flat:String(typeof flatFiles!=='undefined'?flatFiles.length:'?')});})()"));
   ok(li.selVis === true, 'A9 #lib-select 在顶栏左区可见（offsetParent≠null）');
   ok(li.togVis === true, 'A10 #tb-sidebar-toggle 可见（常驻入口）');
@@ -114,8 +115,18 @@ function diskSidebarLevel() { try { return JSON.parse(fs.readFileSync(SETTINGS_J
     'A11 ★ #npin 文本 === 当前库文档总数 flatFiles.length（无库时回落 —，与 #dir-text 同源）',
     'npin=' + li.npin + ' flat=' + li.flat + ' dir=' + J(li.dir));
   ok(li.selOpts >= 1, 'A12 ★ #lib-select 已填充库选项（迁位后 loadLibraries 仍生效）', 'options.length=' + li.selOpts);
-  ok(await ev("document.getElementById('mode-seg').parentElement.classList.contains('tb-left')") === true,
-    'A13 ★ #mode-seg 父容器是 .tb-left（整块迁入左区）');
+  // ★ v3.2 REQ #9：mode-seg 新家 = #reader-wrap > #doc-toolbar；并实测「搬到主区后仍量得到尺寸」
+  //   （几何探针的意义：静态门禁只能证明位置对，证明不了它在 flex column 里没被压成 0 高）。
+  const seg = JSON.parse(await ev("(function(){var tb=document.getElementById('doc-toolbar');var s=document.getElementById('mode-seg');var rw=document.getElementById('reader-wrap');if(!tb||!s)return JSON.stringify({ok:false});tb.classList.remove('hidden');var r=s.getBoundingClientRect();var rt=tb.getBoundingClientRect();return JSON.stringify({ok:true,parentIsToolbar:s.parentElement===tb,tbParentIsRw:tb.parentElement===rw,inTopbar:!!document.querySelector('#topbar #mode-seg'),w:Math.round(r.width),h:Math.round(r.height),tbH:Math.round(rt.height),btns:s.querySelectorAll('button').length,thumb:!!s.querySelector('.mode-thumb')});})()"));
+  ok(seg.ok === true && seg.parentIsToolbar === true,
+    'A13 ★ v3.2 REQ #9：#mode-seg 的父容器是 #doc-toolbar（整块迁入主区，不再是 .tb-left）', JSON.stringify(seg));
+  ok(seg.tbParentIsRw === true && seg.inTopbar === false,
+    'A13b ★ #doc-toolbar 是 #reader-wrap 的直系子项、且 #topbar 内已无 #mode-seg（DOM 单份，非复制）');
+  ok(seg.btns === 3 && seg.thumb === true, 'A13c 三钮 + .mode-thumb 随块搬入（结构完整）',
+    'btns=' + seg.btns + ' thumb=' + seg.thumb);
+  ok(seg.w >= 150 && seg.h >= 20 && seg.tbH >= 20 && seg.tbH <= 60,
+    'A13d ★ 新家几何：mode-seg 宽≥150px / 高≥20px，工具条高 20–60px（flex column 内没被压成 0 高）',
+    'w=' + seg.w + ' h=' + seg.h + ' toolbarH=' + seg.tbH);
   // ★ 先压到**产品默认态**（settings.topbarCompact 默认 true → 次级托盘收起），使 A 段测量可复现
   await ev("settings.topbarCompact = true; applyTopbarCompact(); 1");
   await sleep(150);

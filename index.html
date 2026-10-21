@@ -51,13 +51,12 @@
       <button id="btn-remove-lib" class="tb-lib-btn" title="从列表移除当前库（不删磁盘文件）">移除</button>
       <!-- v2.16 M2-b2：列表开关（设计稿 .tb-ic「☰」）→ 点击复用 toggleSidebar()（renderer.js:11243），不复制逻辑 -->
       <button id="tb-sidebar-toggle" class="tb-ic" title="侧栏 三档切换（Ctrl+\）" aria-label="侧栏 三档切换">☰</button>
-      <!-- v2.16 M2-b2：mode-seg 整块自 .tb-right 迁入左区第一组（设计稿 :1059「位置移入顶栏左区」），内部一字未动 -->
-      <div id="mode-seg" class="mode-seg" data-mode="preview" role="group" aria-label="编辑 / 预览 / Markdown 视图切换">
-        <span class="mode-thumb"></span>
-        <button id="btn-mode-edit" class="mode-opt" title="编辑视图（Ctrl+E）">编辑</button>
-        <button id="btn-mode-preview" class="mode-opt active" title="预览视图">预览</button>
-        <button id="btn-mode-markdown" class="mode-opt" title="Markdown 视图（Ctrl+E 循环）">Markdown</button>
-      </div>
+      <!-- v3.2 REQ #9（需求 #9）：#mode-seg 整块（含三钮 id 与 .mode-thumb）自 .tb-left **物理迁入**
+           #reader-wrap 内的文档工具条（见下 #doc-toolbar）。理由：需求原文是「移动到」，且
+           预览态（body.reader-clean）下 #topbar 整条 max-height:0/visibility:hidden —— 三钮
+           原本在预览态**不可达**，唯一出口是 #zen-bar；迁进主区后阅读态也能直接切档。
+           ★ 只搬位置：三个 id（btn-mode-edit / btn-mode-preview / btn-mode-markdown）、
+             class、data-mode 初值、.mode-thumb 结构一字未改 → renderer 的 syncModeSeg 零改动。 -->
       <!-- v2.16 M4-1a：#btn-prev/#btn-next/#now-title 与第二个 .tb-sep 已整体迁出——导航/标题职责由
            #zen-bar 既有镜像三件套 #zen-prev/#zen-next/#zen-title 承接（早接线；M4-1a 起为唯一真源）。 -->
     </div>
@@ -70,7 +69,8 @@
     </div>
     <div class="tb-right">
       <button id="btn-new-file" title="新建文档（Ctrl+N）">新建</button>
-      <!-- v2.16 M2-b2：原 B8 分段滑块 #mode-seg 已**整块**迁入顶栏左区第一组（设计稿 :1059），内部一字未动。 -->
+      <!-- v3.2 REQ #9：原 B8 分段滑块已**整块**迁出顶栏 → 落到 #reader-wrap > #doc-toolbar（主区工具条）。
+           本区不再承载任何模式切换控件。 -->
       <!-- v2.16 M2-b1：编辑态动作（预览 / 保存）**留在 .tb-right 主行、不进托盘**。
            理由：二者可见性由编辑态驱动（class="hidden" + setMode/applyMode 逻辑），且**不属于**
            TOPBAR_SECONDARY —— M2-b1 前「收起顶栏」（topbarCompact）从不隐藏它们。若放进托盘，
@@ -275,6 +275,19 @@
     </aside>
 
     <main id="reader-wrap">
+      <!-- v3.2 REQ #9（需求 #9）：文档工具条 —— md 视图三档（编辑 / 预览 / Markdown）从顶栏左区**搬进主区**。
+           显隐唯一真源 = syncDocToolbar()（renderer）：无文档 / 工作台五视图 / zen 态隐藏，
+           其余情况显示 —— 于是「预览态顶栏收起时仍可切档」这条缺陷由结构本身修掉。
+           ★ 放在 #reader 之前（#reader-wrap 是 flex column，工具条 flex:none 占一行、#reader 吃剩余高度），
+             不塞进 #reader 内部：那是 overflow-y:auto 滚动容器，工具条会跟着正文一起滚走。 -->
+      <div id="doc-toolbar" class="doc-toolbar hidden">
+        <div id="mode-seg" class="mode-seg" data-mode="preview" role="group" aria-label="编辑 / 预览 / Markdown 视图切换">
+          <span class="mode-thumb"></span>
+          <button id="btn-mode-edit" class="mode-opt" title="编辑视图（Ctrl+E）">编辑</button>
+          <button id="btn-mode-preview" class="mode-opt active" title="预览视图">预览</button>
+          <button id="btn-mode-markdown" class="mode-opt" title="Markdown 视图（Ctrl+E 循环）">Markdown</button>
+        </div>
+      </div>
       <main id="reader">
         <!-- v2.16 M4-1b：阅读态零 chrome 的品牌兜底（顶栏收起时左上角幽灵字标；悬停浮现条时由
              #zen-bar 的品牌接管并置 opacity:0，避免重影）。#reader 是 position:relative，作绝对定位锚。 -->

@@ -8521,6 +8521,7 @@ async function ovRender(type) {
 
 // 唯一裁决点：总览页 ↔ 文档区 / #empty-state 的归属全在这里收口
 function updateOverview() {
+  syncDocToolbar(); // v3.2 REQ #9：文档工具条显隐随「文档 / 视图 / zen」一并收口（在早退之前）
   if (!overviewEl) return;
   if (!ovTakeover()) { hideOverview(); return; }
   // ★ 接管右侧必须**同时收起文档区 / #empty-state**：否则「进入类型视图时已有一篇文档打开」
@@ -8570,6 +8571,9 @@ async function refresh(silent) {
   items = listRes.items || [];
   // v3.2 REQ #2：原 renderTypeChips() 在此处（它顺带把类型操作条刷一遍）。胶囊退役后直接刷操作条：
   //   操作条的计数/绑定路径都读 items，数据一换必须重算（否则切库/外部变更后计数是旧的）。
+  // v3.2 REQ #9：数据刷新后重判文档工具条 —— 删除当前文档 / 切库 / 外部变更都会改 currentRel，
+  //   而这些路径不经过 updateOverview()（只有视图/模式切换才走），在此补一次幂等收口。
+  syncDocToolbar();
   renderTypeOps();
   renderTree();
   // v2.9 P2：list / note / meeting / diary 四种视图共用 #list 面板（note、meeting 只差过滤口径）
@@ -10253,6 +10257,22 @@ function syncModeSeg(m) {
   if (btnModeEdit) { btnModeEdit.classList.toggle('active', m === 'edit'); btnModeEdit.title = m === 'edit' ? '当前：编辑视图' : '切换到编辑视图（Ctrl+E）'; }
   if (btnModePreview) { btnModePreview.classList.toggle('active', m === 'preview'); btnModePreview.title = m === 'preview' ? '当前：预览视图' : '切换到预览视图'; }
   if (btnModeMarkdown) { btnModeMarkdown.classList.toggle('active', m === 'markdown'); btnModeMarkdown.title = m === 'markdown' ? '当前：Markdown 视图' : '切换到 Markdown 视图（Ctrl+E 循环）'; }
+}
+// ==================================================================
+// v3.2 REQ #9（需求 #9）：文档工具条显隐（模式三档已从顶栏搬进 #reader-wrap）
+//   显示条件 = 「有一篇文档打开」且「不在工作台族视图」且「不在 zen 态」。
+//   · 无文档（含空态 / 刚启动 / 类型视图只有总览）→ 藏：三档对空文档无意义（切编辑还要先选文档）；
+//   · 工作台五视图（大纲 / 卡片墙 / 关系图 / 写作台 / 创作工作台）→ 藏：主区是工作台自己的内容，
+//     模式三档改的是文档渲染，摆在上面点了一个生效的都没有；
+//   · zen 态 → 藏：无干扰模式自带 #zen-bar 一套按钮，两套并存会抢焦点。
+//   ★ 唯一调用点在 updateOverview() 顶部（视图切换 / 模式切换 / 打开关闭文档 / zen 进出都过它）。
+// ==================================================================
+const docToolbarEl = el('doc-toolbar');
+const DOC_TOOLBAR_HIDE_VIEWS = ['outline', 'cardwall', 'rel', 'writing', 'studio'];
+function syncDocToolbar() {
+  if (!docToolbarEl) return;
+  const hide = !currentRel || zenActive() || DOC_TOOLBAR_HIDE_VIEWS.indexOf(view) >= 0;
+  docToolbarEl.classList.toggle('hidden', hide);
 }
 // B8 inFlight 锁：thumb 动画（normal=200ms）期间再触发 → 静默忽略，不弹 toast（§15.4.2）
 let modeInFlight = false;
