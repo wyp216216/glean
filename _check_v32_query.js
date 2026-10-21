@@ -390,6 +390,67 @@ hasTeeth('G10 renderNodes 无裸 kw（变异：把 `|| kw` 塞回展开判定 \u
   },
   R, repAll(R, 'if (node.kind === \'dir\' && expanded.has(node.rel)) {',
     'if (node.kind === \'dir\' && (expanded.has(node.rel) || kw)) {'));
+
+// ==========================================================================
+// G11（v3.2.0 出包真机双验抓到的**第二处**同型回归）
+//   背景：G10 只切片 renderNodes 一个函数 → renderList 的空态文案里 `(kw || currentType ? …)`
+//   在 REQ#2 删掉 kw 形参后成了裸引用。静态门禁全绿，而 REQ#17 把默认视图改成 list 后
+//   **首次启动就走进这条分支** → `ReferenceError: kw is not defined` → 列表整片空白、refresh 全断。
+//   教训：按「单个函数切片」加断言，只能保住那一处；同类第二处必然漏。
+//   本判据改为**整族扫描**：renderer 里所有 `function render*` 的函数体都不得出现裸 kw。
+{
+  // ★ 判据必须区分「合法局部 kw」与「裸 kw」：查询面板族（renderSearchPane / renderSearchHits）
+  //   自己就有 `const kw = …` 或形参 kw，那是合法的。只有「既非形参、体内也没声明」却仍出现 kw
+  //   才是删形参留下的裸引用（会直接 ReferenceError）。
+  const nakedKwIn = (seg) => {
+    if (!seg || seg.length < 40) return false;
+    const code = jsCodeOnly(seg);
+    const sig = (seg.match(/function\s+[A-Za-z0-9_$]*\s*\(([^)]*)\)/) || [, ''])[1] || '';
+    if (/(^|[,\s])kw([,\s=]|$)/.test(sig)) return false;          // 形参里就声明了 kw
+    if (/\b(const|let|var)\s+kw\b/.test(code)) return false;        // 函数体内声明了 kw
+    // 属性访问（x.kw / query.kw）与对象键（kw: …）不是裸引用
+    return /(?<![.\w$])kw(?![:\w$])/.test(code);
+  };
+  const names = [];
+  const re = /function\s+(render[A-Za-z0-9_]*)\s*\(/g;
+  let m;
+  while ((m = re.exec(R))) names.push(m[1]);
+  const uniq = [...new Set(names)];
+  const bad = [];
+  let scanned = 0;
+  for (const nm of uniq) {
+    const seg = sliceFn(R, nm);
+    if (!seg || seg.length < 40) continue; // 空实现/单行 stub 跳过（无可判内容）
+    scanned++;
+    if (nakedKwIn(seg)) bad.push(nm);
+  }
+  ok(scanned >= 8 && bad.length === 0,
+    'G11 \u2605 全部 render* 函数体内无裸 kw 引用（G10 的整族版；本次 renderList 回归即此面漏网）',
+    '扫了 ' + scanned + ' 个 render* 函数' + (bad.length ? ' 裸引用出现在: ' + bad.join(',') : ''));
+}
+hasTeeth('G11 render* 整族无裸 kw（变异：把 `kw ||` 塞回 renderList 空态文案 \u2192 首启列表直接炸）',
+  (s) => {
+    const nakedKwIn = (seg) => {
+      if (!seg || seg.length < 40) return false;
+      const code = jsCodeOnly(seg);
+      const sig = (seg.match(/function\s+[A-Za-z0-9_$]*\s*\(([^)]*)\)/) || [, ''])[1] || '';
+      if (/(^|[,\s])kw([,\s=]|$)/.test(sig)) return false;
+      if (/\b(const|let|var)\s+kw\b/.test(code)) return false;
+      return /(?<![.\w$])kw(?![:\w$])/.test(code);
+    };
+    const names = [...new Set((s.match(/function\s+(render[A-Za-z0-9_]*)\s*\(/g) || [])
+      .map((x) => x.replace(/function\s+/, '').replace('(', '').trim()))];
+    let scanned = 0;
+    for (const nm of names) {
+      const seg = sliceFn(s, nm);
+      if (!seg || seg.length < 40) continue;
+      scanned++;
+      if (nakedKwIn(seg)) return false;
+    }
+    return scanned >= 8;
+  },
+  R, repAll(R, ": (currentType ? '没有匹配的文档' : '暂无文档')",
+    ": (kw || currentType ? '没有匹配的文档' : '暂无文档')"));
 hasTeeth('C10 明细双形状（变异：只认旧 snippet 字段 \u2192 新明细渲染成空片段）',
   (s) => /String\(sn\.before \|\| ''\) \+ String\(sn\.text \|\| ''\) \+ String\(sn\.after \|\| ''\)/.test(s),
   R, repAll(R, "String(sn.before || '') + String(sn.text || '') + String(sn.after || '')", "''"));

@@ -9694,7 +9694,11 @@ function renderList(silent) {
     tip.className = 'empty-tip';
     tip.textContent = currentDate
       ? currentDate.slice(5) + ' 暂无摘抄' // 空日可点（§14.4）：不禁用，明确告知
-      : (kw || currentType ? '没有匹配的文档' : '暂无文档');
+      // ★ v3.2 出包真机双验抓到的回归：REQ#2 退役 T1 搜索时删了 `kw` 形参，这里漏删裸引用
+      //    → `ReferenceError: kw is not defined`，而 REQ#17 把默认视图改成 list 后**首次启动就走这条**
+      //    （renderList 空态分支）→ 列表整片空白、后续 refresh 全断。
+      //    currentType 是合法引用（note/meeting/diary/todo 类型视图仍靠它），只删 kw。
+      : (currentType ? '没有匹配的文档' : '暂无文档');
     listEl.appendChild(tip);
     return;
   }
