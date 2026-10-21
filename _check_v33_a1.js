@@ -68,9 +68,12 @@ const LITCOLOR_RE = /#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(/;
 // ---------- 本批的两条逐字锚（改动即须显式重基线） ----------
 // ① 阅读版心原行（styles.css:2047）：一个字符都不许动
 const ORIG_CONTENT_LINE = '#content { max-width: min(var(--content-max, 720px), calc(100% - 64px)); margin: 0 auto; padding: 48px 48px 96px; }';
-// ② 本批追加段（styles.css:2058 起）：编辑态放开版心 + 撑满视口高
+// ② 本批追加段（styles.css:2074 起）：编辑态放开版心 + 撑满视口高
 const V33_ANCHOR = 'v3.3.0（REQ #1）编辑态编辑区默认占满主界面';
 const V33_RULE = '#content.wysiwyg-editing { max-width: none; min-height: 100%; }';
+// ③ 编辑态「现在可编辑」提示（v3.1 原样式，v3.3 M1 整改把 outline-offset 从 12px 收到 -1px：
+//    编辑面与 #reader 内容框同宽时，画在 border box 之外的 outline 会被 overflow:auto 四边裁掉）
+const EDIT_RING = '#content.wysiwyg-editing { outline: 1px dashed var(--line); outline-offset: -1px; border-radius: 8px; }';
 
 // 追加段切片：从本批注释块头到该规则的 `}`（含注释，便于一起做「零字面色值」扫描）
 function v33Seg(css) {
@@ -133,20 +136,48 @@ section('B. 反向钉：styles.css:2047 阅读版心原行逐字未改（只许�
 }
 
 // ==========================================================================
-section('C. 依赖锚：编辑态载体类 / 滚动容器 / 描边 / 双栏公式（本批依赖它们成立）');
+section('C. 依赖锚：编辑态载体类 / 滚动容器 / 编辑态提示 / 双栏公式（本批依赖它们成立）');
 // ==========================================================================
+// ★ 本段一律对「剥注释后」的 CSS 求值（CC）：这些断言都在判「声明真的在」，
+//   若拿带注释的原文判，说明文字里的同一串写法就能把断言骗绿（_check_v29.js 的 A-META
+//   元检查专治这种「注释毒化」，本门禁自己先按同一口径收口）。
+const CC = stripC(C);
 ok(/contentEl\.classList\.add\('wysiwyg-editing'\);/.test(R),
   'C1 \u2605 编辑档进档添加 .wysiwyg-editing（本批选择器的作用对象，锚在 renderer 进档分支）');
 ok(/contentEl\.classList\.remove\('wysiwyg-editing'\);/.test(R),
   'C2 出编辑档移除 .wysiwyg-editing（否则回预览仍全宽 = 预览档被污染）');
-ok(/#reader \{ flex: 1; overflow-y: auto; position: relative; \}/.test(C),
+ok(/#reader \{ flex: 1; overflow-y: auto; position: relative; \}/.test(CC),
   'C3 \u2605 #reader 仍是 flex:1 的确定高度滚动容器（min-height: 100% 的百分比基准就在这）');
-ok(/#content\.wysiwyg-editing \{ outline: 1px dashed var\(--line\); outline-offset: 12px; border-radius: 8px; \}/.test(C),
-  'C4 \u2605 编辑态 dashed 描边原样（验收标准 4：新宽度下描边仍环绕整个编辑面；outline 不参与布局）');
-ok(/max-width: calc\(min\(var\(--content-max, 720px\), \(100% - 64px - 48px\) \/ 2\) \* 2 \+ 48px\);/.test(C),
+// ---- 编辑态提示（验收标准 4）：视觉必须「看得见」，不是「声明在」----
+//   ★ M1 整改：原写法 outline-offset: 12px 把 outline 画到 border box 之外，而 #reader 是
+//     overflow:auto 的卷动容器 → 编辑面与容器同宽时四边全被裁（真机探针 B5b 实测各越界 13px）。
+//     故判据从「钉 computed 声明」升级为「① 方案逐字在位 ② offset 必须 ≤ 0（不越界）③ 焦点态仍换 accent」。
+ok(CC.indexOf(EDIT_RING) >= 0,
+  'C4 \u2605 编辑态提示逐字在位（1px dashed + 圆角 8px，「现在可编辑」的语义没丢）');
+function editRingOffset(css) {
+  const m = /#content\.wysiwyg-editing \{ outline: 1px dashed var\(--line\); outline-offset: (-?\d+(?:\.\d+)?)px;/.exec(stripC(String(css || '')));
+  return m ? parseFloat(m[1]) : NaN;
+}
+{
+  const off = editRingOffset(C);
+  ok(Number.isFinite(off) && off <= 0,
+    'C4b \u2605\u2605 反向钉：编辑态 outline-offset ≤ 0（画在 border box 内，卷动容器裁不到；>0 = 越界方案，必被裁）',
+    'offset=' + (Number.isFinite(off) ? off + 'px' : '解析不到'));
+}
+ok(/#content\.wysiwyg-editing:focus \{ outline-color: var\(--accent\); \}/.test(CC),
+  'C4c 焦点态仍把描边换成 accent（提示不因整改而只剩静态边框）');
+ok(/#content\.wysiwyg-editing \{ caret-color: var\(--accent\); \}/.test(CC),
+  'C4d 编辑态 caret 走 accent（M1 只动描边几何，光标对比度口径不变）');
+ok(/max-width: calc\(min\(var\(--content-max, 720px\), \(100% - 64px - 48px\) \/ 2\) \* 2 \+ 48px\);/.test(CC),
   'C5 \u2605 双栏宽度公式原样（验收标准 5：栏宽仍按 --content-max 收窄，不随编辑态全宽溢出）');
-ok(/body\[data-columns='2'\] #content \{/.test(C),
+ok(/body\[data-columns='2'\] #content \{/.test(CC),
   'C6 双栏选择器 (1,1,1) 仍高于本批 (1,1,0) —— 分栏态语义优先，这条是 C5 生效的原因');
+// ★ 为什么不用 inset 内阴影（box-shadow 方案）兜底 —— 记在这里，防后人「顺手改成 box-shadow 更简单」：
+//   纸张态那条 #content 规则的 box-shadow 是（1,1,1），会整条覆盖（1,1,0）的 inset 环
+//   → 提示在默认开启纸张的主题里直接消失。outline 与 box-shadow 是两个属性，不受这个冲突。
+//   （本断言的模式也写成不带冒号的属性名，避免自己毒化别处的 A-META 元检查。）
+ok(/body\[data-paper='on'\] #content \{[\s\S]{0,200}?box-shadow: 0 2px 12px var\(--shadow\);/.test(CC),
+  'C7 前提：纸张态仍以 (1,1,1) 覆盖 box-shadow（这就是不能改用 inset 内阴影做提示的原因）');
 
 // ==========================================================================
 section('D. 有牙自证（变异锚：本批新增字符串 + 本批直接依赖的原行）');
@@ -167,20 +198,27 @@ hasTeeth('C1 变异：删掉进档类添加点 \u2192 追加段永不生效（�
   (s) => /contentEl\.classList\.add\('wysiwyg-editing'\);/.test(s),
   R, repAll(R, "contentEl.classList.add('wysiwyg-editing');", ''));
 hasTeeth('C3 变异：摘掉 #reader 的 flex:1 \u2192 min-height:100% 失去百分比基准',
-  (s) => /#reader \{ flex: 1; overflow-y: auto; position: relative; \}/.test(s),
+  (s) => /#reader \{ flex: 1; overflow-y: auto; position: relative; \}/.test(stripC(s)),
   C, repAll(C, '#reader { flex: 1; overflow-y: auto; position: relative; }',
     '#reader { overflow-y: auto; position: relative; }'));
 hasTeeth('C5 变异：双栏公式改成不限宽 \u2192 分栏态跟着全宽，横向滚动回归',
-  (s) => /max-width: calc\(min\(var\(--content-max, 720px\), \(100% - 64px - 48px\) \/ 2\) \* 2 \+ 48px\);/.test(s),
+  (s) => /max-width: calc\(min\(var\(--content-max, 720px\), \(100% - 64px - 48px\) \/ 2\) \* 2 \+ 48px\);/.test(stripC(s)),
   C, repAll(C, 'max-width: calc(min(var(--content-max, 720px), (100% - 64px - 48px) / 2) * 2 + 48px);',
     'max-width: none;'));
 hasTeeth('A5 变异：往追加段塞字面色值 \u2192 token 纪律破口',
   (s) => { const seg = v33Seg(s); return seg.length > 0 && !LITCOLOR_RE.test(stripC(seg)); },
   C, repAll(C, V33_RULE, '#content.wysiwyg-editing { max-width: none; min-height: 100%; color: #f56c6c; }'));
 hasTeeth('C4 变异：删掉 dashed 描边 \u2192 编辑态「现在可编辑」提示消失（验收标准 4）',
-  (s) => /#content\.wysiwyg-editing \{ outline: 1px dashed var\(--line\); outline-offset: 12px; border-radius: 8px; \}/.test(s),
-  C, repAll(C, '#content.wysiwyg-editing { outline: 1px dashed var(--line); outline-offset: 12px; border-radius: 8px; }',
-    '#content.wysiwyg-editing { border-radius: 8px; }'));
+  (s) => stripC(String(s)).indexOf(EDIT_RING) >= 0,
+  C, repAll(C, EDIT_RING, '#content.wysiwyg-editing { border-radius: 8px; }'));
+hasTeeth('C4b 变异：把 outline-offset 改回 12px（越界方案）\u2192 编辑面与容器同宽时四边全被裁，提示看不见',
+  (s) => { const off = editRingOffset(s); return Number.isFinite(off) && off <= 0; },
+  C, repAll(C, EDIT_RING,
+    '#content.wysiwyg-editing { outline: 1px dashed var(--line); outline-offset: 12px; border-radius: 8px; }'));
+hasTeeth('C4c 变异：焦点态不再换 accent \u2192 提示只剩静态边框，可编辑感丢失',
+  (s) => /#content\.wysiwyg-editing:focus \{ outline-color: var\(--accent\); \}/.test(stripC(s)),
+  C, repAll(C, '#content.wysiwyg-editing:focus { outline-color: var(--accent); }',
+    '#content.wysiwyg-editing:focus { outline-color: var(--line); }'));
 
 // ==========================================================================
 console.log('\n============================================');

@@ -44,13 +44,13 @@ const PORT = Number(argOf('--port') || process.env.PROBE_CDP_PORT || 9446);
 const BOOTSTRAP_LIB = process.argv.indexOf('--bootstrap-lib') >= 0;
 const LIB_PATH = argOf('--lib-path') || '';
 
-let pass = 0, fail = 0;
+let pass = 0, fail = 0, skips = 0;
 const fails = [];
 function ok(c, label, extra) {
   if (c) { pass++; console.log('  \u2713 ' + label + (extra ? '  ' + extra : '')); }
   else { fail++; fails.push(label); console.log('  \u2717 ' + label + (extra ? '  ' + extra : '')); }
 }
-function skip(label, why) { console.log('  [SKIP] ' + label + ' —— ' + why); }
+function skip(label, why) { skips++; console.log('  [SKIP] ' + label + ' —— ' + why); }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms || 0));
 const J = (o) => JSON.stringify(o);
 const r2 = (n) => Math.round(Number(n) * 100) / 100;
@@ -171,6 +171,25 @@ function getJson(url) {
     + "cols:String(document.body.dataset.columns||'')});})()";
   const M = async () => JSON.parse(await ev(METRICS));
 
+  // 编辑态提示的**几何**判据（M1 整改：验收标准 4 要的是「描边仍环绕整个编辑面」，
+  //   computed 的 outline 属性只能证明「声明在」，证明不了「看得见」。#reader 是 overflow:auto
+  //   的卷动容器，画在 border box 之外的东西一律被裁 —— 这里直接比几何。）
+  //   halo = 视觉提示的实际外扩量：outline 画在 border box 外（offset + width）；
+  //          inset box-shadow 画在内部（不越界，halo=0）。
+  const GEO = "(function(){var c=document.getElementById('content'),r=document.getElementById('reader');"
+    + "r.scrollTop=0;"                                          // 判「四边可见」必须在滚到顶部时量
+    + "var cr=c.getBoundingClientRect(),rr=r.getBoundingClientRect(),cs=getComputedStyle(c);"
+    + "var ow=parseFloat(cs.outlineWidth)||0,off=parseFloat(cs.outlineOffset)||0;"
+    + "var hasOutline=cs.outlineStyle!=='none'&&ow>0;"
+    + "var halo=hasOutline?off+ow:0;"
+    + "var vl=rr.left+r.clientLeft,vt=rr.top+r.clientTop,vr=vl+r.clientWidth,vb=vt+r.clientHeight;"
+    + "var ol=cr.left-halo,ot=cr.top-halo,orr=cr.right+halo,ob=cr.bottom+halo;"
+    + "return JSON.stringify({hasOutline:hasOutline,style:String(cs.outlineStyle),ow:ow,off:off,halo:halo,"
+    + "boxShadow:String(cs.boxShadow),"
+    + "over:{l:Math.round((vl-ol)*10)/10,t:Math.round((vt-ot)*10)/10,r:Math.round((orr-vr)*10)/10,b:Math.round((ob-vb)*10)/10},"
+    + "clipped:{l:ol<vl-0.5,t:ot<vt-0.5,r:orr>vr+0.5,b:ob>vb+0.5}});})()";
+  const G = async () => JSON.parse(await ev(GEO));
+
   // ==========================================================================
   console.log('\n========== A. 预览档基线（不回归的参照面） ==========');
   const A = await M();
@@ -203,18 +222,19 @@ function getJson(url) {
   ok(Math.abs(B.cw - B.rw) <= 2,
     'B2 \u2605\u2605 编辑宽 = readerW（border-box + width:auto 填满，纸面期望精确相等）',
     'cw=' + B.cw + ' rw=' + B.rw + ' 差=' + r2(B.cw - B.rw));
-  ok(Math.abs(B.cw - B.rw) <= 96,
-    'B2b 编辑宽 ≈ readerW（本批验收口径容差 = 左右 padding 96px 以内）',
-    '差=' + r2(B.cw - B.rw));
   ok(B.cw > A.cw + 100,
     'B3 \u2605 编辑宽比预览宽多出 ' + r2(B.cw - A.cw) + 'px > 100（真·变宽，不是「两边本来一样宽」的假绿）',
     'edit=' + B.cw + ' preview=' + A.cw);
   ok(B.ch >= B.rh - 2,
     'B4 \u2605\u2605 编辑面高 ≥ readerH − 2（min-height:100% 生效：单行内容也撑满，不塌成一条，验收标准 2）',
     'ch=' + B.ch + ' rh=' + B.rh);
-  ok(B.outStyle === 'dashed' && parseFloat(B.outW) === 1 && parseFloat(B.outOff) === 12,
-    'B5 描边仍是 1px dashed / offset 12px（outline 不参与布局，新宽度下仍环绕整个编辑面，验收标准 4）',
-    J({ s: B.outStyle, w: B.outW, o: B.outOff }));
+  const geo = await G();
+  ok(geo.hasOutline || /inset/.test(geo.boxShadow),
+    'B5 \u2605 「现在可编辑」的提示没丢（dashed outline 或 inset box-shadow 至少一生效）',
+    J({ outline: geo.style, boxShadow: geo.boxShadow.slice(0, 40) }));
+  ok(!geo.clipped.l && !geo.clipped.t && !geo.clipped.r && !geo.clipped.b,
+    'B5b \u2605\u2605 提示的四条边都在 #reader 可视区内（getBoundingClientRect ± halo ⊆ reader client 框）',
+    J({ halo: geo.halo, 越界: geo.over, clipped: geo.clipped }));
   ok(B.padL === '48px' && B.padR === '48px',
     'B6 左右保留 48px padding（占满的是外框，正文不贴边）', B.padL + '/' + B.padR);
   ok(B.rsw <= B.rw + 1,
@@ -266,7 +286,7 @@ function getJson(url) {
   try { await ev('(async function(){ await refresh(); renderTree(); return 1; })()'); } catch (_) {}
 
   console.log('\n============================================');
-  console.log('  v3.3 REQ #1 真机探针：' + pass + ' 通过 / ' + fail + ' 失败');
+  console.log('  v3.3 REQ #1 真机探针：' + pass + ' 通过 / ' + fail + ' 失败 / ' + skips + ' SKIP');
   console.log('============================================');
   if (fail) { console.log('失败明细：'); fails.forEach((f) => console.log('  - ' + f)); }
   ws.close();

@@ -2048,8 +2048,19 @@ body[data-ai-state='expanded']:not(.ai-narrow) #ai-pane { padding-right: var(--r
 
 /* ===== v3.1（REQ #7）WYSIWYG「预览即编辑」编辑态 =====
    色值全走变量（--accent），零字面色值（02 §4.1 红线）。 */
-/* 编辑态侧边细描边：与预览同一排版（不另起尺寸），仅提示「现在可编辑」；焦点内再加 accent 左条 */
-#content.wysiwyg-editing { outline: 1px dashed var(--line); outline-offset: 12px; border-radius: 8px; }
+/* 编辑态侧边细描边：与预览同一排版（不另起尺寸），仅提示「现在可编辑」；焦点内再加 accent 左条。
+   ★ v3.3 REQ #1（M1 整改）：原为 `outline-offset: 12px` —— 编辑面放开版心后与 #reader 内容框
+     同宽（差 0），而 #reader 是 overflow:auto 的卷动容器，画在 border box **之外** 的 outline
+     四边全被裁掉（真机探针 B5b 实测 halo=13、四边各越界 13px），等于「声明在、看不见」。
+     改 `outline-offset: -1px`：outline 落到 border box **内部**，任何容器都裁不到它。
+     为什么不换 inset 内阴影（box-shadow 方案）：`body[data-paper='on'] #content` 那条声明
+     特异性（1,1,1）更高，纸张态会把 inset 环整条覆盖 —— 提示在默认开启纸张的主题里直接消失；
+     outline 与 box-shadow 是两个不同属性，不受这个冲突影响。
+     为什么不给 #reader 加内边距：那会缩小编辑面，与「占满主界面」的用户诉求相反。
+     ★ 反向钉：outline-offset 必须 ≤ 0（越界方案在卷动容器里必被裁），_check_v33_a1.js C4b 钉住。
+     ★ 本条注释不写 box-shadow 声明原文：写全会毒化 _check_v29.js 的 A-META 元检查（注释不许
+       满足未收口的否定断言），故只写属性名、不写声明。 */
+#content.wysiwyg-editing { outline: 1px dashed var(--line); outline-offset: -1px; border-radius: 8px; }
 #content.wysiwyg-editing:focus { outline-color: var(--accent); }
 /* 编辑态光标与选中反馈：contenteditable 默认 caret 在深浅主题下可能对比不足 */
 #content.wysiwyg-editing { caret-color: var(--accent); }
