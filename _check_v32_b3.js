@@ -345,8 +345,17 @@ section('G. REQ-C07（#19+#14）studio 日常不显示 + 点 studio 切主区');
     '★ view === \'studio\' 时无条件接管主区（原判据 && !currentRel = 已打开文档时点了没反应）');
   ok(/if \(currentRel\) studioStashRel = currentRel;/.test(ssm),
     '★ 进 studio 暂存当前文档路径（返回锚点）');
-  ok(/const back = studioStashRel;[\s\S]{0,200}?if \(!currentRel && back\) \{ currentRel = back; renderCurrent\(\)/.test(ssm),
+  ok(ssm.indexOf('const back = studioStashRel;') >= 0
+    && /if \(!currentRel && backAlive\) \{ currentRel = back; renderCurrent\(\)/.test(ssm),
     '★ 离开 studio 时若 currentRel 被清空 → 用暂存值回填并重渲（返回路径清晰）');
+  // v3.2 审查整改（清单 #1 · 必须修复）：回填前先校验暂存路径**仍在本库 flatFiles 内**。
+  //   原实现只看 `!currentRel && back` → studio 里删掉该文档 / 切库后回来，会把一条不存在的路径
+  //   塞回 currentRel（保存链 / 状态栏 / AI 作用域全指向不存在的文件）。
+  //   方案 a 一处收口（不采纳 switchLibrary/deleteEntry 双清理点：清理点会随路径增加而漏）。
+  ok(/const backAlive = !!back && flatFiles\.some\(\(f\) => f\.rel === back\);/.test(ssm),
+    '★ 回填前校验路径仍在库内（无效即丢弃，studioStashRel 已置 null 不回填）');
+  ok(ssm.indexOf('if (!currentRel && back) {') < 0,
+    '★ 反向钉：裸 `!currentRel && back` 的回填形态不得残留（只许走 backAlive）');
   ok(/contentEl\.classList\.add\('hidden'\);/.test(ssm) && /editorEl\.classList\.add\('hidden'\);/.test(ssm),
     '★ 接管时正文 / 编辑器一并让位（不与 studio 内容打架）');
 
@@ -357,6 +366,10 @@ section('G. REQ-C07（#19+#14）studio 日常不显示 + 点 studio 切主区');
   hasTeeth('studio 接管不看 currentRel（加回 && !currentRel 即红）',
     (src) => /if \(view === 'studio'\) \{/.test(src),
     ssm, repAll(ssm, "if (view === 'studio') {", "if (view === 'studio' && !currentRel) {"));
+  hasTeeth('回填前校验路径存在（变异：删掉存在性校验即红）',
+    (src) => /const backAlive = !!back && flatFiles\.some\(\(f\) => f\.rel === back\);/.test(src)
+      && src.indexOf('if (!currentRel && back) {') < 0,
+    ssm, repAll(ssm, 'const backAlive = !!back && flatFiles.some((f) => f.rel === back);', 'const backAlive = !!back;'));
 }
 
 // ===========================================================================

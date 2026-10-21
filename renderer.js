@@ -4235,8 +4235,17 @@ function syncStudioMain() {
   studioBodyEl.classList.add('hidden');
   const back = studioStashRel;
   studioStashRel = null;
-  // 离开 studio：暂存文档被中途清空（删除 / 切库）→ 回填并重渲，用户回到工作台前的阅读位
-  if (!currentRel && back) { currentRel = back; renderCurrent().catch(() => {}); return; }
+  // 离开 studio：暂存文档被中途清空（删除 / 切库）→ 回填并重渲，用户回到工作台前的阅读位。
+  // ★ v3.2 审查整改（清单 #1 · 必须修复）：回填前必须校验该路径**当前仍在库内**。
+  //   触发链：在 studio 里删掉暂存文档 / 切到别的库 → currentRel 被清空 → 离开工作台时把一条
+  //   **已不存在**的路径塞回 currentRel → 保存链 / 状态栏 / AI 作用域全部指向不存在的文件
+  //   （正是 REQ-C07 验收口径「返回路径清晰」的反面）。
+  //   方案 a（此处一处收口）：校验不过就丢弃暂存（studioStashRel 已置 null，不回填）。
+  //   方案 b（switchLibrary / deleteEntry 双清理点）不采纳：清理点会随「清空 currentRel」的路径
+  //   增加而漏，正是「同一件事在 N 处收口」的模式病。
+  //   ★ 误判方向安全：flatFiles 尚未刷新时宁可「不回填」（停在空态），也不回填一条不可打开的路径。
+  const backAlive = !!back && flatFiles.some((f) => f.rel === back);
+  if (!currentRel && backAlive) { currentRel = back; renderCurrent().catch(() => {}); return; }
   if (!currentRel && !ovVisible() && !mindmapOpen && !isWritable()) emptyEl.style.display = '';
 }
 

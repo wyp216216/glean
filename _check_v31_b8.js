@@ -117,12 +117,24 @@ hasTeeth('W2 主区详情显隐真源收敛（add/remove + 暂存回填 + 空态
     const seg = between(s, 'function syncStudioMain()', '// ---------- 卡片编辑器');
     return seg.indexOf("studioBodyEl.classList.add('hidden');") >= 0
       && seg.indexOf('const back = studioStashRel;') >= 0
-      && seg.indexOf('if (!currentRel && back) { currentRel = back; renderCurrent()') >= 0
+      && seg.indexOf('if (!currentRel && backAlive) { currentRel = back; renderCurrent()') >= 0
       && seg.indexOf('!ovVisible() && !mindmapOpen && !isWritable()') >= 0
       && seg.indexOf('renderStudioHome') < 0;
   },
   REN,
   () => mut(REN, 'const back = studioStashRel;', 'const back = null;'));
+// v3.2 审查整改（清单 #1 · 必须修复）：回填锚点前必须校验该路径**仍在本库 flatFiles 内**。
+//   变异「删掉存在性校验」必须翻红 —— 否则把已删除 / 跨库路径塞回 currentRel，
+//   保存链 / 状态栏 / AI 作用域全部指向不存在的文件（REQ-C07「返回路径清晰」的反面）。
+hasTeeth('W2 暂存回填前校验路径仍存在（变异：删掉存在性校验即红）',
+  (s) => {
+    const seg = between(s, 'function syncStudioMain()', '// ---------- 卡片编辑器');
+    return seg.indexOf('const backAlive = !!back && flatFiles.some((f) => f.rel === back);') >= 0
+      && seg.indexOf('if (!currentRel && backAlive) {') >= 0
+      && seg.indexOf('if (!currentRel && back) {') < 0; // 反向钉：裸 back 回填形态不得残留
+  },
+  REN,
+  () => mut(REN, 'const backAlive = !!back && flatFiles.some((f) => f.rel === back);', 'const backAlive = !!back;'));
 hasTeeth('W2 主区全宽（不限 --content-max）',
   (s) => {
     const seg = between(s, '#reader > #studio-body {', '.studio-cards');
