@@ -298,6 +298,30 @@ section('D. 消费点接线（每个维度落到已存在的真源）');
   const an = region(R, 'function askNewDoc(defaultName, presetType) {', '\n}\n');
   ok(/orderTemplatesForScene\(/.test(an), '★ H6 落点：askNewDoc 用 orderTemplatesForScene 排模板（同场景置顶）');
   ok(/tpl-scene/.test(an), 'H6 同场景模板有可视化标记（.tpl-scene）');
+  // ---- v3.2 REQ #6：新建文档弹窗加宽到 L 档 + 模板按档分组 ----
+  //   原状：wide(560px) × 2 列，8 个 AI 文档模板与内容模板混排，用户找不到「本场景的起点」。
+  //   新契约（四条，都是可机判的结构断言）：
+  ok(/size: 'l'/.test(an) && !/wide: true/.test(an),
+    '★ v3.2 REQ #6：新建文档弹窗走 L 档(800px)，不再用 wide(560px) 历史窄档（两套宽度来源只留一套）');
+  ok(/title: '本场景模板'/.test(an) && /title: '内容模板'/.test(an) && /title: 'AI 文档'/.test(an),
+    '★ v3.2 REQ #6：模板三分档标题齐备（本场景模板 / 内容模板 / AI 文档）');
+  ok(an.indexOf("title: '本场景模板'") < an.indexOf("title: '内容模板'")
+    && an.indexOf("title: '内容模板'") < an.indexOf("title: 'AI 文档'"),
+    '★ 档序固定：本场景 → 内容 → AI 文档（与「先给本场景的起点、再给通用内容、最后给 AI 结构化文件」一致）');
+  ok(/t\.category === 'ai-doc'/.test(an) && /else buckets\.content\.push\(t\);/.test(an),
+    '★ 分档判据：① 场景命中优先，②③ 按 category 互斥且 else 兜底 —— 每张模板必落一档，不重不漏');
+  ok(/settings\.lastTemplate/.test(an) && /picked === t\.id \? ' active' : ''/.test(an),
+    '★ 反向钉：settings.lastTemplate 记忆与模板卡 active 态不动（重构分组不得吃掉选中记忆）');
+
+  // CSS 侧：3 列栅格 + 三档容器 + 模板区自滚动
+  //   ★ 本门禁此前不读 styles.css（S 在下方是各段 sandbox 的 settings 变量），故就地起一个切片。
+  const tplCss = region(readSrc('styles.css'), '/* ---------- 模板选择器 ---------- */', '.tpl-card {');
+  ok(/\.tpl-grid \{[^}]*grid-template-columns: repeat\(3, minmax\(0, 1fr\)\)/.test(tplCss),
+    '★ v3.2 REQ #6：.tpl-grid 改 3 列（800px 内宽下每列 ≈240px，2 列会空出半个卡位）');
+  ok(/\.tpl-groups \{[^}]*display: flex/.test(tplCss) && /\.tpl-group-title \{/.test(tplCss),
+    'v3.2 REQ #6：.tpl-groups（档纵排）+ .tpl-group-title（档标题）样式就位');
+  ok(/\.tpl-picker \.tpl-groups \{[^}]*max-height: 58vh;[^}]*overflow-y: auto/.test(tplCss),
+    '★ v3.2 REQ #6：滚动边界收在模板区（58vh），标题输入框与归档提示常驻可见');
 
   // H6 数据链：模板 scene 字段透传
   ok(/SCALAR_KEYS = \[[^\]]*'scene'/.test(T), '★ 模板 front-matter 支持可选键 scene（SCALAR_KEYS 含 scene）');

@@ -2358,7 +2358,17 @@ body[data-ai-state='expanded']:not(.ai-narrow) #ai-pane { padding-right: var(--r
 
 /* ---------- 模板选择器 ---------- */
 /* minmax(0,1fr)：轨道最小宽度归零，避免卡片内容（长 desc）把网格撑宽导致横向溢出跑偏（#6） */
-.tpl-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+/* v3.2 REQ #6：弹窗 560 → 800px（L 档）后 2 列改 3 列 —— 800px 内宽下 3 列每列 ≈240px，
+   恰好放得下「图标 + 名称 + 两行描述」；仍是 2 列时右侧会空出半个卡位，看着像没加载完。
+   ★ 三列是**每档网格内**的列数（.tpl-group 内的 .tpl-grid），档与档之间纵向排。 */
+.tpl-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+/* 三档纵排容器：档间距 14px（比卡间距 8px 大一档，才看得出「这是两组」） */
+.tpl-groups { display: flex; flex-direction: column; gap: 14px; }
+/* 档标题：与侧栏 .type-header 同族（accent + 600 + 小字号），但更紧凑（弹窗内不抢标题层级） */
+.tpl-group-title { font-size: 12px; font-weight: 600; color: var(--accent); letter-spacing: 0.5px; padding: 0 2px 6px; }
+/* 滚动边界：只有模板区滚（标题输入框 + 归档提示常驻），上限 58vh —— 与 .modal.wide .modal-body
+   的 70vh 同思路，留出标题/输入框/底部按钮的高度差额，弹窗整体不顶出视口。 */
+.tpl-picker .tpl-groups { max-height: 58vh; overflow-y: auto; padding-right: 4px; }
 .tpl-card {
   display: flex;
   gap: 10px;

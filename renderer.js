@@ -7447,6 +7447,9 @@ function askNewDoc(defaultName, presetType) {
   if (!templates.length) return Promise.resolve(null);
 
   const wrap = document.createElement('div');
+  // v3.2 REQ #6：模板选择器的滚动边界收在「模板区」自己身上（见 styles.css .tpl-picker）——
+  //   标题输入框与归档提示常驻可见，只有模板列表滚动。
+  wrap.className = 'tpl-picker';
   const body = document.createElement('div');
   const inputWrap = document.createElement('div');
   inputWrap.style.marginBottom = '12px';
@@ -7459,44 +7462,88 @@ function askNewDoc(defaultName, presetType) {
   inputWrap.appendChild(input);
 
   const grid = document.createElement('div');
-  grid.className = 'tpl-grid';
+  // v3.2 REQ #6：外层容器由 `.tpl-grid`（单一网格）改为 `.tpl-groups`（三档纵排），
+  //   每档内部各是一个 `.tpl-grid` 网格 —— 三档共享同一套卡片样式与 3 列栅格。
+  grid.className = 'tpl-groups';
 
-  function refreshGrid() {
-    grid.innerHTML = '';
+  /**
+   * v3.2 REQ #6：模板三分档（顺序即渲染顺序，不按字母/时间排）。
+   *   ① 本场景模板：`scene` 命中当前场景模板集（orderTemplatesForScene 已置顶，这里再显式成组）
+   *   ② 内容模板：category !== 'ai-doc'（日记 / 摘抄 / 会议 / 待办 / 空白等「写内容」的模板）
+   *   ③ AI 文档：category === 'ai-doc'（Skill / Agent / PRD / README… 给 AI 读写的结构化文件）
+   * ★ 每张模板只出现在一档：①优先，②③按 category 互斥；空档整段不渲染（不造假分组、不重复卡片）。
+   * ★ 无场景模板集（老库 / sceneSet 为空）时 ① 自然为空 → 只剩「内容模板 / AI 文档」两档，
+   *   旧库观感等价于「按 category 分两栏」，零回归。
+   */
+  function renderGroups() {
+    const buckets = { scene: [], content: [], ai: [] };
     for (const t of ordered) {
-      const card = document.createElement('div');
-      card.className = 'tpl-card' + (picked === t.id ? ' active' : '');
-      // 场景模板集命中 → 视觉标记（置顶由 orderTemplatesForScene 负责，这里只标「本场景」）
-      if (sceneSet && t.scene === sceneSet) card.classList.add('tpl-scene');
-      const ic = document.createElement('span');
-      ic.className = 'ic';
-      ic.textContent = t.icon || '·';
-      const meta = document.createElement('div');
-      meta.className = 'meta';
-      const nm = document.createElement('div');
-      nm.className = 'nm';
-      nm.textContent = t.name;
-      const ds = document.createElement('div');
-      ds.className = 'ds';
-      ds.textContent = t.desc || '';
-      meta.appendChild(nm);
-      if (sceneSet && t.scene === sceneSet) {
-        const tag = document.createElement('div');
-        tag.className = 'ds tpl-scene-tag';
-        tag.textContent = '本场景模板';
-        meta.appendChild(tag);
-      }
-      meta.appendChild(ds);
-      card.appendChild(ic);
-      card.appendChild(meta);
-      card.addEventListener('click', () => {
-        picked = t.id;
-        refreshGrid();
-        refreshHint(); // v2.7 R3：切模板时同步「将归档到…」提示
-      });
-      grid.appendChild(card);
+      if (sceneSet && t.scene === sceneSet) buckets.scene.push(t);
+      else if (t.category === 'ai-doc') buckets.ai.push(t);
+      else buckets.content.push(t);
     }
+    const defs = [
+      { key: 'scene', title: '本场景模板', items: buckets.scene },
+      { key: 'content', title: '内容模板', items: buckets.content },
+      { key: 'ai', title: 'AI 文档', items: buckets.ai },
+    ];
+    // 点卡片会整表重建（刷新 active 态）→ 保留滚动位置，否则点第二屏的卡片会跳回顶部
+    const keepTop = grid.scrollTop;
+    grid.innerHTML = '';
+    for (const g of defs) {
+      if (!g.items.length) continue; // 空档不占位
+      const sec = document.createElement('div');
+      sec.className = 'tpl-group';
+      sec.dataset.group = g.key;
+      const hd = document.createElement('div');
+      hd.className = 'tpl-group-title';
+      hd.textContent = g.title + '（' + g.items.length + '）';
+      sec.appendChild(hd);
+      const row = document.createElement('div');
+      row.className = 'tpl-grid';
+      for (const t of g.items) row.appendChild(buildCard(t));
+      sec.appendChild(row);
+      grid.appendChild(sec);
+    }
+    grid.scrollTop = keepTop;
   }
+
+  /** 单张模板卡（原 refreshGrid 内的卡片构建逻辑原样搬出，只多一个 return） */
+  function buildCard(t) {
+    const card = document.createElement('div');
+    card.className = 'tpl-card' + (picked === t.id ? ' active' : '');
+    // 场景模板集命中 → 视觉标记（置顶由 orderTemplatesForScene 负责，这里只标「本场景」）
+    if (sceneSet && t.scene === sceneSet) card.classList.add('tpl-scene');
+    const ic = document.createElement('span');
+    ic.className = 'ic';
+    ic.textContent = t.icon || '·';
+    const meta = document.createElement('div');
+    meta.className = 'meta';
+    const nm = document.createElement('div');
+    nm.className = 'nm';
+    nm.textContent = t.name;
+    const ds = document.createElement('div');
+    ds.className = 'ds';
+    ds.textContent = t.desc || '';
+    meta.appendChild(nm);
+    if (sceneSet && t.scene === sceneSet) {
+      const tag = document.createElement('div');
+      tag.className = 'ds tpl-scene-tag';
+      tag.textContent = '本场景模板';
+      meta.appendChild(tag);
+    }
+    meta.appendChild(ds);
+    card.appendChild(ic);
+    card.appendChild(meta);
+    card.addEventListener('click', () => {
+      picked = t.id;
+      renderGroups();
+      refreshHint(); // v2.7 R3：切模板时同步「将归档到…」提示
+    });
+    return card;
+  }
+
+  function refreshGrid() { renderGroups(); }
   refreshGrid();
 
   // v2.7 R3：把「模板 → 类型 → 归档路径」的关联显式告诉用户，免得新建完不知道文件落哪了
@@ -7519,7 +7566,9 @@ function askNewDoc(defaultName, presetType) {
   return openModal({
     title: '新建文档',
     message: '选一个模板作为起点，标题可以带路径分隔以外的任意字符。',
-    wide: true,
+    // v3.2 REQ #6：560px（wide）× 2 列 → 800px（L 档）× 3 列。
+    //   ★ 不再传 wide：wide 是 560px 的历史窄档（.modal.wide），与三档尺寸表并存只会两套宽度来源。
+    size: 'l',
     body: wrap,
     okText: '创建',
     onOk: () => {
