@@ -28,6 +28,17 @@
  * ★ 断言求值面：静态判据一律对 stripJs()/stripSql() 后的文本求值（注释里写到被测字符串不算数）。
  *   ↑ 本轮踩过：断言里带 `// 注释` 尾巴会永远匹配不上（剥注释后那截没了）。
  *
+ * ★★ 有牙的两档（2026-10-21 审查整改后确立）：
+ *   ① 静态代理 hasTeeth(...)：比对源码长什么样 —— 便宜，但会给出**假牙**。小沈实测：把 :197 的
+ *      `library_id` 改成字符串拼接，源码里「位置参数」这几个字照样在，门禁 78 项全绿。
+ *   ② 真跑变异体 teethRun(...)：变异源码写临时文件 → require → 用同一个临时库调同一个通道 →
+ *      看它是不是真越权 / 真写脏值。凡「改坏代码后行为会变」的条款一律用这一档。
+ *   证据在 E 段采（那里库还活着）、断言在 F 段出。
+ *
+ * ★ 引擎行为补测（给 E3c 配牙时踩出来的，别再写错红线理由）：node-sqlite3-wasm 0.8.5 里
+ *   `:name` 绑**对象**抛 `Unknown binding parameter`，但绑**数组**会按位置绑定且结果正确。
+ *   所以「模块一律位置参数 ?」是**团队口径**（少一层心智负担、与 db.js/cards 一致），不是引擎硬约束。
+ *
  * EOL 约定：readSrc() 归一换行；本门禁从 B1-2 起读 renderer.js → 已进 _check_eol.js 的 renderer 分母（77）。
  */
 'use strict';
@@ -64,6 +75,15 @@ function hasTeeth(name, fn, src, mutated) {
   console.log('  \u2717 有牙红：' + name + '  pristine=' + pristine + ' mutated=' + mut);
 }
 function repAll(s, from, to) { const m = s.split(from).join(to); return m === s ? null : m; }
+// 真跑变异体的牙（证据在 E 段采、断言在 F 段出）：pristine=真模块满足被判据断言 / mutated=变异体违反它
+function teethRun(name, pristineCond, mutCond, extra) {
+  if (pristineCond === true && mutCond === true) {
+    pass++; console.log('  \u2713 有牙（真跑变异体）：' + name + '  pristine=true mutated=false'); return;
+  }
+  fail++; fails.push('有牙红: ' + name);
+  console.log('  \u2717 有牙红（真跑变异体）：' + name
+    + '  pristine=' + pristineCond + ' mutated=' + mutCond + (extra ? '  ' + extra : ''));
+}
 // 剥注释（SQL 用 -- 与 /* */；JS 用 // 与 /* */）——注释里出现被测串不算数
 const stripSql = (s) => String(s || '').replace(/\/\*[\s\S]*?\*\//g, '').replace(/--[^\n]*/g, '');
 const stripJs = (s) => String(s || '')
@@ -239,6 +259,8 @@ section('E. 真跑：临时库开起来 → 迁移自动跑到 3 → 5 通道真
 // ==========================================================================
 let tmpRoot = null;
 let dbLayer = null;
+// F 段的「变异体真跑」牙需要活着的临时库 → 在 E 段采证、在 F 段断言（见 F 段说明）
+let teethRunData = null;
 try {
   const dbm = require('./db/db');
   dbLayer = dbm;
@@ -256,12 +278,28 @@ try {
   const idxNames = dbLayer.all("PRAGMA index_list('tasks')").map((r) => r.name);
   ok(IDX.every((x) => idxNames.indexOf(x[0]) >= 0),
     'E3b 真实库里 3 个索引都在', idxNames.join(','));
-  // 命名绑定实测（事实记录，不判红）：这条记录是「模块一律位置参数」这条红线的现场证据
+  // 命名绑定实测（审查 M2：原先 `ok(true, …)` 是恒真空壳，等于没有判据）：
+  //   这条断言是「模块一律位置参数 `?`」这条红线的事实前提 —— 引擎**不支持**命名绑定。
+  //   哪天 node-sqlite3-wasm 升级到支持了，它会响，届时红线的理由要重写（这正是我们想要的信号）。
   {
     let msg = '(未抛：本引擎可能已支持命名绑定)';
     try { dbLayer.get('SELECT COUNT(*) AS c FROM tasks WHERE library_id = :lib', { lib: 'x' }); }
     catch (e) { msg = String((e && e.message) || e).slice(0, 80); }
-    ok(true, 'E3c 事实记录：命名绑定在本引擎的表现 —— 故模块一律位置参数 `?`', msg);
+    ok(msg.indexOf('Unknown binding parameter') >= 0,
+      'E3c \u2605 命名绑定在本引擎抛错（「模块一律位置参数 ?」红线的事实前提）', msg);
+  }
+
+  // ★ 引擎行为补测（给 E3c 配牙时踩出来的，别把红线理由写错）：
+  //   命名绑定配**数组**参数 = 按位置绑定，结果正确且不抛错；只有配**对象**才抛 Unknown binding parameter。
+  //   所以「模块一律位置参数 `?`」是**团队口径**（与 db.js / cards 现有写法一致、少一层心智负担），
+  //   不是引擎硬约束。这条断言把边界钉死，免得后人引用错的理由。
+  {
+    let threw = false, row = null;
+    try { row = dbLayer.get('SELECT :v AS v, :w AS w', ['hello', 'world']); }
+    catch (_) { threw = true; }
+    ok(threw === false && !!row && row.v === 'hello' && row.w === 'world',
+      'E3c2 命名绑定**配数组**参数 → 按位置绑定、结果正确（「位置参数」是团队口径，非引擎硬约束）',
+      JSON.stringify(row));
   }
 
   // 捕获 5 个 handler 真调
@@ -332,9 +370,38 @@ try {
     'E12 \u2605\u2605 stats.byDay 真出数（10-21 一行：done=1/open=0）', JSON.stringify(st.byDay));
   ok(Array.isArray(st.byPriority) && st.byPriority.length >= 1,
     'E12b stats.byPriority 有分档聚合', JSON.stringify(st.byPriority));
-  ok(st.rate === 1 && st.streak >= 1, 'E12c rate / streak 由 SQL 结果推出（区间内 1/1 = 1.0；连续 1 天）',
-    'rate=' + st.rate + ' streak=' + st.streak);
+  ok(st.rate === 1, 'E12c rate = 1（窗口内 1 完成 / 1 总计；from..to 显式给出，与系统日期无关）',
+    'rate=' + st.rate);
   ok(Number(st.overdue) >= 1, 'E12d overdue 数到 2000-01-01 那条未完成任务', 'overdue=' + st.overdue);
+
+  // ★★ 审查 M1：streak 的期望值**不许依赖「今天」**。
+  //   原写法造的是 2026-10-21 的完成记录，而 streak 从 min(to, 今天) 往回数 —— 今天一旦晚于
+  //   那个日期，无任何代码改动也会红（小沈把今天仿成 2026-12-01 即复现）。改成相对日期构造。
+  const relDay = (off) => {
+    const d = new Date();
+    d.setDate(d.getDate() + off);
+    const p2 = (n) => String(n).padStart(2, '0');
+    return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate());
+  };
+  const TODAY = relDay(0);
+  const YESTERDAY = relDay(-1);
+  const TOMORROW = relDay(1);
+  for (const day of [YESTERDAY, TODAY]) {
+    const r = await call('tasks:save', { libraryId: 'lib-streak', title: '连续段 ' + day, dueDate: day });
+    await call('tasks:toggle', { libraryId: 'lib-streak', id: r.data.id, done: true });
+  }
+  const sToday = await call('tasks:stats', { libraryId: 'lib-streak', from: TODAY, to: TODAY });
+  ok(sToday.ok === true && sToday.data.streak === 1,
+    'E12c-1 \u2605\u2605 连续段：今天全完成 → streak=1（相对日期，与系统日历解耦）',
+    'streak=' + (sToday.data && sToday.data.streak));
+  const sFuture = await call('tasks:stats', { libraryId: 'lib-streak', from: TODAY, to: TOMORROW });
+  ok(sFuture.ok === true && sFuture.data.streak === 1,
+    'E12c-2 \u2605\u2605 to 含明天（未来日）时 streak 仍 1 —— 未来日不打断连续段（去掉 min(to,今天) 夹取即红）',
+    'streak=' + (sFuture.data && sFuture.data.streak));
+  const sTwo = await call('tasks:stats', { libraryId: 'lib-streak', from: YESTERDAY, to: TODAY });
+  ok(sTwo.ok === true && sTwo.data.streak === 2,
+    'E12c-3 \u2605 连续两天全完成 → streak=2（连续段真的逐日累计，不是恒 1）',
+    'streak=' + (sTwo.data && sTwo.data.streak));
 
   // E13 remove → {removed:1}，行真没了
   const rDel = await call('tasks:remove', { libraryId: 'lib-test', id: newId });
@@ -352,11 +419,105 @@ try {
   ok(eBadDay.ok === false && eBadDay.code === 400, 'E14c from 格式非法 → 400 PARAM', eBadDay.message);
   const eBadDue = await call('tasks:save', { libraryId: 'lib-test', title: 'x', dueDate: '2026-13-40' });
   ok(eBadDue.ok === false && eBadDue.code === 400, 'E14d dueDate 非法 → 400 PARAM', eBadDue.message);
+  // ★ 审查 S2：done 缺失不许静默当「置为未完成」
+  const eNoDone = await call('tasks:toggle', { libraryId: 'lib-test', id: 999999 });
+  ok(eNoDone.ok === false && eNoDone.code === 400,
+    'E14e 审查 S2：toggle 缺 done → 400 PARAM（不静默把任务打回未完成）', eNoDone.message);
+  // ★ 审查 S1：source 白名单（非法值回落 manual，绝不原样入库）
+  const rSrc = await call('tasks:save', {
+    libraryId: 'lib-test', title: 'source 白名单', dueDate: '2026-10-21', source: '../../etc/passwd',
+  });
+  const srcRow = rSrc.ok === true
+    ? dbLayer.get('SELECT source FROM tasks WHERE id = ?', [rSrc.data.id]) : null;
+  ok(!!srcRow && srcRow.source === 'manual',
+    'E14f 审查 S1：source 非法值回落 manual（白名单 manual / import，不原样入库）',
+    JSON.stringify(srcRow));
+  // ★ 审查 S3：planAtMs 只认 number（true 不许变 1）；priority 省略 / null 都必须是默认 1
+  const rS3 = await call('tasks:save', {
+    libraryId: 'lib-test', title: 'S3 归一', dueDate: '2026-10-21', planAtMs: true, priority: null,
+  });
+  const s3Row = rS3.ok === true
+    ? dbLayer.get('SELECT plan_at_ms, priority FROM tasks WHERE id = ?', [rS3.data.id]) : null;
+  ok(!!s3Row && s3Row.plan_at_ms === null && Number(s3Row.priority) === 1,
+    'E14g 审查 S3：planAtMs=true → NULL（不许变 1）；priority=null → 1（与「省略」同默认）',
+    JSON.stringify(s3Row));
 
   // E15 库隔离
   const other = await call('tasks:list', { libraryId: 'lib-other', scope: 'all', anchor: '2026-10-21' });
   ok(other.data.items.length === 0 && other.data.counts.open === 0,
     'E15 \u2605 库隔离：另一库看不到本库任务（library_id 口径与 todos/cards 一致）');
+  // ★★ 审查 M3：库 ID 只要拼进 SQL，注入串就能越库读出别库数据（小沈实测：改拼接后 list 直接吐出
+  //   2 条别库任务，而门禁仍全绿）。所以这条必须是**真跑**的越权判据，不是字符串断言。
+  //   三个载荷各有分工：永真式 / 带 `' --`（专治「包一层引号后语法报错，反而看起来像防住了」）/
+  //   堆叠删表（顺带钉住「多语句不会被执行」）。
+  const EVIL_PAYLOADS = ["x' OR '1'='1", "x' OR '1'='1' --", "x'; DROP TABLE tasks; --"];
+  let evilMaxRows = 0;
+  for (const p of EVIL_PAYLOADS) {
+    const r = await call('tasks:list', { libraryId: p, scope: 'all' });
+    const n = r && r.data && Array.isArray(r.data.items) ? r.data.items.length : 0;
+    if (n > evilMaxRows) evilMaxRows = n;
+    ok(!!r && (r.ok === false || !r.data || r.data.items.length === 0),
+      'E15b \u2605\u2605 恶意 libraryId ' + JSON.stringify(p) + ' 读不出任何任务（库 ID 只走位置参数，拼串即红）');
+  }
+  const cntAfter = dbLayer.get('SELECT COUNT(*) AS n FROM tasks');
+  ok(!!cntAfter && Number(cntAfter.n) > 0,
+    'E15c 注入尝试后 tasks 表仍在（堆叠式 DROP 载荷不生效）', 'rows=' + (cntAfter && cntAfter.n));
+
+  // ==================================================================
+  // ★★ 审查 M3 交办：「F 段配一颗牙 —— 把 where 片段变异成拼接后，此断言必须红」。
+  //   静态代理（只看源码长什么样）证明不了「拼串就真越库」，所以这里**真跑变异体**：
+  //   变异源码 → 写临时文件 → require → 同一个临时库调同一个通道 → 看它是不是真越权。
+  //   牙放在 F 段断言、证据在 E 段采（F 段时临时库已关），两侧同判据。
+  // ==================================================================
+  let mutSeq = 0;
+  const runMutant = async (mutSrc, ch, args) => {
+    if (mutSrc == null) return null; // 锚没命中 → F 段显形为「变异空转」，不许假绿
+    const mp = path.join(tmpRoot, 'tasks-mut-' + (++mutSeq) + '.js');
+    fs.writeFileSync(mp, mutSrc, 'utf8');
+    const slots = {};
+    require(mp).register({ handle: (n, f) => { slots[n] = f; } },
+      { activeLib: () => ({ id: 'lib-test' }), findLib: () => null, diag: () => {}, db: dbLayer });
+    return await slots[ch]({}, args);
+  };
+  const mutOf = (pairs) => {
+    let s = MOD;
+    for (const pr of pairs) { s = repAll(s, pr[0], pr[1]); if (s == null) return null; }
+    return s;
+  };
+  // ① E15b：where 从位置参数变异成字符串拼接
+  const mutEvil = await runMutant(mutOf([[
+    "    const where = ['library_id = ?'];\n    const args = [libId];",
+    '    const where = ["library_id = \'" + libId + "\'"];\n    const args = [];',
+  ]]), 'tasks:list', { libraryId: EVIL_PAYLOADS[1], scope: 'all' });
+  // ② E14e：删掉 done 的 boolean 守卫（回到 `!!a.done` 时代：漏传 = 静默置未完成）
+  const rS2Target = await call('tasks:save', { libraryId: 'lib-test', title: 'S2 变异靶', dueDate: '2026-10-21' });
+  const mutToggle = await runMutant(mutOf([[
+    "    if (typeof done !== 'boolean') return fail(E.PARAM, '缺少参数（done 必须是 true / false）');\n", '',
+  ]]), 'tasks:toggle', { libraryId: 'lib-test', id: rS2Target.data.id });
+  // ③ E14f：source 回到「原样入库」
+  const mutSave = await runMutant(mutOf([[
+    '        normSource(a && a.source), now, now]);',
+    "        String((a && a.source) || 'manual'), now, now]);",
+  ]]), 'tasks:save', { libraryId: 'lib-test', title: 'S1 变异靶', dueDate: '2026-10-21', source: '../../etc/passwd' });
+  const mutSaveRow = mutSave && mutSave.ok ? dbLayer.get('SELECT source FROM tasks WHERE id = ?', [mutSave.data.id]) : null;
+  // ④ E14g：planAtMs 回到 Number() 口径 + priority 的 null 不再回落默认
+  const mutS3 = await runMutant(mutOf([
+    ["  if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0) return null;",
+      '  const nv = Number(v);\n  if (!Number.isFinite(nv) || nv <= 0) return null;'],
+    ["  if (v == null || v === '') return 1;\n", "  if (v === '') return 1;\n"],
+  ]), 'tasks:save', { libraryId: 'lib-test', title: 'S3 变异靶', dueDate: '2026-10-21', planAtMs: true, priority: null });
+  const mutS3Row = mutS3 && mutS3.ok
+    ? dbLayer.get('SELECT plan_at_ms, priority FROM tasks WHERE id = ?', [mutS3.data.id]) : null;
+  teethRunData = {
+    evilPristine: evilMaxRows,
+    evilMutant: mutEvil && mutEvil.data && Array.isArray(mutEvil.data.items) ? mutEvil.data.items.length : -1,
+    e14e: { pristine: eNoDone && eNoDone.code, mutOk: mutToggle && mutToggle.ok, mutCode: mutToggle && mutToggle.code },
+    e14f: { pristine: srcRow && srcRow.source, mutant: mutSaveRow && mutSaveRow.source },
+    e14g: {
+      pristine: s3Row ? s3Row.plan_at_ms + '/' + s3Row.priority : null,
+      mutant: mutS3Row ? mutS3Row.plan_at_ms + '/' + mutS3Row.priority : null,
+    },
+  };
 } catch (e) {
   ok(false, 'E 段真跑异常（后面的断言不再单独计，按失败处理）', String((e && e.message) || e));
 } finally {
@@ -489,6 +650,40 @@ hasTeeth('E16 变异：去掉 parseDay 的溢出回读校验 → 2026-13-40 被 
 hasTeeth('E17 变异：去掉 streak 的「未来日不参与」夹取 → to 传本月底时今天刚打卡也显示 streak=0',
   (s) => /if \(todayD && dayOf\(toD\) > dayOf\(todayD\)\) cursor = todayD;/.test(stripJs(s)),
   MOD, repAll(MOD, '    if (todayD && dayOf(toD) > dayOf(todayD)) cursor = todayD;\n', ''));
+
+// --------------------------------------------------------------------------
+// ★★ 审查 M3 / S1 / S2 / S3 的牙 —— 一律**真跑变异体**（不是比对源码长什么样的静态代理）：
+//   E 段把变异源码写进临时文件、require 进来、用同一个临时库调同一个通道，
+//   这里只断言「真模块满足判据 / 变异体违反判据」。四条对应的 E 断言：
+//     E15b（库 ID 参数化）← 变异：where 拼串
+//     E14e（done 必 boolean）← 变异：删掉守卫
+//     E14f（source 白名单）← 变异：改回原样入库
+//     E14g（planAtMs 只认 number / priority 默认 1）← 变异：改回 Number() 口径
+//   注：静态代理在这里是**假牙** —— 小沈把 :197 改成拼串时，源码里照样有「位置参数」的字样。
+// --------------------------------------------------------------------------
+const TR = teethRunData || {};
+{
+  const a = TR.evilPristine, b = TR.evilMutant;
+  teethRun('E15b 变异：库 ID 拼进 where → 同一注入串越库读出别库行（恶意载荷在真模块上 ' + a + ' 行，变异体 ' + b + ' 行）',
+    a === 0, b > 0, JSON.stringify({ pristineRows: a, mutantRows: b }));
+  const e = TR.e14e || {};
+  teethRun('E14e 变异：删掉 done 的 boolean 守卫 → 漏传 done 静默把任务打回未完成（返回值 '
+    + e.mutCode + '，真模块 400）',
+  e.pristine === 400, e.mutOk === true && e.mutCode === 0, JSON.stringify(e));
+  const f = TR.e14f || {};
+  teethRun('E14f 变异：source 去掉白名单 → ../../etc/passwd 原样入库（真模块回落 ' + f.pristine + '）',
+    f.pristine === 'manual', f.mutant === '../../etc/passwd', JSON.stringify(f));
+  const g = TR.e14g || {};
+  teethRun('E14g 变异：planAtMs / priority 回到 Number() 口径 → true 变 1（1970 年）、null 变 0（真模块 '
+    + g.pristine + '）',
+  g.pristine === 'null/1', g.mutant === '1/0', JSON.stringify(g));
+}
+// ★ 红线「handle 计数 33」的牙：多一条裸 ipcMain.handle 就必须红（IO 单点范式破防）
+hasTeeth('C2 变异：main.js 里多写一条裸 ipcMain.handle → 计数 34（tasks 该走模块内注册，不许加在 main）',
+  (s) => (stripJs(s).match(/ipcMain\.handle\(/g) || []).length === 33,
+  MAIN, repAll(MAIN, "      require('./tasks/index').register(ipcMain, { activeLib, findLib, diag, db: dbLayer });",
+    "      require('./tasks/index').register(ipcMain, { activeLib, findLib, diag, db: dbLayer });\n"
+    + "      ipcMain.handle('tasks:extra', () => null);"));
 
 // ==========================================================================
 console.log('\n============================================');

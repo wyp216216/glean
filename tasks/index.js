@@ -109,13 +109,24 @@ function normDueTime(v) {
   return pad2(h) + ':' + pad2(mi);
 }
 function normPlanAt(v) {
-  const n = Number(v);
-  return Number.isFinite(n) && n > 0 ? Math.round(n) : null;
+  // ★ 只认 number（2026-10-21 审查 S3）：`true` 经 Number() 会变成 1 → 1970-01-01 00:00:00.001，
+  //   渲染层就显示一条「1970 年的定时计划」。字符串数字同样不收（调用方该给 number）。
+  if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0) return null;
+  return Math.round(v);
 }
 function normPriority(v) {
+  // ★ 省略 / null / 空串一律回落到默认档 1（审查 S3：`null` 经 Number() 是 0，会被当成「低」，
+  //   与「不传就用默认 1」自相矛盾 —— 同一个语义两种落库值，统计出来的分布是假的）。
+  if (v == null || v === '') return 1;
   const n = Number(v);
   if (!Number.isFinite(n)) return 1;
   return Math.max(0, Math.min(3, Math.round(n)));
+}
+/** source 白名单（审查 S1）：只允许 manual / import，其它值一律回落 manual，绝不原样入库 */
+const SOURCES = ['manual', 'import'];
+function normSource(v) {
+  const s = String(v == null ? '' : v).trim();
+  return SOURCES.indexOf(s) >= 0 ? s : 'manual';
 }
 function normTags(v) {
   if (Array.isArray(v)) return v.map((x) => String(x).trim()).filter(Boolean).join(',');
@@ -252,7 +263,7 @@ function register(ipcMain, ctx) {
       'INSERT INTO tasks(library_id, title, note, state, due_date, due_time, plan_at_ms, recurrence, '
       + 'priority, tags, source, created_at_ms, updated_at_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
       [libId, title, note, 'open', dueDate, dueTime, planAtMs, recurrence, priority, tags,
-        String((a && a.source) || 'manual'), now, now]);
+        normSource(a && a.source), now, now]);
     const nid = db.get('SELECT last_insert_rowid() AS id');
     const newId = nid ? Number(nid.id) : 0;
     diag('新建任务 id=' + newId + ' title=' + title);
@@ -280,7 +291,10 @@ function register(ipcMain, ctx) {
     const libId = libIdOf(a && a.libraryId);
     const id = Number(a && a.id);
     if (!libId || !id) return fail(E.PARAM, '缺少参数（libraryId / id）');
-    const done = !!(a && a.done);
+    // ★ 审查 S2：done 必须是真 boolean。原先 `!!a.done` 会把「漏传 / 传字符串 'false'」静默当成
+    //   「置为未完成」—— 一次网络式重放或上层拼错字段，用户的任务就被悄悄打回未完成，且没有任何报错。
+    const done = a && a.done;
+    if (typeof done !== 'boolean') return fail(E.PARAM, '缺少参数（done 必须是 true / false）');
     const row = db.get('SELECT id FROM tasks WHERE id = ? AND library_id = ?', [id, libId]);
     if (!row) return fail(E.NOT_FOUND, '任务不存在');
     const now = Date.now();
