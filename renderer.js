@@ -21147,16 +21147,6 @@ function sceneTakesOver(libId) {
   const lib = libraries.find((l) => l.id === id) || null;
   return !!(lib && lib.sceneDeclared === true);
 }
-// H2：场景默认类型筛选（返回 label，与 currentType 口径一致；未建类型键自动跳过不造假）
-function sceneDefaultTypeLabel(libId) {
-  if (!sceneTakesOver(libId)) return '';
-  const keys = getSceneTypeKeys(libId);
-  for (const k of keys) {
-    const d = TYPE_DEFS.find((t) => t.key === k);
-    if (d) return d.label;
-  }
-  return '';
-}
 // H6：同场景模板置顶（无匹配则原序不动 —— 不空转、不隐藏任何模板）
 function orderTemplatesForScene(list, libId) {
   const arr = Array.isArray(list) ? list : [];

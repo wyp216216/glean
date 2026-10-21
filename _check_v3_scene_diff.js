@@ -13,6 +13,17 @@
  *      → 批 5 已按约定翻转 officeOn / exportFormat 两条（接上消费点），agent / cardTypes 仍零
  *   G  有牙自证（≥6 处，变异锚全部为本批新增字符串，无共锚）
  *
+ * ★ v3.2 裁决登记（2026-10-21，主理人书面拍板）——「H2 场景默认类型」整族退役：
+ *   原 C 段有 5 条行为断言（老库/显式声明 daily/project 未建键/collect 回落 + H2 消费点计数），
+ *   被测对象 sceneDefaultTypeLabel() 随 REQ #2「胶囊筛选入口退役」成为**零消费点死代码**，
+ *   由主理人裁决删除（不是本批私删）。**净断言数下降是判据变更的必然结果，不是删断言**：
+ *     · 4 条行为断言 → 收敛为 1 条**存在性否定**（全仓 0 处引用，比「行为正确」更强：
+ *       函数不存在时，任何「接回筛选」的可能性都被物理排除）
+ *     · 原 H2 消费点计数 1（只剩定义）→ 0（定义也没了），变异锚从「接回 currentType」改为
+ *       「插入一处定义」—— 只要有人把函数请回来，计数 0 → 1 立即翻红
+ *   ★ 连带口径变更登记：v3.2 起**切场景不再收窄文档列表**（v3.1 批九「切场景不展现其他场景文档」
+ *     的落点已消失，列表恒为全库）—— 这是产品裁决，门禁按新口径改判，不回退。
+ *
  * 消费点现状侦察结论（批 3 开工实测，逐条对应落点）：
  *   · #type-pane 已退役；类型筛选真源 = settings.tagSelection[libId] + 内存 currentType（存 label）
  *     → H2 落点 = syncTagSelection()（切库/渲染前的唯一对齐入口）
@@ -87,7 +98,7 @@ function makeSandbox(src, opt) {
       ' getSceneTemplateSet: getSceneTemplateSet, getSceneAgent: getSceneAgent,' +
       ' isOfficeEnabled: isOfficeEnabled, getSceneExportFormat: getSceneExportFormat,' +
       ' getSceneSearchSort: getSceneSearchSort, sceneTakesOver: sceneTakesOver,' +
-      ' sceneDefaultTypeLabel: sceneDefaultTypeLabel, orderTemplatesForScene: orderTemplatesForScene,' +
+      ' orderTemplatesForScene: orderTemplatesForScene,' +
       ' sortSearchHitsForScene: sortSearchHitsForScene, applySceneCollapse: applySceneCollapse,' +
       ' applySceneWorkbenchView: applySceneWorkbenchView, restoreScenePresets: restoreScenePresets,' +
       ' getSession: () => sessionSceneOverride, setSession: (v) => { sessionSceneOverride = v; } };';
@@ -252,34 +263,27 @@ section('C. override 优先（场景碰不到用户手改）+ 老库不接管（
 
   const Xold = makeSandbox(R, { settings: { sceneOverrides: {} }, libraries: [lib('L1', 'daily', false)], TYPE_DEFS: TYPES4 });
   ok(Xold && Xold.sceneTakesOver('L1') === false, '★ 老库（sceneDeclared=false）→ sceneTakesOver 为 false（界面层不接管）');
-  ok(Xold && Xold.sceneDefaultTypeLabel('L1') === '', '★ 老库 → 场景默认类型为空（不静默改筛选）',
-    Xold ? JSON.stringify(Xold.sceneDefaultTypeLabel('L1')) : '沙箱失败');
   const Xnew = makeSandbox(R, { settings: { sceneOverrides: {} }, libraries: [lib('L1', 'daily', true)], TYPE_DEFS: TYPES4 });
   ok(Xnew && Xnew.sceneTakesOver('L1') === true, '新库（sceneDeclared=true）→ sceneTakesOver 为 true');
-  ok(Xnew && Xnew.sceneDefaultTypeLabel('L1') === '日记', '★ 显式声明 daily → 默认类型「日记」（typeKeys 首个已建键）',
-    Xnew ? Xnew.sceneDefaultTypeLabel('L1') : '沙箱失败');
-  const Xp = makeSandbox(R, { settings: { sceneOverrides: {} }, libraries: [lib('L2', 'project', true)], TYPE_DEFS: TYPES4 });
-  ok(Xp && Xp.sceneDefaultTypeLabel('L2') === '',
-    '★ project 的 typeKeys 全未建（milestone/task/stakeholder）→ 默认类型为空（回落「全部」，不造假筛选项）',
-    Xp ? JSON.stringify(Xp.sceneDefaultTypeLabel('L2')) : '沙箱失败');
-  const Xc = makeSandbox(R, { settings: { sceneOverrides: {} }, libraries: [lib('L3', 'collect', true)], TYPE_DEFS: TYPES4 });
-  ok(Xc && Xc.sceneDefaultTypeLabel('L3') === '摘抄笔记', 'collect → 默认类型「摘抄笔记」（clip/tag 未建自动跳过）',
-    Xc ? Xc.sceneDefaultTypeLabel('L3') : '沙箱失败');
+  // ★ v3.2 裁决（文件头已登记）：sceneDefaultTypeLabel 整族退役。
+  //   原 4 条行为断言（老库空 / daily=日记 / project 未建键空 / collect=摘抄笔记）被测对象已删除，
+  //   收敛为 1 条**存在性否定** —— 比「行为正确」更强：函数不存在，「接回筛选」在物理上不可能。
+  ok((RNC.match(/sceneDefaultTypeLabel/g) || []).length === 0,
+    '★ H2 真源已删除：sceneDefaultTypeLabel 全仓 0 处引用（原 4 条行为断言改为存在性否定）',
+    'n=' + (RNC.match(/sceneDefaultTypeLabel/g) || []).length);
 }
 
 // ---------- D. 消费点接线 ----------
 section('D. 消费点接线（每个维度落到已存在的真源）');
 {
-  // H2 → 消费点（★ v3.2 REQ #2 口径变更）
+  // H2 → 消费点（★ v3.2 REQ #2 口径变更 + v3.2 裁决：真源本身删除）
   //   原判据：「syncTagSelection 调 sceneDefaultTypeLabel（无记忆时用场景默认）」+「以 tagSelection 记忆为最高优先」。
   //   这两条随「列表内类型筛选」整族退役而失效 —— 胶囊是它的**唯一可见入口**，入口删了还留着筛选
-  //   = 看不见的筛子把列表收窄（跨启动恢复更隐蔽）。新判据比原来**更强**：
-  //   这条链必须**完全不存在** —— sceneDefaultTypeLabel 只能有「定义」一处引用，任何地方再拿它去改
-  //   currentType / 列表过滤，就是把幽灵筛选请回来。
-  //   ⚠️ 该函数因此成为「零消费点的 H2 真源」，是否连同删除待主理人裁决（不在本批私删）。
+  //   = 看不见的筛子把列表收窄（跨启动恢复更隐蔽）。
+  //   v3.2 裁决后判据再升一档：不只是「零消费」，而是**零定义** —— 函数已删，全仓 0 处引用。
   {
     const refs = (RNC.match(/sceneDefaultTypeLabel/g) || []).length;
-    ok(refs === 1, '★ H2 消费点已退役：sceneDefaultTypeLabel 全仓只剩定义 1 处引用（不再驱动列表筛选）', 'n=' + refs);
+    ok(refs === 0, '★ H2 消费点与真源双退役：sceneDefaultTypeLabel 全仓 0 处引用（列表恒为全库，不再被场景收窄）', 'n=' + refs);
     ok(!/settings\.tagSelection/.test(RNC), '★ 类型记忆 settings.tagSelection 零引用（胶囊退役后不得留跨启动幽灵筛选）');
     ok(!/function syncTagSelection\(/.test(RNC), '★ syncTagSelection（切库恢复筛选的唯一入口）已删除');
   }
@@ -444,12 +448,13 @@ section('H. 有牙自证（变异锚全部为本批新增字符串，无共锚�
   hasTeeth('恢复预设逐键 delete',
     (s) => /delete\s+m\[k\]/.test(region(s, DB, DE)),
     R, repAll(R, 'delete m[k];', 'void 0;'));
-  // 7 H2 消费点（★ v3.2 REQ #2 反向钉）：sceneDefaultTypeLabel 只许有「定义」1 处引用。
-  //   变异 = 在 refresh 里把它接回 currentType（正是 v3.0 H2 的原写法）→ 计数变 2 → 必红。
-  hasTeeth('H2 消费点已退役（sceneDefaultTypeLabel 零消费）',
-    (s) => ((s.match(/sceneDefaultTypeLabel/g) || []).length === 1),
-    R, repAll(R, '  renderTypeOps();\n  renderTree();',
-      '  currentType = sceneDefaultTypeLabel();\n  renderTypeOps();\n  renderTree();'));
+  // 7 H2 真源（★ v3.2 裁决反向钉）：sceneDefaultTypeLabel 全仓 0 处引用。
+  //   变异 = 把函数定义插回去（哪怕只有一行空实现）→ 计数 0 → 1 → 必红。
+  //   这是「删除死代码」类裁决的标准有牙形态：被删对象一旦复活，门禁立刻咬住。
+  hasTeeth('H2 真源已删除（sceneDefaultTypeLabel 零引用）',
+    (s) => ((s.match(/sceneDefaultTypeLabel/g) || []).length === 0),
+    R, repAll(R, '// H6：同场景模板置顶',
+      'function sceneDefaultTypeLabel(libId) { return \'\'; }\n// H6：同场景模板置顶'));
   // 8 模板 scene 透传
   hasTeeth('templates:list 透传 scene',
     (s) => /scene: t\.scene \|\| ''/.test(s),
