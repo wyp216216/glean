@@ -44,6 +44,8 @@ const btnExport = el('btn-export');
 const btnTheme = el('btn-theme');
 const btnViewTree = el('btn-view-tree');
 const btnViewList = el('btn-view-list');
+// v3.2 REQ #7：.view-toggle 容器（目录树 / 列表 两档）需要整块显隐 —— 日记视图不出这两档。
+const viewToggleEl = el('view-toggle');
 // v2.9 P2：v2.4 F1 的「日记」独立按钮已从 .view-toggle 删除。
 // v2.19 B1：日记入口升为 rail「日记」标签（applySideTab → enterTypeView('diary')）。
 // view 值 'diary' 与 renderDiary() 一字未动——只挪入口坐标，能力零损失。故此处不再有 btnViewDiary。
@@ -7920,6 +7922,11 @@ function setView(v) {
   }
   treeEl.classList.toggle('hidden', v !== 'tree');
   listEl.classList.toggle('hidden', !inListPane);
+  // v3.2 REQ #7：日记视图不出「目录树 / 列表」排列切换。
+  //   理由：这两档换的是结构视图的「排列（全库）」，而日记由 renderDiary() 自渲染、不参与
+  //   matchesFilters —— 摆在日记视图里既不代表当前排列，点了还会把用户拽去别的视图。
+  //   只隐藏 .view-toggle 容器本身（同排的「搜正文」勾选对日记仍然有效，不动）。
+  if (viewToggleEl) viewToggleEl.classList.toggle('hidden', v === 'diary');
   // ★ v3.2 REQ #2：#type-chips 容器已删 → 此处不再有「胶囊只在列表视图可见」的显隐行。
   if (todoPaneEl) todoPaneEl.classList.toggle('hidden', v !== 'todo'); // v2.8 #4
   // v3.0 批 6a（P-5）：两个场景视图面板各自一档（与 #tree/#list/#todo-pane 同级 .pane 显隐族）
