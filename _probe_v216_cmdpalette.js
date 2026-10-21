@@ -35,6 +35,17 @@ function ok(c, label, extra) {
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const J = (o) => JSON.stringify(o);
+// Windows：主进程可能正读/索引临时文件 → unlink 会 EBUSY。重试即可（不改变任何断言结论）。
+async function rmDir(p) {
+  for (let i = 0; i < 10; i++) {
+    try { fs.rmSync(p, { recursive: true, force: true, maxRetries: 3, retryDelay: 60 }); return true; }
+    catch (e) {
+      if (i === 9) { console.log('  [warn] 临时目录删不掉（不影响断言结论）：' + e.message); return false; }
+      await sleep(150);
+    }
+  }
+  return false;
+}
 function httpGetJson(url) {
   return new Promise((res, rej) => {
     http.get(url, (r) => { let d = ''; r.on('data', (c) => (d += c)); r.on('end', () => { try { res(JSON.parse(d)); } catch (e) { rej(new Error('bad json: ' + d.slice(0, 200))); } }); }).on('error', rej);
@@ -128,6 +139,9 @@ function httpGetJson(url) {
     getDoc: function () { return { value: editorEl.value, s: editorEl.selectionStart, e: editorEl.selectionEnd }; }
   }; 1`);
   const fullN = await ev('__cmdp.fullN()');
+  // v3.0 批 5 起 cmdMatches() 还有一层 visible() 谓词（officeOn 门控）→ 渲染条数可能 < CMD_ITEMS.length。
+  //   改判更强（不删断言）：断言「渲染条数 === 当前过滤结果条数」，而不是硬等于常量总数。
+  const visN = Number(await ev('(typeof cmdMatches === "function") ? cmdMatches().length : CMD_ITEMS.length'));
 
   // ========================================================================
   console.log('\n--- A. 全局 Ctrl+K 打开（阅读态也可） ---');
@@ -140,7 +154,7 @@ function httpGetJson(url) {
   ok(st.open === true, 'A1 Ctrl+K → #cmd-palette 打开', 'open=' + st.open);
   ok(st.display === 'flex', 'A2 面板可见（display:flex，非 none）', st.display);
   ok(st.focusInput === true, 'A3 打开后 #cmd-input 自动聚焦');
-  ok(st.n === fullN && fullN > 10, 'A4 未输入时列表 = CMD_ITEMS 全集', 'n=' + st.n + '/' + fullN);
+  ok(st.n === visN && visN > 10, 'A4 未输入时列表 = 当前可见命令全集（v3.0 可见性谓词生效后仍 > 10 条）', 'n=' + st.n + '/' + visN);
   console.log('  [diag] 按键时 mode=' + modeBefore + '（命令面板分支无 mode 守卫 → 各模式均可用；实测已打开）');
 
   // ========================================================================
@@ -149,12 +163,22 @@ function httpGetJson(url) {
   await sleep(200);
   // v3.2 REQ #16（REQ-D01①）：B 段要切查询档才能聚焦面板输入框 → 先记原档，G 段复原（settings 会 persist）
   const origTab = await ev("(settings && settings.sideTab) || ''");
-  // v3.2 REQ #16（REQ-D01①）：T1 的 #search 已退役 → 焦点锚改 rail 查询面板输入框。
-  //   ★ 必须先切到查询档：面板带 hidden（display:none），隐藏元素 focus() 不生效 → 会假红。
-  await ev("(function(){ if (settings) settings.sideTab='search'; applySideTab(); return 1; })()");
+  // v3.2 REQ #16（REQ-D01①）+ 主理人裁决 ④：T1 的 #search 已退役 → 焦点锚改 rail 查询面板输入框。
+  //   ★ 改判更强（不删断言）：不只是「焦点在查询输入框」，还要「sideTab 真的被切到 search」，
+  //     且切换必须是**真按 Ctrl+Shift+F 走 gotoSearchTab()** 产生的（不是探针手写 settings）。
+  //   ★ 为什么要先离档：面板带 hidden（display:none）时 focus() 不生效 → 直接聚焦会假红。
+  //     故先把档位放到 recent（合法档，面板可渲染），再按键验证「切档 + 聚焦」两步都发生。
+  await ev("(function(){ if (settings) { settings.sideTab='recent'; applySideTab(); } return 1; })()");
   await sleep(250);
-  const focusedSearch = await ev("(function(){ var s=document.getElementById('search-pane-input'); if(!s) return false; s.focus(); return document.activeElement===s; })()");
-  ok(focusedSearch === true, 'B0 焦点已在真实输入框 #search-pane-input 内（查询面板）', 'focused=' + focusedSearch);
+  const tabBefore = await ev("(settings && settings.sideTab) || ''");
+  await ev("__cmdp.key({ key: 'f', code: 'KeyF', ctrlKey: true, shiftKey: true }, null)");
+  await sleep(300);
+  const tabAfter = await ev("(settings && settings.sideTab) || ''");
+  const focusedSearch = await ev("(function(){ var s=document.getElementById('search-pane-input'); return !!s && document.activeElement===s; })()");
+  ok(tabBefore !== 'search' && tabAfter === 'search',
+    'B0 ★ Ctrl+Shift+F → sideTab 由「' + tabBefore + '」切到「search」（真按键走 gotoSearchTab，非探针手写）',
+    'after=' + tabAfter);
+  ok(focusedSearch === true, 'B0b ★ 同一次按键后焦点落在 rail 查询面板真实输入框 #search-pane-input', 'focused=' + focusedSearch);
   await ev("__cmdp.key({ key: 'k', code: 'KeyK', ctrlKey: true }, '#search-pane-input')");
   await sleep(250);
   st = JSON.parse(await ev('__cmdp.st()'));
@@ -209,15 +233,20 @@ function httpGetJson(url) {
     const SUB = '_cmdpalprobe';
     const REL = SUB + '/t.md';
     const ABSDIR = path.join(activeLib.path, SUB);
-    fs.rmSync(ABSDIR, { recursive: true, force: true }); // 自愈上次遗留
+    await rmDir(ABSDIR); // 自愈上次遗留（EBUSY 有重试）
     if (fs.existsSync(ABSDIR)) throw new Error('自愈失败：临时目录删不掉 → ' + ABSDIR);
     fs.mkdirSync(ABSDIR, { recursive: true });
     fs.writeFileSync(path.join(activeLib.path, REL), '# probe\n\nhello world\n', 'utf8');
     try {
       await ev('currentRel = ' + J(REL) + "; currentRaw = '# probe\\n\\nhello world\\n'; dirty = false; 1");
-      await ev("setMode('edit')");
+      await ev("setMode('markdown')");
       await sleep(250);
-      ok((await ev('mode')) === 'edit', 'F1 进入编辑态（mode===edit）');
+      // ★ v3.1 走查后的事实：'edit' 档已是 WYSIWYG，CM 系格式化快捷键（含 Ctrl+Shift+K）只在 markdown 源码档生效
+      //   （isRichEdit() === mode === 'markdown'）。本组必须进 markdown 档，否则按键走进 WYS 守卫被拦 → 假红。
+      const isRich = await ev('typeof isRichEdit === "function" ? isRichEdit() === true : false');
+      ok((await ev('mode')) === 'markdown' && isRich === true,
+        'F1 进入 Markdown 源码档（isRichEdit() 为真 —— 格式化快捷键只在该档生效）',
+        'mode=' + await ev('mode'));
       ok((await ev('!!cm')) === true, 'F2 CodeMirror 实例存在（cm）');
       // 有选区：abc → [abc](url) 且 url 段被选中待替换
       await ev("__cmdp.setDoc('abc', 0, 3)");
@@ -248,7 +277,7 @@ function httpGetJson(url) {
       await ev('currentRel = ' + J(snap.rel) + '; currentRaw = ' + J(snap.raw) + '; dirty = ' + (snap.dirty ? 'true' : 'false') + '; 1');
       await ev('setMode(' + J(snap.mode) + ')');
       await sleep(200);
-      fs.rmSync(ABSDIR, { recursive: true, force: true });
+      await rmDir(ABSDIR);
     }
   }
 

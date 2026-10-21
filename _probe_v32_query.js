@@ -9,20 +9,26 @@
  *   B IPC 契约真跑：旧裸字符串入参仍返回旧结构；{kw,regex} 出 snippets/matchCount；
  *     非法正则抛 BAD_REGEX；超长 pattern 抛 BAD_QUERY（全部走真实主进程，不是 mock）
  *   C 面板行为：非法正则就地红字**且结果区为空**（证明没发 IPC）；合法正则出命中 + <mark> 高亮；
- *     取消正则后错误行复隐
- *   D 防注入：结果区零 <script>（snippet 来自用户文件，全程 DOM 拼接）
+ *     取消正则后错误行复隐；结果区零 <script>（防注入）
+ *   D 替换真写盘（REQ-D01③）：按钮作用域文案 → 逐命中替换预览 → 二次确认（范围 + 回滚口径）
+ *     → 点执行 → **磁盘回读**逐字节验证替换结果 + 面板自动重查归零 + 陈旧 mtime 拒写反证
  *
- * 隔离 profile（无文档库）时 B/C/D 的数据组自动 SKIP，A 仍全跑。
+ * 隔离 profile（无文档库）时 B/C 的数据组自动 SKIP，A 仍全跑；
+ * D 组在隔离 profile 下由 --bootstrap-lib 自建临时库后照跑（真实 profile 则直接用活动库）。
  *
  * 运行配方：
- *   1) bash _probe_v32_query.sh                      # 隔离 profile
+ *   1) bash _probe_v32_query.sh                      # 隔离 profile（D 组自建临时库）
  *   2) USE_REAL_PROFILE=1 bash _probe_v32_query.sh    # 真实 profile（B/C/D 全跑）
  * ========================================================================== */
 'use strict';
 const http = require('http');
+const fs = require('fs');
+const path = require('path');
 
 const argOf = (k) => { const i = process.argv.indexOf(k); return i >= 0 ? process.argv[i + 1] : ''; };
 const PORT = Number(argOf('--port') || process.env.PROBE_CDP_PORT || 9442);
+const BOOTSTRAP_LIB = process.argv.indexOf('--bootstrap-lib') >= 0; // 隔离 profile 专用：无库时自建一个临时库
+const LIB_PATH = argOf('--lib-path') || '';
 
 let pass = 0, fail = 0;
 const fails = [];
@@ -96,7 +102,51 @@ function getJson(url) {
   ok(panel.errHidden === true, '★ A4 错误行初始隐藏（未查询时不占位）');
   ok(/^查询/.test(panel.railTitle), '★ A5 rail 标签已改名「查询」（REQ-D01① 命名）', 'title=' + panel.railTitle);
 
-  // ---- 数据前置：取当前库第一篇标题做关键词（隔离库为空则跳过 B/C/D 数据组）----
+  // 临时库引导：隔离 profile 默认无库无文档 → B/C 组会整组 SKIP，默认跑就等于「只验了面板长得对不对」。
+  //   故隔离态由 --bootstrap-lib 自建一个临时库（/d/tmp/v32-query-lib，绝不碰真实用户库），
+  //   并播种一篇 seed.md 供 B/C 使用；真实 profile 下本函数直接返回已有活动库，零副作用。
+  const SEED_SUB = '_v32qprobe';
+  async function ensureLib() {
+    let libs = await ev('window.api.listLibraries()');
+    let active = libs && (libs.libraries || []).find((l) => l.id === libs.activeId);
+    if (active && active.exists) return active;
+    if (!BOOTSTRAP_LIB || !LIB_PATH) return null;
+    const boot = await ev('window.api.addLibrary({create:{parentPath:' + J(path.dirname(LIB_PATH))
+      + ',name:' + J(path.basename(LIB_PATH)) + ",scene:'daily'}}).then(function(r){return JSON.stringify(r);}).catch(function(e){return JSON.stringify({ok:false,error:String(e&&e.message||e)});})");
+    const B = JSON.parse(boot);
+    if (!B || B.ok !== true) return null;
+    // 与 UI「＋新建库」同一链路：库列表 → 活动库 → 文件树
+    await ev('(async function(){ await loadLibraries(); activeLibId=' + J(B.activeId)
+      + '; currentRel=null; expanded.clear(); await refresh(); renderTree(); return 1; })()');
+    await sleep(400);
+    libs = await ev('window.api.listLibraries()');
+    active = libs && (libs.libraries || []).find((l) => l.id === libs.activeId);
+    return active && active.exists ? active : null;
+  }
+  // Windows 上主进程可能正读这些文件（索引 / 搜索）→ 直接 unlink 会 EBUSY。重试即可，不改变断言。
+  async function rmDir(p) {
+    for (let i = 0; i < 10; i++) {
+      try { fs.rmSync(p, { recursive: true, force: true, maxRetries: 3, retryDelay: 60 }); return true; }
+      catch (e) {
+        if (i === 9) { console.log('  [warn] 临时目录删不掉（不影响断言结论）：' + e.message); return false; }
+        await sleep(150);
+      }
+    }
+    return false;
+  }
+  const bootLib = await ensureLib();
+  if (bootLib) {
+    ok(true, '★ 前置：已定位活动库（隔离 profile 由本探针自建，真实 profile 用现成库）', String(bootLib.path || ''));
+    const SEEDABS = path.join(String(bootLib.path), SEED_SUB, 'seed.md');
+    fs.mkdirSync(path.dirname(SEEDABS), { recursive: true });
+    // 标题 seed → KW='se'；正文含 'se' → B/C 组有数据可用。
+    //   ★ 正文**不放** D 组的 token：否则 D 组会命中 2 篇（seed + q.md），「作用范围」断言就得跟着漂。
+    fs.writeFileSync(SEEDABS, '# seed\n\nseed alpha beta mid gamma se end\n', 'utf8');
+    await ev('(async function(){ await refresh(); renderTree(); return 1; })()');
+    await sleep(300);
+  }
+
+  // ---- 数据前置：取当前库第一篇标题做关键词（无库无文档则跳过 B/C 数据组）----
   const lib = JSON.parse(await ev("(function(){var a=(flatFiles||[]);var f=a[0]||null;return JSON.stringify({n:a.length,title:f?String(f.title||''):'',rel:f?String(f.rel||''):''});})()"));
   let KW = '';
   if (lib.n > 0) {
@@ -105,7 +155,7 @@ function getJson(url) {
     KW = base.slice(0, 2);
   }
   if (!KW) {
-    console.log('  [SKIP] 当前库无文档 → B/C/D 数据组跳过（用 USE_REAL_PROFILE=1 跑完整组）');
+    console.log('  [SKIP] 当前库无文档 → B/C 数据组跳过（用 USE_REAL_PROFILE=1 或 --bootstrap-lib 跑完整组）');
   } else {
     console.log('  关键词（取自首篇标题前 2 字）= ' + J(KW));
 
@@ -115,8 +165,9 @@ function getJson(url) {
     ok(L.arr === true, '★ B1 旧口径（裸字符串入参）仍返回数组 —— 向后兼容硬约束', 'n=' + L.n);
     if (L.n > 0) {
       ok(L.hasSnippet === true, '★ B2 旧口径仍带 snippet 字段（旧渲染路径读它）');
-      ok(L.hasSnips === false && L.hasMc === false,
-        '★ B3 普通模式不挂 snippets/matchCount（返回体不膨胀）', 'snips=' + L.hasSnips + ' mc=' + L.hasMc);
+      ok(L.hasSnips === true && L.hasMc === true,
+        '★ B3 普通模式同样返回 snippets/matchCount（新契约统一口径：多命中明细不分模式；旧字段 snippet 仍在，见 B2）',
+        'snips=' + L.hasSnips + ' mc=' + L.hasMc);
     }
     const reHits = await ev("window.api.searchFulltext({kw:" + J(KW) + ",regex:true}).then(function(r){return JSON.stringify({n:(r||[]).length,mc:((r||[])[0]||{}).matchCount,sn:((r||[])[0]||{}).snippets?((r||[])[0].snippets.length):-1});}).catch(function(e){return JSON.stringify({err:String(e&&e.message||e)});})");
     const RH = JSON.parse(reHits);
@@ -157,6 +208,90 @@ function getJson(url) {
     await sleep(300);
     ok(await ev("document.getElementById('search-pane-err').classList.contains('hidden')") === true,
       '★ C6 退出正则/清空输入 → 错误行复隐（不残留上一轮的红字）');
+  }
+
+  // ---- D. 替换流程（先查后替 → 二次确认 → 逐文件写盘）：内容真的变了才算通过 ----
+  console.log('\n--- D. 替换流程（真写盘） ---');
+  {
+    const TOKEN = 'zzv32qtokenzz';
+    const SUB = SEED_SUB;
+    // 前置 1：要有活动库（隔离 profile 已在上方 ensureLib() 里自建，这里只是复用同一入口）
+    const active = await ensureLib();
+    if (!active) {
+      console.log('  [SKIP] D 组：无活动文档库（隔离 profile 未传 --bootstrap-lib 时自动 SKIP）');
+    } else {
+      const LIBPATH = String(active.path || '');
+      const ABSDIR = path.join(LIBPATH, SUB);
+      const REL = SUB + '/q.md';
+      const ABS = path.join(LIBPATH, REL);
+      const BEFORE = '# q\n\nalpha ' + TOKEN + ' mid ' + TOKEN + ' end\n';
+      const AFTER = '# q\n\nalpha REPLACED mid REPLACED end\n';
+      // 前置 2：有未保存改动 → 跳过（探针绝不替用户保存/丢弃）
+      const isDirty = await ev('dirty === true');
+      if (isDirty) {
+        console.log('  [SKIP] D 组：当前文档有未保存改动（探针不替用户保存/丢弃）');
+      } else {
+        try {
+          // 不清目录（Windows 上主进程可能正读 seed.md → EBUSY）；只覆盖本次要用的 q.md
+          fs.mkdirSync(ABSDIR, { recursive: true });
+          fs.writeFileSync(ABS, BEFORE, 'utf8');
+          await ev('(async function(){ await refresh(); renderTree(); return 1; })()');
+          await sleep(300);
+
+          // 真 UI 链路：切查询档 → 勾搜正文 → 输入 token → 等命中
+          await ev("(function(){ if (settings) settings.sideTab='search'; applySideTab(); return 1; })()");
+          await sleep(200);
+          await ev("(function(){var p=document.getElementById('search-pane');var ft=p.querySelector('.search-pane-ft');ft.checked=true;ft.dispatchEvent(new Event('change'));var i=p.querySelector('.search-pane-input');i.value=" + J(TOKEN) + ";i.dispatchEvent(new Event('input'));return 1;})()");
+          const hitOk = await poll("document.querySelectorAll('#search-pane-results .item').length > 0", true, 8000);
+          ok(hitOk, '★ D1 正文查询命中临时文件（准备替换的数据源）');
+          const cnt = await ev("(function(){var r=document.getElementById('search-pane-repl-all');return r?String(r.textContent||''):'';})()");
+          ok(/全库替换（1 篇）/.test(String(cnt)),
+            '★ D2 替换按钮文案带作用域「全库替换（1 篇）」（裁决 ③）', String(cnt));
+
+          // 填替换串 → 逐命中替换预览出现（共用 replaceInText，预览即所得）
+          await ev("(function(){var e=document.getElementById('search-pane-repl');e.value='REPLACED';e.dispatchEvent(new Event('input'));return 1;})()");
+          await sleep(250);
+          const prev = JSON.parse(await ev("(function(){var n=document.querySelectorAll('#search-pane-results .snippet-repl');var a=[];for(var i=0;i<n.length;i++)a.push(String(n[i].textContent||''));return JSON.stringify({n:n.length,txt:a.join('|')});})()"));
+          ok(prev.n > 0, '★ D3 每条命中带替换预览行（.snippet-repl）', 'n=' + prev.n);
+          ok(/REPLACED/.test(prev.txt) && prev.txt.indexOf(TOKEN) < 0,
+            '★ D4 预览内容 = 替换后文本（旧 token 已不在预览里）', prev.txt.slice(0, 70));
+
+          // 点替换 → 二次确认弹窗 → 校验作用范围 + 回滚口径 → 执行
+          await ev("document.getElementById('search-pane-repl-all').click(); 1");
+          const modalShown = await poll("!document.getElementById('modal-mask').classList.contains('hidden')", true, 6000);
+          ok(modalShown, '★ D5 点替换 → 弹出二次确认（破坏性操作不裸奔）');
+          const mTxt = String(await ev("(function(){var m=document.getElementById('modal-message');var b=document.querySelector('.repl-confirm');return String((m?m.textContent:'')+'|'+(b?b.textContent:''));})()"));
+          ok(/作用范围：全库 · 1 篇 · 2 处/.test(mTxt),
+            '★ D6 弹窗明示作用范围「全库 · 1 篇 · 2 处」（命中数取自真实查询）', mTxt.slice(0, 60));
+          ok(/版本历史逐个回滚/.test(mTxt), '★ D7 弹窗明示回滚口径');
+          await ev("document.getElementById('modal-ok').click(); 1");
+
+          // 等真写盘：内容变化以磁盘为准（不是以面板文案为准）
+          let disk = '';
+          const t0 = Date.now();
+          while (Date.now() - t0 < 10000) {
+            try { disk = fs.readFileSync(ABS, 'utf8'); } catch (_) { disk = ''; }
+            if (disk.indexOf('REPLACED') >= 0) break;
+            await sleep(200);
+          }
+          ok(disk === AFTER, '★ D8 文件内容真的被替换（磁盘回读逐字节等于预期）',
+            JSON.stringify(disk).slice(0, 80));
+          ok(disk.indexOf(TOKEN) < 0, '★ D9 旧内容零残留（两处命中全替，不是只替第一处）');
+          // 面板按新内容重查 → 命中归零
+          const gone = await poll("document.querySelectorAll('#search-pane-results .item').length === 0", true, 8000);
+          ok(gone, '★ D10 替换后自动重查：结果区命中归零（所见与磁盘一致）');
+          // MTIME_CHANGED 反证：带着陈旧 mtime 写 → 主进程拒写
+          const stale = await ev("window.api.writeFile(" + J(REL) + ", 'stale', {expectMtime: 1}).then(function(r){return JSON.stringify(r);}).catch(function(e){return JSON.stringify({error:String(e&&e.message||e)});})");
+          ok(/MTIME_CHANGED/.test(String(stale)), '★ D11 反证：陈旧 mtime 写盘被主进程拒（写闸真的在跑）', String(stale).slice(0, 60));
+          ok(fs.readFileSync(ABS, 'utf8') === AFTER, '★ D12 被拒写后磁盘内容未被污染（拒写是硬拒，不是部分写）');
+        } finally {
+          await rmDir(ABSDIR); // 清掉临时目录（seed.md + q.md）；EBUSY 有重试，删不掉只告警不改判
+          await ev("(function(){var p=document.getElementById('search-pane');if(p){var i=p.querySelector('.search-pane-input');if(i){i.value='';i.dispatchEvent(new Event('input'));}var r=document.getElementById('search-pane-repl');if(r)r.value='';var ft=p.querySelector('.search-pane-ft');if(ft){ft.checked=false;ft.dispatchEvent(new Event('change'));}}return 1;})()");
+          await ev('(async function(){ await refresh(); renderTree(); return 1; })()');
+          await sleep(300);
+        }
+      }
+    }
   }
 
   // ---- 复原 ----
