@@ -4799,6 +4799,122 @@ body[data-mindmap-dual='on'] #mindmap {
 }
 .task-text-editing { display: none; } /* 编辑态藏原文，输入框接位 */
 
+/* ==================================================================
+   v3.3 B1-3 任务分析区（SWOT 四格 + 优先级分布 + 日完成趋势）
+   口径：所有数字都来自 tasks:stats（主进程算），渲染层只排版；
+   颜色一律走语义 token —— Strengths=--accent / Weaknesses=--danger /
+   Opportunities=--text-dim / Threats=--warning，不新造视觉语言。
+   ================================================================== */
+.task-analysis {
+  flex: none;
+  margin-top: 10px;
+  padding: 10px 10px 8px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.task-analysis-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  margin-bottom: 8px;
+  font-size: 11px;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+.task-analysis-head b { font-size: 12px; font-weight: 600; color: var(--text); }
+.task-swot {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.task-swot-cell {
+  padding: 6px 8px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-left-width: 3px;
+  border-radius: 6px;
+}
+.task-swot-cell.is-s { border-left-color: var(--accent); }
+.task-swot-cell.is-w { border-left-color: var(--danger); }
+.task-swot-cell.is-o { border-left-color: var(--text-dim); }
+.task-swot-cell.is-t { border-left-color: var(--warning); }
+.task-swot-title {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text);
+}
+.task-swot-title span { font-weight: 400; color: var(--text-dim); }
+.task-swot-line {
+  margin-top: 3px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+.task-swot-line b { font-weight: 600; color: var(--text); }
+/* 优先级分布：四档条形（0 低 → 3 紧急），比例 = 该档完成数 / 该档总数 */
+.task-prio { margin-top: 10px; }
+.task-prio-head { font-size: 11px; font-weight: 600; color: var(--text); margin-bottom: 4px; }
+.task-prio-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 18px;
+  font-size: 11px;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+.task-prio-name { flex: none; width: 32px; }
+.task-prio-track {
+  flex: 1;
+  min-width: 0;
+  height: 6px;
+  background: var(--line);
+  border-radius: 3px;
+  overflow: hidden;
+}
+.task-prio-fill {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  border-radius: 3px;
+  transition: width var(--motion-fast) var(--ease-out);
+}
+.task-prio-num { flex: none; width: 56px; text-align: right; }
+/* 日完成趋势：每条 = 一个自然日；柱高按窗口内最大值归一 */
+.task-trend { margin-top: 10px; }
+.task-trend-head { font-size: 11px; font-weight: 600; color: var(--text); margin-bottom: 4px; }
+.task-trend-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 34px;
+  padding-bottom: 1px;
+  border-bottom: 1px solid var(--line);
+}
+.task-trend-bar {
+  flex: 1 1 0;
+  min-width: 2px;
+  background: var(--accent);
+  border-radius: 2px 2px 0 0;
+  opacity: 0.85;
+}
+.task-trend-bar.is-partial { background: var(--warning); }
+.task-trend-bar.is-empty { background: var(--line); }
+.task-trend-foot {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 3px;
+  font-size: 10.5px;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
 /* wiki 链接（[[目标]]）：虚线下划线区别于普通外链 */
 #content a.wikilink {
   color: var(--accent);

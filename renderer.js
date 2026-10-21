@@ -23530,6 +23530,11 @@ let todoItems = [];                       // 当前视野条目（渲染 + AI �
 let taskCounts = { open: 0, done: 0 };    // 主进程给的整窗计数（不是渲染层自己数的）
 let taskSeq = 0;                          // 竞态序号：晚到的旧结果直接丢弃（快速切档必踩）
 let taskTipTimer = null;
+// B1-3 分析模型：统计一律来自 tasks:stats（主进程算），这里只缓存 + 排版。
+//   key = 库 + 档位 + 锚点，切档/换库即失效 → 不拿旧窗口的报表糊新窗口。
+let taskStats = null;
+let taskStatsKey = '';
+let taskStatsSeq = 0;
 
 const TASK_SCOPES = [['day', '日'], ['week', '周'], ['month', '月'], ['year', '年'], ['all', '全部']];
 const TASK_STATES = [['all', '全部'], ['open', '未完成'], ['done', '已完成']];
@@ -23682,16 +23687,222 @@ function paintTodo(silent, errText) {
   const buckets = taskBuckets(todoItems, scope);
   if (!buckets.length) {
     todoPaneEl.appendChild(todoTip(taskEmptyText(scope, state)));
-    applyTodoFocusables();
-    return;
+  } else {
+    const list = document.createElement('div');
+    list.className = 'todo-list';
+    list.setAttribute('role', 'list');
+    for (const b of buckets) list.appendChild(taskBucketEl(b, collapsed));
+    todoPaneEl.appendChild(list);
   }
-  const list = document.createElement('div');
-  list.className = 'todo-list';
-  list.setAttribute('role', 'list');
-  for (const b of buckets) list.appendChild(taskBucketEl(b, collapsed));
-  todoPaneEl.appendChild(list);
+  // B1-3 分析区常驻：列表为空时统计同样有信息量（逾期几条、这一周还有几天空着、完成率 0）
+  todoPaneEl.appendChild(taskAnalysisEl());
   applyTodoFocusables();
   applyTodoStagger(silent === true);
+  renderTaskAnalysis();
+}
+
+// ------------------------------------------------------------------
+// B1-3 分析模型（SWOT + 优先级分布 + 日完成趋势）
+// ★ 纪律：**渲染层只画不算**。完成率、streak、逾期数、长期未动、空档日、定时计划堆积
+//   全部由 tasks:stats 在主进程算好（规格 §2.2 末行 / §5.1 裁决）。这里出现任何
+//   `reduce` / `filter` 去重算指标，就是绕过 SQL 聚合把口径搬回渲染层 —— 门禁 H 段反向钉。
+// ------------------------------------------------------------------
+const TASK_SWOT = [
+  ['s', '优势', 'Strengths'],
+  ['w', '劣势', 'Weaknesses'],
+  ['o', '机会', 'Opportunities'],
+  ['t', '威胁', 'Threats'],
+];
+
+function taskAnalysisEl() {
+  const sec = document.createElement('section');
+  sec.id = 'task-analysis';
+  sec.className = 'task-analysis';
+  sec.setAttribute('aria-label', '任务分析（SWOT / 优先级分布 / 日完成趋势）');
+  sec.textContent = '正在统计…';
+  return sec;
+}
+
+// 拉统计：与列表同一套档位参数（窗口在主进程算，渲染层不重复实现日历逻辑）。
+// ★ 失败只降级成一行提示，不弹 toast —— 统计挂了不该打断「看任务」这件主事。
+async function renderTaskAnalysis() {
+  if (view !== 'todo') return;
+  if (!window.api || typeof window.api.tasksStats !== 'function') return; // vm 探针环境静默降级
+  const host = el('task-analysis');
+  if (!host) return;
+  const key = activeLibId + '|' + taskScopeValue() + '|' + taskAnchorValue();
+  if (taskStats && taskStatsKey === key) { paintTaskAnalysis(host, taskStats); return; }
+  const seq = ++taskStatsSeq;
+  let res = null;
+  try {
+    res = await window.api.tasksStats({
+      libraryId: activeLibId, scope: taskScopeValue(), anchor: taskAnchorValue(),
+    });
+  } catch (e) { res = null; }
+  if (seq !== taskStatsSeq || view !== 'todo') return;   // 期间又切了档 → 丢弃本次结果
+  const host2 = el('task-analysis');
+  if (!host2) return;                                    // 面板已被重绘掉
+  if (!res || res.ok !== true) {
+    host2.textContent = '';
+    const tip = document.createElement('div');
+    tip.className = 'empty-tip';
+    tip.textContent = '统计暂不可用（任务列表不受影响）';
+    host2.appendChild(tip);
+    return;
+  }
+  taskStats = res.data || {};
+  taskStatsKey = key;
+  paintTaskAnalysis(host2, taskStats);
+}
+
+function paintTaskAnalysis(host, st) {
+  const d = st || {};
+  host.textContent = '';
+  const rate = Number(d.rate) || 0;
+  const total = Number(d.total) || 0;
+  const doneTotal = Number(d.doneTotal) || 0;
+  const streak = Number(d.streak) || 0;
+  const overdue = Number(d.overdue) || 0;
+  const stale = d.stale || {};
+  const gaps = d.gaps || {};
+  const plans = d.plans || {};
+  const clusters = Array.isArray(plans.clusters) ? plans.clusters : [];
+  const gapDays = Array.isArray(gaps.days) ? gaps.days : [];
+
+  // 口径行：窗口与「截至今天」必须同屏可见 —— 用户要能一眼看出哪些数字受窗口约束
+  const head = document.createElement('div');
+  head.className = 'task-analysis-head';
+  const hb = document.createElement('b');
+  hb.textContent = '分析';
+  head.appendChild(hb);
+  const winText = document.createElement('span');
+  winText.textContent = '窗口 ' + (d.from || '—') + ' ~ ' + (d.to || '—')
+    + '（完成率 / 优先级分布 / 趋势受此窗口约束）';
+  head.appendChild(winText);
+  const asOf = document.createElement('span');
+  asOf.textContent = '逾期截至 ' + (d.overdueAsOf || '—') + '（不受窗口约束）';
+  head.appendChild(asOf);
+  host.appendChild(head);
+
+  // ---- SWOT 四格：全部文案由 stats 字段拼出，没有一处本地再算 ----
+  const grid = document.createElement('div');
+  grid.className = 'task-swot';
+  const cells = {
+    s: [
+      ['完成率', total ? (Math.round(rate * 1000) / 10) + '%' : '—', '（' + doneTotal + ' / ' + total + ' 条，窗口内）'],
+      ['连续达成', streak + ' 天', '（今天往回数，当天任务全完成才算）'],
+    ],
+    w: [
+      ['逾期', overdue + ' 条', '（截至 ' + (d.overdueAsOf || '—') + '，未完成且过了到期日）'],
+      ['长期未动', (Number(stale.count) || 0) + ' 条', '（' + (Number(stale.days) || 0) + ' 天没改动过的未完成任务）'],
+    ],
+    o: [
+      ['空档日', (Number(gaps.count) || 0) + ' 天', '（今天及以后、窗口内没有任何任务）'],
+      gapDays.length
+        ? ['最近空档', gapDays.slice(0, 3).map((x) => String(x).slice(5)).join(' / '), '']
+        : ['最近空档', '无', '（这段窗口已经排满了）'],
+    ],
+    t: [
+      ['定时堆积', clusters.length ? clusters.length + ' 天' : '无', '（同日未到点计划 ≥ ' + (Number(plans.threshold) || 0) + ' 条算堆积）'],
+      clusters.length
+        ? ['最挤一天', String(clusters[0].day).slice(5) + ' · ' + clusters[0].n + ' 条', '']
+        : ['最挤一天', '—', ''],
+    ],
+  };
+  for (const [key, cn, en] of TASK_SWOT) {
+    const cell = document.createElement('div');
+    cell.className = 'task-swot-cell is-' + key;
+    const title = document.createElement('div');
+    title.className = 'task-swot-title';
+    title.appendChild(document.createTextNode(cn));
+    const sub = document.createElement('span');
+    sub.textContent = en;
+    title.appendChild(sub);
+    cell.appendChild(title);
+    for (const [label, value, note] of cells[key]) {
+      const line = document.createElement('div');
+      line.className = 'task-swot-line';
+      line.appendChild(document.createTextNode(label + ' '));
+      const b = document.createElement('b');
+      b.textContent = value;
+      line.appendChild(b);
+      if (note) line.appendChild(document.createTextNode(' ' + note));
+      cell.appendChild(line);
+    }
+    grid.appendChild(cell);
+  }
+  host.appendChild(grid);
+
+  // ---- 优先级分布（byPriority，已受窗口） ----
+  const byPriority = Array.isArray(d.byPriority) ? d.byPriority : [];
+  if (byPriority.length) {
+    const box = document.createElement('div');
+    box.className = 'task-prio';
+    const h = document.createElement('div');
+    h.className = 'task-prio-head';
+    h.textContent = '优先级分布（窗口内）';
+    box.appendChild(h);
+    const max = Math.max.apply(null, byPriority.map((r) => Number(r.total) || 0)) || 1;
+    for (const r0 of byPriority) {
+      const p = Math.max(0, Math.min(3, Number(r0.priority) || 0));
+      const t = Number(r0.total) || 0;
+      const dn = Number(r0.done) || 0;
+      const row = document.createElement('div');
+      row.className = 'task-prio-row';
+      row.dataset.priority = String(p);
+      const name = document.createElement('span');
+      name.className = 'task-prio-name';
+      name.textContent = TASK_PRI_LABELS[p];
+      const track = document.createElement('span');
+      track.className = 'task-prio-track';
+      const fill = document.createElement('i');
+      fill.className = 'task-prio-fill';
+      fill.style.width = Math.round(t / max * 100) + '%';   // 宽度是布局值，不是色值
+      track.appendChild(fill);
+      const num = document.createElement('span');
+      num.className = 'task-prio-num';
+      num.textContent = dn + '/' + t;
+      row.appendChild(name);
+      row.appendChild(track);
+      row.appendChild(num);
+      box.appendChild(row);
+    }
+    host.appendChild(box);
+  }
+
+  // ---- 日完成趋势（byDay，柱高按窗口内单日最大值归一；有未完成的日子标 is-partial） ----
+  const byDay = Array.isArray(d.byDay) ? d.byDay : [];
+  if (byDay.length) {
+    const box = document.createElement('div');
+    box.className = 'task-trend';
+    const h = document.createElement('div');
+    h.className = 'task-trend-head';
+    h.textContent = '日完成趋势（窗口内有任务的 ' + byDay.length + ' 天）';
+    box.appendChild(h);
+    const bars = document.createElement('div');
+    bars.className = 'task-trend-bars';
+    const peak = Math.max.apply(null, byDay.map((r) => (Number(r.open) || 0) + (Number(r.done) || 0))) || 1;
+    for (const r of byDay) {
+      const open = Number(r.open) || 0;
+      const done = Number(r.done) || 0;
+      const b = document.createElement('i');
+      b.className = 'task-trend-bar' + (open > 0 ? ' is-partial' : '');
+      b.style.height = Math.max(2, Math.round((open + done) / peak * 30)) + 'px';
+      b.title = r.day + '：完成 ' + done + ' / 未完成 ' + open;
+      bars.appendChild(b);
+    }
+    box.appendChild(bars);
+    const foot = document.createElement('div');
+    foot.className = 'task-trend-foot';
+    const first = document.createElement('span');
+    first.textContent = String(byDay[0].day).slice(5);
+    const last = document.createElement('span');
+    last.textContent = '峰值 ' + peak + ' 条/天';
+    foot.appendChild(first);
+    foot.appendChild(last);
+    box.appendChild(foot);
+    host.appendChild(box);
+  }
 }
 
 // 顶部工具条：五档 / 锚点导航 / 状态筛选 / 计数 / 新建。

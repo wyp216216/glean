@@ -306,19 +306,53 @@ function register(ipcMain, ctx) {
   }));
 
   // ---- stats：全 SQL 聚合（规格 §2.2 末行「禁在渲染层算」）----
-  //   byDay      日完成趋势（热力图数据源）
-  //   byPriority 优先级分布（行为分析之一）
-  //   rate       区间完成率 = done / (done + open)（按 due_date 落窗）
-  //   streak     连续达成天数：从 to 往回数，连续「当天有任务且全部完成」的天数
-  //   overdue    逾期未完成数（state<>done 且 due_date < 今天）
+  //   B1-3 按规格 §5.1 裁决重定口径（2026-10-21）：
+  //     ① byDay / byPriority / rate 一律**受 from..to 窗口**（三者必须同口径，否则「完成率 80%、
+  //        优先级分布却含窗口外任务」这种自相矛盾的报表会出现在同一个面板上）；
+  //     ② overdue 按定义是「截至今天」，与窗口无关，返回体带 overdueAsOf 明示；
+  //     ③ 时间窗支持两种给法：显式 {from,to}（门禁/外部调用）或 {scope,anchor}（渲染层只传档位，
+  //        窗口在主进程算 —— 渲染层不重复实现 windowOf，防两套日历逻辑漂移）。
+  //   B1-3 新增（SWOT 全部素材，渲染层只画不算）：
+  //     total / doneTotal 窗口内计数
+  //     stale   { days, count }        长期未动：未完成且 ≥14 天没改过（Weaknesses）
+  //     gaps    { count, days[] }      空档：窗口内「今天及以后」没有任何任务的日子（Opportunities）
+  //     plans   { threshold, clusters }未到点定时计划按日堆积 ≥ threshold（Threats）
+  //   streak     连续达成天数：从 min(to, 今天) 往回数，连续「当天有任务且全部完成」的天数
+  const STALE_DAYS = 14;
+  const GAP_LIST_MAX = 10;
+  const PLAN_CLUSTER_MIN = 3;
   ipcMain.handle('tasks:stats', (_e, a) => guard(async () => {
     const db = dbOf();
     if (!db) return fail(E.NO_DB, '数据库未就绪');
     const libId = libIdOf(a && a.libraryId);
     if (!libId) return fail(E.PARAM, '缺少库 ID');
-    const fromD = parseDay(a && a.from);
-    const toD = parseDay(a && a.to);
-    if (!fromD || !toD) return fail(E.PARAM, '缺少参数（from / to，格式 YYYY-MM-DD）');
+
+    // ---- 定窗口：显式 from/to 或 scope/anchor（二选一，不许半给）----
+    const hasFrom = !!(a && a.from != null && a.from !== '');
+    const hasTo = !!(a && a.to != null && a.to !== '');
+    let fromD = null, toD = null, scope = '', anchorDay = '';
+    if (hasFrom || hasTo) {
+      if (!hasFrom || !hasTo) return fail(E.PARAM, 'from / to 必须成对给出');
+      fromD = parseDay(a.from);
+      toD = parseDay(a.to);
+      if (!fromD || !toD) return fail(E.PARAM, '缺少参数（from / to，格式 YYYY-MM-DD）');
+    } else {
+      scope = normScope(a && a.scope);
+      anchorDay = normAnchor(a && a.anchor);
+      const win = windowOf(scope, anchorDay);
+      if (win) {
+        fromD = parseDay(win.from);
+        toD = parseDay(win.to);
+      } else {
+        // 全部档没有自然窗：取「最早任务日 .. 今天」作为分析窗（历史到现在），无任务则 = 今天
+        const e = db.get('SELECT MIN(due_date) AS d FROM tasks WHERE library_id = ? AND due_date IS NOT NULL',
+          [libId]) || {};
+        fromD = parseDay(e.d) || parseDay(dayOf(new Date()));
+        toD = parseDay(dayOf(new Date()));
+      }
+    }
+    const todayDay = dayOf(new Date());
+    const todayD = parseDay(todayDay);
     const from = dayOf(fromD);
     const to = dayOf(toD);
     if (from > to) return fail(E.PARAM, 'from 不能晚于 to');
@@ -335,11 +369,14 @@ function register(ipcMain, ctx) {
       done: Number(r.done) || 0,
     }));
 
+    // ★ 审查/裁决 ①：byPriority 也吃窗口（B1-1 版本漏了 → 面板会出现「窗口内 12 条、优先级分布
+    //   合计 40 条」的对不上）。无 due_date 的任务不属于任何自然日档，故在此与 byDay 同口径排除。
     const byPriority = db.all(
       'SELECT priority AS priority, COUNT(*) AS total, '
       + "SUM(CASE WHEN state = 'done' THEN 1 ELSE 0 END) AS done "
-      + 'FROM tasks WHERE library_id = ? GROUP BY priority ORDER BY priority',
-      [libId]).map((r) => ({
+      + 'FROM tasks WHERE library_id = ? AND due_date IS NOT NULL AND due_date >= ? AND due_date <= ? '
+      + 'GROUP BY priority ORDER BY priority',
+      [libId, from, to]).map((r) => ({
       priority: Number(r.priority) || 0,
       total: Number(r.total) || 0,
       done: Number(r.done) || 0,
@@ -350,7 +387,8 @@ function register(ipcMain, ctx) {
       + 'FROM tasks WHERE library_id = ? AND due_date IS NOT NULL AND due_date >= ? AND due_date <= ?',
       [libId, from, to]) || {};
     const total = Number(win.total) || 0;
-    const rate = total ? Math.round((Number(win.done) || 0) / total * 10000) / 10000 : 0;
+    const doneTotal = Number(win.done) || 0;
+    const rate = total ? Math.round(doneTotal / total * 10000) / 10000 : 0;
 
     // streak：连续段语义（SQL 聚不出来），从「to 与今天里更早的那个」往回走到第一个
     //   「无任务或未全完成」的日子为止。
@@ -359,9 +397,8 @@ function register(ipcMain, ctx) {
     //     以为白打了。判据：未来的日子不参与连续段判定。
     const byDayMap = {};
     for (const r of byDay) byDayMap[r.day] = r;
-    const todayD = parseDay(dayOf(new Date()));
     let cursor = toD;
-    if (todayD && dayOf(toD) > dayOf(todayD)) cursor = todayD;
+    if (todayD && dayOf(toD) > todayDay) cursor = todayD;
     let streak = 0;
     while (true) {
       const day = dayOf(cursor);
@@ -372,12 +409,68 @@ function register(ipcMain, ctx) {
       cursor = addDays(cursor, -1);
     }
 
+    // ② overdue：截至今天（与窗口无关）
     const od = db.get(
       "SELECT COUNT(*) AS n FROM tasks WHERE library_id = ? AND state <> 'done' "
-      + 'AND due_date IS NOT NULL AND due_date < ?', [libId, dayOf(new Date())]) || {};
+      + 'AND due_date IS NOT NULL AND due_date < ?', [libId, todayDay]) || {};
     const overdue = Number(od.n) || 0;
 
-    return ok({ byDay: byDay, byPriority: byPriority, rate: rate, streak: streak, overdue: overdue });
+    // ---- Weaknesses：长期未动（未完成 + ≥STALE_DAYS 天没改过）----
+    const staleSince = Date.now() - STALE_DAYS * 86400000;
+    const sl = db.get(
+      "SELECT COUNT(*) AS n FROM tasks WHERE library_id = ? AND state <> 'done' AND updated_at_ms < ?",
+      [libId, staleSince]) || {};
+    const staleCount = Number(sl.n) || 0;
+
+    // ---- Opportunities：窗口内「今天及以后」没有任何任务的日子 ----
+    //   只数未来（历史空档没有行动价值）；窗口过长时列表截断，只给总数。
+    const gapDays = [];
+    let gapCount = 0;
+    {
+      let d = fromD;
+      if (todayD && dayOf(fromD) < todayDay) d = todayD; // 从今天起算
+      while (dayOf(d) <= to) {
+        if (!byDayMap[dayOf(d)]) {
+          gapCount++;
+          if (gapDays.length < GAP_LIST_MAX) gapDays.push(dayOf(d));
+        }
+        d = addDays(d, 1);
+      }
+    }
+
+    // ---- Threats：未到点的定时计划按「自然日」堆积 ----
+    //   plan_at_ms 是 epoch ms，按本地日历分组必须落到 JS（SQLite 侧时区不可靠）；
+    //   分组逻辑仍在数据层，渲染层只拿结果画。
+    const planRows = db.all(
+      'SELECT plan_at_ms AS ms FROM tasks WHERE library_id = ? AND state <> \'done\' '
+      + 'AND plan_at_ms IS NOT NULL AND plan_at_ms > ?', [libId, Date.now()]);
+    const planMap = {};
+    for (const r of planRows) {
+      const k = dayOf(new Date(Number(r.ms)));
+      planMap[k] = (planMap[k] || 0) + 1;
+    }
+    const planClusters = Object.keys(planMap)
+      .filter((k) => planMap[k] >= PLAN_CLUSTER_MIN)
+      .sort()
+      .map((k) => ({ day: k, n: planMap[k] }))
+      .slice(0, 5);
+
+    return ok({
+      from: from,
+      to: to,
+      scope: scope,
+      byDay: byDay,
+      byPriority: byPriority,
+      total: total,
+      doneTotal: doneTotal,
+      rate: rate,
+      streak: streak,
+      overdue: overdue,
+      overdueAsOf: todayDay,
+      stale: { days: STALE_DAYS, count: staleCount },
+      gaps: { count: gapCount, days: gapDays },
+      plans: { threshold: PLAN_CLUSTER_MIN, clusters: planClusters },
+    });
   }));
 
   diag('任务工作台数据层已挂载（5 通道：list / save / remove / toggle / stats）');

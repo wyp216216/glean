@@ -2,9 +2,11 @@
 /**
  * v3.3 批次二（V3.2 遗留 #15）门禁：任务工作台
  *
- * 覆盖两批（规格 §六「分批」表）：
+ * 覆盖三批（规格 §六「分批」表）：
  *   B1-1 数据层：迁移 + tasks/index.js 5 通道 + 接线 + 闭集
  *   B1-2 视图段：renderTodo 换数据源（零 todoScan 反向钉）/ 五档 / 设置三键 / 容器保留
+ *   B1-3 分析模型：stats 口径（byPriority/byDay/rate 吃窗口、overdue 截至今天 + overdueAsOf）/
+ *                  SWOT 素材（stale / gaps / plans）全在数据层算 / 渲染层只画不算
  *
  * 判据分段：
  *   A 迁移 0003_tasks.sql：建表可重入 / 列齐（15 列逐列）/ 3 索引 / 版本推进 3 / **不搬数据**
@@ -12,8 +14,10 @@
  *   C 接线：main.js 注册点 + diag 数 + handle 计数 33 / build.files / diag 表的 MODS 与白名单
  *   D preload 五桥 + 三处 API_METHODS 闭集逐字一致
  *   E **真跑**：临时库（os.tmpdir）→ openDb 自动跑迁移 → 捕获 5 个 handler 真调 → 读回校验
+ *     E18 段单独用 lib-stat 库钉 B1-3 的分析口径（窗口 / 截至今天 / 长期未动 / 空档 / 堆积）
  *   G 视图段：renderTodo 零 todoScan / 五档 / 三动作三通道 / 容器保留 / 设置三键
- *   F hasTeeth：每条判据至少一处变异自证（pristine=true / mutated=false）
+ *   H 分析模型视图段：只画不算 / SWOT 四格 / 口径同屏 / 零字面色值 / 缓存 key
+ *   F hasTeeth：每条判据至少一处变异自证（pristine=true / mutated=false，优先真跑变异体）
  *
  * ★ 为什么 E 段要「真跑」而不是只做字符串断言（与 _check_v32_query.js B 段同一理由）：
  *   ① 迁移能不能被 db.js **自动发现并执行到 3**，只有真开一次库才知道（字符串只能证明文件长这样）；
@@ -386,6 +390,11 @@ try {
   const TODAY = relDay(0);
   const YESTERDAY = relDay(-1);
   const TOMORROW = relDay(1);
+  // 'YYYY-MM-DD' + 小时 → 本地时区 epoch ms（定时计划的 plan_at_ms 是毫秒时间戳）
+  const parseMs = (dayStr, hour) => {
+    const p = String(dayStr).split('-');
+    return new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]), hour, 0, 0).getTime();
+  };
   for (const day of [YESTERDAY, TODAY]) {
     const r = await call('tasks:save', { libraryId: 'lib-streak', title: '连续段 ' + day, dueDate: day });
     await call('tasks:toggle', { libraryId: 'lib-streak', id: r.data.id, done: true });
@@ -464,6 +473,82 @@ try {
     'E15c 注入尝试后 tasks 表仍在（堆叠式 DROP 载荷不生效）', 'rows=' + (cntAfter && cntAfter.n));
 
   // ==================================================================
+  // E18 B1-3 分析模型口径（规格 §5.1 裁决）：独立库 lib-stat，与上面的 lib-test 互不干扰。
+  //   夹具（全部相对今天，与系统日历解耦）：
+  //     T1 今天 · 完成 · 优先级 2
+  //     T2 今天 · 未完成 · 优先级 2
+  //     T5 今天 · 未完成 · 优先级 1（updated_at_ms 拨到 30 天前 → 长期未动）
+  //     T3 2000-01-01 · 未完成 · 优先级 0（窗口外；同时是逾期项）
+  //     T4 明天 · 未完成 · 优先级 3（窗口外——用于验证 gaps）
+  //     3 条 plan_at = 明天 的任务 + 2 条 plan_at = 5 天后（同日堆积阈值 3）
+  // ==================================================================
+  const STAT_LIB = 'lib-stat';
+  const D1 = TODAY, D2 = TOMORROW, D3 = relDay(2), D5 = relDay(5), D10 = relDay(10);
+  const mk = async (title, dueDate, priority, done, planMs) => {
+    const r = await call('tasks:save', {
+      libraryId: STAT_LIB, title: title, dueDate: dueDate, priority: priority, planAtMs: planMs,
+    });
+    if (done && r.ok) await call('tasks:toggle', { libraryId: STAT_LIB, id: r.data.id, done: true });
+    return r.ok ? r.data.id : 0;
+  };
+  const t1 = await mk('T1 今天完成', D1, 2, true);
+  const t2 = await mk('T2 今天未完成', D1, 2, false);
+  const t5 = await mk('T5 长期未动', D1, 1, false);
+  const t3 = await mk('T3 两千年的逾期', '2000-01-01', 0, false);
+  const t4 = await mk('T4 明天的', D2, 3, false);
+  await mk('P1 明天定时', D10, 1, false, parseMs(D2, 9));
+  await mk('P2 明天定时', D10, 1, false, parseMs(D2, 10));
+  await mk('P3 明天定时', D10, 1, false, parseMs(D2, 11));
+  await mk('P4 五天后定时', D10, 1, false, parseMs(D5, 9));
+  await mk('P5 五天后定时', D10, 1, false, parseMs(D5, 10));
+  dbLayer.run('UPDATE tasks SET updated_at_ms = ? WHERE id = ?', [Date.now() - 30 * 86400000, t5]);
+
+  const sDay = await call('tasks:stats', { libraryId: STAT_LIB, from: D1, to: D1 });
+  const sD = sDay.data || {};
+  ok(sDay.ok === true && sD.from === D1 && sD.to === D1 && sD.total === 3 && sD.doneTotal === 1
+    && Math.abs(sD.rate - 0.3333) < 0.0002,
+    'E18 \u2605\u2605 窗口内计数与完成率同源（今天 3 条 / 完成 1 条 / rate≈0.3333）',
+    JSON.stringify({ total: sD.total, done: sD.doneTotal, rate: sD.rate }));
+  const prios = (sD.byPriority || []).map((r) => r.priority);
+  ok(prios.length === 2 && prios.indexOf(1) >= 0 && prios.indexOf(2) >= 0
+    && prios.indexOf(0) < 0 && prios.indexOf(3) < 0,
+    'E18b \u2605\u2605 裁决①：byPriority 受窗口约束（只剩 1/2 档，窗口外的 0 档与明天的 3 档都不许出现）',
+    JSON.stringify(sD.byPriority));
+  {
+    const sum = (sD.byPriority || []).reduce((acc, r) => acc + (Number(r.total) || 0), 0);
+    ok(sum === sD.total,
+      'E18c \u2605\u2605 同一面板上两个数字不许打架：byPriority 合计 === 窗口总条数', sum + ' vs ' + sD.total);
+  }
+  ok(sD.overdueAsOf === D1 && sD.overdue === 1,
+    'E18d \u2605\u2605 裁决②：overdue 按「截至今天」统计且带 overdueAsOf（2000-01-01 那条算逾期，虽然它在窗口外）',
+    'overdue=' + sD.overdue + ' asOf=' + sD.overdueAsOf);
+  ok(sD.stale && sD.stale.days === 14 && sD.stale.count === 1,
+    'E18e \u2605 长期未动 = 未完成且 ≥14 天没改动（只有被拨了 updated_at_ms 的 T5 命中）',
+    JSON.stringify(sD.stale));
+  ok(sD.plans && sD.plans.threshold === 3 && Array.isArray(sD.plans.clusters)
+    && sD.plans.clusters.length === 1 && sD.plans.clusters[0].day === D2 && sD.plans.clusters[0].n === 3,
+    'E18f \u2605 定时计划堆积：同日未到点 ≥3 条才报（明天的 3 条命中，5 天后那 2 条不报）',
+    JSON.stringify(sD.plans));
+  {
+    const sGap = await call('tasks:stats', { libraryId: STAT_LIB, from: D1, to: D3 });
+    const g = (sGap.data && sGap.data.gaps) || {};
+    ok(g.count === 1 && Array.isArray(g.days) && g.days.length === 1 && g.days[0] === D3,
+      'E18g \u2605 空档日 = 今天及以后、窗口内没有任务的日子（今天有、明天有 T4、后天空 → 只有后天）',
+      JSON.stringify(g));
+  }
+  {
+    const sAll = await call('tasks:stats', { libraryId: STAT_LIB, scope: 'all', anchor: D1 });
+    ok(sAll.ok === true && sAll.data.from === '2000-01-01' && sAll.data.to === D1,
+      'E18h \u2605 裁决③：全部档也能统计（分析窗 = 最早任务日 .. 今天，由主进程算，渲染层不猜）',
+      sAll.data && (sAll.data.from + '~' + sAll.data.to));
+  }
+  {
+    const sHalf = await call('tasks:stats', { libraryId: STAT_LIB, from: D1 });
+    ok(sHalf.ok === false && sHalf.code === 400,
+      'E18i from / to 半给 → 400（不许静默退回「今天」窗口，那种兜底最容易被当成真数据）', sHalf.message);
+  }
+
+  // ==================================================================
   // ★★ 审查 M3 交办：「F 段配一颗牙 —— 把 where 片段变异成拼接后，此断言必须红」。
   //   静态代理（只看源码长什么样）证明不了「拼串就真越库」，所以这里**真跑变异体**：
   //   变异源码 → 写临时文件 → require → 同一个临时库调同一个通道 → 看它是不是真越权。
@@ -508,6 +593,13 @@ try {
   ]), 'tasks:save', { libraryId: 'lib-test', title: 'S3 变异靶', dueDate: '2026-10-21', planAtMs: true, priority: null });
   const mutS3Row = mutS3 && mutS3.ok
     ? dbLayer.get('SELECT plan_at_ms, priority FROM tasks WHERE id = ?', [mutS3.data.id]) : null;
+  // ⑥ E18b：byPriority 的 SQL 去掉窗口条件 → 优先级分布把窗口外任务也算进来
+  const mutPrio = await runMutant(mutOf([[
+    "      + 'FROM tasks WHERE library_id = ? AND due_date IS NOT NULL AND due_date >= ? AND due_date <= ? '\n"
+    + "      + 'GROUP BY priority ORDER BY priority',\n      [libId, from, to]).map((r) => ({",
+    "      + 'FROM tasks WHERE library_id = ? '\n"
+    + "      + 'GROUP BY priority ORDER BY priority',\n      [libId]).map((r) => ({",
+  ]]), 'tasks:stats', { libraryId: STAT_LIB, from: D1, to: D1 });
   teethRunData = {
     evilPristine: evilMaxRows,
     evilMutant: mutEvil && mutEvil.data && Array.isArray(mutEvil.data.items) ? mutEvil.data.items.length : -1,
@@ -516,6 +608,10 @@ try {
     e14g: {
       pristine: s3Row ? s3Row.plan_at_ms + '/' + s3Row.priority : null,
       mutant: mutS3Row ? mutS3Row.plan_at_ms + '/' + mutS3Row.priority : null,
+    },
+    prio: {
+      pristine: prios.length,
+      mutant: mutPrio && mutPrio.data && Array.isArray(mutPrio.data.byPriority) ? mutPrio.data.byPriority.length : -1,
     },
   };
 } catch (e) {
@@ -648,8 +744,8 @@ hasTeeth('E16 变异：去掉 parseDay 的溢出回读校验 → 2026-13-40 被 
   (s) => /d\.getFullYear\(\) !== y \|\| d\.getMonth\(\) !== mo - 1 \|\| d\.getDate\(\) !== da/.test(stripJs(s)),
   MOD, repAll(MOD, '  if (d.getFullYear() !== y || d.getMonth() !== mo - 1 || d.getDate() !== da) return null;\n', ''));
 hasTeeth('E17 变异：去掉 streak 的「未来日不参与」夹取 → to 传本月底时今天刚打卡也显示 streak=0',
-  (s) => /if \(todayD && dayOf\(toD\) > dayOf\(todayD\)\) cursor = todayD;/.test(stripJs(s)),
-  MOD, repAll(MOD, '    if (todayD && dayOf(toD) > dayOf(todayD)) cursor = todayD;\n', ''));
+  (s) => /if \(todayD && dayOf\(toD\) > todayDay\) cursor = todayD;/.test(stripJs(s)),
+  MOD, repAll(MOD, '    if (todayD && dayOf(toD) > todayDay) cursor = todayD;\n', ''));
 
 // --------------------------------------------------------------------------
 // ★★ 审查 M3 / S1 / S2 / S3 的牙 —— 一律**真跑变异体**（不是比对源码长什么样的静态代理）：
@@ -677,6 +773,10 @@ const TR = teethRunData || {};
   teethRun('E14g 变异：planAtMs / priority 回到 Number() 口径 → true 变 1（1970 年）、null 变 0（真模块 '
     + g.pristine + '）',
   g.pristine === 'null/1', g.mutant === '1/0', JSON.stringify(g));
+  const pr = TR.prio || {};
+  teethRun('E18b 变异：byPriority 的 SQL 去掉窗口条件 → 优先级分布把窗口外任务也算进来（真模块 '
+    + pr.pristine + ' 档，变异体 ' + pr.mutant + ' 档）',
+  pr.pristine === 2, pr.mutant === 4, JSON.stringify(pr));
 }
 // ★ 红线「handle 计数 33」的牙：多一条裸 ipcMain.handle 就必须红（IO 单点范式破防）
 hasTeeth('C2 变异：main.js 里多写一条裸 ipcMain.handle → 计数 34（tasks 该走模块内注册，不许加在 main）',
@@ -686,8 +786,81 @@ hasTeeth('C2 变异：main.js 里多写一条裸 ipcMain.handle → 计数 34（
     + "      ipcMain.handle('tasks:extra', () => null);"));
 
 // ==========================================================================
+section('H. 分析模型（B1-3）：SWOT 取自 stats / 只画不算 / 口径同屏 / 零字面色值');
+// ==========================================================================
+const CSS = readSrc('styles.css');
+// 切片工具：从 funcName 的声明行切到下一条顶层 function 声明
+function fnBody(src, head) {
+  const s = stripJs(src);
+  const i = s.indexOf(head);
+  if (i < 0) return '';
+  const rest = s.slice(i + head.length);
+  const m = /\n(?:async )?function /.exec(rest);
+  const j = m ? i + head.length + m.index : s.length;
+  return s.slice(i, j);
+}
+const PAINT = fnBody(REN, 'function paintTaskAnalysis(host, st) {');
+const LOAD = fnBody(REN, 'async function renderTaskAnalysis() {');
+ok(PAINT.length > 800 && LOAD.length > 300,
+  'H1 ★ renderTaskAnalysis / paintTaskAnalysis 切片非空（切片失败 = 后面的反向钉全是假绿）',
+  'len=' + LOAD.length + '/' + PAINT.length);
+ok(/window\.api\.tasksStats\(\{/.test(LOAD) && /scope: taskScopeValue\(\)/.test(LOAD) && /anchor: taskAnchorValue\(\)/.test(LOAD),
+  'H2 ★★ 分析数据只走 tasksStats 一条通道，且档位/锚点原样透传（窗口在主进程算，渲染层不重造日历）');
+ok(PAINT.indexOf('todoItems') < 0,
+  'H3 \u2605\u2605 **只画不算**：paintTaskAnalysis 一律不碰 todoItems —— 任何指标都由 stats 给，'
+  + '渲染层自己 reduce/filter 就是把 SQL 聚合口径搬回来（规格 §2.2 末行 / §5.1）');
+ok(/id = 'task-analysis'/.test(RENC) || /sec\.id = 'task-analysis'/.test(RENC),
+  'H4 ★ 分析区容器 #task-analysis 由 paintTodo 挂载（列表为空时也在，空窗口照样有统计信息）');
+ok(/todoPaneEl\.appendChild\(taskAnalysisEl\(\)\)/.test(RENC) && /renderTaskAnalysis\(\);/.test(RENC),
+  'H4b ★★ 分析区在 paintTodo 里常驻挂载 + 挂载后立即取数（不是切档才想起来取）');
+ok(/\['s', '优势', 'Strengths'\]/.test(RENC) && /\['w', '劣势', 'Weaknesses'\]/.test(RENC)
+  && /\['o', '机会', 'Opportunities'\]/.test(RENC) && /\['t', '威胁', 'Threats'\]/.test(RENC),
+  'H5 ★★ SWOT 四格齐（优势/劣势/机会/威胁，中英对照）');
+ok(/stale\.count/.test(PAINT) && /stale\.days/.test(PAINT) && /gaps\.count/.test(PAINT)
+  && /plans\.clusters/.test(PAINT) && /plans\.threshold/.test(PAINT),
+  'H5b ★★ 四类素材全取自 stats 字段（长期未动 stale / 空档 gaps / 定时堆积 plans —— 一格都不许本地算）');
+ok(/d\.overdueAsOf/.test(PAINT) && /d\.from/.test(PAINT) && /d\.to/.test(PAINT),
+  'H6 \u2605\u2605 裁决②落地：窗口（from~to）与「逾期截至 overdueAsOf」同屏明示 —— '
+  + '不许把窗口指标和截至今天的指标混在一个数字里');
+{
+  const i = CSS.indexOf('v3.3 B1-3 任务分析区');
+  const j = CSS.indexOf('/* wiki 链接', i);
+  const seg = i >= 0 && j > i ? CSS.slice(i, j) : '';
+  ok(seg.length > 500 && !/#[0-9a-fA-F]{3,8}\b/.test(seg) && !/rgba?\(/.test(seg) && !/hsla?\(/.test(seg),
+    'H7 ★★ 分析区样式零字面色值（全走 --accent / --danger / --warning / --text-dim / --line token）',
+    'len=' + seg.length);
+  hasTeeth('H7 变异：给 SWOT 格塞一个字面色值 #f56c6c → 深色主题下必瞎（token 表就此破口）',
+    (s) => {
+      const a = s.indexOf('v3.3 B1-3 任务分析区');
+      const b = s.indexOf('/* wiki 链接', a);
+      const g2 = a >= 0 && b > a ? s.slice(a, b) : '';
+      return g2.length > 500 && !/#[0-9a-fA-F]{3,8}\b/.test(g2) && !/rgba?\(/.test(g2);
+    },
+    CSS, repAll(CSS, '.task-swot-cell.is-s { border-left-color: var(--accent); }',
+      '.task-swot-cell.is-s { border-left-color: #f56c6c; }'));
+}
+ok(/taskStatsKey === key/.test(LOAD) && /activeLibId \+ '\|' \+ taskScopeValue\(\)/.test(LOAD),
+  'H8 ★ 统计缓存 key = 库 + 档位 + 锚点（切档/换库即失效，不拿上一窗口的报表糊新窗口）');
+hasTeeth('H3 变异：让 paintTaskAnalysis 自己用 todoItems 数完成率 → 口径从 SQL 搬回渲染层（H3 必红）',
+  (s) => {
+    const b = fnBody(s, 'function paintTaskAnalysis(host, st) {');
+    return b.length > 800 && b.indexOf('todoItems') < 0;
+  },
+  REN, repAll(REN, '  const d = st || {};\n  host.textContent = \'\';',
+    '  const d = st || {};\n  const localRate = todoItems.filter((x) => x.done).length / (todoItems.length || 1);\n  host.textContent = \'\';'));
+hasTeeth('H6 变异：口径行去掉 overdueAsOf → 「截至今天」这四个字消失，用户无从知道逾期数与窗口无关',
+  (s) => {
+    const b = fnBody(s, 'function paintTaskAnalysis(host, st) {');
+    return b.length > 800 && /asOf\.textContent = '逾期截至 ' \+ \(d\.overdueAsOf/.test(b);
+  },
+  REN, repAll(REN, "  asOf.textContent = '逾期截至 ' + (d.overdueAsOf || '—') + '（不受窗口约束）';",
+    "  asOf.textContent = '逾期 ' + overdue + ' 条';"));
+
+
+// ==========================================================================
 console.log('\n============================================');
-console.log('  v3.3 REQ #15 B1 任务工作台门禁（B1-1 数据层 + B1-2 视图段）：' + pass + ' 通过 / ' + fail + ' 失败');
+console.log('  v3.3 REQ #15 B1 任务工作台门禁（B1-1 数据层 + B1-2 视图段 + B1-3 分析模型）：'
+  + pass + ' 通过 / ' + fail + ' 失败');
 console.log('============================================');
 if (fail) {
   console.log('失败明细：');
