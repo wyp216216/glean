@@ -2055,6 +2055,21 @@ body[data-ai-state='expanded']:not(.ai-narrow) #ai-pane { padding-right: var(--r
 #content.wysiwyg-editing { caret-color: var(--accent); }
 #content.wysiwyg-editing ::selection { background: color-mix(in srgb, var(--accent) 25%, transparent); }
 
+/* ===== v3.3.0（REQ #1）编辑态编辑区默认占满主界面 =====
+   问题（用户截图红框）：编辑档的编辑面只有窄窄一条、左右不满。根因 = 编辑态与预览态共用
+   阅读版心 —— 上面 #content 那行的 max-width 把编辑面也收进了 --content-max 行宽（四档
+   640/720/880/9999，由 applyContentWidth 写入），而编辑是「写」的界面，版心语义只服务「读」。
+   ★ 只作用于 .wysiwyg-editing（编辑档载体类，renderer 进档时添加）：
+     预览档、Markdown 档（#editor 本就 flex 撑满）、工作台各视图零影响。
+   ★ 上面 #content 原行被门禁逐字钉住，故这里**另起同选择器追加**，不改写原行。
+   ★ max-width: none —— 占满 #reader 可用宽，仅保留 #content 自身的 48px 左右 padding。
+   ★ min-height: 100% —— #reader 是 flex:1 的确定高度滚动容器，子元素百分比高度可解析；
+     内容只有一行时编辑面不再塌成一条（截图红框的后半个问题）。
+   ★ 优先级：（1,1,0）> #content（1,0,0），与声明顺序无关；双栏 body[data-columns='2'] #content
+     是（1,1,1）仍按 --content-max 收窄 —— 分栏态语义不变，溢出由 #reader 兜底，不产生横向滚动。
+   ★ 本段零字面色值（只用 none / 100% 关键字），无需新增 token。 */
+#content.wysiwyg-editing { max-width: none; min-height: 100%; }
+
 #content h1 { font-size: calc(var(--reader-fs) * 1.6); margin: 0 0 8px; font-weight: 600; letter-spacing: 1px; }
 #content h2 {
   font-size: calc(var(--reader-fs) * 1.18);
