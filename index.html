@@ -144,9 +144,11 @@
         <div id="side-tools">
           <input id="search" type="search" placeholder="搜索文档…" autocomplete="off" />
           <div class="view-row">
+            <!-- v3.2 REQ #17：默认视图由「目录树」改「列表」——active 初值随默认值一起挪到列表钮，
+                 否则首帧会「列表内容 + 目录树钮高亮」错位（JS 的 setView 要等 init 跑完才校正）。 -->
             <div class="view-toggle">
-              <button id="btn-view-tree" class="active" title="目录树视图">目录树</button>
-              <button id="btn-view-list" title="列表视图（含类型分组）">列表</button>
+              <button id="btn-view-tree" title="目录树视图">目录树</button>
+              <button id="btn-view-list" class="active" title="列表视图（含类型分组）">列表</button>
               <!-- v2.9 P2（UI 规范块 E §E1）：待办入口从 .view-toggle 第四段迁出。
                    v2.19 B1：四个内容类型视图（日记 / 摘抄 / 会议 / 待办）的入口**升为 rail 标签**
                    （RAIL_TABS 的 diary/note/meeting/todo 四项），点标签即进对应视图，

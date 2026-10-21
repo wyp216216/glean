@@ -654,7 +654,9 @@ function bootstrap() {
       fontSize: 16,
       lineHeight: 2,
       mode: 'preview', // preview | edit | markdown（v2.19 B7：二值扩三值；旧值 'read' 经 normalizeMode 归一到 preview）
-      sidebarView: 'tree', // tree | list
+      // v3.2 REQ #17：默认视图 = 列表（tree | list；老配置里显式的 tree 仍被尊重 ——
+      //   渲染层恢复白名单不含 'tree'，故 'tree' 走 fallback 分支保留，不受本次默认值变更影响）
+      sidebarView: 'list',
       syntaxHelp: true, // 编辑模式显示语法提示条
       lastTemplate: 'blank', // 上次用过的模板
       libraries: [], // [{ id, name, path }]

@@ -552,7 +552,7 @@ window.addEventListener('unhandledrejection', (e) => {
 });
 
 // ===== 状态 =====
-let settings = { theme: 'auto', fontSize: 16, lineHeight: 2, mode: 'preview', sidebarView: 'tree', syntaxHelp: true, scroll: {},
+let settings = { theme: 'auto', fontSize: 16, lineHeight: 2, mode: 'preview', sidebarView: 'list', syntaxHelp: true, scroll: {},
   // v2.2 渲染层新增（真正的默认值由主进程 loadSettings 兜底下发，此处仅为 init 前的访问安全）
   // v3.2 REQ #2：tagSelection（{ [libraryId]: tagId } 标签跨库记忆）随类型筛选胶囊退役，默认值同步移除；
   //   旧配置文件里残留的该键无人读取（Object.assign 会带进 settings，但已无消费点），不需要迁移。
@@ -594,7 +594,9 @@ let dirty = false;
 // v2.16 M4-1a：当前文档标题的单一真源（原由顶栏 #now-title 承担）。renderCurrent 写、updateZenBar 落到 #zen-title。
 let currentTitle = '';
 let mode = 'preview';
-let view = 'tree';
+// v3.2 REQ #17：默认视图由「目录树」改「列表」—— 列表带类型分组 + 条数 + 摘要（.type-header / .cnt），
+//   新用户先看到「库里有什么」；目录树退为「按文件夹找」的第二选择（仍是 .view-toggle 的一段，一键可达）。
+let view = 'list';
 let currentType = '';
 const expanded = new Set();
 
