@@ -22117,18 +22117,18 @@ function onRailTabClick(id) {
 
 function toggleSidebar() {
   // v2.16 M3-a：三档循环 0 → 1 → 2 → 0（取代原「开/收」两态）。
-  //   三档循环的两个入口 = #tb-sidebar-toggle 与 Ctrl+\（v2.18 M1：#btn-sb-restore » 钮已退役）。
+  //   ★ v3.2 REQ #10：顶栏 ☰ 已退役 → 三档循环入口 = Ctrl+\ 与命令面板「侧栏 三档切换」项
+  //     （v2.18 M1：#btn-sb-restore » 钮已退役）。
   const next = (sidebarLevelOf() + 1) % 3;
   persist({ sidebarLevel: next, sidebarCollapsed: next === 2 });
   applyCollapse();
 }
 // v2.18 M1：#btn-sb-restore » 恢复钮已退役（原「图标条态 » 钮」在新模型下失效）——其「恢复完整侧栏」
-//   能力改由「3 个持久入口（rail 选中标签 / Ctrl+\ / 顶栏 ☰）+ 1 个热区临时预览（#sidebar-hotzone 悬停
-//   peek，只加 body.sidebar-peek、不持久改 sidebarLevel）」承接（逐条可测，见丢能力清单）。
-// v2.16 M2-b2：顶栏左区常驻「侧栏 三档切换」钮（设计稿 .tb-ic「☰」）——复用 toggleSidebar()，不复制逻辑。
-//   与 rail 选中标签同为回入口（单一真源：settings.sidebarLevel → applyCollapse → body class）。
-const tbSidebarToggleEl = el('tb-sidebar-toggle');
-if (tbSidebarToggleEl) tbSidebarToggleEl.addEventListener('click', (e) => { e.stopPropagation(); toggleSidebar(); });
+//   能力改由「2 个持久入口（rail 选中标签 / Ctrl+\）+ 命令面板项 + 1 个热区临时预览（#sidebar-hotzone
+//   悬停 peek，只加 body.sidebar-peek、不持久改 sidebarLevel）」承接（逐条可测，见丢能力清单）。
+// ★ v3.2 REQ #10（需求 #10）：顶栏「☰」钮退役 —— 顶栏图标太多，用户要求收掉这一枚。
+//   能力等价：Ctrl+\（本文件下方 keydown 分支）/ 命令面板「侧栏 三档切换」（CMD_ITEMS 的 sidebar 项）
+//   / rail 选中标签 / 热区临时预览，四条路径全部保留且同走 toggleSidebar()（单一真源不变）。
 function toggleTopbar() {
   persist({ topbarCollapsed: !settings.topbarCollapsed });
   applyCollapse();

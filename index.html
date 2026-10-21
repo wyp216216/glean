@@ -49,8 +49,9 @@
            已同步扩为 8 项（见 §2），不得插到别处。 -->
       <button id="btn-add-lib" class="tb-lib-btn" title="添加文档库（选择文件夹）">＋库</button>
       <button id="btn-remove-lib" class="tb-lib-btn" title="从列表移除当前库（不删磁盘文件）">移除</button>
-      <!-- v2.16 M2-b2：列表开关（设计稿 .tb-ic「☰」）→ 点击复用 toggleSidebar()（renderer.js:11243），不复制逻辑 -->
-      <button id="tb-sidebar-toggle" class="tb-ic" title="侧栏 三档切换（Ctrl+\）" aria-label="侧栏 三档切换">☰</button>
+      <!-- v3.2 REQ #10（需求 #10）：顶栏「☰ 侧栏 三档切换」钮**退役**（用户反馈顶栏钮太多）。
+           能力零丢失：三档循环仍有两个持久入口 —— Ctrl+\ 与命令面板「侧栏 三档切换」项，
+           外加 #sidebar-hotzone 悬停临时预览；toggleSidebar() 本体与快捷键路径一字未动。 -->
       <!-- v3.2 REQ #9（需求 #9）：#mode-seg 整块（含三钮 id 与 .mode-thumb）自 .tb-left **物理迁入**
            #reader-wrap 内的文档工具条（见下 #doc-toolbar）。理由：需求原文是「移动到」，且
            预览态（body.reader-clean）下 #topbar 整条 max-height:0/visibility:hidden —— 三钮
@@ -182,7 +183,8 @@
            四类内容视图升为 rail 直选标签，中间面板与 .type-row 中间层一并取消（见 renderer RAIL_TABS / applySideTab）。 -->
       <!-- v2.18 M1：v2.16 M3-a 的 #rail-dots 圆标条容器已退役（能力迁「文档」标签悬停浮层 #doc-peek，
            见 #shell-row 顶部）；#btn-sb-restore » 恢复钮一并退役——「恢复完整侧栏」能力改由
-           3 个持久入口（rail 选中标签 / Ctrl+\ / 顶栏 ☰）+ 1 个热区临时预览（#sidebar-hotzone → sidebar-peek）承接。 -->
+           2 个持久入口（rail 选中标签 / Ctrl+\）+ 命令面板「侧栏 三档切换」项 + 1 个热区临时预览
+           （#sidebar-hotzone → sidebar-peek）承接。★ v3.2 REQ #10 起顶栏 ☰ 已退役。 -->
       <div id="tree" class="pane"></div>
       <div id="list" class="pane hidden"></div>
       <!-- v2.8 #4：待办聚合视图（规范五）——与 #tree/#list 同级的主数据面板；

@@ -228,6 +228,41 @@ section('C. REQ-C03（#9）mode-seg 整块迁入主区文档工具条');
 }
 
 // ===========================================================================
+section('D. REQ-C04（#10）顶栏 ☰ 侧栏折叠钮退役（能力等价入口保留）');
+// ---- 原状（真源 S10）：#tb-sidebar-toggle = 三档循环（0/1/2 + persist）的顶栏入口。
+// ---- 新契约：钮退役；能力等价入口仍在 = Ctrl+\ / 命令面板「侧栏 三档切换」/ rail 选中标签 /
+//      热区临时预览；toggleSidebar() 本体与快捷键路径一字不动。
+// ===========================================================================
+{
+  const hNoCmt = H.replace(/<!--[\s\S]*?-->/g, '');
+  // D1 DOM 零残留（剥注释后判，防「注释里提到旧 id」被误判成还在）
+  ok(hNoCmt.indexOf('id="tb-sidebar-toggle"') < 0,
+    '★ #tb-sidebar-toggle 已从 index.html 退役（剥注释后零残留）');
+  // D2 JS 侧监听与常量零残留（删钮不删码 = 死锚点，下一个人会以为还有入口）
+  ok(RNC.indexOf('tbSidebarToggleEl') < 0,
+    '★ renderer 内 tbSidebarToggleEl 常量与监听零残留（不是「删了钮留着监听」）');
+  // D3 能力等价入口仍在：Ctrl+\ 分支 + 命令面板项 + toggleSidebar 本体
+  ok(/if \(e\.shiftKey\) toggleTopbar\(\);\s*else toggleSidebar\(\);/.test(R),
+    '★ Ctrl+\\ 三档循环分支仍在（唯一键盘入口）');
+  ok(/\{ id: 'sidebar',[\s\S]{0,160}?run: \(\) => toggleSidebar\(\)/.test(R),
+    '★ 命令面板「侧栏 三档切换」项仍在（run → toggleSidebar）');
+  ok(/function toggleSidebar\(\) \{[\s\S]{0,200}?const next = \(sidebarLevelOf\(\) \+ 1\) % 3;/.test(R),
+    '★ toggleSidebar 本体零改动（仍 (level+1)%3 + persist 两键）');
+  // D4 死 CSS 清零（#topbar .tb-ic 的唯一使用者就是该钮）
+  const sNoCmt = S.replace(/\/\*[\s\S]*?\*\//g, '');
+  ok(!/#topbar \.tb-ic \{/.test(sNoCmt),
+    '★ #topbar .tb-ic 样式规则随钮退役删除（不留死 CSS）');
+
+  // ---- 有牙自证 ----
+  hasTeeth('☰ 退役（把钮注回 HTML 即红）',
+    (src) => src.replace(/<!--[\s\S]*?-->/g, '').indexOf('id="tb-sidebar-toggle"') < 0,
+    H, H.replace('<button id="btn-remove-lib"', '<button id="tb-sidebar-toggle" class="tb-ic">☰</button>\n      <button id="btn-remove-lib"'));
+  hasTeeth('Ctrl+\\ 入口不可丢（删掉 else toggleSidebar 即红）',
+    (src) => /if \(e\.shiftKey\) toggleTopbar\(\);\s*else toggleSidebar\(\);/.test(src),
+    R, repAll(R, 'else toggleSidebar();', 'else {}'));
+}
+
+// ===========================================================================
 section('E. REQ-C05（#13）rail ✦ 改 expanded ↔ rail 真 toggle');
 // ---- 原状（真源 S13）：两个钮不同屏、各单向 —— expanded 只有 #ai-collapse（→ rail），
 //      rail 只有 ✦（#ai-rail-ai）/ »（#ai-expand）（→ expanded）。同一件事两套语义两个元素。

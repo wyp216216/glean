@@ -76,7 +76,7 @@ function getJson(url) { return new Promise((res, rej) => { http.get(url, (r) => 
   // 归一到「列表视图 + level 0 + AI 面板关闭」（aiPaneDock 落盘不影响侧栏宽，但先把面板关掉免得遮挡）
   await ev("try { if (aiPaneEl && aiPaneEl.classList.contains('open')) closeAiPane(); } catch(_){} 1");
   await ev("setView('list'); 1"); await sleep(400);
-  await ev("(function(){ for (var k=0;k<4 && sidebarLevelOf()!==0;k++){ document.getElementById('tb-sidebar-toggle').click(); } return 1; })()");
+  await ev("(function(){ for (var k=0;k<4 && sidebarLevelOf()!==0;k++){ document.dispatchEvent(new KeyboardEvent('keydown',{key:String.fromCharCode(92),ctrlKey:true,bubbles:true,cancelable:true})); } return 1; })()");
   await sleep(400);
 
   // ========================================================================
@@ -204,7 +204,7 @@ function getJson(url) { return new Promise((res, rej) => { http.get(url, (r) => 
   await ev("try { clearAiRefs(); } catch(_){} 1");
   await ev("try { if (aiPaneEl && aiPaneEl.classList.contains('open')) closeAiPane(); } catch(_){} 1");
   await ev("setView(" + JSON.stringify(origView) + "); 1"); await sleep(300);
-  await ev("(function(){ for (var k=0;k<4 && sidebarLevelOf()!==" + origLevel + ";k++){ document.getElementById('tb-sidebar-toggle').click(); } return 1; })()");
+  await ev("(function(){ for (var k=0;k<4 && sidebarLevelOf()!==" + origLevel + ";k++){ document.dispatchEvent(new KeyboardEvent('keydown',{key:String.fromCharCode(92),ctrlKey:true,bubbles:true,cancelable:true})); } return 1; })()");
   if (origRel) { await ev("openFile(" + JSON.stringify(origRel) + ", true)"); await sleep(500); }
   const backView = await ev('view');
   const backRel = await ev('currentRel');

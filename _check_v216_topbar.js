@@ -87,13 +87,14 @@ const tbLeftSlice = (src) => { const reg = topbarRegion(src); return reg.slice(r
 //   ★ v3.2 REQ #9：末项由 #mode-seg 改为 #tb-sidebar-toggle —— mode-seg 已整块搬去主区 #doc-toolbar。
 function leftFirstGroupContiguous(src) {
   const L = tbLeftSlice(src);
-  const END = 'id="tb-sidebar-toggle"';
+  // ★ v3.2 REQ #10：#tb-sidebar-toggle 已退役 → 本组末项回落 #btn-remove-lib。
+  const END = 'id="btn-remove-lib"';
   const iB = L.indexOf('id="brand"'), iM = L.indexOf(END);
   if (iB < 0 || iM < 0 || iM < iB) return false;
   const span = L.slice(iB, iM + END.length);
   const marks = span.match(/id="[^"]+"|class="tb-sep"/g) || [];
   // v2.16 M2-b2b：＋库/移除 自侧栏迁入（紧贴 #lib-select）→ 由 6 项扩为 8 项。
-  const want = ['id="brand"', 'id="npin"', 'class="tb-sep"', 'id="lib-select"', 'id="btn-add-lib"', 'id="btn-remove-lib"', 'id="tb-sidebar-toggle"'];
+  const want = ['id="brand"', 'id="npin"', 'class="tb-sep"', 'id="lib-select"', 'id="btn-add-lib"', 'id="btn-remove-lib"'];
   return marks.length === want.length && want.every((w, i) => marks[i] === w);
 }
 function modeSegNotInRight(src) {
@@ -136,15 +137,16 @@ ok(cnt(REGION, 'class="tb-left"') === 1 && cnt(REGION, 'class="tb-mid"') === 1 &
 // v2.16 M4-1a：第二组（#btn-prev/#btn-next/#now-title + 第二个 .tb-sep）已整体迁出 → 本断言收敛为第一组。
 // ★ v3.2 REQ #9：#mode-seg 已整块迁出顶栏 → 本组末项回落 #tb-sidebar-toggle。
 //   改判更强：不但钉「左区次序」，还钉「mode-seg 不在 #topbar 任何一区 + 落在 #doc-toolbar 内」（1h3）。
-ok(inOrder(LEFT_SEG, ['id="brand"', 'id="npin"', 'class="tb-sep"', 'id="lib-select"', 'id="tb-sidebar-toggle"']),
-  '1f .tb-left 内部次序：brand → npin → tb-sep → lib-select → tb-sidebar-toggle（mode-seg 已迁出顶栏）');
+ok(inOrder(LEFT_SEG, ['id="brand"', 'id="npin"', 'class="tb-sep"', 'id="lib-select"', 'id="btn-add-lib"', 'id="btn-remove-lib"']),
+  '1f .tb-left 内部次序：brand → npin → tb-sep → lib-select → ＋库 → 移除（mode-seg 已迁出 / ☰ 已退役）');
 // v2.16 M4-1a：第二个 .tb-sep 随 #btn-prev/#btn-next/#now-title 一并迁出，本断言退役（前提消失）。
 //   覆盖：1d 已钉「左区含 .tb-sep」；新增门禁 _check_v216_m4a.js 用 cnt() 精确钉「.tb-left 内 .tb-sep 恰 1 个」。
 //（原断言：ok(LEFT_SEG.indexOf('id="mode-seg"') < LEFT_SEG.lastIndexOf('class="tb-sep"'), '1f1 第二组 .tb-sep 在 #mode-seg 之后（两组之间的分隔）');）
 ok(leftFirstGroupContiguous(H),
-  '★ 1f2 左区第一组连续相邻：brand→npin→tb-sep→lib-select→＋库→移除→tb-sidebar-toggle（跨度内无其它具名元素插入）');
+  '★ 1f2 左区第一组连续相邻：brand→npin→tb-sep→lib-select→＋库→移除（跨度内无其它具名元素插入；v3.2 REQ #10 起末项 = 移除）');
 ok(libSelectInLeftNotSidebar(H), '★ 1f3 #lib-select 已在 .tb-left 内、且不在侧栏 #sidebar 内（真迁位）');
-ok(tbToggleInLeft(H), '1f4 #tb-sidebar-toggle 在 .tb-left 内');
+// ★ v3.2 REQ #10：反向钉 —— 顶栏 ☰ 已退役（判据从「在左区」翻成「左区没有」；能力等价入口见 B7/F2）
+ok(tbToggleInLeft(H) === false, '1f4 ★ #tb-sidebar-toggle 已退役（.tb-left 内零残留；能力走 Ctrl+\\ / 命令面板 / rail 标签）');
 ok(npinInLeft(H), '1f5 #npin 在 .tb-left 内（品牌右侧计数徽标）');
 {
   const midSeg = sliceBetween(REGION, '<div class="tb-mid">', '</div>');
@@ -416,7 +418,8 @@ ok(/#topbar \.tb-npin \{/.test(SEG2_NC) && /background: var\(--accent-soft\)/.te
   '9x #npin 样式：胶囊底 --accent-soft + 字 --text-dim（设计稿 :667）');
 ok(/#topbar \.tb-left > #lib-select \{/.test(SEG2_NC) && /appearance: none/.test(SEG2_NC) && /var\(--text-dim\)/.test(SEG2_NC),
   '9y ★ #lib-select 胶囊化（appearance:none + --line 描边 + ▾ 用 var(--text-dim) 绘制，零字面色值）');
-ok(/#topbar \.tb-ic \{/.test(SEG2_NC), '9z #tb-sidebar-toggle 走 .tb-ic 方形图标钮样式');
+// ★ v3.2 REQ #10：钮退役 → 其专属样式规则一并删除（#topbar .tb-ic 的唯一使用者就是它）→ 改判为死 CSS 反向钉
+ok(!/#topbar \.tb-ic \{/.test(SEG2_NC), '9z ★ v3.2 REQ #10：#topbar .tb-ic 样式规则随 ☰ 钮退役删除（无死 CSS 残留）');
 
 // ============================================================================
 section('10. ★ 有牙自证（原样 PASS / 变异 FAIL）');
@@ -521,8 +524,8 @@ hasTeeth('1f3 #lib-select 在 .tb-left 且不在侧栏',
   (src) => libSelectInLeftNotSidebar(src),
   H, moveLibSelectToSidebar(H));
 hasTeeth('1f4 #tb-sidebar-toggle 在 .tb-left 内',
-  (src) => tbToggleInLeft(src),
-  H, delTbToggle(H));
+  (src) => tbToggleInLeft(src) === false,
+  H, H.replace('<button id="btn-remove-lib" class="tb-lib-btn" title="从列表移除当前库（不删磁盘文件）">移除</button>', '<button id="btn-remove-lib" class="tb-lib-btn" title="从列表移除当前库（不删磁盘文件）">移除</button>\n      <button id="tb-sidebar-toggle" class="tb-ic" title="侧栏 三档切换（Ctrl+\\）">☰</button>'));
 hasTeeth('1f5 #npin 在 .tb-left 内',
   (src) => npinInLeft(src),
   H, delNpin(H));

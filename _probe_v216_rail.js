@@ -118,7 +118,7 @@ const CTRL_BACKSLASH = "document.dispatchEvent(new KeyboardEvent('keydown',{key:
   const setLevel = async (n) => {
     for (let k = 0; k < 4; k++) {
       if ((await ev('sidebarLevelOf()')) === n) break;
-      await ev("document.getElementById('tb-sidebar-toggle').click(); 1");
+      await ev("document.dispatchEvent(new KeyboardEvent('keydown',{key:String.fromCharCode(92),ctrlKey:true,bubbles:true,cancelable:true})); 1");
       await sleep(220);
     }
     return JSON.parse(await clsOf());
@@ -163,7 +163,7 @@ const CTRL_BACKSLASH = "document.dispatchEvent(new KeyboardEvent('keydown',{key:
   ok(railShell.fc === 'activity-rail' && railShell.railFirst === true, 'N0 ★ #activity-rail 是 #shell-row 首子项（容器/兄弟口径：容器 #shell-row、期望首子项 rail）', 'firstChild=' + railShell.fc);
   ok(n0.lv === 0 && n0.rail === false && n0.collapsed === false, 'N1 态③ level 0：无 sidebar-rail / 无 collapsed（rail + 面板同显）', 'class=' + n0.cls);
   ok(railShell.railVis === true && railShell.sidebarDisp !== 'none', 'N5a 态③：rail 可见 + 面板可见');
-  await ev("document.getElementById('tb-sidebar-toggle').click(); 1"); await sleep(300);
+  await ev("document.dispatchEvent(new KeyboardEvent('keydown',{key:String.fromCharCode(92),ctrlKey:true,bubbles:true,cancelable:true})); 1"); await sleep(300);
   const n1 = JSON.parse(await clsOf());
   const s1 = JSON.parse(await ev("(function(){var rail=document.getElementById('activity-rail');var sb=document.getElementById('sidebar');return JSON.stringify({railVis:rail.offsetParent!==null,railDisp:getComputedStyle(rail).display,sbDisp:getComputedStyle(sb).display,sc:!!settings.sidebarCollapsed});})()"));
   console.log('  [step1 态①] ' + J(n1) + ' ' + J(s1));
@@ -172,7 +172,7 @@ const CTRL_BACKSLASH = "document.dispatchEvent(new KeyboardEvent('keydown',{key:
   ok(s1.railVis === true && s1.railDisp === 'flex' && s1.sbDisp === 'none', 'N5 ★ 态①：rail 常驻可见，面板 display:none（让出 264px，非 width:0）', 'rail=' + s1.railDisp + ' sidebar=' + s1.sbDisp);
   const retired = JSON.parse(await ev("JSON.stringify({dots:!!document.getElementById('rail-dots'),restore:!!document.getElementById('btn-sb-restore')})"));
   ok(retired.dots === false && retired.restore === false, 'N4 ★ 退役反向钉：#rail-dots 与 #btn-sb-restore 在 DOM 中不存在（能力已迁浮层 / 入口）', J(retired));
-  await ev("document.getElementById('tb-sidebar-toggle').click(); 1"); await sleep(300);
+  await ev("document.dispatchEvent(new KeyboardEvent('keydown',{key:String.fromCharCode(92),ctrlKey:true,bubbles:true,cancelable:true})); 1"); await sleep(300);
   const n2 = JSON.parse(await clsOf());
   const s2 = JSON.parse(await ev("(function(){var rail=document.getElementById('activity-rail');var sb=document.getElementById('sidebar');return JSON.stringify({railDisp:getComputedStyle(rail).display,sbMl:getComputedStyle(sb).marginLeft,hot:getComputedStyle(document.getElementById('sidebar-hotzone')).display});})()"));
   console.log('  [step2 态②] ' + J(n2) + ' ' + J(s2));
@@ -181,7 +181,7 @@ const CTRL_BACKSLASH = "document.dispatchEvent(new KeyboardEvent('keydown',{key:
   ok(await ev('!!settings.sidebarCollapsed') === true, 'N7 态② 派生量 settings.sidebarCollapsed = true');
   ok(s2.hot === 'block', 'N8 ★ 态② 下 #sidebar-hotzone 热区出现（display:block）', 'display=' + s2.hot);
   ok(s2.railDisp === 'none', 'N8b 态② rail 与面板同隐（.activity-rail display:none）', 'rail=' + s2.railDisp);
-  await ev("document.getElementById('tb-sidebar-toggle').click(); 1"); await sleep(300);
+  await ev("document.dispatchEvent(new KeyboardEvent('keydown',{key:String.fromCharCode(92),ctrlKey:true,bubbles:true,cancelable:true})); 1"); await sleep(300);
   const n3 = JSON.parse(await clsOf());
   console.log('  [step3 回态③] ' + J(n3));
   ok(n3.lv === 0 && n3.rail === false && n3.collapsed === false, 'N9 ★ 第三次 → 回到 level 0（三档可循环）', 'class=' + n3.cls);
@@ -205,7 +205,7 @@ const CTRL_BACKSLASH = "document.dispatchEvent(new KeyboardEvent('keydown',{key:
   const c2 = await levelNow();
   await ev(CTRL_BACKSLASH); await sleep(300);
   const c3 = await levelNow();
-  ok(c1 === 1 && c2 === 2 && c3 === 0, 'N12 ★ 替身② Ctrl+\\ ：0→1→2→0 三档循环（与 #tb-sidebar-toggle 同一 toggleSidebar）', c1 + '→' + c2 + '→' + c3);
+  ok(c1 === 1 && c2 === 2 && c3 === 0, 'N12 ★ 替身② Ctrl+\\ ：0→1→2→0 三档循环（与命令面板项同一 toggleSidebar；v3.2 REQ #10 起顶栏 ☰ 已退役，故用 Ctrl+\\）', c1 + '→' + c2 + '→' + c3);
   // 替身③：#sidebar-hotzone 悬停（态② → sidebar-peek 临时展开）
   await setLevel(2); await sleep(200);
   await hoverHotzone(); await sleep(250);
@@ -217,9 +217,9 @@ const CTRL_BACKSLASH = "document.dispatchEvent(new KeyboardEvent('keydown',{key:
   ok(h2 === false, 'N13b 离开热区 → sidebar-peek 收起');
   // 替身④：顶栏 ☰（#tb-sidebar-toggle click → 循环前进）
   await setLevel(1); await sleep(150);
-  await ev("document.getElementById('tb-sidebar-toggle').click(); 1"); await sleep(300);
+  await ev("document.dispatchEvent(new KeyboardEvent('keydown',{key:String.fromCharCode(92),ctrlKey:true,bubbles:true,cancelable:true})); 1"); await sleep(300);
   const d1 = await levelNow();
-  ok(d1 === 2, 'N14 ★ 替身④ 顶栏 ☰：态① 点 ☰ → 态②（三档循环前进）', 'lv=' + d1);
+  ok(d1 === 2, 'N14 ★ 替身④ Ctrl+\\（v3.2 REQ #10 起顶栏 ☰ 已退役）：态① 触发 → 态②（三档循环前进）', 'lv=' + d1);
   await setLevel(0);
 
   // ========================================================================

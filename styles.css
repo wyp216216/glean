@@ -1102,8 +1102,9 @@ body.topbar-secondary-folded #btn-topbar-fold .fold-ico { transform: scaleX(-1);
 /* ===== v2.16 M2-b2：顶栏左区（库切换 / 列表开关 / npin 计数）===== */
 /* 设计稿依据 docs/设计稿/v2.16 视觉重构（小张）.html：:665-680（主顶栏左区）/ :1052（分区）/
    :1058-1059（品牌后 1px 竖分隔再接库切换；.mode-seg 位置移入顶栏左区第一组）。
-   左区次序＝品牌 → #npin → .tb-sep → #lib-select → (＋库 / 移除) → #tb-sidebar-toggle。
+   左区次序＝品牌 → #npin → .tb-sep → #lib-select → (＋库 / 移除)。
    ★ v3.2 REQ #9：#mode-seg 已整块迁出顶栏 → 落到 #reader-wrap 内的 #doc-toolbar（主区工具条）。
+   ★ v3.2 REQ #10：#tb-sidebar-toggle（☰）已退役 → 左区只剩「库切换」一组，次序到此为止。
    纪律：零字面色值（全走 --bg/--panel/--line/--text/--text-dim/--accent/--accent-soft）；
    字号只用既有 10/11/12/13/15 档；顶栏高度不变（不设纵向 padding）。 */
 
@@ -1151,17 +1152,8 @@ body.topbar-secondary-folded #btn-topbar-fold .fold-ico { transform: scaleX(-1);
 #topbar .tb-left > #lib-select:hover { border-color: var(--accent); }
 #topbar .tb-left > #lib-select:focus-visible { border-color: var(--accent); outline: none; }
 
-/* ③ #tb-sidebar-toggle（设计稿 .tb-ic「☰」）：方形图标钮，与顶栏其它钮齐平 */
-#topbar .tb-ic {
-  flex: none;
-  width: 24px;
-  padding: 0;
-  text-align: center;
-  font-size: 13px;
-  line-height: 22px;
-  color: var(--text-dim);
-}
-#topbar .tb-ic:hover { color: var(--accent); }
+/* ③ v3.2 REQ #10：原「#tb-sidebar-toggle（.tb-ic「☰」）」方形图标钮样式随钮退役一并删除 —
+   该钮是 #topbar .tb-ic 的**唯一**使用者，留着规则即死 CSS（门禁 9z 已改判为「无 #topbar .tb-ic」）。 */
 
 /* ④ v2.16 M2-b2b：#btn-add-lib / #btn-remove-lib（自侧栏迁入）——与 #lib-select 同族的胶囊小钮 */
 #topbar .tb-left > #btn-add-lib,

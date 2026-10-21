@@ -172,9 +172,10 @@ const ENTRY_KEY = /if \(e\.shiftKey\) toggleTopbar\(\);\s*else toggleSidebar\(\)
 const ENTRY_HOT = HNC.indexOf('id="sidebar-hotzone"') >= 0
   && /wirePeek\(sidebarHotEl, el\('sidebar'\), 'sidebar-peek'\);/.test(R)
   && /body\.sidebar-collapsed #sidebar-hotzone \{ display: block;/.test(S);
-const ENTRY_TOP = HNC.indexOf('id="tb-sidebar-toggle"') >= 0 && /function toggleSidebar\(/.test(R);
+// ★ v3.2 REQ #10：顶栏 ☰ 已退役 → ENTRY_TOP 改判「顶栏零残留 + toggleSidebar() 本体仍在」。
+const ENTRY_TOP = HNC.indexOf('id="tb-sidebar-toggle"') < 0 && /function toggleSidebar\(/.test(R);
 ok(ENTRY_RAIL && ENTRY_KEY && ENTRY_HOT && ENTRY_TOP,
-  'B7 替身 ★ 「恢复完整侧栏」入口齐备：3 持久入口（rail 选中标签 / Ctrl+\\ / 顶栏 ☰）+ 1 热区临时预览（#sidebar-hotzone → sidebar-peek）',
+  'B7 替身 ★ v3.2 REQ #10 起「恢复完整侧栏」入口 = 2 持久入口（rail 选中标签 / Ctrl+\\）+ 命令面板项 + 1 热区临时预览（#sidebar-hotzone → sidebar-peek），顶栏 ☰ 零残留',
   'rail=' + ENTRY_RAIL + ' key=' + ENTRY_KEY + ' hot=' + ENTRY_HOT + ' top=' + ENTRY_TOP);
 hasTeeth('B7 替身 热区语义（wirePeek → sidebar-peek）',
   (src) => /wirePeek\(sidebarHotEl, el\('sidebar'\), 'sidebar-peek'\);/.test(src),
@@ -211,9 +212,11 @@ ok(/persist\(\{ sidebarLevel: next, sidebarCollapsed: next === 2 \}\);/.test(TG)
   'C2 ★ persist 同时落 sidebarLevel 与派生 sidebarCollapsed');
 ok(/applyCollapse\(\);/.test(TG), 'C3 仍走 applyCollapse（收口不变）');
 // v2.16 M3-a 入口分流：三档循环 = #tb-sidebar-toggle / Ctrl+\（v2.18 M1：#btn-sb-restore 已退役）
-const eTb = /if \(tbSidebarToggleEl\) tbSidebarToggleEl\.addEventListener\('click', \(e\) => \{ e\.stopPropagation\(\); toggleSidebar\(\); \}\);/.test(R);
+// ★ v3.2 REQ #10：☰ 监听已删 → C4a 改判「顶栏钮监听零残留 + Ctrl+\\ 仍走三档循环」，
+//   并加钉死代码不留：tbSidebarToggleEl 常量不得残存（残留 = 有人把钮删了却留着监听锚）。
+const eTbGone = jsNC(R).indexOf('tbSidebarToggleEl') < 0;
 const eKey = /if \(e\.shiftKey\) toggleTopbar\(\);\s*else toggleSidebar\(\);/.test(R);
-ok(eTb && eKey, 'C4a ★ #tb-sidebar-toggle 与 Ctrl+\\ 走三档循环（只调 toggleSidebar()）', 'tb=' + eTb + ' key=' + eKey);
+ok(eTbGone && eKey, 'C4a ★ v3.2 REQ #10：☰ 监听已退役（tbSidebarToggleEl 零残留）+ Ctrl+\\ 仍走三档循环', 'gone=' + eTbGone + ' key=' + eKey);
 // ★ v2.18 M1：C4b 原「#btn-sb-restore 监听 = 回 level 0」→ 改**反向钉 + 替身**。
 //   反向钉：源码侧无 #btn-sb-restore 监听；替身：rail「文档」标签点击 = 回态③（persist sideTab + level 0）。
 const RTAB_BODY = (R.match(/function onRailTabClick\(id\) \{[\s\S]*?\n\}/) || [''])[0];
@@ -429,8 +432,8 @@ ok(/\{ id: 'sidebar',[\s\S]{0,150}?run: \(\) => toggleSidebar\(\)/.test(R), 'F2 
 ok(/label: '侧栏 三档切换'/.test(R), 'F3 命令面板「布局」组 label 同步');
 // M5-a ★ 反向钉：原 FAB_ACTIONS「仍恰 12 项」断言随数据删除。
 ok(!/const FAB_ACTIONS/.test(R), 'F4 ★ M5-a：#fab 退役 → renderer.js 无 FAB_ACTIONS 残留');
-ok(/id="tb-sidebar-toggle" class="tb-ic" title="侧栏 三档切换（Ctrl\+\\）"/.test(H),
-  'F5 #tb-sidebar-toggle title 同步（index.html）');
+// ★ v3.2 REQ #10：钮退役 → 反向钉（剥注释后 index.html 零残留；防止「删了又加回来」）
+ok(htmlNC(H).indexOf('tb-sidebar-toggle') < 0, 'F5 ★ v3.2 REQ #10：#tb-sidebar-toggle 已退役（index.html 剥注释零残留）');
 // ★ v2.18 M1：F6 原「#btn-sb-restore title」→ 改反向钉（该钮已退役；判据看声明不看注释）
 ok(htmlNC(H).indexOf('btn-sb-restore') < 0, 'F6 ★ v2.18 M1：#btn-sb-restore 已退役（index.html 零残留反向钉）');
 // v2.16 M3-b：设计稿把卡片列由 320px 收窄为 264px → 本行改钉 264px

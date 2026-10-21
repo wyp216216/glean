@@ -105,12 +105,12 @@ function diskSidebarLevel() { try { return JSON.parse(fs.readFileSync(SETTINGS_J
   ok(zones.direct === 3, 'A2 #topbar 直接子元素恰 3 个（三区化，无残留散元素）', 'n=' + zones.direct);
   // v2.16 M2-b2：左区新元素齐备 + DOM 次序（brand→npin→lib-select→tb-sidebar-toggle）
   // ★ v3.2 REQ #9：#mode-seg 已整块迁出顶栏 → 从本组摘除，改在 A13 钉它的新家与新几何。
-  const lz = JSON.parse(await ev("(function(){var l=document.querySelector('#topbar > .tb-left');var ids=['npin','lib-select','tb-sidebar-toggle'];var present=ids.map(function(id){var e=document.getElementById(id);return !!e && l.contains(e);});var ord=[];for(var i=0;i<ids.length-1;i++){ord.push(!!(document.getElementById(ids[i]).compareDocumentPosition(document.getElementById(ids[i+1])) & Node.DOCUMENT_POSITION_FOLLOWING));}var bf=!!(document.getElementById('brand').compareDocumentPosition(document.getElementById('npin')) & Node.DOCUMENT_POSITION_FOLLOWING);return JSON.stringify({present:present,ordered:ord.every(function(x){return x;}),brandFirst:bf,leftW:Math.round(l.getBoundingClientRect().width)});})()"));
-  ok(lz.present.every(function (x) { return x; }), 'A7 ★ 顶栏左区含 #npin / #lib-select / #tb-sidebar-toggle（3 件齐备且都在 .tb-left 内；mode-seg 已迁出）', J(lz.present));
-  ok(lz.brandFirst && lz.ordered, 'A8 ★ 左区 DOM 次序 brand→npin→lib-select→tb-sidebar-toggle', 'ordered=' + lz.ordered + ' leftW=' + lz.leftW);
-  const li = JSON.parse(await ev("(function(){var s=document.getElementById('lib-select');var t=document.getElementById('tb-sidebar-toggle');var n=document.getElementById('npin');var d=document.getElementById('dir-text');return JSON.stringify({selVis:s.offsetParent!==null,selOpts:s.options.length,togVis:t.offsetParent!==null,npin:n.textContent,dir:d.textContent,flat:String(typeof flatFiles!=='undefined'?flatFiles.length:'?')});})()"));
+  const lz = JSON.parse(await ev("(function(){var l=document.querySelector('#topbar > .tb-left');var ids=['npin','lib-select'];var present=ids.map(function(id){var e=document.getElementById(id);return !!e && l.contains(e);});var ord=[];for(var i=0;i<ids.length-1;i++){ord.push(!!(document.getElementById(ids[i]).compareDocumentPosition(document.getElementById(ids[i+1])) & Node.DOCUMENT_POSITION_FOLLOWING));}var bf=!!(document.getElementById('brand').compareDocumentPosition(document.getElementById('npin')) & Node.DOCUMENT_POSITION_FOLLOWING);return JSON.stringify({present:present,ordered:ord.every(function(x){return x;}),brandFirst:bf,leftW:Math.round(l.getBoundingClientRect().width)});})()"));
+  ok(lz.present.every(function (x) { return x; }), 'A7 ★ 顶栏左区含 #npin / #lib-select（2 件齐备且都在 .tb-left 内；mode-seg 已迁出、☰ 已退役）', J(lz.present));
+  ok(lz.brandFirst && lz.ordered, 'A8 ★ 左区 DOM 次序 brand→npin→lib-select（v3.2 REQ #10 起 ☰ 已退役）', 'ordered=' + lz.ordered + ' leftW=' + lz.leftW);
+  const li = JSON.parse(await ev("(function(){var s=document.getElementById('lib-select');var t=document.getElementById('tb-sidebar-toggle');var tog=t?t.offsetParent!==null:null;var n=document.getElementById('npin');var d=document.getElementById('dir-text');return JSON.stringify({selVis:s.offsetParent!==null,selOpts:s.options.length,togVis:tog,npin:n.textContent,dir:d.textContent,flat:String(typeof flatFiles!=='undefined'?flatFiles.length:'?')});})()"));
   ok(li.selVis === true, 'A9 #lib-select 在顶栏左区可见（offsetParent≠null）');
-  ok(li.togVis === true, 'A10 #tb-sidebar-toggle 可见（常驻入口）');
+  ok(li.togVis === null, 'A10 ★ v3.2 REQ #10：#tb-sidebar-toggle 已退役（顶栏零残留）', 'tog=' + li.togVis);
   ok(li.npin === li.flat || (li.npin === '—' && li.dir === '—'),
     'A11 ★ #npin 文本 === 当前库文档总数 flatFiles.length（无库时回落 —，与 #dir-text 同源）',
     'npin=' + li.npin + ' flat=' + li.flat + ' dir=' + J(li.dir));
@@ -259,7 +259,9 @@ function diskSidebarLevel() { try { return JSON.parse(fs.readFileSync(SETTINGS_J
   const level0 = await ev('settings.sidebarLevel');
   const clsOf = () => ev("(function(){var c=document.body.classList;return (c.contains('sidebar-rail')?'rail':'-')+'/'+(c.contains('sidebar-collapsed')?'collapsed':'-');})()");
   const cls0 = await clsOf();
-  const step = async () => { await ev("document.getElementById('tb-sidebar-toggle').click(); 1"); await sleep(220); return { lv: await ev('settings.sidebarLevel'), cl: await clsOf(), sc: await ev('!!settings.sidebarCollapsed') }; };
+  // ★ v3.2 REQ #10：顶栏 ☰ 已退役 → 三档循环改走 Ctrl+\\（唯一键盘持久入口；与命令面板项同一 toggleSidebar）
+  const SB_KEY = "document.dispatchEvent(new KeyboardEvent('keydown',{key:String.fromCharCode(92),ctrlKey:true,bubbles:true,cancelable:true})); 1";
+  const step = async () => { await ev(SB_KEY); await sleep(220); return { lv: await ev('settings.sidebarLevel'), cl: await clsOf(), sc: await ev('!!settings.sidebarCollapsed') }; };
   const s1 = await step(), s2 = await step(), s3 = await step();
   ok([level0, s1.lv, s2.lv, s3.lv].join('>') === [0, 1, 2, 0].join('>') || (s1.lv === (level0 + 1) % 3 && s2.lv === (level0 + 2) % 3 && s3.lv === level0),
     'H1 ★ 点 #tb-sidebar-toggle 三次 = 三档循环 0→1→2→0（起点 ' + level0 + '）', [level0, s1.lv, s2.lv, s3.lv].join('→'));
