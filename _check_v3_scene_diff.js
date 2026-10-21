@@ -270,10 +270,19 @@ section('C. override 优先（场景碰不到用户手改）+ 老库不接管（
 // ---------- D. 消费点接线 ----------
 section('D. 消费点接线（每个维度落到已存在的真源）');
 {
-  // H2 → syncTagSelection
-  const st = region(R, 'function syncTagSelection() {', '\n}\n');
-  ok(/sceneDefaultTypeLabel\(/.test(st), '★ H2 落点：syncTagSelection 调用 sceneDefaultTypeLabel（无记忆时用场景默认）');
-  ok(/currentTagMemory\(\)/.test(st), 'H2 仍以 settings.tagSelection 记忆为最高优先（不覆盖用户选择）');
+  // H2 → 消费点（★ v3.2 REQ #2 口径变更）
+  //   原判据：「syncTagSelection 调 sceneDefaultTypeLabel（无记忆时用场景默认）」+「以 tagSelection 记忆为最高优先」。
+  //   这两条随「列表内类型筛选」整族退役而失效 —— 胶囊是它的**唯一可见入口**，入口删了还留着筛选
+  //   = 看不见的筛子把列表收窄（跨启动恢复更隐蔽）。新判据比原来**更强**：
+  //   这条链必须**完全不存在** —— sceneDefaultTypeLabel 只能有「定义」一处引用，任何地方再拿它去改
+  //   currentType / 列表过滤，就是把幽灵筛选请回来。
+  //   ⚠️ 该函数因此成为「零消费点的 H2 真源」，是否连同删除待主理人裁决（不在本批私删）。
+  {
+    const refs = (RNC.match(/sceneDefaultTypeLabel/g) || []).length;
+    ok(refs === 1, '★ H2 消费点已退役：sceneDefaultTypeLabel 全仓只剩定义 1 处引用（不再驱动列表筛选）', 'n=' + refs);
+    ok(!/settings\.tagSelection/.test(RNC), '★ 类型记忆 settings.tagSelection 零引用（胶囊退役后不得留跨启动幽灵筛选）');
+    ok(!/function syncTagSelection\(/.test(RNC), '★ syncTagSelection（切库恢复筛选的唯一入口）已删除');
+  }
 
   // H4 → newFile 的 typeKey 缺省
   const nf = region(R, 'async function newFile(parentRel, opts) {', '\n}\n');
@@ -411,14 +420,12 @@ section('H. 有牙自证（变异锚全部为本批新增字符串，无共锚�
   hasTeeth('恢复预设逐键 delete',
     (s) => /delete\s+m\[k\]/.test(region(s, DB, DE)),
     R, repAll(R, 'delete m[k];', 'void 0;'));
-  // 7 H2 落点：syncTagSelection 用场景默认
-  // 批 6a 修：原 pred 用 region(src, 'function syncTagSelection() {', '\n}\n') 切片，但嵌套函数
-  //   的收尾是缩进 `  }`，`'\n}\n'` 锚根本命不中 → 片区一路到文件尾，把 **函数定义行**
-  //   `function sceneDefaultTypeLabel(...)` 也框进来 → 无论怎么变异都返回 true（假牙）。
-  //   改为「精确命中那一行」：该行本身就是「接场景默认」的唯一实现点。
-  hasTeeth('H2 syncTagSelection 接场景默认',
-    (s) => s.indexOf("currentType = hasKey ? '' : sceneDefaultTypeLabel();") >= 0,
-    R, repAll(R, "currentType = hasKey ? '' : sceneDefaultTypeLabel();", "currentType = '';"));
+  // 7 H2 消费点（★ v3.2 REQ #2 反向钉）：sceneDefaultTypeLabel 只许有「定义」1 处引用。
+  //   变异 = 在 refresh 里把它接回 currentType（正是 v3.0 H2 的原写法）→ 计数变 2 → 必红。
+  hasTeeth('H2 消费点已退役（sceneDefaultTypeLabel 零消费）',
+    (s) => ((s.match(/sceneDefaultTypeLabel/g) || []).length === 1),
+    R, repAll(R, '  renderTypeOps();\n  renderTree();',
+      '  currentType = sceneDefaultTypeLabel();\n  renderTypeOps();\n  renderTree();'));
   // 8 模板 scene 透传
   hasTeeth('templates:list 透传 scene',
     (s) => /scene: t\.scene \|\| ''/.test(s),

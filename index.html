@@ -158,7 +158,9 @@
             </div>
             <label class="chk" title="在正文内容中搜索"><input type="checkbox" id="fulltext" /> 搜正文</label>
           </div>
-          <div id="type-chips" class="type-chips"></div>
+          <!-- v3.2 REQ #2：类型筛选胶囊行（「全部 N / 未分类 N」）整族退役 ——
+               列表视图改为「全库排列」，类型筛选的唯一入口是 rail 类型标签（进类型视图）。
+               容器连同 renderTypeChips() 一并删除（不再留空壳）。 -->
           <div id="date-filter" class="date-filter hidden"></div>
           <!-- v2.19 B1：⚲ 固定工作台绑定入口 —— 常驻 #side-tools（原 #type-dock 顶部「⚲ 固定工作台 · 绑定路径」行的
                「绑定」钮随 #type-dock 退役迁到此处，全仓唯一入口 openWorkbenchBindPanel() 由此承接，能力零丢失）。 -->

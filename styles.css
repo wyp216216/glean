@@ -788,7 +788,10 @@ body.topbar-secondary-folded #btn-topbar-fold .fold-ico { transform: scaleX(-1);
   white-space: nowrap;
 }
 
-.type-chips { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+/* v3.2 REQ #2：`.type-chips`（类型筛选胶囊行容器）随 #type-chips 整族退役，样式一并删除。
+   ★ `.chip` / `.chip.active` 两个类**必须保留**：全应用还有四处共用同一套「胶囊」长相 ——
+     主题面板（renderThemePanel）、日历周月切换（renderCalendar 附近的月份钮）、待办筛选条（#todo-pane）、
+     日期过滤条（#date-filter「仅看 X ×」）。删 .chip 会让这四处一起塌掉。 */
 .chip { padding: 3px 9px; border-radius: 999px; font-size: 11px; }
 .chip.active, .cal-day.today { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 

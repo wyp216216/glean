@@ -211,7 +211,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     '★ v2.19 B1：操作条 row.className = \'type-ops-row\'（原「四行 .type-row ± active」随 #type-dock 退役；选中档由 rail 标签 .on 承担）');
   ok(/function enterTypeView\(key\)/.test(R) && /enterTypeView\(settings\.sideTab\)/.test(R),
     '进类型视图唯一入口 = enterTypeView（由 rail 标签 → applySideTab 四类分支收口调用；操作条不再有「点行进视图」）');
-  ok(/if \(key !== 'todo'\) \{ currentType = d\.label; setTagMemory\(currentType\); \}/.test(R),
+  ok(/if \(key !== 'todo'\) \{ currentType = d\.label; \}/.test(R),
     '待办视图是跨文档聚合，进它时不动 currentType（不污染 prev / next 序列）');
 
   // ---- A-P2-3 六值状态机 ----
@@ -225,14 +225,27 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     'inListPaneView() 调用点 ≥5', 'n=' + (R.match(/inListPaneView\(\)/g) || []).length);
   ok(/\['list', 'diary', 'note', 'meeting', 'todo', 'outline', 'cardwall', 'rel', 'writing', 'studio'\]\.includes\(settings\.sidebarView\)/.test(R),
     '启动恢复支持**十**值（settings.sidebarView 直接容纳新值，无需迁移；批 6a 加 outline / cardwall，批 6b 加 rel，批 6c 加 writing，v3.1 #12 加 studio）');
-  ok(/if \(v === 'note' \|\| v === 'meeting'\) \{[\s\S]{0,220}?currentType = d\.label; setTagMemory\(currentType\);/.test(sv),
+  ok(/if \(v === 'note' \|\| v === 'meeting'\) \{[\s\S]{0,220}?currentType = d\.label;/.test(sv),
     '★ 进 note / meeting 视图时把 currentType 对齐到该类型标签（否则启动恢复时列表会空）');
   ok(/const prev = view;[\s\S]{0,200}?view = v;/.test(sv)
     && /\['diary', 'note', 'meeting', 'todo'\]\.indexOf\(prev\) >= 0/.test(sv)
-    && /currentType = '';\s*\n\s*setTagMemory\(''\);/.test(sv),
+    && /currentType = '';/.test(sv),
     '★ 从类型视图回结构视图（tree / list）时清 currentType（否则列表只剩那几条、prev/next 被悄悄收窄到一类）');
-  ok(/typeChipsEl\.classList\.toggle\('hidden', v !== 'list'\)/.test(sv),
-    '★ 两套语义各自独立：筛选胶囊仍只在列表视图内可见（v2.7 的旧筛选行为一条没丢）');
+  // ---- v3.2 REQ #2：类型筛选胶囊整族退役（判据从「胶囊可见」升级为「幽灵筛选不可能存在」）----
+  //   原断言（typeChipsEl 只在列表视图可见 / 胶囊 ≥2 个）随实现退役：容器都删了，再判显隐是空转。
+  //   新判据分两层，都比原判据强：
+  //     ① 静态层（本段）：HTML 无容器 + JS 无三件套（渲染/记忆/恢复），任何一处复活即红；
+  //     ② 行为层（D 段）：结构视图下 currentType 必须为 ''，列表出全库条数。
+  //   ★ 判据一律对「剥注释后」的文本求值（本文件 A-META 元检查的硬要求）：退役说明里必然会
+  //     写出这些标识符的名字，不剥注释就会把自己的注释判成违规（门禁把自己说死 = 假红）。
+  const RNC = stripJs(R);
+  ok(!H.includes('id="type-chips"') && H.indexOf('class="type-chips"') < 0,
+    '★★ v3.2 REQ #2：index.html 里 #type-chips 容器已删（「全部 N / 未分类 N」胶囊行退役）');
+  ok(!/typeChipsEl/.test(RNC) && !/function renderTypeChips\(/.test(RNC),
+    '★★ v3.2 REQ #2：renderer.js 里 typeChipsEl / renderTypeChips 已删（不留「容器没了代码还在」的半截功能）');
+  ok(!/function setTagMemory\(/.test(RNC) && !/function currentTagMemory\(/.test(RNC)
+    && !/function syncTagSelection\(/.test(RNC) && !/settings\.tagSelection/.test(RNC),
+    '★★ v3.2 REQ #2：类型记忆三件套（setTagMemory / currentTagMemory / syncTagSelection）+ settings.tagSelection 读取点全部退役 —— 删了胶囊却留着记忆 = 跨启动的「看不见的筛选」');
   ok(/if \(v === 'tree'\) renderTree\(\);\s*\n\s*else if \(v === 'diary'\) renderDiary\(\);\s*\n\s*else if \(v === 'todo'\) renderTodo\(\)/.test(sv),
     'setView 分发链：tree / diary / todo 各有专渲染，其余（list·note·meeting）走 renderList');
   ok(/if \(view === 'list' \|\| view === 'note' \|\| view === 'meeting'\) renderList\(silent\)/.test(R),
@@ -1032,7 +1045,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       ok(TYPE_IDS.every((id) => !!railTab(id)),
         '★ 四类内容标签齐备（日记 / 摘抄 / 会议 / 待办；原 #type-dock 四行入口搬家到 rail）',
         TYPE_IDS.map((id) => !!railTab(id)).join(','));
-      ok(paneHidden('type-chips') === true, '目录树态下筛选胶囊隐藏（胶囊只属于列表视图）');
+      // ★ v3.2 REQ #2：原「目录树态下筛选胶囊隐藏」改为状态级判据（容器已删，判显隐是空转）：
+      //   结构视图下 currentType 必须为空字符串 —— 这是「列表不可能被看不见的筛子收窄」的直接证据。
+      ok(ev("currentType") === '', '★★ v3.2 REQ #2：目录树态下 currentType 为空（结构视图零类型过滤）',
+        'currentType=' + JSON.stringify(ev("currentType")));
       ok(paneHidden('type-ops') === true, '★ 目录树态下 #type-ops 操作条隐藏（无当前类型视图 → 空 + hidden）');
 
       // ① 入口迁移：点 rail「待办事项」标签 = 进待办视图（v2.8 的第四段按钮已不存在）
@@ -1063,7 +1079,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       ok(paneHidden('list') === false && paneHidden('todo-pane') === true,
         '★ 点「摘抄笔记」标签 → 进摘抄视图（复用 #list 面板，不新开面板）');
       ok(railTab('note').classList.contains('on') === true, '「摘抄笔记」标签 .on（选中档 === view）');
-      ok(paneHidden('type-chips') === true, '摘抄视图中筛选胶囊不可见（与类型操作条是两套语义）');
+      // ★ v3.2 REQ #2：胶囊已删 → 改判类型视图的真实过滤状态（比判显隐强：直接看 currentType）
+      ok(ev("currentType") === '摘抄笔记',
+        '★★ 摘抄视图中 currentType 对齐到「摘抄笔记」（类型视图过滤仍生效）',
+        'currentType=' + JSON.stringify(ev("currentType")));
       ok(opsLabel() === '摘抄笔记', '★ v2.19 B1：操作条随 view 切到「摘抄笔记」那一条', opsLabel());
       const noteItems = elById('list').querySelectorAll('.item')
         .map((n) => (n.querySelector('.t') || {}).textContent);
@@ -1079,17 +1098,18 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         '★ 未标来源组沉底（不插在正常书目分组之间）', noteHeaders[noteHeaders.length - 1]);
       ok(noteHeaders[0].indexOf('《') === 0, '书目组头取书名（非类型名）', noteHeaders[0]);
 
-      // ③ 返回结构视图：旧筛选入口（胶囊）必须原样还在
+      // ③ 返回结构视图：类型过滤必须彻底清掉（v3.2 REQ #2 起不再有胶囊入口，只能靠 currentType 归零）
       fire(elById('btn-view-list'), 'click');
       await sleep(30);
-      ok(paneHidden('list') === false && paneHidden('type-chips') === false,
-        '点「列表」→ 回结构视图：#list 可见 + 筛选胶囊（v2.7 旧筛选入口）重新可见');
+      ok(paneHidden('list') === false, '点「列表」→ 回结构视图：#list 可见');
       ok(paneHidden('type-ops') === true, '★ 回结构视图后 #type-ops 操作条隐藏（无当前类型视图 → 空 + hidden）');
       ok(ev("settings.sideTab") === 'docs', '★ 回结构视图 → rail 标签落回 docs（settings.sideTab === \'docs\'）', 'sideTab=' + ev("settings.sideTab"));
       ok(elById('list').querySelectorAll('.item').length === 4,
         '★ 列表视图不带类型过滤（4 条全出）——旧「点行筛类型」语义未被新入口吞掉',
         'n=' + elById('list').querySelectorAll('.item').length);
-      ok(elById('type-chips').querySelectorAll('.chip').length >= 2, '筛选胶囊仍在（全部 + 各类型）');
+      ok(ev("currentType") === '',
+        '★★ v3.2 REQ #2：回结构视图后 currentType 必须归零（否则列表被看不见的筛选收窄、prev/next 被连坐）',
+        'currentType=' + JSON.stringify(ev("currentType")));
 
       // ④ 回归闸：日记视图渲染进 #list，面板必须可见
       // v2.9 P2：日记入口已从 .view-toggle 迁出 →（v2.19 B1）触发器改用 rail「日记」直选标签。

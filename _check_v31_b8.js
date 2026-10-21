@@ -164,16 +164,19 @@ hasTeeth('W5 建库成功 → scene=daily + sceneDeclared=true 落库',
   REN,
   () => mut(REN, "lib.scene = 'daily';", "lib.scene = 'write';"));
 
-// ---------- W6 切场景后类型筛选回落场景默认（不展现其他场景的文档） ----------
-hasTeeth('W6 applyScene 清类型记忆 → syncTagSelection 走场景默认',
+// ---------- W6 切场景后不残留上一场景的类型过滤 ----------
+// ★ v3.2 REQ #2 口径变更：类型记忆（tagSelection）退役 → 原「清记忆键 → syncTagSelection 走场景默认」
+//   的整条链路已不存在。新契约（判据更严，两个方向都钉死）：
+//     ① 正：applyScene 必须把 currentType 归零（否则切场景后列表还按旧类型视图筛）；
+//     ② 反：该段**不得**再写任何 tagSelection（写了也没人读 = 幽灵状态，下次读的人会被骗）。
+hasTeeth('W6 applyScene 归零 currentType（类型记忆已退役）',
   (s) => {
-    const seg = between(s, 'applySceneCollapse(activeLibId);', 'document.body.classList.add');
-    return seg.indexOf('delete m2[activeLibId];') >= 0
-      && seg.indexOf("currentType = '';") >= 0
-      && seg.indexOf('persist({ tagSelection: m2 })') >= 0;
+    const seg = between(s, 'applySceneCollapse(activeLibId);', 'document.body.classList.add')
+      .replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+    return seg.indexOf("currentType = '';") >= 0 && seg.indexOf('tagSelection') < 0;
   },
   REN,
-  () => mut(REN, 'delete m2[activeLibId];', 'settings.tagSelection = m2;'));
+  () => mut(REN, "\n  currentType = '';\n  // 第 4 拍", '\n  // 第 4 拍'));
 
 console.log('v3.1 走查批次八门禁：' + pass + ' 通过 / ' + fail + ' 失败');
 for (const n of notes) console.log(n);

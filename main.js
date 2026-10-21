@@ -678,7 +678,8 @@ function bootstrap() {
       zen: false, // 无干扰模式
       panelSections: { theme: true, font: true, reader: true, bg: true }, // 外观面板分区折叠状态
       // ---- v2.2.0 新增（06 §14）：Object.assign 兜底即兼容旧配置，无需迁移 ----
-      tagSelection: {}, // 标签跨库记忆 { [libraryId]: tagId | '' }（§14.5）
+      // ★ v3.2 REQ #2：tagSelection（标签跨库记忆）随类型筛选胶囊退役 —— 默认值不再下发；
+      //   旧配置里残留的键不会被读取（渲染层已无消费点），也不需要迁移/清理。
       readingBg: { path: null, enabled: false, opacity: 12, blur: 0 }, // 阅读背景（§14.2）
       previewOn: false, // 编辑同步预览开关（§14.3）
       fullscreenHintShown: false, // v2.2 #11：首次进入沉浸全屏的一次性提示已弹过？

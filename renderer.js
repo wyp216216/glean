@@ -9,7 +9,8 @@ const btnAddLib = el('btn-add-lib');
 const btnRemoveLib = el('btn-remove-lib');
 const searchEl = el('search');
 const fulltextEl = el('fulltext');
-const typeChipsEl = el('type-chips');
+// v3.2 REQ #2：类型筛选胶囊整族退役 —— 原 `const typeChipsEl = el('type-chips')` 与 #type-chips 容器一并删除。
+//   列表视图恢复「结构视图 = 全库排列」语义；类型筛选唯一入口 = rail 类型标签（进类型视图）。
 // v2.19 B1：原 #type-dock（v2.7 R3 类型工具列）已随「类型速记」标签退役；其六件套能力迁至 #type-ops 操作条
 //   （typeOpsEl，见 renderTypeOps）+ #side-tools 内的「⚲ 工作台绑定」钮（#btn-type-bind）。
 const treeEl = el('tree');
@@ -553,7 +554,8 @@ window.addEventListener('unhandledrejection', (e) => {
 // ===== 状态 =====
 let settings = { theme: 'auto', fontSize: 16, lineHeight: 2, mode: 'preview', sidebarView: 'tree', syntaxHelp: true, scroll: {},
   // v2.2 渲染层新增（真正的默认值由主进程 loadSettings 兜底下发，此处仅为 init 前的访问安全）
-  tagSelection: {},                                             // { [libraryId]: tagId | '' } 标签跨库记忆（§14.5）
+  // v3.2 REQ #2：tagSelection（{ [libraryId]: tagId } 标签跨库记忆）随类型筛选胶囊退役，默认值同步移除；
+  //   旧配置文件里残留的该键无人读取（Object.assign 会带进 settings，但已无消费点），不需要迁移。
   sidebarCollapsed: false, topbarCollapsed: false,              // v2.4 C1/C2 界面收纳
   sidebarLevel: 0,                                              // v2.16 M3-a 侧栏三档折叠（0 卡片列 / 1 48px 圆标条 / 2 全隐藏；sidebarCollapsed 是它的派生量）
   sideTab: 'docs',                                             // v2.19 B1 rail 当前标签（v2.19.1 起 docs/recent/search/diary/note/meeting/todo/ai；白名单归一见 RAIL_TABS.some）
@@ -7752,8 +7754,8 @@ async function switchLibrary(id) {
   clearAiRefs(); // v2.10 C：引用 rel 属于旧库，切库即清（不产生跨库悬空引用）
   loadAiAgents(); // v2.10 A：技能库列表跟着当前库走（验收 7）
   await refresh();
-  // v2.16 M1-b：换库补一次工作台重算——现状 refresh() 只经 renderTypeChips 末尾间接刷类型操作条，
-  //   未绑定的类型要按「当前库 + 相对目录」回落，路径与计数都必须随库更新，故此处显式补一次。
+  // v2.16 M1-b：换库补一次工作台重算——未绑定的类型要按「当前库 + 相对目录」回落，
+  //   路径与计数都必须随库更新，故此处显式补一次（REQ #2 前由 renderTypeChips 末尾间接刷，胶囊退役后不再间接）。
   renderTypeOps();
   autoExpandRootDirs();
   renderTree();
@@ -7841,18 +7843,19 @@ function setView(v) {
   //   日记视图把内容渲染进一个 display:none 的面板里（面板可见性必须与渲染目标一致）。
   const inListPane = v === 'list' || v === 'diary' || v === 'note' || v === 'meeting';
   // note / meeting 是「列表面板 + 类型过滤」的组合，进入时必须把 currentType 对齐到该类型标签：
-  //   ① 启动恢复 view='note' 时 tagSelection 里可能记着别的标签 → 不对齐列表会空；
+  //   ① 启动恢复 view='note' 时类型记忆可能残留着别的标签 → 不对齐列表会空；
   //   ② 列表过滤 / prev-next 序列 / 统计口径都靠 currentType，一处对齐三处一致。
   //   diary 不在此列（renderDiary 自渲染，不走 matchesFilters）。
+  //   ★ v3.2 REQ #2：类型记忆（settings.tagSelection）已退役 → 这里不再写记忆（记忆无人读）。
   if (v === 'note' || v === 'meeting') {
     const d = typeDef(v);
-    if (d && currentType !== d.label) { currentType = d.label; setTagMemory(currentType); }
+    if (d && currentType !== d.label) { currentType = d.label; }
   }
   // ★ v2.9 P2：从「内容类型视图」回「结构视图」（tree / list）时清掉类型过滤。
-  //   结构视图的语义是「换排列（全库）」，类型过滤只属于①类型视图 ②列表视图内的 #type-chips 胶囊。
+  //   结构视图的语义是「换排列（全库）」，类型过滤只属于类型视图（v3.2 REQ #2 起胶囊已退役，
+  //   故这里成为「回结构视图 = 零过滤」的**唯一**保证）。
   //   不清的后果：点完「摘抄笔记」再点「列表」，只看到那 3 条，用户以为文档丢了；
   //   更隐蔽的是 prev / next 序列（sequence() 也走 matchesFilters）被悄悄收窄到一类，Ctrl+↓ 跳不出摘抄。
-  //   旧 v2.7 的「列表内按类型筛」语义一条没丢——胶囊仍是它的入口。
   // v2.19 B1：视图 ↔ rail 标签对齐（幂等，只在档位不匹配时落盘）——view 是内容真源，rail 标签是它的「档位投影」：
   //   · 进四类内容视图 → 标签落到该类型标签（属 T1 内容档，面板可见；避免停在 search/recent/ai 档时把内容渲染进隐藏面板）；
   //   · 回结构视图（tree / list）→ 标签落回 docs（结构视图属「文档」标签；否则 applySideTab 的「类型档确保 view=key」会把用户拽回类型视图）。
@@ -7863,12 +7866,10 @@ function setView(v) {
   }
   if ((v === 'tree' || v === 'list') && ['diary', 'note', 'meeting', 'todo'].indexOf(prev) >= 0 && currentType) {
     currentType = '';
-    setTagMemory('');
   }
   treeEl.classList.toggle('hidden', v !== 'tree');
   listEl.classList.toggle('hidden', !inListPane);
-  // 类型筛选胶囊只属于「列表视图」这一档；它与类型操作条（#type-ops）是两套独立语义
-  typeChipsEl.classList.toggle('hidden', v !== 'list');
+  // ★ v3.2 REQ #2：#type-chips 容器已删 → 此处不再有「胶囊只在列表视图可见」的显隐行。
   if (todoPaneEl) todoPaneEl.classList.toggle('hidden', v !== 'todo'); // v2.8 #4
   // v3.0 批 6a（P-5）：两个场景视图面板各自一档（与 #tree/#list/#todo-pane 同级 .pane 显隐族）
   if (outlinePaneEl) outlinePaneEl.classList.toggle('hidden', v !== 'outline');
@@ -7918,7 +7919,7 @@ function setView(v) {
 function enterTypeView(key) {
   const d = typeDef(key);
   if (!d) return;
-  if (key !== 'todo') { currentType = d.label; setTagMemory(currentType); }
+  if (key !== 'todo') { currentType = d.label; }
   setView(key);
 }
 /**
@@ -8509,7 +8510,9 @@ async function refresh(silent) {
   }
   const listRes = await window.api.listExcerpts();
   items = listRes.items || [];
-  renderTypeChips();
+  // v3.2 REQ #2：原 renderTypeChips() 在此处（它顺带把类型操作条刷一遍）。胶囊退役后直接刷操作条：
+  //   操作条的计数/绑定路径都读 items，数据一换必须重算（否则切库/外部变更后计数是旧的）。
+  renderTypeOps();
   renderTree();
   // v2.9 P2：list / note / meeting / diary 四种视图共用 #list 面板（note、meeting 只差过滤口径）
   if (view === 'list' || view === 'note' || view === 'meeting') renderList(silent); // v2.6 D9：silent=外部变更，不重播交错入场
@@ -9016,36 +9019,23 @@ function officeExportMenuItems(rel) {
 /* V3_OFFICE_EXPORT_END */
 
 // ===== 列表模式 =====
-// 标签跨库（§14.5）：settings.tagSelection = { [libraryId]: tagId | '' }，'' = 全部
-const TAG_NONE = '__none__'; // 「未分类」筛选哨兵（it.type === ''）
-function currentTagMemory() {
-  const m = settings.tagSelection || {};
-  return m[activeLibId] || '';
-}
-function setTagMemory(tagId) {
-  const m = Object.assign({}, settings.tagSelection);
-  m[activeLibId] = tagId || '';
-  settings.tagSelection = m;
-  persist({ tagSelection: m }); // 点击即写（不等切库）
-}
-// 切库规则：新库存在同名标签 → 自动选中同名；不存在 → 回落「全部」并覆写记忆为 ''（不留幽灵意图）
-function syncTagSelection() {
-  const m = settings.tagSelection || {};
-  // ★ v3.0 批 3（H2/REQ-2008）：区分「用户主动选了全部（键存在且为空）」与「本库从未选过（无键）」。
-  //   无键 → 用场景默认类型（typeKeys 里第一个已建类型）；有键且空 → 尊重用户「全部」，不再回弹场景默认。
-  //   （若不区分，用户点「全部」后每次渲染都会被场景默认拽回去 —— 交互死锁。）
-  const hasKey = Object.prototype.hasOwnProperty.call(m, activeLibId);
-  const remembered = currentTagMemory();
-  if (!remembered) { currentType = hasKey ? '' : sceneDefaultTypeLabel(); return; }
-  // v2.9 P2：存在性判定走类型匹配集——否则「摘抄笔记」的记忆会在只有作者分类档的库里被误清
-  const exists = items.some((it) => typeMatches(it, remembered));
-  if (exists) currentType = remembered;
-  else { currentType = ''; setTagMemory(''); }
-}
+/**
+ * v3.2 REQ #2：类型筛选胶囊（#type-chips「全部 N / 未分类 N」）整族退役。
+ *   连带退役（不是顺手，是必须）：`settings.tagSelection` 跨库类型记忆 ——
+ *   原 currentTagMemory() / setTagMemory() / syncTagSelection() 三件套一并删除。
+ * 为什么连记忆一起退役：胶囊是「列表内按类型筛」的唯一可见入口，入口删掉而筛选保留 = 一把看不见的筛子
+ *   把列表悄悄收窄（用户以为文档丢了）；记忆还是**跨启动恢复**的，重启后连「刚点过什么」这条线索都没有
+ *   （v2.9 P2 已因同类问题修过一次：prev/next 序列被悄悄收窄到一类）。
+ * 现口径：**结构视图（tree / list）= 全库排列**；类型过滤只存在于类型视图（rail 类型标签 → enterTypeView）。
+ *   currentType 的生命周期收敛为两句话：
+ *     ① 进类型视图（diary 除外）→ setView / enterTypeView 对齐到该类型标签；
+ *     ② 回结构视图 → setView 清零。
+ *   启动时 currentType 初值即 ''（见状态区），**没有任何「恢复上一次筛选」的路径** —— 这就是零幽灵筛选的保证点。
+ */
 /**
  * v2.9 P2：类型筛选的匹配集（标签 → 允许的 `it.type` 取值集合）——**唯一实现**。
- * 被 chips 计数 / chips 过滤 / 类型视图过滤 / 记忆校验四处共用，保证
- * 「chip 上显示几条」与「点进去看到几条」永远一致。
+ * 现在只剩「类型视图过滤」一个消费点（胶囊计数随 REQ #2 退役）；单处定义仍然必要 ——
+ * 视图过滤与总览页统计口径必须同源，否则「视图里 3 条、图表说 8 条」。
  * 非类型标签（库里自有标签如「甲」）退化为精确匹配。
  */
 function typeMatchSet(label) {
@@ -9053,55 +9043,10 @@ function typeMatchSet(label) {
   return (d && d.match && d.match.length) ? d.match : [label];
 }
 function typeMatches(it, label) {
-  if (label === TAG_NONE) return !it.type;
-  if (!label) return true;
+  if (!label) return true; // 空标签 = 结构视图 = 零过滤（REQ #2 后结构视图唯一取值）
   return typeMatchSet(label).includes(it.type || '');
 }
-// 顺序：全部（固定第一）→ TYPE_ORDER 命中 → 其余标签按首次出现顺序 → 未分类（固定最后，仅计数>0 渲染）
-function orderedTypeKeys(counts) {
-  const seen = [];
-  for (const it of items) {
-    const t = it.type || TAG_NONE;
-    if (t !== TAG_NONE && !seen.includes(t)) seen.push(t);
-  }
-  return TYPE_ORDER.filter((t) => counts[t]).concat(seen.filter((t) => !TYPE_ORDER.includes(t)));
-}
-function renderTypeChips() {
-  syncTagSelection();
-  const counts = {};
-  let noneCount = 0;
-  for (const it of items) {
-    if (it.type) counts[it.type] = (counts[it.type] || 0) + 1;
-    else noneCount++;
-  }
-  // v2.9 P2：类型标签（如「摘抄笔记」）的计数按匹配集统计——否则 chip 写 3、点进去看到 8 条
-  for (const d of TYPE_DEFS) {
-    if (d.match && d.match.length > 1 && d.match.some((l) => counts[l])) {
-      counts[d.label] = d.match.reduce((a, l) => a + (counts[l] || 0), 0);
-    }
-  }
-  typeChipsEl.innerHTML = '';
-  const defs = [{ key: '', label: '全部', count: items.length }]; // 空库也只保留「全部」
-  for (const t of orderedTypeKeys(counts)) defs.push({ key: t, label: t, count: counts[t] });
-  if (noneCount > 0) defs.push({ key: TAG_NONE, label: '未分类', count: noneCount });
-  for (const d of defs) {
-    const chip = document.createElement('button');
-    chip.className = 'chip' + (currentType === d.key ? ' active' : '');
-    // 标签名 >12 字 ellipsis + title 全量（§14.5 边界）
-    const long = d.label.length > 12;
-    chip.textContent = (long ? d.label.slice(0, 12) + '…' : d.label) + ' ' + d.count;
-    chip.title = long ? d.label + '（' + d.count + '）' : '';
-    chip.addEventListener('click', () => {
-      // 点已选 chip = 回「全部」（二次点击取消）
-      currentType = currentType === d.key ? '' : d.key;
-      setTagMemory(currentType);
-      renderTypeChips();
-      renderList();
-    });
-    typeChipsEl.appendChild(chip);
-  }
-  renderTypeOps(); // v2.16 M1-b / v2.19 B1：类型操作条与标签 chip 同步（操作条随 view，胶囊随 currentType，两套语义）
-}
+
 
 // ===== v2.19 B1：类型操作条（#type-ops）—— 承接原 #type-dock 单行六件套 =====
 // 落点：`.sidebar-head` 内、#side-tools 之后；**view ∈ {diary,note,meeting,todo}** 时显示（setView 收口）。
@@ -9592,7 +9537,8 @@ function renderDateFilter() {
 // 标签 + 日期联合过滤（供 renderList / sequence 共用，保证导航与列表一致）
 function matchesFilters(it, kw) {
   if (kw && !(it.title.toLowerCase().includes(kw) || it.file.toLowerCase().includes(kw))) return false;
-  // v2.9 P2：类型筛选走 typeMatches（唯一实现，含类型匹配集；TAG_NONE / '' 语义不变）
+  // v2.9 P2：类型筛选走 typeMatches（唯一实现，含类型匹配集）；REQ #2 后 currentType 只可能
+  //   是「类型视图的类型标签」或 ''（结构视图零过滤），「未分类」哨兵随胶囊退役已删。
   if (!typeMatches(it, currentType)) return false;
   if (currentDate && it.date !== currentDate) return false;
   return true;
@@ -20599,17 +20545,13 @@ function applyScene(sceneKey, opts) {
   //   放在 applyCollapse 之后：applyCollapse 已重算 rail/sideTab，这里只补「视图档位」一层。
   applySceneWorkbenchView(activeLibId);
   applySceneCollapse(activeLibId);
-  // ★ v3.1 走查批次九（用户原话「切换场景后，就不应该展现其他场景的文档了」）：
-  //   场景切换是显式动作 → 类型筛选回落到该场景的默认类型（H2 口径：typeKeys 里第一个已建类型；
-  //   无可建类型 → 「全部」）。清掉本库的类型记忆键，让 syncTagSelection 走场景默认分支，
-  //   列表 / 胶囊 / 计数随之只显示该场景的文档类型。
-  try {
-    const m2 = Object.assign({}, settings.tagSelection);
-    delete m2[activeLibId];
-    settings.tagSelection = m2;
-    persist({ tagSelection: m2 });
-    currentType = '';
-  } catch (_) {}
+  // ★ v3.2 REQ #2：类型记忆（settings.tagSelection）与「列表内类型筛选」整族退役 →
+  //   这里不再需要清记忆键；保留 currentType 归零这一行：切场景是显式动作，切完不应残留上一个场景
+  //   类型视图留下的过滤（否则列表会空一帧，直到 setView 兜底）。
+  //   ⚠️ 口径变更登记：v3.1 走查批次九「切换场景后不展现其他场景的文档」原由 H2（场景默认类型）
+  //   落到列表筛选实现；REQ #2 删掉筛选胶囊后该落点已无可见入口 → 列表恢复全库。
+  //   如需恢复「切场景即收窄」，必须先解决筛选可见性（已上报主理人裁决，不在此处私改）。
+  currentType = '';
   // 第 4 拍：轻量淡入 ~200ms（无骨架屏 —— 数据没重载，骨架屏反而像在加载）
   document.body.classList.add('scene-switch-fade');
   setTimeout(() => document.body.classList.remove('scene-switch-fade'), 200);
