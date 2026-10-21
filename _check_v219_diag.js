@@ -96,6 +96,11 @@ const MODS = [
   // ★ v3.0 批 10 纳入：scene（场景导出 / 导入，2 通道）。新模块一律进本表，理由同 novel/office/storyboard。
   //   启动脚本 _launch_check300.sh 里同样没有 scene 的 chk（不伪造）→ 见 NOT_IN_LAUNCH。
   ['scene', 'scene/index.js'],
+  // ★ v3.3 批二纳入：tasks（任务工作台数据层，5 通道 list / save / remove / toggle / stats）。
+  //   新模块一律进本表，理由同 novel/office/storyboard/scene：模块加了通道而 main.js 的 diag 串没跟，
+  //   这类「数不对但没人发现」的事故已经发生过三次。
+  //   启动脚本 _launch_check300.sh 里没有 tasks 的 chk（不伪造）→ 见 NOT_IN_LAUNCH。
+  ['tasks', 'tasks/index.js'],
 ];
 
 // —— 启动脚本（_launch_check300.sh）本就不含 chk 的模块：§B 的独立证据链不覆盖它们 ——
@@ -103,7 +108,7 @@ const MODS = [
 //   但「白名单跳过了却其实已经补了 chk」也要红 —— 否则是「该查却跳过」。
 // ★ office 同理（批 8d 纳入）：`_launch_check300.sh` 里本来就没有 office 的 chk，
 //   按既有判据走反向钉，**不伪造**一条 chk 出来。
-const NOT_IN_LAUNCH = ['desktop-bubble', 'novel', 'office', 'storyboard', 'scene'];
+const NOT_IN_LAUNCH = ['desktop-bubble', 'novel', 'office', 'storyboard', 'scene', 'tasks'];
 
 const MAIN = readSrc('main.js');
 const LAUNCH = readSrc('_launch_check300.sh');

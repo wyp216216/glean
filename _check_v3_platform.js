@@ -382,7 +382,8 @@ async function runT31() {
   ok(countOf(codeOnly(MAIN), 'ipcMain.handle(') === 33, '★ C1 main.js ipcMain.handle 仍 33（2 条全在模块内）',
     'n=' + countOf(codeOnly(MAIN), 'ipcMain.handle('));
   // ★ v3.1 批次二（REQ #12）：130 → 138（cards 模块八条桥）。意图不变：逐条暴露，无通用转发。
-  ok(countOf(PRELOAD, 'ipcRenderer.invoke') === 138, '★ C1 preload ipcRenderer.invoke = 138（130 + 8：cards 八桥）',
+  // ★ v3.3 批次二（V3.2 遗留 #15 / B1-1）：138 → 143（tasks 模块五条桥）。同理。
+  ok(countOf(PRELOAD, 'ipcRenderer.invoke') === 143, '★ C1 preload ipcRenderer.invoke = 143（138 + 5：tasks 五桥）',
     'n=' + countOf(PRELOAD, 'ipcRenderer.invoke'));
   ok(/sceneExport: \(args\) => ipcRenderer\.invoke\('scene:export', args\)/.test(PRELOAD)
     && /sceneImport: \(args\) => ipcRenderer\.invoke\('scene:import', args\)/.test(PRELOAD),
@@ -465,12 +466,14 @@ async function runT31() {
     && /NOT_IN_LAUNCH = \[[^\]]*'scene'/.test(DIAG_CHK),
     '★ C5 diag 门禁 MODS 纳入 scene + NOT_IN_LAUNCH 含 scene（启动脚本没它的 chk，不伪造）');
   const files = (PKG.build && PKG.build.files) || [];
-  // ★ 末尾锚点随新增目录迁移（批 10 先例）：v3.1 #12 追加 cards/** 后，末尾变成 cards/**。
+  // ★ 末尾锚点随新增目录迁移（批 10 先例）：v3.1 #12 追加 cards/** 后，末尾变成 cards/**；
+  //   v3.3 批次二（#15 / B1-1）追加 tasks/** 后，末尾变成 tasks/**。
   //   本断言真正要保的是「scene/** 仍在白名单里」，不是「它必须是最后一个」——
   //   把 scene/** 换成「indexOf >= 0」+ 末尾锚指到当前末尾目录，两边都钉。
   ok(files.indexOf('scene/**') >= 0 && files.indexOf('cards/**') >= 0
-    && files[files.length - 1] === 'cards/**',
-    '★ C5 build.files 含 scene/** 与 cards/**，末尾锚 = cards/**（纯白名单无兜底，漏加 = 打包后静默失效）',
+    && files.indexOf('tasks/**') > files.indexOf('cards/**')
+    && files[files.length - 1] === 'tasks/**',
+    '★ C5 build.files 含 scene/** 与 cards/** 与 tasks/**，末尾锚 = tasks/**（纯白名单无兜底，漏加 = 打包后静默失效）',
     '末尾=' + files[files.length - 1]);
   ok(countOf(codeOnly(SCENE_MOD), 'ipcMain.handle(') === 2
     && !/require\(\s*['"]electron['"]\s*\)/.test(codeOnly(SCENE_MOD)),

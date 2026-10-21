@@ -336,8 +336,9 @@ function loadSbFrom(src) {
   //   新增一条就要同步这里 —— 数字变大不是放宽，而是跟着「本批真的加了几条」一起收紧。
   // ★ v3.1 批次二（REQ #12）：130 → **138**（cards/index.js 八条桥逐条显式暴露）。意图不变：计数必须与
   //   「已登记的桥」逐条对齐，新增一条就同步这里 —— 数字变大不是放宽，是跟着真实增量一起收紧。
-  ok(grepCount(PRELOAD, 'ipcRenderer.invoke') === 138,
-    'F1 \u2605\u2605\u2605 preload 的 ipcRenderer.invoke 计数 = 138（130 + 8：cards 模块八条桥）',
+  // ★ v3.3 批次二（V3.2 遗留 #15 / B1-1）：138 → **143**（tasks/index.js 五条桥）。同理。
+  ok(grepCount(PRELOAD, 'ipcRenderer.invoke') === 143,
+    'F1 \u2605\u2605\u2605 preload 的 ipcRenderer.invoke 计数 = 143（138 + 5：tasks 模块五条桥）',
     '实测=' + grepCount(PRELOAD, 'ipcRenderer.invoke'));
   const exp = ['storyboardOutputs', 'storyboardEnsureDir', 'storyboardOpenOutput'];
   ok(exp.every((n) => new RegExp('\\b' + n + ':\\s*\\(args\\)\\s*=>\\s*ipcRenderer\\.invoke\\(\'storyboard:').test(PRELOAD)),
@@ -350,11 +351,13 @@ function loadSbFrom(src) {
   // ★ v3.1 批次二（REQ #12）：末尾再迁一格 scene/** → **cards/**（cards/index.js 八通道必须在包里，
   //   否则打包后主进程 require 失败、整个工作台静默不可用）。迁移不改意图：仍然是
   //   **新模块必须真的在 build.files 里，且追加式维护**（纯白名单无兜底，漏加 = 打包后静默失效）。
+  // ★ v3.3 批次二（#15 / B1-1）：末尾再迁一格 cards/** → **tasks/**（同样的理由）。
   ok(files.indexOf('storyboard/**') >= 0
     && files.indexOf('scene/**') > files.indexOf('storyboard/**')
     && files.indexOf('cards/**') > files.indexOf('scene/**')
-    && files[files.length - 1] === 'cards/**',
-    'F5 \u2605\u2605\u2605 build.files 含 storyboard/** → scene/** → cards/**（依次追加，cards 在末尾；纯白名单无兜底，漏加 = 打包后静默失效）',
+    && files.indexOf('tasks/**') > files.indexOf('cards/**')
+    && files[files.length - 1] === 'tasks/**',
+    'F5 \u2605\u2605\u2605 build.files 含 storyboard/** → scene/** → cards/** → tasks/**（依次追加，tasks 在末尾；纯白名单无兜底，漏加 = 打包后静默失效）',
     '末尾=' + files[files.length - 1]);
   ok(/\['storyboard', 'storyboard\/index\.js'\]/.test(DIAG),
     'F6 \u2605\u2605\u2605 diag 门禁 MODS 纳入 storyboard（diag 通道数 ⟷ 模块活代码数自动对账）');
@@ -478,22 +481,23 @@ function loadSbFrom(src) {
       },
       R, repAll(R, 'degraded: true', 'degraded: false'));
 
-    // G17 preload 三条
-    hasTeeth('F1/F2 preload 三条暴露（删掉一条 invoke 就掉到 129）',
-      (s) => grepCount(s, 'ipcRenderer.invoke') === 138
+    // G17 preload 三条（v3.3 批二：基线 143；牙的语义仍是「删一条 invoke 就红」）
+    hasTeeth('F1/F2 preload 三条暴露（删掉一条 invoke 就掉到 142）',
+      (s) => grepCount(s, 'ipcRenderer.invoke') === 143
         && exp.every((n) => new RegExp('\\b' + n + ':\\s*\\(args\\)\\s*=>\\s*ipcRenderer\\.invoke\\(\'storyboard:').test(s)),
       PRELOAD, repAll(PRELOAD, "storyboardOpenOutput: (args) => ipcRenderer.invoke('storyboard:openOutput', args),", ''));
 
     // G18 build.files 末尾（批 10：末尾锚从 storyboard/** 搬到 scene/**；
-    //   v3.1 批次二：再迁到 cards/**。★ 谓词必须与 F5 用**完全相同**的判据，否则 pristine=false
-    //   只是「谓词本来就没命中」，不是「变异生效」——牙会变成死的还报绿）
+    //   v3.1 批次二：再迁到 cards/**；v3.3 批次二：再迁到 tasks/**。★ 谓词必须与 F5 用**完全相同**的
+    //   判据，否则 pristine=false 只是「谓词本来就没命中」，不是「变异生效」——牙会变成死的还报绿）
     hasTeeth('F5 build.files 在册且顺序（把 storyboard/** 摘掉，打包后模块整个不在包里）',
       (p) => {
         const f = (p.build && p.build.files) || [];
         return f.indexOf('storyboard/**') >= 0
           && f.indexOf('scene/**') > f.indexOf('storyboard/**')
           && f.indexOf('cards/**') > f.indexOf('scene/**')
-          && f[f.length - 1] === 'cards/**';
+          && f.indexOf('tasks/**') > f.indexOf('cards/**')
+          && f[f.length - 1] === 'tasks/**';
       },
       PKG, { build: { files: ((PKG.build && PKG.build.files) || []).filter((x) => x !== 'storyboard/**') } });
   }

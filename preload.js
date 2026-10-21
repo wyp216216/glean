@@ -97,6 +97,16 @@ contextBridge.exposeInMainWorld('api', {
   cardsRelRemove: (args) => ipcRenderer.invoke('cards:relRemove', args),
   cardsImportScan: (args) => ipcRenderer.invoke('cards:importScan', args),
   cardsLayout: (args) => ipcRenderer.invoke('cards:layout', args),
+  // ---------- v3.3 批次二（V3.2 遗留 #15 / B1-1）：任务工作台数据层（tasks/index.js，5 通道）----------
+  // 拍板：任务完全独立存 SQLite，不碰 md（md 里的 `- [ ]` 不再承载待办，老 checkbox 不迁移不展示）。
+  //   ★ 逐条显式暴露、无通用转发 —— 加通道必须同时补 _check_v28.js / _check_v29.js 两处 API_METHODS
+  //     闭集与 _probe_v29_view.js 的同一份清单（三处逐字同步）。
+  //   ★ todo:scan / todo:toggle 两条老通道保留不动（它们的出参仍被四处视图消费）。
+  tasksList: (args) => ipcRenderer.invoke('tasks:list', args),
+  tasksSave: (args) => ipcRenderer.invoke('tasks:save', args),
+  tasksRemove: (args) => ipcRenderer.invoke('tasks:remove', args),
+  tasksToggle: (args) => ipcRenderer.invoke('tasks:toggle', args),
+  tasksStats: (args) => ipcRenderer.invoke('tasks:stats', args),
   // ---------- v3.0 批 9b-1（REQ-2506/2510）：AI 素材产出目录（storyboard/index.js，3 通道）----------
   // storyboardOutputs：列 <库>/素材/<分镜名>/ 的产出文件（只读，免审批；目录不存在返回空数组不是错误）
   // storyboardEnsureDir：建素材目录 + 目录内自写 .gitignore（写，走审批）

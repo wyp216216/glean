@@ -918,7 +918,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // v3.0 批 9b-1（REQ-2506/2510）：素材产出目录三桥（渲染层会读，缺名即初始化 TypeError）
   'storyboardOutputs', 'storyboardEnsureDir', 'storyboardOpenOutput',
   // v3.0 批 10（REQ-3001/3002）：场景导出 / 导入两桥（渲染层场景面板会读，缺名即初始化 TypeError）
-  'sceneExport', 'sceneImport'];
+  'sceneExport', 'sceneImport',
+  // v3.3 批二（V3.2 遗留 #15 / B1-1）：任务工作台数据层五桥（三处闭集逐字同步，见 _check_v33_b1 E 段）
+  'tasksList', 'tasksSave', 'tasksRemove', 'tasksToggle', 'tasksStats'];
     for (const nm of API_METHODS) apiStub[nm] = (...args) => { apiCalls.push({ name: nm, args }); return Promise.resolve({ ok: true, data: {} }); };
     apiStub.onExcerptsChanged = () => {};
     apiStub.onAppNotice = () => {};
@@ -1550,7 +1552,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // ★ 口径变化：v3.1 批次二加 db/migrations/0002_cards.sql（创作工作台三表），
   //   重建后 user_version / schema_meta 应为 **2**。断言强度不减（仍是「恰好等于最新迁移号」），
   //   只把期望值跟着迁移链走 —— 别改成 >=1（那就变成「只要不是 0 都算过」，牙就没了）。
-  ok(!!re && dbLayer.getStatus().schemaVersion === 2, '场景②删库后自动重建（schemaVersion=2，最新迁移 0002_cards）',
+  // ★ v3.3 批二再重基线 2 → 3：加 db/migrations/0003_tasks.sql（任务工作台 tasks 表）。
+  //   判据不变（恰好等于最新迁移号），只跟着迁移链走；新增迁移必须同步改这里，否则本条翻红。
+  ok(!!re && dbLayer.getStatus().schemaVersion === 3, '场景②删库后自动重建（schemaVersion=3，最新迁移 0003_tasks）',
     'n=' + (dbLayer.getStatus() && dbLayer.getStatus().schemaVersion));
   ok(dbLayer.get('SELECT COUNT(*) AS c FROM documents').c === 0, '重建后索引为空（md 是真源，重扫即恢复）');
 

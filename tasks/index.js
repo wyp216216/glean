@@ -1,0 +1,390 @@
+'use strict';
+// tasks/index.js —— v3.3 批次二（V3.2 遗留 #15）：任务工作台的**数据层单点**
+//
+// 【拍板】2026-10-21 若云老师：**任务完全独立存 SQLite，不碰 md**。
+//   老库 md 里的 `- [ ]` 不迁移、不进本表、不在工作台展示（规格「已拍板」节）。
+//
+// 定位：与 cards / novel / office 同范式 —— **IO 单点模块**，渲染层零 fs、零 sqlite。
+//   5 条通道全在本模块内 `register`，故 main.js 的 `ipcMain.handle` 计数保持 33。
+//
+//   tasks:list   { libraryId, scope:'day'|'week'|'month'|'year'|'all', anchor:'YYYY-MM-DD', state? }
+//                → { items:[…], counts:{open,done} }        （时间窗由 scope+anchor 决定；all 忽略 anchor）
+//   tasks:save   { libraryId, id?, title, note?, dueDate?, dueTime?, planAtMs?, recurrence?, priority?, tags? }
+//                → { id }                                    （id 缺省 = 新建；写 updated_at_ms）
+//   tasks:remove { libraryId, id }                            → { removed:1 }   （硬删，规格未要求软删）
+//   tasks:toggle { libraryId, id, done }                      → { id, state, doneAtMs }
+//   tasks:stats  { libraryId, from:'YYYY-MM-DD', to:'YYYY-MM-DD' }
+//                → { byDay:[…], byPriority:[…], rate, streak, overdue }  （全 SQL 聚合，渲染层只画）
+//
+// ★★ 三条不可越的线：
+//   ① **只支持位置参数 `?`**。实测 node-sqlite3-wasm 0.8.5 的命名绑定（`:name` / `$name` /
+//      `@name`）三种前缀**全部**抛 `Unknown binding parameter`（db/db.js 头注释红线 2），
+//      故本模块一律数组参数 —— 门禁 F 段真跑 5 条通道，命名绑定会当场 throw。
+//   ② **聚合只在 SQL 里做**。byDay / byPriority / rate / overdue 全用 `GROUP BY` / `CASE WHEN`
+//      算完再回，渲染层不许自己遍历算（规格 §2.2 表格最后一行）。streak 是「连续段」语义，
+//      SQL 聚不出来，由本模块在主进程侧从 byDay 结果推（仍不进渲染层）。
+//   ③ **不 require('electron')、不 require('fs')**。sqlite 句柄由 ctx 注入（`ctx.db`）——
+//      无头可跑、门禁能真跑、打包后也不会因为漏 build.files 里的 tasks 白名单项而静默降级。
+//      ★ 注释里**刻意不写**那个 glob 通配原文（目录名 + 斜杠 + 星号）：它拼出来正好是块注释
+//        起始符，各门禁的 stripJs 会把本文件下半段（含 const E 错误码表）当注释整段剥掉，
+//        表现是「明明有的字符串，剥注释后 indexOf 返回 -1」。2026-10-21 实测踩过。
+//
+// 【本批为什么没用到 `ctx.db.tx`】
+//   5 条通道每条都只有 **1 条写语句**（save 是 INSERT 或 UPDATE 二选一，toggle 是单条 UPDATE），
+//   没有「一半成功一半失败」的中间态，包事务只是白加 BEGIN/COMMIT。
+//   判据（后人照此执行）：**一次操作里出现 ≥2 条写语句就必须用 `ctx.db.tx(fn)`**
+//   （db/db.js:329，抛错自动 ROLLBACK）—— 例如 B1-3 若实现「完成任务 + 生成下一次重复实例」
+
+const E = {
+  PARAM: 400,
+  NO_DB: 503,
+  NOT_FOUND: 404,
+  UNKNOWN: 599,
+};
+
+// 时间窗四档 + 全部（规格 §2.2：scope 只有这五个值，非法值按 day 兜底并留痕在代码里）
+const SCOPES = ['day', 'week', 'month', 'year', 'all'];
+const STATES = ['open', 'done'];
+
+// ---------- 本地时区自然日工具（不引依赖、不用 Date.toISOString —— 那是 UTC，会跨时区漂一天） ----------
+function pad2(n) { return String(n).padStart(2, '0'); }
+function dayOf(d) { return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
+function parseDay(s) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s == null ? '' : s).trim());
+  if (!m) return null;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const da = Number(m[3]);
+  const d = new Date(y, mo - 1, da);
+  // 回读校验：Date 会把溢出的月/日悄悄进位（2026-13-40 → 2027-02-09）。
+  //   只查格式会把「2026-13-40」当成合法到期日写库，用户看到的是个他从未输入过的日期。
+  if (d.getFullYear() !== y || d.getMonth() !== mo - 1 || d.getDate() !== da) return null;
+  return Number.isFinite(d.getTime()) ? d : null;
+}
+function addDays(d, n) {
+  const x = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  x.setDate(x.getDate() + n);
+  return x;
+}
+function normScope(v) {
+  const s = String(v == null ? '' : v).trim();
+  return SCOPES.indexOf(s) >= 0 ? s : 'day';
+}
+function normAnchor(v) {
+  const d = parseDay(v);
+  return d ? dayOf(d) : dayOf(new Date());
+}
+/** scope + anchor → 闭区间 [from, to]（'YYYY-MM-DD'）；all 返回 null（不限时间窗） */
+function windowOf(scope, anchorDay) {
+  const d = parseDay(anchorDay) || new Date();
+  if (scope === 'all') return null;
+  if (scope === 'day') { const s = dayOf(d); return { from: s, to: s }; }
+  if (scope === 'week') {
+    // 周一起算（中文语境「本周」）；getDay(): 周日=0 → 换算成「距周一几天」
+    const dow = (d.getDay() + 6) % 7;
+    const from = addDays(d, -dow);
+    return { from: dayOf(from), to: dayOf(addDays(from, 6)) };
+  }
+  if (scope === 'month') {
+    return { from: dayOf(new Date(d.getFullYear(), d.getMonth(), 1)),
+      to: dayOf(new Date(d.getFullYear(), d.getMonth() + 1, 0)) };
+  }
+  // year
+  return { from: d.getFullYear() + '-01-01', to: d.getFullYear() + '-12-31' };
+}
+
+// ---------- 入参归一（坏值一律返回 false 作为「参数非法」哨兵，不静默吞成空值） ----------
+function normDueDate(v) {
+  if (v == null || v === '') return null;
+  const d = parseDay(v);
+  return d ? dayOf(d) : false;
+}
+function normDueTime(v) {
+  if (v == null || v === '') return null;
+  const m = /^(\d{1,2}):(\d{2})$/.exec(String(v).trim());
+  if (!m) return false;
+  const h = Number(m[1]);
+  const mi = Number(m[2]);
+  if (h > 23 || mi > 59) return false;
+  return pad2(h) + ':' + pad2(mi);
+}
+function normPlanAt(v) {
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? Math.round(n) : null;
+}
+function normPriority(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return 1;
+  return Math.max(0, Math.min(3, Math.round(n)));
+}
+function normTags(v) {
+  if (Array.isArray(v)) return v.map((x) => String(x).trim()).filter(Boolean).join(',');
+  return String(v == null ? '' : v).split(/[、,，;；]+/).map((x) => x.trim()).filter(Boolean).join(',');
+}
+/** recurrence 存 JSON 文本；对象 → 序列化，字符串 → 必须是合法 JSON；坏值返回 false */
+function normRecurrence(v) {
+  if (v == null || v === '') return null;
+  if (typeof v === 'string') {
+    const s = v.trim();
+    if (!s) return null;
+    try { JSON.parse(s); return s; } catch (_) { return false; }
+  }
+  try { return JSON.stringify(v); } catch (_) { return false; }
+}
+function parseJson(s) {
+  if (s == null || s === '') return null;
+  try { return JSON.parse(String(s)); } catch (_) { return null; }
+}
+
+// 行 → 对外任务对象（DB 列名与 UI 字段名解耦：改表结构不影响渲染层）
+function rowToTask(r) {
+  if (!r) return null;
+  return {
+    id: r.id,
+    libraryId: r.library_id,
+    title: r.title,
+    note: r.note == null ? '' : r.note,
+    state: r.state === 'done' ? 'done' : 'open',
+    dueDate: r.due_date || '',
+    dueTime: r.due_time || '',
+    planAtMs: r.plan_at_ms == null ? null : Number(r.plan_at_ms),
+    recurrence: parseJson(r.recurrence),
+    priority: Number(r.priority) || 0,
+    tags: r.tags ? String(r.tags).split(',').filter(Boolean) : [],
+    source: r.source || 'manual',
+    createdAtMs: Number(r.created_at_ms) || 0,
+    updatedAtMs: Number(r.updated_at_ms) || 0,
+    doneAtMs: r.done_at_ms == null ? null : Number(r.done_at_ms),
+  };
+}
+
+function register(ipcMain, ctx) {
+  const diag = (msg) => { try { ctx.diag('[tasks] ' + msg); } catch (_) { } };
+  const ok = (data) => ({ ok: true, code: 0, message: '成功', data: data === undefined ? null : data });
+  const fail = (code, message, data) => ({ ok: false, code: code, message: message || '失败', data: data === undefined ? null : data });
+  const guard = async (fn) => {
+    try { return await fn(); } catch (e) {
+      if (e && typeof e.code === 'number') return fail(e.code, String(e.message || '失败'));
+      return fail(E.UNKNOWN, String((e && e.message) || e));
+    }
+  };
+  // ctx.db 由 main.js 注入（= db/db.js 的薄封装：all/get/run/tx/isAvailable）。
+  //   ★ 拿不到就明确报 503，**不静默降级成空数组** —— 空数组会让 UI 显示「一个任务都没有」，
+  //     用户会以为任务丢了（与 cards 的 dbOf 同一口径，理由见 cards/index.js:105-107）。
+  const dbOf = () => {
+    const d = ctx && ctx.db;
+    if (!d || typeof d.get !== 'function' || typeof d.all !== 'function' || typeof d.run !== 'function') return null;
+    if (typeof d.isAvailable === 'function' && !d.isAvailable()) return null;
+    return d;
+  };
+  const libIdOf = (v) => {
+    if (typeof v === 'string' && v) return v;
+    const lib = ctx.activeLib && ctx.activeLib();
+    return (lib && lib.id) || '';
+  };
+
+  // ---- list：时间窗 + 状态筛选 + 同窗口计数（计数不受 state 筛选影响，UI 顶部要同时显示两档）----
+  ipcMain.handle('tasks:list', (_e, a) => guard(async () => {
+    const db = dbOf();
+    if (!db) return fail(E.NO_DB, '数据库未就绪');
+    const libId = libIdOf(a && a.libraryId);
+    if (!libId) return fail(E.PARAM, '缺少库 ID');
+    const scope = normScope(a && a.scope);
+    const anchor = normAnchor(a && a.anchor);
+    const st = STATES.indexOf(String((a && a.state) || '')) >= 0 ? String(a.state) : '';
+    const win = windowOf(scope, anchor);
+
+    const where = ['library_id = ?'];
+    const args = [libId];
+    if (win) {
+      // 无 due_date 的任务不属于任何自然日档（只在 scope='all' 里出现）
+      where.push('due_date IS NOT NULL', 'due_date >= ?', 'due_date <= ?');
+      args.push(win.from, win.to);
+    }
+    const whereSql = where.join(' AND ');
+    // 排序口径（日档主序）：到期日 → 到期时刻（未定时排当日末尾）→ 优先级高者先 → 建得早者先
+    const rows = db.all(
+      'SELECT * FROM tasks WHERE ' + whereSql + (st ? ' AND state = ?' : '')
+      + ' ORDER BY (due_date IS NULL), due_date, (due_time IS NULL), due_time, priority DESC, created_at_ms',
+      st ? args.concat([st]) : args);
+    const agg = db.get(
+      "SELECT SUM(CASE WHEN state = 'done' THEN 1 ELSE 0 END) AS done, "
+      + "SUM(CASE WHEN state <> 'done' THEN 1 ELSE 0 END) AS open "
+      + 'FROM tasks WHERE ' + whereSql, args) || {};
+    return ok({
+      items: rows.map(rowToTask),
+      counts: { open: Number(agg.open) || 0, done: Number(agg.done) || 0 },
+    });
+  }));
+
+  // ---- save：id 缺省 = 新建 ----
+  ipcMain.handle('tasks:save', (_e, a) => guard(async () => {
+    const db = dbOf();
+    if (!db) return fail(E.NO_DB, '数据库未就绪');
+    const libId = libIdOf(a && a.libraryId);
+    if (!libId) return fail(E.PARAM, '缺少库 ID');
+    const title = String((a && a.title) == null ? '' : a.title).trim();
+    if (!title) return fail(E.PARAM, '任务标题不能为空');
+    const dueDate = normDueDate(a && a.dueDate);
+    if (dueDate === false) return fail(E.PARAM, 'dueDate 必须是 YYYY-MM-DD');
+    const dueTime = normDueTime(a && a.dueTime);
+    if (dueTime === false) return fail(E.PARAM, 'dueTime 必须是 HH:MM');
+    const recurrence = normRecurrence(a && a.recurrence);
+    if (recurrence === false) return fail(E.PARAM, 'recurrence 必须是合法 JSON');
+    const note = String((a && a.note) == null ? '' : a.note);
+    const priority = normPriority(a && a.priority);
+    const tags = normTags(a && a.tags);
+    const planAtMs = normPlanAt(a && a.planAtMs);
+    const now = Date.now();
+    const id = Number(a && a.id) || 0;
+
+    if (id) {
+      const cur = db.get('SELECT id FROM tasks WHERE id = ? AND library_id = ?', [id, libId]);
+      if (!cur) return fail(E.NOT_FOUND, '任务不存在');
+      db.run(
+        'UPDATE tasks SET title=?, note=?, due_date=?, due_time=?, plan_at_ms=?, recurrence=?, '
+        + 'priority=?, tags=?, updated_at_ms=? WHERE id=? AND library_id=?',
+        [title, note, dueDate, dueTime, planAtMs, recurrence, priority, tags, now, id, libId]);
+      diag('更新任务 id=' + id + ' title=' + title);
+      return ok({ id: id });
+    }
+    db.run(
+      'INSERT INTO tasks(library_id, title, note, state, due_date, due_time, plan_at_ms, recurrence, '
+      + 'priority, tags, source, created_at_ms, updated_at_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      [libId, title, note, 'open', dueDate, dueTime, planAtMs, recurrence, priority, tags,
+        String((a && a.source) || 'manual'), now, now]);
+    const nid = db.get('SELECT last_insert_rowid() AS id');
+    const newId = nid ? Number(nid.id) : 0;
+    diag('新建任务 id=' + newId + ' title=' + title);
+    return ok({ id: newId });
+  }));
+
+  // ---- remove：硬删（任务不是正文，删了不留幽灵行；规格未要求回收站）----
+  ipcMain.handle('tasks:remove', (_e, a) => guard(async () => {
+    const db = dbOf();
+    if (!db) return fail(E.NO_DB, '数据库未就绪');
+    const libId = libIdOf(a && a.libraryId);
+    const id = Number(a && a.id);
+    if (!libId || !id) return fail(E.PARAM, '缺少参数（libraryId / id）');
+    const row = db.get('SELECT id, title FROM tasks WHERE id = ? AND library_id = ?', [id, libId]);
+    if (!row) return fail(E.NOT_FOUND, '任务不存在');
+    db.run('DELETE FROM tasks WHERE id = ? AND library_id = ?', [id, libId]);
+    diag('删除任务 id=' + id + '（硬删）');
+    return ok({ removed: 1 });
+  }));
+
+  // ---- toggle：完成 / 恢复（done_at_ms 同步；恢复必须清空，否则「已完成时刻」漂在未完成任务上）----
+  ipcMain.handle('tasks:toggle', (_e, a) => guard(async () => {
+    const db = dbOf();
+    if (!db) return fail(E.NO_DB, '数据库未就绪');
+    const libId = libIdOf(a && a.libraryId);
+    const id = Number(a && a.id);
+    if (!libId || !id) return fail(E.PARAM, '缺少参数（libraryId / id）');
+    const done = !!(a && a.done);
+    const row = db.get('SELECT id FROM tasks WHERE id = ? AND library_id = ?', [id, libId]);
+    if (!row) return fail(E.NOT_FOUND, '任务不存在');
+    const now = Date.now();
+    const state = done ? 'done' : 'open';
+    const doneAtMs = done ? now : null;
+    db.run('UPDATE tasks SET state=?, done_at_ms=?, updated_at_ms=? WHERE id = ? AND library_id = ?',
+      [state, doneAtMs, now, id, libId]);
+    return ok({ id: id, state: state, doneAtMs: doneAtMs });
+  }));
+
+  // ---- stats：全 SQL 聚合（规格 §2.2 末行「禁在渲染层算」）----
+  //   byDay      日完成趋势（热力图数据源）
+  //   byPriority 优先级分布（行为分析之一）
+  //   rate       区间完成率 = done / (done + open)（按 due_date 落窗）
+  //   streak     连续达成天数：从 to 往回数，连续「当天有任务且全部完成」的天数
+  //   overdue    逾期未完成数（state<>done 且 due_date < 今天）
+  ipcMain.handle('tasks:stats', (_e, a) => guard(async () => {
+    const db = dbOf();
+    if (!db) return fail(E.NO_DB, '数据库未就绪');
+    const libId = libIdOf(a && a.libraryId);
+    if (!libId) return fail(E.PARAM, '缺少库 ID');
+    const fromD = parseDay(a && a.from);
+    const toD = parseDay(a && a.to);
+    if (!fromD || !toD) return fail(E.PARAM, '缺少参数（from / to，格式 YYYY-MM-DD）');
+    const from = dayOf(fromD);
+    const to = dayOf(toD);
+    if (from > to) return fail(E.PARAM, 'from 不能晚于 to');
+
+    const byDay = db.all(
+      "SELECT due_date AS day, "
+      + "SUM(CASE WHEN state = 'done' THEN 1 ELSE 0 END) AS done, "
+      + "SUM(CASE WHEN state <> 'done' THEN 1 ELSE 0 END) AS open "
+      + 'FROM tasks WHERE library_id = ? AND due_date IS NOT NULL AND due_date >= ? AND due_date <= ? '
+      + 'GROUP BY due_date ORDER BY due_date',
+      [libId, from, to]).map((r) => ({
+      day: r.day,
+      open: Number(r.open) || 0,
+      done: Number(r.done) || 0,
+    }));
+
+    const byPriority = db.all(
+      'SELECT priority AS priority, COUNT(*) AS total, '
+      + "SUM(CASE WHEN state = 'done' THEN 1 ELSE 0 END) AS done "
+      + 'FROM tasks WHERE library_id = ? GROUP BY priority ORDER BY priority',
+      [libId]).map((r) => ({
+      priority: Number(r.priority) || 0,
+      total: Number(r.total) || 0,
+      done: Number(r.done) || 0,
+    }));
+
+    const win = db.get(
+      "SELECT SUM(CASE WHEN state = 'done' THEN 1 ELSE 0 END) AS done, COUNT(*) AS total "
+      + 'FROM tasks WHERE library_id = ? AND due_date IS NOT NULL AND due_date >= ? AND due_date <= ?',
+      [libId, from, to]) || {};
+    const total = Number(win.total) || 0;
+    const rate = total ? Math.round((Number(win.done) || 0) / total * 10000) / 10000 : 0;
+
+    // streak：连续段语义（SQL 聚不出来），从「to 与今天里更早的那个」往回走到第一个
+    //   「无任务或未全完成」的日子为止。
+    //   ★ 为什么先夹到 today：视图传的 to 通常是「本月底/本周末」，未来那几天还没到，
+    //     若把它们当成「没达成」去打断连续段，今天刚打完卡的用户会看到 streak=0，
+    //     以为白打了。判据：未来的日子不参与连续段判定。
+    const byDayMap = {};
+    for (const r of byDay) byDayMap[r.day] = r;
+    const todayD = parseDay(dayOf(new Date()));
+    let cursor = toD;
+    if (todayD && dayOf(toD) > dayOf(todayD)) cursor = todayD;
+    let streak = 0;
+    while (true) {
+      const day = dayOf(cursor);
+      if (day < from) break;
+      const r = byDayMap[day];
+      if (!r || (r.open + r.done) <= 0 || r.open > 0) break;
+      streak++;
+      cursor = addDays(cursor, -1);
+    }
+
+    const od = db.get(
+      "SELECT COUNT(*) AS n FROM tasks WHERE library_id = ? AND state <> 'done' "
+      + 'AND due_date IS NOT NULL AND due_date < ?', [libId, dayOf(new Date())]) || {};
+    const overdue = Number(od.n) || 0;
+
+    return ok({ byDay: byDay, byPriority: byPriority, rate: rate, streak: streak, overdue: overdue });
+  }));
+
+  diag('任务工作台数据层已挂载（5 通道：list / save / remove / toggle / stats）');
+}
+
+module.exports = {
+  register,
+  E,
+  SCOPES,
+  STATES,
+  // 纯函数外露：给门禁做单元级断言（不经过 IPC）
+  dayOf,
+  parseDay,
+  addDays,
+  windowOf,
+  normScope,
+  normAnchor,
+  normDueDate,
+  normDueTime,
+  normPriority,
+  normTags,
+  normRecurrence,
+  rowToTask,
+};

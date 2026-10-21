@@ -429,7 +429,9 @@ const API_METHODS = ['getSettings', 'setSettings', 'listLibraries', 'addLibrary'
   // v3.0 批 9b-1（REQ-2506/2510）：素材产出目录三桥（渲染层会读，缺名即初始化 TypeError）
   'storyboardOutputs', 'storyboardEnsureDir', 'storyboardOpenOutput',
   // v3.0 批 10（REQ-3001/3002）：场景导出 / 导入两桥（渲染层场景面板会读，缺名即初始化 TypeError）
-  'sceneExport', 'sceneImport'];
+  'sceneExport', 'sceneImport',
+  // v3.3 批二（V3.2 遗留 #15 / B1-1）：任务工作台数据层五桥（三处闭集逐字同步，见 _check_v33_b1 E 段）
+  'tasksList', 'tasksSave', 'tasksRemove', 'tasksToggle', 'tasksStats'];
 for (const nm of API_METHODS) apiStub[nm] = (...args) => { apiCalls.push({ name: nm, args }); return Promise.resolve({ ok: true, data: {} }); };
 const DEFAULT_SETTINGS = {
   theme: 'paper', fontSize: 16, lineHeight: 2, mode: 'read', sidebarView: 'tree', syntaxHelp: true,

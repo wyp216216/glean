@@ -3153,6 +3153,20 @@ function bootstrap() {
       diag('cards 模块挂载失败（创作工作台设定卡不可用）: ' + (err && err.message));
     }
 
+    // ---------- v3.3 批次二（V3.2 遗留 #15 / B1-1）：任务工作台数据层（tasks/ 模块，5 通道）----------
+    // 5 条通道（list / save / remove / toggle / stats）全在模块内 register
+    // → **main.js 的 ipcMain.handle 计数保持 33**（_check_v33_b1 F 段与 _check_v31_workbench G9 都钉这条）。
+    // ★ 拍板：任务完全独立存 SQLite，不碰 md —— 故 todo:scan / todo:toggle 那两条老通道**原样保留**
+    //   （它们的出参还被项目工作台 / 任务清单面板 / 会议工作台 / 报告骨架四处消费），
+    //   本模块只新增「任务工作台」这个视图的数据源。
+    // 挂载失败只降级（任务工作台不可用），绝不阻塞窗口创建与任何文件读写。
+    try {
+      require('./tasks/index').register(ipcMain, { activeLib, findLib, diag, db: dbLayer });
+      diag('tasks 模块已挂载（5 通道：list / save / remove / toggle / stats）');
+    } catch (err) {
+      diag('tasks 模块挂载失败（任务工作台不可用）: ' + (err && err.message));
+    }
+
     // ---------- v3.0 批 10（REQ-3001/3002）：场景配置导出 / 导入（scene/ 模块，2 通道）----------
     // scene:export（写盘）与 scene:import（读文件 + 写 settings.userScenes）两条通道全在本模块内 register
     // → **main.js 的 ipcMain.handle 计数保持 33**。两条都是写动作，动作本身在注册表工具
