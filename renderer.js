@@ -10083,7 +10083,10 @@ async function renderCurrent() {
   // v2.16 M4-1a：不再写 DOM（#now-title 已迁出）——标题落模块级 currentTitle，由 updateZenBar() 落到 #zen-title
   currentTitle = meta ? meta.title : (currentRel || '');
   if (!currentRel) { updateMindmapBtn(); return; }
-  if (mindmapOpen) closeMindmap(); // v2.4 F2：切换文档/模式时退出脑图，回到正常渲染
+  // v2.4 F2：切换文档/模式时退出脑图，回到正常渲染
+  // v3.2 REQ #12：必须 await —— 退出脑图要先做「脑图改动写回」（行级补丁 + mtime CAS），
+  //   不等它完成就往下走会与本次读盘/渲染交错（写回用的是进门时锚定的 mindmapDoc.rel，不会串写）
+  if (mindmapOpen) await closeMindmap();
 
   if (isWritable()) {
     if (isWys()) {
@@ -17744,10 +17747,16 @@ document.addEventListener('mousedown', (e) => {
 }, true);
 
 // v2.18 M4：关窗保护（§H4）—— 待审态下关窗拦截
+// v3.2 REQ #12：脑图有未写回的改动也拦一次（★ 不自动写回：关窗时异步写盘不可靠，宁可让用户先退出脑图）
 window.addEventListener('beforeunload', (e) => {
   if (inReview()) {
     e.preventDefault();
     e.returnValue = '有 AI 改动待审，确定要离开吗？';
+    return e.returnValue;
+  }
+  if (typeof mmDirty === 'function' && mmDirty()) {
+    e.preventDefault();
+    e.returnValue = '脑图还有未写回的修改，确定要离开吗？';
     return e.returnValue;
   }
 });
@@ -23156,6 +23165,21 @@ let mindmapOpen = false;
 let mmInstance = null;
 let mmTransformer = null;
 
+// ---- v3.2 REQ #12：脑图编辑（退出时行级最小补丁写回）----
+// ★ 铁律①：绝不「树 → 整篇 md」重生成（树里没有段落/引用/代码块/复选框）→ 只做行级补丁 + 整块换序。
+// ★ 铁律②：定位不到唯一原文行的操作一律拒写（宁可少给功能，不许写坏文档）。
+// ★ 事实 8（切文档顺序陷阱）：openFile 先把 currentRel 改成新文档再调 renderCurrent → closeMindmap，
+//   所以这里把「进门时的 rel/mtime/raw」锚成 mindmapDoc，退出时**只用它**，绝不读 currentRel。
+let mindmapDoc = null;       // { rel, mtime, raw }：raw = 进门时的磁盘原文（写盘 CAS 的基线）
+let mmBaseRaw = '';          // 工作副本：已提交的文字改动与结构操作都落在这里
+let mmEdits = [];            // 待写回的文字改动 [{ line, oldText, newText }]（line 0-based，对 mmBaseRaw）
+let mmFlat = [];             // 自建树前序节点（含 line/parent/children/blockStart/blockEnd）
+let mmNodeMap = [];          // DOM 节点索引 → mmFlat 索引（bindNodes 的对应表）
+let mmBindInfo = { ok: false, reason: 'closed' };
+let mmRenderSrc = '';        // 上一次真正喂给 markmap 的内容（= 工作副本 + 待写回补丁；行索引按它建，行号与 mmBaseRaw 一致）
+let mmActive = null;         // { layer, html, entry }：正在编辑的节点文本层
+const MM_EDIT_MAX = 200 * 1024;   // 与 scheduleMindmapDualRender 的 200KB 口径一致（超阈值禁用编辑）
+
 function mindmapAvailable() {
   return !!(typeof window !== 'undefined' && window.markmap && window.markmap.Markmap
     && window.markmap.Transformer && window.d3);
@@ -23242,31 +23266,61 @@ function renderMindmapFrom(src) {
   }
 }
 function openMindmap() {
-  if (!currentRaw || !currentRel) return;
+  if (!currentRel) return;
   if (!mindmapAvailable()) { toast('脑图组件未加载（lib/markmap）', true); return; }
+  // ★ 事实 7/8：进门时当场锚定 { rel, mtime, raw }——file:read 是唯一带 mtime 的读口（main.js:1688）
+  let raw = currentRaw || '';
+  let mtime = 0;
+  let pend = null;
   try {
-    if (mindmapDualOn) setMindmapDual(false); // R7：全屏与对照互斥
-    renderMindmapFrom(currentRaw);
-    mindmapEl.classList.remove('hidden');
-    contentEl.classList.add('hidden');
-    emptyEl.style.display = 'none';
-    mindmapOpen = true;
-    updateOverview(); // v2.9 P3（§E3 边界 3）：脑图态与总览互斥（脑图占右侧）
-  } catch (err) {
-    toast('脑图生成失败：' + (err && err.message), true);
-    mindmapEl.classList.add('hidden');
-    contentEl.classList.remove('hidden');
-  }
-  updateMindmapBtn();
+    pend = window.api.readFile(currentRel).then((r) => (r && r.ok && typeof r.raw === 'string' ? r : null))
+      .catch(() => null);
+  } catch (_) { pend = null; }
+  return Promise.resolve(pend).then((r) => {
+    if (r) { raw = r.raw; mtime = Number(r.mtime) || 0; }
+    if (!raw || !raw.trim()) { toast('当前文档为空，无法生成脑图', true); return; }
+    mindmapDoc = { rel: currentRel, mtime: mtime, raw: raw };
+    mmBaseRaw = raw;
+    mmEdits = [];
+    mmActive = null;
+    try {
+      if (mindmapDualOn) setMindmapDual(false); // R7：全屏与对照互斥
+      mmRenderSrc = mmBaseRaw;                  // ★ 先定渲染源再渲：mmRebind 建行索引用的就是它
+      renderMindmapFrom(mmRenderSrc);
+      mindmapEl.classList.remove('hidden');
+      contentEl.classList.add('hidden');
+      emptyEl.style.display = 'none';
+      mindmapOpen = true;
+      mmRebind();          // ★ 建索引 + 当场断言「节点 ↔ 原文行」的对应关系
+      mmRenderHint();
+      updateOverview(); // v2.9 P3（§E3 边界 3）：脑图态与总览互斥（脑图占右侧）
+    } catch (err) {
+      toast('脑图生成失败：' + (err && err.message), true);
+      mindmapEl.classList.add('hidden');
+      contentEl.classList.remove('hidden');
+      mindmapOpen = false;
+      mindmapDoc = null; mmBaseRaw = ''; mmFlat = []; mmNodeMap = [];
+      mmBindInfo = { ok: false, reason: 'closed' };
+    }
+    updateMindmapBtn();
+  });
 }
-function closeMindmap() {
+/**
+ * 退出脑图（5 条路径全走这里：按钮/Esc、切文档、进 AI 待审）。
+ * ★ 顺序有讲究：先把 mindmapOpen 落成 false，再 flush ——
+ *   flush 成功后可能要调 renderCurrent() 同步正文，而 renderCurrent 里是
+ *   `if (mindmapOpen) await closeMindmap()`，状态没先落就会自我重入。
+ */
+async function closeMindmap() {
   mindmapOpen = false;
+  mmCommitEdit();          // 正在编辑的节点先落地（不留半截在 contenteditable 里）
   if (mindmapEl) mindmapEl.classList.add('hidden');
+  await flushMindmapEdits();
   if (!isWritable() && currentRel) contentEl.classList.remove('hidden');
   updateOverview(); // v2.9 P3：退出脑图 → 重新裁决（若总览应接管则收回右侧）
   updateMindmapBtn();
 }
-function toggleMindmap() { mindmapOpen ? closeMindmap() : openMindmap(); }
+function toggleMindmap() { if (mindmapOpen) closeMindmap(); else openMindmap(); }
 if (btnMindmap) btnMindmap.addEventListener('click', toggleMindmap);
 
 // ---- v2.5 R7：脑图对照模式（编辑态右栏 50%，与预览互踢；机制同 body[data-preview]）----
@@ -23360,6 +23414,419 @@ if (statusMmDual) statusMmDual.addEventListener('click', () => {
   if (!isRichEdit()) { toast('切到编辑模式（Ctrl+E）后可用脑图对照'); return; }
   setMindmapDual(!mindmapDualOn);
 });
+
+// ==================================================================
+// v3.2 REQ #12：脑图编辑引擎（双击改文字 / Tab 缩进 / Alt+↑↓ 同父重排 → 退出时行级最小补丁写回）
+//
+// 分工：纯逻辑在 mindmap-edit.js（window.MindmapEdit，零 DOM、可被门禁真跑变异体）；
+//      本段只管「DOM ↔ 原文行」的对应、交互与写盘时序。
+// ★ 写盘唯一姿势：file:read 拿 {raw, mtime} 锚进 mindmapDoc → 退出时 file:write(next, {expectMtime})
+//   → MTIME_CHANGED 就不写（与 replaceAllInLib 同口径）。全程零新增 IPC。
+// ==================================================================
+function mmApi() { return (typeof window !== 'undefined' && window.MindmapEdit) || null; }
+function mmDirty() {
+  return !!(mindmapDoc && (mmEdits.length > 0 || mmBaseRaw !== mindmapDoc.raw));
+}
+/**
+ * 喂给 markmap 的内容 = 工作副本 + **待写回的文字补丁**（planEdits 是单行补丁，不改行数）。
+ * ★ 为什么要这一层（真机第 2 个坑）：markmap 的 `setData` 是 keyed join，**merge 到老节点时不会重灌
+ *   foreignObject 的内容**（内容只在 enter 时 `.html()`，markmap-view.js:1223）。如果在提交时手改
+ *   `layer.textContent`，这条改动只活在 DOM 里、不在 datum 里：一旦下次 setData 的内容哈希与旧的一致
+ *   （例如外部改动让写回被拒、磁盘还是旧文字），节点会被复用 → DOM 保留我们手改的文字、datum 却是原文
+ *   → 绑定断言失败 → **整个文档变只读**（实测现象：「改一次之后再进脑图就不能编辑了」）。
+ *   所以：**永不手改节点文字**，一律「把补丁并进要渲染的源 → 让 markmap 自己灌 → 再绑定」。
+ */
+function mmPreviewRaw() {
+  const api = mmApi();
+  if (!api || !mmEdits.length) return mmBaseRaw;
+  const r = api.planEdits(mmBaseRaw, mmEdits);
+  return (r && r.ok) ? r.next : mmBaseRaw;   // 补丁整体失效就先按工作副本显示（退出时再整批放弃）
+}
+/** 统一渲染入口：源 → markmap → 重绑 → 刷提示条（顺序固定，任何一步都不许单干） */
+function mmRender() {
+  mmRenderSrc = mmPreviewRaw();
+  renderMindmapFrom(mmRenderSrc);
+  mmRebind();
+  mmRenderHint();
+}
+/** 取「工作副本」里某行的条目（提交时要拿它做双锚的 oldText，不能用预览源里的文字） */
+function mmBaseEntryAt(line) {
+  const api = mmApi();
+  if (!api) return null;
+  try { return api.parseLine(String(mmBaseRaw).split(/\r?\n/)[line]); } catch (_) { return null; }
+}
+/** 这一次渲染的 markmap 树（前序拍平）；`lastMindmapRoot` 由 renderMindmapFrom 每次 setData 前刷新 */
+function mmCurrentNodes() {
+  const out = [];
+  const seen = new Set();
+  const walk = (n) => {
+    if (!n || seen.has(n)) return;
+    seen.add(n);
+    out.push(n);
+    const kids = n.children || [];
+    for (let i = 0; i < kids.length; i++) walk(kids[i]);
+  };
+  walk(lastMindmapRoot);
+  return out;
+}
+/**
+ * 节点文本层：markmap-view 的 DOM 是 `.markmap-foreign > div > div`（markmap-view.js:1223）。
+ *
+ * ★★ 这里有两个只能真跑才知道的事实，两个都必须处理，否则「改一次就整篇只读」：
+ *
+ *  ① DOM 顺序是**后序**不是前序。真机实测 `querySelectorAll('g.markmap-node')` 拿到的是
+ *    `["- 不是列表","代码","甲","乙","[ ] 待办","小节","项目笔记"]`（子先于父，见 markmap-view.js:1183
+ *    的 enter().append()）。直接按 DOM 顺序对行索引会整体错位 → 绑定必失败或更糟：错位写回。
+ *
+ *  ② setData 是 keyed join，`this.transition(mmGExit)....remove()`（markmap-view.js:1267）要等
+ *    duration(250ms) 走完才真正 remove —— 这一瞬间 DOM 里**多出上一轮的旧 g**。
+ *    真机实测后果：改完 `甲`→`甲改` 之后，DOM 里同时存在旧 g(甲) 与新 g(甲改)，按文本绑定就会
+ *    「甲改 出现两次 / 甲 匹配不上」→ 整篇判不可编辑（现象：「改一次之后再进脑图就不能编辑了」）。
+ *    等 250ms 再绑也能躲，但那是赌时序；真正可靠的判据是**身份**：
+ *    `g.__data__` 是 d3 join 塞进去的 datum，旧 g 的 datum 已经不在 `lastMindmapRoot` 里了
+ *    → 按 datum 是否属于当前树来筛，残留节点天然被排除，**当帧即可绑上**（不依赖任何等待）。
+ *
+ *    顺带把 ① 也解掉：按「datum 在当前树前序里的下标」排序，天然就是前序，不用去数字段解析
+ *    `data-path`（那条路要小心 `'10'.localeCompare` 之类坑），也不会受 data-path 缺失影响。
+ *
+ * 注意：markmap 会把 `<pre>`/`<table>` 也画成节点（跨多行，不对应单行），它们仍在树上，
+ *   由 mmIsBlockLayer 在绑定前挡掉 —— 这里不做过滤，保持「DOM 节点 ↔ 树节点」的完整对应。
+ */
+function mmNodeLayers() {
+  if (!mindmapSvg) return [];
+  const nodes = mmCurrentNodes();
+  if (!nodes.length) return [];
+  const at = new Map();
+  nodes.forEach((n, i) => at.set(n, i));
+  const rows = [];
+  const gs = mindmapSvg.querySelectorAll('g.markmap-node');
+  for (let i = 0; i < gs.length; i++) {
+    const g = gs[i];
+    const k = at.get(g.__data__);        // ★ 身份判据：不在当前树里 = 上一轮退出中的残留 g
+    if (k == null) continue;
+    const fo = g.querySelector('.markmap-foreign');
+    const layer = fo && fo.firstElementChild && fo.firstElementChild.firstElementChild;
+    if (!layer) continue;
+    rows.push({ k: k, layer: layer });
+  }
+  rows.sort((a, b) => a.k - b.k);        // k = 树前序下标 → 与自建 flat 同序
+  return rows.map((r) => r.layer);
+}
+/**
+ * 「跨多行的块」节点：markmap 把 `<pre>`（围栏代码块）与 `<table>` 也画成节点，但它们**不对应单行**
+ * （content 是整块 HTML），行索引里根本没有它们 → 这类节点必须挡在绑定之外（否则数不一致会让整篇只读），
+ * 双击它们走「无法定位到原文行 → 拒写」那条路（铁律②）。
+ * 判据用 innerHTML 前缀：markmap 是 `.html(node.content)` 灌进去的，`pre`/`table` 的 content 一定以标签开头。
+ */
+function mmIsBlockLayer(layer) {
+  try {
+    const h = String((layer && layer.innerHTML) || '');
+    return /^\s*<(pre|table)\b/i.test(h) || /^\s*<p>\s*<img/i.test(h);
+  } catch (_) { return false; }
+}
+/** 可绑定层（= 会被对上原文行的那些节点） */
+function mmBindLayers() {
+  return mmNodeLayers().filter((x) => !mmIsBlockLayer(x));
+}
+/**
+ * 建索引 + 建树 + 与 DOM 当场对齐。
+ * ★ 规格 §3.4：节点数与行索引对不上 → **整体禁用编辑、降级只读**（宁可少给功能，不许错位写回）。
+ *   bindNodes 内部把「数相等」叫 strict、「数不等但每个节点文本唯一可定位」叫 partial；
+ *   后者存在的原因写在 mindmap-edit.js 里（markmap-lib 会静默丢整段列表子树）。
+ * ★ 重试（有界轮询，最多 6 × 200ms）：
+ *   残留节点已由 mmNodeLayers 的 datum 身份判据排除，理论上当帧就能绑上；
+ *   但 `setData` 是 async（`await new Promise(requestAnimationFrame)` 之后才 enter/merge），
+ *   刚 setData 完立刻查询有极小概率拿到「还没 enter」的 DOM → 这时不该判只读。
+ *   所以失败后按 200ms 有界重试，绑上即停、绝不无限轮询。
+ */
+let mmRebindTimer = null;
+let mmRebindSeq = 0;
+function mmRebind(tries) {
+  const attempt = typeof tries === 'number' ? tries : 0;
+  if (attempt === 0) { clearTimeout(mmRebindTimer); mmRebindTimer = null; }
+  const seq = ++mmRebindSeq;
+  mmFlat = []; mmNodeMap = [];
+  mmBindInfo = { ok: false, reason: 'noindex' };
+  const api = mmApi();
+  if (!api || !mindmapDoc) return mmBindInfo;
+  try {
+    const idx = api.buildLineIndex(mmRenderSrc || mmBaseRaw);
+    mmFlat = api.buildTree(idx).flat;
+  } catch (err) {
+    mmBindInfo = { ok: false, reason: 'parse' };
+    return mmBindInfo;
+  }
+  const texts = mmBindLayers().map((x) => x.textContent || '');
+  const r = api.bindNodes(mmFlat, texts);
+  if (r && r.ok) {
+    mmNodeMap = r.map || mmFlat.map((_, i) => i);
+    mmBindInfo = { ok: true, reason: '', mode: r.mode };
+    return mmBindInfo;
+  }
+  mmBindInfo = { ok: false, reason: (r && r.reason) || 'bind', detail: r };
+  if (attempt < 6) {
+    clearTimeout(mmRebindTimer);
+    mmRebindTimer = setTimeout(() => {
+      mmRebindTimer = null;
+      if (seq !== mmRebindSeq) return;   // 期间已有新一轮绑定 → 本次重试作废
+      mmRebind(attempt + 1);
+      mmRenderHint();
+    }, 200);
+  }
+  return mmBindInfo;
+}
+/** 该文本层对应的原文行条目；定位不到 → null（调用方必须拒写） */
+function mmEntryOf(layer) {
+  if (!mmBindInfo.ok) return null;
+  const at = mmBindLayers().indexOf(layer);
+  if (at < 0) return null;
+  const flatAt = mmNodeMap[at];
+  return flatAt == null ? null : (mmFlat[flatAt] || null);
+}
+/**
+ * 编辑能力裁决：返回 '' = 可编辑，否则返回拒绝原因（同时用于提示条）。
+ * needBind=false 用于结构操作：缩进/换序只需要**行号**（索引本身可靠），不需要 DOM↔行 的对应。
+ */
+function mmEditBlockReason(needBind) {
+  const api = mmApi();
+  if (!api) return '编辑组件未加载（mindmap-edit.js）：只读';
+  if (!mindmapDoc) return '只读';
+  if (!mindmapOpen) return '对照模式只读';
+  if (mmBaseRaw.length > MM_EDIT_MAX) return '文档超过 200KB：已禁用脑图编辑（防卡顿）';
+  if (needBind !== false && !mmBindInfo.ok) return '本文件有结构无法与原文逐行对齐：只读（防写错行）';
+  return '';
+}
+function mmRenderHint() {
+  const bar = el('mindmap-toolbar');
+  if (!bar) return;
+  let hint = document.getElementById('mindmap-edit-hint');
+  if (!hint) {
+    hint = document.createElement('span');
+    hint.id = 'mindmap-edit-hint';
+    bar.appendChild(hint);
+  }
+  const api = mmApi();
+  const blocked = mmEditBlockReason();
+  let text = '';
+  let tone = '';
+  if (!api) { text = '编辑组件未加载：只读'; tone = 'warn'; }
+  else if (!mindmapDoc) { text = ''; }
+  else if (blocked) { text = blocked; tone = 'warn'; }
+  else {
+    const skipped = mmFlat.length - mmNodeMap.length;
+    text = (mmBindInfo.mode === 'partial' && skipped > 0
+      ? '部分节点可编辑（' + skipped + ' 处结构 markmap 不画，保持只读）· ' : '')
+      + '双击改文字 · Enter 提交 · Esc 放弃 · Tab/Shift+Tab 缩进 · Alt+↑↓ 移动';
+    if (mmDirty()) { text += ' · 有改动待写回'; tone = 'dirty'; }
+  }
+  hint.textContent = text;
+  hint.className = 'mm-edit-hint' + (tone ? ' ' + tone : '') + (text ? '' : ' hidden');
+  if (mindmapEl) mindmapEl.dataset.mmEditable = (mindmapDoc && !blocked) ? 'on' : 'off';
+}
+/** 进入编辑：临时 contenteditable + 全选（决定「第一次敲键即替换」的手感） */
+function mmStartEdit(layer) {
+  const api = mmApi();
+  if (!api || !layer) return;
+  const why = mmEditBlockReason();
+  if (why) { toast(why, true); return; }
+  const entry = mmEntryOf(layer);
+  if (!entry) { toast('该节点无法定位到原文行，已禁止编辑', true); return; }   // 铁律②
+  if (entry.check) { toast('待办复选框行不支持在脑图里编辑（会破坏待办语义）', true); return; }
+  if (api.inlineSig(entry.inline)) {
+    toast('该节点含行内格式（粗体/链接/代码等），脑图只支持纯文本编辑', true);
+    return;
+  }
+  if (mmActive && mmActive.layer !== layer) mmCommitEdit();
+  mmActive = { layer: layer, html: layer.innerHTML, entry: entry };
+  layer.setAttribute('contenteditable', 'plaintext-only');
+  layer.classList.add('mm-editing');
+  try {
+    layer.focus();
+    const range = document.createRange();
+    range.selectNodeContents(layer);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+  } catch (_) {}
+  mmRenderHint();
+}
+function mmRestoreActive() {
+  const a = mmActive;
+  mmActive = null;
+  if (!a) return null;
+  try {
+    a.layer.removeAttribute('contenteditable');
+    a.layer.innerHTML = a.html;          // 原文 DOM 原样还回去（没改就一点都不能变）
+    a.layer.classList.remove('mm-editing');
+  } catch (_) {}
+  return a;
+}
+function mmCancelEdit() {
+  if (!mmActive) return;
+  mmRestoreActive();
+  mmRenderHint();
+}
+/**
+ * 提交一条文字改动 → 进 mmEdits（**不立刻写盘**，退出时合并写回）。
+ * 拦截三条（都在记录之前）：空文本 / 行内格式变了（只允许纯文本）/ 定位不到行或复选框行。
+ * ★ 提交后**不手改节点文字**，改为重渲（原因见 mmPreviewRaw 的注释：手改 DOM 会与 datum 漂移）。
+ */
+function mmCommitEdit() {
+  const api = mmApi();
+  if (!mmActive || !api) { mmActive = null; return; }
+  const layer = mmActive.layer;
+  const entry = mmActive.entry;
+  const html = mmActive.html;
+  mmActive = null;
+  let text = '';
+  try { text = String(layer.textContent == null ? '' : layer.textContent); } catch (_) { text = ''; }
+  text = text.replace(/\s+/g, ' ').trim();
+  const rollback = (msg) => {
+    try {
+      layer.removeAttribute('contenteditable');
+      layer.innerHTML = html;
+      layer.classList.remove('mm-editing');
+    } catch (_) {}
+    if (msg) toast(msg, true);
+    mmRenderHint();
+  };
+  // 双锚的 oldText 取**工作副本**那一行（预览源里可能已经带着上一次未写回的补丁）
+  const baseEntry = mmBaseEntryAt(entry.line);
+  if (!baseEntry) { rollback('该节点无法定位到原文行，已撤销本次修改'); return; }
+  if (baseEntry.check) { rollback('待办复选框行不支持在脑图里编辑'); return; }
+  const plainOld = api.plainOf(baseEntry.inline);
+  if (!text) { rollback('节点文字不能为空，已撤销本次修改'); return; }
+  if (text === plainOld) { rollback(''); return; }                       // 没改 → 不留痕
+  if (api.inlineSig(text) !== api.inlineSig(baseEntry.inline)) {         // 规格 §五：宁可少改，不改坏格式
+    rollback('检测到行内格式变化，脑图只支持纯文本编辑，已撤销本次修改');
+    return;
+  }
+  mmEdits = mmEdits.filter((e) => e.line !== entry.line);                // 同一行多次改 → 后写覆盖
+  mmEdits.push({ line: entry.line, oldText: baseEntry.inline, newText: text });
+  try {
+    layer.removeAttribute('contenteditable');
+    layer.classList.remove('mm-editing');
+  } catch (_) {}
+  mmRender();
+}
+/** 把待写回的文字改动落到工作副本（★ planEdits：任一失败 → 整批放弃，绝不部分写） */
+function mmApplyPending() {
+  if (!mmEdits.length) return { ok: true, changed: 0 };
+  const api = mmApi();
+  if (!api) { mmEdits = []; return { ok: false, error: 'NO_ENGINE', changed: 0 }; }
+  const r = api.planEdits(mmBaseRaw, mmEdits);
+  if (!r || !r.ok) {
+    mmEdits = [];                 // 整批放弃：清空，不动文件（规格 §3.3 第 4 步）
+    return { ok: false, error: (r && r.error) || 'PLAN', failed: (r && r.failed) || [], changed: 0 };
+  }
+  mmBaseRaw = r.next;
+  mmEdits = [];
+  return { ok: true, changed: r.changed };
+}
+/** 结构操作（缩进升降 / 同父重排）：先落地待写回的文字改动 → 改工作副本 → 重渲 → 重绑 */
+function mmStructOp(kind, dir, entry) {
+  const api = mmApi();
+  if (!api || !entry) return;
+  const why = mmEditBlockReason(false);
+  if (why) { toast(why, true); return; }
+  const ap = mmApplyPending();
+  if (!ap.ok) { toast('有 ' + ((ap.failed && ap.failed.length) || 0) + ' 处原文已变化，已取消本次操作', true); }
+  mmRender();
+  const fresh = mmFlat.find((x) => x.line === entry.line);
+  if (!fresh) { toast('该节点无法定位到原文行，已取消本次操作', true); mmRenderHint(); return; }
+  const r = kind === 'indent'
+    ? api.shiftIndent(mmBaseRaw, fresh.line, dir)
+    : api.moveSibling(mmBaseRaw, fresh.line, dir);
+  if (!r || !r.ok) {
+    const e = (r && r.error) || '';
+    toast(e === 'NO_ROOM' ? (kind === 'indent' ? '已到边界，无法再调整缩进' : '已到边界，无法再移动')
+      : e === 'BAD_KIND' ? '标题节点不支持缩进（会改变文档层级）'
+        : e === 'NOT_ADJACENT' ? '两个节点在原文中不相邻（中间隔着段落/代码块），暂不支持交换'
+          : '操作失败：' + (e || '未知'), true);
+    mmRenderHint();
+    return;
+  }
+  mmBaseRaw = r.next;
+  mmRender();
+}
+/**
+ * 退出脑图时的合并写回（规格 §3.3）。
+ * ★ 这里只用 mindmapDoc.rel —— 切文档时 currentRel 已指向新文档，读它会把 A 的改动写进 B（事实 8）。
+ */
+async function flushMindmapEdits() {
+  if (!mindmapDoc) { mmEdits = []; return { ok: true, changed: 0 }; }
+  const ap = mmApplyPending();
+  if (!ap.ok) {
+    toast('有 ' + ((ap.failed && ap.failed.length) || 0) + ' 处原文已变化，已取消写回', true);
+    if (mindmapOpen) mmRender();
+    return ap;
+  }
+  if (mmBaseRaw === mindmapDoc.raw) return { ok: true, changed: 0 };  // 一字未改 → 不写盘、不推进 mtime
+  const rel = mindmapDoc.rel;
+  const next = mmBaseRaw;
+  let wr = null;
+  try { wr = await window.api.writeFile(rel, next, { expectMtime: mindmapDoc.mtime }); }
+  catch (e2) { wr = { ok: false, error: String((e2 && e2.message) || e2) }; }
+  if (!wr || !wr.ok) {
+    const err = (wr && wr.error) || 'IO';
+    if (err === 'MTIME_CHANGED') {
+      // 冲突策略（与 replaceAllInLib 同口径）：不写、保留改动（mmBaseRaw 仍在 / mmDirty 仍为真）、提示刷新
+      toast('文档已被外部修改，脑图改动未写回。请刷新后重试', true);
+      return { ok: false, error: 'MTIME_CHANGED' };
+    }
+    toast('脑图改动写回失败：' + err, true);
+    return { ok: false, error: err };
+  }
+  mindmapDoc = { rel: rel, mtime: Number(wr.mtime) || mindmapDoc.mtime, raw: next };
+  if (currentRel === rel) {
+    // 与 replaceAllInLib 同一套内存同步（renderer.js:22738-22744）：不做，下一次保存会把改动整篇盖回旧内容
+    currentRaw = next;
+    dirty = false;
+    wysDomRel = null;
+    if (editorEl) editorEl.value = next;
+    try { await renderCurrent(); } catch (_) {}
+  }
+  return { ok: true, changed: ap.changed };
+}
+// ---- 交互接线（捕获阶段：markmap-view 自己在 foreignObject 上 stopPropagation 了 dblclick）----
+function mmOnDblClick(e) {
+  if (!mindmapOpen || !mindmapSvg) return;
+  const t = e && e.target;
+  if (!t || !t.closest) return;
+  const fo = t.closest('.markmap-foreign');
+  if (!fo) return;
+  const layer = (fo.firstElementChild && fo.firstElementChild.firstElementChild) || null;
+  if (!layer) return;
+  e.preventDefault();
+  e.stopPropagation();
+  mmStartEdit(layer);
+}
+function mmOnKeydown(e) {
+  if (!mmActive || !e) return;
+  const key = e.key;
+  if (key === 'Enter') { e.preventDefault(); e.stopPropagation(); mmCommitEdit(); return; }
+  if (key === 'Escape') {
+    // ★ 必须 stopPropagation：全局 Esc 收口会顺手关掉整个脑图（renderer.js 的 hadPanel 段）
+    e.preventDefault(); e.stopPropagation(); mmCancelEdit(); return;
+  }
+  if (key === 'Tab') {
+    e.preventDefault(); e.stopPropagation();
+    const entry = mmActive.entry;
+    mmCommitEdit();
+    mmStructOp('indent', e.shiftKey ? -1 : 1, entry);
+    return;
+  }
+  if (e.altKey && (key === 'ArrowUp' || key === 'ArrowDown')) {
+    e.preventDefault(); e.stopPropagation();
+    const entry = mmActive.entry;
+    mmCommitEdit();
+    mmStructOp('move', key === 'ArrowUp' ? -1 : 1, entry);
+  }
+}
+if (mindmapSvg) {
+  mindmapSvg.addEventListener('dblclick', mmOnDblClick, true);
+  mindmapSvg.addEventListener('keydown', mmOnKeydown, true);
+}
 
 // ==================================================================
 // v2.4 F1 日记本：日 / 月 / 年 三级视图 + 一键新建 + 模板

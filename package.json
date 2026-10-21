@@ -31,6 +31,7 @@
       "icons.js",
       "wysiwyg.js",
       "styles.css",
+      "mindmap-edit.js",
       "build/icon.ico",
       "build/icon.png",
       "fonts/**",

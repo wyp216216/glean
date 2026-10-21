@@ -294,6 +294,7 @@ section('E. 哨兵：门禁 readSrc 必须做换行归一（防「未来某天�
     '_check_v32_query.js',    // v3.2 批次四 REQ-D01 新增（切 main.js 的 excerpts:search 注册段 + renderer.js 的查询面板三道闸/多命中渲染）
     '_check_v33_a1.js',       // v3.3 批次一 REQ #1 新增（切 renderer.js 的 .wysiwyg-editing 进/出档类接线 + applyContentWidth 未动）
     '_check_v33_b1.js',       // v3.3 批次二 REQ #15 新增（B1-1 数据层 + B1-2 视图段：renderTodo 零 todoScan / 五档 / 设置三键）
+    '_check_v32_mindmap_edit.js', // v3.2 REQ #12 新增（切 renderer.js 的脑图编辑五段：状态锚定 / flush 写盘 / 交互拦截 / 关窗）
   ];
   const ALL_CHECKS = TRACKED.filter((f) => /(^|\/)_check_[^/]*\.js$/.test(f));
   const normRe = /replace\(\s*\/\\r\\n\/g\s*,\s*['"]\\n['"]\s*\)/;
@@ -333,7 +334,9 @@ section('E. 哨兵：门禁 readSrc 必须做换行归一（防「未来某天�
   //   75 → 76（v3.3 批次一加 _check_v33_a1.js，读 renderer.js 断言 REQ #1 编辑态载体类进/出档接线 + applyContentWidth 未动）。
   //   76 → 77（v3.3 批次二加 _check_v33_b1.js，B1-2 视图段起读 renderer.js 断言 renderTodo 零 todoScan / 五档 / 设置三键）。
   //   跌回去 = 有门禁丢了被测对象（或被静默删除），涨上去 = 必须显式改这里并说明来由。
-  ok(rendererChks === 77,
+  //   77 → 78（v3.2 REQ #12 加 _check_v32_mindmap_edit.js，读 renderer.js 断言脑图编辑五段：
+  //     状态锚定 mindmapDoc / flush 写盘只认 mindmapDoc.rel / MTIME_CHANGED 不写 / 复选框与格式拦截 / 关窗拦截）。
+  ok(rendererChks === 78,
     'E2 事实记录：切 renderer.js 的门禁总数（用于 E2b 缺口口径）', 'n=' + rendererChks);
 
   // ---- E2b 存量缺口如实记录（**不判红**，避免用「本轮范围」冒充「全仓已达标」）----

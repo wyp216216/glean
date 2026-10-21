@@ -792,6 +792,10 @@
   <!-- v3.1（REQ #7）：WYSIWYG「预览即编辑」模块（挂 window.WYSIWYG；须先于 renderer.js ——
        renderer 初始化时即读 WYSIWYG.available() 决定编辑档行为）。 -->
   <script src="wysiwyg.js"></script>
+  <!-- v3.2（REQ #12）：脑图编辑纯逻辑核（挂 window.MindmapEdit；须先于 renderer.js ——
+       renderer 的脑图编辑段全走它：行索引 / 建树 / 节点绑定 / 行级补丁 / 缩进与换序。
+       单独成文件是为了能被门禁**真跑变异体**（node 里 require，不依赖 window）。 -->
+  <script src="mindmap-edit.js"></script>
   <script src="renderer.js"></script>
 </body>
 </html>
