@@ -459,14 +459,22 @@ section('I. 沙箱实跑：applyScene 各路径（silent / toast / temp / undo /
   // v3.1 批次六：11 → 12
   ok(inj.length === 12, '★ 切换后注入池子仍 12 项（渲染时过滤，不改数组；批 7c：11；批次六 +studio）', 'n=' + inj.length);
 
-  // I8 ★ 迁移策略（D-76）：老库（投影补了 scene:'daily' 但无 sceneDeclared）→ 全量 11 标签，
+  // I8 ★ 迁移策略（D-76）：老库（投影补了 scene:'daily' 但无 sceneDeclared）→ 按 daily 场景缺省集渲染；
   //    显式声明的库 → 场景过滤；老库 + 临时切 → 过滤生效（用户显式动作不等库声明）
+  //    v3.2 REQ #19（C07）重基线：老库不再「12 全量」——缺省渲染集收敛为 daily 场景 7 项
+  //    （studio/会议不上日常 rail）；「升级不静默少标签」的意图改由「池子仍 12 项 + 精确集合 + 反向钉」承接，
+  //    判据由长度比较升级为**精确元素集合**比较（更强），断言未删。
   S = baseSettings();
   const oldLib = () => [{ id: 'L1', name: '老库', path: '/x', scene: 'daily' }]; // 投影补值，未声明
   X = makeSwitchSandbox(R, { RAIL_TABS: TABS8, settings: S, libraries: oldLib(), activeLibId: 'L1' });
   const r8 = X ? X.railTabsForRender() : null;
-  // v3.1 批次六：11 → 12
-  ok(r8 && r8.length === 12, '★ 老库（无 sceneDeclared）→ 12 标签全量，升级不静默少标签',
+  // v3.1 批次六：11 → 12；v3.2 C07：全量 → daily 缺省集 7 项
+  const R8_IDS = 'diary,note,todo,docs,search,recent,ai';
+  ok(r8 && r8.map((t) => t.id).join(',') === R8_IDS,
+    '★ 老库（无 sceneDeclared）→ 按 daily 场景缺省集 7 项渲染（v3.2 C07：pool 12 不动，缺省集收敛）',
+    r8 ? r8.map((t) => t.id).join(',') : '沙箱失败');
+  ok(r8 && r8.length === 7 && !r8.some((t) => t.id === 'studio' || t.id === 'meeting'),
+    '★ 反向钉：daily 缺省集不含 studio / meeting（原「12 全量」口径由 C07 收窄）',
     r8 ? r8.map((t) => t.id).join(',') : '沙箱失败');
   const newLib = () => [{ id: 'L1', name: '新库', path: '/x', scene: 'collect', sceneDeclared: true }];
   X = makeSwitchSandbox(R, { RAIL_TABS: TABS8, settings: S, libraries: newLib(), activeLibId: 'L1' });
@@ -478,7 +486,9 @@ section('I. 沙箱实跑：applyScene 各路径（silent / toast / temp / undo /
   const r5b = X ? X.railTabsForRender() : null;
   ok(r5b && r5b.length === 5, '★ 老库 + 临时切 collect → 过滤生效（临时态优先于声明位）',
     r5b ? r5b.map((t) => t.id).join(',') : '沙箱失败');
-  ok(r8 && r5b && r8.length === 12 && r5b.length === 5, '★ 同一函数两种库两种结果（声明位真的在起作用）');
+  // v3.2 C07：两条路径的长度差仍成立（7 vs 5），证明声明位/临时态真的在起作用
+  ok(r8 && r5b && r8.length === 7 && r5b.length === 5, '★ 同一函数两种库两种结果（声明位真的在起作用）',
+    (r8 ? r8.length : '?') + '/' + (r5b ? r5b.length : '?'));
 }
 
 // ---------- J. 有牙自证 ----------

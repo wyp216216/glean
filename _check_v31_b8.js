@@ -86,10 +86,23 @@ hasTeeth('W2 侧栏 #studio-pane 不再含 body（只留 tabs/工具条）',
   },
   HTML,
   () => mut(HTML, '<div id="studio-toolbar" class="studio-toolbar"></div>\n      </div>', '<div id="studio-toolbar" class="studio-toolbar"></div>\n        <div id="studio-body" class="studio-body"></div>\n      </div>'));
-hasTeeth('W2 syncStudioMain 判据（studio 且未开文档）',
-  (s) => s.indexOf("const show = view === 'studio' && !currentRel;") >= 0,
+// v3.2 REQ #19（C07）重基线：syncStudioMain 从「show 布尔一次算完 + toggle」重写为
+//   「view==='studio' 优先接管主区（暂存 currentRel）→ 否则交还文档层」两段式。
+//   原判据的两条意图（studio 态必须由它接管 / 显隐真源必须收敛在这一处）改判到新结构，语义更强：
+//   ①不只判「条件读 view/currentRel」，而是判整段接管动作（暂存 + 主区显形 + 文档/编辑器双收起）；
+//   ②不判 toggle 单点，而是判「主区 add/remove 成对 + 暂存回填 + 空态守卫」三件事都在同一函数内。
+hasTeeth('W2 syncStudioMain 判据（studio 优先接管主区 + 暂存 currentRel）',
+  (s) => {
+    const seg = between(s, 'function syncStudioMain()', '// ---------- 卡片编辑器');
+    return seg.indexOf("if (view === 'studio') {") >= 0
+      && seg.indexOf('if (currentRel) studioStashRel = currentRel;') >= 0
+      && seg.indexOf("studioBodyEl.classList.remove('hidden');") >= 0
+      && seg.indexOf("contentEl.classList.add('hidden');") >= 0
+      && seg.indexOf("editorEl.classList.add('hidden');") >= 0;
+  },
   REN,
-  () => mut(REN, "const show = view === 'studio' && !currentRel;", "const show = false;"));
+  () => mut(REN, "if (view === 'studio') {\n    if (currentRel) studioStashRel = currentRel;",
+    "if (false) {\n    if (currentRel) studioStashRel = currentRel;"));
 hasTeeth('W2 setView 调用点（updateOverview 之后）',
   (s) => between(s, 'updateOverview(); // v2.9 P3', 'renderAiScope()').indexOf('syncStudioMain();') >= 0,
   REN,
@@ -99,15 +112,17 @@ hasTeeth('W2 renderCurrent 调用点（开/关文档交接）',
     .indexOf("editorEl.classList.add('hidden');") >= 0,
   REN,
   () => mut(REN, 'syncStudioMain(); // v3.1 走查批次八（#2/#3）：开/关文档后主区详情 ↔ 文档即时交接', '/* removed */'));
-hasTeeth('W2 主区详情显隐真源收敛（toggle studioBodyEl）',
+hasTeeth('W2 主区详情显隐真源收敛（add/remove + 暂存回填 + 空态守卫同函数）',
   (s) => {
     const seg = between(s, 'function syncStudioMain()', '// ---------- 卡片编辑器');
-    return seg.indexOf("studioBodyEl.classList.toggle('hidden', !show)") >= 0
-      && seg.indexOf("!ovVisible() && !mindmapOpen && !isWritable()") >= 0
+    return seg.indexOf("studioBodyEl.classList.add('hidden');") >= 0
+      && seg.indexOf('const back = studioStashRel;') >= 0
+      && seg.indexOf('if (!currentRel && back) { currentRel = back; renderCurrent()') >= 0
+      && seg.indexOf('!ovVisible() && !mindmapOpen && !isWritable()') >= 0
       && seg.indexOf('renderStudioHome') < 0;
   },
   REN,
-  () => mut(REN, "studioBodyEl.classList.toggle('hidden', !show)", 'studioBodyEl.classList.add(\'hidden\')'));
+  () => mut(REN, 'const back = studioStashRel;', 'const back = null;'));
 hasTeeth('W2 主区全宽（不限 --content-max）',
   (s) => {
     const seg = between(s, '#reader > #studio-body {', '.studio-cards');

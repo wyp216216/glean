@@ -629,8 +629,14 @@ const F = (name) => sandbox[name];
   //   ★ 取节点必须用**函数**而非变量缓存：applyCollapse() 内 renderActivityRail() 整表重建 rail，
   //     缓存下来的旧节点在点击后已脱离文档树，用它会读到点击前的选中态（假失败）。
   const railTab = (id) => elById('activity-rail').querySelectorAll('.rail-tab').find((b) => b.dataset.tab === id);
-  ok(['diary', 'note', 'meeting', 'todo'].every((id) => !!railTab(id)),
-    '#4/#v2.19 B1 rail 四类内容标签齐备（日记/摘抄/会议/待办；原 #type-dock 四行入口搬家）');
+  // v3.2 REQ #19（C07）重基线：rail 缺省渲染集收敛为 daily 场景 7 项，会议标签属 conference 场景不再日常常驻。
+  //   原「四类齐备」的意图拆成两条更强判据：①日常三类入口真在 DOM 里（且下面真点得动）；
+  //   ②会议不常驻是**设计意图**（反向钉），能力未丢由 _check_v3_scene_switch.js 的场景过滤断言与
+  //     _check_v29.js 的 rail 期望集承接 —— 不删断言，只把落点从「四类常在」改判到「三常在 + 一按场景」。
+  ok(['diary', 'note', 'todo'].every((id) => !!railTab(id)),
+    '#4/#v2.19 B1 rail 日常三类内容标签齐备（日记/摘抄/待办；原 #type-dock 四行入口搬家）');
+  ok(!railTab('meeting'),
+    '#4/v3.2 C07 反向钉：daily 缺省集不含会议标签（会议属 conference 场景，不日常常驻）');
   fire(railTab('todo'), 'click');
   await sleep(30); // renderTodo 的异步 todoScan
   const pane = elById('todo-pane');
