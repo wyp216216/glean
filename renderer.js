@@ -20517,7 +20517,7 @@ const RAIL_TABS = [
   //   ★ icon 由 'clock' 改 'history'：裸时钟与「待办」的 check-clock / check-box 在 20px 下难以分辨，
   //     history（断环 + 逆时针回环箭头 + 指针）语义直指「回溯最近」。
   { id: 'recent', glyph: '\u21BB', icon: 'history', title: '最近（点击展开 / 收起侧栏）' },
-  { id: 'search', glyph: '\u2315', icon: 'search', title: '全库搜索（点击展开 / 收起侧栏）' },
+  { id: 'search', glyph: '\u2315', icon: 'search', title: '查询（点击展开 / 收起侧栏）' },
   // v2.19 B1（四类内容视图与文档标签解绑）：原 v2.18 M3 的 T3「类型速记」标签 + #type-pane 中间面板退役，
   //   四类内容视图升为**直选标签**（点标签即进对应视图，不再「先点标签再点行」）。
   { id: 'diary', glyph: '\u2600', icon: 'sun', title: '日记（点击展开 / 收起侧栏）' },
@@ -22418,41 +22418,116 @@ function renderRecentPane() {
 }
 
 // ===== v2.18 M2：T2 全库搜索面板渲染 =====
+// v3.2 REQ #16（REQ-D01①②④）：T2 升级为「查询」面板 —— 普通/正则两模式 + 每文件多命中高亮。
+//   单一真源不变：仍是本组三个函数（renderSearchPane 决策 / searchPaneBody 取数 / renderSearchHits 渲染）。
+//   正则两道闸：①下方 compileQuery() 试构造（非法就地红字，**不发 IPC**）；
+//   ②主进程 excerpts:search 二次校验（BAD_REGEX 前缀 rejection，catch 后同样就地提示）。
+//   两道都过不去才轮到用户看到错误 —— 面板永不因用户写错正则而崩或白屏。
 let searchPaneTimer = null;
 let searchPaneReq = 0; // 正文搜索竞态序号（仅最后一次请求可写结果，防旧响应覆盖新）
+// 正则字面量转义：渲染层本地高亮与文件名过滤共用（与主进程侧转义语义一致，各一份、不互相 require）
+function escapeRegExp(s) {
+  return String(s == null ? '' : s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+// 编译查询串 → 合法返回 RegExp，非法返回 Error（绝不 throw 到事件回调，调用方决定提示文案）
+function compileQuery(kw, useRe) {
+  try {
+    // ★ 不带 g：带 g 的 test() 会记住 lastIndex，连续 test 两个字段（title / rel）会漏命中，是经典假阴性。
+    return new RegExp(useRe ? String(kw) : escapeRegExp(kw), 'i');
+  } catch (err) {
+    return err instanceof Error ? err : new Error(String(err));
+  }
+}
+function searchPaneParts() {
+  if (!searchPaneEl) return null;
+  return {
+    inp: searchPaneEl.querySelector('.search-pane-input'),
+    ft: searchPaneEl.querySelector('.search-pane-ft'),
+    re: searchPaneEl.querySelector('.search-pane-re'),
+    err: searchPaneEl.querySelector('.search-pane-err'),
+    out: searchPaneEl.querySelector('.search-pane-results'),
+  };
+}
+function setSearchPaneErr(msg) {
+  const p = searchPaneParts();
+  if (!p || !p.err) return;
+  p.err.textContent = msg || '';
+  p.err.classList.toggle('hidden', !msg);
+}
 function renderSearchPane() {
-  if (!searchPaneEl) return;
-  const inp = searchPaneEl.querySelector('.search-pane-input');
-  const ftEl = searchPaneEl.querySelector('.search-pane-ft');
-  const out = searchPaneEl.querySelector('.search-pane-results');
-  if (!inp || !out) return;
-  const kw = String(inp.value || '').trim();
-  out.innerHTML = '';
+  const p = searchPaneParts();
+  if (!p || !p.inp || !p.out) return;
+  const kw = String(p.inp.value || '').trim();
+  const useRe = !!(p.re && p.re.checked);
+  p.out.innerHTML = '';
+  setSearchPaneErr('');
   if (!kw) {
     const tip = document.createElement('div');
     tip.className = 'empty-tip';
-    tip.textContent = '输入关键词，在全库文档中搜索';
-    out.appendChild(tip);
+    tip.textContent = useRe ? '输入正则表达式，在文档名与正文中查询' : '输入关键词，在全库文档中查询';
+    p.out.appendChild(tip);
     return;
   }
-  if (ftEl && ftEl.checked) { searchPaneBody(kw, out); return; } // 全库正文搜索（复用 excerpts:search 单源）
-  // 文档名 / 路径搜索（轻量、即时；全库范围 = 当前库 flatFiles）
-  const k = kw.toLowerCase();
-  const hits = flatFiles.filter((f) => String(f.title || '').toLowerCase().indexOf(k) >= 0
-    || String(f.rel || '').toLowerCase().indexOf(k) >= 0)
+  const q = compileQuery(kw, useRe);
+  if (q instanceof Error) {
+    setSearchPaneErr('正则无效：' + q.message); // 第一道闸：就地报错，不发 IPC
+    return;
+  }
+  if (p.ft && p.ft.checked) { searchPaneBody(kw, p.out, useRe); return; } // 全库正文查询（复用 excerpts:search 单源）
+  // 文档名 / 路径查询（轻量、即时；全库范围 = 当前库 flatFiles）
+  const hits = flatFiles.filter((f) => q.test(String(f.title || '')) || q.test(String(f.rel || '')))
     .map((f) => ({ file: f.rel, title: f.title, snippet: '', mtime: f.mtime || 0 }));
   // v3.0 批 3（软差异 searchSort）：场景默认排序 —— 只对已建键（mtime）动手，其余保持原序（不造假）
-  renderSearchHits(out, sortSearchHitsForScene(hits, activeLibId), 'name');
+  renderSearchHits(p.out, sortSearchHitsForScene(hits, activeLibId), 'name', { kw, useRe });
 }
-async function searchPaneBody(kw, out) {
+async function searchPaneBody(kw, out, useRe) {
   const token = ++searchPaneReq;
   let hits = [];
-  try { hits = (await window.api.searchFulltext(kw)) || []; } catch (_) { hits = []; }
+  try { hits = (await window.api.searchFulltext({ kw, regex: !!useRe })) || []; }
+  catch (e) {
+    // 第二道闸：主进程 BAD_REGEX / BAD_QUERY → 就地面板红字（不用 toast：错误属于这条输入，贴近原位更清楚）
+    if (token !== searchPaneReq) return;
+    if (!out || !out.isConnected) return;
+    const raw = String((e && e.message) || e);
+    const isRe = raw.indexOf('BAD_REGEX') >= 0;
+    setSearchPaneErr((isRe ? '正则无效：' : '查询失败：') + raw.replace(/^.*BAD_(REGEX|QUERY):\s*/, ''));
+    out.innerHTML = '';
+    return;
+  }
   if (token !== searchPaneReq) return; // 竞态守卫：已被更新的请求取代 → 丢弃本次
   if (!out || !out.isConnected) return; // 面板已卸载/已切档 → 不写
-  renderSearchHits(out, hits, 'body');
+  setSearchPaneErr('');
+  renderSearchHits(out, hits, 'body', { kw, useRe });
 }
-function renderSearchHits(out, hits, kind) {
+// 单段文本 → 高亮片段数组（DOM 拼接，不用 innerHTML：snippet/标题都来自用户文件，必须防注入）
+function hlSegments(text, kw, useRe) {
+  const src = String(text == null ? '' : text);
+  if (!kw) return [{ t: src, hit: false }];
+  let re = null;
+  try { re = new RegExp(useRe ? String(kw) : escapeRegExp(kw), 'gi'); } catch (_) { return [{ t: src, hit: false }]; }
+  const out = [];
+  let last = 0;
+  for (const m of src.matchAll(re)) {
+    if (!m[0]) continue; // 零宽命中跳过（否则会切出无数空段）
+    if (m.index > last) out.push({ t: src.slice(last, m.index), hit: false });
+    out.push({ t: m[0], hit: true });
+    last = m.index + m[0].length;
+  }
+  if (last < src.length) out.push({ t: src.slice(last), hit: false });
+  return out;
+}
+function appendHl(el, text, kw, useRe) {
+  for (const seg of hlSegments(text, kw, useRe)) {
+    if (!seg.t) continue;
+    if (!seg.hit) { el.appendChild(document.createTextNode(seg.t)); continue; }
+    const m = document.createElement('mark');
+    m.className = 'hl';
+    m.textContent = seg.t;
+    el.appendChild(m);
+  }
+}
+function renderSearchHits(out, hits, kind, q) {
+  const query = q || {};
   out.innerHTML = '';
   if (!hits.length) {
     const tip = document.createElement('div');
@@ -22473,13 +22548,22 @@ function renderSearchHits(out, hits, kind) {
     div.setAttribute('tabindex', '0');
     const t = document.createElement('div');
     t.className = 't';
-    t.textContent = h.title || h.file;
+    appendHl(t, h.title || h.file, query.kw, query.useRe); // v3.2 #16④：标题内命中同款高亮
     div.appendChild(t);
-    if (h.snippet) {
+    // v3.2 REQ #16④：多命中明细 —— 优先 snippets[]（正则模式每文件最多 5 条），旧数据退回单 snippet
+    const snips = (h.snippets && h.snippets.length) ? h.snippets : (h.snippet ? [{ snippet: h.snippet }] : []);
+    for (const sn of snips) {
       const s = document.createElement('div');
       s.className = 'snippet';
-      s.textContent = '…' + h.snippet + '…';
+      appendHl(s, '…' + String(sn.snippet || '') + '…', query.kw, query.useRe);
       div.appendChild(s);
+    }
+    if (h.matchCount > 1) {
+      const c = document.createElement('div');
+      c.className = 'd match-count';
+      c.textContent = '共 ' + h.matchCount + ' 处'
+        + (h.matchCount > snips.length ? '（显示前 ' + snips.length + ' 处）' : '');
+      div.appendChild(c);
     }
     const d = document.createElement('div');
     d.className = 'd';
@@ -22500,6 +22584,9 @@ if (searchPaneEl) {
     });
   }
   if (ftEl) ftEl.addEventListener('change', () => { searchPaneReq++; renderSearchPane(); });
+  // v3.2 REQ #16（REQ-D01②）：正则开关 —— 切模式要作废在途请求（否则旧的普通查询响应会盖掉新的正则结果）
+  const reEl = searchPaneEl.querySelector('.search-pane-re');
+  if (reEl) reEl.addEventListener('change', () => { searchPaneReq++; renderSearchPane(); });
 }
 
 // ---------- v2.5 R1：顶栏次级控件收进「⋯」更多菜单 ----------

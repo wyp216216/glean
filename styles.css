@@ -1504,6 +1504,29 @@ body.side-tab-ai #search-pane { display: none; }
 }
 .search-pane-input:focus { outline: none; border-color: var(--accent); }
 .search-pane-results { padding: 0 2px; }
+/* ===== v3.2 REQ #16（REQ-D01②④）：查询面板补「正则」开关、就地错误行与命中高亮 =====
+   侧栏宽约 260px：input + 两个开关并排会把输入区压没 → 允许换行，input 独占首行。
+   错误行用 --danger / --danger-bg 变量（18 主题全覆盖），字号沿用既有的 11px 档；
+   高亮只用 accent 混合，不引入新色值（本段零字面色值）。 */
+.search-pane-bar { flex-wrap: wrap; }
+.search-pane-bar .search-pane-input { flex: 1 0 100%; }
+.search-pane-err {
+  margin: 0 8px 6px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--danger);
+  background: var(--danger-bg);
+  word-break: break-word;
+}
+.snippet mark.hl,
+.item .t mark.hl {
+  padding: 0 1px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+  color: inherit;
+}
 
 /* ===== v2.18 M4：AI 变更内联审阅态（V18-02）=====
    设计真源：docs/v2.12/v2.12 UI 规范要点.md 块 D（视觉）+ 块 H §H1–§H5（交互细则）

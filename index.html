@@ -238,9 +238,13 @@
            初始带 hidden（防 FOUC）；结果区由 renderSearchPane() 填充（照 #list 卡片范式复用 .item / .snippet）。 -->
       <div id="search-pane" class="pane hidden">
         <div class="search-pane-bar">
-          <input id="search-pane-input" class="search-pane-input" type="search" placeholder="全库搜索文档…" autocomplete="off" />
+          <input id="search-pane-input" class="search-pane-input" type="search" placeholder="查询文档名或正文…" autocomplete="off" />
           <label class="chk" title="勾选后在正文中搜索（全库扫正文，复用主进程 excerpts:search）"><input type="checkbox" id="search-pane-fulltext" class="search-pane-ft" /> 搜正文</label>
+          <!-- v3.2 REQ #16（REQ-D01②）：正则开关 —— 勾选后查询串按 RegExp 解释（忽略大小写）。
+               非法正则就地出红字（#search-pane-err role=alert），不发 IPC、不崩面板。 -->
+          <label class="chk" title="把查询串按正则表达式解释（忽略大小写；非法正则会就地提示，不会崩）"><input type="checkbox" id="search-pane-regex" class="search-pane-re" /> 正则</label>
         </div>
+        <div id="search-pane-err" class="search-pane-err hidden" role="alert"></div>
         <div id="search-pane-results" class="search-pane-results"></div>
       </div>
       <!-- v2.18 T4：T4「最近」标签的面板 —— 最近打开 + 置顶文档，**两分组卡片列**（上置顶 / 下最近）；
