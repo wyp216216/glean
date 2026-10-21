@@ -247,6 +247,14 @@
                非法正则就地出红字（#search-pane-err role=alert），不发 IPC、不崩面板。 -->
           <label class="chk" title="把查询串按正则表达式解释（忽略大小写；非法正则会就地提示，不会崩）"><input type="checkbox" id="search-pane-regex" class="search-pane-re" /> 正则</label>
         </div>
+        <!-- v3.2 REQ #16（REQ-D01③）：替换行 —— 先查后替：先查询拿到命中，每条命中在下方带替换预览，
+             用户填好替换串后点按钮 → 二次确认（显示作用域「全库 · N 篇 · M 处」+ 回滚口径）→ 逐文件写盘。
+             ★ 不设「仅当前文档」开关（产品裁决③）：范围**写在按钮文案里**（「全库替换（N 篇）」），不靠用户记忆。
+             ★ 替换串走原生 String.replace 语义：$1 $2 / $& / $$ 全部照原生，不做二次解析（裁决 ④）。 -->
+        <div class="search-pane-replace">
+          <input id="search-pane-repl" class="search-pane-repl" type="text" placeholder="替换为…（支持 $1 / $&amp;）" autocomplete="off" />
+          <button id="search-pane-repl-all" class="search-pane-replbtn" type="button" title="替换只作用于正文：先勾选「搜正文」并查询">全库替换</button>
+        </div>
         <div id="search-pane-err" class="search-pane-err hidden" role="alert"></div>
         <div id="search-pane-results" class="search-pane-results"></div>
       </div>

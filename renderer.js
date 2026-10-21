@@ -8670,8 +8670,8 @@ function renderNodes(nodes, container, depth) {
     //   体感就是「点了没反应 / 这行不像能被选中」。
     //   ★ 只加属性、不新增 class：CSS 侧用 .node.dir[data-open="1"] 承接（styles.css 同批），
     //     .node / .node.dir / .node.active 三个既有选择器与既有门禁断言全部不受影响。
-    //   ★ 搜索态（kw 非空）时子树是强制展开的，不是用户意图 → 仍写 1（视觉与「看得到的内容」一致），
-    //     与 caret 的 kw 分支判定保持同一口径，避免「箭头说展开、行说没展开」的自相矛盾。
+    //   ★ v3.2 REQ #16（REQ-D01①）：T1 搜索态（kw）已随 #search 退役 → 「搜索强制展开子树」的分支一并消失，
+    //     展开判定回归**单一真源** expanded（不再有「箭头说展开、行说没展开」的两套口径要对齐）。
     if (node.kind === 'dir') row.dataset.open = expanded.has(node.rel) ? '1' : '0';
     /* V3_S02_DIR_OPEN_END */
 
@@ -8770,7 +8770,7 @@ function renderNodes(nodes, container, depth) {
     });
     treeEl.appendChild(row);
 
-    if (node.kind === 'dir' && (expanded.has(node.rel) || kw)) {
+    if (node.kind === 'dir' && expanded.has(node.rel)) {
       renderNodes(node.children, container, depth + 1);
     }
   }
@@ -22357,6 +22357,12 @@ function renderRecentPane() {
 //   两道都过不去才轮到用户看到错误 —— 面板永不因用户写错正则而崩或白屏。
 let searchPaneTimer = null;
 let searchPaneReq = 0; // 正文搜索竞态序号（仅最后一次请求可写结果，防旧响应覆盖新）
+// v3.2 REQ #16（REQ-D01③）：替换流程三件状态
+//   searchPaneHits / searchPaneKind = 列表上一次渲染的数据源（替换必须与**所见**同源：另行查询会与列表不一致）
+//   searchPaneReplacing            = 串行闸（替换进行中再点按钮 → 直接忽略，防两个循环同时写盘）
+let searchPaneHits = [];
+let searchPaneKind = '';
+let searchPaneReplacing = false;
 // 正则字面量转义：渲染层本地高亮与文件名过滤共用（与主进程侧转义语义一致，各一份、不互相 require）
 function escapeRegExp(s) {
   return String(s == null ? '' : s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -22370,6 +22376,36 @@ function compileQuery(kw, useRe) {
     return err instanceof Error ? err : new Error(String(err));
   }
 }
+// v3.2 REQ #16（REQ-D01③）：带 g 的构造器 —— 只给 replace / matchAll 用（它们需要全局推进）。
+//   与 compileQuery 刻意分开：compileQuery 供 test() 判定，绝不能带 g（lastIndex 假阴性）；
+//   本函数供 replace()，必须带 g 才是「全库全命中替换」。两个用途、两个函数，不合并。
+function globalQuery(kw, useRe) {
+  try {
+    return new RegExp(useRe ? String(kw) : escapeRegExp(kw), 'gi');
+  } catch (err) {
+    return err instanceof Error ? err : new Error(String(err));
+  }
+}
+// 单段文本里执行替换（替换预览与真正写盘共用同一实现 → 预览即所得，不会预览一套执行一套）
+function replaceInText(text, kw, useRe, repl) {
+  const src = String(text == null ? '' : text);
+  const re = globalQuery(kw, useRe);
+  if (re instanceof Error) return src;
+  // ★ 原生 replace 语义：$1/$2 捕获组、$& 整段、$$ 字面量 $ —— 不做任何二次解析；
+  //   $ 后面跟不存在的组号时原生行为是「原样保留」，不抛错，这里也不额外报警（裁决 ④）。
+  try { return src.replace(re, repl); } catch (_) { return src; }
+}
+// 替换按钮的作用域文案（产品裁决③：范围写在按钮上，不靠用户记忆）
+function updateReplaceScope() {
+  const p = searchPaneParts();
+  if (!p || !p.all) return;
+  const n = (searchPaneKind === 'body' && Array.isArray(searchPaneHits)) ? searchPaneHits.length : 0;
+  p.all.disabled = searchPaneReplacing;
+  p.all.textContent = n > 0 ? '全库替换（' + n + ' 篇）' : '全库替换';
+  p.all.title = n > 0
+    ? '把 ' + n + ' 篇文档里的命中内容全部替换为左侧输入的内容（先查后替，会二次确认）'
+    : '替换只作用于正文：先勾选「搜正文」并查询出命中';
+}
 function searchPaneParts() {
   if (!searchPaneEl) return null;
   return {
@@ -22378,6 +22414,9 @@ function searchPaneParts() {
     re: searchPaneEl.querySelector('.search-pane-re'),
     err: searchPaneEl.querySelector('.search-pane-err'),
     out: searchPaneEl.querySelector('.search-pane-results'),
+    // v3.2 REQ #16（REQ-D01③）：替换行两件
+    repl: searchPaneEl.querySelector('.search-pane-repl'),
+    all: searchPaneEl.querySelector('.search-pane-replbtn'),
   };
 }
 function setSearchPaneErr(msg) {
@@ -22391,6 +22430,7 @@ function renderSearchPane() {
   if (!p || !p.inp || !p.out) return;
   const kw = String(p.inp.value || '').trim();
   const useRe = !!(p.re && p.re.checked);
+  const repl = String((p.repl && p.repl.value) || '');
   p.out.innerHTML = '';
   setSearchPaneErr('');
   if (!kw) {
@@ -22398,21 +22438,26 @@ function renderSearchPane() {
     tip.className = 'empty-tip';
     tip.textContent = useRe ? '输入正则表达式，在文档名与正文中查询' : '输入关键词，在全库文档中查询';
     p.out.appendChild(tip);
+    searchPaneHits = []; searchPaneKind = ''; updateReplaceScope();
     return;
   }
   const q = compileQuery(kw, useRe);
   if (q instanceof Error) {
     setSearchPaneErr('正则无效：' + q.message); // 第一道闸：就地报错，不发 IPC
+    searchPaneHits = []; searchPaneKind = ''; updateReplaceScope();
     return;
   }
-  if (p.ft && p.ft.checked) { searchPaneBody(kw, p.out, useRe); return; } // 全库正文查询（复用 excerpts:search 单源）
+  if (p.ft && p.ft.checked) { return searchPaneBody(kw, p.out, useRe, repl); } // 全库正文查询（复用 excerpts:search 单源）
   // 文档名 / 路径查询（轻量、即时；全库范围 = 当前库 flatFiles）
   const hits = flatFiles.filter((f) => q.test(String(f.title || '')) || q.test(String(f.rel || '')))
     .map((f) => ({ file: f.rel, title: f.title, snippet: '', mtime: f.mtime || 0 }));
+  searchPaneHits = hits;   // ★ 名字命中不含正文：替换按钮据此**不**解锁（见 updateReplaceScope）
+  searchPaneKind = 'name';
   // v3.0 批 3（软差异 searchSort）：场景默认排序 —— 只对已建键（mtime）动手，其余保持原序（不造假）
-  renderSearchHits(p.out, sortSearchHitsForScene(hits, activeLibId), 'name', { kw, useRe });
+  renderSearchHits(p.out, sortSearchHitsForScene(hits, activeLibId), 'name', { kw, useRe, repl });
+  updateReplaceScope();
 }
-async function searchPaneBody(kw, out, useRe) {
+async function searchPaneBody(kw, out, useRe, repl) {
   const token = ++searchPaneReq;
   let hits = [];
   try { hits = (await window.api.searchFulltext({ kw, regex: !!useRe })) || []; }
@@ -22424,12 +22469,16 @@ async function searchPaneBody(kw, out, useRe) {
     const isRe = raw.indexOf('BAD_REGEX') >= 0;
     setSearchPaneErr((isRe ? '正则无效：' : '查询失败：') + raw.replace(/^.*BAD_(REGEX|QUERY):\s*/, ''));
     out.innerHTML = '';
+    searchPaneHits = []; searchPaneKind = ''; updateReplaceScope();
     return;
   }
   if (token !== searchPaneReq) return; // 竞态守卫：已被更新的请求取代 → 丢弃本次
   if (!out || !out.isConnected) return; // 面板已卸载/已切档 → 不写
   setSearchPaneErr('');
-  renderSearchHits(out, hits, 'body', { kw, useRe });
+  searchPaneHits = Array.isArray(hits) ? hits : []; // ★ 替换的数据源：与列表同源，二次查询会与所见不一致
+  searchPaneKind = 'body';
+  renderSearchHits(out, hits, 'body', { kw, useRe, repl });
+  updateReplaceScope();
 }
 // 单段文本 → 高亮片段数组（DOM 拼接，不用 innerHTML：snippet/标题都来自用户文件，必须防注入）
 function hlSegments(text, kw, useRe) {
@@ -22485,10 +22534,28 @@ function renderSearchHits(out, hits, kind, q) {
     // v3.2 REQ #16④：多命中明细 —— 优先 snippets[]（正则模式每文件最多 5 条），旧数据退回单 snippet
     const snips = (h.snippets && h.snippets.length) ? h.snippets : (h.snippet ? [{ snippet: h.snippet }] : []);
     for (const sn of snips) {
+      // ★ 两种明细形状必须都认（真机探针 D4 逮到过：只用 sn.snippet → 新明细渲染成「……」空片段）：
+      //   旧形状 { snippet }（首命中合成串）／新形状 { line, index, length, text, before, after }（主进程逐命中）。
+      const snText = sn.snippet != null
+        ? String(sn.snippet)
+        : (String(sn.before || '') + String(sn.text || '') + String(sn.after || ''));
       const s = document.createElement('div');
       s.className = 'snippet';
-      appendHl(s, '…' + String(sn.snippet || '') + '…', query.kw, query.useRe);
+      appendHl(s, '…' + snText + '…', query.kw, query.useRe);
       div.appendChild(s);
+      // v3.2 REQ #16（REQ-D01③）：逐命中替换预览 —— 与写盘共用 replaceInText()（同一实现 → 预览即所得）；
+      //   全程 createTextNode 拼接（片段来自用户文件，绝不 innerHTML）。
+      if (kind === 'body' && query.repl) {
+        const after = replaceInText(snText, query.kw, query.useRe, query.repl);
+        const rv = document.createElement('div');
+        rv.className = 'snippet-repl';
+        const arrow = document.createElement('b');
+        arrow.textContent = '\u2192 ';
+        rv.appendChild(arrow);
+        rv.appendChild(document.createTextNode(after));
+        rv.title = '替换后：' + after;
+        div.appendChild(rv);
+      }
     }
     if (h.matchCount > 1) {
       const c = document.createElement('div');
@@ -22519,6 +22586,140 @@ if (searchPaneEl) {
   // v3.2 REQ #16（REQ-D01②）：正则开关 —— 切模式要作废在途请求（否则旧的普通查询响应会盖掉新的正则结果）
   const reEl = searchPaneEl.querySelector('.search-pane-re');
   if (reEl) reEl.addEventListener('change', () => { searchPaneReq++; renderSearchPane(); });
+  // v3.2 REQ #16（REQ-D01③）：替换串输入 —— 只重渲**已有命中**的预览，不重跑查询
+  //   （每击键都打 IPC 全库扫正文是不可接受的；命中集没变，变的只是「替换成什么」）
+  const replEl = searchPaneEl.querySelector('.search-pane-repl');
+  if (replEl) {
+    replEl.addEventListener('input', () => {
+      const p = searchPaneParts();
+      if (!p || !p.out) return;
+      if (searchPaneKind === 'body') {
+        renderSearchHits(p.out, searchPaneHits, 'body', {
+          kw: String((p.inp && p.inp.value) || '').trim(),
+          useRe: !!(p.re && p.re.checked),
+          repl: String(replEl.value || ''),
+        });
+      }
+      updateReplaceScope();
+    });
+  }
+  const allEl = searchPaneEl.querySelector('.search-pane-replbtn');
+  if (allEl) allEl.addEventListener('click', () => { replaceAllInLib(); });
+  updateReplaceScope();
+}
+
+// 替换前的二次确认：正文用 DOM 三行（作用范围 / 替换为 / 回滚口径）。
+//   ★ 不用 askConfirm 的单字符串：.modal-message 没有 white-space:pre-line，\n 会被折成空格，
+//     三句话糊成一行 → 用户看不出「作用范围」到底多大（裁决 ①b 要求范围必须清楚可见）。
+function askReplaceConfirm(fileN, hitN, repl) {
+  const body = document.createElement('div');
+  body.className = 'repl-confirm';
+  const l1 = document.createElement('div');
+  l1.className = 'repl-confirm-scope';
+  l1.textContent = '作用范围：全库 · ' + fileN + ' 篇 · ' + hitN + ' 处';
+  const l2 = document.createElement('div');
+  l2.className = 'repl-confirm-to';
+  l2.textContent = repl ? ('替换为：' + repl) : '替换为：（空 → 删除命中内容）';
+  const l3 = document.createElement('div');
+  l3.className = 'repl-confirm-note';
+  l3.textContent = '替换后可经版本历史逐个回滚（每个文件写入前自动留快照）。';
+  body.appendChild(l1); body.appendChild(l2); body.appendChild(l3);
+  return openModal({ title: '全库替换', message: '确认把查询命中的内容全部替换？', body, okText: '执行替换', size: 's' });
+}
+// ===== v3.2 REQ #16（REQ-D01③）：全库替换 —— 先查后替，三道既有闸全复用，不新增任何 IPC 通道 =====
+//   闸一（dirty 协调）：当前文档有未保存改动 → 走既有 askConfirm + save（与 todo 勾选「闸三」同口径）；
+//   闸二（mtime 校验）：每个文件带着查询时读到的 mtime 走 file:write 的 expectMtime，
+//     磁盘内容已被别人改过 → 主进程返回 MTIME_CHANGED → 该文件跳过（绝不把陈旧结果盖到新内容上）；
+//   闸三（autoSnapshot）：写盘仍走 file:write —— 主进程在 writeFileSync 之前按**文件粒度**打快照（内容有变才打）。
+//     ★ 渲染层不 fs 写、也不新增批量写通道：批量替换 = N 次单文件写，回滚粒度天然按文件（裁决 ①）。
+//   写前确认：作用范围「全库 · N 篇 · M 处」+ 回滚口径一句，全部写在弹窗正文里。
+//   失败策略：单文件失败不中断，末尾汇总「成功 n / 失败 m + 原因」（裁决 ①c）。
+async function replaceAllInLib() {
+  if (searchPaneReplacing) return; // 串行闸：上一轮还在写盘 → 忽略再次点击
+  const p = searchPaneParts();
+  if (!p || !p.inp) return;
+  const kw = String(p.inp.value || '').trim();
+  const useRe = !!(p.re && p.re.checked);
+  const repl = String((p.repl && p.repl.value) || '');
+  if (!kw) { setSearchPaneErr('先输入查询串'); return; }
+  const g = globalQuery(kw, useRe);
+  if (g instanceof Error) { setSearchPaneErr('正则无效：' + g.message); return; }
+  if (!(p.ft && p.ft.checked)) {
+    setSearchPaneErr('替换只作用于正文内容：先勾选「搜正文」并查询出命中');
+    return;
+  }
+  if (searchPaneKind !== 'body' || !searchPaneHits.length) {
+    setSearchPaneErr('先查询出正文命中，再执行替换');
+    return;
+  }
+  const files = searchPaneHits.filter((h) => h && h.file);
+  const total = files.reduce((a, h) => a + (Number(h.matchCount) || 0), 0);
+
+  // 闸一：当前文档有未保存改动 → 既有 dirty 确认流程（不静默丢、也不直接拒）
+  if (dirty && currentRel) {
+    const c = await askConfirm('有未保存的修改', '当前文档还有未保存的内容。替换会直接写盘，先保存编辑器里的修改？', '保存并替换');
+    if (c === null) return;
+    if (c === true) { const okSaved = await save(); if (!okSaved) return; }
+  }
+
+  // 写前二次确认：作用范围 + 回滚口径（裁决 ①b：这两句缺一不可）
+  const okGo = await askReplaceConfirm(files.length, total, repl);
+  if (okGo !== true) return;
+
+  searchPaneReplacing = true;
+  updateReplaceScope();
+  let okN = 0, failN = 0, skipN = 0;
+  const reasons = [];
+  let curRawAfter = null; // 当前文档被替换时的新内容（循环外统一同步，避免边写边改编辑器）
+  try {
+    for (const h of files) {
+      const rel = h.file;
+      let rd = null;
+      try { rd = await window.api.readFile(rel); }
+      catch (e1) { rd = { ok: false, error: String((e1 && e1.message) || e1) }; }
+      if (!rd || !rd.ok) {
+        failN++;
+        reasons.push(rel + '：读取失败（' + ((rd && rd.error) || 'IO') + '）');
+        continue;
+      }
+      const raw = String(rd.raw == null ? '' : rd.raw);
+      // 原生 replace 语义（捕获组 / $& / $$ 全照原生）；替换串里的非法 $ 引用原生行为是「原样保留」，不抛错
+      const next = replaceInText(raw, kw, useRe, repl);
+      if (next === raw) { skipN++; continue; } // 无变化（可能已被别人替换过）→ 不计成功也不计失败
+      let wr = null;
+      try { wr = await window.api.writeFile(rel, next, { expectMtime: Number(h.mtime) || 0 }); }
+      catch (e2) { wr = { ok: false, error: String((e2 && e2.message) || e2) }; }
+      if (wr && wr.ok) {
+        okN++;
+        if (rel === currentRel) curRawAfter = next;
+        continue;
+      }
+      failN++;
+      if (wr && wr.error === 'MTIME_CHANGED') reasons.push(rel + '：文件已被修改，已跳过');
+      else reasons.push(rel + '：' + ((wr && wr.error) || 'IO'));
+    }
+  } finally {
+    searchPaneReplacing = false;
+    updateReplaceScope();
+  }
+
+  // 当前文档也在被替换之列 → 重读同步内存与编辑器（否则下一次保存会把替换结果整篇盖回旧内容）
+  if (curRawAfter != null && currentRel) {
+    currentRaw = curRawAfter;
+    dirty = false;
+    wysDomRel = null; // 内容来源换成磁盘 → 让 renderCurrent 重渲（WYS 档靠它判「要不要重渲」）
+    await renderCurrent();
+  }
+
+  // 结果汇总：先按新内容重查（命中通常归零 → 面板自然显示「没有匹配」），再写失败明细。
+  //   ★ 顺序不能反：renderSearchPane 开头会清错误行，先写就被冲掉；且正文查询是异步的，
+  //     必须 await 完再写，否则会被它的 setSearchPaneErr('') 覆盖（真机上一版就是这么丢的）。
+  const done = '替换完成：成功 ' + okN + ' 篇'
+    + (skipN ? ' · 无变化 ' + skipN + ' 篇' : '')
+    + (failN ? ' · 失败 ' + failN + ' 篇' : '');
+  await renderSearchPane();
+  if (failN) setSearchPaneErr(done + ' —— ' + reasons.join('；'));
+  toast(done, failN > 0);
 }
 
 // ---------- v2.5 R1：顶栏次级控件收进「⋯」更多菜单 ----------

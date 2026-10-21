@@ -1531,6 +1531,66 @@ body.side-tab-ai #search-pane { display: none; }
   color: inherit;
 }
 
+/* ===== v3.2 REQ #16（REQ-D01③）：替换行 + 逐命中替换预览 =====
+   格局与上一条 bar 同款（flex + 换行）：窄侧栏下「替换为」输入框独占一行，按钮落第二行右侧，
+   避免把查询输入区再压窄。本段零字面色值（全走变量表），字号只用既有的 11 / 13px 档。
+   预览行用 --dim + 强调色箭头：它是「将要发生什么」的提示，不是错误也不是正文，故不与 .snippet 同色。 */
+.search-pane-replace {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 8px;
+  border-bottom: 1px solid var(--line);
+}
+.search-pane-repl {
+  flex: 1 0 100%;
+  min-width: 0;
+  padding: 5px 8px;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.search-pane-repl:focus { outline: none; border-color: var(--accent); }
+.search-pane-replbtn {
+  margin-left: auto;
+  padding: 4px 10px;
+  font-size: 11px;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.search-pane-replbtn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.search-pane-replbtn:disabled { opacity: 0.5; cursor: default; }
+/* 逐命中替换预览：单行截断（原片段 + 替换结果并排会撑爆侧栏），完整内容看 hover title */
+.snippet-repl {
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.snippet-repl b { color: var(--accent); font-weight: 600; }
+/* 替换二次确认弹窗的正文三行（作用范围 / 替换为 / 回滚口径）——
+   用 DOM 三行而不是 message 里的 \n：.modal-message 没有 white-space:pre-line，换行会被折成空格。
+   本段零字面色值（--text / --text-dim / --accent 均来自变量表）。 */
+.repl-confirm { display: flex; flex-direction: column; gap: 4px; }
+.repl-confirm-scope { font-size: 13px; color: var(--text); }
+.repl-confirm-to {
+  font-size: 12.5px;
+  color: var(--text);
+  word-break: break-word;
+  max-height: 4.8em;
+  overflow-y: auto;
+}
+.repl-confirm-note { font-size: 12px; color: var(--text-dim); }
+
 /* ===== v2.18 M4：AI 变更内联审阅态（V18-02）=====
    设计真源：docs/v2.12/v2.12 UI 规范要点.md 块 D（视觉）+ 块 H §H1–§H5（交互细则）
    覆盖：① 审阅条 #review-bar ② CM diff gutter（块 G 列序）③ 增删行底纹 ④ 只读光标

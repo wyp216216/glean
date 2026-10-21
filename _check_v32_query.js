@@ -179,6 +179,11 @@ ok(/const reEl = searchPaneEl\.querySelector\('\.search-pane-re'\);/.test(R)
   && /if \(reEl\) reEl\.addEventListener\('change', \(\) => \{ searchPaneReq\+\+; renderSearchPane\(\); \}\);/.test(R),
   'C8 正则开关接线：切模式作废在途请求（防旧响应盖掉新结果）');
 ok(/if \(h\.matchCount > 1\) \{/.test(R), 'C9 「共 n 处」只在真多命中时出现（单命中不刷冗余信息）');
+ok(/const snText = sn\.snippet != null/.test(R)
+  && /String\(sn\.before \|\| ''\) \+ String\(sn\.text \|\| ''\) \+ String\(sn\.after \|\| ''\)/.test(R),
+  'C10 \u2605 明细两种形状都认：旧 {snippet} 与新 {line,index,length,text,before,after}（只认 sn.snippet 会把新明细渲染成空片段 —— 真机 D4 逮到过）');
+ok(!/appendHl\(s, '…' \+ String\(sn\.snippet \|\| ''\) \+ '…'/.test(R),
+  'C11 片段正文改走 snText（不再只读旧字段；空片段 = 用户看到一排「……」）');
 
 // ==========================================================================
 section('D. 面板结构与命名');
@@ -236,6 +241,121 @@ ok(/id="side-tools"/.test(HNC),
   'G8 #side-tools 容器仍保留（只删搜索控件，不删工具区本体，v2.16 M6 R4 口径不回退）');
 ok(/id="search-pane"/.test(HNC) && /id="search-pane-input"/.test(HNC),
   'G9 唯一入口 #search-pane 与 #search-pane-input 在位（合并后的承接方）');
+{
+  // ★ 新增（真机探针实测逮到）：去掉 kw 形参后 renderNodes 里仍留 `|| kw` → renderTree() 抛 ReferenceError，
+  //   树整块渲染不出来。静态门禁原先只断言「currentKw 零引用」，抓不到裸 kw。这里补一条函数内裸引用扫描。
+  const SEG_RN = between(R, 'function renderNodes(', '\n}\n');
+  ok(SEG_RN.length > 500 && !/\bkw\b/.test(jsCodeOnly(SEG_RN)),
+    'G10 \u2605 renderNodes 体内无裸 kw 引用（去形参后的残留引用 = 真机 ReferenceError，D 组探针逮到的那颗）',
+    'len=' + SEG_RN.length);
+}
+
+// ==========================================================================
+section('H. 替换流程（先查后替）：原生 replace 语义 / 写闸复用 / 二次确认 / 失败汇总');
+// 切片助手：按函数名 + 花括号配平截取真实实现（用于真跑，不是字符串匹配）
+function sliceFn(src, name) {
+  const i = src.indexOf('function ' + name + '(');
+  if (i < 0) return '';
+  const j = src.indexOf('{', i);
+  let depth = 0;
+  for (let k = j; k < src.length; k++) {
+    const c = src[k];
+    if (c === '{') depth++;
+    else if (c === '}') { depth--; if (depth === 0) return src.slice(i, k + 1); }
+  }
+  return '';
+}
+{
+  const sEsc = sliceFn(R, 'escapeRegExp');
+  const sG = sliceFn(R, 'globalQuery');
+  const sR = sliceFn(R, 'replaceInText');
+  ok(!!sEsc && !!sG && !!sR, 'H0 三个替换核心函数切片非空（escapeRegExp / globalQuery / replaceInText）',
+    'len=' + [sEsc.length, sG.length, sR.length].join('/'));
+  let X = null;
+  if (sEsc && sG && sR) {
+    try {
+      X = new Function(sEsc + '\n' + sG + '\n' + sR + '\nreturn { escapeRegExp: escapeRegExp, globalQuery: globalQuery, replaceInText: replaceInText };')();
+    } catch (e) {
+      ok(false, 'H0b 切片可执行（拼装失败 = 后面的行为断言全失效）', e.message);
+    }
+  }
+  if (!X) {
+    ok(false, 'H1 起需要 H0 成功（跳过行为组，按失败计，防「假绿」）');
+  } else {
+    ok(X.replaceInText('foo bar foo', 'foo', false, 'bar') === 'bar bar bar',
+      'H1 \u2605 全命中替换（不是只替第一处）',
+      JSON.stringify(X.replaceInText('foo bar foo', 'foo', false, 'bar')));
+    ok(X.replaceInText('aa bb aa', 'aa', false, 'Z') === 'Z bb Z',
+      'H2 普通模式是字面量替换（结果精确可预测）', JSON.stringify(X.replaceInText('aa bb aa', 'aa', false, 'Z')));
+    ok(X.replaceInText('a1 b2', '([a-z])(\\d)', true, '$2$1') === '1a 2b',
+      'H3 \u2605 正则模式支持捕获组 $1/$2（原生语义，不做二次解析）',
+      JSON.stringify(X.replaceInText('a1 b2', '([a-z])(\\d)', true, '$2$1')));
+    ok(X.replaceInText('cat', 'cat', false, '[$&]') === '[cat]',
+      'H4 \u2605 $& 整段引用照原生（裁决 ④：保留捕获组与 $& 语义）');
+    ok(X.replaceInText('x', 'x', false, '$$') === '$',
+      'H5 $$ 转义为字面量 $（原生语义）');
+    ok(X.replaceInText('x', 'x', false, '$9') === '$9',
+      'H6 \u2605 不存在的捕获组 $9 原样保留、不抛错（裁决 ④：非法引用按原生行为，不崩也不额外报警）',
+      JSON.stringify(X.replaceInText('x', 'x', false, '$9')));
+    ok(X.replaceInText('a-b-c', '-', false, '') === 'abc',
+      'H7 替换串为空 = 删除命中内容（弹窗会明示这一口径）');
+    ok(X.replaceInText('a.b', '.', false, '-') === 'a-b',
+      'H8 \u2605 普通模式的元字符按字面量（. 不当通配符 → 与查询侧 escapeRegExp 同语义）');
+    ok(X.replaceInText('Foo foo', 'foo', false, 'X') === 'X X',
+      'H9 忽略大小写（gi）：与查询侧默认口径一致');
+    const bad = X.globalQuery('(', true);
+    ok(bad instanceof Error && X.replaceInText('a(b', '(', true, 'z') === 'a(b',
+      'H10 \u2605 非法正则：globalQuery 返回 Error，replaceInText 原样返回不抛（面板已在前置闸拦下）');
+    ok(X.replaceInText('aXa', 'X', true, '$1') === 'a$1a',
+      'H11 正则模式下不存在的组 $1 原样保留（原生语义，与 H6 互相印证）',
+      JSON.stringify(X.replaceInText('aXa', 'X', true, '$1')));
+  }
+}
+// ---- 结构断言：写盘闸复用 / 确认口径 / 失败策略 ----
+const SEARCH_REPL = between(R, 'async function replaceAllInLib()', '\n}\n');
+ok(SEARCH_REPL.length > 800, 'H12 切到 replaceAllInLib 函数体（切片非空才谈得上后面断言）', 'len=' + SEARCH_REPL.length);
+ok(/await window\.api\.writeFile\(rel, next, \{ expectMtime: Number\(h\.mtime\) \|\| 0 \}\)/.test(SEARCH_REPL),
+  'H13 \u2605 每个文件写盘都走既有 file:write 并带 expectMtime（写闸复用，不新造批量写通道）');
+ok(/if \(wr && wr\.error === 'MTIME_CHANGED'\) reasons\.push\(rel \+ '：文件已被修改，已跳过'\);/.test(SEARCH_REPL),
+  'H14 \u2605 MTIME_CHANGED 单文件跳过并计入失败明细（绝不把陈旧替换结果盖到新内容上）');
+ok(/if \(next === raw\) \{ skipN\+\+; continue; \}/.test(SEARCH_REPL),
+  'H15 无变化的文件不写盘（不产生无意义快照）');
+ok(/const c = await askConfirm\('有未保存的修改', '当前文档还有未保存的内容。替换会直接写盘，先保存编辑器里的修改？', '保存并替换'\);/.test(SEARCH_REPL)
+  && /const okSaved = await save\(\); if \(!okSaved\) return;/.test(SEARCH_REPL),
+  'H16 \u2605 闸一：当前文档有未保存改动 → 既有 askConfirm + save（与 todo 勾选「闸三」同口径）');
+ok(/if \(c === null\) return;/.test(SEARCH_REPL),
+  'H17 取消未保存确认 → 整轮替换中止（不静默丢改动）');
+ok(/if \(okGo !== true\) return;/.test(SEARCH_REPL),
+  'H18 二次确认未点「执行替换」→ 不写任何文件');
+ok(/if \(searchPaneReplacing\) return;/.test(SEARCH_REPL),
+  'H19 串行闸：替换进行中再点按钮直接忽略（防两个循环同时写盘）');
+ok(/if \(failN\) setSearchPaneErr\(done \+ ' —— ' \+ reasons\.join\('；'\)\);/.test(SEARCH_REPL)
+  && /toast\(done, failN > 0\);/.test(SEARCH_REPL),
+  'H20 \u2605 汇总口径：成功 n / 无变化 / 失败 m + 失败原因（单文件失败不中断，continue 后继续）');
+ok(/curRawAfter = next;/.test(SEARCH_REPL) && /currentRaw = curRawAfter;/.test(SEARCH_REPL)
+  && /wysDomRel = null;/.test(SEARCH_REPL) && /await renderCurrent\(\);/.test(SEARCH_REPL),
+  'H21 \u2605 当前文档被替换 → 同步内存与编辑器（否则下次保存会把替换结果整篇盖回旧内容）');
+ok(/if \(!\(p\.ft && p\.ft\.checked\)\) \{/.test(SEARCH_REPL),
+  'H22 替换只作用于正文：未勾「搜正文」直接提示（不做文件名重命名这种高危替代语义）');
+ok(/if \(searchPaneKind !== 'body' \|\| !searchPaneHits\.length\) \{/.test(SEARCH_REPL),
+  'H23 无正文命中不给替换（先查后替，数据源 = 列表所见同一份）');
+ok(/const okGo = await askReplaceConfirm\(files\.length, total, repl\);/.test(R),
+  'H24 二次确认参数 = 作用文件数 + 命中总数（范围进弹窗）');
+ok(/l1\.textContent = '作用范围：全库 · ' \+ fileN \+ ' 篇 · ' \+ hitN \+ ' 处';/.test(R),
+  'H25 \u2605 弹窗明示作用范围「全库 · N 篇 · M 处」（裁决 ①b 第 1 句）');
+ok(/l3\.textContent = '替换后可经版本历史逐个回滚（每个文件写入前自动留快照）。';/.test(R),
+  'H26 \u2605 弹窗明示回滚口径（裁决 ①b 第 2 句）');
+ok(/p\.all\.textContent = n > 0 \? '全库替换（' \+ n \+ ' 篇）' : '全库替换';/.test(R),
+  'H27 \u2605 按钮文案带作用域（裁决 ③：范围写在按钮上，不靠用户记忆）');
+ok(/rv\.appendChild\(document\.createTextNode\(after\)\);/.test(R)
+  && /const after = replaceInText\(snText, query\.kw, query\.useRe, query\.repl\);/.test(R)
+  && /const snText = sn\.snippet != null/.test(R),
+  'H28 \u2605 逐命中替换预览与写盘共用 replaceInText（预览即所得）、取的是双形状归一后的 snText，且 createTextNode 防注入');
+ok(/id="search-pane-repl"/.test(H) && /id="search-pane-repl-all"/.test(H),
+  'H29 index.html 有替换输入框与替换按钮（#search-pane-repl / #search-pane-repl-all）');
+ok(/\.search-pane-replace \{[\s\S]{0,400}?border-bottom: 1px solid var\(--line\);/.test(C)
+  && /\.snippet-repl \{[\s\S]{0,300}?text-overflow: ellipsis;/.test(C),
+  'H30 替换行与预览行样式在位（零字面色值；窄侧栏单行截断）');
 
 // ==========================================================================
 section('F. 有牙自证（变异锚均为本批新增字符串，无共锚）');
@@ -261,6 +381,35 @@ hasTeeth('G1 #search 零残留（变异：把输入框插回 #side-tools 即红�
 hasTeeth('G5 renderFulltext 零残留（变异：把旧函数插回即红）',
   (s) => jsCodeOnly(s).indexOf('renderFulltext') < 0,
   R, repAll(R, 'function renderList(silent) {', 'function renderFulltext(kw) {}\nfunction renderList(silent) {'));
+hasTeeth('G10 renderNodes 无裸 kw（变异：把 `|| kw` 塞回展开判定 \u2192 真机 renderTree 直接 ReferenceError）',
+  (s) => {
+    const seg = between(s, 'function renderNodes(', '\n}\n');
+    return seg.length > 500 && !/\bkw\b/.test(jsCodeOnly(seg));
+  },
+  R, repAll(R, 'if (node.kind === \'dir\' && expanded.has(node.rel)) {',
+    'if (node.kind === \'dir\' && (expanded.has(node.rel) || kw)) {'));
+hasTeeth('C10 明细双形状（变异：只认旧 snippet 字段 \u2192 新明细渲染成空片段）',
+  (s) => /String\(sn\.before \|\| ''\) \+ String\(sn\.text \|\| ''\) \+ String\(sn\.after \|\| ''\)/.test(s),
+  R, repAll(R, "String(sn.before || '') + String(sn.text || '') + String(sn.after || '')", "''"));
+hasTeeth('H13 替换写盘带 expectMtime（变异：opts 丢掉 \u2192 写闸失效，陈旧结果能盖新内容）',
+  (s) => /expectMtime: Number\(h\.mtime\) \|\| 0/.test(s),
+  R, repAll(R, 'await window.api.writeFile(rel, next, { expectMtime: Number(h.mtime) || 0 })',
+    'await window.api.writeFile(rel, next)'));
+hasTeeth('H14 MTIME_CHANGED 归类（变异：并进泛化失败 \u2192 用户不知道「文件被改过，已跳过」）',
+  (s) => /wr\.error === 'MTIME_CHANGED'/.test(s),
+  R, repAll(R, "if (wr && wr.error === 'MTIME_CHANGED') reasons.push(rel + '：文件已被修改，已跳过');",
+    ''));
+hasTeeth('H16 dirty 闸（变异：删掉提前 return \u2192 用户未保存的改动被静默吞掉）',
+  (s) => /const okSaved = await save\(\); if \(!okSaved\) return;/.test(s),
+  R, repAll(R, 'const okSaved = await save(); if (!okSaved) return;', 'await save();'));
+hasTeeth('H26 弹窗回滚口径（变异：删掉那句 \u2192 用户不知道能不能回滚，破坏性操作就少了最后一道理性）',
+  (s) => /替换后可经版本历史逐个回滚/.test(s),
+  R, repAll(R, "l3.textContent = '替换后可经版本历史逐个回滚（每个文件写入前自动留快照）。';",
+    "l3.textContent = '';"));
+hasTeeth('H27 按钮作用域文案（变异：写死「全库替换」\u2192 范围不可见，回到「靠用户记忆」）',
+  (s) => /p\.all\.textContent = n > 0 \? '全库替换（' \+ n \+ ' 篇）' : '全库替换';/.test(s),
+  R, repAll(R, "p.all.textContent = n > 0 ? '全库替换（' + n + ' 篇）' : '全库替换';",
+    "p.all.textContent = '全库替换';"));
 
 // ==========================================================================
 console.log('\n============================================');
