@@ -4576,7 +4576,9 @@ body[data-theme='mo'] {
 
 /* ==================================================================
    v2.4 r4 品牌名：顶栏左端「Glean · 拾穗」（原名摘抄集，2026-09-21 更名）
-   titleBarStyle=hidden 后顶栏即标题栏，产品名常驻左端（极简：文字标，无 logo 图）
+   titleBarStyle=hidden 后顶栏即标题栏，产品名常驻左端（文字标 + 一枚立体标记，无 logo 图）
+   v3.2 REQ #11：::before 由「8px 纯色圆点」升级为「10px 立体标记（微凸 3D）」——
+     扁平圆点在 18 套主题里都像「一个没加载完的占位点」，缺产品记忆点。
    ================================================================== */
 .brand {
   flex: none;
@@ -4589,13 +4591,33 @@ body[data-theme='mo'] {
   user-select: none;
   white-space: nowrap;
 }
+/* ★ 零字面色值（18 主题红线）：高光/暗部一律由 var(--bg)（表面色）与 var(--text)（墨色）派生 ——
+   本仓没有 color-mix(… white / black …) 的先例，故不引绝对中性色，只用主题 token 混合。
+   ★ 光照方向随主题明暗自动翻转（不是 bug，是这套派生的必然结果，也是它稳定的原因）：
+     浅色主题：--bg 近白 → 左上加亮、右下压暗、外投影在下 → 光自左上来；
+     深色主题：--bg 近黑 → 左上压暗、右上加亮、下沿内侧亮边 → 光自右下来。
+     三段渐变 / 内描边 / 外投影用的是同一对派生色，翻转时三者始终一致，不会「高光与阴影打架」。
+   ★ 尺寸 8 → 10px：10px 才留得出「高光点 + 本体 + 暗部」的层次；8px 下会被浏览器揉成两段。 */
 .brand::before {
   content: '';
   display: inline-block;
-  width: 8px;
-  height: 8px;
+  width: 10px;
+  height: 10px;
   border-radius: 50%;
-  background: var(--accent);
+  /* 第一层 = 高光点（径向，快速衰减）；第二层 = 本体三段渐变（亮端 → accent → 暗端） */
+  background:
+    radial-gradient(circle at 32% 26%,
+      color-mix(in srgb, var(--bg) 80%, transparent) 0%,
+      transparent 58%),
+    linear-gradient(135deg,
+      color-mix(in srgb, var(--accent) 78%, var(--bg)) 0%,
+      var(--accent) 52%,
+      color-mix(in srgb, var(--accent) 82%, var(--text)) 100%);
+  /* 外投影用既有 --shadow（主题自带）；上下内描边一暗一亮 → 微凸 */
+  box-shadow:
+    0 1px 2px var(--shadow),
+    inset 0 1px 1px color-mix(in srgb, var(--bg) 60%, transparent),
+    inset 0 -1px 1px color-mix(in srgb, var(--text) 22%, transparent);
   margin-right: 7px;
   vertical-align: 1px;
 }
