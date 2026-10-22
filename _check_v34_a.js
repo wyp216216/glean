@@ -151,6 +151,88 @@ hasTeeth('G3 变异：overviewTodo 回退成内联聚合 → 聚合单一真源�
   MAIN, repAll(MAIN, 'const ts = statsAgg.todoTaskStats(null, libId, { days: 30 });', 'const ts = null;'));
 
 // ==================================================================
+section('旧账 · 审批卡「影响」行按工具给实话（TOOL_IMPACT_OVERRIDE）');
+// ==================================================================
+// 纯逻辑区抽取：与 _check_v213_toolui.js 同一对标记；标记区内不得引用外部变量。
+//   ★ 变异牙不钉字面量、钉**行为** —— 对变异后的源码重新抽一次 PURE 再跑用例，
+//     防止「改注释 / 改同义实现」把牙弄死（本仓高频自伤源之一）。
+const PB = '/* v2.13_M2.3b_PURE_BEGIN */';
+const PE = '/* v2.13_M2.3b_PURE_END */';
+const PURE_NAMES = ['aiToolRiskMeta', 'aiToolImpactOverride', 'TOOL_IMPACT_OVERRIDE', 'aiToolLibPath', 'aiToolMatchText'];
+function pureOf(src) {
+  const a = src.indexOf(PB);
+  const b = src.indexOf(PE);
+  if (a < 0 || b <= a) return null;
+  try { return new Function(src.slice(a + PB.length, b) + '\nreturn {' + PURE_NAMES.join(', ') + '};')(); }
+  catch (_) { return null; }
+}
+const PURE = pureOf(RENC);
+ok(!!PURE, 'I0 纯逻辑区完整可取（renderer.js 的 v2.13_M2.3b 标记块）');
+if (PURE) {
+  const w = (id, args) => PURE.aiToolRiskMeta('write', args || {}, id);
+  const GEN_W = '会写入本地数据（范围见下方参数）';
+  const GEN_D = '高危：命令 / 目标路径 / 外发域名见下方参数';
+  // ① 本版新工具：说清「建在哪」
+  const cf1 = w('glean.create_folder', { parent: '日记', name: '项目资料' });
+  ok(cf1.impact === '会在库内新建文件夹「日记/项目资料」',
+    'I1 ★ create_folder：影响行说清「建在哪」，不再是含糊的「会写入本地数据」', cf1.impact);
+  ok(w('glean.create_folder', { name: '临时' }).impact === '会在库内新建文件夹「临时」',
+    'I2 parent 缺省 → 只报文件夹名（不拼出「/临时」）');
+  ok(w('glean.create_folder', { parent: '/日记/', name: 'a\\b' }).impact === '会在库内新建文件夹「日记/a/b」',
+    'I3 路径归一：首尾斜杠去掉、反斜杠转正斜杠');
+  ok(w('glean.create_folder', {}).impact === GEN_W,
+    'I4 ★ 拿不到 name → 回落通用文案（绝不编一个空文件夹名）', w('glean.create_folder', {}).impact);
+  // ② 追加日记 / 抽行动项
+  ok(/今天的日记/.test(w('glean.append_diary', { content: 'x' }).impact),
+    'I5 append_diary 未给日期 → 说「今天的日记」');
+  ok(/「2026-10-01」的日记/.test(w('glean.append_diary', { content: 'x', date: '2026-10-01' }).impact),
+    'I6 append_diary 带日期 → 说清是哪一天');
+  ok(/追加 3 条行动项/.test(w('glean.meeting_extract_actions', { rel: 'a.md', items: [1, 2, 3] }).impact),
+    'I7 meeting_extract_actions：条数取自 items 实长（不写死 1 条）');
+  ok(w('glean.meeting_extract_actions', { rel: 'a.md' }).impact === GEN_W,
+    'I8 items 缺失 → 回落通用文案（不编条数）');
+  // ③ danger 档的谎报修正
+  const sb = PURE.aiToolRiskMeta('danger', {}, 'glean.storyboard_generate');
+  ok(sb.impact.indexOf('命令') < 0 && /不改库内任何文档/.test(sb.impact),
+    'I9 ★ danger 通用行「命令 / 目标路径」对 storyboard_generate 是谎报 → 已换成实话', sb.impact);
+  // ④ 未登记的一律原样兜底（防「顺手替别的工具编文案」）
+  ok(w('some.unknown_tool', { kind: 'k' }).impact === GEN_W, 'I10 未登记工具：write 影响行逐字走通用兜底');
+  ok(PURE.aiToolRiskMeta('danger', {}, 'some.unknown_tool').impact === GEN_D,
+    'I11 未登记工具：danger 影响行逐字走通用兜底');
+  ok(PURE.aiToolImpactOverride('', {}) === '' && PURE.aiToolImpactOverride(null, null) === '',
+    'I12 无 toolId（元数据表未落地）→ 空串，绝不按 wire 名反猜');
+  // ⑤ 徽标不被本表污染（纪律①：通用兜底逐字不动）
+  ok(cf1.badge === '写入操作 · 会写入本地数据（范围见下方参数）',
+    'I13 ★ 徽标仍走通用口径（本表只碰「影响」行，字段各管各的）', cf1.badge);
+  // ⑥ 有牙（行为级：对变异源码重抽 PURE 再跑同一用例）
+  const caseCf = (s) => {
+    const p = pureOf(s);
+    return !!p && p.aiToolRiskMeta('write', { parent: '日记', name: '项目资料' }, 'glean.create_folder').impact
+      === '会在库内新建文件夹「日记/项目资料」';
+  };
+  hasTeeth('I1 有牙：write 分支不吃覆盖表 → create_folder 回到含糊文案',
+    caseCf, RENC, repAll(RENC,
+      "impact: aiToolImpactOverride(toolId, args) || '会写入本地数据（范围见下方参数）',",
+      "impact: '会写入本地数据（范围见下方参数）',"));
+  const caseDanger = (s) => {
+    const p = pureOf(s);
+    return !!p && p.aiToolRiskMeta('danger', {}, 'glean.storyboard_generate').impact.indexOf('命令') < 0;
+  };
+  hasTeeth('I9 有牙：danger 分支不吃覆盖表 → storyboard 回到「命令 / 目标路径」',
+    caseDanger, RENC, repAll(RENC,
+      "impact: aiToolImpactOverride(toolId, args) || '高危：命令 / 目标路径 / 外发域名见下方参数',",
+      "impact: '高危：命令 / 目标路径 / 外发域名见下方参数',"));
+  const caseNoName = (s) => {
+    const p = pureOf(s);
+    return !!p && p.aiToolRiskMeta('write', {}, 'glean.create_folder').impact === GEN_W;
+  };
+  hasTeeth('I4 有牙：路径帮手不再判空 → 无 name 也硬编出「（未命名）」',
+    caseNoName, RENC, repAll(RENC,
+      "  if (!n) return '';\n  return p ? (p + '/' + n) : n;",
+      "  if (!n) return '（未命名）';\n  return p ? (p + '/' + n) : n;"));
+}
+
+// ==================================================================
 section('横切红线');
 // ==================================================================
 ok((MAIN.match(/ipcMain\.handle\(/g) || []).length === 33,

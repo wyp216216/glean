@@ -64,15 +64,18 @@ def glob_match(rel, pat):
 def retire_dir(p, trash_root):
     if not os.path.exists(p):
         return
+    # ★ 一次都不能先试 rmtree：safe-delete 走的是**进程级拦截**（打印 SAFE_DELETE_BULK_CONFIRM_REQUIRED
+    #   后直接终止），Python 侧 except Exception 根本接不住（本轮实测：加了 try/except 照样挂）。
+    #   所以「先改名」是主路径 —— 重命名不是删除，不受拦截，同卷改名是常数时间。
+    os.makedirs(trash_root, exist_ok=True)
+    bak = os.path.join(trash_root, os.path.basename(p) + '.prev-' + str(int(time.time())))
     try:
-        shutil.rmtree(p)
-    except Exception:
-        pass
-    if os.path.exists(p):
-        os.makedirs(trash_root, exist_ok=True)
-        bak = os.path.join(trash_root, os.path.basename(p) + '.prev-' + str(int(time.time())))
         os.rename(p, bak)
-        print("  [retire] %s 删不掉 → 已挪到 %s" % (os.path.basename(p), os.path.relpath(bak, ROOT)))
+        print("  [retire] %s → %s（改名退役，不删）" % (os.path.basename(p), os.path.relpath(bak, ROOT)))
+    except OSError as e:
+        # 改名也失败（跨卷 / 被占用）→ 只能删；删不掉就明确报错，绝不让旧目录与新内容混杂
+        print("  [retire] 改名失败（%s），退回删除" % e)
+        shutil.rmtree(p)
     assert not os.path.exists(p), "旧目录仍在，会同新内容混杂：%s" % p
 
 

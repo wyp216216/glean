@@ -57,6 +57,8 @@ const PURE_NAMES = [
   'AI_TOOL_SENSITIVE_KEY_RE', 'aiToolIsSensitiveKey', 'AI_TOOL_HOT_KEY_RE', 'aiToolIsHotKey', 'aiToolMaskValue',
   'aiToolImpactFiles', 'aiToolImpactText', 'aiToolDomainOf',
   'AI_TOOL_RISK_LEVELS', 'aiToolRiskLevel', 'aiToolRiskMeta',
+  // v3.4 旧账：impact 行按工具覆盖（表 + 查询 + 两个纯帮手）
+  'TOOL_IMPACT_OVERRIDE', 'aiToolImpactOverride', 'aiToolLibPath', 'aiToolMatchText',
   'AI_APPROVAL_TIMEOUT_MS', 'aiToolCountdownText',
   'AI_TOOL_DECISIONS', 'aiToolDecisionsFor',
 ];

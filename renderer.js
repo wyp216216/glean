@@ -12733,6 +12733,70 @@ function aiToolBadgeOverride(toolId) {
   return Object.prototype.hasOwnProperty.call(TOOL_RISK_BADGE_OVERRIDE, k)
     ? TOOL_RISK_BADGE_OVERRIDE[k] : '';
 }
+/* —— v3.4 旧账「impact 行通用文案」：按工具给**实话**的影响行 ——
+   为什么另起一张表、不扩 TOOL_RISK_BADGE_OVERRIDE：
+     那张表管的是**徽标**，纪律①钉着「通用兜底一个字节都不许动」；
+     本表只改**「影响」这一行**（approveMetaRow('影响', ...) 的取值），两者互不干扰。
+   登记门槛（与徽标表同款，只登记通用文案**对该工具是谎报 / 含糊到没用**的）：
+     · 通用 write 行「会写入本地数据（范围见下方参数）」对「新建文件夹 / 追加日记」这类
+       **能说出具体对象**的工具 = 让用户在不知道后果的情况下点同意；
+     · 通用 danger 行「命令 / 目标路径 / 外发域名见下方参数」对 storyboard_generate 是**谎报**
+       （它不执行命令、不碰任何路径），必须换掉。
+   纪律：① 取值函数只读 args，拿到不到关键参数就返回 ''（回落通用文案，绝不编）；
+        ② 通用兜底两个字节都不动（_check_v213_toolui.js D3c / D8 逐字钉着）；
+        ③ 未登记的工具原样走兜底。 */
+function aiToolLibPath(parent, name) {
+  const clean = (v) => String(v == null ? '' : v).replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').trim();
+  const p = clean(parent);
+  const n = clean(name);
+  if (!n) return '';
+  return p ? (p + '/' + n) : n;
+}
+function aiToolMatchText(v, max) {
+  const s = String(v == null ? '' : v).replace(/\s+/g, ' ').trim();
+  if (!s) return '';
+  return (s.length > max) ? (s.slice(0, max) + '…') : s;
+}
+const TOOL_IMPACT_OVERRIDE = {
+  // 新建文件夹（v3.4 REQ#2）：说清「建在哪」，而不是「会写入本地数据」
+  'glean.create_folder': (a) => {
+    const p = aiToolLibPath(a.parent, a.name);
+    return p ? ('会在库内新建文件夹「' + p + '」') : '';
+  },
+  // 追加日记：说清「追加到哪天」并重申只追加（用户最怕的是改掉已有内容）
+  'glean.append_diary': (a) => {
+    const d = aiToolMatchText(a.date, 24);
+    return '会向' + (d ? ('「' + d + '」的日记') : '今天的日记') + '末尾追加一段内容（只追加，不改已有段落）';
+  },
+  // 抽行动项：说清「往哪份文档追加几条」
+  'glean.meeting_extract_actions': (a) => {
+    const n = Array.isArray(a.items) ? a.items.length : 0;
+    const rel = aiToolMatchText(a.rel, 60);
+    if (!n || !rel) return '';
+    return '会向会议纪要「' + rel + '」的「待办」小节追加 ' + n + ' 条行动项（只追加，不改既有行）';
+  },
+  // 场景导出：通用 write 行会让人以为改库内文档 —— 明说只写用户选定的那一个文件
+  'glean.scene_export': () => '会把场景配置写入你在保存框里选定的一个 JSON 文件，不改库内文档',
+  // 场景导入：只写本地设置
+  'glean.scene_import': () => '会把场景配置写进本地设置（settings.userScenes），不改库内文档',
+  // 云端条目启用：只写本地信任表（v2.18 M7 起就是「不碰文件」的工具）
+  'cloud.enable_entry': (a) => {
+    const kind = aiToolMatchText(a.kind, 16);
+    const id = aiToolMatchText(a.id, 40);
+    return (kind && id) ? ('只写本地设置（启用 ' + kind + '「' + id + '」），不改任何文档') : '只写本地设置，不改任何文档';
+  },
+  // 分镜生成（danger）：通用 danger 行说「命令 / 目标路径」——本工具不执行命令、不碰路径
+  'glean.storyboard_generate': () => '会联网调用分镜平台把卡片编译成提示词，不改库内任何文档',
+};
+/** 影响行查询：命中返回该工具自己的说法，未命中返回 ''（= 原样走通用文案，绝不返回一个猜的文案） */
+function aiToolImpactOverride(toolId, args) {
+  const k = String(toolId == null ? '' : toolId).trim();
+  if (!k || !Object.prototype.hasOwnProperty.call(TOOL_IMPACT_OVERRIDE, k)) return '';
+  try {
+    const out = TOOL_IMPACT_OVERRIDE[k]((args && typeof args === 'object') ? args : {});
+    return (typeof out === 'string') ? out : '';
+  } catch (_) { return ''; }
+}
 /**
  * 风险级 → UI 展示（§C3：后端 4 级 read/write/network/danger；未知 / 缺级兜底 danger 最严）。
  * @param {string} sideEffect 档位
@@ -12755,8 +12819,9 @@ function aiToolRiskMeta(sideEffect, args, toolId) {
     if (n === null || n <= 0) {
       return {
         level: 'write', tone: 'warn', icon: '⚠',
+        // 徽标维持通用口径（纪律①：通用兜底逐字不动）；只把「影响」行换成该工具的实话（未登记 → 原样兜底）
         badge: '写入操作 · 会写入本地数据（范围见下方参数）',
-        impact: '会写入本地数据（范围见下方参数）',
+        impact: aiToolImpactOverride(toolId, args) || '会写入本地数据（范围见下方参数）',
       };
     }
     return { level: 'write', tone: 'warn', icon: '⚠', badge: '写入操作 · 将修改 ' + nTxt + ' 个文件', impact: '将修改 ' + nTxt + ' 个文件' };
@@ -12779,7 +12844,8 @@ function aiToolRiskMeta(sideEffect, args, toolId) {
   return {
     level: 'danger', tone: 'danger', icon: '⛔',
     badge: override || '危险操作 · 可能删除文件或执行系统命令',
-    impact: '高危：命令 / 目标路径 / 外发域名见下方参数',
+    // danger 的通用影响行说的是「命令 / 目标路径 / 外发域名」——对不执行命令的工具是谎报，登记过的换掉
+    impact: aiToolImpactOverride(toolId, args) || '高危：命令 / 目标路径 / 外发域名见下方参数',
   };
 }
 // —— 审批超时（§C4 / K6：120s，与后端 APPROVAL_TIMEOUT_MS 同值）——

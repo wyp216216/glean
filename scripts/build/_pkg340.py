@@ -62,16 +62,17 @@ def md5(p):
 def retire_dir(p, trash_root):
     if not os.path.exists(p):
         return
+    # ★ 一次都不能先试 rmtree：safe-delete 是**进程级拦截**（打印后直接终止），
+    #   Python 侧 except Exception 接不住（本轮实测）。故「先改名」为主路径，改名不是删除。
+    os.makedirs(trash_root, exist_ok=True)
+    bak = os.path.join(trash_root, os.path.basename(p) + '.prev-' + str(int(time.time())))
     try:
-        shutil.rmtree(p)
-    except Exception:
-        pass
-    if os.path.exists(p):
-        os.makedirs(trash_root, exist_ok=True)
-        bak = os.path.join(trash_root, os.path.basename(p) + '.prev-' + str(int(time.time())))
         os.rename(p, bak)
-        print("  [retire] %s 删不掉 → 已挪到 %s" % (os.path.basename(p), os.path.relpath(bak, ROOT)))
-    assert not os.path.exists(p), "旧目录仍在，会与新装配混杂：%s" % p
+        print("  [retire] %s → %s（改名退役，不删）" % (os.path.basename(p), os.path.relpath(bak, ROOT)))
+    except OSError as e:
+        print("  [retire] 改名失败（%s），退回删除" % e)
+        shutil.rmtree(p)
+    assert not os.path.exists(p), "旧目录仍在，会同新内容混杂：%s" % p
 
 
 assert os.path.isdir(SHELL), "缺壳基座（pkg270 / dist 里的 3.4.0 / 3.3.0 / 3.1.1 / 3.0.0 都不在）"

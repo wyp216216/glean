@@ -273,6 +273,34 @@ function getJson(url) {
   const todoD = await ev("(function(){var p=document.getElementById('todo-pane');return {hidden:!p||p.classList.contains('hidden'), nodes:p?p.querySelectorAll('*').length:0, bar:!!document.querySelector('#todo-pane .todo-bar'), tip:!!document.querySelector('#todo-pane .todo-hint'), txt:(p?(p.innerText||'').slice(0,30):'')}})()");
   ok(todoD && todoD.hidden === false && todoD.bar === true,
     'D9 REQ#8 切到「待办」→ 任务工作台渲染（#todo-pane + .todo-bar，数据源 = SQLite tasks 表）', JSON.stringify(todoD));
+
+  // --- 旧账：审批卡「影响」行按工具给实话（产物里真渲染成什么样）---
+  //   走生产同一条 handleAiToolEvent → approveOpen 路径（先 call 建卡，再 await 开审批层）。
+  //   toolId 靠 aiToolMeta.byId['glean.create_folder'] 定位；catalog 没落地时不硬判（sk 明示原因）。
+  const metaReady = await ev("(function(){try{return !!(typeof aiToolMeta==='object'&&aiToolMeta&&aiToolMeta.byId&&aiToolMeta.byId['glean.create_folder'])}catch(e){return false}})()");
+  if (!metaReady) {
+    sk('D10~D12 审批卡影响行', 'catalog 元数据未落地（aiToolMeta.byId 无 glean.create_folder）→ toolId 无从定位，改由门禁 I1 承担');
+  } else {
+    // ★ 工具卡/审批层只在「一次请求存活期」内可用：aiToolGroups / aiToolCards 由 aiToolResetRound() 建立，
+    //   handleAiToolEvent 见到空索引会**静默 return**（renderer.js:13902）。故先把 AI 面板与轮次索引建起来，
+    //   再照生产顺序发 call → await（与 _probe_v213_toolui.js 同一套准备动作）。
+    await ev("openAiPane(); aiLogEmpty(); aiToolResetRound(); 1");
+    await ev("aiToolAnchor = aiAppendBubble('assistant pending','生成中…'); 1");
+    await sleep(200);
+    await ev("handleAiToolEvent({reqId:'probe34',phase:'call',id:'pcf',name:'create_folder',args:{parent:'日记',name:'探针文件夹'},turn:99}); 1");
+    await ev("handleAiToolEvent({reqId:'probe34',phase:'await',id:'pcf',name:'create_folder',args:{parent:'日记',name:'探针文件夹'},turn:99,policy:{sideEffect:'write',source:'builtin',requiresApproval:true}}); 1");
+    const layOpen = await poll("(function(){var m=document.getElementById('approve-mask');return !!m&&!m.classList.contains('hidden')})()", true, 5000);
+    ok(layOpen === true, 'D10 审批层已打开（create_folder 走写档审批）');
+    const riskTxt = String(await ev("(function(){var e=document.getElementById('approve-risk');return e?e.textContent:''})()") || '');
+    const descTxt = String(await ev("(function(){var e=document.getElementById('approve-desc');return e?e.textContent:''})()") || '');
+    ok(riskTxt.indexOf('会写入本地数据') >= 0,
+      'D11 徽标仍走通用口径（影响行改文案没波及徽标）', JSON.stringify(riskTxt.slice(0, 40)));
+    ok(descTxt.indexOf('会在库内新建文件夹「日记/探针文件夹」') >= 0,
+      'D12 ★ 审批卡「影响」行说清建在哪（TOOL_IMPACT_OVERRIDE 在打包产物里真的生效）',
+      JSON.stringify(descTxt.slice(0, 80)));
+    await ev("(function(){var b=document.querySelector('#approve-box [data-decision=\\\"deny\\\"]');if(b)b.click();return 1})()");
+    await sleep(300);
+  }
   }
 
   console.log('\n打包产物真机双验：pass=' + pass + ' fail=' + fail + ' skip=' + skip);

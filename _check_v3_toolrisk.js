@@ -97,8 +97,20 @@ function approveOpenBlock(src) {
   ok(!!rOv && rOv.level === 'danger' && rOv.icon === '⛔',
     'A2 \u2605\u2605\u2605 档位与图标**不变**（仍是 danger / ⛔ —— 本修只改措辞，不动风险等级）',
     rOv ? JSON.stringify({ level: rOv.level, icon: rOv.icon }) : '');
-  ok(!!rOv && rOv.impact === '高危：命令 / 目标路径 / 外发域名见下方参数',
-    'A3 \u2605\u2605\u2605 「影响」行逐字不变（覆盖只针对徽标这一句，不顺手改别的行）', rOv ? rOv.impact : '');
+  // ★ v3.4 旧账重基线（原 A3「影响行逐字不变」）：
+  //   本轮**刻意**把 danger 的影响行也修了 —— 原文「命令 / 目标路径 / 外发域名见下方参数」
+  //   对 storyboard_generate 是**谎报**（它不执行命令、不碰路径），只修徽标等于把谎报从
+  //   徽标挪到了影响行，用户看到的还是同一句假话。
+  //   判据**改强不减弱**：① 影响行也必须消掉谎报；② 「不顺手改别的行」这条原意改由 A3b 守住
+  //   —— 未登记工具（两参老调用点）的 impact 仍逐字通用。
+  ok(!!rOv && rOv.impact.indexOf('命令') < 0 && rOv.impact.indexOf('目标路径') < 0
+    && /不改库内任何文档/.test(rOv.impact),
+    'A3 \u2605\u2605\u2605 「影响」行同样不再谎报（不含「命令 / 目标路径」，明说不动文档）',
+    rOv ? rOv.impact : '');
+  const rGen = PURE ? PURE.aiToolRiskMeta('danger', { cmd: 'rm -rf /' }) : null;
+  ok(!!rGen && rGen.impact === '高危：命令 / 目标路径 / 外发域名见下方参数',
+    'A3b \u2605\u2605\u2605 未登记工具（两参老调用点）的「影响」行仍逐字通用 —— 覆盖不波及别家',
+    rGen ? rGen.impact : '');
   ok(!!rOv && rOv.badge.indexOf('可能删除文件') < 0 && rOv.badge.indexOf('执行系统命令') < 0,
     'A4 \u2605\u2605\u2605 覆盖文案里**不再**出现「可能删除文件 / 执行系统命令」（这正是要消掉的谎报）',
     rOv ? rOv.badge : '');
