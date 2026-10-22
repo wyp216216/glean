@@ -4156,6 +4156,18 @@ body.reader-clean .doc-toolbar {
    顶级页签条沿用 .sync-tab 视觉；内容区接管滚动（内层云同步面板的 pane 不再吃 flex 链）。 */
 .sync-settings > .settings-page { flex: 1; min-height: 0; overflow-y: auto; }
 .sync-tabs.settings-tabs { margin-bottom: 12px; }
+/* v3.5 #2 设置壳侧栏化：左导航（搜索 + 分组）+ 右内容区，对齐 WorkBuddy 设置形态。
+   全走语义变量（零字面色值）；active 视觉与全局 button.active 同口径（accent 底）。 */
+.settings-shell { display: flex; gap: 14px; height: 66vh; }
+.settings-nav { flex: none; width: 176px; display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+.settings-search { flex: none; width: 100%; box-sizing: border-box; }
+.settings-nav-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+.settings-nav-group { display: flex; flex-direction: column; gap: 2px; }
+.settings-nav-title { font-size: 11px; color: var(--text-dim); padding: 0 10px; }
+.settings-nav-item { display: block; width: 100%; text-align: left; border: none; background: transparent; color: var(--text); font-size: 13px; padding: 7px 10px; border-radius: 8px; cursor: pointer; }
+.settings-nav-item:hover { background: var(--panel); }
+.settings-nav-item.active { background: var(--accent); border: none; color: var(--on-accent); }
+.settings-content { flex: 1; min-height: 0; overflow-y: auto; }
 .hint-link { color: var(--accent); text-decoration: underline; cursor: pointer; }
 .hint-link:hover { text-decoration-thickness: 2px; }
 
@@ -5337,6 +5349,10 @@ body[data-theme='mo'] {
      切换时 #modal-box 总高恒定，消除「Agent 1 行占位 / MCP 108 行」造成的弹窗高度跳变。
      仅在内容超过 70vh 时由 overflow-y:auto 兜底滚动。 ---- */
 .res-panel { display: block; height: 70vh; max-height: 70vh; overflow-y: auto; }
+/* v3.5 #2 嵌入页裁剪（另起追加，不改动上规则本体）：设置壳「专家·技能·MCP」页内嵌 #res-panel 时，
+   70vh 定高让位给 .settings-content 统一滚动（本规则特异性 0-2-0 > 上规则 0-1-0） */
+.settings-content .res-panel { height: auto; max-height: none; }
+.settings-content .theme-wrap { max-height: none; overflow-y: visible; }
 
 /* ---- 页签条（下划线式：选中 = --text 字 + 2px --accent 下划线；未选 = --text-dim）
    ★ sticky 常驻（§D1 L461 原意：页签条在滚动区"外"，内容从它底下穿过）——

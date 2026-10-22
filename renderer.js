@@ -20057,44 +20057,124 @@ function openSyncSettings() {
   return openSettings('sync');
 }
 
-// ===== 统一设置弹窗（v3.5：AI / 云同步 / 云端目录 三页合壳）=====
-//   外部入口收敛：AI 面板顶排 #ai-cfg 改道本壳 AI 页；底栏 #sync-info（无冲突时）改道本壳云同步页；
-//   命令面板 sync-settings 条目与 AI 活动栏「云端目录」项改道本壳；守卫引导（未配置 AI / 图床凭据未配）
-//   分别落 AI 页 / 云同步页。三页体各自抽自独立弹窗时代的 builder
-//   （buildAiConfigBody / buildSyncSettingsBody / buildCloudCatalogBody），内部逻辑零漂移。
-const SETTINGS_PAGES = [
-  { key: 'ai', label: 'AI' },
-  { key: 'sync', label: '云同步' },
-  { key: 'cloud', label: '云端目录' },
+// ===== 统一设置弹窗（v3.5 #2：侧栏导航形态）=====
+//   形态对齐 WorkBuddy 设置：左侧搜索 + 分组导航（通用 / AI / 数据），右侧内容区。
+//   六页体全部复用既有单一真源（零复制）：
+//     主题与外观   → renderThemePanel()（themePanelHost 指向本壳内容区）
+//     场景与模板   → buildScenePanelBody(embedded)（场景胶囊同一份面板体，动作不关壳）
+//     AI 接口      → buildAiConfigBody({ inline:true })（失焦即存）
+//     专家·技能·MCP → #res-panel 节点搬家（appendChild 即移动范式，同 ensureAiResPanel；
+//                    关壳/切页还原原父节点，AI 面板资源页不丢）
+//     云端目录     → buildCloudCatalogBody()
+//     云同步与图床 → buildSyncSettingsBody()
+const SETTINGS_NAV = [
+  { group: '通用', items: [
+    { key: 'appearance', label: '主题与外观', alias: '主题 外观 配色 字体 阅读 背景 theme' },
+    { key: 'scene', label: '场景与模板', alias: '场景 模板 新建 切换 scene' },
+  ]},
+  { group: 'AI', items: [
+    { key: 'ai', label: 'AI 接口', alias: 'ai 接口 模型 服务商 key api' },
+    { key: 'resources', label: '专家 · 技能 · MCP', alias: '专家 技能 agent skill mcp 资源 连接' },
+    { key: 'cloud', label: '云端目录', alias: '云端 目录 信任 cloud' },
+  ]},
+  { group: '数据', items: [
+    { key: 'sync', label: '云同步与图床', alias: '同步 图床 github gitee 代理' },
+  ]},
 ];
+
+// #res-panel 节点搬家的还原点（进入设置「专家·技能·MCP」页时记录原父节点）
+let settingsResPrevParent = null;
+
+function releaseSettingsResPanel() {
+  if (!resPanelEl || !settingsResPrevParent) return;
+  if (resPanelEl.parentElement !== settingsResPrevParent) {
+    settingsResPrevParent.appendChild(resPanelEl); // appendChild 即移动（非克隆），事件监听不丢
+    if (settingsResPrevParent !== aiResPaneEl) resPanelEl.classList.add('hidden');
+  }
+  settingsResPrevParent = null;
+}
+
+async function embedSettingsResPanel(host) {
+  host.textContent = '载入中…';
+  await loadAiAgents();
+  if (!resPanelEl) { host.textContent = 'AI 资源面板结构缺失（#res-panel 未就绪）'; return; }
+  initResPanel();
+  settingsResPrevParent = resPanelEl.parentElement;
+  host.innerHTML = '';
+  host.appendChild(resPanelEl);
+  resPanelEl.classList.remove('hidden');
+  resPanelEl.removeAttribute('hidden');
+  const skillPane = el('res-pane-skill');
+  if (skillPane) buildAiLibBody(skillPane);   // 与 openAiLibManager 同口径：内容原样进 Skill 页签
+  activateResTab(resActiveTab || 'skill');
+}
 
 function openSettings(page) {
   const wrap = document.createElement('div');
-  wrap.className = 'sync-settings'; // D5：骨架定高，切页弹窗尺寸不跳（复用同步面板骨架）
-  const tabBar = document.createElement('div');
-  tabBar.className = 'sync-tabs settings-tabs';
+  wrap.className = 'settings-shell';
+  const nav = document.createElement('div');
+  nav.className = 'settings-nav';
+  const search = document.createElement('input');
+  search.type = 'search';
+  search.className = 'settings-search';
+  search.placeholder = '搜索设置项';
+  search.title = '按名称过滤左侧设置项';
+  nav.appendChild(search);
+  const navBody = document.createElement('div');
+  navBody.className = 'settings-nav-body';
+  nav.appendChild(navBody);
   const content = document.createElement('div');
-  content.className = 'settings-page';
-  wrap.appendChild(tabBar);
+  content.className = 'settings-content';
+  wrap.appendChild(nav);
   wrap.appendChild(content);
 
-  const tabBtns = {};
-  for (const p of SETTINGS_PAGES) {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'sync-tab';
-    b.textContent = p.label;
-    b.addEventListener('click', () => showPage(p.key));
-    tabBtns[p.key] = b;
-    tabBar.appendChild(b);
+  const navBtns = {};
+  for (const g of SETTINGS_NAV) {
+    const gEl = document.createElement('div');
+    gEl.className = 'settings-nav-group';
+    const gt = document.createElement('div');
+    gt.className = 'settings-nav-title';
+    gt.textContent = g.group;
+    gEl.appendChild(gt);
+    for (const it of g.items) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'settings-nav-item';
+      b.textContent = it.label;
+      b.dataset.alias = (it.label + ' ' + (it.alias || '')).toLowerCase();
+      b.addEventListener('click', () => showPage(it.key));
+      navBtns[it.key] = b;
+      gEl.appendChild(b);
+    }
+    navBody.appendChild(gEl);
+  }
+  search.addEventListener('input', () => {
+    const kw = search.value.trim().toLowerCase();
+    for (const k of Object.keys(navBtns)) {
+      navBtns[k].classList.toggle('hidden', !!kw && navBtns[k].dataset.alias.indexOf(kw) < 0);
+    }
+    navBody.querySelectorAll('.settings-nav-group').forEach((gEl) => {
+      gEl.classList.toggle('hidden', gEl.querySelectorAll('.settings-nav-item:not(.hidden)').length === 0);
+    });
+  });
+
+  function markActive(key) {
+    for (const k of Object.keys(navBtns)) navBtns[k].classList.toggle('active', k === key);
   }
 
   function showPage(key) {
-    if (!SETTINGS_PAGES.some((p) => p.key === key)) key = 'sync'; // 非法值回落云同步页
+    if (!navBtns[key]) key = 'appearance'; // 非法值回落首页
     if (key === 'sync' && syncBusy) { toast('同步进行中，请稍候', true); return; }
-    for (const p of SETTINGS_PAGES) tabBtns[p.key].classList.toggle('active', p.key === key);
+    if (key !== 'resources') releaseSettingsResPanel();
+    if (key !== 'appearance') themePanelHost = null;
+    markActive(key);
     content.innerHTML = '';
-    if (key === 'ai') {
+    if (key === 'appearance') {
+      themePanelHost = content;
+      renderThemePanel();
+    } else if (key === 'scene') {
+      buildScenePanelBody(content, { embedded: true, rerender: () => showPage('scene') });
+    } else if (key === 'ai') {
       content.textContent = '载入中…';
       buildAiConfigBody({ inline: true }).then((b) => {
         content.innerHTML = '';
@@ -20102,6 +20182,8 @@ function openSettings(page) {
       }).catch((e) => {
         content.textContent = 'AI 设置载入失败：' + (e && e.message ? e.message : '未知异常');
       });
+    } else if (key === 'resources') {
+      embedSettingsResPanel(content);
     } else if (key === 'cloud') {
       const b = buildCloudCatalogBody();
       content.appendChild(b.wrap);
@@ -20114,7 +20196,12 @@ function openSettings(page) {
   const modal = openModal({
     title: '设置', wide: true, body: wrap, okText: '关闭', cancelText: null,
   });
-  showPage(SETTINGS_PAGES.some((p) => p.key === page) ? page : 'sync');
+  Promise.resolve(modal).then(() => {
+    // 弹层结算 → 还原节点搬家与宿主引用（#modal-body 已被清空）
+    releaseSettingsResPanel();
+    themePanelHost = null;
+  }).catch(() => {});
+  showPage(navBtns[page] ? page : 'appearance');
   return modal;
 }
 
@@ -21165,9 +21252,13 @@ function restoreScene() {
   // 恢复是显式动作：胶囊即时回到「跟随库」实线态即反馈，不再弹六拍 toast
   applyScene(effectiveLibSceneKey(), { silent: true });
 }
-function openScenePanel(anchor) {
+// v3.5 #2：面板体抽 buildScenePanelBody(body, opts) —— 统一设置壳「场景与模板」页嵌入同一份面板体
+//   （embedded=true：动作不关弹层，状态变化后经 opts.rerender 就地重绘）；独立弹窗形态保留为薄包装。
+function buildScenePanelBody(body, opts) {
+  const embedded = !!(opts && opts.embedded);
+  const rerender = (opts && typeof opts.rerender === 'function') ? opts.rerender : null;
+  const closeModalIfStandalone = () => { if (!embedded) closeModal(true); };
   const st = scenePillState();
-  const body = document.createElement('div');
   body.className = 'scene-panel';
   for (const fam of SCENE_FAMILIES) {
     const group = document.createElement('div');
@@ -21199,8 +21290,9 @@ function openScenePanel(anchor) {
       // ★ 走查批次九：内置场景这段（上一轮误改到「自建场景」那段，真正在用的是这里）
       //   预览行改为**常显**：任何 hover 切换（display / visibility）都会让弹窗观感「总在动」。
       row.addEventListener('click', () => {
-        closeModal(true);
+        closeModalIfStandalone();
         applyScene(s.key, { temp: true }); // 面板内选择 = 临时切（T-05）；「设为默认」才写库
+        if (rerender) rerender(); // 嵌入态：●/○ 选中标记就地重绘
       });
       itemWrap.appendChild(row);
       itemWrap.appendChild(preview);
@@ -21234,8 +21326,9 @@ function openScenePanel(anchor) {
     row.appendChild(mark);
     row.appendChild(name);
     row.addEventListener('click', () => {
-      closeModal(true);
+      closeModalIfStandalone();
       applyScene(s.key, { temp: true }); // 与内置同口径：面板内选择 = 临时切
+      if (rerender) rerender(); // 嵌入态：选中标记就地重绘
     });
     const ops = document.createElement('div');
     ops.className = 'scene-item-ops';
@@ -21246,13 +21339,13 @@ function openScenePanel(anchor) {
     btnEdit.title = '重命名这个自建场景';
     btnEdit.addEventListener('click', (e) => {
       e.stopPropagation();
-      closeModal(true);
+      closeModalIfStandalone();
       openModal({ title: '重命名场景', message: '只改显示名（key 不变，库引用不会断）', input: true, value: s.label, okText: '保存' })
         .then((v) => {
           if (v == null) return;
           const r = updateUserScene(s.key, { label: v });
           toast(r.ok ? '已重命名' : r.message, !r.ok);
-          if (r.ok) { applyScene(effectiveLibSceneKey(), { silent: true }); renderActivityRail(); }
+          if (r.ok) { applyScene(effectiveLibSceneKey(), { silent: true }); renderActivityRail(); if (rerender) rerender(); }
         });
     });
     const btnDel = document.createElement('button');
@@ -21262,7 +21355,7 @@ function openScenePanel(anchor) {
     btnDel.title = '删除这个自建场景（用它的库会回到「日常记录」）';
     btnDel.addEventListener('click', (e) => {
       e.stopPropagation();
-      closeModal(true);
+      closeModalIfStandalone();
       openModal({
         title: '删除场景',
         message: '「' + s.label + '」将被删除；正在使用它的库会回到「日常记录」。你的文档一篇没动。',
@@ -21275,6 +21368,7 @@ function openScenePanel(anchor) {
           + (r.relinked.length ? '，' + r.relinked.length + ' 个库回到「日常记录」' : ''));
         applyScene(effectiveLibSceneKey(), { silent: true });
         renderActivityRail();
+        if (rerender) rerender();
       });
     });
     ops.appendChild(btnEdit);
@@ -21323,7 +21417,7 @@ function openScenePanel(anchor) {
   newScene.textContent = '新建场景';
   newScene.title = '自建一个场景（布局默认沿用「日常记录」，之后可在这个面板里切过去）';
   newScene.addEventListener('click', () => {
-    closeModal(true);
+    closeModalIfStandalone();
     openModal({
       title: '新建场景',
       message: '给场景起个名字；布局默认沿用「日常记录」，之后可在这个面板里切过去',
@@ -21334,6 +21428,7 @@ function openScenePanel(anchor) {
       if (!r.ok) { toast(r.message, true); return; }
       toast('已新建场景「' + r.def.label + '」');
       applyScene(r.key, { temp: true }); // 建完当场切过去：用户能立刻看到它长什么样
+      if (rerender) rerender(); // 嵌入态：自建族列表 + 选中标记就地重绘
     });
   });
   actions.appendChild(newScene);
@@ -21344,14 +21439,18 @@ function openScenePanel(anchor) {
   btnExport.className = 'scene-export';
   btnExport.textContent = '导出配置';
   btnExport.title = '把自建场景导出成一个 JSON 文件（会先弹审批卡）';
-  btnExport.addEventListener('click', () => { closeModal(true); runSceneExport(); });
+  btnExport.addEventListener('click', () => { closeModalIfStandalone(); runSceneExport(); });
   actions.appendChild(btnExport);
   const btnImport = document.createElement('button');
   btnImport.type = 'button';
   btnImport.className = 'scene-import';
   btnImport.textContent = '从文件导入';
   btnImport.title = '从 JSON 文件导入自建场景（整份校验通过才写；会先弹审批卡）';
-  btnImport.addEventListener('click', () => { closeModal(true); runSceneImport('file'); });
+  btnImport.addEventListener('click', async () => {
+    closeModalIfStandalone();
+    await runSceneImport('file');
+    if (rerender) rerender(); // 嵌入态：导入可能改自建族列表，就地重绘
+  });
   actions.appendChild(btnImport);
   // v3.0 批 10（REQ-3002）：云端来源的导入入口 —— **来源如实标注**（不藏、不假装已经能用）。
   //   本版云端场景目录服务端未上线：点击会拿到 code='CLOUD_SCENE_UNAVAILABLE'，
@@ -21365,12 +21464,20 @@ function openScenePanel(anchor) {
   btnImportCloud.className = 'scene-import-cloud';
   btnImportCloud.textContent = '从云端导入';
   btnImportCloud.title = '云端场景目录（受 settings.cloudTrust 约束：未受信任的来源一律不下发）';
-  btnImportCloud.addEventListener('click', () => {
-    closeModal(true);
-    runSceneImport('cloud', { sourceId: 'glean_scene_catalog' });
+  btnImportCloud.addEventListener('click', async () => {
+    closeModalIfStandalone();
+    await runSceneImport('cloud', { sourceId: 'glean_scene_catalog' });
+    if (rerender) rerender(); // 嵌入态：导入可能改自建族列表，就地重绘
   });
   actions.appendChild(btnImportCloud);
   body.appendChild(actions);
+  return body;
+}
+
+// v3.5 #2：独立弹窗形态保留（场景胶囊入口 21144 / 命令面板等仍走这里）
+function openScenePanel(anchor) {
+  const body = document.createElement('div');
+  buildScenePanelBody(body, null);
   // v3.2 REQ #5：S(400) → M(600)。原档位没传 size，落 .modal--s，七个动作按钮挤在 400px 里竖排。
   //   ★ 不写死 .scene-panel 宽度：宽度真源只有弹窗档位（styles.css 三档），面板自适应。
   openModal({ title: '切换场景', message: '选择场景：布局与默认项会变，你的文档一篇没动。', body: body, hideOk: true, cancelText: '关闭', size: 'm' });

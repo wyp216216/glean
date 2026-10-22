@@ -47,7 +47,7 @@ function hasTeeth(name, fn, file, mutation) {
 hasTeeth('W1 弹窗内两处预览行都常显（内置 + 自建），全仓无第三处',
   (s) => {
     const made = (s.match(/scene-item-preview/g) || []).length;
-    const seg = between(s, 'function openScenePanel(', 'async function runSceneExport');
+    const seg = between(s, 'function buildScenePanelBody(', 'async function runSceneExport');
     return made === 2
       && (seg.match(/mouseenter/g) || []).length === 0
       && (seg.match(/mouseleave/g) || []).length === 0
