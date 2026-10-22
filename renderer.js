@@ -20194,7 +20194,8 @@ function openSettings(page) {
   }
 
   const modal = openModal({
-    title: '设置', wide: true, body: wrap, okText: '关闭', cancelText: null,
+    // v3.5 走查②（真机反馈「太窄了」）：wide=560 装不下侧栏导航+内容区双栏 → 升 L 档（800px，styles.css:4629）。
+    title: '设置', size: 'l', body: wrap, okText: '关闭', cancelText: null,
   });
   Promise.resolve(modal).then(() => {
     // 弹层结算 → 还原节点搬家与宿主引用（#modal-body 已被清空）
@@ -22692,7 +22693,13 @@ function applySideTab() {
   //   四类内容标签（3–6 路）走 enterTypeView（唯一入口）预置 view = key；其余路无额外副作用。
   //   ★ 幂等：view 已对齐时不重复 setView（防 setView↔applyCollapse 递归）。
   switch (settings.sideTab) {
-    case 'docs': // 1 文档：T1 内容，无副作用
+    case 'docs': // 1 文档：T1 内容
+      // v3.5 走查①（真机反馈「切了没反应」）：从类型工作台（日记/摘抄/会议/待办）点回「文档」时，
+      //   view 仍停在类型视图 → 侧栏 pane（#todo-pane 等）与主区都留在工作台，视觉上「标签切了、界面没切」
+      //   （真机复现：rail 高亮 docs 但 tree=hid、todo-pane=VIS）。类型视图与 sideTab='docs' 的错位态
+      //   只能由这条回切路径产生（setView 的对齐保证类型视图必写 sideTab）→ 拉回结构视图。
+      //   与上方 studio 守卫同款：setView 先赋 view 再走链路，二次进入本 case 时 indexOf('tree')<0 直接落空，不递归。
+      if (TYPE_TAB_IDS.indexOf(view) >= 0) setView('tree');
       break;
     case 'search': // 2 全库搜索：上方 isSearch 已收口
       break;
