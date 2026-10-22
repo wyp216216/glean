@@ -594,6 +594,50 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
         },
       });
     }
+    // v3.4 REQ#2：AI 新建文件夹 —— 第四个写入口，与 append_diary 同链（sideEffect 'write' 过审批）。
+    //   ★ 实现在 tools/glean-tools.js 的 createFolder（刻意不进 toolDefs，不暴露给外部 MCP）。
+    //   ★ parent 支持多级且 recursive 建齐；越库 / 非法字符 / 已存在均由实现侧拒绝并回显原因。
+    toolRegistry.register({
+      id: 'glean.create_folder',
+      title: '新建文件夹',
+      displayName: '新建文件夹',
+      summary: '在当前文档库内新建一个文件夹（会写盘，需你确认）',
+      examples: ['在库里建一个「项目资料」文件夹', '在日记目录下建 2026 年的子文件夹'],
+      version: '1.0.0',
+      origin: 'builtin',
+      description: '在 Glean 当前文档库内新建文件夹。parent 是父目录相对路径（缺省为库根，支持多级）；name 是文件夹名称（不能含 \\ / : * ? " < > |）',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          parent: { type: 'string', description: '父目录相对路径，缺省为库根；支持多级（如 "日记/2026"）' },
+          name: { type: 'string', description: '文件夹名称（不含路径分隔符）' },
+        },
+        required: ['name'],
+        additionalProperties: false,
+      },
+      paramsSchema: {
+        type: 'object',
+        properties: {
+          parent: { type: 'string', description: '父目录相对路径，缺省为库根；支持多级（如 "日记/2026"）' },
+          name: { type: 'string', description: '文件夹名称（不含路径分隔符）' },
+        },
+        required: ['name'],
+        additionalProperties: false,
+      },
+      source: 'builtin',
+      serverId: null,
+      sideEffect: 'write',
+      timeoutMs: TOOL_TIMEOUT_MS,
+      handler: async (args) => {
+        const a = args || {};
+        const r = gt.createFolder(a.parent, a.name);
+        if (!r.ok) return { content: [{ type: 'text', text: '失败：' + r.error }] };
+        return {
+          content: [{ type: 'text', text: '已新建文件夹：' + r.rel }],
+          summary: '已新建文件夹 ' + r.rel,
+        };
+      },
+    });
     // v3.0 批 9b-2（REQ-2507）：分镜卡 → 平台提示词的**生成入口**（第三条显式注册）。
     //   ★ sideEffect 'danger'（裁决 B9-6）：联网 + 计费比普通 network 更重 → approvalGate 经
     //     effectiveDecision 把 always / session 强制回退成 once（每次都要点头，既有硬规则，不许绕过）。

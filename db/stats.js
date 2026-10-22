@@ -480,6 +480,75 @@ function todoStats(dbh, libraryId, opts) {
   };
 }
 
+// ============================ ③b todoTaskStats（v3.4 REQ#8 新增） ============================
+
+/**
+ * 任务工作台 tasks 表口径的待办总览聚合（v3.4 REQ#8：待办全部用数据库）。
+ * 与 todoStats（md checkbox 索引口径）并存但**互不替代**：
+ *   - todoStats   → stats:todo-rate 通道（旧 md 口径，随 md 待办退役后仅存档）；
+ *   - todoTaskStats → stats:overview 的 todo 档（新真源 = SQLite tasks 表），
+ *     与任务工作台 / rail 徽标计数同一数据面。
+ * 聚合全部在 SQL 里做（红线 ②），main.js 只编排。
+ *
+ * @returns {{ kpi:object, dailyTrend:object, byPriority:object, meta:object }}
+ */
+function todoTaskStats(dbh, libraryId, opts) {
+  const o = opts || {};
+  const days = Math.max(7, Math.min(120, Number(o.days) || 30));
+  const db = q(dbh);
+  const libWhere = libraryId ? ' WHERE library_id = ?' : '';
+  const libParams = libraryId ? [libraryId] : [];
+
+  // KPI：一条 SQL 出 total / done（tasks 表全量，不设时间窗 —— 与任务工作台「全部」档同口径）
+  const kpiRow = db.get(
+    'SELECT COUNT(*) AS total, SUM(CASE WHEN state = \'done\' THEN 1 ELSE 0 END) AS done'
+    + ' FROM tasks' + libWhere, libParams) || {};
+  const total = Number(kpiRow.total) || 0;
+  const done = Number(kpiRow.done) || 0;
+  const undone = Math.max(0, total - done);
+  const rate = total ? done / total : 0;
+
+  // 过期：未完成且 due_date < 今天（本地时区 todayISO，不进渲染层）
+  const today = todayISO();
+  const overdueRow = db.get(
+    'SELECT COUNT(*) AS c FROM tasks WHERE state <> \'done\' AND due_date IS NOT NULL'
+    + " AND due_date <> '' AND due_date < ?" + (libraryId ? ' AND library_id = ?' : ''),
+    libraryId ? [today, libraryId] : [today]) || {};
+  const overdue = Number(overdueRow.c) || 0;
+
+  // 近 N 天完成趋势：done_at_ms 按**本地日**聚合（date(...,'localtime)，聚合不进渲染层）；
+  //   缺日补 0（空轴不隐藏，与 todoStats 的 daily 同纪律）。
+  const fromDay = dayISO(new Date(Date.now() - (days - 1) * 86400000));
+  const fromMs = new Date(fromDay + 'T00:00:00').getTime();
+  const trendRows = db.all(
+    "SELECT date(done_at_ms / 1000, 'unixepoch', 'localtime') AS day, COUNT(*) AS c"
+    + " FROM tasks WHERE state = 'done' AND done_at_ms IS NOT NULL AND done_at_ms >= ?"
+    + (libraryId ? ' AND library_id = ?' : '') + ' GROUP BY day ORDER BY day',
+    libraryId ? [fromMs, libraryId] : [fromMs]) || [];
+  const trendMap = new Map(trendRows.map((r) => [r.day, Number(r.c) || 0]));
+  const seq = [];
+  for (let i = 0; i < days; i++) seq.push(dayISO(new Date(fromMs + i * 86400000)));
+  const daily = seq.map((d) => trendMap.get(d) || 0);
+  const doneLast30 = daily.reduce((a, v) => a + v, 0);
+
+  // 按优先级分布（全部任务；priority 0低 / 1普通 / 2高 / 3紧急，与渲染层 TASK_PRI_LABELS 同映射）
+  const PRI_LABELS = ['低', '普通', '高', '紧急'];
+  const priRows = db.all(
+    'SELECT priority AS p, COUNT(*) AS c FROM tasks' + libWhere + ' GROUP BY p ORDER BY c DESC',
+    libParams) || [];
+  const byPriority = {
+    xAxis: priRows.map((r) => PRI_LABELS[Number(r.p)] || ('P' + r.p)),
+    series: [{ name: '任务数', type: 'bar', data: priRows.map((r) => Number(r.c) || 0) }],
+  };
+
+  return {
+    kpi: { total, done, undone, rate, overdue, doneLast30 },
+    dailyTrend: { xAxis: seq, series: [{ name: '完成条数', type: 'bar', data: daily }] },
+    byPriority: byPriority,
+    meta: { source: 'tasks-table', from: fromDay, days: days },
+  };
+}
+
 // ============================ ④ streakAndHeatmap ============================
 
 /**
@@ -762,6 +831,7 @@ module.exports = {
   bucketDocuments,
   distribute,
   todoStats,
+  todoTaskStats, // v3.4 REQ#8：任务工作台 tasks 表口径（stats:overview todo 档真源）
   streakAndHeatmap,
   meetingStats,
   // 附加小聚合（非重复维度）

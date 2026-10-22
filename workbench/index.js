@@ -340,6 +340,22 @@ function register(ipcMain, ctx) {
   }
 
   // ==================== workbench:get ====================
+  // v3.4 REQ#8：todo 档计数改查 SQLite tasks 表（当前库口径，与任务工作台同一真源）——
+  //   md checkbox 的扫描口径随「待办全部用数据库」退役；db 不可用 / 无当前库时回落 0。
+  //   computeCount 的 todo 分支保留（纯函数仍被门禁/导出消费），只是本通道不再走它。
+  function taskCountViaDb() {
+    const d = ctx && ctx.db;
+    if (!d || typeof d.get !== 'function') return null;
+    if (typeof d.isAvailable === 'function' && !d.isAvailable()) return null;
+    const lib = ctx.activeLib ? ctx.activeLib() : null;
+    if (!lib || !lib.id) return null;
+    const row = d.get(
+      "SELECT SUM(CASE WHEN state = 'done' THEN 1 ELSE 0 END) AS done, "
+      + "SUM(CASE WHEN state <> 'done' THEN 1 ELSE 0 END) AS open FROM tasks WHERE library_id = ?",
+      [lib.id]);
+    if (!row) return null;
+    return { open: Number(row.open) || 0, done: Number(row.done) || 0 };
+  }
   ipcMain.handle('workbench:get', () => guard(async () => {
     const items = KEYS.map((key) => {
       const p = workbenchPathOf(ctx, key);
@@ -350,6 +366,10 @@ function register(ipcMain, ctx) {
       const insideLib = (p && exists) ? findLibContaining(ctx, p) : null;
       let count;
       try { count = computeCount(key, p); } catch (e) { count = Object.assign({}, EMPTY_COUNT[key]); }
+      if (key === 'todo') {
+        const viaDb = taskCountViaDb();
+        if (viaDb) count = viaDb;
+      }
       return {
         key, label: LABELS[key], path: p, exists, isDir,
         insideLib, fallback: !isBound(ctx, key), count,

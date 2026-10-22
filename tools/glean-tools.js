@@ -584,6 +584,32 @@ function createGleanTools({ activeLib, settings, diag }) {
     return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate());
   }
 
+  // ---------- v3.4 REQ#2：AI 新建文件夹 ----------
+  // ★ 有意不进 toolDefs()：toolDefs 是 MCP 服务端的对外暴露面（mcp-server.js 直接转发），
+  //   写工具挂出去等于外部 MCP 客户端可无审批写盘。本函数只供 ai/index.js 的 GUI 工具注册表
+  //   显式注册（sideEffect:'write' → 每次走审批闸门），不对外开放。
+  function createFolder(parentRel, name) {
+    const lib = activeLib();
+    if (!lib) return { ok: false, error: '未选择文档库' };
+    const v = String(name == null ? '' : name).trim();
+    if (!v || v === '.' || v === '..') return { ok: false, error: '文件夹名称不能为空' };
+    if (/[\\/:*?"<>|]/.test(v)) return { ok: false, error: '名称不能包含 \\ / : * ? " < > | 等字符' };
+    // parentRel 允许多级（如 "日记/2026"），统一成正斜杠相对路径并做逐段越界检查
+    const parent = String(parentRel == null ? '' : parentRel).trim().replace(/\\/g, '/')
+      .replace(/^\/+|\/+$/g, '');
+    if (parent && /(^|\/)\.\.?(\/|$)/.test(parent)) return { ok: false, error: '父路径不合法' };
+    const root = path.resolve(lib.path);
+    const abs = path.resolve(root, parent, v);
+    if (abs !== root && !abs.startsWith(root + path.sep)) return { ok: false, error: '路径越出文档库范围' };
+    if (fs.existsSync(abs)) return { ok: false, error: '同名文件夹已存在：' + (parent ? parent + '/' : '') + v };
+    try {
+      fs.mkdirSync(abs, { recursive: true }); // recursive：父级缺失时一并建齐（AI 场景比 UI 的单级更友好）
+      return { ok: true, rel: (parent ? parent + '/' : '') + v };
+    } catch (err) {
+      return { ok: false, error: (err && err.message) || String(err) };
+    }
+  }
+
   // ---------- MCP 工具集（只读 + 两个只追加写入口：append_diary / meeting_extract_actions，边界见 docs/v2/12 §5.3） ----------
   function toolDefs() {
     return [
@@ -720,7 +746,8 @@ function createGleanTools({ activeLib, settings, diag }) {
 
   // walk / absOf / textResult 留在闭包内，不外露
   // v3.0 批 9c：getCard 外露 —— 门禁要「真读盘取卡 vs 渲染层沙箱取卡」两侧各编译一次逐字节对表
-  return { toolDefs, callTool, listDocs, readDoc, searchDocs, resolveDoc, diaryEntries, ensureDiary, todayISO, findStoryboardCard, getCard };
+  // v3.4 REQ#2：createFolder 外露（仅供 ai/index.js 注册 GUI 工具，不进 MCP toolDefs）
+  return { toolDefs, callTool, listDocs, readDoc, searchDocs, resolveDoc, diaryEntries, ensureDiary, todayISO, findStoryboardCard, getCard, createFolder };
 }
 
 // v3.0 批 8c：行动项纯函数另导出（门禁沙箱实跑同一段源码；也便于别处复用同一口径）

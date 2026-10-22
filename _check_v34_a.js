@@ -1,0 +1,169 @@
+'use strict';
+// _check_v34_a.js —— v3.4.0 需求八条的门禁（A 批：静态锚 + 关键变异牙）
+//   #1 预览态工具条让位系统钮  #2 AI 新建文件夹  #3 列表不展示图片
+//   #4/#5 工作台切换先保存再回首页  #6 任务定时到期系统提醒  #7 内置 agent/skill/MCP 指南预置包
+//   #8 待办全部用数据库（总览三图 / 徽标计数 / 模板 / 空态文案）
+// 判据一律锚「独有整串」；变异走全局替换（split/join），锚不命中 → 变异空转显形为红，不许假绿。
+
+const fs = require('fs');
+const path = require('path');
+const ROOT = __dirname;
+const readSrc = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
+
+let pass = 0, fail = 0;
+const fails = [];
+function ok(cond, label, extra) {
+  if (cond === true) { pass += 1; console.log('  \u2713 ' + label); return; }
+  fail += 1; fails.push(label);
+  console.log('  \u2717 ' + label + (extra ? '  [' + extra + ']' : ''));
+}
+function repAll(s, from, to) { const m = s.split(from).join(to); return m === s ? null : m; }
+function hasTeeth(name, fn, src, mutated) {
+  let pristine = false;
+  try { pristine = fn(src) === true; } catch (_) { pristine = false; }
+  if (mutated == null) { fail += 1; fails.push('[变异空转] ' + name); console.log('  \u2717 [变异空转] ' + name); return; }
+  let mut = false;
+  try { mut = fn(mutated) === true; } catch (_) { mut = false; }
+  if (pristine === true && mut === false) { pass += 1; console.log('  \u2713 有牙：' + name + '  pristine=true mutated=false'); return; }
+  fail += 1; fails.push('有牙红: ' + name);
+  console.log('  \u2717 有牙红：' + name + '  pristine=' + pristine + ' mutated=' + mut);
+}
+function section(t) { console.log('\n---- ' + t + ' ----'); }
+
+const RENC = readSrc('renderer.js');
+const MAIN = readSrc('main.js');
+const CSS = readSrc('styles.css');
+const AIDX = readSrc('ai/index.js');
+const GT = readSrc('tools/glean-tools.js');
+const AG = readSrc('ai/agents.js');
+const TASKS = readSrc('tasks/index.js');
+const WB = readSrc('workbench/index.js');
+const ST = readSrc('db/stats.js');
+const IDXHTML = readSrc('index.html');
+const stripJs = (s) => s; // 本门禁锚全在字符串/正则上，直接原文匹配（与 _check_v219_diag 的 stripJs 语义此处等价）
+
+// ==================================================================
+section('REQ#1 预览态工具条让位 titleBarOverlay');
+// ==================================================================
+ok(/body\.reader-clean \.doc-toolbar \{[\s\S]{0,200}?padding-right: max\(14px, calc\(100vw - env\(titlebar-area-width/.test(CSS),
+  'A1 ★ reader-clean 态 .doc-toolbar 右端 env() 让位（同 #topbar 手法）');
+ok((CSS.match(/env\(titlebar-area-width/g) || []).length >= 3,
+  'A1b 让位规则 ≥3 处（#topbar / #zen-bar / v3.4 .doc-toolbar）');
+hasTeeth('A1 变异：让位 padding 删掉 → 预览态按钮重新落进系统钮带',
+  (s) => /body\.reader-clean \.doc-toolbar \{[\s\S]{0,200}?padding-right: max\(14px, calc\(100vw - env\(titlebar-area-width/.test(s),
+  CSS, repAll(CSS, 'body.reader-clean .doc-toolbar {\n  padding-right: max(14px, calc(100vw - env(titlebar-area-width, 100vw) - env(titlebar-area-x, 0px)));\n}', ''));
+
+// ==================================================================
+section('REQ#2 AI 新建文件夹（create_folder）');
+// ==================================================================
+ok(/function createFolder\(parentRel, name\) \{/.test(GT), 'B1 glean-tools.createFolder 实现存在');
+ok(/★ 有意不进 toolDefs\(\)/.test(GT) && !/"?name: 'create_folder'/.test(GT),
+  'B2 ★ create_folder 刻意不进 toolDefs（MCP 暴露面不含写文件夹）');
+ok(/fs\.mkdirSync\(abs, \{ recursive: true \}\)/.test(GT), 'B3 recursive 建齐父级');
+ok(/path\.resolve\(root, parent, v\)/.test(GT) && /!abs\.startsWith\(root \+ path\.sep\)/.test(GT),
+  'B4 越库防护（absOf 同款 root+sep 判据）');
+ok(/id: 'glean\.create_folder'/.test(AIDX) && /summary: '在当前文档库内新建一个文件夹（会写盘，需你确认）'/.test(AIDX),
+  'B5 ai/index.js 显式注册（GUI 工具注册表）');
+ok(/id: 'glean\.create_folder'[\s\S]{0,1800}?sideEffect: 'write'/.test(AIDX),
+  'B6 ★ sideEffect=write（每次调用过审批闸门；注册段含双 schema，窗口放宽到 1800）');
+ok(/'glean\.create_folder',/.test(RENC), 'B7 渲染层 AI_CHAT_TOOL_IDS 已下发');
+ok(/const AI_NET_TOOL_IDS = \['net\.hot_news', 'net\.fetch_url'\];/.test(RENC),
+  'B8 net 工具拆到独立清单（文件工具与联网开关解耦）');
+hasTeeth('B6 变异：id 改名 → 注册缺失（写工具必须经显式注册 + 审批闸门）',
+  (s) => /id: 'glean\.create_folder'[\s\S]{0,1800}?sideEffect: 'write'/.test(s),
+  AIDX, repAll(AIDX, "id: 'glean.create_folder',", "id: 'glean.create_folder_x',"));
+
+// ==================================================================
+section('REQ#3 列表不展示图片');
+// ==================================================================
+ok(/const shown = items\.filter\(\(it\) => matchesFilters\(it\) && !IMG_EXT_RE\.test\(String\(it\.file \|\| ''\)\)\);/.test(RENC),
+  'C1 ★ renderList shown 过滤 IMG_EXT_RE（列表只出文档）');
+hasTeeth('C1 变异：过滤条件删掉 → 图片回到列表',
+  (s) => /const shown = items\.filter\(\(it\) => matchesFilters\(it\) && !IMG_EXT_RE\.test\(String\(it\.file \|\| ''\)\)\);/.test(s),
+  RENC, repAll(RENC, 'matchesFilters(it) && !IMG_EXT_RE.test(String(it.file || \'\'))', 'matchesFilters(it)'));
+
+// ==================================================================
+section('REQ#4/#5 工作台切换：先保存再回首页');
+// ==================================================================
+ok(/v3\.4 REQ#4\/#5：切到类型工作台（日记\/摘抄\/会议\/待办）前，若有未保存改动先静默保存/.test(RENC)
+  && /TYPE_TAB_IDS\.indexOf\(id\) >= 0 && dirty && currentRel\) \{ await save\(\); \}/.test(RENC),
+  'D1 ★ rail 切类型工作台前脏文档静默保存');
+ok(/else if \(!overviewWant\) \{[\s\S]{0,200}?overviewWant = true;[\s\S]{0,200}?if \(isWritable\(\)\) setMode\('preview'\);/.test(RENC),
+  'D2 ★ 残留态拉回工作台首页（总览接管 + 退可写档）');
+ok(/if \(isWys\(\)\) flushWys\(\);/.test(RENC), 'D3 save 内 flushWys 仍在（防抖窗口不丢键）');
+hasTeeth('D1 变异：切台保存删掉 → 脏文档直接被总览盖掉（用户以为存了）',
+  (s) => /TYPE_TAB_IDS\.indexOf\(id\) >= 0 && dirty && currentRel\) \{ await save\(\); \}/.test(s),
+  RENC, repAll(RENC, 'TYPE_TAB_IDS.indexOf(id) >= 0 && dirty && currentRel) { await save(); }', 'false) { await save(); }'));
+
+// ==================================================================
+section('REQ#6 任务定时到期系统提醒');
+// ==================================================================
+ok(/function scheduleReminders\(\) \{/.test(TASKS), 'E1 tasks 模块内调度器存在');
+ok(/"SELECT id, title, plan_at_ms FROM tasks WHERE state = 'open' AND plan_at_ms IS NOT NULL"/.test(TASKS),
+  'E2 只扫未完成 + 有计划时间的任务');
+ok(/if \(typeof t\.unref === 'function'\) t\.unref\(\);/.test(TASKS), 'E3 timer unref（不阻塞进程退出）');
+ok((TASKS.match(/scheduleReminders\(\);/g) || []).length === 5,
+  'E4 ★ 调用恰 5 处（save 更新/新建 + remove + toggle + 挂载首扫）', 'n=' + (TASKS.match(/scheduleReminders\(\);/g) || []).length);
+ok(/notify: \(title, body\) => \{/.test(MAIN) && /Notification\.isSupported\(\)/.test(MAIN),
+  'E5 main.js 注入 notify（系统 Notification + app:notice 双出口）');
+hasTeeth('E4 变异：toggle 后不重排 → 完成任务到点仍弹提醒（幽灵提醒）',
+  (s) => (s.match(/scheduleReminders\(\);/g) || []).length === 5,
+  TASKS, repAll(TASKS, '    scheduleReminders(); // v3.4 REQ#6：完成任务 → 清其提醒；恢复 → 补排', ''));
+
+// ==================================================================
+section('REQ#7 内置 agent / skill / MCP 指南预置包');
+// ==================================================================
+ok(/const BUILTIN_PACK = \{/.test(AG), 'F1 BUILTIN_PACK 存在');
+ok((AG.match(/agents\/[a-z-]+\.md':/g) || []).length === 4, 'F2 预置 4 个专家');
+ok((AG.match(/skills\/[a-z-]+\/SKILL\.md':/g) || []).length === 3, 'F3 预置 3 个技能');
+ok(/displayName: Glean 工具与 MCP 接入指南/.test(AG) && /mcp-server\.js/.test(AG),
+  'F4 MCP 接入指南内置（含 mcp-server 接法）');
+ok(/if \(fs\.existsSync\(abs\)\) continue;/.test(AG) && /seeded \+= 1;/.test(AG),
+  'F5 scaffold 播种幂等（已存在即跳过，不覆盖用户改动）');
+ok(/return \{ ok: true, exists: true, seeded: seeded \};/.test(AG), 'F6 播种数回传渲染层');
+hasTeeth('F5 变异：播种改成无条件覆盖 → 用户改过的专家被抹掉',
+  (s) => /if \(fs\.existsSync\(abs\)\) continue;/.test(s),
+  AG, repAll(AG, 'if (fs.existsSync(abs)) continue;', 'void 0;'));
+
+// ==================================================================
+section('REQ#8 待办全部用数据库');
+// ==================================================================
+ok(/function todoTaskStats\(dbh, libraryId, opts\) \{/.test(ST), 'G1 db/stats.js todoTaskStats（聚合单一真源）');
+ok(/todoTaskStats,/.test(ST), 'G2 已导出');
+ok(/const ts = statsAgg\.todoTaskStats\(null, libId, \{ days: 30 \}\);/.test(MAIN),
+  'G3 ★ overviewTodo 只编排（聚合经 statsAgg，main 零内联 SQL）');
+ok(/function taskCountViaDb\(\) \{/.test(WB) && /FROM tasks WHERE library_id = \?"/.test(WB),
+  'G4 workbench 待办徽标计数改查 tasks 表');
+ok(/"SELECT SUM\(CASE WHEN state = 'done' THEN 1 ELSE 0 END\) AS done, "/.test(WB),
+  'G5 徽标 SQL 口径（open/done 同源）');
+ok(/key: 'byPriority', title: '按优先级分布'/.test(RENC),
+  'G6 渲染层第三张图换 byPriority（来源文档分布随 md 口径退役）');
+ok(/到「任务工作台」（＋ 新建任务）添加第一条任务/.test(RENC), 'G7 空态文案指到任务工作台');
+{
+  const tplBlock = MAIN.slice(MAIN.indexOf("id: 'todo'"), MAIN.indexOf("id: 'setting-card'"));
+  // 判据钉「预置空 checkbox 行」的数组字面量（'- [ ] ',），引导文案里的「写 `- [ ]` 不会…」是说明文字，不算预置
+  ok(tplBlock.length > 0 && !/'- \[ \] ',/.test(tplBlock) && /任务已全部迁移到数据库/.test(tplBlock),
+    'G8 ★ 待办清单模板不再预置 checkbox（body 改引导页）');
+}
+ok(/任务提醒排程：/.test(TASKS), 'G9 提醒排程有 diag 留痕');
+hasTeeth('G3 变异：overviewTodo 回退成内联聚合 → 聚合单一真源破防',
+  (s) => /const ts = statsAgg\.todoTaskStats\(null, libId, \{ days: 30 \}\);/.test(s),
+  MAIN, repAll(MAIN, 'const ts = statsAgg.todoTaskStats(null, libId, { days: 30 });', 'const ts = null;'));
+
+// ==================================================================
+section('横切红线');
+// ==================================================================
+ok((MAIN.match(/ipcMain\.handle\(/g) || []).length === 33,
+  'H1 main.js ipcMain.handle 计数仍 33（新通道全走模块内 register）');
+// 判据钉**代码行**（行首 const/let/var + require），头注释里的「不 require('electron')」字样不参与
+//   （裸字符串判据会被注释救活 —— 与 _check_v219_diag 同款教训）
+ok((TASKS.match(/(?:^|\n)\s*(?:const|let|var)\s[^\n]*require\('(?:electron|fs)'\)/g) || []).length === 0,
+  'H2 tasks 模块代码零 electron / 零 fs require（ctx 注入红线未破）');
+ok((WB.match(/(?:^|\n)\s*(?:const|let|var)\s[^\n]*require\('electron'\)/g) || []).length === 0,
+  'H3 workbench 模块零 electron require（fs 是本模块既有读写面，不在红线内）');
+
+console.log('\n==================================================');
+console.log('  v3.4.0 A 批门禁：' + pass + ' 通过 / ' + fail + ' 失败');
+if (fail) { console.log('失败明细：'); fails.forEach((f) => console.log('  - ' + f)); }
+console.log('==================================================');
+process.exit(fail ? 1 : 0);

@@ -96,7 +96,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   ok(/function ensureStatsEpoch\(/.test(DBD) && /stats_epoch_day/.test(DBD), '建库即播种 stats_epoch_day（趋势起点）');
 
   // A-P1-6 五个聚合单一真源（§3.6）
-  ['bucketDocuments', 'distribute', 'todoStats', 'streakAndHeatmap', 'meetingStats']
+  ['bucketDocuments', 'distribute', 'todoStats', 'todoTaskStats', 'streakAndHeatmap', 'meetingStats']
     .forEach((f) => ok(new RegExp('function ' + f + '\\(').test(ST), 'db/stats.js 导出聚合函数：' + f + '()'));
   // 口径防漂：stats:* handler 段里不许有内联 SQL
   {
@@ -346,7 +346,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     ok(['dailyWords', 'weeklyDocs', 'heatmap'].every((k) => keys.includes(k)), '日记 3 张：每日字数 / 每周篇数 / 连续记录热力图');
     ok(['topBooks', 'typePie', 'monthlyVolume'].every((k) => keys.includes(k)), '摘抄 3 张：来源书 Top10 / 类型占比 / 近 12 月量');
     ok(['weeklyFrequency', 'closureTrend', 'typeDist'].every((k) => keys.includes(k)), '会议 3 张：周频次 / 闭环率 / 类型分布');
-    ok(['rateRing', 'dailyTrend', 'bySourceDocOpen'].every((k) => keys.includes(k)), '待办 3 张：完成率 / 日趋势 / 来源文档分布');
+    // v3.4 REQ#8 重基线：第三张图由「按来源文档分布」（md 口径）改为「按优先级分布」（tasks 表口径）
+    ok(['rateRing', 'dailyTrend', 'byPriority'].every((k) => keys.includes(k)), '待办 3 张：完成率 / 日趋势 / 按优先级分布（v3.4 REQ#8）');
     ok(/topBooks[\s\S]{0,90}?kind: 'hbar'/.test(ovc),
       '★ 来源书 Top10 走横向条形（§E6 硬规则：来源书 >5 类、含 <5% 扇区 → 明确不用饼图）');
     ok((ovc.match(/ranges:/g) || []).length >= 5 && (ovc.match(/def: /g) || []).length >= 5,
@@ -1457,17 +1458,35 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   ok(ovMeet.charts.typeDist.series[0].type === 'pie', '会议内部分类成图（走标签，不复用 doc_type）');
   ok(ovMeet.charts.topPeople.xAxis[0] === '张三', '参与人 Top 排序');
 
+  // v3.4 REQ#8 重基线：待办总览数据源 = tasks 表（SQLite 真源），md checkbox 不再承载待办。
+  //   播种 5 条（2 完成：今天 1 + 昨天 1；3 未完成：1 普通 + 1 过期 + 1 紧急）→ 按新口径断言。
+  const p2v29 = (n) => String(n).padStart(2, '0');
+  const dayOfv29 = (d) => d.getFullYear() + '-' + p2v29(d.getMonth() + 1) + '-' + p2v29(d.getDate());
+  const today0v29 = new Date().setHours(0, 0, 0, 0);
+  const yesterdayDayv29 = dayOfv29(new Date(today0v29 - 86400000));
+  dbLayer.run("INSERT INTO tasks(library_id,title,state,priority,created_at_ms,updated_at_ms,done_at_ms) VALUES('lib-t','播种甲','done',1,?,?,?)", [today0v29, today0v29, today0v29 + 3600000]);
+  dbLayer.run("INSERT INTO tasks(library_id,title,state,priority,created_at_ms,updated_at_ms,done_at_ms) VALUES('lib-t','播种乙','done',2,?,?,?)", [today0v29, today0v29, today0v29 - 86400000]);
+  dbLayer.run("INSERT INTO tasks(library_id,title,state,priority,created_at_ms,updated_at_ms) VALUES('lib-t','播种丙','open',1,?,?)", [today0v29, today0v29]);
+  dbLayer.run("INSERT INTO tasks(library_id,title,state,priority,created_at_ms,updated_at_ms,due_date) VALUES('lib-t','播种丁','open',1,?,?,?)", [today0v29, today0v29, yesterdayDayv29]);
+  dbLayer.run("INSERT INTO tasks(library_id,title,state,priority,created_at_ms,updated_at_ms) VALUES('lib-t','播种戊','open',3,?,?)", [today0v29, today0v29]);
+
   const ovTodo = await call('stats:overview', { libraryId: 'lib-t', type: 'todo' });
   ok(ovTodo.ok === true && ovTodo.type === 'todo'
-    && ovTodo.summaries.find((s) => s.key === 'total').value === 7,
-    '★ 待办总数 = 7（收录全部 scope，会议待办不丢）',
+    && ovTodo.summaries.find((s) => s.key === 'total').value === 5,
+    '★ 任务总数 = 5（v3.4 REQ#8 起真源 = tasks 表，md checkbox 不再承载待办）',
     JSON.stringify(ovTodo.summaries.map((s) => s.key + '=' + s.value)));
-  ok(Math.abs(ovTodo.summaries.find((s) => s.key === 'rate').value - 1 / 7) < 1e-9, '完成率 = 1/7');
-  ok(ovTodo.charts.rateRing.series[0].data[0].name === '已完成', '完成率环形图数据齐备');
-  ok(ovTodo.charts.dailyTrend.series.length === 2 && ovTodo.charts.dailyTrend.series[1].name === '累计完成',
-    'dailyTrend 双系列（净额 + 累计，累计由主进程 clamp）');
-  ok(ovTodo.charts.bySourceDoc.xAxis.length >= 1 && ovTodo.charts.bySourceDocOpen.series[0].name === '未完成',
-    '按来源文档分布：§3.6 口径（全部）与 E6 口径（未完成）都给出');
+  ok(Math.abs(ovTodo.summaries.find((s) => s.key === 'rate').value - 2 / 5) < 1e-9, '完成率 = 2/5');
+  ok(ovTodo.summaries.find((s) => s.key === 'openCount').value === 3, '未完成 = 3');
+  ok(ovTodo.summaries.find((s) => s.key === 'overdue').value === 1, '已过期 = 1（due_date < 今天且未完成）');
+  ok(ovTodo.summaries.find((s) => s.key === 'doneLast30').value === 2, '近 30 天完成 = 2（done_at_ms 聚合）');
+  ok(ovTodo.charts.rateRing.series[0].data[0].name === '已完成' && ovTodo.charts.rateRing.series[0].data[0].value === 2,
+    '完成率环形图数据齐备（已完成 = 2）');
+  ok(ovTodo.charts.dailyTrend.xAxis.length === 30 && ovTodo.charts.dailyTrend.series[0].data.length === 30
+    && ovTodo.charts.dailyTrend.series[0].data[29] === 1,
+    'dailyTrend 30 天轴 + 今天完成 = 1（v3.4 起单系列「完成条数」，旧双系列随 md 净额口径退役）');
+  ok(ovTodo.charts.byPriority.xAxis.length >= 2 && ovTodo.charts.byPriority.xAxis.includes('紧急'),
+    '按优先级分布成图（v3.4 REQ#8：「按来源文档分布」随 md 口径退役）');
+  ok(ovTodo.meta.source === 'tasks-table', 'meta 回传数据源口径');
 
   const ws = await call('stats:words-series', { libraryId: 'lib-t', dim: 'day', docType: 'diary', from: D3, to: T });
   ok(ws.ok === true && ws.xAxis.length === 4 && ws.series.length === 2, 'stats:words-series 出参 = 轴 + 双系列', JSON.stringify(ws.xAxis));

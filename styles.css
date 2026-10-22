@@ -4039,6 +4039,13 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* 阅读态零 chrome 下把工具条压薄一点（不抢正文注意力，但仍可达 —— 需求 #9 的硬要求） */
 body.reader-clean .doc-toolbar { padding: 4px 14px 0; opacity: .72; }
 body.reader-clean .doc-toolbar:hover { opacity: 1; }
+/* v3.4 REQ#1：阅读态（预览/Markdown）下顶栏整条折叠，本工具条上移到窗口第一行，
+   右端恰好落进系统 titleBarOverlay 的 40px 按钮带（最小化/最大化/关闭）——系统钮绘制在
+   网页之上且命中优先，网页 z-index 压不过。与 #topbar 同款 env() 让位手法，把工具条
+   右端从系统三钮下方挪开；非 Electron 环境 env() 回落 100vw/0 → 仍是 14px，零副作用。 */
+body.reader-clean .doc-toolbar {
+  padding-right: max(14px, calc(100vw - env(titlebar-area-width, 100vw) - env(titlebar-area-x, 0px)));
+}
 
 /* ---- B8 阅读/编辑分段滑块（§15.4，修正 #7：thumb 用 var(--bg) 非白色）---- */
 .mode-seg {

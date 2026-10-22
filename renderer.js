@@ -8064,13 +8064,14 @@ const OV_CHARTS = {
       note: '按会议文档标签关键词归类（周会 / 项目 / 评审 / 其他）' },
   ],
   todo: [
-    { key: 'rateRing', title: '待办完成率', kind: 'ring2', empty: '还没有待办',
-      note: '已完成 ÷ 全部待办（收取全部 scope）' },
+    { key: 'rateRing', title: '待办完成率', kind: 'ring2', empty: '还没有任务',
+      note: '已完成 ÷ 全部任务（SQLite tasks 表，与任务工作台同一真源）' },
     { key: 'dailyTrend', title: '近 30 天完成趋势', kind: 'bar', empty: '还没有完成记录',
-      note: '按日聚合当天被勾完成的条数（自建库之日起记录）',
+      note: '按日聚合当天被勾完成的任务数（v3.4 起数据源为 tasks 表）',
       ranges: [{ l: '近 7 天', n: 7 }, { l: '近 30 天', n: 30 }], def: 30 },
-    { key: 'bySourceDocOpen', title: '按来源文档分布', kind: 'hbar', empty: '还没有未完成的待办',
-      note: '未完成条数 Top 8，标签用文档标题' },
+    // v3.4 REQ#8：「按来源文档分布」随 md checkbox 口径退役（任务不挂文档）→ 按优先级分布
+    { key: 'byPriority', title: '按优先级分布', kind: 'hbar', empty: '还没有任务',
+      note: '全部任务按优先级（低 / 普通 / 高 / 紧急）聚合条数' },
   ],
 };
 // 取数窗口天数：≥ 该类型最大档位，保证范围切片有料（§E5「用已取回的粗粒度序列在渲染层切片」）
@@ -8079,7 +8080,8 @@ const OV_EMPTY_TEXT = {
   diary: '还没有日记。点上方「今天」写第一篇。',
   note: '还没有摘抄。在任意文档写「标签：摘抄笔记」就会出现在这里。',
   meeting: '还没有会议记录。点 ＋ 用「会议记录」模板新建一篇。',
-  todo: '还没有待办。在文档里写 - [ ] 待办项即可。',
+  // v3.4 REQ#8：待办全部用数据库 —— md `- [ ]` 不再承载待办，入口是任务工作台
+  todo: '还没有任务。到「任务工作台」（＋ 新建任务）添加第一条任务。',
 };
 
 // §E3 边界 1/3：接管仅发生在「进入内容类型视图 + 阅读态 + 未主动打开文档 + 非 zen + 非脑图」
@@ -9692,7 +9694,9 @@ function renderList(silent) {
   // v2.18 M1：#doc-peek 浮层与 #list 同一显示集（items + matchesFilters 口径）→ 列表每次重渲都同步浮层，
   //   保证搜索 / 类型胶囊 / 日期过滤等直接调 renderList 的入口也把浮层一起收口（含下方两条 early return 分支）。
   renderDocPeek();
-  const shown = items.filter((it) => matchesFilters(it));
+  // v3.4 REQ#3：列表只展示文档——图片（png/jpg 等只读素材）不再进「列表」视图。
+  //   口径：只过滤 #list；目录树仍展示图片（v3.3 REQ#2 的 file:// 预览链路不受影响）。
+  const shown = items.filter((it) => matchesFilters(it) && !IMG_EXT_RE.test(String(it.file || '')));
   if (!shown.length) {
     const tip = document.createElement('div');
     tip.className = 'empty-tip';
@@ -11315,14 +11319,18 @@ function aiReady() { return !!((!aiCfg.keyRequired || aiCfg.hasKey) && aiCfg.bas
 function aiDirectWriteOn() { return settings.aiDirectWrite === true; }
 // v2.17：联网查资料开关（settings.aiNetTools；默认关）
 function aiNetToolsOn() { return settings.aiNetTools === true; }
-// 下发给主进程的工具清单（只在开关打开时下发；id 见 ai/index.js 的注册名）
+// 下发给主进程的工具清单（id 见 ai/index.js 的注册名）
+// v3.4 REQ#2：库内文件类工具（只读 5 个 + create_folder）恒下发，不再挂在「联网查资料」开关下——
+//   create_folder 是写副作用，主进程审批闸门每次都会弹卡兜底；联网类工具仍由开关控制。
 const AI_CHAT_TOOL_IDS = [
   'glean.list_docs', 'glean.search_notes', 'glean.read_note', 'glean.recent_notes', 'glean.list_diary',
-  'net.hot_news', 'net.fetch_url',
+  'glean.create_folder',
 ];
-// 关着 → 返回 undefined：ai:chat 第 3 参缺省 → 主进程 normalizeRunOpts 关工具 → 与 v2.16 逐字节等价
+const AI_NET_TOOL_IDS = ['net.hot_news', 'net.fetch_url'];
+// 关着联网开关且只要只读/文件工具 → 仍下发（工具面与 v2.16 相比只多了审批兜底的写工具）
 function aiChatOpts() {
-  return aiNetToolsOn() ? { enableTools: true, tools: AI_CHAT_TOOL_IDS.slice() } : undefined;
+  const tools = AI_CHAT_TOOL_IDS.concat(aiNetToolsOn() ? AI_NET_TOOL_IDS : []);
+  return { enableTools: true, tools };
 }
 
 // 作用域：编辑模式且有选区 → 选中文本；否则整篇。
@@ -22329,12 +22337,16 @@ function onRailKeydown(e) {
 }
 if (railEl) railEl.addEventListener('keydown', onRailKeydown);
 
-function onRailTabClick(id) {
+async function onRailTabClick(id) {
   // 点当前标签且面板可见（态③）→ 收起面板（态①）；否则 → 选中该标签并确保面板可见（态③）。
   // 唯一真源仍是 settings.sidebarLevel（sidebarCollapsed 派生量同步双写）。
   if (settings.sideTab === id && sidebarLevelOf() === 0) {
     persist({ sidebarLevel: 1, sidebarCollapsed: false });
   } else {
+    // v3.4 REQ#4/#5：切到类型工作台（日记/摘抄/会议/待办）前，若有未保存改动先静默保存
+    //   （save() 内部会 flushWys 落防抖窗口、失败自带 toast 且 dirty 保留），再执行切换。
+    //   点当前标签（收侧栏）也顺带走这里 —— 多一次幂等保存，无副作用。
+    if (TYPE_TAB_IDS.indexOf(id) >= 0 && dirty && currentRel) { await save(); }
     persist({ sideTab: id, sidebarLevel: 0, sidebarCollapsed: false });
   }
   applyCollapse();
@@ -22441,7 +22453,18 @@ function applySideTab() {
     case 'note': // 4 摘抄笔记
     case 'meeting': // 5 会议周报
     case 'todo': // 6 待办事项
+      // v3.4 REQ#4/#5：切到类型工作台，主区必须落在「工作台首页」（总览页接管），不留上次编辑的文档。
+      //   两处既有成因一起拆：
+      //   ① view 已对齐时原判据直接跳过（用户开过文档后 overviewWant=false，编辑中的文档一直残留）
+      //     → 补「残留态拉回首页」分支；
+      //   ② 总览接管条件含 !isWritable()（ovTakeover），编辑/Markdown 档开着永不接管
+      //     → 拉回前先退到预览档（setMode 内部自调 updateOverview 收口；脏文档已在 onRailTabClick 保存）。
       if (view !== settings.sideTab) enterTypeView(settings.sideTab);
+      else if (!overviewWant) {
+        overviewWant = true;
+        if (isWritable()) setMode('preview');
+        else updateOverview();
+      }
       break;
     case 'recent': // 7 最近：上方 isRecent 已收口
       break;

@@ -258,8 +258,9 @@ function register(ipcMain, ctx) {
         'UPDATE tasks SET title=?, note=?, due_date=?, due_time=?, plan_at_ms=?, recurrence=?, '
         + 'priority=?, tags=?, updated_at_ms=? WHERE id=? AND library_id=?',
         [title, note, dueDate, dueTime, planAtMs, recurrence, priority, tags, now, id, libId]);
-      diag('更新任务 id=' + id + ' title=' + title);
-      return ok({ id: id });
+    diag('更新任务 id=' + id + ' title=' + title);
+    scheduleReminders(); // v3.4 REQ#6：计划时间可能被改 → 重排提醒
+    return ok({ id: id });
     }
     db.run(
       'INSERT INTO tasks(library_id, title, note, state, due_date, due_time, plan_at_ms, recurrence, '
@@ -269,6 +270,7 @@ function register(ipcMain, ctx) {
     const nid = db.get('SELECT last_insert_rowid() AS id');
     const newId = nid ? Number(nid.id) : 0;
     diag('新建任务 id=' + newId + ' title=' + title);
+    scheduleReminders(); // v3.4 REQ#6：新任务可能带计划时间 → 重排提醒
     return ok({ id: newId });
   }));
 
@@ -283,6 +285,7 @@ function register(ipcMain, ctx) {
     if (!row) return fail(E.NOT_FOUND, '任务不存在');
     db.run('DELETE FROM tasks WHERE id = ? AND library_id = ?', [id, libId]);
     diag('删除任务 id=' + id + '（硬删）');
+    scheduleReminders(); // v3.4 REQ#6：清掉已删任务的在途提醒
     return ok({ removed: 1 });
   }));
 
@@ -304,6 +307,7 @@ function register(ipcMain, ctx) {
     const doneAtMs = done ? now : null;
     db.run('UPDATE tasks SET state=?, done_at_ms=?, updated_at_ms=? WHERE id = ? AND library_id = ?',
       [state, doneAtMs, now, id, libId]);
+    scheduleReminders(); // v3.4 REQ#6：完成任务 → 清其提醒；恢复 → 补排
     return ok({ id: id, state: state, doneAtMs: doneAtMs });
   }));
 
@@ -474,6 +478,46 @@ function register(ipcMain, ctx) {
       plans: { threshold: PLAN_CLUSTER_MIN, clusters: planClusters },
     });
   }));
+
+  // ---------- v3.4 REQ#6：任务定时到期提醒（系统联动消息提示） ----------
+  //   调度器只依赖 setTimeout（纯 JS，不破「不 require electron / 不 require fs」红线）；
+  //   通知出口经 ctx.notify（main.js 注入：系统 Notification + 应用内 app:notice toast）。
+  //   口径：只排未来 24h 内到点的未完成任务；远期的随每次任务变更 / 应用重启重扫补排。
+  const REMINDER_WINDOW_MS = 24 * 60 * 60 * 1000;
+  const reminderTimers = new Map(); // taskId → timer
+  function scheduleReminders() {
+    const db = dbOf();
+    if (!db) return;
+    const now = Date.now();
+    let rows = [];
+    try {
+      rows = db.all(
+        "SELECT id, title, plan_at_ms FROM tasks WHERE state = 'open' AND plan_at_ms IS NOT NULL"
+        + ' AND plan_at_ms > ? AND plan_at_ms <= ?', [now, now + REMINDER_WINDOW_MS]) || [];
+    } catch (e) {
+      if (ctx && ctx.diag) ctx.diag('任务提醒扫描失败: ' + (e && e.message));
+      return;
+    }
+    const alive = new Set();
+    for (const r of rows) {
+      const id = Number(r.id);
+      alive.add(id);
+      if (reminderTimers.has(id)) continue; // 已排程的不重复排
+      const delay = Math.max(0, Number(r.plan_at_ms) - now);
+      const t = setTimeout(() => {
+        reminderTimers.delete(id);
+        const title = String(r.title || '').trim() || '（无标题任务）';
+        try { if (ctx && typeof ctx.notify === 'function') ctx.notify('任务提醒', '计划时间已到：' + title); } catch (_) {}
+      }, delay);
+      if (typeof t.unref === 'function') t.unref(); // 不阻塞进程退出
+      reminderTimers.set(id, t);
+    }
+    for (const [id, t] of reminderTimers) { // 已完成 / 已删除的任务：清在途 timer
+      if (!alive.has(id)) { clearTimeout(t); reminderTimers.delete(id); }
+    }
+    if (ctx && ctx.diag) ctx.diag('任务提醒排程：' + alive.size + ' 条（24h 窗口）');
+  }
+  try { scheduleReminders(); } catch (_) {} // 挂载即首扫（dbLayer 已就绪；失败只降级）
 
   diag('任务工作台数据层已挂载（5 通道：list / save / remove / toggle / stats）');
 }

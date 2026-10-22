@@ -15,7 +15,7 @@ if (HEADLESS_MCP || HEADLESS_CLI) {
 //   （剪藏读剪贴板 HTML）却没在这里解构它 → 求值 ctx 时 ReferenceError →
 //   整个 office/ 模块挂载失败（五条通道全缺，真机导出/导入一次都没成功过）。
 //   门禁全用 mock ctx 调 register()，从没执行过 officeCtx() 本身，所以一直是绿的。
-const { app, BrowserWindow, ipcMain, dialog, shell, clipboard, safeStorage, nativeTheme } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, clipboard, safeStorage, nativeTheme, Notification } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
@@ -306,12 +306,14 @@ const TEMPLATES = [
     ].join('\n'),
   },
   {
-    // v2.8 #4：待办清单模板（规范五 §2 数据口径）。
-    // type: 'todo' + 标签行「待办事项」+ defPath「待办」三处一致（类型归档与计数按标签行首词统计）；
-    // 预置两条空 - [ ] 保证「新建即落待完成组」，且待办视图靠扫描行内 checkbox 聚合，不依赖类型。
+    // v2.8 #4：待办清单模板。
+    // v3.4 REQ#8（待办全部用数据库，2026-10-22 若云老师）：md `- [ ]` 不再承载待办
+    //   （任务真源 = SQLite tasks 表，0003 迁移；老 checkbox 不迁移、不进任务工作台、不再被徽标统计）。
+    //   模板保留（TYPE_DEFS.todo 的 tpl 指针不变），body 改为「任务工作台引导」——
+    //   交互收口到任务工作台（＋ 新建任务 / 勾选 / 定时计划 / SWOT 分析），不再预置空 checkbox。
     id: 'todo',
     name: '待办清单',
-    desc: '复选框清单，勾完自动进已完成组',
+    desc: '任务统一在「任务工作台」管理，本模板是引导页',
     icon: '☑',
     type: 'todo',
     scene: 'project', // v3.0 批 3（H6）：场景模板集标记（与 SCENE_DEFS[].templateSet 同源）
@@ -322,10 +324,15 @@ const TEMPLATES = [
       '',
       '**日期：** {{date}}',
       '',
-      '## 待办',
+      '## 任务工作台',
       '',
-      '- [ ] ',
-      '- [ ] ',
+      '任务已全部迁移到数据库，请在侧栏「待办事项」工作台里管理：',
+      '',
+      '- **＋ 新建任务**：标题 / 到期日 / 定时提醒 / 优先级 / 重复规则',
+      '- **勾选完成**：完成后自动进「已完成」组，并计入完成趋势',
+      '- **定时计划**：到点后系统会弹通知提醒',
+      '',
+      '本页只作引导与备注用，在这里写 `- [ ]` 不会进入任务工作台。',
       '',
       '## 备注',
       '',
@@ -1181,6 +1188,7 @@ function bootstrap() {
       findLib,
       settings,      // 读 workbenchPaths / typePaths / libraries
       saveSettings,  // workbench:set 落盘（同一函数，避免第二套持久化）
+      db: dbLayer,   // v3.4 REQ#8：待办徽标计数改 SQLite tasks 表（workbench:get 的 todo 档）
       dialog,        // workbench:pick 原生目录选择器
       shell,         // workbench:reveal 原生「定位文件」（v2.19 B6）
       getWindow: () => win,
@@ -2773,22 +2781,21 @@ function bootstrap() {
     };
   }
 
-  // ④ 待办：完成率环 + 日趋势 + 按来源文档分布（**增量**：不动 v2.8 已冻结的勾选链路）
+  // ④ 待办：完成率环 + 日完成趋势 + 按优先级分布
+  //   v3.4 REQ#8（待办全部用数据库）：数据源从 todos 表（md `- [ ]` 的索引）整体切换到
+  //   tasks 表（任务工作台 SQLite，0003 迁移）——与任务工作台 / rail 徽标计数同一真源。
+  //   ★ 聚合全部在 db/stats.js 的 todoTaskStats()（单一真源红线），这里只编排成 overview 出参。
   function overviewTodo(libId, range) {
-    const ts = statsAgg.todoStats(null, libId, { from: range.from, to: range.to });
-    const ex = statsAgg.todoExtras(null, libId, { to: range.to });
+    const ts = statsAgg.todoTaskStats(null, libId, { days: 30 });
     return {
       ok: true,
       type: 'todo',
-      // 《方案》§3.6 ④ 的前 4 项 + 《UI 规范》E4 侧栏摘要要的 3 项，一并给（前端按位取用）
       summaries: [
-        { key: 'total', label: '待办总数', value: ts.kpi.total, unit: '条' },
+        { key: 'total', label: '任务总数', value: ts.kpi.total, unit: '条' },
         { key: 'rate', label: '完成率', value: ts.kpi.rate, unit: '' },
-        { key: 'openCount', label: '未完成', value: ts.kpi.openCount, unit: '条' },
+        { key: 'openCount', label: '未完成', value: ts.kpi.undone, unit: '条' },
         { key: 'overdue', label: '已过期', value: ts.kpi.overdue, unit: '条' },
-        { key: 'doneLast30', label: '近 30 天完成数', value: ex.doneLast30, unit: '条' },
-        { key: 'streakClearDays', label: '连续清空天数', value: ex.streakClearDays, unit: '天' },
-        { key: 'docCount', label: '涉及文档数', value: ex.docCount, unit: '篇' },
+        { key: 'doneLast30', label: '近 30 天完成', value: ts.kpi.doneLast30, unit: '条' },
       ],
       charts: {
         rateRing: {
@@ -2796,12 +2803,11 @@ function bootstrap() {
             data: [{ name: '已完成', value: ts.kpi.done }, { name: '未完成', value: ts.kpi.undone }] }],
           center: { value: ts.kpi.rate, label: '完成率' },
         },
-        dailyTrend: { xAxis: ts.xAxis, series: ts.series },
-        // E6 要「未完成条数」Top 8、§3.6 ④ 是「全部条数」——两口径都给，渲染层选用
-        bySourceDoc: ts.bySourceDoc,
-        bySourceDocOpen: ts.bySourceDocOpen,
+        dailyTrend: ts.dailyTrend,
+        // v3.4 REQ#8：「按来源文档分布」随 md 口径退役（任务不挂文档）→ 按优先级分布
+        byPriority: ts.byPriority,
       },
-      meta: Object.assign({ type: 'todo' }, ts.meta),
+      meta: Object.assign({ type: 'todo', range }, ts.meta),
     };
   }
 
@@ -3209,7 +3215,17 @@ function bootstrap() {
     //   本模块只新增「任务工作台」这个视图的数据源。
     // 挂载失败只降级（任务工作台不可用），绝不阻塞窗口创建与任何文件读写。
     try {
-      require('./tasks/index').register(ipcMain, { activeLib, findLib, diag, db: dbLayer });
+      require('./tasks/index').register(ipcMain, { activeLib, findLib, diag, db: dbLayer,
+        // v3.4 REQ#6：任务定时到期提醒的通知出口 —— 系统 Notification（OS 级弹横幅）+ 应用内
+        //   app:notice（渲染层既有接线 → toast）。两者任一失败只静默降级，绝不抛回调用方。
+        notify: (title, body) => {
+          try {
+            if (Notification.isSupported()) {
+              new Notification({ title: String(title || 'Glean'), body: String(body || '') }).show();
+            }
+          } catch (_) {}
+          try { if (win) win.webContents.send('app:notice', String(body || title || '')); } catch (_) {}
+        } });
       diag('tasks 模块已挂载（5 通道：list / save / remove / toggle / stats）');
     } catch (err) {
       diag('tasks 模块挂载失败（任务工作台不可用）: ' + (err && err.message));

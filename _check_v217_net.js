@@ -213,19 +213,32 @@ ok(H.includes('id="ai-net-tools"'), 'index.html：#ai-net-tools 勾选框存在'
 ok(/if \(aiNetCb\) \{[\s\S]{0,220}?aiNetCb\.addEventListener\('change'/.test(R), 'renderer：change 绑定（带存在性守卫）', '');
 ok(/persist\(\{ aiNetTools: aiNetCb\.checked === true \}\)/.test(R), '勾选即持久化 settings.aiNetTools', '');
 ok(/function aiNetToolsOn\(\) \{ return settings\.aiNetTools === true; \}/.test(R), '默认关（严格 === true）', '');
-ok(/return aiNetToolsOn\(\) \? \{ enableTools: true, tools: AI_CHAT_TOOL_IDS\.slice\(\) \} : undefined;/.test(R), 'aiChatOpts：关着传 undefined（与旧行为等价）', '');
+// v3.4 REQ#2 重基线：aiChatOpts 恒下发（库内只读 5 项 + create_folder 恒开；net 2 项仍由联网开关控制）
+ok(/const tools = AI_CHAT_TOOL_IDS\.concat\(aiNetToolsOn\(\) \? AI_NET_TOOL_IDS : \[\]\);/.test(R)
+  && /return \{ enableTools: true, tools \};/.test(R),
+  'aiChatOpts：文件工具恒下发、net.* 由联网开关拼入（v3.4 REQ#2）', '');
 ok((R.match(/window\.api\.aiChat\(aiBusyReqId, messages, aiChatOpts\(\)\)/g) || []).length === 2, 'runAi 与 runAiNewDoc 两处都下发 opts', '');
 ok(/AI_SYSTEM_NET/.test(R) && /aiNetToolsOn\(\) \? AI_SYSTEM_NET : AI_SYSTEM/.test(R), '联网开 → 换用 AI_SYSTEM_NET（鼓励先调工具）', '');
 ok(/aiNetToolsOn\(\) \? AI_NO_NET_ONLINE : AI_NO_NET/.test(R), '通用问答路径同样分流', '');
 ok(/必须先调用工具取回真实数据/.test(R) && /取不到就明说取不到/.test(R), 'AI_NO_NET_ONLINE 含「先取真实数据 + 取不到就说」', '');
-{
   const m = /const AI_CHAT_TOOL_IDS = \[([\s\S]*?)\];/.exec(R);
   ok(!!m, 'AI_CHAT_TOOL_IDS 存在（单一清单）', '');
   const ids = m ? (m[1].match(/'([^']+)'/g) || []).map((s) => s.replace(/'/g, '')) : [];
-  ok(ids.length === 7, '清单 7 项（库内 5 只读 + net 2）', 'len=' + ids.length);
-  // 对账：每一项都必须能在主进程找到注册源（net.* → net-tools.toolDefs；glean.* → glean-tools / ai/index 显式注册）
+  // v3.4 REQ#2 重基线：清单 6 项（库内 5 只读 + create_folder 写工具，走审批）；net 2 项拆到 AI_NET_TOOL_IDS
+  ok(ids.length === 6, '清单 6 项（库内 5 只读 + create_folder）', 'len=' + ids.length);
+  ok(ids.indexOf('glean.create_folder') >= 0, '清单含 glean.create_folder（v3.4 REQ#2 AI 新建文件夹）', '');
+  ok((R.match(/const AI_NET_TOOL_IDS = \['net\.hot_news', 'net\.fetch_url'\];/) || []).length === 1,
+    'AI_NET_TOOL_IDS 单独成清单（联网 2 项仍由开关控制）', '');
+  // 对账：每一项都必须能在主进程找到注册源（net.* → net-tools.toolDefs；glean.* → glean-tools toolDefs
+  //   或 ai/index.js 显式注册的 id —— v3.4 起含 create_folder / append_diary / meeting_extract_actions 等显式写工具）
   const netNames = defs.map((d) => d.name);
-  const gleanNames = GT.createGleanTools({ activeLib: () => null, settings: null, diag: () => {} }).toolDefs().map((d) => d.name);
+  const AIIDX = readSrc('ai/index.js');
+  const explicitIds = [];
+  const reToolId = /id: '(glean\.[a-z_]+)'/g;
+  let mmTool;
+  while ((mmTool = reToolId.exec(AIIDX)) !== null) explicitIds.push(mmTool[1]);
+  const gleanNames = GT.createGleanTools({ activeLib: () => null, settings: null, diag: () => {} }).toolDefs().map((d) => d.name)
+    .concat(explicitIds.map((x) => x.replace('glean.', '')));
   const missing = ids.filter((id) => {
     const seg = id.split('.');
     if (seg[0] === 'net') return netNames.indexOf(seg[1]) < 0;
@@ -233,8 +246,7 @@ ok(/必须先调用工具取回真实数据/.test(R) && /取不到就明说取�
     return true;
   });
   ok(missing.length === 0, '渲染层清单与主进程注册名逐项对账（防漂移）', missing.length ? '缺=' + missing.join(',') : '');
-  ok(ids.indexOf('glean.append_diary') < 0, '清单不含写操作 append_diary（不加宽写权限）', '');
-}
+  ok(ids.indexOf('glean.append_diary') < 0, '清单不含写操作 append_diary（按需下发，不加宽写权限）', '');
 
 // ---------- F 风险档文案（network 档不得谎报写盘） ----------
 section('F. 审批卡风险文案（network 档）');
@@ -283,9 +295,10 @@ hasTeeth('net 工具注册为 network 级', (s) => {
 //   批 8c 在 renderer 新增了另一处 `{ enableTools: true, tools: [MEET_EXTRACT_TOOL] }`，
 //   原来只测 /enableTools: true/ 的谓词在变异后仍为真 → **牙齿变死**（实测翻红）。
 //   纪律：谓词必须钉「此处独有的字符串」，不能钉任何一处都可能出现的片段。
+//   v3.4 REQ#2 重基线：opts 实现改为 concat 拼装 —— 锚随之换成本处独有的整串。
 hasTeeth('renderer 下发 opts', (s) => /aiChatOpts\(\)/.test(s)
-  && s.indexOf('{ enableTools: true, tools: AI_CHAT_TOOL_IDS.slice() }') >= 0,
-R, R.replace('{ enableTools: true, tools: AI_CHAT_TOOL_IDS.slice() }', 'undefined'));
+  && s.indexOf('const tools = AI_CHAT_TOOL_IDS.concat(aiNetToolsOn() ? AI_NET_TOOL_IDS : []);') >= 0,
+R, R.replace('const tools = AI_CHAT_TOOL_IDS.concat(aiNetToolsOn() ? AI_NET_TOOL_IDS : []);', 'const tools = [];'));
 hasTeeth('联网开关存在', (s) => s.includes('id="ai-net-tools"'), H, H.replace('id="ai-net-tools"', 'id="ai-net-tools-x"'));
 hasTeeth('联网态 system 分流', (s) => /aiNetToolsOn\(\) \? AI_SYSTEM_NET : AI_SYSTEM/.test(s), R, R.replace('aiNetToolsOn() ? AI_SYSTEM_NET : AI_SYSTEM', 'AI_SYSTEM'));
 hasTeeth('离线实跑：单源失败兜底', (s) => /获取失败：/.test(s), NT_SRC, NT_SRC.replace("blocks.push('【' + s.label + '】获取失败：' + r.error);", 'void 0;'));

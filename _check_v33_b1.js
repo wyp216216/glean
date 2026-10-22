@@ -195,8 +195,10 @@ const PKG = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
 const DIAG = readSrc('_check_v219_diag.js');
 ok(/require\('\.\/tasks\/index'\)\.register\(ipcMain,/.test(MAINH),
   'C1 \u2605 main.js 用 require(\'./tasks/index\').register(ipcMain, …) 挂载（IO 单点模块范式）');
-ok(/require\('\.\/tasks\/index'\)\.register\(ipcMain, \{ activeLib, findLib, diag, db: dbLayer \}\)/.test(MAINH),
-  'C1b 注入的四件齐：activeLib / findLib / diag / db（db 就是 db/db.js 薄封装）');
+// v3.4 REQ#6 重基线：register 注入对象换行且追加 notify 出口 —— 四件（activeLib/findLib/diag/db）
+//   仍是前四位逐字保留，追加的 notify 只是通知出口（不参与 IO 读写），判据改判成更强。
+ok(/require\('\.\/tasks\/index'\)\.register\(ipcMain, \{ activeLib, findLib, diag, db: dbLayer,/.test(MAINH),
+  'C1b 注入面四件齐：activeLib / findLib / diag / db（db 就是 db/db.js 薄封装；v3.4 起另注入 notify 出口）');
 {
   const n = (MAINH.match(/ipcMain\.handle\(/g) || []).length;
   ok(n === 33, 'C2 \u2605\u2605 main.js ipcMain.handle 计数仍 33（tasks 走模块内注册，一条都没多加）', 'n=' + n);
@@ -771,7 +773,7 @@ hasTeeth('B8 变异：把 stats 的 GROUP BY 删掉 → 聚合退回渲染层算
   MOD, repAll(MOD, "GROUP BY due_date ORDER BY due_date'", "ORDER BY due_date'"));
 hasTeeth('C1 变异：删掉 main.js 的 tasks 挂载 → 通道注册不上（渲染层全部 reject）',
   (s) => /require\('\.\/tasks\/index'\)\.register\(ipcMain,/.test(stripJs(s)),
-  MAIN, repAll(MAIN, "require('./tasks/index').register(ipcMain, { activeLib, findLib, diag, db: dbLayer });", ''));
+  MAIN, repAll(MAIN, "require('./tasks/index').register(ipcMain, { activeLib, findLib, diag, db: dbLayer,", ''));
 hasTeeth('C3 变异：diag 串写 4 通道 → 与模块活代码计数脱节（_check_v219_diag §A 会红）',
   (s) => /tasks 模块已挂载（5 通道/.test(s),
   MAIN, repAll(MAIN, 'tasks 模块已挂载（5 通道', 'tasks 模块已挂载（4 通道'));
@@ -915,11 +917,13 @@ const TR = teethRunData || {};
   bd.pristineTotal === 3, bd.mutantTotal === 0, JSON.stringify(bd));
 }
 // ★ 红线「handle 计数 33」的牙：多一条裸 ipcMain.handle 就必须红（IO 单点范式破防）
+//   v3.4 REQ#6 拆锚：本牙变异锚与 C1 的删挂载锚曾是同一前缀（共锚审计红）→ 扩到含 notify 注释行
+//   的独有整串（main.js 唯一），两条牙各锚各的。
 hasTeeth('C2 变异：main.js 里多写一条裸 ipcMain.handle → 计数 34（tasks 该走模块内注册，不许加在 main）',
   (s) => (stripJs(s).match(/ipcMain\.handle\(/g) || []).length === 33,
-  MAIN, repAll(MAIN, "      require('./tasks/index').register(ipcMain, { activeLib, findLib, diag, db: dbLayer });",
-    "      require('./tasks/index').register(ipcMain, { activeLib, findLib, diag, db: dbLayer });\n"
-    + "      ipcMain.handle('tasks:extra', () => null);"));
+  MAIN, repAll(MAIN,
+    "require('./tasks/index').register(ipcMain, { activeLib, findLib, diag, db: dbLayer,\n        // v3.4 REQ#6：任务定时到期提醒的通知出口",
+    "require('./tasks/index').register(ipcMain, { activeLib, findLib, diag, db: dbLayer, __extra: null });\n        ipcMain.handle('tasks:extra', () => null); // v3.4 REQ#6：任务定时到期提醒的通知出口"));
 
 // ==========================================================================
 section('H. 分析模型（B1-3）：SWOT 取自 stats / 只画不算 / 口径同屏 / 零字面色值');
