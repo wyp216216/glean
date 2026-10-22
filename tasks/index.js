@@ -484,7 +484,11 @@ function register(ipcMain, ctx) {
   //   通知出口经 ctx.notify（main.js 注入：系统 Notification + 应用内 app:notice toast）。
   //   口径：只排未来 24h 内到点的未完成任务；远期的随每次任务变更 / 应用重启重扫补排。
   const REMINDER_WINDOW_MS = 24 * 60 * 60 * 1000;
-  const reminderTimers = new Map(); // taskId → timer
+  // taskId → { t: timer, at: 计划时刻ms }
+  //   ★ 必须记 at：只按 taskId 去重的话，「把时间从 6 秒后改成 0.6 秒后」会走进
+  //   「已排程 → continue」分支，旧 timer 仍按旧时刻触发、新时刻永远不生效；
+  //   旧 timer 到点后又把自己删掉，新时刻早已过去 → 提醒永久丢失（2026-10-22 真跑现场抓出）。
+  const reminderTimers = new Map();
   function scheduleReminders() {
     const db = dbOf();
     if (!db) return;
@@ -501,19 +505,29 @@ function register(ipcMain, ctx) {
     const alive = new Set();
     for (const r of rows) {
       const id = Number(r.id);
+      const at = Number(r.plan_at_ms);
       alive.add(id);
-      if (reminderTimers.has(id)) continue; // 已排程的不重复排
-      const delay = Math.max(0, Number(r.plan_at_ms) - now);
+      const cur = reminderTimers.get(id);
+      if (cur && cur.at === at) continue; // 计划时刻没变 → 已排程的不重复排
+      if (cur) { clearTimeout(cur.t); reminderTimers.delete(id); } // 时刻改了 → 清旧排新
+      const delay = Math.max(0, at - now);
       const t = setTimeout(() => {
         reminderTimers.delete(id);
-        const title = String(r.title || '').trim() || '（无标题任务）';
+        // 到点瞬间重读：标题可能改过；任务可能已完成 / 已删除（那时不该再弹）
+        let title = String(r.title || '').trim();
+        try {
+          const live = db.get('SELECT title, state FROM tasks WHERE id = ?', [id]);
+          if (!live || String(live.state) !== 'open') return;
+          if (String(live.title || '').trim()) title = String(live.title).trim();
+        } catch (_) {}
+        title = title || '（无标题任务）';
         try { if (ctx && typeof ctx.notify === 'function') ctx.notify('任务提醒', '计划时间已到：' + title); } catch (_) {}
       }, delay);
       if (typeof t.unref === 'function') t.unref(); // 不阻塞进程退出
-      reminderTimers.set(id, t);
+      reminderTimers.set(id, { t: t, at: at });
     }
-    for (const [id, t] of reminderTimers) { // 已完成 / 已删除的任务：清在途 timer
-      if (!alive.has(id)) { clearTimeout(t); reminderTimers.delete(id); }
+    for (const [id, rec] of reminderTimers) { // 已完成 / 已删除的任务：清在途 timer
+      if (!alive.has(id)) { clearTimeout(rec.t); reminderTimers.delete(id); }
     }
     if (ctx && ctx.diag) ctx.diag('任务提醒排程：' + alive.size + ' 条（24h 窗口）');
   }

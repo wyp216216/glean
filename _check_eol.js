@@ -339,7 +339,11 @@ section('E. 哨兵：门禁 readSrc 必须做换行归一（防「未来某天�
   //     状态锚定 mindmapDoc / flush 写盘只认 mindmapDoc.rel / MTIME_CHANGED 不写 / 复选框与格式拦截 / 关窗拦截）。
   //   78 → 79（v3.3 REQ #2 加 _check_v33_rd.js，读 renderer.js 断言多类型阅读：
   //     二进制分流在 isWritable 之前 / isWritable 对 binary 恒 false / renderBinaryCurrent 三路 / 老格式提示 / 样式零字面色值）。
-  ok(rendererChks === 79,
+  //   79 → 80（v3.4 加 _check_v34_a.js，读 renderer.js 断言 REQ#3 列表滤图 / REQ#4#5 切台回首页 /
+  //     REQ#6 app:notice 载荷两种形态的消费分支 / REQ#8 空态文案与三图键名）。
+  //     ★ 补记于 2026-10-22：该门禁加进来时漏改这里（当时全量读数为 116/0 是**误读**，
+  //       eol 那条其实已经红），本轮 v3.4 提醒真跑复跑全量时才暴露 —— 新增门禁务必当场跑 eol。
+  ok(rendererChks === 80,
     'E2 事实记录：切 renderer.js 的门禁总数（用于 E2b 缺口口径）', 'n=' + rendererChks);
 
   // ---- E2b 存量缺口如实记录（**不判红**，避免用「本轮范围」冒充「全仓已达标」）----

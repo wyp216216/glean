@@ -3224,7 +3224,10 @@ function bootstrap() {
               new Notification({ title: String(title || 'Glean'), body: String(body || '') }).show();
             }
           } catch (_) {}
-          try { if (win) win.webContents.send('app:notice', String(body || title || '')); } catch (_) {}
+          // 载荷两种形态并存：裸字符串 = 既有「userData 迁移回退 / 索引降级」等**错误**通知
+          //   （渲染层按 error 样式弹）；{ text, kind } = 本版任务提醒（kind:'info' → 普通 toast）。
+          //   提醒不是报错，不该占 6 秒红条；也不为此新开 preload 通道（invoke 计数 144 是门禁红线）。
+          try { if (win) win.webContents.send('app:notice', { text: String(body || title || ''), kind: 'info' }); } catch (_) {}
         } });
       diag('tasks 模块已挂载（5 通道：list / save / remove / toggle / stats）');
     } catch (err) {

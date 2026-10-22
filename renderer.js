@@ -26265,7 +26265,14 @@ async function openTablePanel() {
     if (usChanged || orphan.changed) persist({ userScenes: settings.userScenes, libraries: orphan.libraries });
   }
   // v2.2 主进程通知（userData 迁移回退等）→ toast
-  try { window.api.onAppNotice((msg) => toast(msg, true)); } catch (_) {}
+  // v3.4 REQ#6：载荷两种形态 —— 裸字符串（既有错误类通知，保持 error 样式 6s）
+  //   与 { text, kind }（任务到点提醒 kind='info' → 普通 toast 3s，提醒不是报错）。
+  try {
+    window.api.onAppNotice((msg) => {
+      if (msg && typeof msg === 'object') toast(String(msg.text || ''), msg.kind === 'error');
+      else toast(msg, true);
+    });
+  } catch (_) {}
   applyTheme();
   applyTypography();
   applyFontSlots();
