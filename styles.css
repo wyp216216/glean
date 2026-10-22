@@ -4152,6 +4152,10 @@ body.reader-clean .doc-toolbar {
 .sync-settings > .sync-readonly-bar { flex: none; }
 .sync-settings > .sync-tabpane { flex: 1; min-height: 0; overflow-y: auto; }
 .sync-settings > .conflict-hint { flex: none; }
+/* v3.5 统一设置壳（AI / 云同步 / 云端目录 三页合壳）：复用 .sync-settings 定高骨架，
+   顶级页签条沿用 .sync-tab 视觉；内容区接管滚动（内层云同步面板的 pane 不再吃 flex 链）。 */
+.sync-settings > .settings-page { flex: 1; min-height: 0; overflow-y: auto; }
+.sync-tabs.settings-tabs { margin-bottom: 12px; }
 .hint-link { color: var(--accent); text-decoration: underline; cursor: pointer; }
 .hint-link:hover { text-decoration-thickness: 2px; }
 

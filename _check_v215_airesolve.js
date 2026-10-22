@@ -69,7 +69,7 @@ function pureOf(src) {
 
 const readyLine = 'function aiReady() { return !!((!aiCfg.keyRequired || aiCfg.hasKey) && aiCfg.baseUrl && aiCfg.model); }';
 const loadRegion = sliceBetween(R, 'async function loadAiProviders() {', PURE_BEGIN);
-const cfgRegion = sliceBetween(R, 'async function openAiConfig() {', 'try {\n  if (window.api && typeof window.api.onAiStream');
+const cfgRegion = sliceBetween(R, 'async function buildAiConfigBody(', 'try {\n  if (window.api && typeof window.api.onAiStream');
 
 console.log('===== v2.15 第 5.1 件门禁：aiReady 消费 keyRequired + 服务商预设下拉 =====');
 
@@ -164,11 +164,11 @@ section('G. 有牙自证（原样 PASS / 变异 FAIL）');
 hasTeeth('aiReady 消费 keyRequired', (s) => s.includes('(!aiCfg.keyRequired || aiCfg.hasKey)'),
   R, R.replace('(!aiCfg.keyRequired || aiCfg.hasKey)', '(aiCfg.hasKey)'));
 hasTeeth('keep 分支不覆盖用户值', (s) => {
-  const cr = sliceBetween(s, 'async function openAiConfig() {', 'try {\n  if (window.api && typeof window.api.onAiStream');
+  const cr = sliceBetween(s, 'async function buildAiConfigBody(', 'try {\n  if (window.api && typeof window.api.onAiStream');
   return cr.includes("dec.action === 'write' || dec.action === 'replace'");
 }, R, R.replace("    if (dec.action === 'write' || dec.action === 'replace') {", '    if (true) {'));
 hasTeeth('模型名只换 placeholder', (s) => {
-  const cr = sliceBetween(s, 'async function openAiConfig() {', 'try {\n  if (window.api && typeof window.api.onAiStream');
+  const cr = sliceBetween(s, 'async function buildAiConfigBody(', 'try {\n  if (window.api && typeof window.api.onAiStream');
   const ap = sliceBetween(cr, 'function applyProvider(id) {', "sel.addEventListener('change'");
   return ap.includes('iModel.placeholder = dec.modelPlaceholder ||') && !/iModel\.value\s*=/.test(ap);
 }, R, R.replace("    iModel.placeholder = dec.modelPlaceholder || 'deepseek-chat';", "    iModel.value = 'deepseek-chat';"));

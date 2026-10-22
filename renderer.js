@@ -10959,7 +10959,7 @@ const CMD_ITEMS = [
   //   下的能力兜底 —— 与既有 CMD_ITEMS 同口径：run 一律转调既有函数，不复制业务逻辑；
   //   不设 needEdit / visible（设了等于换一种方式丢能力），hint 留空（这三条本来就没有快捷键）。
   { id: 'sync-now',      group: '工具', label: '立即同步',           hint: '', alias: '同步 立即同步 云 sync now 上传 备份',   run: () => { onSyncNow(); } },
-  { id: 'sync-settings', group: '工具', label: '云同步与图床设置…',   hint: '', alias: '同步 设置 云 图床 账号 sync settings config', run: () => { openSyncSettings(); } },
+  { id: 'sync-settings', group: '工具', label: '设置…',   hint: '', alias: '设置 同步 图床 AI 云端 云 账号 sync settings config', run: () => { openSyncSettings(); } },
   { id: 'git',           group: '工具', label: '库内 Git 提交 / 推送', hint: '', alias: 'git 提交 推送 版本 commit push',        run: () => { toggleGitPanel(null); } },
 ];
 
@@ -13202,7 +13202,9 @@ function cloudEntryRow(e, kind, onTrust) {
 }
 
 // 「云端目录」弹窗：顶部工具条（同步 / 上次同步 / 来源）+ 三分区（专家 / 技能 / 连接器）
-function openCloudCatalog() {
+// v3.5 入口收敛：面板体抽成 buildCloudCatalogBody()（不自带弹窗）；独立弹窗退役为薄包装，
+//   AI 活动栏「云端目录」项经此落到统一设置壳云端页。
+function buildCloudCatalogBody() {
   const wrap = document.createElement('div');
   wrap.className = 'cloud-wrap';
   const bar = document.createElement('div');
@@ -13402,8 +13404,12 @@ function openCloudCatalog() {
   forgetBtn.addEventListener('click', () => { cloudForgetAll(forgetBtn, paintTrust); });
 
   paint();
-  openModal({ title: '云端目录 · 专家 / 技能 / 连接器', body: wrap, hideOk: true, cancelText: '关闭', wide: true });
-  load();
+  return { wrap, load };
+}
+
+// v3.5：独立「云端目录」弹窗退役为改道包装 —— AI 活动栏「云端目录」项落到统一设置壳云端页。
+function openCloudCatalog() {
+  return openSettings('cloud');
 }
 /* v2.18_M6_CLOUD_END */
 
@@ -14443,7 +14449,10 @@ function aiField(label, inputEl, hint) {
   }
   return d;
 }
-async function openAiConfig() {
+// v3.5 入口收敛：面板体抽成 buildAiConfigBody(opts)（不自带弹窗）；
+//   opts.inline=true（统一设置壳 AI 页）时字段失焦即存；独立弹窗形态退役为薄包装 openAiConfig()。
+async function buildAiConfigBody(opts) {
+  const inline = !!(opts && opts.inline);
   await loadAiConfig();
   const providers = await loadAiProviders(); // 失败 → [] + aiProvidersErr（下方给可读提示，不阻塞其余字段）
 
@@ -14664,22 +14673,24 @@ async function openAiConfig() {
     else { tip.style.color = 'var(--danger)'; tip.textContent = (r && r.error) || '测试失败'; }
   });
 
-  openModal({
-    title: 'AI 设置',
-    message: '支持一切 OpenAI 兼容端点：选一个服务商预设，或手动填 baseURL + 模型名 + ApiKey（本地模型免 Key）。',
-    size: 'l',
-    body: wrap,
-    okText: '保存',
-    onOk: async () => {
+  // v3.5：统一设置壳内（inline）走失焦即存，与云同步页同心智；保存成功同「保存」钮分支语义
+  //   （摘未配置角标 + 清日志），差异只在不打 toast、失败仍走字段级错误标红。
+  if (inline) {
+    const saveInline = async () => {
       const r = await saveNow();
-      if (!r || !r.ok) { toast((r && r.error) || '保存失败', true); return false; }
-      aiLogEmpty();
-      syncAiEntry(); // v2.9 P4-B：配置齐备后摘掉顶栏「未配置」角标
-      toast('AI 设置已保存');
-      return true;
-    },
-  });
+      if (r && r.ok) { aiLogEmpty(); syncAiEntry(); }
+    };
+    iBase.addEventListener('change', saveInline);
+    iModel.addEventListener('change', saveInline);
+    iKey.addEventListener('change', function () { if (iKey.value.trim()) saveInline(); });
+  }
+
+  return { wrap, saveNow };
 }
+
+// v3.5：独立「AI 设置」弹窗退役为改道包装 —— 守卫引导（未配置 AI）与「去 AI 设置」钮
+//   经此落到统一设置壳 AI 页；入口收敛后外部不再有自带弹窗的 AI 设置。
+async function openAiConfig() { return openSettings('ai'); }
 try {
   if (window.api && typeof window.api.onAiStream === 'function') {
     window.api.onAiStream((d) => { if (aiStreamHandler) aiStreamHandler(d); });
@@ -14735,7 +14746,8 @@ aiToolMetaEnsure();
   }
   window.addEventListener('resize', applyAiNarrow);
 }
-el('ai-cfg').addEventListener('click', (e) => { e.stopPropagation(); openAiConfig(); });
+// v3.5 入口收敛：⚙ 不再自带弹窗 —— 改道统一设置壳 AI 页（AI / 云同步 / 云端目录三页合壳）
+el('ai-cfg').addEventListener('click', (e) => { e.stopPropagation(); openSettings('ai'); });
 // v2.15 第 2 件：新会话 —— 清空内存会话历史 + 清空日志区（回到空态提示），不动文档
 // v2.17：先把当前会话结档（本轮起已逐轮落本地历史，此处只切新会话），历史仍可在「⟲ 历史会话」回看
 el('ai-new-chat').addEventListener('click', (e) => {
@@ -18943,7 +18955,7 @@ function renderSyncBar() {
   if (!s || !s.configured || (!s.hasToken && !s.bound)) {
     syncInfoEl.classList.remove('disabled');
     syncTextEl.innerHTML = '云同步未配置';
-    syncInfoEl.title = '点击打开同步与图床设置';
+    syncInfoEl.title = '点击打开设置';
     return;
   }
   // 冲突待处理优先级最高（§3.2 态 6：数据安全，accent 非错误）
@@ -18961,7 +18973,7 @@ function renderSyncBar() {
   const dirtyPart = s.dirtyCount > 0
     ? ' · <span class="num">' + s.dirtyCount + ' 处未同步</span>' : '';
   syncTextEl.innerHTML = '上次同步 ' + t + dirtyPart;
-  syncInfoEl.title = (s.dirtyCount > 0 ? s.dirtyCount + ' 处改动待同步。' : '') + '点击打开同步与图床设置';
+  syncInfoEl.title = (s.dirtyCount > 0 ? s.dirtyCount + ' 处改动待同步。' : '') + '点击打开设置';
 }
 
 // ===== 「立即同步」五态（§3.3）=====
@@ -19131,10 +19143,10 @@ function syncField(labelText, inputAttrs, validateFn) {
   return { wrap, input, err, validateFn };
 }
 
-function openSyncSettings() {
-  if (syncBusy) { toast('同步进行中，请稍候', true); return; }
-  const wrap = document.createElement('div');
-  wrap.className = 'sync-settings'; // D5：骨架定高，切 Tab 弹窗尺寸不跳
+// v3.5 入口收敛：面板体抽成 buildSyncSettingsBody(host)（不自带弹窗、零内部逻辑改动）；
+//   独立弹窗形态退役为薄包装 —— 全部入口改经统一设置壳 openSettings('sync') 进入。
+function buildSyncSettingsBody(host) {
+  const wrap = host;
   let cfg = null;
   let readOnly = false;
   const savers = []; // 失焦即存登记表 [{collect, validate}]
@@ -19143,10 +19155,6 @@ function openSyncSettings() {
   hint.className = 'conflict-hint';
   hint.textContent = '载入中…';
   wrap.appendChild(hint);
-
-  const modal = openModal({
-    title: '同步与图床设置', wide: true, body: wrap, okText: '关闭', cancelText: null,
-  });
 
   (async () => {
     // v2.1 §13.4：SSH 检测随面板打开时的 sync:status 一并返回（本地 spawn --version，毫秒级）
@@ -20040,7 +20048,73 @@ function openSyncSettings() {
   })().catch((e) => {
     hint.textContent = '配置载入失败：' + (e && e.message ? e.message : '未知异常');
   });
+}
 
+// v3.5：独立弹窗形态退役为薄包装 —— 命令面板 / 底栏 / 守卫引导全部改经统一设置壳进入。
+//   syncBusy 守卫保留在此（命令面板与底栏的直达落点），统一壳内切页另有同名守卫。
+function openSyncSettings() {
+  if (syncBusy) { toast('同步进行中，请稍候', true); return; }
+  return openSettings('sync');
+}
+
+// ===== 统一设置弹窗（v3.5：AI / 云同步 / 云端目录 三页合壳）=====
+//   外部入口收敛：AI 面板顶排 #ai-cfg 改道本壳 AI 页；底栏 #sync-info（无冲突时）改道本壳云同步页；
+//   命令面板 sync-settings 条目与 AI 活动栏「云端目录」项改道本壳；守卫引导（未配置 AI / 图床凭据未配）
+//   分别落 AI 页 / 云同步页。三页体各自抽自独立弹窗时代的 builder
+//   （buildAiConfigBody / buildSyncSettingsBody / buildCloudCatalogBody），内部逻辑零漂移。
+const SETTINGS_PAGES = [
+  { key: 'ai', label: 'AI' },
+  { key: 'sync', label: '云同步' },
+  { key: 'cloud', label: '云端目录' },
+];
+
+function openSettings(page) {
+  const wrap = document.createElement('div');
+  wrap.className = 'sync-settings'; // D5：骨架定高，切页弹窗尺寸不跳（复用同步面板骨架）
+  const tabBar = document.createElement('div');
+  tabBar.className = 'sync-tabs settings-tabs';
+  const content = document.createElement('div');
+  content.className = 'settings-page';
+  wrap.appendChild(tabBar);
+  wrap.appendChild(content);
+
+  const tabBtns = {};
+  for (const p of SETTINGS_PAGES) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'sync-tab';
+    b.textContent = p.label;
+    b.addEventListener('click', () => showPage(p.key));
+    tabBtns[p.key] = b;
+    tabBar.appendChild(b);
+  }
+
+  function showPage(key) {
+    if (!SETTINGS_PAGES.some((p) => p.key === key)) key = 'sync'; // 非法值回落云同步页
+    if (key === 'sync' && syncBusy) { toast('同步进行中，请稍候', true); return; }
+    for (const p of SETTINGS_PAGES) tabBtns[p.key].classList.toggle('active', p.key === key);
+    content.innerHTML = '';
+    if (key === 'ai') {
+      content.textContent = '载入中…';
+      buildAiConfigBody({ inline: true }).then((b) => {
+        content.innerHTML = '';
+        content.appendChild(b.wrap);
+      }).catch((e) => {
+        content.textContent = 'AI 设置载入失败：' + (e && e.message ? e.message : '未知异常');
+      });
+    } else if (key === 'cloud') {
+      const b = buildCloudCatalogBody();
+      content.appendChild(b.wrap);
+      b.load();
+    } else {
+      buildSyncSettingsBody(content);
+    }
+  }
+
+  const modal = openModal({
+    title: '设置', wide: true, body: wrap, okText: '关闭', cancelText: null,
+  });
+  showPage(SETTINGS_PAGES.some((p) => p.key === page) ? page : 'sync');
   return modal;
 }
 
@@ -20670,7 +20744,7 @@ async function openImageBrowser(page) {
 syncInfoEl.addEventListener('click', () => {
   if (syncBusy) return; // 进行中不重复开面板（§3.2 态 4）
   if (lastSyncStatus && lastSyncStatus.conflictsPending > 0) { openConflictPanel(null); return; }
-  openSyncSettings();
+  openSettings('sync'); // v3.5 入口收敛：无冲突时改道统一设置壳云同步页
 });
 btnSyncNow.addEventListener('click', (e) => {
   // 阻止冒泡：防 document 级「点空白关菜单」监听误关（v1.5.1 教训）

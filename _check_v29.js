@@ -546,10 +546,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       && /aiBusyTagEl\.classList\.toggle\('hidden', !on\)/.test(R),
       '★ §B3 生成中联动收敛为两处（面板 generating / 头部标签），仍由 setAiBusy 统一驱动');
     // v2.19 B-批1 B4：原「顶栏未配置 title + openAiPane(); openAiConfig()」分支随钮退役 →
-    //   替身钉改判「openAiConfig() 仍存在且被 not-ready 分支/设置入口调达」（未配置引导零损失）。
+    //   替身钉改判「openAiConfig() 仍存在且被 not-ready 分支调达」（未配置引导零损失）。
+    // v3.5 重基线：#ai-cfg ⚙ 改道统一设置壳（openSettings('ai')），openAiConfig() 退役为改道包装
+    //   → 设置入口断言换锚到 openSettings('ai')，not-ready 分支仍钉 openAiConfig()（引导落点不变）。
     ok(/function openAiConfig\(/.test(R) && /if \(!aiReady\(\)\)[^\n]*openAiConfig\(\);/.test(R)
-      && /el\('ai-cfg'\)\.addEventListener\('click'[\s\S]{0,80}?openAiConfig\(\)/.test(R),
-      '★ §B2（B4 替身钉）未配置引导能力仍在（openAiConfig 可达：not-ready 分支 + #ai-cfg 设置入口）');
+      && /el\('ai-cfg'\)\.addEventListener\('click'[\s\S]{0,80}?openSettings\('ai'\)/.test(R),
+      '★ §B2（B4 替身钉）未配置引导能力仍在（not-ready → openAiConfig 改道包装 + #ai-cfg → 统一设置壳 AI 页）');
     ok(/@keyframes ai-breath/.test(CSS) && /opacity:\s*0\.55/.test(CSS)
       && /var\(--motion-breath\)\s*var\(--ease-inout\)/.test(CSS),
       '★ §B3 呼吸动画走 Token（--motion-breath + --ease-inout，波谷 0.55）');
