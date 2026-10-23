@@ -59,6 +59,14 @@ body[data-theme='paper'] {
   --diff-add-bg: rgba(31, 107, 54, 0.14);
   --diff-del: #A83226;
   --diff-del-bg: rgba(168, 50, 38, 0.14);
+
+  /* V3.6 R2（苹果系视觉改版）：语义填充令牌（亮色组默认值）。
+     ★ 定义模式 = color-mix(原始令牌, 百分比)：零新色板，其余 17 套主题自动继承
+     （color-mix 在使用处对当前主题的 --text/--accent 求值）；亮暗只差百分比，
+     暗色 8 套在本块之后的专属覆盖组里改百分比（5/10 → 6/14），不改色板。
+     对比度实测（压 --bg 后其上 --text）：hover 10.24:1 / active 9.90:1 ✓ */
+  --fill-hover: color-mix(in srgb, var(--text) 5%, transparent);
+  --fill-active: color-mix(in srgb, var(--accent) 10%, transparent);
 }
 
 /* 字号行距是用户级设置，走 inline style 挂在 html 上，
@@ -92,6 +100,57 @@ body[data-theme='dark'] {
   --diff-add-bg: rgba(91, 190, 122, 0.18);
   --diff-del: #F08080;
   --diff-del-bg: rgba(240, 128, 128, 0.18);
+}
+
+/* V3.6 R2：语义填充令牌暗色组覆盖（8 套暗色主题成组改百分比，色板零改动）。
+   暗底上 5%/10% 几乎不可辨 → 提到 6%/14%；对比度实测（压 --bg 后其上 --text）：
+   hover 9.76:1 / active 8.93:1 ✓。 */
+body[data-theme='dark'],
+body[data-theme='night'],
+body[data-theme='ink'],
+body[data-theme='songyan'],
+body[data-theme='gongqiang'],
+body[data-theme='dunhuang'],
+body[data-theme='xinghan'],
+body[data-theme='mo'] {
+  --fill-hover: color-mix(in srgb, var(--text) 6%, transparent);
+  --fill-active: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+/* V3.6 R2：端别无亮暗之分的静态令牌（独立 :root，与主题原始层解耦）。
+   字体族不换（Windows 无 SF/PingFang 分发），苹果感由字阶/字重/留白承载。 */
+:root {
+  /* 间距（8px 网格） */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 24px;
+  --sp-6: 32px;
+  /* 圆角三档 + 胶囊（与既有 --shell-radius: 12px 同族，不另起 16px+ 大圆角） */
+  --r-s: 6px;
+  --r-m: 10px;
+  --r-l: 14px;
+  --r-full: 999px;
+  /* 字阶（配合用途配字重；size 与 weight 分开表达） */
+  --fs-meta: 12px;
+  --fs-body: 13px;
+  --fs-title: 15px;
+  --fs-head: 17px;
+  --fs-disp: 20px;
+  /* 分隔线语义别名（= --line，未来独立调校的收口点；装饰性分隔，不承 3:1 义务） */
+  --sep: var(--line);
+  /* 微浮/卡片/弹窗三档阴影（走既有 --shadow，随主题 0.15/0.5） */
+  --elev-1: 0 1px 2px var(--shadow);
+  --elev-2: 0 4px 12px var(--shadow);
+  --elev-3: 0 12px 32px var(--shadow);
+  /* V3.6 R5：自绘 macOS 红绿灯三钮（macOS 品牌性固定色，亮暗同值是刻意决策；
+     --tl-glyph 暗棕压三底实测 4.38 / 7.29 / 6.25，≥3:1 图形对比）。
+     ★ 三值只进令牌，组件层零字面（全局红线：零字面色值）。 */
+  --tl-close: #FF5F57;
+  --tl-min: #FEBC2E;
+  --tl-max: #28C840;
+  --tl-glyph: #5C1A00;
 }
 
 /* 羊皮纸：更黄更旧，长文阅读 */
@@ -633,7 +692,11 @@ body.topbar-secondary-folded #btn-topbar-fold .fold-ico { transform: scaleX(-1);
 /* v2.11 R-B8 起源：宽度提升为布局变量 --sidebar-w（原为 AI 面板停靠时的水平 inset 真源）。
    v2.16 M5-b1：AI 面板停靠态退役 → 该 inset 消费方已删，本变量作为侧栏宽单一真源保留。
    折叠只收内部工具区，侧栏本身宽度恒定。 */
-:root { --sidebar-w: 264px; } /* v2.16 M3-b：设计稿 264px 轻卡片列（原 320px 收窄 56px） */
+/* V3.6 R1（苹果系视觉改版）：列表列宽标准档 264 → 320px（设计风格方案 §1.1；
+   空间验算：900px 最小窗 − rail 48 − 320 = 532px 主区 ≥ 520px 可读下限 ✓）。
+   384 宽档为可选档（settings.sidebarW=384 时 renderer 挂 body[data-sidebar-w='384]）。 */
+:root { --sidebar-w: 320px; } /* v2.16 M3-b 起为轻卡片列真源；V3.6 R1 大气化回调 320px */
+body[data-sidebar-w='384'] { --sidebar-w: 384px; }
 /* v2.16 M5-b1：AI 一等栏布局令牌（设计规范 §6.1）——--aiw 展开态默认宽；拖宽钳制 [--aiw-min, --aiw-max]；
    --rail 图标条宽（与左栏二级折叠同宽，此处设为 48px 的**唯一**真源）。★ v2.18 M1：原写在 #sidebar 上的
    48px 字面已随 1 档语义升级退役（1 档改为面板整体 display:none）→ 门禁 E4/E4b 改钉本令牌与 .activity-rail；
@@ -950,31 +1013,47 @@ body.topbar-secondary-folded #btn-topbar-fold .fold-ico { transform: scaleX(-1);
    18 套主题（含深色）沿用同一逻辑，阴影只走 var(--shadow) 不做主题例外。
    hover 三件套（抬升 -2px / 描边 accent / ::after 阴影）与选中态 D9 三件套在动效区/下方维护。 */
 .item {
-  padding: 12px 14px;
+  padding: 12px 16px; /* V3.6 R1：面板加宽后内边距同步放大（14 → 16px）才有「大气」感 */
   border-radius: 10px;
   background: var(--bg);
   border: 1px solid var(--line);
   cursor: pointer;
   user-select: none;
 }
-.item + .item { margin-top: 8px; }
-/* v2.6 D9：选中态弃用 accent 实底 + on-accent 白字（浅强调色主题下对比度崩），
-   改 accent-soft 底 + accent 文字 + 左侧指示条——与 D7「激活感交给底色/指示条」口径一致 */
-/* v2.8 #8：选中态追加 border-color: var(--accent)，与左指示条同色呼应（D9 三件套原样保留） */
+.item + .item { margin-top: 10px; } /* V3.6 R1：8 → 10px，留白充分一档 */
+/* V3.6 R1（差异表 D-1 裁决）：主行加重加大（15px/600）+ 次行归位 12px——
+   「主次权重接近」的真因是主行字重不足，不在换结构。 */
 .item.active {
-  background: var(--accent-soft);
+  /* V3.6 R1：选中态四重信号收敛为两件（--fill-active 底 + accent 字），
+     保留左侧 inset 指示条；删除描边变色件（border-color 回 --line 常态）。
+     低饱和 accent 10%/14% 底 = 苹果系「语义选中」，装饰不参与。 */
+  background: var(--fill-active);
   color: var(--accent);
-  border-color: var(--accent);
+  border-color: var(--line);
   box-shadow: inset 3px 0 0 var(--accent);
 }
-.item .t { font-size: 14px; line-height: 1.6; }
-.item .d { font-size: 11px; color: var(--text-dim); margin-top: 4px; line-height: 1.5; }
+.item .t {
+  font-size: var(--fs-title); /* 15px */
+  font-weight: 600;
+  line-height: 1.5;
+  /* UI-5.1 长标题容错：单行截断 */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.item .d {
+  font-size: var(--fs-meta); /* 12px（11 → 12 归位可读下限） */
+  color: var(--text-dim);
+  margin-top: 2px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums; /* UI-4.7：字数/日期纵向对比数字 */
+}
 .item.active .d { color: var(--text-dim); }
 .item .snippet {
   font-size: 12px;
   color: var(--text-dim);
   margin-top: 6px;
-  line-height: 1.65;
+  line-height: 1.6; /* V3.6 R1：随主行 1.5 微调（原 1.65） */
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -3896,7 +3975,7 @@ button, .icon-btn {
               outline-color var(--motion-fast) var(--ease-out),
               transform var(--motion-press) var(--ease-out);
 }
-button:hover:where(:not(.primary)):where(:not(.active)):where(:not(:disabled)) { background: color-mix(in srgb, var(--text) 6%, transparent); }
+button:hover:where(:not(.primary)):where(:not(.active)):where(:not(:disabled)) { background: var(--fill-hover); } /* V3.6 R2：悬停统一走语义令牌（中性灰，原 6% 混色字面退役） */
 /* v3.0 外壳批次（REQ-S08-①）：按压内阴影 = 「按下去」。追加进同一条规则体（不新写选择器），
    保留原 transform: scale(0.97)。动效区内禁裸色值 → 走 var(--shadow)，合规。
    ★ 读规格时发现 C-5.2 与该节自身守则 3 冲突：后者主张降为 .rail-tab/.scene-pill-btn/#topbar
@@ -3931,8 +4010,10 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   transition: opacity var(--motion-normal) var(--ease-out);
   pointer-events: none;
 }
-/* §C1：抬升 -2px → **-3px**（v2.8 的四重反馈已收敛，抬升可以更明确一点），曲线换 --ease-back 过冲回弹 */
-.item:hover { --card-ty: -3px; background: color-mix(in srgb, var(--accent) 8%, var(--bg)); border-color: var(--accent); }
+/* §C1：抬升 -2px → **-3px**（v2.8 的四重反馈已收敛，抬升可以更明确一点），曲线换 --ease-back 过冲回弹
+   V3.6 R1：hover 收敛为中性底单通道（--fill-hover 中性灰）—— accent 描边件删除
+   （苹果系悬停 = 浅灰底 + 细节，非彩色块；accent 只表达「当前在哪」）。 */
+.item:hover { --card-ty: -3px; background: var(--fill-hover); }
 .item:hover::after { opacity: 1; }
 /* §C1 焦点扩大：键盘用户的「我在这」信号（保留全局 2px accent 焦点环，两者不冲突） */
 .item:focus-visible { --card-sc: 1.02; }
@@ -4300,8 +4381,9 @@ body[data-reduced-motion] .todo-item:hover { transform: none; }
 #sidebar { transition: margin-left var(--motion-normal) var(--ease-inout),
                        width var(--motion-normal) var(--ease-inout),
                        min-width var(--motion-normal) var(--ease-inout); }
-/* v2.16 M3-b：硬编码随 --sidebar-w 同步 320 → 264（该值不跟变量走，必须与 :root 一起双改） */
-body.sidebar-collapsed #sidebar { margin-left: -264px; }
+/* V3.6 R1（差异表 D-4 裁决）：硬编码 -264px 变量化为 calc(-1 * var(--sidebar-w)) ——
+   清掉「:root 变量 + margin-left 硬编码」双改坑，宽度档位（320/384）切换时收起态自动跟随。 */
+body.sidebar-collapsed #sidebar { margin-left: calc(-1 * var(--sidebar-w)); }
 /* v2.18 M1 留痕：#btn-sb-restore » 恢复钮已退役（原「图标条态 » 钮」在新模型下失效），
    其两条规则（position:absolute 定位 + 静态窄钮）一并删除——「恢复完整侧栏」能力改由
    3 个持久入口（rail 选中标签 / Ctrl+\ / 顶栏 ☰）+ 1 个热区临时预览（#sidebar-hotzone → sidebar-peek）承接。

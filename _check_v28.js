@@ -110,16 +110,18 @@ console.log('  --- A4. #5 折叠作用域（v2.16 M6 R4：折叠钮删除 → �
 //   （FAB_RING_R / fabRingCenter / fabPlaceItems / .fab-ball / .fab-* 已全部从 styles.css / renderer.js 清零）。
 //   反向钉见 _check_v27.js「M5-a 反向钉：#fab 已退役」组 + _check_v216_rail.js 的 hasTeeth 版。
 console.log('\n  --- A7. #8 列表条目卡片化（规范三） ---');
-ok(/\.item \{[^}]*padding:\s*12px 14px;[^}]*border-radius:\s*10px;[^}]*background:\s*var\(--bg\);[^}]*border:\s*1px solid var\(--line\);/.test(S),
-  '#8 .item 卡：padding 12px 14px / 圆角 10px / --bg 底 / 1px --line 描边');
-ok(/\.item \+ \.item \{ margin-top: 8px; \}/.test(S), '#8 条目间距 8px');
-ok(/\.item\.active \{[^}]*background:\s*var\(--accent-soft\);[^}]*color:\s*var\(--accent\);[^}]*border-color:\s*var\(--accent\);[^}]*box-shadow:\s*inset 3px 0 0 var\(--accent\);/.test(S),
-  '#8 选中态 = D9 三件套（accent-soft 底 + accent 字 + 左指示条）原样保留 + 追加 border-color:var(--accent)');
+// V3.6 R1（2026-10-23 苹果系视觉改版）对账：padding 14 → 16px（面板加宽呼吸）、间距 8 → 10px；
+// 选中态四重信号收敛两件（--fill-active 底 + accent 字 + 左指示条，border-color 回 --line）；
+// hover 收敛中性底单通道（--fill-hover，accent 描边件删除）。抬升通道/烘焙 ::after 机制不动。
+ok(/\.item \{[^}]*padding:\s*12px 16px;[^}]*border-radius:\s*10px;[^}]*background:\s*var\(--bg\);[^}]*border:\s*1px solid var\(--line\);/.test(S),
+  '#8 .item 卡：padding 12px 16px / 圆角 10px / --bg 底 / 1px --line 描边（V3.6 R1）');
+ok(/\.item \+ \.item \{ margin-top: 10px; \}/.test(S), '#8 条目间距 10px（V3.6 R1）');
+ok(/\.item\.active \{[^}]*background:\s*var\(--fill-active\);[^}]*color:\s*var\(--accent\);[^}]*border-color:\s*var\(--line\);[^}]*box-shadow:\s*inset 3px 0 0 var\(--accent\);/.test(S),
+  '#8 选中态 = 两件套（--fill-active 底 + accent 字 + 左指示条，描边件删除）（V3.6 R1）');
 // v2.9 P4 块 C（§C1/§C2）：hover 抬升从「字面量 translateY(-2px)」改为「通道变量 --card-ty」
 // （幅度也由 §C1 表定为 -2px → **-3px**，属设计变更，非实现走样）。故本条**钉语义 + 通道，不钉实现字面量**：
 //   ① 抬升通道 --card-ty 有非零值（-2px / -3px 皆可，只要通道机制在位、幅度非零）；
-//   ② hover 静态底色仍为 8% accent/--bg 混色；③ 描边仍切 --accent；
-//   ④ 卡身 transform 是**单一出口**（两通道合成），否则通道变量无处生效。
+//   ② hover 静态底色为中性 --fill-hover（V3.6 R1：accent 8% 混色退役）；③ 卡身 transform 是**单一出口**（两通道合成）。
 // 口径：门禁脚本钉「语义」，不钉「实现形状」——否则下次改通道形式又会假失败一次。
 {
   // ★ styles.css 里 `.item {` 有两处：775 行（v2.8 卡片骨架）/ 2018 行（v2.9 P4 通道改造）。
@@ -132,10 +134,10 @@ ok(/\.item\.active \{[^}]*background:\s*var\(--accent-soft\);[^}]*color:\s*var\(
   const ty = (itemHover.match(/--card-ty:\s*(-?[\d.]+)px/) || [])[1];
   ok(/transform:\s*translateY\(var\(--card-ty,\s*0\)\)\s*scale\(var\(--card-sc,\s*1\)\)/.test(itemBase)
     && !!ty && parseFloat(ty) !== 0
-    && /background:\s*color-mix\(in srgb,\s*var\(--accent\) 8%,\s*var\(--bg\)\)/.test(itemHover)
-    && /border-color:\s*var\(--accent\)/.test(itemHover),
-    '#8 hover 三件套（语义锚）：抬升走通道 --card-ty=' + (ty ? ty + 'px' : '(缺)')
-    + ' + 底色 8% 混色 + 描边 accent（卡身 transform 单一出口在位）');
+    && /background:\s*var\(--fill-hover\)/.test(itemHover)
+    && !/border-color:\s*var\(--accent\)/.test(itemHover),
+    '#8 hover 语义锚（V3.6 R1 对账）：抬升走通道 --card-ty=' + (ty ? ty + 'px' : '(缺)')
+    + ' + 中性 --fill-hover 底 + 无 accent 描边（卡身 transform 单一出口在位）');
 }
 ok(/\.item::after \{[^}]*box-shadow:\s*0 4px 12px var\(--shadow\);[^}]*opacity:\s*0;[^}]*transition:\s*opacity var\(--motion-normal\) var\(--ease-out\);/.test(S)
   && /\.item:hover::after \{ opacity: 1; \}/.test(S),

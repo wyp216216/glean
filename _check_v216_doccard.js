@@ -57,19 +57,24 @@ const SEG = sliceBetween(S, 'v2.16 M3-b：264px 轻卡片列', '/v2.16 M3-b ====
 const SEGNC = cssNC(SEG);
 
 // ============================================================================
-section('A. 侧栏宽 320 → 264（两处硬编码同步）');
+section('A. 侧栏宽（V3.6 R1 对账：264 → 320 标准档 + 变量化整收）');
 // ============================================================================
-ok(/:root \{ --sidebar-w: 264px; \}/.test(S), 'A1 ★ :root --sidebar-w = 264px（设计稿轻卡片列）');
-ok(/body\.sidebar-collapsed #sidebar \{ margin-left: -264px; \}/.test(S),
-  'A2 ★ 整收硬编码 margin-left: -264px（该值不跟变量走，必须与 :root 一起双改）');
-ok(!/margin-left:\s*-320px/.test(cssNC(S)), 'A3 ★ 全仓无残留 -320px（剥注释后；注释留痕不算）');
-ok(!/:root \{ --sidebar-w: 320px; \}/.test(S), 'A4 旧值 320px 已不存');
-hasTeeth('A1 264px',
-  (src) => /:root \{ --sidebar-w: 264px; \}/.test(src),
-  S, S.replace(':root { --sidebar-w: 264px; }', ':root { --sidebar-w: 320px; }'));
-hasTeeth('A2 -264 整收',
-  (src) => /body\.sidebar-collapsed #sidebar \{ margin-left: -264px; \}/.test(src),
-  S, S.replace('body.sidebar-collapsed #sidebar { margin-left: -264px; }', 'body.sidebar-collapsed #sidebar { margin-left: -320px; }'));
+// V3.6 R1（2026-10-23 苹果系视觉改版，设计风格方案 §1.1 + 差异表 D-4 裁决）：
+//   标准档 320px（384 宽档走 body[data-sidebar-w='384']）；margin-left 硬编码
+//   变量化为 calc(-1 * var(--sidebar-w))，清「双改坑」——原 A2 的 -264px 逐字锚退役。
+ok(/:root \{ --sidebar-w: 320px; \}/.test(S), 'A1 ★ :root --sidebar-w = 320px（V3.6 R1 苹果系大气化标准档）');
+ok(/body\.sidebar-collapsed #sidebar \{ margin-left: calc\(-1 \* var\(--sidebar-w\)\); \}/.test(S),
+  'A2 ★ 整收 margin-left 已变量化 calc(-1 * var(--sidebar-w))（D-4：双改坑清除）');
+ok(!/margin-left:\s*-(?:264|320|384)px/.test(cssNC(S)), 'A3 ★ 全仓无残留字面负宽（剥注释后；注释留痕不算）');
+ok(!/:root \{ --sidebar-w: 264px; \}/.test(S), 'A4 旧值 264px 已不存');
+ok(/body\[data-sidebar-w='384'\] \{ --sidebar-w: 384px; \}/.test(S), 'A5 ★ 384 宽档选择器在位（V3.6 R1）');
+hasTeeth('A1 320px',
+  (src) => /:root \{ --sidebar-w: 320px; \}/.test(src),
+  S, S.replace(':root { --sidebar-w: 320px; }', ':root { --sidebar-w: 264px; }'));
+hasTeeth('A2 calc 变量化',
+  (src) => /body\.sidebar-collapsed #sidebar \{ margin-left: calc\(-1 \* var\(--sidebar-w\)\); \}/.test(src),
+  S, S.replace('body.sidebar-collapsed #sidebar { margin-left: calc(-1 * var(--sidebar-w)); }',
+    'body.sidebar-collapsed #sidebar { margin-left: -264px; }'));
 
 // ============================================================================
 section('B. 组头分层：type-header + card-group（caret/cnt/add 追加，不夺首段）');
@@ -112,8 +117,8 @@ section('C. 卡片本体未改名（.doc-card 不存在）+ .item 骨架/圆角�
 ok(!/\.doc-card\b/.test(cssNC(S)) && !/\.doc-card\b/.test(jsNC(R)),
   'C1 ★ 无 .doc-card（派单稿 §1①：卡片类名仍用 .item，不照抄设计稿改名；剥注释后零命中）');
 ok(!/\bdoc-card\b/.test(cssNC(S)) && !/\bdoc-card\b/.test(jsNC(R)), 'C2 连裸 doc-card 字面也不存在');
-ok(/\.item \{[^}]*padding:\s*12px 14px;[^}]*border-radius:\s*10px;[^}]*background:\s*var\(--bg\);[^}]*border:\s*1px solid var\(--line\);/.test(S),
-  'C3 ★ 首个 .item { 仍是 v2.8 卡片骨架（padding 12px 14px / 圆角 10px —— 派单稿 §1② 保持 10px 不跟设计稿 8px）');
+ok(/\.item \{[^}]*padding:\s*12px 16px;[^}]*border-radius:\s*10px;[^}]*background:\s*var\(--bg\);[^}]*border:\s*1px solid var\(--line\);/.test(S),
+  'C3 ★ 首个 .item { 卡片骨架（V3.6 R1 对账：padding 12px 16px / 圆角 10px 保持）');
 ok(!/(?:^|\n)[ \t]*\.item::before\s*\{/.test(cssNC(S))
   && !/(?:^|\n)[ \t]*\.item:hover::before\s*\{/.test(cssNC(S)),
   'C4 ★ .item::before 仍不存在（派单稿 §1 铁律：竖条走 inset box-shadow，禁 ::before）');
@@ -123,7 +128,7 @@ hasTeeth('C1 无 .doc-card',
   S, S + '\n.doc-card { border-radius: 8px; }\n');
 hasTeeth('C3 .item 圆角 10px',
   (src) => /\.item \{[^}]*border-radius:\s*10px;/.test(src),
-  S, S.replace('.item {\n  padding: 12px 14px;\n  border-radius: 10px;', '.item {\n  padding: 12px 14px;\n  border-radius: 8px;'));
+  S, S.replace(/(\.item \{[^}]*?)border-radius:\s*10px;/, '$1border-radius: 8px;'));
 hasTeeth('C4 .item::before 不存在',
   (src) => !/(?:^|\n)[ \t]*\.item::before\s*\{/.test(cssNC(src)),
   S, S + '\n.item::before { content: ""; }\n');

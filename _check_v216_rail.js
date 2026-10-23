@@ -437,7 +437,9 @@ ok(htmlNC(H).indexOf('tb-sidebar-toggle') < 0, 'F5 ★ v3.2 REQ #10：#tb-sideba
 // ★ v2.18 M1：F6 原「#btn-sb-restore title」→ 改反向钉（该钮已退役；判据看声明不看注释）
 ok(htmlNC(H).indexOf('btn-sb-restore') < 0, 'F6 ★ v2.18 M1：#btn-sb-restore 已退役（index.html 零残留反向钉）');
 // v2.16 M3-b：设计稿把卡片列由 320px 收窄为 264px → 本行改钉 264px
-ok(/:root \{ --sidebar-w: 264px; \}/.test(S), 'F7 ★ --sidebar-w 已按 M3-b 收窄为 264px（设计稿轻卡片列）');
+// V3.6 R1（2026-10-23）对账：苹果系大气化回调 320px 标准档（384 宽档走 body[data-sidebar-w='384']）
+ok(/:root \{ --sidebar-w: 320px; \}/.test(S), 'F7 ★ --sidebar-w 已按 V3.6 R1 回调为 320px（苹果系大气化标准档）');
+ok(/body\[data-sidebar-w='384'\] \{ --sidebar-w: 384px; \}/.test(S), 'F7b ★ 384 宽档选择器在位（V3.6 R1）');
 // M5-a ★ 反向钉（带牙）：#fab 已退役——DOM / CSS / JS 三处零残留；把对应字符串塞回副本必须翻红。
 ok(!/const FAB_ACTIONS/.test(R), 'M5-a R1 renderer.js 无 FAB_ACTIONS 残留');
 ok(!/function initFab|initFab\(\)/.test(R), 'M5-a R2 renderer.js 无 initFab 残留');

@@ -439,9 +439,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       '★ §C1/§C2 :focus-visible 只改缩放通道（--card-sc:1.02）');
     ok(/--card-ty:\s*0/.test(itemActive) && /--card-sc:\s*0\.98/.test(itemActive),
       '★ §C1/§C2 :active 双通道归位（位移 0 + 缩放 0.98；不与 -3px 复用）');
-    ok(/background:\s*color-mix\(in srgb,\s*var\(--accent\) 8%,\s*var\(--bg\)\)/.test(itemHover)
-      && /border-color:\s*var\(--accent\)/.test(itemHover),
-      '§C1 hover 静态可辨反馈保留（8% accent 混色底 + 描边 accent）');
+    ok(/background:\s*var\(--fill-hover\)/.test(itemHover)
+      && !/border-color:\s*var\(--accent\)/.test(itemHover),
+      '§C1 hover 静态可辨反馈保留（V3.6 R1 对账：中性 --fill-hover 底，accent 描边件退役）');
     ok(/--card-ty:\s*0/.test(itemScroll) && /--card-sc:\s*1/.test(itemScroll) && /transform:\s*none/.test(itemScroll),
       '★ §C2 抖动防线②：.is-scrolling .item 通道一并归零 + transform:none');
     ok(!/animation:/.test(stripC(itemBase)) && !/animation:/.test(stripC(itemHover))

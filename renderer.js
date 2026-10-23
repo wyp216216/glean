@@ -6720,6 +6720,43 @@ function renderThemePanel() {
     }
     secTheme.body.appendChild(row);
   }
+  // ── V3.6 R1：列表列宽档位（320 标准 / 384 宽档，设计风格方案 §1.1）──
+  //   384 档在窗口 < 1100px 时偏紧（主区 468px），hint 里如实说明。
+  {
+    const cur = settings.sidebarW === 384 ? 384 : 320;
+    const row = document.createElement('div');
+    row.className = 'reader-row';
+    const lab = document.createElement('span');
+    lab.textContent = '列表列宽';
+    lab.style.cssText = 'font-size:12px;color:var(--text);margin-right:8px;';
+    row.appendChild(lab);
+    const seg = document.createElement('div');
+    seg.className = 'fx-level-seg';
+    seg.setAttribute('role', 'radiogroup');
+    seg.setAttribute('aria-label', '列表列宽');
+    for (const it of [
+      { v: 320, label: '标准', hint: '出厂默认（最小窗口 900px 下主区仍有 532px）' },
+      { v: 384, label: '宽', hint: '宽屏 / 多信息视图；窗口较窄时主区会被压紧' },
+    ]) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'chip' + (cur === it.v ? ' active' : '');
+      b.textContent = it.label;
+      b.setAttribute('role', 'radio');
+      b.setAttribute('aria-checked', cur === it.v ? 'true' : 'false');
+      b.title = it.hint;
+      b.addEventListener('click', () => {
+        if ((settings.sidebarW === 384 ? 384 : 320) === it.v) return;
+        settings.sidebarW = it.v;
+        persist({ sidebarW: it.v });
+        document.body.dataset.sidebarW = String(it.v); // CSS 侧 --sidebar-w 覆盖 + 收起态 calc 自动跟随
+        renderThemePanel();
+      });
+      seg.appendChild(b);
+    }
+    row.appendChild(seg);
+    secTheme.body.appendChild(row);
+  }
   host.appendChild(secTheme.head);
   host.appendChild(secTheme.body);
 
@@ -28584,6 +28621,10 @@ async function openTablePanel() {
     settings.sidebarLevel = settings.sidebarCollapsed ? 2 : 0;
   }
   settings.sidebarCollapsed = settings.sidebarLevel === 2;
+  // V3.6 R1：列表列宽档位归一（320 标准 / 384 宽档，设计风格方案 §1.1）——
+  //   非 384 一律按标准档；body dataset 驱动 CSS（--sidebar-w 覆盖 + 收起态 calc 自动跟随）。
+  if (settings.sidebarW !== 384) settings.sidebarW = 320;
+  document.body.dataset.sidebarW = String(settings.sidebarW);
   // v2.18 M1：rail 当前功能标签归一（缺失/空/非空非法值 → 'docs'）——白名单取自 RAIL_TABS（本文件 rail 段，
   //   模块级 const，init() 在其后执行故已初始化）；M2 新增 tab 后自动纳入，无需改此处。旧数据无需迁移。
   if (!RAIL_TABS.some((t) => t.id === settings.sideTab)) settings.sideTab = 'docs';
