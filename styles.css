@@ -60,10 +60,12 @@ body[data-theme='paper'] {
   --diff-del: #A83226;
   --diff-del-bg: rgba(168, 50, 38, 0.14);
 
-  /* V3.6 R2（苹果系视觉改版）：语义填充令牌（亮色组默认值）。
-     ★ 定义模式 = color-mix(原始令牌, 百分比)：零新色板，其余 17 套主题自动继承
-     （color-mix 在使用处对当前主题的 --text/--accent 求值）；亮暗只差百分比，
-     暗色 8 套在本块之后的专属覆盖组里改百分比（5/10 → 6/14），不改色板。
+  /* V3.6 R2（苹果系视觉改版）：语义填充令牌（亮色组默认值，米白/羊皮纸组即此块直接命中）。
+     ★ 定义模式 = color-mix(原始令牌, 百分比)：零新色板，亮暗只差百分比（5/10 → 6/14），不改色板。
+     ★ 求值口径（实现更正）：CSS 自定义属性的 var() 引用在**声明元素**解析、继承传递的是解析结果，
+       并非「使用处求值」——故除本块（:root + light/paper 直接命中）外，其余 17 套主题须显式声明：
+       暗色 8 套在本块之后的暗色覆盖组改百分比（6%/14%）；其余亮色 9 套在亮色覆盖组补同值声明。
+       若只靠 :root 声明，这些主题会继承「默认主题色解析出的混色」（accent 色相不随主题走）。
      对比度实测（压 --bg 后其上 --text）：hover 10.24:1 / active 9.90:1 ✓ */
   --fill-hover: color-mix(in srgb, var(--text) 5%, transparent);
   --fill-active: color-mix(in srgb, var(--accent) 10%, transparent);
@@ -115,6 +117,22 @@ body[data-theme='xinghan'],
 body[data-theme='mo'] {
   --fill-hover: color-mix(in srgb, var(--text) 6%, transparent);
   --fill-active: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+/* V3.6 R2：语义填充令牌其余亮色组解析（求值口径见上方亮色组默认值块注）——
+   sepia/green/celadon/sujuan/yuguo/songci/taoyao/zhi/yan 九套未命中默认块选择器，
+   显式声明让 color-mix 吃到**本主题**的 --text/--accent（accent 色相随主题走）。 */
+body[data-theme='sepia'],
+body[data-theme='green'],
+body[data-theme='celadon'],
+body[data-theme='sujuan'],
+body[data-theme='yuguo'],
+body[data-theme='songci'],
+body[data-theme='taoyao'],
+body[data-theme='zhi'],
+body[data-theme='yan'] {
+  --fill-hover: color-mix(in srgb, var(--text) 5%, transparent);
+  --fill-active: color-mix(in srgb, var(--accent) 10%, transparent);
 }
 
 /* V3.6 R2：端别无亮暗之分的静态令牌（独立 :root，与主题原始层解耦）。
@@ -694,7 +712,7 @@ body.topbar-secondary-folded #btn-topbar-fold .fold-ico { transform: scaleX(-1);
    折叠只收内部工具区，侧栏本身宽度恒定。 */
 /* V3.6 R1（苹果系视觉改版）：列表列宽标准档 264 → 320px（设计风格方案 §1.1；
    空间验算：900px 最小窗 − rail 48 − 320 = 532px 主区 ≥ 520px 可读下限 ✓）。
-   384 宽档为可选档（settings.sidebarW=384 时 renderer 挂 body[data-sidebar-w='384]）。 */
+   384 宽档为可选档（settings.sidebarW=384 时 renderer 挂 body[data-sidebar-w='384']）。 */
 :root { --sidebar-w: 320px; } /* v2.16 M3-b 起为轻卡片列真源；V3.6 R1 大气化回调 320px */
 body[data-sidebar-w='384'] { --sidebar-w: 384px; }
 /* v2.16 M5-b1：AI 一等栏布局令牌（设计规范 §6.1）——--aiw 展开态默认宽；拖宽钳制 [--aiw-min, --aiw-max]；
@@ -1081,12 +1099,12 @@ body[data-sidebar-w='384'] { --sidebar-w: 384px; }
   padding: 8px 14px;
   border-bottom: 1px solid var(--line);
   background: var(--panel);
-  /* v2.2 #13 titleBarStyle=hidden：顶栏即标题栏拖拽区；双击标题区最大化沿用系统默认行为 */
+  /* v2.2 #13 titleBarStyle=hidden：顶栏即标题栏拖拽区。
+     V3.6 R5：双击最大化改由渲染层 dblclick 监听承接（drag 区 Windows 仍派发 dblclick）。 */
   -webkit-app-region: drag;
-  /* 右上角给系统窗口控制钮（最小/最大/关闭）让位：
-     controls 宽 = 视口宽 − 系统保留标题区宽 − 其起始偏移。
-     env() 不可用（老 Win10 / 未启用 overlay）时整条声明失效 → 回落上方 padding 的 14px，不会误留空白。 */
-  padding-right: max(14px, calc(100vw - env(titlebar-area-width, 100vw) - env(titlebar-area-x, 0px)));
+  /* V3.6 R5（差异表 D-3 裁决）：titleBarOverlay 退役 → 系统钮带不复存在，
+     env() 让位锚消失，右端改为 8px 呼吸边常量（原 max(14px, env()) 整条退役）。 */
+  padding-right: 8px;
 }
 /* 顶栏内一切可点元素必须 no-drag，漏一个就点不动（逐个按选择器兜底：按钮 + 未来可能的输入/下拉） */
 #topbar button,
@@ -1095,6 +1113,80 @@ body[data-sidebar-w='384'] { --sidebar-w: 384px; }
 #topbar .no-drag { padding: 4px 8px; font-size: 12px; -webkit-app-region: no-drag; }
 /* v2.16 M4-1a：#now-title 样式段已删除——元素迁出顶栏，标题改由 #zen-bar 的 #zen-title 呈现
    （其省略号三件套早已在 styles.css 的 #zen-title 段具备）。 */
+
+/* ===== V3.6 R5：自绘 macOS 红绿灯三钮（#win-controls 顶栏 / #win-controls-zen 浮现条）===== */
+/* 形态：视觉 12px 圆点 × 3、间距 8px；命中区 24×24（UI-1.2.1：视觉小热区大）。
+   悬停钮组 → 符号（×/−/⤢）以 --tl-glyph 浮现（120ms fast，macOS 惯例）；单钮 → 亮度微增。
+   三色走 --tl-* 令牌（macOS 品牌性固定色，亮暗同值）；组件层零字面色值（全局红线）。 */
+.win-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  -webkit-app-region: no-drag; /* 钮不吃拖拽（同 #topbar button 放行清单） */
+  flex: none;
+  margin-right: var(--sp-2);
+}
+.win-controls .tl {
+  position: relative;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  margin: 0;
+  border: none;
+  border-radius: var(--r-full);
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+/* 圆点本体：::before 画；亮色组 1px --line 描边（防浅底吞色），暗色组免描边 + 内高光（§5.4） */
+.win-controls .tl::before {
+  content: '';
+  width: 12px;
+  height: 12px;
+  border-radius: var(--r-full);
+  border: 1px solid var(--line);
+  box-shadow: inset 0 1px 0 var(--highlight);
+  transition: filter var(--motion-fast) var(--ease-out);
+}
+.win-controls .tl-close::before { background: var(--tl-close); }
+.win-controls .tl-min::before { background: var(--tl-min); }
+.win-controls .tl-max::before { background: var(--tl-max); }
+/* 暗色 8 套：免描边（防暗底吞色的口径反过来——描边反而扎眼），内高光保留 */
+body[data-theme='dark'] .win-controls .tl::before,
+body[data-theme='night'] .win-controls .tl::before,
+body[data-theme='ink'] .win-controls .tl::before,
+body[data-theme='songyan'] .win-controls .tl::before,
+body[data-theme='gongqiang'] .win-controls .tl::before,
+body[data-theme='dunhuang'] .win-controls .tl::before,
+body[data-theme='xinghan'] .win-controls .tl::before,
+body[data-theme='mo'] .win-controls .tl::before { border-color: transparent; }
+/* 符号层：::after 承载，默认 opacity:0，钮组悬停浮现 */
+.win-controls .tl::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--tl-glyph);
+  opacity: 0;
+  transition: opacity var(--motion-fast) var(--ease-out);
+  pointer-events: none;
+}
+.win-controls:hover .tl-close::after { content: '×'; opacity: 1; }
+.win-controls:hover .tl-min::after { content: '−'; opacity: 1; }
+.win-controls:hover .tl-max::after { content: '⤢'; opacity: 1; }
+/* 最大化态：绿钮切还原图标（由 main 进程 win:state 推送驱动 body.win-maximized） */
+body.win-maximized .win-controls:hover .tl-max::after { content: '⇲'; }
+/* 单钮悬停：圆点亮度微增（macOS 惯例）。全局 button:hover 中性底 / :active 缩放在此退役。 */
+.win-controls .tl:hover,
+.win-controls .tl:active { background: transparent; box-shadow: none; transform: none; }
+.win-controls .tl:hover::before { filter: brightness(0.92); }
 
 /* ===== v2.16 M2-b1：顶栏三区化（.tb-left/.tb-mid/.tb-right）===== */
 /* 三区容器：左（品牌 + 导航 + 标题，可收缩）/ 中（命令入口，弹性居中 + 宽度下限）/ 右（动作区，定宽；托盘为下拉）。
@@ -2918,9 +3010,10 @@ body[data-zen] #toast { bottom: 32px; } /* v2.3 B5：zen 态堆叠容器整体�
   align-items: center;
   gap: 10px;
   padding: 8px 14px;
-  /* v2.16 M6 R1：右上角给系统窗口控制钮（− □ ×）让位，与 #topbar 同范式（见本文件 :893 写法）——
-     否则浮条右端的 #zen-next（下一篇 ›）/ #zen-edit（阅读态切回编辑态的唯一鼠标出口）被系统钮盖住。 */
-  padding-right: max(14px, calc(100vw - env(titlebar-area-width, 100vw) - env(titlebar-area-x, 0px)));
+  /* v2.16 M6 R1：右上角给系统窗口控制钮让位（与 #topbar 同范式）——
+     V3.6 R5：系统钮带已不存在（titleBarOverlay 退役，红绿灯改自绘且在浮现条首元素），
+     env() 让位整条退役 → 8px 呼吸边常量（差异表 D-3 同口径）。 */
+  padding-right: 8px;
   background: var(--panel); /* 实色面板（软件渲染不用 blur，02 §3.5） */
   border-bottom: 1px solid var(--line);
   box-shadow: 0 2px 12px var(--shadow);
@@ -4155,12 +4248,11 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* 阅读态零 chrome 下把工具条压薄一点（不抢正文注意力，但仍可达 —— 需求 #9 的硬要求） */
 body.reader-clean .doc-toolbar { padding: 4px 14px 0; opacity: .72; }
 body.reader-clean .doc-toolbar:hover { opacity: 1; }
-/* v3.4 REQ#1：阅读态（预览/Markdown）下顶栏整条折叠，本工具条上移到窗口第一行，
-   右端恰好落进系统 titleBarOverlay 的 40px 按钮带（最小化/最大化/关闭）——系统钮绘制在
-   网页之上且命中优先，网页 z-index 压不过。与 #topbar 同款 env() 让位手法，把工具条
-   右端从系统三钮下方挪开；非 Electron 环境 env() 回落 100vw/0 → 仍是 14px，零副作用。 */
+/* v3.4 REQ#1：阅读态（预览/Markdown）下顶栏整条折叠，本工具条上移到窗口第一行。
+   V3.6 R5（差异表 D-3）：系统 titleBarOverlay 钮带不复存在 → env() 让位退役，
+   右端改 8px 呼吸边常量；红绿灯改在 zen-bar 浮现条首元素（§5.2 动线）。 */
 body.reader-clean .doc-toolbar {
-  padding-right: max(14px, calc(100vw - env(titlebar-area-width, 100vw) - env(titlebar-area-x, 0px)));
+  padding-right: 8px;
 }
 
 /* ---- B8 阅读/编辑分段滑块（§15.4，修正 #7：thumb 用 var(--bg) 非白色）---- */

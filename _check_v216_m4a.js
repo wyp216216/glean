@@ -55,7 +55,7 @@ const HNC = htmlNC(H);
 const RNC = jsNC(R);
 const SNC = cssNC(S);
 const TB_LEFT = sliceBetween(H, '<div class="tb-left">', '<div class="tb-mid">');
-const ZEN = sliceBetween(H, '<div id="zen-bar"', '</div>');
+const ZEN = sliceBetween(H, '<div id="zen-bar"', 'id="zen-exit"'); // V3.6 R5：哨兵改 zen-exit（首元素红绿灯组含内嵌 </div>，原哨兵会截断）
 
 // ============================================================================
 section('A. index.html：三元素迁出（负题）+ .tb-left 内 .tb-sep 恰 1 个');
@@ -82,12 +82,14 @@ hasTeeth('A4 .tb-sep 恰 1 个',
 // ============================================================================
 section('B. #zen-bar：承接方三件（zen-title / zen-prev / zen-next）都在');
 // ============================================================================
+// V3.6 R5：#zen-bar 首元素插入了红绿灯组（.win-controls 含内嵌 </div>），
+// 区间哨兵从「第一个 </div>」改为「#zen-exit」（浮现条末元素，稳定不被内部嵌套截断）。
 ok(ZEN.length > 100, 'B1 #zen-bar 区间已定位', 'len=' + ZEN.length);
 ['id="zen-title"', 'id="zen-prev"', 'id="zen-next"'].forEach((m) => {
   ok(ZEN.indexOf(m) >= 0, 'B2 正向：#zen-bar 内含 ' + m + '（承接方不丢）');
 });
 hasTeeth('B2 zen-title 在 #zen-bar',
-  (src) => sliceBetween(src, '<div id="zen-bar"', '</div>').indexOf('id="zen-title"') >= 0,
+  (src) => sliceBetween(src, '<div id="zen-bar"', 'id="zen-exit"').indexOf('id="zen-title"') >= 0,
   H, H.replace('<span id="zen-title"></span>', ''));
 
 // ============================================================================
@@ -137,12 +139,13 @@ ok(/#zen-title \{/.test(SNC), 'E2 正向：#zen-title 样式段仍在（省略�
 hasTeeth('E1 无 #now-title',
   (src) => cssNC(src).indexOf('#now-title') < 0,
   S, S + '\n#now-title { overflow: hidden; }\n');
-// v2.16 M6 R1：#zen-bar 系统窗口控制钮让位（与 #topbar 同范式；防右端 #zen-next/#zen-edit 被 − □ × 盖）
-ok(/#zen-bar \{[\s\S]{0,700}?padding-right:\s*max\(14px, calc\(100vw - env\(titlebar-area-width, 100vw\) - env\(titlebar-area-x, 0px\)\)\)/.test(SNC),
-  'E3 ★ M6 R1：#zen-bar 具系统窗口钮让位 padding-right（与 #topbar :893 同范式）');
-hasTeeth('E3 #zen-bar 窗口钮让位',
-  (s) => /#zen-bar \{[\s\S]{0,700}?padding-right:\s*max\(14px, calc\(100vw - env\(titlebar-area-width, 100vw\) - env\(titlebar-area-x, 0px\)\)\)/.test(cssNC(s)),
-  S, S.replace(/(#zen-bar \{[\s\S]{0,700}?)padding-right: max\(14px, calc\(100vw - env\(titlebar-area-width, 100vw\) - env\(titlebar-area-x, 0px\)\)\);/, '$1'));
+// v2.16 M6 R1：#zen-bar 系统窗口控制钮让位 —— V3.6 R5（2026-10-23）对账：系统钮带已不存在
+//   （titleBarOverlay 退役），env() 让位退役 → 8px 呼吸边常量（差异表 D-3 同口径）。
+ok(/#zen-bar \{[\s\S]{0,700}?padding-right:\s*8px;/.test(SNC),
+  'E3 ★ #zen-bar 右端 8px 呼吸边（V3.6 R5 对账：env() 让位退役）');
+hasTeeth('E3 #zen-bar 8px 呼吸边',
+  (s) => /#zen-bar \{[\s\S]{0,700}?padding-right:\s*8px;/.test(cssNC(s)),
+  S, S.replace(/(#zen-bar \{[\s\S]{0,700}?)padding-right:\s*8px;/, '$1padding-right: 0;'));
 
 // ============================================================================
 console.log('\n============================================');

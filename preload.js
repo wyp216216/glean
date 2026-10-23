@@ -45,7 +45,18 @@ contextBridge.exposeInMainWorld('api', {
   // v2.2 #7 阅读背景：无参 = 弹选图对话框；传路径 = 读回该背景 dataURL（启动恢复，不弹框）
   pickBackground: (existingPath) => ipcRenderer.invoke('app:pick-background', existingPath),
   // v2.2 #13 顶栏随主题：切主题时下发 {color,symbolColor}（Win10 老版本不支持时主进程静默降级）
+  //   V3.6 R5：titleBarOverlay 已退役，本通道保留但渲染层不再消费（老探针兼容）。
   setTitleBarOverlay: (opts) => ipcRenderer.invoke('app:titlebar-overlay', opts),
+  // V3.6 R5：自绘红绿灯三钮的窗口控制（titleBarOverlay 退役后控制权回归渲染层）
+  winMinimize: () => ipcRenderer.invoke('win:minimize'),
+  winMaximizeRestore: () => ipcRenderer.invoke('win:maximize-restore'),
+  winClose: () => ipcRenderer.invoke('win:close'),
+  // 最大化态推送（绿钮图标切换）；返回退订函数
+  onWinState: (cb) => {
+    const l = (_e, s) => { try { cb(s); } catch (_) {} };
+    ipcRenderer.on('win:state', l);
+    return () => ipcRenderer.removeListener('win:state', l);
+  },
   // v2.18 M9 二期：桌面球（客户端图标）主题联动 —— 把**解析后**的主题 id 下发给主进程转发给球窗
   //   （球窗是独立渲染进程，不继承主窗 body.dataset.theme）。fire-and-forget，无返回值。
   bubbleTheme: (theme) => ipcRenderer.send('desktopBubble:theme', String(theme || '')),

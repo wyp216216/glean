@@ -6361,19 +6361,15 @@ function applyTheme() {
   ovRestyle();
 }
 
-// v2.2 #13：把当前主题配色下发给主进程 titleBarOverlay（色取 THEMES.panel —— 与顶栏实际底色
-// `--panel` 一致，避免控制钮色带与顶栏留色差；符号色取 THEMES.text）。
-// 通道缺失（老 preload / 探针）或 Win10 老版本不支持时静默跳过，应用内主题切换不受影响。
+// v2.2 #13：把当前主题配色下发给主进程 titleBarOverlay（历史：色取 THEMES.panel 与顶栏底色一致）。
+// V3.6 R5：titleBarOverlay 已退役（出窗不带 overlay，窗控改自绘红绿灯），overlay 配色下发段已删除；
+//   本函数保留壳承接桌面球主题联动，preload/主进程通道不拆（老探针兼容）。
 function applyTitleBarOverlay() {
-  try {
-    const t = THEME_MAP[effectiveTheme()] || THEME_MAP.paper;
-    if (window.api && typeof window.api.setTitleBarOverlay === 'function') {
-      window.api.setTitleBarOverlay({ color: t.panel, symbolColor: t.text });
-    }
-  } catch (_) { /* 静默降级：系统标题栏不变，主题照常切 */ }
+  // V3.6 R5 退役留痕：WCO 三钮已由自绘 .win-controls 接管，overlay 配色下发整段跳过
+  //   （红绿灯三色是 macOS 固定品牌色 --tl-*，亮暗同值，不随主题）。
   // v2.18 M9 二期（修订版）：桌面客户端图标主题联动 —— 球窗是**独立渲染进程**，不继承主窗
   //   body.dataset.theme，故主窗每次切主题都把**解析后**的主题 id 推给主进程转发给球窗
-  //   （与 titleBarOverlay 同一节流点，都由 applyTheme() 收口 → 不会漏推）。
+  //   （原与 titleBarOverlay 同一节流点；R5 后 overlay 段退役，本段仍由 applyTheme() 收口）。
   //   通道缺失（老 preload / 探针）静默跳过。
   try {
     if (window.api && typeof window.api.bubbleTheme === 'function') {
@@ -18920,6 +18916,48 @@ window.addEventListener('beforeunload', (e) => {
     return e.returnValue;
   }
 });
+
+// ==================================================================
+// V3.6 R5：自绘 macOS 红绿灯三钮接线（titleBarOverlay 退役，设计风格方案 §5）
+//   两处消费同一套通道：#win-controls（顶栏工作态）+ #win-controls-zen（阅读态浮现条首元素，
+//   顶栏折叠后的唯一关窗入口——与 macOS 全屏应用「悬停顶缘 → 红点」动线同构）。
+//   关闭前走既有 guardDirty 确认链（UI-1.5.2：破坏性操作不静默）。
+//   双击顶栏/阅读态热区 = 最大化/还原（Aero Snap 由 drag 区系统行为天然保留）。
+// ==================================================================
+(function wireWinControls() {
+  const api = window.api || {};
+  if (typeof api.winMinimize !== 'function') return; // 老 preload / 探针环境：静默不接
+  for (const rootId of ['win-controls', 'win-controls-zen']) {
+    const root = document.getElementById(rootId);
+    if (!root) continue;
+    const [bClose, bMin, bMax] = root.querySelectorAll('button');
+    if (!bClose || !bMin || !bMax) continue;
+    bMin.addEventListener('click', () => { try { api.winMinimize(); } catch (_) {} });
+    bMax.addEventListener('click', () => { try { api.winMaximizeRestore(); } catch (_) {} });
+    bClose.addEventListener('click', async () => {
+      try { if (typeof guardDirty === 'function' && !(await guardDirty())) return; } catch (_) {}
+      try { api.winClose(); } catch (_) {}
+    });
+  }
+  // 双击最大化（拖拽区不吞 dblclick：Windows 上 -webkit-app-region: drag 区域仍派发 dblclick）
+  for (const t of [document.getElementById('topbar'), document.getElementById('zen-hotzone')]) {
+    if (!t) continue;
+    t.addEventListener('dblclick', (e) => {
+      if (e.target && e.target.closest && e.target.closest('button, input, select, textarea')) return;
+      try { api.winMaximizeRestore(); } catch (_) {}
+    });
+  }
+  // 最大化态 → 绿钮图标切换（⤢ 最大化 ↔ ⇲ 还原），title 同步（UI-4.16 可访问名称）
+  if (typeof api.onWinState === 'function') {
+    api.onWinState((s) => {
+      const maxed = !!(s && s.maximized);
+      document.body.classList.toggle('win-maximized', maxed);
+      for (const b of document.querySelectorAll('.win-controls .tl-max')) {
+        b.title = maxed ? '还原' : '最大化或还原';
+      }
+    });
+  }
+})();
 
 // ==================================================================
 // v2.16 M4-3：/ 斜杠命令菜单（行首独占触发，6 动作，捕获阶段接管键盘）

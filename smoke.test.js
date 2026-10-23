@@ -28,13 +28,24 @@ const stub = {
     quit: () => {},
   },
   BrowserWindow: class {
-    constructor(opts) { lastWinOpts = opts || null; this.webContents = { on: () => {}, send: () => {}, setWindowOpenHandler: () => {} }; }
+    constructor(opts) {
+      lastWinOpts = opts || null;
+      this.webContents = { on: () => {}, send: () => {}, setWindowOpenHandler: () => {} };
+      // V3.6 R5：stub 实例挂到 stub.lastWin，供红绿灯窗控通道断言调用链
+      stub.lastWin = this;
+      this.minimized = false;
+      this.maximizedState = false;
+      this.closed = false;
+    }
     loadFile() {}
     on() {}
     once() {}
-    maximize() { stub.maximizeCalled = (stub.maximizeCalled || 0) + 1; }
+    maximize() { stub.maximizeCalled = (stub.maximizeCalled || 0) + 1; this.maximizedState = true; }
+    unmaximize() { this.maximizedState = false; }
+    minimize() { this.minimized = true; }
+    close() { this.closed = true; }
     show() { stub.showCalled = (stub.showCalled || 0) + 1; }
-    isMaximized() { return false; }
+    isMaximized() { return !!this.maximizedState; }
     isDestroyed() { return false; }
     // v2.2 #13 / #11：标题栏 overlay 与沉浸全屏
     setTitleBarOverlay(o) { stub.overlayCalls = (stub.overlayCalls || 0) + 1; stub.lastOverlay = o; }
@@ -120,21 +131,29 @@ function call(ch, ...args) {
   ok((stub.maximizeCalled || 0) >= 1, 'v2.2 #10 启动应调用 win.maximize()（默认最大化，非全屏）');
   console.log('[2.5] userData 迁移 + Glean 窗口配置 ✓');
 
-  // [2.6] v2.2 #13 顶栏随主题：titleBarStyle hidden + titleBarOverlay 初值取当前主题（默认 auto→浅色 paper）
+  // [2.6] v2.2 #13 顶栏随主题 → V3.6 R5（2026-10-23）对账：titleBarOverlay 退役，
+  //   出窗只保留 titleBarStyle hidden；窗控改自绘红绿灯（win:* IPC，见 [2.6b]）
   ok(lastWinOpts && lastWinOpts.titleBarStyle === 'hidden', 'v2.2 #13 titleBarStyle 应为 hidden，实际 ' + JSON.stringify(lastWinOpts && lastWinOpts.titleBarStyle));
-  const ov = lastWinOpts && lastWinOpts.titleBarOverlay;
-  ok(ov && ov.color === '#efece4' && ov.symbolColor === '#3a352c', 'v2.2 #13 titleBarOverlay 初值应取 paper 主题 --panel/--text', JSON.stringify(ov));
-  ok(ov && ov.height === 40, 'v2.2 #13 titleBarOverlay 应带 height=40', JSON.stringify(ov && ov.height));
+  ok(!lastWinOpts.titleBarOverlay, 'V3.6 R5 titleBarOverlay 应已从出窗配置移除', JSON.stringify(lastWinOpts && lastWinOpts.titleBarOverlay));
   // [2.7] v2.2 #13/#11 新 IPC 通道存在 + 调用链
-  ok(typeof handlers['app:titlebar-overlay'] === 'function', 'v2.2 #13 应注册通道 app:titlebar-overlay');
+  ok(typeof handlers['app:titlebar-overlay'] === 'function', 'v2.2 #13 应注册通道 app:titlebar-overlay（R5 后保留壳，老探针兼容）');
   ok(typeof handlers['app:toggle-fullscreen'] === 'function', 'v2.2 #11 应注册通道 app:toggle-fullscreen');
-  const ovRes = await call('app:titlebar-overlay', { color: '#292622', symbolColor: '#d8d2c4' });
-  ok(ovRes === true && stub.lastOverlay && stub.lastOverlay.color === '#292622' && stub.lastOverlay.symbolColor === '#d8d2c4' && stub.lastOverlay.height === 40,
-    'v2.2 #13 app:titlebar-overlay 应把配色传给 win.setTitleBarOverlay', JSON.stringify(stub.lastOverlay));
+  // [2.6b] V3.6 R5：红绿灯窗控通道注册 + 调用链（stub 需带 isMaximized）
+  ok(typeof handlers['win:minimize'] === 'function' && typeof handlers['win:maximize-restore'] === 'function' && typeof handlers['win:close'] === 'function',
+    'V3.6 R5 应注册 win:minimize / win:maximize-restore / win:close 三通道');
+  const minRes = await call('win:minimize');
+  ok(minRes === true && stub.lastWin.minimized === true, 'V3.6 R5 win:minimize 应调 win.minimize()');
+  stub.lastWin.maximizedState = false;
+  await call('win:maximize-restore');
+  ok(stub.lastWin.maximizedState === true, 'V3.6 R5 win:maximize-restore 未最大化时应 maximize()');
+  await call('win:maximize-restore');
+  ok(stub.lastWin.maximizedState === false, 'V3.6 R5 win:maximize-restore 已最大化时应 unmaximize()');
+  await call('win:close');
+  ok(stub.lastWin.closed === true, 'V3.6 R5 win:close 应调 win.close()');
   const fs1 = await call('app:toggle-fullscreen');
   const fs2 = await call('app:toggle-fullscreen');
   ok(fs1 === true && fs2 === false, 'v2.2 #11 app:toggle-fullscreen 应翻转全屏态（false→true→false）', JSON.stringify([fs1, fs2]));
-  console.log('[2.6/2.7] titleBarOverlay 初值 + 新 IPC 通道 ✓');
+  console.log('[2.6/2.7] titleBarOverlay 退役（R5）+ 红绿灯窗控通道 ✓');
 
   // [3] templates:list（v2.12：内嵌兜底 = 内容摘抄类 7 套 + AI 文档类 8 套 = 15 套）
   const tpls = await call('templates:list');

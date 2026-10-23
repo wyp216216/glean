@@ -704,6 +704,10 @@ function bootstrap() {
       //   sidebarLevel 是唯一真源；老配置只有布尔 sidebarCollapsed（无此键）→ 渲染层 init() 归一迁移
       //   （true → 2 / false → 0）。Object.assign 兜底即兼容旧配置，无需主进程迁移代码。
       sidebarLevel: 0, // v2.16 M3-a 侧栏三档折叠（0/1/2）
+      // ---- V3.6 R1 新增（苹果系视觉改版 §1.1）：列表列宽档位 320 标准 / 384 宽档 ----
+      //   渲染层 init 归一（非 384 → 320）+ body[data-sidebar-w] 驱动 CSS --sidebar-w 覆盖；
+      //   收起态 margin-left 已变量化 calc(-1 * var(--sidebar-w))，档位切换自动跟随（D-4 裁决）。
+      sidebarW: 320,
       // ---- v2.18 M1 新增（常驻功能标签栏 rail）：当前功能标签 id（首批仅 'docs'）----
       //   与 settings.sidebarLevel 同源持久化；缺失/非法由渲染层归一为 'docs'，旧数据无需迁移。
       sideTab: 'docs',
@@ -898,6 +902,24 @@ function bootstrap() {
       diag('setTitleBarOverlay 失败（已降级为系统标题栏）: ' + (err && err.message));
     }
     return false;
+  });
+
+  // ---------- V3.6 R5：自绘红绿灯三钮的窗口控制通道 ----------
+  // titleBarOverlay 退役后，最小化/最大化还原/关闭由渲染层 .win-controls 经这三条 IPC 承接。
+  // 关闭前的未保存确认在渲染层（guardDirty）先行，主进程只管关。
+  ipcMain.handle('win:minimize', () => {
+    try { if (win && !win.isDestroyed()) win.minimize(); } catch (err) { diag('win:minimize 失败: ' + (err && err.message)); }
+    return true;
+  });
+  ipcMain.handle('win:maximize-restore', () => {
+    try {
+      if (win && !win.isDestroyed()) (win.isMaximized() ? win.unmaximize() : win.maximize());
+    } catch (err) { diag('win:maximize-restore 失败: ' + (err && err.message)); }
+    return true;
+  });
+  ipcMain.handle('win:close', () => {
+    try { if (win && !win.isDestroyed()) win.close(); } catch (err) { diag('win:close 失败: ' + (err && err.message)); }
+    return true;
   });
 
   // ---------- v2.2 #11 沉浸全屏 ----------
@@ -2894,9 +2916,11 @@ function bootstrap() {
     diag('createWindow 进入');
     // v2.2 #5：图标存在即挂（开发/便携版窗口图标；打包 exe 图标走 build.win.icon）
     const iconPath = path.join(__dirname, 'build', 'icon.ico');
-    // v2.2 #13：顶栏随主题——去掉系统标题栏，改用 titleBarOverlay（Web 内容铺满窗口，
-    // 窗口控制钮由系统绘制在右上角，配色初值取当前主题；详见 styles.css #topbar 的 drag/no-drag 与右内边距）
-    const tb = titlebarOverlayFor(settings.theme);
+    // v2.2 #13：顶栏随主题——去掉系统标题栏（Web 内容铺满窗口）。
+    // V3.6 R5（2026-10-23 苹果系视觉改版）：**titleBarOverlay 退役**——WCO 三钮 CSS 盖不住、
+    //   无法动态隐藏（setWindowButtonVisibility 仅 macOS），阅读态沉浸感被破坏。
+    //   改为渲染层自绘 macOS 红绿灯三钮（.win-controls），窗口控制走 win:* IPC；
+    //   titlebarOverlayFor 与 app:titlebar-overlay 通道保留但不再消费（退役留痕，防老探针断链）。
     win = new BrowserWindow({
       width: 1200,
       height: 800,
@@ -2907,7 +2931,6 @@ function bootstrap() {
       show: false, // 先不显示，等 ready-to-show 再显示，避免白屏闪烁
       autoHideMenuBar: true, // v2.2 #4：原生菜单栏整行去掉（功能顶栏都有，无功能损失）
       titleBarStyle: 'hidden',
-      titleBarOverlay: { color: tb.color, symbolColor: tb.symbol, height: TITLEBAR_HEIGHT },
       ...(fs.existsSync(iconPath) ? { icon: iconPath } : {}),
       webPreferences: {
         preload: path.join(__dirname, 'preload.js'),
@@ -2931,6 +2954,9 @@ function bootstrap() {
     // 全屏态变化推给渲染层（按 F11 / Esc / 按钮走的是同一条 setFullScreen，事件是唯一可信状态源）
     win.on('enter-full-screen', () => { try { win.webContents.send('app:fullscreen-changed', true); } catch {} });
     win.on('leave-full-screen', () => { try { win.webContents.send('app:fullscreen-changed', false); } catch {} });
+    // V3.6 R5：最大化态推给渲染层 —— 自绘红绿灯的绿钮据此切图标（⤢ ↔ ⇲）
+    win.on('maximize', () => { try { win.webContents.send('win:state', { maximized: true }); } catch {} });
+    win.on('unmaximize', () => { try { win.webContents.send('win:state', { maximized: false }); } catch {} });
     diag('BrowserWindow 已构造');
 
     // 窗口生命周期埋点：这几条是排查「打不开」的关键依据

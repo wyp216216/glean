@@ -35,6 +35,13 @@
          （v2.19 B-批1 B4：原「#btn-ai-topbar 仍排在 #btn-theme 之前」顺序钉已随该钮退役 → 转反向钉：顶栏不再有 #btn-ai-topbar。） -->
   <div id="topbar">
     <div class="tb-left">
+      <!-- V3.6 R5：自绘 macOS 红绿灯三钮（titleBarOverlay 退役）。视觉 12px / 命中区 24×24（UI-1.2.1）；
+           容器 no-drag（同 #topbar button 既有放行清单），拖拽/双击最大化/Aero Snap 仍归顶栏 drag 区。 -->
+      <div class="win-controls" id="win-controls">
+        <button type="button" class="tl tl-close" title="关闭" aria-label="关闭"></button>
+        <button type="button" class="tl tl-min" title="最小化" aria-label="最小化"></button>
+        <button type="button" class="tl tl-max" title="最大化或还原" aria-label="最大化或还原"></button>
+      </div>
       <span id="brand" class="brand" title="Glean · 拾穗">Glean<span class="brand-sub">拾穗</span></span>
       <!-- v2.16 M2-b2：品牌右侧「当前库文档总数」徽标（设计稿 :667 的「8」）。数据来源＝
            refresh() 里已算好的 flatFiles.length（与 #dir-text 同源，纯复用、不新造统计逻辑）。 -->
@@ -733,6 +740,12 @@
   <!-- 无干扰模式：顶部 24px 热区 + 精简浮条（z-index 22，02 §3.2.3） -->
   <div id="zen-hotzone" class="hidden"></div>
   <div id="zen-bar" class="hidden">
+    <!-- V3.6 R5：阅读态红绿灯随浮现条出现（顶栏折叠时唯一关窗入口；macOS 全屏应用同构动线） -->
+    <div class="win-controls" id="win-controls-zen">
+      <button type="button" class="tl tl-close" title="关闭" aria-label="关闭"></button>
+      <button type="button" class="tl tl-min" title="最小化" aria-label="最小化"></button>
+      <button type="button" class="tl tl-max" title="最大化或还原" aria-label="最大化或还原"></button>
+    </div>
     <span id="zen-title"></span>
     <span id="zen-dirty" class="hidden">● 未保存</span>
     <span class="flex-sp"></span>

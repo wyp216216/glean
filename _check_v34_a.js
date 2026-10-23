@@ -43,15 +43,18 @@ const IDXHTML = readSrc('index.html');
 const stripJs = (s) => s; // 本门禁锚全在字符串/正则上，直接原文匹配（与 _check_v219_diag 的 stripJs 语义此处等价）
 
 // ==================================================================
-section('REQ#1 预览态工具条让位 titleBarOverlay');
+section('REQ#1 预览态工具条让位（V3.6 R5 对账：env() 让位退役 → 8px 呼吸边）');
 // ==================================================================
-ok(/body\.reader-clean \.doc-toolbar \{[\s\S]{0,200}?padding-right: max\(14px, calc\(100vw - env\(titlebar-area-width/.test(CSS),
-  'A1 ★ reader-clean 态 .doc-toolbar 右端 env() 让位（同 #topbar 手法）');
-ok((CSS.match(/env\(titlebar-area-width/g) || []).length >= 3,
-  'A1b 让位规则 ≥3 处（#topbar / #zen-bar / v3.4 .doc-toolbar）');
-hasTeeth('A1 变异：让位 padding 删掉 → 预览态按钮重新落进系统钮带',
-  (s) => /body\.reader-clean \.doc-toolbar \{[\s\S]{0,200}?padding-right: max\(14px, calc\(100vw - env\(titlebar-area-width/.test(s),
-  CSS, repAll(CSS, 'body.reader-clean .doc-toolbar {\n  padding-right: max(14px, calc(100vw - env(titlebar-area-width, 100vw) - env(titlebar-area-x, 0px)));\n}', ''));
+// V3.6 R5（2026-10-23，差异表 D-3 裁决）：titleBarOverlay 退役 → 系统钮带不复存在，
+// env() 让位锚消失，三处让位（#topbar/#zen-bar/.doc-toolbar）统一改 8px 呼吸边常量。
+ok(/body\.reader-clean \.doc-toolbar \{[\s\S]{0,200}?padding-right:\s*8px;/.test(CSS),
+  'A1 ★ reader-clean 态 .doc-toolbar 右端 8px 呼吸边（V3.6 R5：env() 让位退役）');
+ok((CSS.match(/env\(titlebar-area-width/g) || []).length === 0,
+  'A1b ★ 全仓 env(titlebar-area-width) 清零（系统钮带不复存在，锚失效）');
+hasTeeth('A1 变异：env 让位塞回 → 应翻红（R5 后不再合法）',
+  (s) => !/env\(titlebar-area-width/.test(s),
+  CSS, repAll(CSS, 'body.reader-clean .doc-toolbar {\n  padding-right: 8px;\n}',
+    'body.reader-clean .doc-toolbar {\n  padding-right: max(14px, calc(100vw - env(titlebar-area-width, 100vw) - env(titlebar-area-x, 0px)));\n}'));
 
 // ==================================================================
 section('REQ#2 AI 新建文件夹（create_folder）');
@@ -235,8 +238,8 @@ if (PURE) {
 // ==================================================================
 section('横切红线');
 // ==================================================================
-ok((MAIN.match(/ipcMain\.handle\(/g) || []).length === 33,
-  'H1 main.js ipcMain.handle 计数仍 33（新通道全走模块内 register）');
+ok((MAIN.match(/ipcMain\.handle\(/g) || []).length === 36,
+  'H1 main.js ipcMain.handle 计数 36（V3.6 R5：+3 红绿灯窗控通道 win:*，其余仍走模块内 register）');
 // 判据钉**代码行**（行首 const/let/var + require），头注释里的「不 require('electron')」字样不参与
 //   （裸字符串判据会被注释救活 —— 与 _check_v219_diag 同款教训）
 ok((TASKS.match(/(?:^|\n)\s*(?:const|let|var)\s[^\n]*require\('(?:electron|fs)'\)/g) || []).length === 0,
