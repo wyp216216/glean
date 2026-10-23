@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+// [V3.6 批2 R5 重基线 2026-10-23] win:minimize / win:maximize-restore / win:close 三通道落地：
+//   main.js ipcMain.handle( 计数 33→36、preload ipcRenderer.invoke 计数 164→167（onWinState 走 ipcRenderer.on 不计）。
+//   重基线原则「改判更强不删断言」：仅更新计数与文案，断言语义不变。
 /**
  * v3.2 批次四门禁：REQ-D01（#16 查询升级）
  *   ① 主进程 excerpts:search 扩展：入参向后兼容 + 正则模式 + 每文件多命中
@@ -205,7 +208,7 @@ ok(/\.search-pane-err \{[\s\S]{0,300}?color: var\(--danger\);/.test(C)
 section('E. 不加通道 / 闭集不新增');
 {
   const n = (M.match(/ipcMain\.handle\(/g) || []).length;
-  ok(n === 33, 'E1 \u2605 ipcMain.handle 计数仍 33（本批复用 readFile/file:write，不新增通道）', 'n=' + n);
+  ok(n === 36, 'E1 \u2605 ipcMain.handle 计数仍 36（本批复用 readFile/file:write，不新增通道）', 'n=' + n);
 }
 ok(/searchFulltext: \(q\) => ipcRenderer\.invoke\('excerpts:search', q\)/.test(P),
   'E2 preload 方法名与通道名均不变，仅入参变量改名（API_METHODS 闭集不新增条目）');

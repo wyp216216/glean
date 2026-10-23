@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+// [V3.6 批2 R5 重基线 2026-10-23] win:minimize / win:maximize-restore / win:close 三通道落地：
+//   main.js ipcMain.handle( 计数 33→36、preload ipcRenderer.invoke 计数 164→167（onWinState 走 ipcRenderer.on 不计）。
+//   重基线原则「改判更强不删断言」：仅更新计数与文案，断言语义不变。
 /**
  * _check_v32_mindmap_edit.js —— V3.2 REQ #12「脑图编辑（退出时合并写回）」专项门禁
  *
@@ -424,8 +427,8 @@ ok(/<script src="mindmap-edit\.js"><\/script>/.test(HTML)
     'F3b ★ 白名单相邻性契约未被插队（renderer → icons → wysiwyg → styles，_check_v2191_icons.js C4 同判据）',
     'renderer=' + iR + ' icons=' + iI + ' styles=' + iS);
 }
-ok((MAIN.match(/ipcMain\.handle\(/g) || []).length === 33,
-  'F4 ★★ 零新增 IPC：main.js 的 ipcMain.handle 仍 33（写回复用 file:write，不另开通道）',
+ok((MAIN.match(/ipcMain\.handle\(/g) || []).length === 36,
+  'F4 ★★ 零新增 IPC：main.js 的 ipcMain.handle 仍 36（写回复用 file:write，不另开通道）',
   'n=' + (MAIN.match(/ipcMain\.handle\(/g) || []).length);
 ok(/default-src 'self'/.test(HTML) && !/<script[^>]+src="https?:\/\//.test(HTML),
   'F5 CSP 未放宽、零 CDN 脚本（新增文件同样是普通 <script> + 全局对象）');

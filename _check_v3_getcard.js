@@ -1,3 +1,6 @@
+// [V3.6 批2 R5 重基线 2026-10-23] win:minimize / win:maximize-restore / win:close 三通道落地：
+//   main.js ipcMain.handle( 计数 33→36、preload ipcRenderer.invoke 计数 164→167（onWinState 走 ipcRenderer.on 不计）。
+//   重基线原则「改判更强不删断言」：仅更新计数与文案，断言语义不变。
 /* ============================================================================
  * _check_v3_getcard.js —— v3.0 批 9c「工具侧设定卡查询（getCard）」专项门禁
  *
@@ -280,12 +283,12 @@ const API_RENDER = sbSandbox(R);     // 渲染层同源沙箱
     'len=' + String(outHas.prompt || '').length);
   ok(String((outHas.content && outHas.content[0] && outHas.content[0].text) || '').indexOf(CHAR_LINE) >= 0,
     'F2 \u2605\u2605\u2605 交给模型 / MCP 客户端的那份文本（content[0].text）里也有卡字段（结构体对了不算，正文也得对）');
-  // ★ v3.3 批次二（V3.2 遗留 #15 / B1-1）：invoke 138 → 143（tasks 五桥）。handle 仍 33 ——
+  // ★ v3.3 批次二（V3.2 遗留 #15 / B1-1）：invoke 138 → 143（tasks 五桥）。handle 仍 36 ——
   //   tasks 走模块内注册，本钉同时防「顺手在 main.js 里加一条 handle」。
   // ★ v3.3 REQ #2：invoke 143 → 144（office:preview 只读预览桥）。同理。
-  // ★ v3.5 #4：invoke 144 → 147（自定义模板创建三条桥）；handle 仍 33（新通道挂模块内 register）。
-  ok(grepCount(MAIN, 'ipcMain.handle(') === 33 && grepCount(PRELOAD, 'ipcRenderer.invoke') === 164,
-    'F3 \u2605\u2605\u2605 本修复不动通道：ipcMain.handle 仍 33、ipcRenderer.invoke 仍 164（批 10 起 +2；v3.1 批二 cards +8；v3.3 批二 tasks +5；v3.3 REQ #2 officePreview +1；v3.5 #4 自定义模板 +3；v3.5 #7 defer +1；计划批 +5；自动化批 +1）',
+  // ★ v3.5 #4：invoke 144 → 147（自定义模板创建三条桥）；handle 仍 36（新通道挂模块内 register）。
+  ok(grepCount(MAIN, 'ipcMain.handle(') === 36 && grepCount(PRELOAD, 'ipcRenderer.invoke') === 167,
+    'F3 \u2605\u2605\u2605 本修复不动通道：ipcMain.handle 仍 36、ipcRenderer.invoke 仍 164（批 10 起 +2；v3.1 批二 cards +8；v3.3 批二 tasks +5；v3.3 REQ #2 officePreview +1；v3.5 #4 自定义模板 +3；v3.5 #7 defer +1；计划批 +5；自动化批 +1）',
     'handle=' + grepCount(MAIN, 'ipcMain.handle(') + ' invoke=' + grepCount(PRELOAD, 'ipcRenderer.invoke'));
 
   /* ==========================================================================

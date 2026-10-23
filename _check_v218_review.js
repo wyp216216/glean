@@ -1,3 +1,6 @@
+// [V3.6 批2 R5 重基线 2026-10-23] win:minimize / win:maximize-restore / win:close 三通道落地：
+//   main.js ipcMain.handle( 计数 33→36、preload ipcRenderer.invoke 计数 164→167（onWinState 走 ipcRenderer.on 不计）。
+//   重基线原则「改判更强不删断言」：仅更新计数与文案，断言语义不变。
 /* ============================================================================
  * _check_v218_review.js —— v2.18 M4 专项门禁：V18-02 AI 变更内联审阅态
  *
@@ -375,7 +378,7 @@ ok(/className = 'ai-diff'/.test(RNC), 'K3 .ai-diff 卡片骨架仍在（_check_v
 ok(/className = 'ai-diff ai-del-card'/.test(RNC), 'K4 .ai-diff.ai-del-card 仍在（_check_v210.js:144 逐字锚）');
 {
   const n = (M.match(/ipcMain\.handle\(/g) || []).length;
-  ok(n === 33, 'K5 ★ main.js ipcMain.handle( 计数仍为 33（本批零新增通道）', 'count=' + n);
+  ok(n === 36, 'K5 ★ main.js ipcMain.handle( 计数仍为 36（本批零新增通道）', 'count=' + n);
 }
 ok(!/ai-direct-write-x|aiDirectWrite\s*:\s*true\s*,/.test(M),
   'K6 settings.aiDirectWrite 字段名与默认值未被改动（本批不动）');
@@ -529,7 +532,7 @@ hasTeeth('K2 aiAppendDiff 未被删除',
   R, repAll(R, 'function aiAppendDiff(before, after, scope) {', 'function aiAppendDiffX(before, after, scope) {'));
 
 hasTeeth('K5 33 通道',
-  (src) => (src.match(/ipcMain\.handle\(/g) || []).length === 33,
+  (src) => (src.match(/ipcMain\.handle\(/g) || []).length === 36,
   M, M.replace('ipcMain.handle(', 'ipcMain.handleX('));
 
 // ============================================================================

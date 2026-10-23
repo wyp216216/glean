@@ -1,8 +1,11 @@
+// [V3.6 批2 R5 重基线 2026-10-23] win:minimize / win:maximize-restore / win:close 三通道落地：
+//   main.js ipcMain.handle( 计数 33→36、preload ipcRenderer.invoke 计数 164→167（onWinState 走 ipcRenderer.on 不计）。
+//   重基线原则「改判更强不删断言」：仅更新计数与文案，断言语义不变。
 /* ============================================================================
  * _check_v215_git.js —— v2.15 M3「库内 Git 提交/推送」专项门禁
  *
  * 覆盖：
- *   A main.js `ipcMain.handle(` 计数仍 === 33（4 条 git:* 通道挂 git/index.js 内 register）
+ *   A main.js `ipcMain.handle(` 计数仍 === 36（4 条 git:* 通道挂 git/index.js 内 register）
  *   B package.json build.files 白名单含 "git/**"
  *   C preload.js 暴露 gitStatus / gitCommit / gitPush / gitLog
  *   D git/index.js 复用 sync/git-engine（不重复实现 spawn：无 require('child_process')、无 spawn(）
@@ -45,11 +48,11 @@ const ENGINE = readSrc('sync/git-engine.js');
 const PKG = readSrc('package.json');
 
 // ============================================================
-section('A. main.js ipcMain.handle 计数仍 === 33');
+section('A. main.js ipcMain.handle 计数仍 === 36');
 // ============================================================
 const handleCount = (MAIN.match(/ipcMain\.handle\(/g) || []).length;
-ok(handleCount === 33, 'A1 ★ main.js `ipcMain.handle(` 计数 === 33', 'count=' + handleCount);
-hasTeeth('A handle 计数', (src) => (src.match(/ipcMain\.handle\(/g) || []).length === 33,
+ok(handleCount === 36, 'A1 ★ main.js `ipcMain.handle(` 计数 === 36', 'count=' + handleCount);
+hasTeeth('A handle 计数', (src) => (src.match(/ipcMain\.handle\(/g) || []).length === 36,
   MAIN, MAIN + "\nipcMain.handle('evil:new', () => {});\n");
 ['git:status', 'git:commit', 'git:push', 'git:log'].forEach((ch) => {
   ok(GIT.indexOf("ipcMain.handle('" + ch + "'") >= 0, 'A2 git/index.js 注册 ' + ch);

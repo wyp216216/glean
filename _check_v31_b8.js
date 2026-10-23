@@ -166,11 +166,13 @@ hasTeeth('W3 合体卡分界仍由 sidebar border-left 承担（批次六契约�
   () => mut(CSS, 'border-left: 1px solid color-mix(in srgb, var(--line) 62%, var(--text-dim));', 'border-left: none;'));
 
 // ---------- W4 空库不被当成阅读态（顶栏连「＋库」被收起 = 新用户锁死） ----------
+// V3.6 R3 重基线（2026-10-23）：函数体追加 && previewCleanAutoOn()（满幅自动挂载开关）——
+//   本牙仍钉「currentRel 守卫在谓词里」，锚同步到新函数体（变异 = 摘掉 currentRel 守卫）。
 hasTeeth('W4 readerClean 判据含 currentRel（真的在阅读才收顶栏）',
-  (s) => s.indexOf('function readerClean() { return !isWritable() && !!currentRel; }') >= 0,
+  (s) => s.indexOf('function readerClean() { return !isWritable() && !!currentRel && previewCleanAutoOn(); }') >= 0,
   REN,
-  () => mut(REN, 'function readerClean() { return !isWritable() && !!currentRel; }',
-    'function readerClean() { return !isWritable(); }'));
+  () => mut(REN, 'function readerClean() { return !isWritable() && !!currentRel && previewCleanAutoOn(); }',
+    'function readerClean() { return !isWritable() && previewCleanAutoOn(); }'));
 hasTeeth('W4 renderCurrent 收尾重算阅读态（开关文档即更新顶栏）',
   (s) => {
     const seg = between(s, 'syncStudioMain(); // v3.1 走查批次八（#2/#3）：开/关文档后主区详情', '}');

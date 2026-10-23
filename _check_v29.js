@@ -1,3 +1,6 @@
+// [V3.6 批2 R5 重基线 2026-10-23] win:minimize / win:maximize-restore / win:close 三通道落地：
+//   main.js ipcMain.handle( 计数 33→36、preload ipcRenderer.invoke 计数 164→167（onWinState 走 ipcRenderer.on 不计）。
+//   重基线原则「改判更强不删断言」：仅更新计数与文案，断言语义不变。
 /* ============================================================================
  * v2.9 专项核验（三段式：A 静态锚 / B 产物链 / C 渲染层行为级 / D 主进程真读写）
  *
@@ -153,7 +156,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     '字数口径 = 状态栏同口径（去空白字符数）');
 
   // A-P1-9 IPC 与 preload
-  ok((M.match(/ipcMain\.handle\(/g) || []).length === 33, 'main.js IPC 通道 = 33（v2.7 的 27 + v2.8 的 2 + v2.9 P1 的 4）',
+  ok((M.match(/ipcMain\.handle\(/g) || []).length === 36, 'main.js IPC 通道 = 33（v2.7 的 27 + v2.8 的 2 + v2.9 P1 的 4）',
     String((M.match(/ipcMain\.handle\(/g) || []).length));
   ['stats:words-series', 'stats:source-dist', 'stats:todo-rate', 'stats:overview']
     .forEach((c) => ok(M.includes("ipcMain.handle('" + c + "'"), 'IPC 注册：' + c));

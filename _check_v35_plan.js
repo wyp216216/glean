@@ -1,3 +1,6 @@
+// [V3.6 批2 R5 重基线 2026-10-23] win:minimize / win:maximize-restore / win:close 三通道落地：
+//   main.js ipcMain.handle( 计数 33→36、preload ipcRenderer.invoke 计数 164→167（onWinState 走 ipcRenderer.on 不计）。
+//   重基线原则「改判更强不删断言」：仅更新计数与文案，断言语义不变。
 /* ============================================================================
  * _check_v35_plan.js —— V3.5.0 需求文档 · 计划视图批门禁（#10~#13）
  *
@@ -6,7 +9,7 @@
  *      + schema_version 6 + 迁移链 6 份
  *   B. tasks/index.js：sort/source 口径在主进程 + sources facets + tasks:batch
  *      （三选一 / tx / 快照 / 提醒）+ milestones 4 通道（SQL 聚合进度）
- *   C. main.js：ipcMain.handle 计数恒 33（计划通道全在模块内 register，不动 main.js）
+ *   C. main.js：ipcMain.handle 计数恒 36（计划通道全在模块内 register，不动 main.js）
  *   D. preload：5 条逐条显式暴露 + invoke 计数 164
  *   E. renderer：P 档徽标 / 排序切换 / 日历视图（逾期红点）/ 里程碑段 /
  *      批量整理 / 来源筛选与跳转 / 抽屉挂靠
@@ -97,8 +100,8 @@ hasTeeth('B5 batch 三选一（变异：放开组合限制）', T6_B5, TKC, TKC.
 
 /* ---------- C. main.js ---------- */
 section('C. main.js：通道计数纪律');
-ok(countOf(MAIN, 'ipcMain.handle(') === 33,
-  'C1 ipcMain.handle 计数恒 33（计划通道全在 tasks 模块 register，main.js 只挂模块）',
+ok(countOf(MAIN, 'ipcMain.handle(') === 36,
+  'C1 ipcMain.handle 计数恒 36（计划通道全在 tasks 模块 register，main.js 只挂模块）',
   'n=' + countOf(MAIN, 'ipcMain.handle('));
 
 /* ---------- D. preload ---------- */
@@ -109,7 +112,7 @@ ok(/tasksBatch: \(args\) => ipcRenderer\.invoke\('tasks:batch', args\),/.test(PR
   && /milestonesUpdate: \(args\) => ipcRenderer\.invoke\('milestones:update', args\),/.test(PRE)
   && /milestonesRemove: \(args\) => ipcRenderer\.invoke\('milestones:remove', args\),/.test(PRE),
   'D1 #12/#13 五条通道逐条显式暴露（无通用转发）');
-ok(countOf(PRE, 'ipcRenderer.invoke') === 164,
+ok(countOf(PRE, 'ipcRenderer.invoke') === 167,
   'D2 invoke 计数 164（158 + 本批 5）', 'n=' + countOf(PRE, 'ipcRenderer.invoke'));
 
 /* ---------- E. renderer ---------- */

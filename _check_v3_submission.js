@@ -1,3 +1,6 @@
+// [V3.6 批2 R5 重基线 2026-10-23] win:minimize / win:maximize-restore / win:close 三通道落地：
+//   main.js ipcMain.handle( 计数 33→36、preload ipcRenderer.invoke 计数 164→167（onWinState 走 ipcRenderer.on 不计）。
+//   重基线原则「改判更强不删断言」：仅更新计数与文案，断言语义不变。
 /* ============================================================================
  * _check_v3_submission.js —— v3.0.0 批 6c「T-22 投稿目标」专项门禁
  *                            （REQ-2216 目标库 / REQ-2217 格式规则 / REQ-2218 四步闭环 / REQ-2219 出包）
@@ -618,7 +621,7 @@ function fSection() {
   ok(MAIN_SRC.indexOf('submissionPacket') < 0,
     'F2 main.js 里零 submissionPacket 字样（出包通道完全不碰 main.js）');
   const mainHandles = (MAIN_SRC.match(/ipcMain\.handle\(/g) || []).length;
-  ok(mainHandles === 33, 'F3 main.js 的 ipcMain.handle( 计数仍是 33（通道挂在模块内，计数不变）', 'n=' + mainHandles);
+  ok(mainHandles === 36, 'F3 main.js 的 ipcMain.handle( 计数仍是 36（通道挂在模块内，计数不变）', 'n=' + mainHandles);
 
   // ---- 契约：入参六字段 + 出参形状 ----
   const iFn = NOVEL_CODE.indexOf('function submissionPacket(lib, a)');

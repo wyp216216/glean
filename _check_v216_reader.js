@@ -71,7 +71,7 @@ const HNC = htmlNC(H);
 const RNC = jsNC(R);
 const READER_HTML = sliceBetween(H, '<main id="reader">', '</main>');
 // v2.16 M4-1b1：#zen-bar 区间（浮现条；与 #reader 同级，不在 #reader 内）
-const ZEN_BAR = sliceBetween(H, '<div id="zen-bar"', '</div>');
+const ZEN_BAR = sliceBetween(H, '<div id="zen-bar"', 'id="zen-exit"'); // V3.6 R5：哨兵改 zen-exit（首元素红绿灯组含内嵌 </div>，原哨兵会截断）
 // 本批 CSS 段（begin/end 标记之间）
 const CSS_BLK = sliceBetween(S, 'v2.16 M4-1b：阅读态零 chrome（顶栏整条收起', '/v2.16 M4-1b');
 const CSS_BLK_NC = cssNC(CSS_BLK);
@@ -86,14 +86,16 @@ ok(HNC.indexOf('id="zen-hotzone"') >= 0 && HNC.indexOf('id="zen-bar"') >= 0,
   'A4 正向：#zen-hotzone / #zen-bar 仍在（复用既有悬浮机制，M4-1b 未新造元素）');
 // v2.16 M4-1b1：阅读态零 chrome 下顶栏不可鼠标点达 → 浮现条须有「切回编辑态」出口 #zen-edit
 ok(ZEN_BAR.indexOf('id="zen-edit"') >= 0, 'A5 ★ #zen-edit 在 #zen-bar 区间内（阅读态切回编辑态的鼠标出口）', 'barLen=' + ZEN_BAR.length);
-ok(ZEN_BAR.indexOf('id="zen-save"') < ZEN_BAR.indexOf('id="zen-edit"') && ZEN_BAR.indexOf('id="zen-edit"') < ZEN_BAR.indexOf('id="zen-exit"'),
-  'A6 ★ #zen-edit 位置在 #zen-save 之后、#zen-exit 之前（次序符合派单稿）');
+// V3.6 R5 重基线（2026-10-23）：ZEN_BAR 切片哨兵改「id="zen-exit"」（红绿灯组含内嵌 </div>）→
+//   切片内 indexOf('id="zen-exit"') 恒 -1，次序断言改在**全篇 HTML** 上定位（三者 id 全仓唯一，语义等价）。
+ok(HNC.indexOf('id="zen-save"') < HNC.indexOf('id="zen-edit"') && HNC.indexOf('id="zen-edit"') < HNC.indexOf('id="zen-exit"'),
+  'A6 ★ #zen-edit 位置在 #zen-save 之后、#zen-exit 之前（次序符合派单稿；V3.6 R5 改全篇定位）');
 ok(/id="zen-edit"[^>]*>\s*[^<\s]/.test(HNC), 'A7 #zen-edit 文案非空（可见按钮，非空壳）');
 hasTeeth('A1 #ghost-brand 存在',
   (src) => htmlNC(src).indexOf('id="ghost-brand"') >= 0,
   H, H.replace('id="ghost-brand"', 'id="ghost-brand-x"'));
 hasTeeth('A5 #zen-edit 在 #zen-bar 内',
-  (src) => sliceBetween(src, '<div id="zen-bar"', '</div>').indexOf('id="zen-edit"') >= 0,
+  (src) => sliceBetween(src, '<div id="zen-bar"', 'id="zen-exit"').indexOf('id="zen-edit"') >= 0,
   H, H.replace('<button id="zen-edit" class="hidden" title="切到编辑模式（Ctrl+E）">编辑</button>', ''));
 
 // ============================================================================
@@ -112,8 +114,10 @@ ok(SYNC.indexOf('zenHotzoneEl.classList.toggle(\'hidden\'') >= 0, 'B4 ★ syncRe
 ok(SHOW.indexOf('if (!zenActive() && !readerClean()) return;') >= 0, 'B5 ★ showZenBar() 守卫已放宽到 readerClean()（阅读态也浮现）');
 ok(SHOW.indexOf("classList.add('reader-peek')") >= 0, 'B6 showZenBar() 置 .reader-peek（幽灵品牌让位）');
 ok(SCHED.indexOf("classList.remove('reader-peek')") >= 0, 'B7 scheduleZenHide() 收回时复位 .reader-peek');
-ok(UPD.indexOf("el('zen-exit')") >= 0 && UPD.indexOf('readerClean() && !zenActive()') >= 0,
-  'B8 ★ updateZenBar() 按态隐藏 #zen-exit（阅读态隐藏 / zen 态显示）');
+// V3.6 R3（2026-10-23）对账：#zen-exit 语义扩展为「zen 态退无干扰 / 阅读态退满幅」，
+//   显示条件从「zen 才显示、阅读态隐藏」改为「zen 或阅读态都显示」。
+ok(UPD.indexOf("el('zen-exit')") >= 0 && UPD.indexOf('zenActive() || readerClean()') >= 0,
+  'B8 ★ updateZenBar() 按态显示 #zen-exit（zen 态退无干扰 / 阅读态退满幅，V3.6 R3）');
 ok(SETM.indexOf('syncReaderChrome();') >= 0, 'B9 ★ setMode() 末尾调 syncReaderChrome()（模式切换收口）');
 // v2.16 M4-4：applySyntaxBar() 已随 #syntax-bar 取消，init 处相邻形态变为 editorEl 显隐 → syncReaderChrome()。
 // 原断言（留痕）：ok(RNC.indexOf('applySyntaxBar();\n  syncReaderChrome();') >= 0, 'B10 启动 init 处调 syncReaderChrome()（落初态）');
@@ -141,12 +145,14 @@ ok(UPD.indexOf("el('zen-edit')") >= 0 && /toggle\('hidden', !\(readerClean\(\) &
   'B14 ★ updateZenBar() 按态显隐 #zen-edit（仅在阅读态零 chrome 显示）');
 // v3.1 走查批次九重基线：判据从「仅 !isWritable()」强化为「!isWritable() && 真的在阅读一篇文档」——
 //   原实现把「空库 / 未打开文档」也当阅读态，顶栏连「＋库」一起收起（新用户锁死，实测踩到）。
+// V3.6 R3 重基线（2026-10-23）：函数体追加 && previewCleanAutoOn()（满幅自动挂载开关收口）——
+//   谓词语义仍含 currentRel 守卫（本牙钉的正是它），锚同步到新函数体，判定强度不变。
 hasTeeth('B1 readerClean 派生自谓词（含 currentRel 守卫）',
   (src) => {
     const rc = fnBody(src, 'readerClean');
     return rc.indexOf('!isWritable()') >= 0 && rc.indexOf('!currentRel') >= 0;
   },
-  R, R.replace("function readerClean() { return !isWritable() && !!currentRel; }", 'function readerClean() { return true; }'));
+  R, R.replace("function readerClean() { return !isWritable() && !!currentRel && previewCleanAutoOn(); }", 'function readerClean() { return true; }'));
 hasTeeth('B5 showZenBar 守卫放宽',
   (src) => fnBody(src, 'showZenBar').indexOf('if (!zenActive() && !readerClean()) return;') >= 0,
   R, R.replace('if (!zenActive() && !readerClean()) return;', 'if (!zenActive()) return;'));

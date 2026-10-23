@@ -1,3 +1,6 @@
+// [V3.6 批2 R5 重基线 2026-10-23] win:minimize / win:maximize-restore / win:close 三通道落地：
+//   main.js ipcMain.handle( 计数 33→36、preload ipcRenderer.invoke 计数 164→167（onWinState 走 ipcRenderer.on 不计）。
+//   重基线原则「改判更强不删断言」：仅更新计数与文案，断言语义不变。
 /* ============================================================================
  * _check_v219_a.js —— v2.19.0 A 批 A 专项门禁：AI 能力升级（③ 压缩 / ⑦ schema / ⑯ 重试）
  *
@@ -561,7 +564,7 @@ section('D. 契约 2 反向钉：零工具单轮路径未被改动（逐字节�
 section('E. 静态反向钉（未越界）');
 // ==========================================================================
 {
-  ok((MAIN.match(/ipcMain\.handle\(/g) || []).length === 33, 'E1 main.js ipcMain.handle 计数仍 33（未越界）');
+  ok((MAIN.match(/ipcMain\.handle\(/g) || []).length === 36, 'E1 main.js ipcMain.handle 计数仍 36（未越界）');
   const { createToolRegistry } = require('./tools/registry.js');
   const reg = createToolRegistry({ diag: () => {}, gleanTools: require('./tools/glean-tools.js').createGleanTools({ activeLib: () => ({ id: 't', name: 'lib', path: os.tmpdir() }), settings: {}, diag: () => {} }) });
   ok(reg.catalog().every((t) => !Object.prototype.hasOwnProperty.call(t, 'handler')), 'E2 catalog 零 handler（⑦ 未泄实现）');

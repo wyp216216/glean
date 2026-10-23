@@ -1,3 +1,6 @@
+// [V3.6 批2 R5 重基线 2026-10-23] win:minimize / win:maximize-restore / win:close 三通道落地：
+//   main.js ipcMain.handle( 计数 33→36、preload ipcRenderer.invoke 计数 164→167（onWinState 走 ipcRenderer.on 不计）。
+//   重基线原则「改判更强不删断言」：仅更新计数与文案，断言语义不变。
 /* ============================================================================
  * _check_v3_platform.js —— v3.0 批 10「平台化」专项门禁（T-30 / T-31 / T-32）
  *
@@ -379,14 +382,14 @@ async function runT31() {
   sceneMod.register(ipc, ctx);
   ok(Object.keys(ipc.h).sort().join(',') === 'scene:export,scene:import',
     '★ C1 模块内只注册 2 条通道（scene:export / scene:import）', Object.keys(ipc.h).join(','));
-  ok(countOf(codeOnly(MAIN), 'ipcMain.handle(') === 33, '★ C1 main.js ipcMain.handle 仍 33（2 条全在模块内）',
+  ok(countOf(codeOnly(MAIN), 'ipcMain.handle(') === 36, '★ C1 main.js ipcMain.handle 仍 36（2 条全在模块内）',
     'n=' + countOf(codeOnly(MAIN), 'ipcMain.handle('));
   // ★ v3.1 批次二（REQ #12）：130 → 138（cards 模块八条桥）。意图不变：逐条暴露，无通用转发。
   // ★ v3.3 批次二（V3.2 遗留 #15 / B1-1）：138 → 143（tasks 模块五条桥）。同理。
   // ★ v3.3 REQ #2：143 → 144（office:preview 只读预览桥一条）。同理。
   // ★ v3.5 #4：144 → 147（自定义模板创建三条桥：templateSave / templateDelete / templateOpenDir）。
   //   重基线不放松：仍是「逐条显式暴露」的闭集计数，多一条少一条都翻红。
-  ok(countOf(PRELOAD, 'ipcRenderer.invoke') === 164, '★ C1 preload ipcRenderer.invoke = 164（138 + 6 tasks + 1 officePreview + 3 自定义模板 + 摘录批 10 条；计划批 +5；自动化批 +1）',
+  ok(countOf(PRELOAD, 'ipcRenderer.invoke') === 167, '★ C1 preload ipcRenderer.invoke = 167（138 + 6 tasks + 1 officePreview + 3 自定义模板 + 摘录批 10 条；计划批 +5；自动化批 +1）',
     'n=' + countOf(PRELOAD, 'ipcRenderer.invoke'));
   ok(/sceneExport: \(args\) => ipcRenderer\.invoke\('scene:export', args\)/.test(PRELOAD)
     && /sceneImport: \(args\) => ipcRenderer\.invoke\('scene:import', args\)/.test(PRELOAD),

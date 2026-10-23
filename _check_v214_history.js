@@ -1,8 +1,11 @@
+// [V3.6 批2 R5 重基线 2026-10-23] win:minimize / win:maximize-restore / win:close 三通道落地：
+//   main.js ipcMain.handle( 计数 33→36、preload ipcRenderer.invoke 计数 164→167（onWinState 走 ipcRenderer.on 不计）。
+//   重基线原则「改判更强不删断言」：仅更新计数与文案，断言语义不变。
 /* ============================================================================
  * _check_v214_history.js —— v2.14 M3「文档版本快照（本地历史 + 一键回滚）」专项静态门禁
  *
  * 覆盖：
- *   A main.js `ipcMain.handle(` 计数仍 === 33（4 条 history:* 通道必须挂 history/index.js）
+ *   A main.js `ipcMain.handle(` 计数仍 === 36（4 条 history:* 通道必须挂 history/index.js）
  *   B main.js 接入：let historyMod = null；whenReady 内 register；file:write 内
  *     autoSnapshot 调用**字面位置早于 fs.writeFileSync(abs, text**（indexOf 比大小，防假绿）
  *   C package.json build.files 白名单含 "history/**"（紧随 "db/**"）
@@ -48,12 +51,12 @@ const IDX = readSrc('index.html');
 const CSP_BASE = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://*.githubusercontent.com https://gitee.com";
 
 // ============================================================
-section('A. main.js ipcMain.handle 计数仍 === 33');
+section('A. main.js ipcMain.handle 计数仍 === 36');
 // ============================================================
 const HANDLE_RE = /ipcMain\.handle\(/g;
 const handleCount = (MAIN.match(HANDLE_RE) || []).length;
-ok(handleCount === 33, 'A1 ★ main.js `ipcMain.handle(` 计数 === 33', 'count=' + handleCount);
-hasTeeth('A handle 计数', (src) => (src.match(/ipcMain\.handle\(/g) || []).length === 33,
+ok(handleCount === 36, 'A1 ★ main.js `ipcMain.handle(` 计数 === 36', 'count=' + handleCount);
+hasTeeth('A handle 计数', (src) => (src.match(/ipcMain\.handle\(/g) || []).length === 36,
   MAIN, MAIN + "\nipcMain.handle('evil:new', () => {});\n");
 const histHandles = (HIS.match(/ipcMain\.handle\('history:/g) || []).length;
 ok(histHandles === 4, 'A2 ★ history/index.js 注册恰好 4 条 history:* 通道', 'count=' + histHandles);

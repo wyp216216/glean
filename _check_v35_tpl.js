@@ -1,3 +1,6 @@
+// [V3.6 批2 R5 重基线 2026-10-23] win:minimize / win:maximize-restore / win:close 三通道落地：
+//   main.js ipcMain.handle( 计数 33→36、preload ipcRenderer.invoke 计数 164→167（onWinState 走 ipcRenderer.on 不计）。
+//   重基线原则「改判更强不删断言」：仅更新计数与文案，断言语义不变。
 /* ============================================================================
  * _check_v35_tpl.js —— v3.5 #4 自定义模板创建门禁
  *
@@ -5,7 +8,7 @@
  *   ① 主进程：saveTemplate / deleteTemplate / templatesUserDir 只写 <userData>/templates（USER_DIR）
  *   ② 主进程：同名不覆盖（exists 分支）→ 渲染层显式二次确认后才带 overwrite
  *   ③ 主进程：front-matter 五个标量全过 sanitizeValue（值里夹换行就能伪造新键）
- *   ④ 通道：三条桥挂模块内 registerTemplateIpc，main.js 顶层 `ipcMain.handle(` 仍 33
+ *   ④ 通道：三条桥挂模块内 registerTemplateIpc，main.js 顶层 `ipcMain.handle(` 仍 36
  *   ⑤ 渲染层：模板选择器新增「我的模板」档（source==='user'，优先于本场景组）
  *   ⑥ 渲染层：删除角标两段式（不弹二级弹窗 —— openModal 是单例，选择器本身就是弹层）
  *   ⑦ 设置壳「场景与模板」页：内联输入 + 存为模板 / 打开模板目录（零新弹层）
@@ -105,8 +108,8 @@ section('C. 通道装配：三条桥 + main.js 句柄计数不动');
   ok(/shell\.openPath\(dir\)/.test(reg) && /try \{ fs\.mkdirSync\(dir, \{ recursive: true \}\); \} catch \(_\) \{ \}/.test(reg),
     'C3 openDir 先确保目录存在再交给 shell（首启无目录也不报空路径）');
 
-  ok(countOf(MAIN, 'ipcMain.handle(') === 33,
-    'C4 ★★★ main.js 的 ipcMain.handle( 仍 33（新通道挂模块内 register）',
+  ok(countOf(MAIN, 'ipcMain.handle(') === 36,
+    'C4 ★★★ main.js 的 ipcMain.handle( 仍 36（新通道挂模块内 register）',
     'n=' + countOf(MAIN, 'ipcMain.handle('));
   ok(/templatesEngine\.registerTemplateIpc\(ipcMain, \{ templates, shell \}\);/.test(MAIN),
     'C5 ★ main.js 只多一行「函数调用」，没有新增顶层句柄');
@@ -117,7 +120,7 @@ section('C. 通道装配：三条桥 + main.js 句柄计数不动');
     && /templateDelete: \(args\) => ipcRenderer\.invoke\('templates:user:delete', args\),/.test(PRE)
     && /templateOpenDir: \(\) => ipcRenderer\.invoke\('templates:user:openDir'\),/.test(PRE),
     'C7 ★★ preload 三条桥逐条显式暴露（无通用转发）');
-  ok(countOf(PRE, 'ipcRenderer.invoke') === 164,
+  ok(countOf(PRE, 'ipcRenderer.invoke') === 167,
     'C8 preload invoke 计数 164（147 + tasks:defer + 摘录批 10 条 + 计划批 5 条；v3.5 需求批）', 'n=' + countOf(PRE, 'ipcRenderer.invoke'));
   // 通道名左右必须逐字对上（主进程 ↔ preload）——写错一个字运行时才炸
   for (const ch of ['templates:user:save', 'templates:user:delete', 'templates:user:openDir']) {

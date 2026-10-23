@@ -1,3 +1,6 @@
+// [V3.6 批2 R5 重基线 2026-10-23] win:minimize / win:maximize-restore / win:close 三通道落地：
+//   main.js ipcMain.handle( 计数 33→36、preload ipcRenderer.invoke 计数 164→167（onWinState 走 ipcRenderer.on 不计）。
+//   重基线原则「改判更强不删断言」：仅更新计数与文案，断言语义不变。
 /* ============================================================================
  * _check_v219_b.js —— v2.19.0 A 批 B 专项门禁：⑤ 事件流 / ④ 会话持久化 / ⑥ 查询统计
  *
@@ -166,7 +169,7 @@ section('B. ⑤ 集成：ai/index.js 落盘接入 + IPC 通道');
     'B3 ★ ⑤ trace:list/export 已注册（精确计数见 C10）', 'n=' + aiChans.length);
 
   // B4：main.js 仍 33（新通道挂 ai 模块，repo 既有约定）
-  ok((MAIN.match(/ipcMain\.handle\(/g) || []).length === 33, 'B4 ★ main.js ipcMain.handle 仍 33（新通道挂 ai 模块）');
+  ok((MAIN.match(/ipcMain\.handle\(/g) || []).length === 36, 'B4 ★ main.js ipcMain.handle 仍 36（新通道挂 ai 模块）');
 
   // B5：落盘接入 —— send('ai:tool', …) 路径存在 trace 记录锚（三处共用 send）
   ok(/function\s+recordTrace\s*\(/.test(AIX), 'B5 ★ ai/index.js 有 recordTrace 落盘函数');
@@ -290,7 +293,7 @@ section('C. ④ 会话持久化与格式版本化（ai/session.js）');
   const wanted = ['ai:session:list', 'ai:session:get', 'ai:session:save', 'ai:session:delete', 'ai:session:migrate'];
   ok(wanted.every((c) => aiChans2.indexOf(c) >= 0), 'C10 ★ 注册 5 条 ai:session:* 通道', wanted.filter((c) => aiChans2.indexOf(c) >= 0).length + '/5');
   ok(aiChans2.length >= 23, 'C10 ★ AI 通道数 ≥ 23（精确计数见 D7）', 'n=' + aiChans2.length);
-  ok((MAIN.match(/ipcMain\.handle\(/g) || []).length === 33, 'C10 ★ main.js 仍 33');
+  ok((MAIN.match(/ipcMain\.handle\(/g) || []).length === 36, 'C10 ★ main.js 仍 36');
   ok(/已挂载（\d+ 通道[^）]*session:migrate/.test(AIX), 'C10 ★ 挂载日志含 session:migrate');
 }
 
@@ -358,7 +361,7 @@ section('D. ⑥ 会话查询 / 统计 / 标题（LLM 标题默认关）');
   const aiChans3 = (AIX.match(/ipcMain\.handle\('([^']+)'/g) || []).map((s) => s.replace(/^ipcMain\.handle\('/, '').replace(/'$/, ''));
   ok(aiChans3.indexOf('ai:session:stats') >= 0 && aiChans3.indexOf('ai:session:title') >= 0, 'D7 ★ 注册 ai:session:stats / ai:session:title');
   ok(aiChans3.length === 26, 'D7 ★ AI 通道数 = 26（23 + ⑥ 新增 2 + ⑦ clear 1）', 'n=' + aiChans3.length);
-  ok((MAIN.match(/ipcMain\.handle\(/g) || []).length === 33, 'D7 ★ main.js 仍 33');
+  ok((MAIN.match(/ipcMain\.handle\(/g) || []).length === 36, 'D7 ★ main.js 仍 36');
   ok(/已挂载（26 通道[^）]*session:title[^）]*session:clear/.test(AIX), 'D7 ★ 挂载日志更新为 26 通道且含 session:title/session:clear');
 
   // D8：⑦ ai:session:clear —— 破坏性操作用**单一通道原子清空**（非渲染层循环重建事务语义）

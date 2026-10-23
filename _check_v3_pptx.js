@@ -1,3 +1,6 @@
+// [V3.6 批2 R5 重基线 2026-10-23] win:minimize / win:maximize-restore / win:close 三通道落地：
+//   main.js ipcMain.handle( 计数 33→36、preload ipcRenderer.invoke 计数 164→167（onWinState 走 ipcRenderer.on 不计）。
+//   重基线原则「改判更强不删断言」：仅更新计数与文案，断言语义不变。
 /* ============================================================================
  * _check_v3_pptx.js —— v3.0.0 批 8d「B5 md → pptx（大纲级 + 降级清单）」专项门禁
  *                      （REQ-2403 / D-65 已拍板）
@@ -662,7 +665,7 @@ section('H. 反向钉：不改 parsePptx / 零新 IPC / 不动 exportFormat 值�
     'H1 ★★★ parsePptx **未被改动**（写侧迁就读侧，不许反过来 —— 改解析器会让历史 pptx 的解析结果集体变形）',
     'len=' + parseBody.length);
   const handles = (M.match(/ipcMain\.handle\(/g) || []).length;
-  ok(handles === 33, 'H2 ★★★ ipcMain.handle( 恒等 33（dryRun 走既有 office:export，零新通道）', 'n=' + handles);
+  ok(handles === 36, 'H2 ★★★ ipcMain.handle( 恒等 36（dryRun 走既有 office:export，零新通道）', 'n=' + handles);
   ok(!/exportFormat[\s\S]{0,80}'pptx'/.test(R),
     'H3 ★★ exportFormat / SCENE_DEFS 的值域里没有 pptx（场景默认导出格式不在本批）');
 }

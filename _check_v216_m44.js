@@ -1,3 +1,6 @@
+// [V3.6 批2 R5 重基线 2026-10-23] win:minimize / win:maximize-restore / win:close 三通道落地：
+//   main.js ipcMain.handle( 计数 33→36、preload ipcRenderer.invoke 计数 164→167（onWinState 走 ipcRenderer.on 不计）。
+//   重基线原则「改判更强不删断言」：仅更新计数与文案，断言语义不变。
 /* ============================================================================
  * _check_v216_m44.js —— v2.16 M4-4「取消 #syntax-bar（能力拆入 selbar / 斜杠命令 / Ctrl+K）」专项门禁
  *
@@ -11,7 +14,7 @@
  *   D styles.css：无 #syntax-bar（去注释后）；★ 正向钉 body[data-zen] 隐藏清单其余项仍在
  *     （v2.16 M6 R3：主题浮层退役 → 清单去掉其一项，其余项保持）
  *   E main.js：settings.syntaxHelp 默认值仍在（反向钉：不许顺手删键）
- *   F ipcMain.handle( 计数 === 33
+ *   F ipcMain.handle( 计数 === 36
  *   G 有牙自证 ≥ 6 处（原样 PASS / 变异 FAIL）
  *
  * 纪律：纯 Node 可跑、不启 GUI、不联网；断言一律「唯一形态」；判「无」用精确形态 + 计数 === 0；
@@ -153,7 +156,7 @@ ok(/syntaxHelp:\s*true/.test(M), 'E1 ★ main.js settings 默认仍含 syntaxHel
 // ============================================================================
 section('F. 主进程 IPC 句柄计数未变（33）');
 // ============================================================================
-ok(cnt(M, 'ipcMain.handle(') === 33, 'F1 ★ ipcMain.handle( 计数仍为 33（本批未增删 IPC 通道）', '实测 ' + cnt(M, 'ipcMain.handle('));
+ok(cnt(M, 'ipcMain.handle(') === 36, 'F1 ★ ipcMain.handle( 计数仍为 36（本批未增删 IPC 通道）', '实测 ' + cnt(M, 'ipcMain.handle('));
 
 // ============================================================================
 section('G. 有牙自证（原样 PASS / 变异 FAIL）');

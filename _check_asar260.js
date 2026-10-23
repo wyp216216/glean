@@ -146,7 +146,7 @@ ok(HAS(ASAR270, 'setMindmapDual'), 'C7 ★ 原「R7 脑图对照」：asar270 �
 ok(HAS(ASAR270, '--motion-stagger'), 'C8 ★ 原「R9 动效 Token」：asar270 仍在断');
 ok(HAS(ASAR270, '--hl-keyword'), 'C9 ★ 原「R10 代码高亮」：asar270 仍在断');
 ok(HAS(ASAR270, 'max-height: 70vh'), 'C10 ★ 原「登记2 弹窗尺寸」：asar270 仍在断');
-ok(/=== 33/.test(readIf('_check_v215_provider.js')), 'C11 ★ 原「IPC 通道数=27」：当前口径 === 33 在位');
+ok(/=== 36/.test(readIf('_check_v215_provider.js')), 'C11 ★ 原「IPC 通道数=27」：当前口径 === 36 在位');
 ok(HAS(readIf('_check_v302_s05.js'), 'renderer.js') || HAS(readIf('_check_v302_s05.js'), 'ok('),
   'C12 ★ 原「v2.3/v2.4 保持组」：_check_v302_s05.js 承接顶栏/外壳源码侧');
 

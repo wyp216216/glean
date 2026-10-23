@@ -1,3 +1,6 @@
+// [V3.6 批2 R5 重基线 2026-10-23] win:minimize / win:maximize-restore / win:close 三通道落地：
+//   main.js ipcMain.handle( 计数 33→36、preload ipcRenderer.invoke 计数 164→167（onWinState 走 ipcRenderer.on 不计）。
+//   重基线原则「改判更强不删断言」：仅更新计数与文案，断言语义不变。
 /* ============================================================================
  * _check_v213_toolui.js —— v2.13 M2.3b 渲染层「工具调用卡片 + 审批弹层」专项门禁
  *
@@ -154,7 +157,7 @@ ok(PRE.indexOf("aiToolApprove: (payload) => ipcRenderer.invoke('ai:tool:approve'
   && PRE.indexOf("aiToolDetail: (id) => ipcRenderer.invoke('ai:tool:detail', id)") >= 0
   && PRE.indexOf("onAiTool: (cb) => ipcRenderer.on('ai:tool', (_e, d) => cb(d))") >= 0,
   'A9 preload 三桥接（onAiTool / aiToolApprove / aiToolDetail）齐备（M2.3b 未改 preload）');
-ok(countOf(MAIN, 'ipcMain.handle(') === 33, 'A10 main.js 的 ipcMain.handle 仍为 33（零新增通道 / 硬门）',
+ok(countOf(MAIN, 'ipcMain.handle(') === 36, 'A10 main.js 的 ipcMain.handle 仍为 36（零新增通道 / 硬门）',
   'count=' + countOf(MAIN, 'ipcMain.handle('));
 const R_CODE_LINES = R.split('\n').filter((ln) => {
   const t = ln.trim();

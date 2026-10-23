@@ -1,3 +1,6 @@
+// [V3.6 批2 R5 重基线 2026-10-23] win:minimize / win:maximize-restore / win:close 三通道落地：
+//   main.js ipcMain.handle( 计数 33→36、preload ipcRenderer.invoke 计数 164→167（onWinState 走 ipcRenderer.on 不计）。
+//   重基线原则「改判更强不删断言」：仅更新计数与文案，断言语义不变。
 /* v2.13 M2.2 门禁：ai:chat 工具循环（ai/index.js）+ ai:tool 事件 + preload 桥接
    覆盖 ④ §3.1–3.5 / §3.3.1 / §3.6：零行为变更 / 分片归并 / 回填顺序与配对 /
    400 只降级一次 / maxTurns clamp / 四路中止 / 失败取 error / tools:[] 关闭。
@@ -310,7 +313,7 @@ const toolEv = (phase) => events.filter((e) => e.ch === 'ai:tool' && e.d.phase =
   console.log('--- 10 静态桥接 ---');
   {
     const mainSrc = fs.readFileSync('main.js', 'utf8');
-    ok((mainSrc.match(/ipcMain\.handle\(/g) || []).length === 33, 'main.js ipcMain.handle 计数仍 33');
+    ok((mainSrc.match(/ipcMain\.handle\(/g) || []).length === 36, 'main.js ipcMain.handle 计数仍 36');
     const preloadSrc = fs.readFileSync('preload.js', 'utf8');
     ok(/aiChat:\s*\(reqId, messages, opts\)/.test(preloadSrc), 'preload.aiChat 转发第 3 参 opts');
     ok(/onAiTool:\s*\(cb\)\s*=>\s*ipcRenderer\.on\('ai:tool'/.test(preloadSrc), 'preload.onAiTool 已挂 ai:tool');

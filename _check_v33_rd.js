@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+// [V3.6 批2 R5 重基线 2026-10-23] win:minimize / win:maximize-restore / win:close 三通道落地：
+//   main.js ipcMain.handle( 计数 33→36、preload ipcRenderer.invoke 计数 164→167（onWinState 走 ipcRenderer.on 不计）。
+//   重基线原则「改判更强不删断言」：仅更新计数与文案，断言语义不变。
 /**
  * _check_v33_rd.js —— V3.3 REQ #2「多类型阅读」专项门禁
  *
@@ -159,7 +162,7 @@ const cssNoLiteral = (s) => {
     const prevCode = iPrev >= 0 ? stripComments(OFFICE.slice(iPrev, iNext > iPrev ? iNext : undefined)) : '';
     ok(iPrev > 0, 'B1 ★ office:preview 存在且注册在 office/index.js 的 register() 内（main.js 计数不能变）');
     const mainHandles = (stripComments(MAIN).match(/ipcMain\.handle\(/g) || []).length;
-    ok(mainHandles === 33, 'B1b ★★ main.js 的 ipcMain.handle 计数仍 33（新通道挂模块内，不进 main.js）', 'n=' + mainHandles);
+    ok(mainHandles === 36, 'B1b ★★ main.js 的 ipcMain.handle 计数仍 36（新通道挂模块内，不进 main.js）', 'n=' + mainHandles);
     const officeHandles = (stripComments(OFFICE).match(/ipcMain\.handle\(/g) || []).length;
     ok(officeHandles === 6, 'B1c office/index.js 活代码通道数 = 6（5 既有 + preview；与 main.js diag「6 通道」对账）', 'n=' + officeHandles);
     ok(/office 模块已挂载（6 通道：import \/ convert \/ openExternal \/ export \/ clipboardHtml \/ preview）/.test(MAIN),
@@ -335,7 +338,7 @@ const cssNoLiteral = (s) => {
     (s) => s.indexOf("'officePreview',") >= 0,
     V28, repAll(V28, "\n  'officePreview',", ''));
   // ★ v3.5 #4：144 → 147（自定义模板创建三条桥）。重基线不删断言，仍是逐条闭集计数。
-  ok((PRELOAD.match(/ipcRenderer\.invoke/g) || []).length === 164,
+  ok((PRELOAD.match(/ipcRenderer\.invoke/g) || []).length === 167,
     'C3 ★ preload invoke 计数 = 164（138 + 6 tasks + 1 officePreview + 3 自定义模板 + 摘录批 10 条；计划批 +5；自动化批 +1）',
     'n=' + (PRELOAD.match(/ipcRenderer\.invoke/g) || []).length);
   ok(MAIN.indexOf('office 模块已挂载（6 通道') >= 0 && MAIN.indexOf('office 模块已挂载（5 通道') < 0,

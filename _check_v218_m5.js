@@ -1,3 +1,6 @@
+// [V3.6 批2 R5 重基线 2026-10-23] win:minimize / win:maximize-restore / win:close 三通道落地：
+//   main.js ipcMain.handle( 计数 33→36、preload ipcRenderer.invoke 计数 164→167（onWinState 走 ipcRenderer.on 不计）。
+//   重基线原则「改判更强不删断言」：仅更新计数与文案，断言语义不变。
 /* ============================================================================
  * _check_v218_m5.js —— v2.18 M5 专项门禁
  *
@@ -131,7 +134,7 @@ section('C. V18-04 元数据通道（ai:tools:catalog）');
   ok(/aiToolsCatalog:\s*\(\)\s*=>\s*ipcRenderer\.invoke\('ai:tools:catalog'\)/.test(PRE),
     'C6 preload.js 暴露 aiToolsCatalog');
   ok(!/ipcMain\.handle\('ai:tools:catalog'/.test(MAIN), 'C7 通道不在 main.js（挂 ai/index.js）');
-  ok((MAIN.match(/ipcMain\.handle\(/g) || []).length === 33, 'C8 main.js ipcMain.handle 计数仍 33');
+  ok((MAIN.match(/ipcMain\.handle\(/g) || []).length === 36, 'C8 main.js ipcMain.handle 计数仍 36');
 }
 
 // ==========================================================================
@@ -307,7 +310,7 @@ section('H. 纯逻辑区实跑');
 // ==========================================================================
 section('I. 边界');
 {
-  ok((MAIN.match(/ipcMain\.handle\(/g) || []).length === 33, 'I1 main.js IPC 通道仍 33');
+  ok((MAIN.match(/ipcMain\.handle\(/g) || []).length === 36, 'I1 main.js IPC 通道仍 36');
   ok(!/--(success|ok|good|green)\s*:/.test(CSS), 'I2 未新增「绿=好」语义色 token（R9）');
   const s = between(CSS, 'v2.18 M5', 'v2.18 M5：END');
   ok(s.length > 400, 'I3 v2.18 M5 CSS 段切到实文', 'len=' + s.length);

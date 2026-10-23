@@ -1,3 +1,6 @@
+// [V3.6 批2 R5 重基线 2026-10-23] win:minimize / win:maximize-restore / win:close 三通道落地：
+//   main.js ipcMain.handle( 计数 33→36、preload ipcRenderer.invoke 计数 164→167（onWinState 走 ipcRenderer.on 不计）。
+//   重基线原则「改判更强不删断言」：仅更新计数与文案，断言语义不变。
 /* ============================================================================
  * _check_v3_report.js —— v3.0.0 批 7c「T-26 报告骨架」专项门禁（REQ-2308）
  *
@@ -12,7 +15,7 @@
  *   A  纯函数（沙箱实跑）：reportWindow / reportPickFiles / reportPickTasks / buildReportSkeleton
  *   B  D-63 对账：骨架里列出的每个 rel 都能在库 flat 里指到（且条数 = 命中数，不多列不漏列）
  *   C  「绝不自动保存」：生成链路零写盘调用；save() 在草稿态走「另存」而非静默丢弃
- *   D  零新通道：不新增 IPC / 不新增 preload 键 / handle 保持 33
+ *   D  零新通道：不新增 IPC / 不新增 preload 键 / handle 保持 36
  *   E  有牙自证（9 颗，变异锚互不共用）
  *   F  三面板首次进入即自取数据（走查揪出的缺陷 → 补门禁防回归；含 1 颗牙）
  *
@@ -328,10 +331,10 @@ section('C. 绝不自动保存：生成链路零写盘；草稿态保存走「�
 /* ==========================================================================
  * D. 零新通道
  * ========================================================================== */
-section('D. 零新通道：不新增 IPC / 不新增 preload 键 / handle 保持 33');
+section('D. 零新通道：不新增 IPC / 不新增 preload 键 / handle 保持 36');
 {
   const handles = (MAIN.match(/ipcMain\.handle\(/g) || []).length;
-  ok(handles === 33, 'D1 ★★ ipcMain.handle( 计数保持 33（报告骨架走既有通道）', 'n=' + handles);
+  ok(handles === 36, 'D1 ★★ ipcMain.handle( 计数保持 36（报告骨架走既有通道）', 'n=' + handles);
   // v3.5 摘录批改判（更强，不是放宽）：报告 UI 区间内现在物理并存两段代码 ——
   //   ① 报告 UI 本体（原语义不变）② V3.5 摘录片段段（独立功能，物理上插在区间内）。
   //   本断言收窄回「报告 UI 本体只调既有桥」；摘录段的通道闭集由 _check_v35_exstore.js 单独钉

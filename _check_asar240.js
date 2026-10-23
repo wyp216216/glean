@@ -93,9 +93,9 @@ hasTeeth('B4 markmap 三件套替身',
   ASAR270,
   ASAR270.replace(/lib\/markmap\/markmap-lib\.js/g, 'lib/markmap/markmap-libX.js'));
 
-// 原「IPC 通道数=26（+diary:ensure）」→ 当前口径 33，由 v215 钉
+// 原「IPC 通道数=26（+diary:ensure）」→ 当前口径 36，由 v215 钉
 const V215 = readIf('_check_v215_provider.js');
-ok(/=== 33/.test(V215), 'B5 ★ 替身（原「IPC 通道数=26」）：_check_v215_provider.js 钉当前口径 === 33');
+ok(/=== 36/.test(V215), 'B5 ★ 替身（原「IPC 通道数=26」）：_check_v215_provider.js 钉当前口径 === 36');
 
 // 原 F1 日记 / D2 tooltip / C4 弹窗 / D1 修复 / setView —— asar270 全数承接（实测行号 277/285/286/297）
 ok(/renderDiary/.test(ASAR270) && /DEFAULT_DIARY_TPL/.test(ASAR270),
@@ -161,7 +161,7 @@ const ARCHIVE = [
   ['version=2.4.0 / main / productName', 'C2/C3/C4（结构轻核）+ B2（asar270 动态读版本）'],
   ['marked / isomorphic-git / lib-markmap 三件套', 'B4（markmap）+ _check_asar270.js 同名三条'],
   ['F3/F4 MCP initialize 握手 + 6 工具 + 越库防护', 'B10'],
-  ['IPC 通道数=26', 'B5（当前口径 33）'],
+  ['IPC 通道数=26', 'B5（当前口径 36）'],
   ['C1-C3 收纳态 + 悬浮球 FAB', 'B11（FAB 已退役 → 反向钉）+ B12（收纳态）'],
   ['F1 日记三件 + wikilink + 脑图容器', 'B6 + B9'],
   ['D2 tooltip + C4 弹窗三档 + openModal 分发', 'B7'],

@@ -1,10 +1,13 @@
+// [V3.6 批2 R5 重基线 2026-10-23] win:minimize / win:maximize-restore / win:close 三通道落地：
+//   main.js ipcMain.handle( 计数 33→36、preload ipcRenderer.invoke 计数 164→167（onWinState 走 ipcRenderer.on 不计）。
+//   重基线原则「改判更强不删断言」：仅更新计数与文案，断言语义不变。
 /* ============================================================================
  * _check_v3_office.js —— v3.0.0 批 4「办公只读导入 + PDF 挂载」专项门禁（REQ-2012/2013）
  *
  * 覆盖（对应开工包 T-12~T-13 验收标准）：
  *   A  office/index.js 存在 + register(ipcMain, ctx) 范式 + **模块内零 require('electron')**
  *      + 零第三方依赖（只 fs/path/zlib，禁 jszip/adm-zip）+ zip store/deflate 双分支
- *   B  main.js 挂载（try/catch 降级 + diag 通道数）+ officeCtx 注入面 + handle 计数仍 33
+ *   B  main.js 挂载（try/catch 降级 + diag 通道数）+ officeCtx 注入面 + handle 计数仍 36
  *   C  三通道齐全 + **UI 导入不审批**（反向钉）+ UI / AI 工具共用同一实现函数
  *   D  preload 三桥 + getPathForFile(webUtils) + 三处 API_METHODS 闭集已补（反向钉删名即红）
  *   E  真实文件级单测：读 tests/fixtures/*.docx|xlsx|pptx → md 内容逐条断言（不只字符串存在性）
@@ -194,7 +197,7 @@ section('B. main.js 挂载 + officeCtx 注入面 + handle 计数');
     'B5 officeCtx 注入 activeLib/findLib/safeJoin/diag');
   ok(/dialog/.test(ctxBody) && /shell/.test(ctxBody) && /getWindow: \(\) => win/.test(ctxBody) && /scheduleIndex/.test(ctxBody),
     'B6 officeCtx 另注入 dialog/shell/getWindow/scheduleIndex（模块内零 electron 依赖的前提）');
-  ok((M.match(/ipcMain\.handle\(/g) || []).length === 33, 'B7 ★ main.js ipcMain.handle 计数仍 33（三通道全在模块内 register）',
+  ok((M.match(/ipcMain\.handle\(/g) || []).length === 36, 'B7 ★ main.js ipcMain.handle 计数仍 36（三通道全在模块内 register）',
     'n=' + (M.match(/ipcMain\.handle\(/g) || []).length);
 
   /* B8 ★★★ officeCtx() 注入面的**每个自由引用**都必须有来源。

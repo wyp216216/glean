@@ -1,8 +1,11 @@
+// [V3.6 批2 R5 重基线 2026-10-23] win:minimize / win:maximize-restore / win:close 三通道落地：
+//   main.js ipcMain.handle( 计数 33→36、preload ipcRenderer.invoke 计数 164→167（onWinState 走 ipcRenderer.on 不计）。
+//   重基线原则「改判更强不删断言」：仅更新计数与文案，断言语义不变。
 /* ============================================================================
  * _check_v214_assets.js —— v2.14 M1「库内本地图（assets/）」专项静态门禁
  *
  * 覆盖：
- *   A main.js `ipcMain.handle(` 计数仍 === 33（新通道必须挂 sync/index.js）
+ *   A main.js `ipcMain.handle(` 计数仍 === 36（新通道必须挂 sync/index.js）
  *   B sync/index.js：assets:save / assets:import 存在；文件名与目标路径**主进程生成**；
  *     safeJoin 限定 assets/；sha256 去重；dataUrl 白名单与 image:uploadData 同套
  *   C preload.js 暴露 assetsSave / assetsImport
@@ -45,12 +48,12 @@ const R = readSrc('renderer.js');
 const IDX = readSrc('index.html');
 
 // ============================================================
-section('A. main.js ipcMain.handle 计数仍 === 33');
+section('A. main.js ipcMain.handle 计数仍 === 36');
 // ============================================================
 const HANDLE_RE = /ipcMain\.handle\(/g;
 const handleCount = (MAIN.match(HANDLE_RE) || []).length;
-ok(handleCount === 33, 'A1 ★ main.js `ipcMain.handle(` 计数 === 33', 'count=' + handleCount);
-hasTeeth('A handle 计数', (src) => (src.match(HANDLE_RE) || []).length === 33,
+ok(handleCount === 36, 'A1 ★ main.js `ipcMain.handle(` 计数 === 36', 'count=' + handleCount);
+hasTeeth('A handle 计数', (src) => (src.match(HANDLE_RE) || []).length === 36,
   MAIN, MAIN + '\nipcMain.handle(\'evil:new\', () => {});\n');
 
 // ============================================================

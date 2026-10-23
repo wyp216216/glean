@@ -557,6 +557,11 @@ window.addEventListener('unhandledrejection', (e) => {
 
 // ===== 状态 =====
 let settings = { theme: 'auto', fontSize: 16, lineHeight: 2, mode: 'preview', sidebarView: 'list', syntaxHelp: true, scroll: {},
+  // V3.6 R3/R4 新增（真正的默认值由主进程 loadSettings 兜底下发，此处仅为 init 前的访问安全）：
+  //   previewCleanAuto = 预览档自动满幅总开关（默认开）；modeLastWritable = Ctrl+E 二值往返记忆的
+  //   上次可写档（'edit'|'markdown'，无记忆回落 edit——消费点三元白名单，非法值安全）。
+  previewCleanAuto: true,
+  modeLastWritable: 'edit',
   // v2.2 渲染层新增（真正的默认值由主进程 loadSettings 兜底下发，此处仅为 init 前的访问安全）
   // v3.2 REQ #2：tagSelection（{ [libraryId]: tagId } 标签跨库记忆）随类型筛选胶囊退役，默认值同步移除；
   //   旧配置文件里残留的该键无人读取（Object.assign 会带进 settings，但已无消费点），不需要迁移。
@@ -6753,6 +6758,16 @@ function renderThemePanel() {
     row.appendChild(seg);
     secTheme.body.appendChild(row);
   }
+  // ── V3.6 R3：预览默认满幅开关（默认开；设计风格方案 §3.1 偏好记忆）──
+  secTheme.body.appendChild(
+    chkControl('预览默认满幅', settings.previewCleanAuto !== false, (v) => {
+      settings.previewCleanAuto = v;
+      persist({ previewCleanAuto: v });
+      if (v) readerCleanOff = false; // 重新打开 = 清会话降级，立即回满幅
+      syncReaderChrome();
+      updateZenBar();
+    }, false, '', '打开文档预览时自动进入满幅阅读（顶栏收起，悬停顶缘唤出工具）。手动退出后本次运行内不再自动满幅，重启恢复默认')
+  );
   host.appendChild(secTheme.head);
   host.appendChild(secTheme.body);
 
@@ -11291,7 +11306,7 @@ function syncModeSeg(m) {
   // v3.0 批 3（D-77）：用户可见文案统一叫「视图」（三档 = 文档视图），函数名/档位 key 一字不动。
   if (btnModeEdit) { btnModeEdit.classList.toggle('active', m === 'edit'); btnModeEdit.title = m === 'edit' ? '当前：编辑视图' : '切换到编辑视图（Ctrl+E）'; }
   if (btnModePreview) { btnModePreview.classList.toggle('active', m === 'preview'); btnModePreview.title = m === 'preview' ? '当前：预览视图' : '切换到预览视图'; }
-  if (btnModeMarkdown) { btnModeMarkdown.classList.toggle('active', m === 'markdown'); btnModeMarkdown.title = m === 'markdown' ? '当前：Markdown 视图' : '切换到 Markdown 视图（Ctrl+E 循环）'; }
+  if (btnModeMarkdown) { btnModeMarkdown.classList.toggle('active', m === 'markdown'); btnModeMarkdown.title = m === 'markdown' ? '当前：Markdown 视图' : '切换到 Markdown 视图（Ctrl+E 往返可直达）'; }
 }
 // ==================================================================
 // v3.2 REQ #9（需求 #9）：文档工具条显隐（模式三档已从顶栏搬进 #reader-wrap）
@@ -17406,7 +17421,23 @@ let zenHideTimer = null;
 // ★ 走查批次九（真缺陷）：原判据只有 !isWritable()，于是「没加库 / 没打开文档」也被当成阅读态 →
 //   顶栏整条收起（含「＋库」），新用户被锁死在空界面里（用户原话：「没有文件和文件夹要怎么添加」）。
 //   语义修正：阅读态零 chrome 只对**真的在阅读一篇文档**成立 → 必须 currentRel 非空。
-function readerClean() { return !isWritable() && !!currentRel; }
+// V3.6 R3（2026-10-23 苹果系视觉改版，设计风格方案 §3）：满幅阅读自动挂载开关。
+//   settings.previewCleanAuto（默认开）：预览档自动挂 reader-clean（既有机制，开关只收口判据）；
+//   手动退出满幅（Esc / 浮现条「退出」）→ readerCleanOff 置位，**本会话内**不再自动满幅
+//   （防「每篇都要退出一次」的对抗）；降级刻意不跨启动持久化——每次启动回到「默认满幅」，
+//   设置面板可永久关。与 zen 独立：zen 有自己的开关与退出语义，互不搭手。
+let readerCleanOff = false; // 会话级降级旗标（刻意不进 settings）
+function previewCleanAutoOn() {
+  if (settings.previewCleanAuto === false) return false; // 用户永久关
+  return !readerCleanOff;
+}
+/** 退出满幅（保持预览档，仅恢复常规 chrome：顶栏滑回、工具条/幽灵品牌复位） */
+function exitReaderFull() {
+  readerCleanOff = true;
+  syncReaderChrome();
+  updateZenBar();
+}
+function readerClean() { return !isWritable() && !!currentRel && previewCleanAutoOn(); }
 
 function syncReaderChrome() {
   const on = readerClean();
@@ -17479,7 +17510,11 @@ el('zen-next').addEventListener('click', () => step(1));
 // v2.16 M4-1b1：阅读态零 chrome 下顶栏不可鼠标点达 → 浮现条的「编辑」出口。
 //   ★ 必走既有 requestMode('edit')（带 modeInFlight 锁），不得直调 setMode（绕过会破坏模式切换互斥）。
 el('zen-edit').addEventListener('click', () => requestMode('edit'));
-el('zen-exit').addEventListener('click', exitZen);
+el('zen-exit').addEventListener('click', () => {
+  // V3.6 R3 语义扩展：zen 态退出无干扰；非 zen 的满幅阅读态退出满幅（保持预览档）
+  if (zenActive()) exitZen();
+  else if (readerClean()) exitReaderFull();
+});
 statusZenBtn.addEventListener('click', toggleZen);
 statusColsBtn.addEventListener('click', () => setColumns(settings.columns === 2 ? 1 : 2));
 // v3.5 #44（切换专项 · 标题单一状态源）：标题**从当前激活模块状态派生**，不独立维护第二份。
@@ -17503,9 +17538,13 @@ function updateZenBar() {
   zenTitleEl.textContent = activeViewTitle() || currentTitle || '拾穗';
   zenDirtyEl.classList.toggle('hidden', !dirty);
   el('zen-save').classList.toggle('hidden', !isWritable());
-  // v2.16 M4-1b：阅读态零 chrome 下 #zen-exit（zen 专用语义）隐藏；zen 态仍显示（退出零 chrome = 切编辑态）
+  // v2.16 M4-1b：阅读态零 chrome 下 #zen-exit 原为 zen 专用语义而隐藏 ——
+  //   V3.6 R3 语义扩展：阅读态下「退出」= 退出满幅（会话降级），故阅读态也显示（§3.2 动线第二条出口）。
   const ex = el('zen-exit');
-  if (ex) ex.classList.toggle('hidden', readerClean() && !zenActive());
+  if (ex) {
+    ex.classList.toggle('hidden', !(zenActive() || readerClean()));
+    ex.title = zenActive() ? '退出无干扰模式（Esc / 再按 Ctrl+Shift+Z）' : '退出满幅阅读（Esc）';
+  }
   // v2.16 M4-1b1：#zen-edit 恰相反——仅在「阅读态零 chrome」显示（顶栏已收起，此处是切回编辑态的唯一鼠标出口）；
   //   zen 态下它是多余出口（zen 有自己的退出语义），故隐藏。
   const ze = el('zen-edit');
@@ -18097,6 +18136,10 @@ document.addEventListener('keydown', async (e) => {
       setView('list'); // v2.8 #4：待办视图 Esc 固定回列表视图（规范五 §6；面板内 Esc 由面板自身 keydown 先消费）
       return;
     }
+    // V3.6 R3：满幅阅读态（非 zen）Esc = 退出满幅（顶栏滑回；§3.2 动线，复用既有摘除路径）。
+    //   排在全屏退出**之前**：阅读态优先级高于全屏（先有文档满幅、才谈得上 F11 全屏）——
+    //   全屏 + 满幅叠加时第一次 Esc 只退满幅（chrome 回来、全屏保持），第二次 Esc 才退全屏。
+    if (readerClean()) { exitReaderFull(); return; }
     if (isFullscreen) toggleFullscreen(); // v2.2 #11：无弹层且全屏态才退全屏
     return;
   }
@@ -18161,7 +18204,19 @@ document.addEventListener('keydown', async (e) => {
   if (mod && e.key.toLowerCase() === 'e') {
     e.preventDefault();
     if (!currentRel) toast('先选一篇文档再编辑');
-    else await requestMode(MODE_CYCLE[mode] || 'edit'); // v2.19 B7：三档循环 preview→edit→markdown→preview（裁决 4；与点击同路径 §15.4.2）
+    else {
+      // V3.6 R4（2026-10-23 苹果系视觉改版，设计风格方案 §4.2 推荐案）：
+      //   Ctrl+E 语义由「三档强制循环」改为「读 ↔ 写二值往返，记忆上次可写档」——
+      //   从 md 进预览、再按回 md，不路过编辑档（PRD「误入可写态」痛点根除）。
+      //   MODE_CYCLE 表保留（三段钮点选直达 + 命令面板循环项仍走三档语义，见 _check_v219_b3 S4-7）。
+      if (mode === 'preview') {
+        await requestMode(settings.modeLastWritable === 'markdown' ? 'markdown' : 'edit'); // 无记忆回落 edit（与原首步一致）
+      } else {
+        settings.modeLastWritable = mode; // 记住这次的可写档，下次从预览一步到位
+        persist({ modeLastWritable: mode });
+        await requestMode('preview');
+      }
+    }
     return;
   }
   if (mod && e.key.toLowerCase() === 'f') {
@@ -28663,6 +28718,8 @@ async function openTablePanel() {
   //   非 384 一律按标准档；body dataset 驱动 CSS（--sidebar-w 覆盖 + 收起态 calc 自动跟随）。
   if (settings.sidebarW !== 384) settings.sidebarW = 320;
   document.body.dataset.sidebarW = String(settings.sidebarW);
+  // V3.6 R3：预览默认满幅归一（默认开；undefined = 老配置无此键 → 开）
+  if (settings.previewCleanAuto === undefined) settings.previewCleanAuto = true;
   // v2.18 M1：rail 当前功能标签归一（缺失/空/非空非法值 → 'docs'）——白名单取自 RAIL_TABS（本文件 rail 段，
   //   模块级 const，init() 在其后执行故已初始化）；M2 新增 tab 后自动纳入，无需改此处。旧数据无需迁移。
   if (!RAIL_TABS.some((t) => t.id === settings.sideTab)) settings.sideTab = 'docs';

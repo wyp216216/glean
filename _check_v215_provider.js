@@ -1,8 +1,11 @@
+// [V3.6 批2 R5 重基线 2026-10-23] win:minimize / win:maximize-restore / win:close 三通道落地：
+//   main.js ipcMain.handle( 计数 33→36、preload ipcRenderer.invoke 计数 164→167（onWinState 走 ipcRenderer.on 不计）。
+//   重基线原则「改判更强不删断言」：仅更新计数与文案，断言语义不变。
 /* ============================================================================
  * _check_v215_provider.js —— v2.15 M1「Ollama 一键连接 + provider 预设」专项门禁
  *
  * 覆盖：
- *   A main.js `ipcMain.handle(` 计数仍 === 33（ai:providers 必须挂 ai/index.js 内 register）
+ *   A main.js `ipcMain.handle(` 计数仍 === 36（ai:providers 必须挂 ai/index.js 内 register）
  *   B provider 预设表 5 项齐全（openai/deepseek/moonshot/ollama/custom），ollama keyRequired===false
  *   C ai/index.js 静态：key 校验处走 `keyRequiredOf(c.provider)` 分支（ai:test / ai:chat / ai:session:title 三处）
  *   D ai:config:set 白名单收 provider；publicCfg 增加 provider / keyRequired 两字段
@@ -43,11 +46,11 @@ const AI = readSrc('ai/index.js');
 const PRE = readSrc('preload.js');
 
 // ============================================================
-section('A. main.js ipcMain.handle 计数仍 === 33');
+section('A. main.js ipcMain.handle 计数仍 === 36');
 // ============================================================
 const handleCount = (MAIN.match(/ipcMain\.handle\(/g) || []).length;
-ok(handleCount === 33, 'A1 ★ main.js `ipcMain.handle(` 计数 === 33', 'count=' + handleCount);
-hasTeeth('A handle 计数', (src) => (src.match(/ipcMain\.handle\(/g) || []).length === 33,
+ok(handleCount === 36, 'A1 ★ main.js `ipcMain.handle(` 计数 === 36', 'count=' + handleCount);
+hasTeeth('A handle 计数', (src) => (src.match(/ipcMain\.handle\(/g) || []).length === 36,
   MAIN, MAIN + "\nipcMain.handle('evil:new', () => {});\n");
 ok(AI.indexOf("ipcMain.handle('ai:providers'") >= 0, "A2 ai/index.js 注册 ai:providers 通道（未污染 main.js）");
 ok(MAIN.indexOf("ipcMain.handle('ai:providers'") < 0, "A3 反向：main.js 内无 ai:providers（通道全在 ai 模块内）");

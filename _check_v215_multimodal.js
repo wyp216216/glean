@@ -1,8 +1,11 @@
+// [V3.6 批2 R5 重基线 2026-10-23] win:minimize / win:maximize-restore / win:close 三通道落地：
+//   main.js ipcMain.handle( 计数 33→36、preload ipcRenderer.invoke 计数 164→167（onWinState 走 ipcRenderer.on 不计）。
+//   重基线原则「改判更强不删断言」：仅更新计数与文案，断言语义不变。
 /* ============================================================================
  * _check_v215_multimodal.js —— v2.15 M4「多模态：OCR + 文生图」专项门禁
  *
  * 覆盖：
- *   A main.js `ipcMain.handle(` 计数仍 === 33（2 条通道挂 ai-ext/index.js 内 register）
+ *   A main.js `ipcMain.handle(` 计数仍 === 36（2 条通道挂 ai-ext/index.js 内 register）
  *   B package.json build.files 白名单含 "ai-ext/**"
  *   C preload.js 暴露 aiOcr / aiImage
  *   D 纯函数真值：endpointOf / imageUrlOf / buildOcrMessages / buildImageBody / parseDataUrl / base64Bytes / 错误文案
@@ -43,11 +46,11 @@ const EXT = readSrc('ai-ext/index.js');
 const PKG = readSrc('package.json');
 
 // ============================================================
-section('A. main.js ipcMain.handle 计数仍 === 33');
+section('A. main.js ipcMain.handle 计数仍 === 36');
 // ============================================================
 const handleCount = (MAIN.match(/ipcMain\.handle\(/g) || []).length;
-ok(handleCount === 33, 'A1 ★ main.js `ipcMain.handle(` 计数 === 33', 'count=' + handleCount);
-hasTeeth('A handle 计数', (src) => (src.match(/ipcMain\.handle\(/g) || []).length === 33,
+ok(handleCount === 36, 'A1 ★ main.js `ipcMain.handle(` 计数 === 36', 'count=' + handleCount);
+hasTeeth('A handle 计数', (src) => (src.match(/ipcMain\.handle\(/g) || []).length === 36,
   MAIN, MAIN + "\nipcMain.handle('evil:new', () => {});\n");
 ok(EXT.indexOf("ipcMain.handle('ai:ocr'") >= 0 && EXT.indexOf("ipcMain.handle('ai:image'") >= 0,
   'A2 ai-ext/index.js 注册 ai:ocr + ai:image 两通道');

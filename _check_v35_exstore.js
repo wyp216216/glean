@@ -1,10 +1,13 @@
+// [V3.6 批2 R5 重基线 2026-10-23] win:minimize / win:maximize-restore / win:close 三通道落地：
+//   main.js ipcMain.handle( 计数 33→36、preload ipcRenderer.invoke 计数 164→167（onWinState 走 ipcRenderer.on 不计）。
+//   重基线原则「改判更强不删断言」：仅更新计数与文案，断言语义不变。
 /* ============================================================================
  * _check_v35_exstore.js —— V3.5.0 需求文档 · 摘录片段批门禁（#18~#28，29 归切换专项）
  *
  * 钉的是本批的结构契约（真机行为由 _probe_v35_exstore.js 覆盖）：
  *   A. 迁移 0005：excerpts / collections 两表 + schema_version 5 + 迁移链 5 份
  *   B. excerpt-store/index.js：10 通道 + 去重 + tx 纪律 + ON DELETE SET NULL
- *   C. main.js：模块挂载（ipcMain.handle 计数保持 33）
+ *   C. main.js：模块挂载（ipcMain.handle 计数保持 36）
  *   D. preload：10 条逐条显式暴露 + invoke 计数 164（计划批再 +5）
  *   E. renderer：划词摘录 / 摘录段挂进摘书工作台 / 每日回顾 / AI 归纳 / 一键插入
  *   F. 右键菜单「加入摘抄」（有选区才出现）
@@ -101,15 +104,15 @@ ok(/SUM\(CASE WHEN linked_ids <> '' THEN 1 ELSE 0 END\) AS linked/.test(ESC),
 section('C. main.js 模块挂载');
 ok(/require\('\.\/excerpt-store'\)\.register\(ipcMain, \{ activeLib, findLib, diag, db: dbLayer \}\);/.test(MAIN),
   'C1 excerpt-store 挂载（ctx 注入与 tasks 同款）');
-ok(countOf(MAIN, 'ipcMain.handle(') === 33,
-  'C2 ★ ipcMain.handle 计数仍 33（10 通道全在模块内 register）',
+ok(countOf(MAIN, 'ipcMain.handle(') === 36,
+  'C2 ★ ipcMain.handle 计数仍 36（10 通道全在模块内 register）',
   'n=' + countOf(MAIN, 'ipcMain.handle('));
 ok(/excerpt-store 模块已挂载（10 通道/.test(MAIN),
   'C3 挂载 diag 口径同步（10 通道）');
 
 /* ---------- D. preload ---------- */
 section('D. preload 显式暴露');
-ok(countOf(PRE, 'ipcRenderer.invoke') === 164,
+ok(countOf(PRE, 'ipcRenderer.invoke') === 167,
   'D1 preload invoke 计数 = 164（148 + excerpt-store 10 条 + 计划批 5 条）',
   'n=' + countOf(PRE, 'ipcRenderer.invoke'));
 {

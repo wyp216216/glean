@@ -1,3 +1,6 @@
+// [V3.6 批2 R5 重基线 2026-10-23] win:minimize / win:maximize-restore / win:close 三通道落地：
+//   main.js ipcMain.handle( 计数 33→36、preload ipcRenderer.invoke 计数 164→167（onWinState 走 ipcRenderer.on 不计）。
+//   重基线原则「改判更强不删断言」：仅更新计数与文案，断言语义不变。
 /* ============================================================================
  * _check_v3_meeting.js —— v3.0.0 批 8c「B2 会议纪要行动项」专项门禁（REQ-2401）
  *
@@ -8,7 +11,7 @@
  *     **格式必须与既有解析器互认，不许改解析器去迁就模板**」
  *   「**只往 `## 待办` 小节末尾追加**，既有行逐字保留、正文其他段不动、绝不覆盖整个文件；
  *     抽不出 → 返回「没抽到行动项」，**不许写空行**；先判文档类型/模板归属，非会议纪要一律拒绝」
- *   「零新 IPC 通道，`ipcMain.handle(` 必须仍是 33」
+ *   「零新 IPC 通道，`ipcMain.handle(` 必须仍是 36」
  *
  * 覆盖：
  *   A  行动项行格式 ⟷ 既有 checkbox 扫描器**双向互认**（真跑 main.js 的 scanCheckboxLines）
@@ -415,7 +418,7 @@ section('C. 注册表工具（sideEffect=write）/ 审批链双保险 / 零新 I
 
   // C5 零新通道
   const handles = (MAIN.match(/ipcMain\.handle\(/g) || []).length;
-  ok(handles === 33, 'C5 ★★★ ipcMain.handle( 计数保持 33（行动项走既有 ai:chat + 既有工具，零新通道）', 'n=' + handles);
+  ok(handles === 36, 'C5 ★★★ ipcMain.handle( 计数保持 36（行动项走既有 ai:chat + 既有工具，零新通道）', 'n=' + handles);
 
   // C6 渲染层入口
   const ui = region(R, UI_B, UI_E);

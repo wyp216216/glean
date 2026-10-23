@@ -137,8 +137,9 @@ section('S2. 改名 read → preview（step2 · 文档模式域）');
   ok(/let settings = \{[^}]*\bmode: 'preview'/.test(R), 'S2-0 settings 默认 mode = \'preview\'');
   ok(/let mode = 'preview';/.test(R), 'S2-1 初始 mode = \'preview\'');
   // v3.1 走查批次九重基线：加 currentRel 守卫（空库/未开文档不再算阅读态，顶栏「＋库」必须可达）
-  ok(/function readerClean\(\) \{ return !isWritable\(\) && !!currentRel; \}/.test(R),
-    'S2-2 ★ readerClean() 判 !isWritable() 且真的在阅读（currentRel 守卫）');
+  // V3.6 R3 重基线（2026-10-23）：函数体追加 && previewCleanAutoOn()（满幅自动挂载开关收口），守卫语义不变。
+  ok(/function readerClean\(\) \{ return !isWritable\(\) && !!currentRel && previewCleanAutoOn\(\); \}/.test(R),
+    'S2-2 ★ readerClean() 判 !isWritable() 且真的在阅读（currentRel 守卫 + V3.6 R3 开关收口）');
   ok(/mode = normalizeMode\(settings\.mode\)/.test(R),
     'S2-3 启动归一 mode = normalizeMode(settings.mode)（step3 收敛进归一骨架；旧值 read 落入 preview）');
   ok(/<div id="mode-seg" class="mode-seg" data-mode="preview"/.test(H),
@@ -211,7 +212,7 @@ section('S4. 新增 markdown 档（step4 · 三段 / 三值 / 循环）');
   ok(!/\.mode-seg \.mode-thumb \{[\s\S]{0,240}?calc\(50% - 2px\)/.test(S),
     'S4-6 无 2 位硬编码残留（50% - 2px 已退役）');
   ok(/MODE_CYCLE\s*=\s*\{[^}]*preview:\s*'edit'[^}]*edit:\s*'markdown'[^}]*markdown:\s*'preview'/.test(RNC.replace(/\s+/g, ' ')),
-    'S4-7 ★ Ctrl+E 三档循环 preview→edit→markdown→preview（MODE_CYCLE 表）');
+    'S4-7 ★ MODE_CYCLE 三档表保留（V3.6 R4 起 Ctrl+E 改「读↔写」二值往返，本表转为三段钮/命令面板三档语义预留）');
   ok(/分栏预览/.test(R) || /分栏预览/.test(H), 'S4-8 #preview-pane/#btn-preview 文案改「分栏预览」');
   ok(/btnPreview\.classList\.toggle\('hidden', !isRichEdit\(\)\)/.test(R),
     'S4-9 ★ markdown 档隐藏 #btn-preview（判据 isRichEdit）');
@@ -265,9 +266,11 @@ section('Z. 有牙自证（原样 PASS / 变异 FAIL）');
   }
 
   // step2：改名后文档域零裸 read
+  // V3.6 R3 重基线（2026-10-23）：readerClean 函数体追加 && previewCleanAutoOn()（满幅自动挂载开关）——
+  //   本牙钉的 currentRel 守卫语义不变，锚同步到新函数体。
   hasTeeth('S2-2 readerClean 派生自谓词（含 currentRel 守卫）',
-    (src) => /function readerClean\(\) \{ return !isWritable\(\) && !!currentRel; \}/.test(src),
-    R, repAll(R, "function readerClean() { return !isWritable() && !!currentRel; }", "function readerClean() { return true; }"));
+    (src) => /function readerClean\(\) \{ return !isWritable\(\) && !!currentRel && previewCleanAutoOn\(\); \}/.test(src),
+    R, repAll(R, "function readerClean() { return !isWritable() && !!currentRel && previewCleanAutoOn(); }", "function readerClean() { return true; }"));
   hasTeeth('S2-5 文档域零裸 read',
     (src) => docReadLeft(src) === 0,
     R, repAll(R, "mode: 'preview'", "mode: 'read'"));

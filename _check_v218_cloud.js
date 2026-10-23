@@ -1,3 +1,6 @@
+// [V3.6 批2 R5 重基线 2026-10-23] win:minimize / win:maximize-restore / win:close 三通道落地：
+//   main.js ipcMain.handle( 计数 33→36、preload ipcRenderer.invoke 计数 164→167（onWinState 走 ipcRenderer.on 不计）。
+//   重基线原则「改判更强不删断言」：仅更新计数与文案，断言语义不变。
 /* ============================================================================
  * _check_v218_cloud.js —— v2.18 云端化专项门禁
  *   · M6（V18-05）阶段一：只读目录
@@ -23,7 +26,7 @@
  *   F2 M7 信任层契约（L2–L6）
  *   F3 M8 签名与内容真验（L1–L7）：★ 实跑需 await → 与 H 段共链，故物理上排在 H 之后
  *   F4 M8 回退内置基线 UI（L8）
- *   G 通道与计数（8 通道 / preload 8 桥 / main.js handle 仍 33 / build.files 含 cloud/**）
+ *   G 通道与计数（8 通道 / preload 8 桥 / main.js handle 仍 36 / build.files 含 cloud/**）
  *   H 三层解析 + 缓存落盘（实跑：内置 → 云端覆盖 → reset 回内置；原子写；拒路径穿越）
  *     ★ M8 起该段的实跑夹具升级为「已签名 + 真 checksum」（断言文字与语义一字不改）
  *   I UI（#ai-acts 第 8 项 cloud；前 7 项逐字节不变；弹窗函数在场；样式零字面色值）
@@ -388,7 +391,7 @@ section('G. 通道与计数');
   const chs = ['cloud:catalog', 'cloud:sync', 'cloud:entry', 'cloud:reset',
     'cloud:trust', 'cloud:enable', 'cloud:disable', 'cloud:forget'];
   for (const c of chs) ok(CIDX.indexOf("ipcMain.handle('" + c + "'") >= 0, 'G1 通道：' + c);
-  ok(cnt(MAIN, "ipcMain.handle(") === 33, 'G2 ★ main.js ipcMain.handle 计数仍 33', '实测 ' + cnt(MAIN, 'ipcMain.handle('));
+  ok(cnt(MAIN, "ipcMain.handle(") === 36, 'G2 ★ main.js ipcMain.handle 计数仍 36', '实测 ' + cnt(MAIN, 'ipcMain.handle('));
   for (const c of chs) ok(!new RegExp("ipcMain\\.handle\\('" + c + "'").test(MAIN), 'G3 通道不写进 main.js：' + c);
   ok(/require\('\.\/cloud\/index'\)\.createCloud\(/.test(MAIN), 'G4 main.js 挂载 cloud 模块（require 链路闭合）');
   ok(/cloudMod\.register\(ipcMain/.test(MAIN), 'G5 main.js 经 cloudMod.register 挂载');
@@ -399,7 +402,7 @@ section('G. 通道与计数');
   }
   ok(/cloudSync: \(\) => ipcRenderer\.invoke\('cloud:sync'\)/.test(PRE), 'G7 preload cloudSync 无参（同步不接用户输入）');
   ok(/require\('\.\/ai\/index'\)\.createAi\(/.test(MAIN), 'G8 ai 挂载链未破（既有门禁锚点保住）');
-  hasTeeth('G2 handle 计数 33', (s) => (s.match(/ipcMain\.handle\(/g) || []).length === 33,
+  hasTeeth('G2 handle 计数 36', (s) => (s.match(/ipcMain\.handle\(/g) || []).length === 36,
     MAIN, MAIN + "\nipcMain.handle('cloud:catalog2', () => {});\n");
 }
 

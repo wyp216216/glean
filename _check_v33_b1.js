@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+// [V3.6 批2 R5 重基线 2026-10-23] win:minimize / win:maximize-restore / win:close 三通道落地：
+//   main.js ipcMain.handle( 计数 33→36、preload ipcRenderer.invoke 计数 164→167（onWinState 走 ipcRenderer.on 不计）。
+//   重基线原则「改判更强不删断言」：仅更新计数与文案，断言语义不变。
 /**
  * v3.3 批次二（V3.2 遗留 #15）门禁：任务工作台
  *
@@ -11,7 +14,7 @@
  * 判据分段：
  *   A 迁移 0003_tasks.sql：建表可重入 / 列齐（15 列逐列）/ 3 索引 / 版本推进 3 / **不搬数据**
  *   B 模块 tasks/index.js：5 通道齐 / ctx.db 注入 + 探活 / 四条错误码 / 零 require / 不写 stdout
- *   C 接线：main.js 注册点 + diag 数 + handle 计数 33 / build.files / diag 表的 MODS 与白名单
+ *   C 接线：main.js 注册点 + diag 数 + handle 计数 36 / build.files / diag 表的 MODS 与白名单
  *   D preload 五桥 + 三处 API_METHODS 闭集逐字一致
  *   E **真跑**：临时库（os.tmpdir）→ openDb 自动跑迁移 → 捕获 5 个 handler 真调 → 读回校验
  *     E18 段单独用 lib-stat 库钉 B1-3 的分析口径（窗口 / 截至今天 / 长期未动 / 空档 / 堆积）
@@ -194,7 +197,7 @@ ok(!/todoScan|todo:scan/.test(MODC),
   'B9 数据层不掺 md checkbox 扫描（拍板不碰 md；老通道 todo:scan 保留在原处服务别的视图）');
 
 // ==========================================================================
-section('C. 接线：main.js 注册点 / handle 计数 33 / build.files / diag 表');
+section('C. 接线：main.js 注册点 / handle 计数 36 / build.files / diag 表');
 // ==========================================================================
 const MAIN = readSrc('main.js');
 const MAINH = stripJs(MAIN);
@@ -208,7 +211,7 @@ ok(/require\('\.\/tasks\/index'\)\.register\(ipcMain, \{ activeLib, findLib, dia
   'C1b 注入面四件齐：activeLib / findLib / diag / db（db 就是 db/db.js 薄封装；v3.4 起另注入 notify 出口）');
 {
   const n = (MAINH.match(/ipcMain\.handle\(/g) || []).length;
-  ok(n === 33, 'C2 \u2605\u2605 main.js ipcMain.handle 计数仍 33（tasks 走模块内注册，一条都没多加）', 'n=' + n);
+  ok(n === 36, 'C2 \u2605\u2605 main.js ipcMain.handle 计数仍 36（tasks 走模块内注册，一条都没多加）', 'n=' + n);
 }
 ok(MainDiagOk(), 'C3 main.js 的 diag 串写「tasks 模块已挂载（12 通道…」（v3.5 #12 #13 #15）', MainDiagExtra());
 function MainDiagOk() {
@@ -926,11 +929,11 @@ const TR = teethRunData || {};
     + bd.mutantTotal + '（完成率分母跟着错）',
   bd.pristineTotal === 3, bd.mutantTotal === 0, JSON.stringify(bd));
 }
-// ★ 红线「handle 计数 33」的牙：多一条裸 ipcMain.handle 就必须红（IO 单点范式破防）
+// ★ 红线「handle 计数 36」的牙：多一条裸 ipcMain.handle 就必须红（IO 单点范式破防）
 //   v3.4 REQ#6 拆锚：本牙变异锚与 C1 的删挂载锚曾是同一前缀（共锚审计红）→ 扩到含 notify 注释行
 //   的独有整串（main.js 唯一），两条牙各锚各的。
 hasTeeth('C2 变异：main.js 里多写一条裸 ipcMain.handle → 计数 34（tasks 该走模块内注册，不许加在 main）',
-  (s) => (stripJs(s).match(/ipcMain\.handle\(/g) || []).length === 33,
+  (s) => (stripJs(s).match(/ipcMain\.handle\(/g) || []).length === 36,
   MAIN, repAll(MAIN,
     "require('./tasks/index').register(ipcMain, { activeLib, findLib, diag, db: dbLayer,\n        // v3.4 REQ#6：任务定时到期提醒的通知出口",
     "require('./tasks/index').register(ipcMain, { activeLib, findLib, diag, db: dbLayer, __extra: null });\n        ipcMain.handle('tasks:extra', () => null); // v3.4 REQ#6：任务定时到期提醒的通知出口"));

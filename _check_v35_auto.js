@@ -1,3 +1,6 @@
+// [V3.6 批2 R5 重基线 2026-10-23] win:minimize / win:maximize-restore / win:close 三通道落地：
+//   main.js ipcMain.handle( 计数 33→36、preload ipcRenderer.invoke 计数 164→167（onWinState 走 ipcRenderer.on 不计）。
+//   重基线原则「改判更强不删断言」：仅更新计数与文案，断言语义不变。
 /* ============================================================================
  * _check_v35_auto.js —— V3.5.0 需求文档 · 自动化批门禁（#14~#17）
  *
@@ -5,7 +8,7 @@
  *   A. tasks/index.js：tasks:brief 简报口径（主进程 SQL：逾期截至今天 / 今日到期 /
  *      本周新增周一起算，各带前 5 条明细）+ 临期/逾期提醒调度（D-3 / D-1 / 逾期每日 =
  *      Snooze 次日再提醒；ctx.notify 出口；到点重读活行）
- *   B. main.js：ipcMain.handle 计数恒 33 + tasks 挂载 diag 串（12 通道）
+ *   B. main.js：ipcMain.handle 计数恒 36 + tasks 挂载 diag 串（12 通道）
  *   C. preload：tasksBrief 逐条显式暴露 + invoke 计数 164
  *   D. renderer：#14 文档→待办抽取（右键入口 / 选区或整篇 / sourceDocId 回写 /
  *      JSON 解析防炸）+ #17 去重合并建议（子串快判 + AI 判重 + 确认弹窗）+
@@ -81,7 +84,7 @@ hasTeeth('A8 到点重读活行（变异：删掉 due 提醒的 open 校验 → 
 
 /* ---------- B. main.js ---------- */
 section('B. main.js：通道计数 + 挂载自述');
-ok(countOf(MAIN, 'ipcMain.handle(') === 33, 'B1 ipcMain.handle 计数恒 33（brief 全在模块内）',
+ok(countOf(MAIN, 'ipcMain.handle(') === 36, 'B1 ipcMain.handle 计数恒 36（brief 全在模块内）',
   'n=' + countOf(MAIN, 'ipcMain.handle('));
 ok(/tasks 模块已挂载（12 通道：list \/ save \/ remove \/ toggle \/ defer \/ stats \/ batch \+ milestones 4 条 \+ brief）/.test(MAIN),
   'B2 tasks 挂载 diag 串写 12 通道（与活代码计数同步，_check_v219_diag §A 同源）');
@@ -90,7 +93,7 @@ ok(/tasks 模块已挂载（12 通道：list \/ save \/ remove \/ toggle \/ defe
 section('C. preload');
 ok(/tasksBrief: \(args\) => ipcRenderer\.invoke\('tasks:brief', args\),/.test(PRE),
   'C1 #15 tasksBrief 逐条显式暴露');
-ok(countOf(PRE, 'ipcRenderer.invoke') === 164,
+ok(countOf(PRE, 'ipcRenderer.invoke') === 167,
   'C2 invoke 计数 164（163 + brief 1）', 'n=' + countOf(PRE, 'ipcRenderer.invoke'));
 
 /* ---------- D. renderer ---------- */

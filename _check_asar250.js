@@ -124,9 +124,9 @@ ok(HAS(ASAR270, '#modal-box\\.modal--s \\{ width: 400px'),
   'B15 ★ 替身（原「登记2 弹窗三档 400/600/800」）：_check_asar270.js 仍断（源码里是已转义形态）');
 ok(HAS(ASAR270, 'max-height: 70vh'), 'B16 ★ 替身（原「登记2 wide 70vh」）：_check_asar270.js 仍断');
 
-// IPC 通道数=27 → 当前口径 33
-ok(/=== 33/.test(readIf('_check_v215_provider.js')),
-  'B17 ★ 替身（原「IPC 通道数=27」）：_check_v215_provider.js 钉当前口径 === 33');
+// IPC 通道数=27 → 当前口径 36
+ok(/=== 36/.test(readIf('_check_v215_provider.js')),
+  'B17 ★ 替身（原「IPC 通道数=27」）：_check_v215_provider.js 钉当前口径 === 36');
 
 // ============================================================
 section('C. 显式传入 asar 时：结构轻核（不判版本、不判历史标记）');
@@ -174,7 +174,7 @@ const ARCHIVE = [
   ['R10 代码高亮（依赖 / renderer.code / Token / 语言兜底）', 'B13'],
   ['登记 2：弹窗三档 400/600/800 + wide 70vh + 内边距 24/28/20', 'B15 + B16'],
   ['D3~D7 五项修复保持 + 无 DEBUG 残留', 'B2（asar270 D 组）+ _check_v29.js'],
-  ['IPC 通道数=27', 'B17（当前口径 33）'],
+  ['IPC 通道数=27', 'B17（当前口径 36）'],
 ];
 ARCHIVE.forEach(([what, who], i) => {
   ok(typeof who === 'string' && who.length > 0 && /^[BC]\d/.test(who.split('（')[0]),

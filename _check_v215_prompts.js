@@ -1,8 +1,11 @@
+// [V3.6 批2 R5 重基线 2026-10-23] win:minimize / win:maximize-restore / win:close 三通道落地：
+//   main.js ipcMain.handle( 计数 33→36、preload ipcRenderer.invoke 计数 164→167（onWinState 走 ipcRenderer.on 不计）。
+//   重基线原则「改判更强不删断言」：仅更新计数与文案，断言语义不变。
 /* ============================================================================
  * _check_v215_prompts.js —— v2.15 M2「自定义 Prompt 模板」专项门禁
  *
  * 覆盖：
- *   A main.js `ipcMain.handle(` 计数仍 === 33（3 条 prompts:* 通道挂 prompts/index.js 内 register）
+ *   A main.js `ipcMain.handle(` 计数仍 === 36（3 条 prompts:* 通道挂 prompts/index.js 内 register）
  *   B package.json build.files 白名单含 "prompts/**"
  *   C preload.js 暴露 promptsList / promptsSave / promptsDelete（入参透传）
  *   D prompts/index.js 静态：上限报错不静默丢弃 / 长度校验 / 归一 / 纯逻辑与 IO 分离
@@ -41,11 +44,11 @@ const PROMPTS = readSrc('prompts/index.js');
 const PKG = readSrc('package.json');
 
 // ============================================================
-section('A. main.js ipcMain.handle 计数仍 === 33');
+section('A. main.js ipcMain.handle 计数仍 === 36');
 // ============================================================
 const handleCount = (MAIN.match(/ipcMain\.handle\(/g) || []).length;
-ok(handleCount === 33, 'A1 ★ main.js `ipcMain.handle(` 计数 === 33', 'count=' + handleCount);
-hasTeeth('A handle 计数', (src) => (src.match(/ipcMain\.handle\(/g) || []).length === 33,
+ok(handleCount === 36, 'A1 ★ main.js `ipcMain.handle(` 计数 === 36', 'count=' + handleCount);
+hasTeeth('A handle 计数', (src) => (src.match(/ipcMain\.handle\(/g) || []).length === 36,
   MAIN, MAIN + "\nipcMain.handle('evil:new', () => {});\n");
 ok(PROMPTS.indexOf("ipcMain.handle('prompts:list'") >= 0
   && PROMPTS.indexOf("ipcMain.handle('prompts:save'") >= 0

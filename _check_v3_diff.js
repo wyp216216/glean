@@ -1,3 +1,6 @@
+// [V3.6 批2 R5 重基线 2026-10-23] win:minimize / win:maximize-restore / win:close 三通道落地：
+//   main.js ipcMain.handle( 计数 33→36、preload ipcRenderer.invoke 计数 164→167（onWinState 走 ipcRenderer.on 不计）。
+//   重基线原则「改判更强不删断言」：仅更新计数与文案，断言语义不变。
 /* ============================================================================
  * _check_v3_diff.js —— v3.0.0 批 8b「B4 版本对比」专项门禁（REQ-2402 / D-67）
  *
@@ -249,7 +252,7 @@ section('B. 有牙自证（3 颗：退化成纯行级 / 行内高亮丢失 / 行
 section('C. 零新通道（handle 33 / 只调既有桥 / preload 零新键）+ 入口接线');
 {
   const handles = (MAIN.match(/ipcMain\.handle\(/g) || []).length;
-  ok(handles === 33, 'C1 ★★ ipcMain.handle( 计数保持 33（快照资产现成，对比走既有 history 四通道）', 'n=' + handles);
+  ok(handles === 36, 'C1 ★★ ipcMain.handle( 计数保持 36（快照资产现成，对比走既有 history 四通道）', 'n=' + handles);
 
   const ui = region(R, UI_B, UI_E);
   ok(ui.length > 0, 'C2 对比视图 UI 标记区存在（V3_DIFF_UI_BEGIN/END）');

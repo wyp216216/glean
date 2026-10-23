@@ -1,3 +1,6 @@
+// [V3.6 批2 R5 重基线 2026-10-23] win:minimize / win:maximize-restore / win:close 三通道落地：
+//   main.js ipcMain.handle( 计数 33→36、preload ipcRenderer.invoke 计数 164→167（onWinState 走 ipcRenderer.on 不计）。
+//   重基线原则「改判更强不删断言」：仅更新计数与文案，断言语义不变。
 /* ============================================================================
  * _check_v3_generate.js —— v3.0.0 批 9b-2「生成调用链 + 审批 + 成本明示」专项门禁
  *                            （REQ-2507）
@@ -5,7 +8,7 @@
  * 依据（主理人批 9b-2 开工包的两条裁决原文）：
  *   B9-6 走注册表工具，**不开新 IPC 通道**：生成动作 = `tools/glean-tools.js` 的 `storyboard_generate`，
  *        `sideEffect: 'danger'`（联网 + 计费比普通 network 更重）→ `effectiveDecision` 强制把
- *        always / session 回退成 once（既有硬规则，不许绕过）。故 `ipcMain.handle(` 仍 33、
+ *        always / session 回退成 once（既有硬规则，不许绕过）。故 `ipcMain.handle(` 仍 36、
  *        `ipcRenderer.invoke` 仍 130（批 10 起 +2：sceneExport / sceneImport），preload 的 storyboard 桥仍是闭集三条。
  *   B9-7 能力边界：本版**不实现**真实平台 API 调用，只做「编译 + 审批 + 交付提示词」。
  *        适配器 `gen.mode === 'api'` → `ok:false / NOT_IMPLEMENTED`，**绝不伪造成功**；
@@ -191,13 +194,13 @@ async function waitFor(fn, ms) {
   ok(/summary: '[^']*审批卡[^']*'/.test(rb) && /summary: '[^']*不产生费用[^']*'/.test(rb),
     'A5 \u2605\u2605\u2605 工具卡文案（summary）明说「会先弹审批卡」+「本步只编译提示词，不产生费用」',
     (rb.match(/summary: '([^']*)'/) || ['', ''])[1]);
-  ok(grepCount(MAIN, 'ipcMain.handle(') === 33,
-    'A6 \u2605\u2605\u2605 main.js 的 ipcMain.handle( 仍 33（本批一条通道都不新开）', '实测=' + grepCount(MAIN, 'ipcMain.handle('));
+  ok(grepCount(MAIN, 'ipcMain.handle(') === 36,
+    'A6 \u2605\u2605\u2605 main.js 的 ipcMain.handle( 仍 36（本批一条通道都不新开）', '实测=' + grepCount(MAIN, 'ipcMain.handle('));
   // ★ v3.3 批次二（V3.2 遗留 #15 / B1-1）：138 → **143**（tasks/index.js 五条桥逐条显式暴露）。
   //   意图不变：preload 只做逐条显式转发、不许通用转发，故计数必须与「已登记的桥」逐条对齐。
   // ★ v3.3 REQ #2：143 → **144**（office:preview 只读预览桥一条）。同理。
   // ★ v3.5 摘录批：148 → **158**（excerpt-store 10 条：excerpts 6 + collections 4）。
-  ok(grepCount(PRELOAD, 'ipcRenderer.invoke') === 164,
+  ok(grepCount(PRELOAD, 'ipcRenderer.invoke') === 167,
     'A7 \u2605\u2605\u2605 preload 的 ipcRenderer.invoke 仍 164（批 10 起 +2；v3.1 批二 cards +8；v3.3 批二 tasks +5；v3.3 REQ #2 officePreview +1；v3.5 #4 自定义模板 +3；v3.5 #7 defer +1；摘录批 +10；计划批 +5；自动化批 +1）', '实测=' + grepCount(PRELOAD, 'ipcRenderer.invoke'));
 
   /* ==========================================================================
@@ -545,14 +548,14 @@ async function waitFor(fn, ms) {
     hasTeeth('F8/A7 preload 桥闭集三条 + invoke 163（偷偷加一条 bridge 就翻红）',
       (s) => {
         const keys = (codeOnly(s).match(/^\s*storyboard[A-Za-z0-9]*:/gm) || []).map((x) => x.trim().replace(':', '')).sort();
-        return grepCount(s, 'ipcRenderer.invoke') === 164
+        return grepCount(s, 'ipcRenderer.invoke') === 167
           && JSON.stringify(keys) === JSON.stringify(['storyboardEnsureDir', 'storyboardOpenOutput', 'storyboardOutputs']);
       },
       PRELOAD, repAll(PRELOAD, "storyboardEnsureDir: (args) => ipcRenderer.invoke('storyboard:ensureDir', args),", ''));
 
     // G17 handle 33
     hasTeeth('A6 main.js handle 计数（改名一条就掉到 32）',
-      (s) => grepCount(s, 'ipcMain.handle(') === 33,
+      (s) => grepCount(s, 'ipcMain.handle(') === 36,
       MAIN, repAll(MAIN, "ipcMain.handle('excerpts:list'", "ipcMain.handleX('excerpts:list'"));
 
     // G18 注册表真值不空转

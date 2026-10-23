@@ -1,3 +1,6 @@
+// [V3.6 批2 R5 重基线 2026-10-23] win:minimize / win:maximize-restore / win:close 三通道落地：
+//   main.js ipcMain.handle( 计数 33→36、preload ipcRenderer.invoke 计数 164→167（onWinState 走 ipcRenderer.on 不计）。
+//   重基线原则「改判更强不删断言」：仅更新计数与文案，断言语义不变。
 /* ============================================================================
  * _check_v219_b6.js —— v2.19 B-批2 · B6「右击文档『打开所在文件夹』」专项门禁
  *
@@ -93,7 +96,7 @@ console.log('===== v2.19 B批2 门禁：B6 右击文档「打开所在文件夹�
 section('A. workbench/index.js 第 8 条通道 workbench:reveal（main.js 计数仍 = 33）');
 {
   const handleCount = (MAIN.match(/ipcMain\.handle\(/g) || []).length;
-  ok(handleCount === 33, 'A1 ★ main.js `ipcMain.handle(` 计数仍 === 33', 'count=' + handleCount);
+  ok(handleCount === 36, 'A1 ★ main.js `ipcMain.handle(` 计数仍 === 36', 'count=' + handleCount);
   const wbCount = (WB.match(/ipcMain\.handle\('workbench:/g) || []).length;
   ok(wbCount === 8, 'A2 ★ workbench/index.js 内 ipcMain.handle(\'workbench: 计数 === 8', 'count=' + wbCount);
   const reg = sliceMark(WB, B_REVEAL, E_REVEAL);
@@ -220,9 +223,9 @@ section('E. 「N 通道」注释计数同步为 8（注释与实际不符 = 谎�
  * ========================================================================== */
 section('Z. 有牙自证（原样 PASS / 变异 FAIL）');
 {
-  // A1 牙：main.js 增一条 handle → 计数 33 判据翻红
-  hasTeeth('A main.js handle 计数 === 33',
-    (src) => (src.match(/ipcMain\.handle\(/g) || []).length === 33,
+  // A1 牙：main.js 增一条 handle → 计数 36 判据翻红
+  hasTeeth('A main.js handle 计数 === 36',
+    (src) => (src.match(/ipcMain\.handle\(/g) || []).length === 36,
     MAIN, MAIN + "\nipcMain.handle('evil:new', () => {});\n");
   // A2 牙：删掉 workbench:reveal 注册行 → 计数 7 → 翻红
   hasTeeth('A workbench 通道计数 === 8',

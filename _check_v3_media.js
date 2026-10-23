@@ -1,10 +1,13 @@
+// [V3.6 批2 R5 重基线 2026-10-23] win:minimize / win:maximize-restore / win:close 三通道落地：
+//   main.js ipcMain.handle( 计数 33→36、preload ipcRenderer.invoke 计数 164→167（onWinState 走 ipcRenderer.on 不计）。
+//   重基线原则「改判更强不删断言」：仅更新计数与文案，断言语义不变。
 /* ============================================================================
  * _check_v3_media.js —— v3.0.0 批 9b-1「素材产出目录 + git 隔离 + 素材预览」专项门禁
  *                       （REQ-2506 / REQ-2510 + 批 9a 遗留「风格包取 raw md」）
  *
  * 依据（主理人批 9b-1 开工包原文）：
  *   ① 三条通道，不多不少：storyboard:outputs（read 免审批）/ storyboard:ensureDir（write）/
- *      storyboard:openOutput（write）；main.js 的 `ipcMain.handle(` 计数必须保持 33（新通道全挂模块内 register）。
+ *      storyboard:openOutput（write）；main.js 的 `ipcMain.handle(` 计数必须保持 36（新通道全挂模块内 register）。
  *   ② git 隔离**双保险**：素材分镜目录内自写 `.gitignore`（内容一行 `*`）+ `collectChanges` 运行时过滤
  *      （isomorphic-git 的 statusMatrix 默认不应用 gitignore，只靠前者不够）。库根 .gitignore 与
  *      git-engine 的 GITIGNORE 常量**一个字节都不许动**。
@@ -141,8 +144,8 @@ function loadSbFrom(src) {
   const names = Object.keys(handlers).sort();
   ok(JSON.stringify(names) === JSON.stringify(['storyboard:ensureDir', 'storyboard:openOutput', 'storyboard:outputs']),
     'A1 \u2605\u2605\u2605 通道恰好三条且名字精确（outputs / ensureDir / openOutput，不多不少）', names.join(','));
-  ok(grepCount(MAIN, 'ipcMain.handle(') === 33,
-    'A2 \u2605\u2605\u2605 main.js 的 ipcMain.handle( 计数仍为 33（新通道全在模块内 register）',
+  ok(grepCount(MAIN, 'ipcMain.handle(') === 36,
+    'A2 \u2605\u2605\u2605 main.js 的 ipcMain.handle( 计数仍为 36（新通道全在模块内 register）',
     '实测=' + grepCount(MAIN, 'ipcMain.handle('));
 
   // 目录不存在 → 空数组、不是错误
@@ -340,7 +343,7 @@ function loadSbFrom(src) {
   // ★ v3.3 REQ #2：143 → **144**（office:preview 只读预览桥一条）。同理。
   // ★ v3.5 #4：144 → **147**（自定义模板创建三条桥）。同理。
   // ★ v3.5 摘录批：148 → **158**（excerpt-store 10 条）。同理。
-  ok(grepCount(PRELOAD, 'ipcRenderer.invoke') === 164,
+  ok(grepCount(PRELOAD, 'ipcRenderer.invoke') === 167,
     'F1 \u2605\u2605\u2605 preload 的 ipcRenderer.invoke 计数 = 164（138 + 5 tasks + 1 officePreview + 3 自定义模板；计划批 +5；自动化批 +1）',
     '实测=' + grepCount(PRELOAD, 'ipcRenderer.invoke'));
   const exp = ['storyboardOutputs', 'storyboardEnsureDir', 'storyboardOpenOutput'];
@@ -375,7 +378,7 @@ function loadSbFrom(src) {
   {
     // G1 handle 计数
     hasTeeth('A2 main.js handle 计数（改名一条即掉到 32）',
-      (s) => grepCount(s, 'ipcMain.handle(') === 33,
+      (s) => grepCount(s, 'ipcMain.handle(') === 36,
       MAIN, repAll(MAIN, "ipcMain.handle('file:read', (_e, rel) => {", "ipcMain.handleX('file:read', (_e, rel) => {"));
 
     // G2 净化：非法字符替换
@@ -488,7 +491,7 @@ function loadSbFrom(src) {
     // G17 preload 三条（v3.3 REQ #2：143 → 144；v3.5 #4：→ 147；v3.5 需求批：→ 148；摘录批：→ 158；
     //   牙的语义仍是「删一条 invoke 就红」—— 少一条即 157 ≠ 158）
     hasTeeth('F1/F2 preload 三条暴露（删掉一条 invoke 就掉到 162）',
-      (s) => grepCount(s, 'ipcRenderer.invoke') === 164
+      (s) => grepCount(s, 'ipcRenderer.invoke') === 167
         && exp.every((n) => new RegExp('\\b' + n + ':\\s*\\(args\\)\\s*=>\\s*ipcRenderer\\.invoke\\(\'storyboard:').test(s)),
       PRELOAD, repAll(PRELOAD, "storyboardOpenOutput: (args) => ipcRenderer.invoke('storyboard:openOutput', args),", ''));
 

@@ -106,8 +106,8 @@ ok(/node_modules/.test(PKG300),
 
 // v2.3 的「IPC 通道数=25」「version=2.3.0」两条钉 → 今天由 33 计数门禁 + asar270 动态版本承接
 const V215 = readIf('_check_v215_provider.js');
-ok(/ipcMain\.handle\(/g.test(V215) && /=== 33/.test(V215),
-  'B6 ★ 替身（原「IPC 通道数=25」）：_check_v215_provider.js 钉 `ipcMain.handle(` 计数 === 33（当前口径）');
+ok(/ipcMain\.handle\(/g.test(V215) && /=== 36/.test(V215),
+  'B6 ★ 替身（原「IPC 通道数=25」）：_check_v215_provider.js 钉 `ipcMain.handle(` 计数 === 36（当前口径）');
 ok(/package\.json/.test(ASAR270) || /version/.test(ASAR270),
   'B7 ★ 替身（原「version=2.3.0」）：_check_asar270.js 读最新 asar 的 package.json（动态，不钉死历史版本）');
 
@@ -154,7 +154,7 @@ const ARCHIVE = [
   ['顶层 9 项齐备', 'B3（pkg300 顶层必备缺失判定）'],
   ['version=2.3.0 / main / productName', 'B7（asar270 动态读版本）+ C2/C3/C4（结构轻核仍查 main/productName）'],
   ['marked / isomorphic-git require 链路', 'B5（pkg300 扫 node_modules）+ C6（当前包 marked 条目）'],
-  ['IPC 通道数=25', 'B6（v215 钉 33，当前口径）'],
+  ['IPC 通道数=25', 'B6（v215 钉 36，当前口径）'],
   ['settings.reducedMotion / syncDialogTab / TITLEBAR_THEME / titleBarStyle', 'B8（现行门禁三支在位即可，主题与窗框是活源码门禁的事，不是包内容的事）'],
   ['SHORTCUTS / THEMES / startViewTransition 等渲染层标记', 'B8'],
   ['CSS 动效五档 / 缓动 / 主题变量 / CSP / 拖拽区', 'B8'],

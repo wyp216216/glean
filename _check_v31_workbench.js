@@ -1,3 +1,6 @@
+// [V3.6 批2 R5 重基线 2026-10-23] win:minimize / win:maximize-restore / win:close 三通道落地：
+//   main.js ipcMain.handle( 计数 33→36、preload ipcRenderer.invoke 计数 164→167（onWinState 走 ipcRenderer.on 不计）。
+//   重基线原则「改判更强不删断言」：仅更新计数与文案，断言语义不变。
 /* ============================================================================
  * _check_v31_workbench.js —— v3.1 批次二 REQ #12「创作模式设定卡重做」专项门禁
  *
@@ -296,7 +299,7 @@ for (const [fn, ch] of bridges) {
 }
 // G9 主进程 handle 数不变（33）：cards 走模块内 register，不许在 main.js 直接加 handle
 const mainHandles = (MAIN.match(/ipcMain\.handle\(/g) || []).length;
-ok(mainHandles === 33, 'G9 main.js ipcMain.handle 仍 33（cards 走模块注册）', '实测 ' + mainHandles);
+ok(mainHandles === 36, 'G9 main.js ipcMain.handle 仍 36（cards 走模块注册）', '实测 ' + mainHandles);
 ok(/cardsMod\.register\(ipcMain,/.test(MAIN), 'G10 cards 模块在 main.js 已挂载');
 ok(/catch[\s\S]{0,200}cards 模块挂载失败/.test(MAIN), 'G11 挂载失败有 diag 日志（不静默）');
 

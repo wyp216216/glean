@@ -1,3 +1,6 @@
+// [V3.6 批2 R5 重基线 2026-10-23] win:minimize / win:maximize-restore / win:close 三通道落地：
+//   main.js ipcMain.handle( 计数 33→36、preload ipcRenderer.invoke 计数 164→167（onWinState 走 ipcRenderer.on 不计）。
+//   重基线原则「改判更强不删断言」：仅更新计数与文案，断言语义不变。
 /* ============================================================================
  * _check_v3_table.js —— v3.0.0 批 8b「B6 md 表格 ↔ xlsx」专项门禁（REQ-2403 前半 / D-66）
  *
@@ -344,7 +347,7 @@ section('C. 有牙自证（3 颗：多表合并 / 首 sheet 之外被读 / 转�
 section('D. 零新通道（handle 33 / 无新桥）+ UI 写明「仅处理第一个工作表」');
 {
   const handles = (MAIN.match(/ipcMain\.handle\(/g) || []).length;
-  ok(handles === 33, 'D1 ★★ ipcMain.handle( 计数保持 33（表格编辑全在渲染层，读写走既有通道）', 'n=' + handles);
+  ok(handles === 36, 'D1 ★★ ipcMain.handle( 计数保持 36（表格编辑全在渲染层，读写走既有通道）', 'n=' + handles);
 
   const ui = region(R, UI_B, UI_E);
   ok(ui.length > 0, 'D2 表格编辑 UI 标记区存在（V3_TABLE_UI_BEGIN/END）');

@@ -708,6 +708,12 @@ function bootstrap() {
       //   渲染层 init 归一（非 384 → 320）+ body[data-sidebar-w] 驱动 CSS --sidebar-w 覆盖；
       //   收起态 margin-left 已变量化 calc(-1 * var(--sidebar-w))，档位切换自动跟随（D-4 裁决）。
       sidebarW: 320,
+      // ---- V3.6 R3/R4 新增（苹果系视觉改版 §3/§4）：Object.assign 兜底即兼容旧配置，无需迁移 ----
+      //   previewCleanAuto：预览档自动满幅总开关（默认开；手动退出只做会话级降级，不跨启动持久化）。
+      //   modeLastWritable：Ctrl+E 二值往返记忆的上次可写档（'edit'|'markdown'；渲染层消费点
+      //     三元白名单「=== 'markdown' ? … : 'edit'」，磁盘残留非法值安全回落）。
+      previewCleanAuto: true,
+      modeLastWritable: 'edit',
       // ---- v2.18 M1 新增（常驻功能标签栏 rail）：当前功能标签 id（首批仅 'docs'）----
       //   与 settings.sidebarLevel 同源持久化；缺失/非法由渲染层归一为 'docs'，旧数据无需迁移。
       sideTab: 'docs',

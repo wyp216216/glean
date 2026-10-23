@@ -1,3 +1,6 @@
+// [V3.6 批2 R5 重基线 2026-10-23] win:minimize / win:maximize-restore / win:close 三通道落地：
+//   main.js ipcMain.handle( 计数 33→36、preload ipcRenderer.invoke 计数 164→167（onWinState 走 ipcRenderer.on 不计）。
+//   重基线原则「改判更强不删断言」：仅更新计数与文案，断言语义不变。
 /* ============================================================================
  * _check_v216_rail.js —— 侧栏折叠专项门禁（v2.16 M3-a 起，v2.18 M1 重基线）
  *
@@ -1263,10 +1266,10 @@ ok(/require\('\.\/desktop-bubble\/index'\)\.createDesktopBubble\(/.test(jsNC(M))
     'K4h ★★ v2.19.1 正圆钉：desktop-bubble.css 球体 border-radius:50% + aspect-ratio:1/1');
 }
 
-// ---- K5 红线复钉：main.js handle 计数仍 === 33 ----
+// ---- K5 红线复钉：main.js handle 计数仍 === 36 ----
 {
   const hc = (jsNC(M).match(/ipcMain\.handle\(/g) || []).length;
-  ok(hc === 33, 'K5 ★★ main.js ipcMain.handle( 计数仍 === 33（新通道全在模块内 register）', 'count=' + hc);
+  ok(hc === 36, 'K5 ★★ main.js ipcMain.handle( 计数仍 === 36（新通道全在模块内 register）', 'count=' + hc);
 }
 
 // ---- K5b 通道面：4 条 handle + 3 条 on（不动 handle 计数）----
@@ -1396,8 +1399,8 @@ ok(/onThemeChanged/.test(jsNC(DB_PRELOAD)) && /applyTheme\(th\)/.test(jsNC(DB_JS
 }
 
 // ---- 有牙自证（K 段；锚具名常量 / 唯一字面量；变异全局替换）----
-hasTeeth('K5 main.js handle 计数 33（多注册一条即翻红）',
-  (src) => (jsNC(src).match(/ipcMain\.handle\(/g) || []).length === 33,
+hasTeeth('K5 main.js handle 计数 36（多注册一条即翻红）',
+  (src) => (jsNC(src).match(/ipcMain\.handle\(/g) || []).length === 36,
   M, repAll(M, "ipcMain.handle('settings:get'", "ipcMain.handle('settings:getX', () => 1); ipcMain.handle('settings:get'"));
 hasTeeth('K10 主窗 closed → 关闭球窗（删掉即翻红）',
   (src) => /desktopBubbleMod\.closeWindow\(\)/.test(jsNC(src)),

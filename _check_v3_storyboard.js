@@ -1,3 +1,6 @@
+// [V3.6 批2 R5 重基线 2026-10-23] win:minimize / win:maximize-restore / win:close 三通道落地：
+//   main.js ipcMain.handle( 计数 33→36、preload ipcRenderer.invoke 计数 164→167（onWinState 走 ipcRenderer.on 不计）。
+//   重基线原则「改判更强不删断言」：仅更新计数与文案，断言语义不变。
 /* ============================================================================
  * _check_v3_storyboard.js —— v3.0.0 批 9a「AI 素材生成：蓝图 + 适配器」专项门禁
  *                            （REQ-2501 / 2502 / 2503 / 2504 / 2505 / 2508 / 2509）
@@ -560,7 +563,7 @@ section('E. 风格包：三层解析取到 / type 路由 / 按适配器 key 取�
 section('F. 环境铁律：零新通道 / 区内容纯净 / 不编造平台参数');
 {
   const handles = (MAIN.match(/ipcMain\.handle\(/g) || []).length;
-  ok(handles === 33, 'F1 \u2605\u2605\u2605 ipcMain.handle( 计数保持 33（本批是纯逻辑层，一个通道都不新开）', 'n=' + handles);
+  ok(handles === 36, 'F1 \u2605\u2605\u2605 ipcMain.handle( 计数保持 36（本批是纯逻辑层，一个通道都不新开）', 'n=' + handles);
 
   const sbCode = codeOnly(region(R, SB_B, SB_E));
   ok(sbCode.length > 0 && !/\bdocument\b|\bwindow\b|ipcMain|ipcRenderer|require\s*\(|\bfs\s*\./.test(sbCode),
