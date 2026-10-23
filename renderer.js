@@ -8156,6 +8156,25 @@ function setView(v) {
   if ((v === 'tree' || v === 'list') && ['diary', 'note', 'meeting', 'todo'].indexOf(prev) >= 0 && currentType) {
     currentType = '';
   }
+  // v3.5 #42（切换专项 · 统一视图模型）：切换时**强制卸载**不再被新视图使用的容器，
+  //   不共用容器叠加、禁止 v-show 式残留。原生 DOM 等价物 = 「旧视图容器在切走瞬间清空」：
+  //   · 各 renderX 本就全量自清（renderDiary/renderList/renderTodo/renderOutline/renderCardwall/
+  //     renderRelations/renderWriting/renderTree 全部开头 innerHTML/textContent=''）——但那只保证
+  //     「进入时干净」，不保证「离开后不留尸」。本块补的是离开侧：旧 DOM 在切走瞬间即被拆除，
+  //     需求 41 的「日记面板残骸泄漏到文档区」这类残留从根上失去载体。
+  //   · ★ #studio-pane 不在此列：它带静态骨架（#studio-tabs/#studio-toolbar 两个骨架 div），
+  //     整体清空会拆骨架 → studio 生命周期由 renderStudio* 与 applySideTab 的 isStudio 守卫自管。
+  //   · v3.5 #45（过渡态）：清空 + 各视图既有「进入即渲」时序 = 切换瞬间不可能闪现上一个视图的
+  //     旧内容；异步视图（todo）另有 >220ms 的「正在读取…」提示（showTodoScanning）。
+  if (prev !== v) {
+    if (!inListPane && listEl && listEl.firstChild) listEl.innerHTML = '';       // #list 宿主族（list/diary/note/meeting）
+    if (v !== 'todo' && todoPaneEl && todoPaneEl.firstChild) todoPaneEl.innerHTML = '';
+    if (v !== 'tree' && treeEl && treeEl.firstChild) treeEl.innerHTML = '';
+    if (v !== 'outline' && outlinePaneEl && outlinePaneEl.firstChild) outlinePaneEl.innerHTML = '';
+    if (v !== 'cardwall' && cardwallPaneEl && cardwallPaneEl.firstChild) cardwallPaneEl.innerHTML = '';
+    if (v !== 'rel' && relPaneEl && relPaneEl.firstChild) relPaneEl.innerHTML = '';
+    if (v !== 'writing' && writingPaneEl && writingPaneEl.firstChild) writingPaneEl.innerHTML = '';
+  }
   treeEl.classList.toggle('hidden', v !== 'tree');
   listEl.classList.toggle('hidden', !inListPane);
   // v3.2 REQ #7：日记视图不出「目录树 / 列表」排列切换。
@@ -8774,6 +8793,7 @@ async function ovRender(type) {
 // 唯一裁决点：总览页 ↔ 文档区 / #empty-state 的归属全在这里收口
 function updateOverview() {
   syncDocToolbar(); // v3.2 REQ #9：文档工具条显隐随「文档 / 视图 / zen」一并收口（在早退之前）
+  updateZenBar(); // v3.5 #44：标题随右侧归属（overviewWant/view）派生刷新 —— 归属变化的唯一收口点
   if (!overviewEl) return;
   if (!ovTakeover()) { hideOverview(); return; }
   // ★ 接管右侧必须**同时收起文档区 / #empty-state**：否则「进入类型视图时已有一篇文档打开」
@@ -11147,18 +11167,18 @@ const CMD_ITEMS = [
   { id: 'mode-preview', group: '视图', label: '预览视图',           hint: '',             alias: '预览 阅读 模式 preview read', run: () => { const b = el('btn-mode-preview'); if (b) b.click(); } },
   { id: 'mode-edit',    group: '视图', label: '编辑视图',           hint: 'Ctrl+E',       alias: '编辑 模式 edit',           run: () => { const b = el('btn-mode-edit'); if (b) b.click(); } },
   { id: 'mode-markdown', group: '视图', label: 'Markdown 视图',     hint: '',             alias: '源码 markdown md 源码模式', run: () => { const b = el('btn-mode-markdown'); if (b) b.click(); } },
-  { id: 'view-tree',    group: '视图', label: '目录树视图',         hint: '',             alias: '目录树 树 tree',           run: () => setView('tree') },
-  { id: 'view-list',    group: '视图', label: '列表视图',           hint: '',             alias: '列表 list',                run: () => setView('list') },
-  { id: 'view-diary',   group: '视图', label: '日记',               hint: '',             alias: '日记 diary',               run: () => enterTypeView('diary') },
-  { id: 'view-note',    group: '视图', label: '摘抄笔记',           hint: '',             alias: '摘抄 笔记 note',           run: () => enterTypeView('note') },
-  { id: 'view-meeting', group: '视图', label: '会议周报',           hint: '',             alias: '会议 周报 meeting',        run: () => enterTypeView('meeting') },
-  { id: 'view-todo',    group: '视图', label: '待办事项',           hint: '',             alias: '待办 任务 todo',           run: () => enterTypeView('todo') },
+  { id: 'view-tree',    group: '视图', label: '目录树视图',         hint: '',             alias: '目录树 树 tree',           run: () => flushThenView('tree') },
+  { id: 'view-list',    group: '视图', label: '列表视图',           hint: '',             alias: '列表 list',                run: () => flushThenView('list') },
+  { id: 'view-diary',   group: '视图', label: '日记',               hint: '',             alias: '日记 diary',               run: () => flushThenType('diary') },
+  { id: 'view-note',    group: '视图', label: '摘抄笔记',           hint: '',             alias: '摘抄 笔记 note',           run: () => flushThenType('note') },
+  { id: 'view-meeting', group: '视图', label: '会议周报',           hint: '',             alias: '会议 周报 meeting',        run: () => flushThenType('meeting') },
+  { id: 'view-todo',    group: '视图', label: '待办事项',           hint: '',             alias: '待办 任务 todo',           run: () => flushThenType('todo') },
   // v3.0 批 6b（T-18）：关系图入口。视图没有入口 = 建了没人能打开（与批 6a 的 outline/cardwall 同口径）
-  { id: 'view-rel',     group: '视图', label: '关系图',             hint: '',             alias: '关系图 人物关系 图谱 relations graph',  run: () => setView('rel') },
+  { id: 'view-rel',     group: '视图', label: '关系图',             hint: '',             alias: '关系图 人物关系 图谱 relations graph',  run: () => flushThenView('rel') },
   // v3.0 批 6c（T-20）：写作台入口（同上：视图没有入口 = 建了没人能打开）
-  { id: 'view-writing', group: '视图', label: '写作台',             hint: '',             alias: '写作台 本章 侧栏 人物 地点 writing desk',  run: () => setView('writing') },
+  { id: 'view-writing', group: '视图', label: '写作台',             hint: '',             alias: '写作台 本章 侧栏 人物 地点 writing desk',  run: () => flushThenView('writing') },
   // v3.1 #12：创作工作台入口（设定卡管理台：人物/势力/地点/物品/体系/事件 + 关系图 + 正文创作）
-  { id: 'view-studio',  group: '视图', label: '创作工作台',         hint: '',             alias: '创作工作台 设定 人物卡 势力 地点 物品 体系 事件 关系 studio workbench',  run: () => setView('studio') },
+  { id: 'view-studio',  group: '视图', label: '创作工作台',         hint: '',             alias: '创作工作台 设定 人物卡 势力 地点 物品 体系 事件 关系 studio workbench',  run: () => flushThenView('studio') },
   // v3.0 批 6c（T-22）：投稿目标面板入口。★ 这是**工具级资源**，不是视图 —— 它不改你的稿件，
   //   只做「匹配 → 校验 → 清单 → 出包」四步提示与副本生成，所以走命令面板弹面板，不进侧栏视图。
   { id: 'submission',   group: '工具', label: '投稿目标 匹配/校验/出包', hint: '',         alias: '投稿 投稿目标 投稿信 出包 期刊 公众号 submission',  run: () => openSubmissionPanel() },
@@ -16867,10 +16887,25 @@ el('zen-edit').addEventListener('click', () => requestMode('edit'));
 el('zen-exit').addEventListener('click', exitZen);
 statusZenBtn.addEventListener('click', toggleZen);
 statusColsBtn.addEventListener('click', () => setColumns(settings.columns === 2 ? 1 : 2));
+// v3.5 #44（切换专项 · 标题单一状态源）：标题**从当前激活模块状态派生**，不独立维护第二份。
+//   状态源 = 既有两元：view（激活视图）+ overviewWant（右侧主区归属）。
+//   · overviewWant=true（工作台/总览接管主区）→ 标题显示当前模块名（左栏切到日记、主区是日记总览，
+//     顶部标题必须跟着说「日记」——需求 40 的「标题与内容不同步」就在这里闭环）；
+//   · overviewWant=false（主区是文档区）→ 标题回落文档标题（currentTitle，唯一文档态真源）。
+//   禁止任何调用点自己拼标题字符串 —— 全部经本函数派生（单一出口，防两份状态异步错位）。
+function activeViewTitle() {
+  if (!overviewWant) return '';
+  const names = {
+    diary: '日记', note: '摘抄笔记', meeting: '会议周报', todo: '待办工作台',
+    outline: '大纲', cardwall: '卡片墙', rel: '关系图', writing: '写作台', studio: '创作工作台',
+  };
+  return names[view] || '';
+}
 function updateZenBar() {
   // v2.16 M4-1a：标题真源 = 模块级 currentTitle（#now-title 已迁出）；#zen-prev/#zen-next 的禁用态改由
   //   updateNav() 直写，此处不再镜像读已删除的 btnPrev/btnNext（否则本函数静默失效、状态不更新）
-  zenTitleEl.textContent = currentTitle || '拾穗';
+  // v3.5 #44：标题 = 激活模块名（总览接管时）→ 文档标题 → 「拾穗」三级派生，单一状态源。
+  zenTitleEl.textContent = activeViewTitle() || currentTitle || '拾穗';
   zenDirtyEl.classList.toggle('hidden', !dirty);
   el('zen-save').classList.toggle('hidden', !isWritable());
   // v2.16 M4-1b：阅读态零 chrome 下 #zen-exit（zen 专用语义）隐藏；zen 态仍显示（退出零 chrome = 切编辑态）
@@ -22925,16 +22960,39 @@ function onRailKeydown(e) {
 }
 if (railEl) railEl.addEventListener('keydown', onRailKeydown);
 
+// v3.5 #43（切换专项 · 切换前 flush 统一钩子）：日记 / 待办 / 摘抄 / 文档之间切换的**唯一**保存收口。
+//   有未保存改动 → await 保存完成后再放行切换；保存失败 → toast 说明并返回 false（调用方取消切换，
+//   不 persist、不改视图 —— 「半切走但内容没存」比「切不动」更伤）。无改动直接放行。
+//   ★ 三个模块共用本钩子：入口只有两类 —— rail 标签点击（onRailTabClick）与命令面板视图项
+//     （flushThenView / flushThenType 包装）。setView 内部的程序化回切（如 studio 守卫拉回 tree）
+//     不挂 flush：那些路径要么刚保存过（rail 已 flush），要么是纠偏（无编辑语义）。
+async function flushBeforeViewSwitch(desc) {
+  if (!dirty || !currentRel) return true;
+  const okSave = await save();
+  if (!okSave) {
+    toast('未保存，已取消切换' + (desc ? '到「' + desc + '」' : ''), true);
+    return false;
+  }
+  return true;
+}
+// 命令面板视图项统一包装：flush 通过后才执行真正的切换（与 rail 点击同一钩子，单一真源）。
+async function flushThenView(v) {
+  if (!(await flushBeforeViewSwitch(v))) return;
+  setView(v);
+}
+async function flushThenType(key) {
+  if (!(await flushBeforeViewSwitch(key))) return;
+  enterTypeView(key);
+}
 async function onRailTabClick(id) {
   // 点当前标签且面板可见（态③）→ 收起面板（态①）；否则 → 选中该标签并确保面板可见（态③）。
   // 唯一真源仍是 settings.sidebarLevel（sidebarCollapsed 派生量同步双写）。
   if (settings.sideTab === id && sidebarLevelOf() === 0) {
     persist({ sidebarLevel: 1, sidebarCollapsed: false });
   } else {
-    // v3.4 REQ#4/#5：切到类型工作台（日记/摘抄/会议/待办）前，若有未保存改动先静默保存
-    //   （save() 内部会 flushWys 落防抖窗口、失败自带 toast 且 dirty 保留），再执行切换。
-    //   点当前标签（收侧栏）也顺带走这里 —— 多一次幂等保存，无副作用。
-    if (TYPE_TAB_IDS.indexOf(id) >= 0 && dirty && currentRel) { await save(); }
+    // v3.5 #43：切换前 flush 收口（原 v3.4 REQ#4/#5 的「切类型台先保存」扩为**所有标签切换**，
+    //   且保存失败可取消切换 —— 不再「没存上也切走了」）。
+    if (!(await flushBeforeViewSwitch(id))) return;
     persist({ sideTab: id, sidebarLevel: 0, sidebarCollapsed: false });
   }
   applyCollapse();

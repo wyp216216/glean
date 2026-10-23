@@ -235,8 +235,8 @@ section('8. 命令项覆盖顶栏次级动作（M2-b 移走后能力不丢）');
   ['btn-new-file', 'btn-more', 'btn-topbar-fold'].forEach((id) => {
     ok(CMD_REGION.indexOf("el('" + id + "')") >= 0, '8 命令项含 ' + id + ' 转调');
   });
-  ['toggleSidebar()', 'setView(', 'enterTypeView(', 'toggleAiPane()', 'toggleZen()'].forEach((fn) => {
-    ok(CMD_REGION.indexOf(fn) >= 0, '8 命令项含 ' + fn + ' 调用');
+  ['toggleSidebar()', 'flushThenView(', 'flushThenType(', 'toggleAiPane()', 'toggleZen()'].forEach((fn) => {
+    ok(CMD_REGION.indexOf(fn) >= 0, '8 命令项含 ' + fn + ' 调用（v3.5 #43 起视图项经 flush 统一钩子）');
   });
 }
 

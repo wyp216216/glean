@@ -191,7 +191,7 @@ ok(/else if \(v === 'studio'\) \{ loadStudio\(\{ reloadLayout: true \}\); \}/.te
 ok(/'writing', 'studio'\]\.includes\(settings\.sidebarView\)/.test(REN),
   'E4 sidebarView 白名单含 studio（漏了 = 重启回到树视图）');
 ok(/id: 'view-studio'/.test(REN) && /label: '创作工作台'/.test(REN), 'E5 CMD_ITEMS 有「创作工作台」入口');
-ok(/run: \(\) => setView\('studio'\)/.test(REN), 'E6 入口真调 setView（不是空壳）');
+ok(/run: \(\) => flushThenView\('studio'\)/.test(REN), 'E6 入口真调 flushThenView（v3.5 #43：flush 通过后 setView，不是空壳）');
 
 // ============================================================
 section('F. 工作台 UI 口径');
@@ -364,8 +364,8 @@ hasTeeth('I-t3 sidebarView 白名单断言有牙',
   REN, REN.replace("'writing', 'studio'].includes(settings.sidebarView)", "'writing'].includes(settings.sidebarView)"));
 
 hasTeeth('I-t4 命令入口断言有牙',
-  (s) => /id: 'view-studio'/.test(s) && /run: \(\) => setView\('studio'\)/.test(s),
-  REN, REN.replace("run: () => setView('studio')", "run: () => setView('writing')"));
+  (s) => /id: 'view-studio'/.test(s) && /run: \(\) => flushThenView\('studio'\)/.test(s),
+  REN, REN.replace("run: () => flushThenView('studio')", "run: () => flushThenView('writing')"));
 
 hasTeeth('I-t5 删卡不碰磁盘断言有牙',
   (s) => { const seg = between(s, "ipcMain.handle('cards:remove'", "ipcMain.handle('cards:relAdd'"); return seg.length > 50 && seg.indexOf('unlink') < 0; },

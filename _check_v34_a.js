@@ -85,15 +85,15 @@ hasTeeth('C1 变异：过滤条件删掉 → 图片回到列表',
 // ==================================================================
 section('REQ#4/#5 工作台切换：先保存再回首页');
 // ==================================================================
-ok(/v3\.4 REQ#4\/#5：切到类型工作台（日记\/摘抄\/会议\/待办）前，若有未保存改动先静默保存/.test(RENC)
-  && /TYPE_TAB_IDS\.indexOf\(id\) >= 0 && dirty && currentRel\) \{ await save\(\); \}/.test(RENC),
-  'D1 ★ rail 切类型工作台前脏文档静默保存');
+ok(/v3\.5 #43：切换前 flush 收口（原 v3\.4 REQ#4\/#5 的「切类型台先保存」扩为\*\*所有标签切换\*\*/.test(RENC)
+  && /if \(!\(await flushBeforeViewSwitch\(id\)\)\) return;/.test(RENC),
+  'D1 ★ rail 切换前脏文档静默保存（v3.5 #43 收口为 flushBeforeViewSwitch：所有标签切换 + 失败取消，比旧实现更强）');
 ok(/else if \(!overviewWant\) \{[\s\S]{0,200}?overviewWant = true;[\s\S]{0,200}?if \(isWritable\(\)\) setMode\('preview'\);/.test(RENC),
   'D2 ★ 残留态拉回工作台首页（总览接管 + 退可写档）');
 ok(/if \(isWys\(\)\) flushWys\(\);/.test(RENC), 'D3 save 内 flushWys 仍在（防抖窗口不丢键）');
 hasTeeth('D1 变异：切台保存删掉 → 脏文档直接被总览盖掉（用户以为存了）',
-  (s) => /TYPE_TAB_IDS\.indexOf\(id\) >= 0 && dirty && currentRel\) \{ await save\(\); \}/.test(s),
-  RENC, repAll(RENC, 'TYPE_TAB_IDS.indexOf(id) >= 0 && dirty && currentRel) { await save(); }', 'false) { await save(); }'));
+  (s) => /if \(!\(await flushBeforeViewSwitch\(id\)\)\) return;/.test(s),
+  RENC, repAll(RENC, 'if (!(await flushBeforeViewSwitch(id))) return;', 'if (false) return;'));
 
 // ==================================================================
 section('REQ#6 任务定时到期系统提醒');

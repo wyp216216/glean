@@ -119,14 +119,15 @@ section('D. 标题单一真源：currentTitle 声明 + renderCurrent 写 + updat
 ok(/let currentTitle = '';/.test(R), 'D1 ★ 模块级 let currentTitle = \'\' 声明');
 ok(/currentTitle = meta \? meta\.title : \(currentRel \|\| ''\);/.test(R), 'D2 ★ renderCurrent() 写 currentTitle（不再写 DOM）');
 const ZBAR = sliceBetween(R, 'function updateZenBar() {', '\n}');
-ok(ZBAR.indexOf('zenTitleEl.textContent = currentTitle') >= 0, 'D3 ★ updateZenBar() 读 currentTitle 落 #zen-title');
+ok(ZBAR.indexOf('activeViewTitle() || currentTitle') >= 0 && ZBAR.indexOf('zenTitleEl.textContent') >= 0,
+  'D3 ★ updateZenBar() 读 currentTitle 落 #zen-title（v3.5 #44 起标题经 activeViewTitle 派生，currentTitle 仍在派生链中）');
 ok(!/\btopbarTitle\b/.test(jsNC(ZBAR)) && !/\bbtnPrev\b/.test(jsNC(ZBAR)) && !/\bbtnNext\b/.test(jsNC(ZBAR)),
   'D4 ★ updateZenBar() 不再镜像读 topbarTitle/btnPrev/btnNext（防静默失效）');
 ok(/currentTitle = '';\n\s*updateNav\(\);/.test(R),
   'D5 删除当前文档分支：currentTitle 清空 + 补 updateNav()（否则该分支从不到达 updateNav，nav 态陈旧）');
 hasTeeth('D4 updateZenBar 不再镜像读',
   (src) => { const z = sliceBetween(src, 'function updateZenBar() {', '\n}'); return !/\btopbarTitle\b/.test(jsNC(z)) && !/\bbtnPrev\b/.test(jsNC(z)); },
-  R, R.replace("  zenTitleEl.textContent = currentTitle || '拾穗';", "  zenTitleEl.textContent = topbarTitle.textContent || '拾穗';\n  el('zen-prev').disabled = btnPrev.disabled;"));
+  R, R.replace("  zenTitleEl.textContent = activeViewTitle() || currentTitle || '拾穗';", "  zenTitleEl.textContent = topbarTitle.textContent || '拾穗';\n  el('zen-prev').disabled = btnPrev.disabled;"));
 
 // ============================================================================
 section('E. styles.css：#now-title 段删净（正题：#zen-title 段仍在）');
