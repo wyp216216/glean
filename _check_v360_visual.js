@@ -184,7 +184,7 @@ ok(/if \(mode === 'preview'\) \{[\s\S]{0,200}?settings\.modeLastWritable === 'ma
 ok(/settings\.modeLastWritable = mode;[\s\S]{0,80}?persist\(\{ modeLastWritable: mode \}\);[\s\S]{0,80}?await requestMode\('preview'\);/.test(R),
   'F2 ★ 可写档 → 记忆本次档 + persist + 回 preview（读↔写二值往返闭环）');
 ok(/const MODE_CYCLE = \{ preview: 'edit', edit: 'markdown', markdown: 'preview' \};/.test(R),
-  'F3 MODE_CYCLE 表保留（三段钮点选直达 requestMode 字面量 + 命令面板；S4-7 同钉）');
+  'F3 MODE_CYCLE 表保留（V3.6 批3 整改：唯一消费方 = 命令面板「视图循环」项；三段钮与快捷键走二值往返，S4-7 同钉）');
 ok(/btnModeEdit\.addEventListener\('click', \(e\) => \{ e\.stopPropagation\(\); requestMode\('edit'\); \}\);/.test(R)
   && /btnModeMarkdown\.addEventListener\('click', \(e\) => \{ e\.stopPropagation\(\); requestMode\('markdown'\); \}\);/.test(R),
   'F4 ★ 三段钮点选直达三档保留（PRD R4 硬要求；不经 MODE_CYCLE 也不经二值往返）');

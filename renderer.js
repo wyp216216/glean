@@ -11331,7 +11331,8 @@ let modeInFlight = false;
 function normalizeMode(v) {
   return v === 'preview' || v === 'edit' || v === 'markdown' ? v : 'preview';
 }
-// v2.19 B7（step4）：Ctrl+E 三档循环 preview → edit → markdown → preview（裁决 4）。
+// v2.19 B7（step4，V3.6 R4 改判 2026-10-23）：Ctrl+E 已改「读↔写」二值往返（不再走本表，见 keydown Ctrl+E 分支）；
+//   本表唯一消费方 = 命令面板「视图循环」项（三段钮与快捷键走二值往返，高级用户保留三档直达循环）。
 const MODE_CYCLE = { preview: 'edit', edit: 'markdown', markdown: 'preview' };
 // v2.19 B7（step3）：文档模式两个具名谓词 —— 全仓禁裸判据（本文件仅此二处直接比较档位值）。
 //   isWritable(m = mode)  可写档（编辑 / Markdown）：能保存、写入正文、有 CM 编辑器。
@@ -11777,6 +11778,9 @@ const CMD_ITEMS = [
   { id: 'mode-preview', group: '视图', label: '预览视图',           hint: '',             alias: '预览 阅读 模式 preview read', run: () => { const b = el('btn-mode-preview'); if (b) b.click(); } },
   { id: 'mode-edit',    group: '视图', label: '编辑视图',           hint: 'Ctrl+E',       alias: '编辑 模式 edit',           run: () => { const b = el('btn-mode-edit'); if (b) b.click(); } },
   { id: 'mode-markdown', group: '视图', label: 'Markdown 视图',     hint: '',             alias: '源码 markdown md 源码模式', run: () => { const b = el('btn-mode-markdown'); if (b) b.click(); } },
+  // V3.6 批3 整改（小沈 §3 修1）：MODE_CYCLE 表的唯一消费方 —— 三档循环直达项。
+  //   Ctrl+E 与三段钮走「读↔写」二值往返（R4）；本项给高级用户保留三档循环能力（run 转调既有 requestMode，不复制业务逻辑）。
+  { id: 'mode-cycle',   group: '视图', label: '视图循环（预览→编辑→Markdown）', hint: '', alias: '循环 往返 cycle 模式切换', run: () => requestMode(MODE_CYCLE[mode] || 'edit') },
   { id: 'view-tree',    group: '视图', label: '目录树视图',         hint: '',             alias: '目录树 树 tree',           run: () => flushThenView('tree') },
   { id: 'view-list',    group: '视图', label: '列表视图',           hint: '',             alias: '列表 list',                run: () => flushThenView('list') },
   { id: 'view-diary',   group: '视图', label: '日记',               hint: '',             alias: '日记 diary',               run: () => flushThenType('diary') },
@@ -18208,7 +18212,7 @@ document.addEventListener('keydown', async (e) => {
       // V3.6 R4（2026-10-23 苹果系视觉改版，设计风格方案 §4.2 推荐案）：
       //   Ctrl+E 语义由「三档强制循环」改为「读 ↔ 写二值往返，记忆上次可写档」——
       //   从 md 进预览、再按回 md，不路过编辑档（PRD「误入可写态」痛点根除）。
-      //   MODE_CYCLE 表保留（三段钮点选直达 + 命令面板循环项仍走三档语义，见 _check_v219_b3 S4-7）。
+      //   MODE_CYCLE 表保留（唯一消费方 = 命令面板「视图循环」项；三段钮与快捷键走二值往返，见 _check_v219_b3 S4-7）。
       if (mode === 'preview') {
         await requestMode(settings.modeLastWritable === 'markdown' ? 'markdown' : 'edit'); // 无记忆回落 edit（与原首步一致）
       } else {

@@ -212,7 +212,9 @@ section('S4. 新增 markdown 档（step4 · 三段 / 三值 / 循环）');
   ok(!/\.mode-seg \.mode-thumb \{[\s\S]{0,240}?calc\(50% - 2px\)/.test(S),
     'S4-6 无 2 位硬编码残留（50% - 2px 已退役）');
   ok(/MODE_CYCLE\s*=\s*\{[^}]*preview:\s*'edit'[^}]*edit:\s*'markdown'[^}]*markdown:\s*'preview'/.test(RNC.replace(/\s+/g, ' ')),
-    'S4-7 ★ MODE_CYCLE 三档表保留（V3.6 R4 起 Ctrl+E 改「读↔写」二值往返，本表转为三段钮/命令面板三档语义预留）');
+    'S4-7 ★ MODE_CYCLE 三档表保留（V3.6 R4 起 Ctrl+E 改「读↔写」二值往返；唯一消费方 = 命令面板「视图循环」项）');
+  ok(/id: 'mode-cycle'/.test(R) && /requestMode\(MODE_CYCLE\[mode\]/.test(R),
+    'S4-7b ★ MODE_CYCLE 有真实消费方：命令面板 mode-cycle 项 run 走 requestMode(MODE_CYCLE[mode])（V3.6 批3 整改，表不再是死代码）');
   ok(/分栏预览/.test(R) || /分栏预览/.test(H), 'S4-8 #preview-pane/#btn-preview 文案改「分栏预览」');
   ok(/btnPreview\.classList\.toggle\('hidden', !isRichEdit\(\)\)/.test(R),
     'S4-9 ★ markdown 档隐藏 #btn-preview（判据 isRichEdit）');
