@@ -215,8 +215,9 @@ function MainDiagOk() {
   return /tasks 模块已挂载（12 通道/.test(MAIN);
 }
 function MainDiagExtra() { return '6 通道 = 模块内 handle 计数'; }
-ok((PKG.build && Array.isArray(PKG.build.files) ? PKG.build.files : []).indexOf('tasks/**') >= 0,
-  'C4 \u2605 build.files 含 "tasks/**"（漏了 = 打包后模块缺失、运行期静默降级）');
+ok((PKG.build && Array.isArray(PKG.build.files) ? PKG.build.files : []).indexOf('tasks/**') >= 0
+  && (PKG.build.files || []).indexOf('excerpt-store/**') >= 0,
+  'C4 \u2605 build.files 含 "tasks/**" 与 "excerpt-store/**"（v3.5 摘抄批新模块也必须登记；漏了 = 打包后模块缺失、运行期静默降级）');
 ok(/\[\s*'tasks',\s*'tasks\/index\.js'\s*\]/.test(DIAG),
   'C5 \u2605 _check_v219_diag.js 的 MODS 表已纳入 tasks（新模块一律进本表）');
 ok(/const NOT_IN_LAUNCH = \[[^\]]*'tasks'[^\]]*\];/.test(DIAG),
@@ -786,10 +787,10 @@ hasTeeth('C1 变异：删掉 main.js 的 tasks 挂载 → 通道注册不上（�
 hasTeeth('C3 变异：diag 串写 11 通道 → 与模块活代码计数（12）脱节（_check_v219_diag §A 会红）',
   (s) => /tasks 模块已挂载（12 通道/.test(s),
   MAIN, repAll(MAIN, 'tasks 模块已挂载（12 通道', 'tasks 模块已挂载（11 通道'));
-hasTeeth('C4 变异：build.files 去掉 tasks/** → 打包后模块缺失、运行期静默降级',
-  (s) => { try { return (JSON.parse(s).build.files || []).indexOf('tasks/**') >= 0; } catch (_) { return false; } },
+hasTeeth('C4 变异：build.files 去掉 excerpt-store/** → 打包后摘抄模块缺失、运行期静默降级',
+  (s) => { try { const f = JSON.parse(s).build.files || []; return f.indexOf('tasks/**') >= 0 && f.indexOf('excerpt-store/**') >= 0; } catch (_) { return false; } },
   fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'),
-  repAll(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'), '      "tasks/**"\n', ''));
+  repAll(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'), '      "excerpt-store/**"\n', ''));
 hasTeeth('D 变异：preload 少写 tasksStats → 渲染层读不到 stats 聚合（v3.5 #7 起闭集 6 条：+tasksDefer）',
   (s) => (stripJs(s).match(/\btasks(List|Save|Remove|Toggle|Defer|Stats):/g) || []).length === 6,
   PRE, repAll(PRE, "  tasksStats: (args) => ipcRenderer.invoke('tasks:stats', args),\n", ''));

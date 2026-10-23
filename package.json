@@ -120,7 +120,8 @@
       "storyboard/**",
       "scene/**",
       "cards/**",
-      "tasks/**"
+      "tasks/**",
+      "excerpt-store/**"
     ],
     "win": {
       "target": "nsis",

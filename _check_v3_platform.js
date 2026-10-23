@@ -475,8 +475,9 @@ async function runT31() {
   //   把 scene/** 换成「indexOf >= 0」+ 末尾锚指到当前末尾目录，两边都钉。
   ok(files.indexOf('scene/**') >= 0 && files.indexOf('cards/**') >= 0
     && files.indexOf('tasks/**') > files.indexOf('cards/**')
-    && files[files.length - 1] === 'tasks/**',
-    '★ C5 build.files 含 scene/** 与 cards/** 与 tasks/**，末尾锚 = tasks/**（纯白名单无兜底，漏加 = 打包后静默失效）',
+    && files.indexOf('excerpt-store/**') > files.indexOf('tasks/**')
+    && files[files.length - 1] === 'excerpt-store/**',
+    '★ C5 build.files 含 scene/** 与 cards/** 与 tasks/** 与 excerpt-store/**，末尾锚 = excerpt-store/**（纯白名单无兜底，漏加 = 打包后静默失效；v3.5 摘抄批追加）',
     '末尾=' + files[files.length - 1]);
   ok(countOf(codeOnly(SCENE_MOD), 'ipcMain.handle(') === 2
     && !/require\(\s*['"]electron['"]\s*\)/.test(codeOnly(SCENE_MOD)),

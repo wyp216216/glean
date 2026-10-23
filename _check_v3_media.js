@@ -359,8 +359,9 @@ function loadSbFrom(src) {
     && files.indexOf('scene/**') > files.indexOf('storyboard/**')
     && files.indexOf('cards/**') > files.indexOf('scene/**')
     && files.indexOf('tasks/**') > files.indexOf('cards/**')
-    && files[files.length - 1] === 'tasks/**',
-    'F5 \u2605\u2605\u2605 build.files 含 storyboard/** → scene/** → cards/** → tasks/**（依次追加，tasks 在末尾；纯白名单无兜底，漏加 = 打包后静默失效）',
+    && files.indexOf('excerpt-store/**') > files.indexOf('tasks/**')
+    && files[files.length - 1] === 'excerpt-store/**',
+    'F5 \u2605\u2605\u2605 build.files 含 storyboard/** → scene/** → cards/** → tasks/** → excerpt-store/**（依次追加，excerpt-store 在末尾；纯白名单无兜底，漏加 = 打包后静默失效；v3.5 摘抄批追加）',
     '末尾=' + files[files.length - 1]);
   ok(/\['storyboard', 'storyboard\/index\.js'\]/.test(DIAG),
     'F6 \u2605\u2605\u2605 diag 门禁 MODS 纳入 storyboard（diag 通道数 ⟷ 模块活代码数自动对账）');
@@ -501,7 +502,8 @@ function loadSbFrom(src) {
           && f.indexOf('scene/**') > f.indexOf('storyboard/**')
           && f.indexOf('cards/**') > f.indexOf('scene/**')
           && f.indexOf('tasks/**') > f.indexOf('cards/**')
-          && f[f.length - 1] === 'tasks/**';
+          && f.indexOf('excerpt-store/**') > f.indexOf('tasks/**')
+          && f[f.length - 1] === 'excerpt-store/**';
       },
       PKG, { build: { files: ((PKG.build && PKG.build.files) || []).filter((x) => x !== 'storyboard/**') } });
   }
