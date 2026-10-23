@@ -4709,6 +4709,31 @@ body[data-mindmap-dual='on'] #mindmap {
 .diary-item.dim:hover { opacity: 1; }
 .diary-item .t { font-size: 13px; line-height: 1.6; }
 .diary-item .d { font-size: 11px; color: var(--text-dim); margin-top: 2px; }
+
+/* ===== V3.5 #31~#39 日记模块升级（.diary-stat / .diary-break / .diary-write-today /
+   .diary-tpl-* / .diary-review-row）—— 18 主题 token 零字面色值红线 ===== */
+.diary-stats { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 2px 8px; }
+.diary-stat { flex: 1 1 30%; min-width: 104px; padding: 8px 10px; border: 1px solid var(--line);
+  border-radius: 10px; background: var(--bg); }
+.diary-stat-label { font-size: 10px; color: var(--text-dim); }
+.diary-stat-value { margin-top: 2px; font-size: 16px; font-weight: 600; color: var(--text); }
+.diary-stat-hint { margin-top: 2px; font-size: 10px; color: var(--accent); }
+.diary-break { margin: 0 2px 8px; padding: 6px 10px; border: 1px solid var(--warning);
+  border-radius: 8px; font-size: 12px; color: var(--warning); background: transparent; }
+.diary-write-today { display: block; width: 100%; margin: 0 2px 10px; padding: 8px 12px;
+  border: 1px dashed var(--accent); border-radius: 10px; background: var(--accent-soft);
+  color: var(--accent); font-size: 13px; font-weight: 600; cursor: pointer; }
+.diary-write-today:hover { border-style: solid; }
+.diary-write-today.primary { border-style: solid; }
+.diary-tpl-presets { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.diary-tpl-preset { padding: 5px 14px; border: 1px solid var(--line); border-radius: 999px;
+  background: var(--bg); color: var(--text); font-size: 12px; cursor: pointer; }
+.diary-tpl-preset:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.diary-tpl-empty { margin: 8px 2px 4px; }
+.diary-review-row { width: 100%; text-align: left; cursor: pointer; }
+.ex-review-sec { margin-top: 10px; font-size: 11px; font-weight: 600; color: var(--text-dim); }
+.ex-review-tip { margin-top: 4px; font-size: 11px; color: var(--text-dim); }
+
 .diary-tpl-input {
   width: 100%;
   border: 1px solid var(--line);

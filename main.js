@@ -2720,8 +2720,12 @@ function bootstrap() {
       summaries: [
         { key: 'weekWords', label: '本周字数', value: week.totals.words, unit: '字' },
         { key: 'weekDocs', label: '本周篇数', value: week.totals.docs, unit: '篇' },
-        { key: 'streakDays', label: '连续记录', value: sh.streak.current, unit: '天' },
+        // V3.5 #34：连续记录带 best（历史最长段）→ 渲染层给「再写 N 天破纪录」激励文案
+        //   （判据在主进程数据里，渲染层不猜）；#31 口径统一：streak 与本月篇数/字数同出本函数。
+        { key: 'streakDays', label: '连续记录', value: sh.streak.current, unit: '天', best: sh.streak.longest },
         { key: 'monthDocs', label: '本月篇数', value: totals.monthDocs, unit: '篇' },
+        // V3.5 #34：本月字数（documentTotals 既有出参，零新查询）
+        { key: 'monthWords', label: '本月字数', value: totals.monthWords, unit: '字' },
         { key: 'totalDocs', label: '累计篇数', value: totals.total, unit: '篇' },
       ],
       charts: {

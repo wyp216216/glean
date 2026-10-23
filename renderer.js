@@ -25323,6 +25323,176 @@ function diaryWeekday(iso) {
   return '周' + '日一二三四五六'[d.getDay()];
 }
 
+// ==================================================================
+// V3.5 #31~#39 · 日记模块升级
+//   #31/34 统计卡：连续记录（带破纪录激励）+ 本月篇数 + 本月字数 + 本周字数 ——
+//     数据真源 = statsOverview({type:'diary'})（buildOverview 主进程算，口径单一）；
+//     streak 与本月篇数同源，杜绝「连续第 N 天 vs 本月还没写」的口径矛盾。
+//   #32 「今天」按钮改纯导航（定位到今天的年/月/日档），筛选器不再承担新建；
+//   #33 新建入口独立：空态主按钮「写今天的日记」+ 统计卡区常驻「＋ 写今天」；
+//   #35 模板落地：三预设（每日三问 / 自由写 / 复盘）+ 自定义，空态展示模板选择；
+//   #36 断签提醒：昨天没写 → 视图顶部提示条（今天补写可救 / 昨天已断只陈述）；
+//   #37 回顾：那年今天 / 上月今天 / 随机回顾（同日种子，每天推同一篇）；
+//   #38 AI 月报：本月日记 → aiChat 归纳 → 写「笔记/日记月报 YYYY-MM.md」；
+//   #39 划词摘抄：复用 #19 的 addSelectionToExcerpt（全编辑器共用一条采集链路）。
+// ==================================================================
+const DIARY_TPL_PRESETS = [
+  { key: 'daily3', label: '每日三问', text: '# {{date}} {{weekday}}\n\n## 今天完成了什么？\n\n## 今天学到了什么？\n\n## 明天最重要的一件事\n' },
+  { key: 'free', label: '自由写', text: '# {{date}} {{weekday}}\n\n' },
+  { key: 'review', label: '复盘', text: '# {{date}} {{weekday}}\n\n## 目标回顾（做了什么 / 差在哪）\n\n## 亮点\n\n## 问题\n\n## 下一步\n' },
+];
+let diaryStatSeq = 0;   // 统计卡取数代序号（切档/切库竞态防护）
+// 昨天的 ISO（断签提醒判据用；本地时区）
+function yesterdayISOStr() {
+  const d = new Date(); d.setDate(d.getDate() - 1);
+  const p2 = (n) => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate());
+}
+// #34 激励文案（value=current 连续天数，best=历史最长；纯函数不猜数据）
+function diaryStreakHint(current, best) {
+  const c = Number(current) || 0, b = Math.max(Number(best) || 0, 0);
+  if (c > 0 && c >= b) return '正在刷新纪录，今天也别断';
+  if (c > 0) return '已连续 ' + c + ' 天，再写 ' + (b - c + 1) + ' 天破纪录';
+  if (b > 0) return '已中断（最长 ' + b + ' 天），今天重启';
+  return '从今天开始连续';
+}
+// #32 定位到今天：把 diaryNav 调到「今天所在档」并落到日档（纯导航，零新建语义）
+function diaryLocateToday() {
+  const t = new Date();
+  const p2 = (n) => String(n).padStart(2, '0');
+  diaryNav.year = String(t.getFullYear());
+  diaryNav.month = String(t.getFullYear()) + '-' + p2(t.getMonth() + 1);
+  diaryNav.level = 'day';
+  renderDiary();
+}
+// #35 模板选择弹窗：三预设点选即存 + 自定义编辑（settings.diaryTemplate 单一真源）
+function editDiaryTemplateV350() {
+  const wrap = document.createElement('div');
+  const row = document.createElement('div');
+  row.className = 'diary-tpl-presets';
+  for (const p of DIARY_TPL_PRESETS) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'diary-tpl-preset';
+    b.textContent = p.label;
+    b.title = '选用「' + p.label + '」模板';
+    b.addEventListener('click', () => {
+      persist({ diaryTemplate: p.text });
+      toast('已选用「' + p.label + '」模板（新日记生效）');
+      closeModal(true);
+    });
+    row.appendChild(b);
+  }
+  wrap.appendChild(row);
+  const ta = document.createElement('textarea');
+  ta.className = 'diary-tpl-input';
+  ta.value = settings.diaryTemplate || DEFAULT_DIARY_TPL;
+  ta.rows = 8;
+  wrap.appendChild(ta);
+  openModal({
+    title: '日记模板',
+    message: '点预设直接启用；或改下方自定义模板。占位符：{{date}} = 日期，{{weekday}} = 星期。',
+    body: wrap,
+    size: 'l',
+    onOk: () => { persist({ diaryTemplate: ta.value }); return true; },
+  });
+}
+// #37 回顾弹窗：那年今天 / 上月今天 / 随机回顾
+function openDiaryReview() {
+  const all = diaryList();
+  const today = todayISOStr();
+  const wrap = document.createElement('div');
+  const mkSec = (label, list) => {
+    const h = document.createElement('div');
+    h.className = 'ex-review-sec';
+    h.textContent = label;
+    wrap.appendChild(h);
+    if (!list.length) {
+      const tip = document.createElement('div');
+      tip.className = 'ex-review-tip';
+      tip.textContent = '（还没有）';
+      wrap.appendChild(tip);
+      return;
+    }
+    for (const e of list) {
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'ex-review-card diary-review-row';
+      const t = document.createElement('div');
+      t.className = 'ex-content';
+      const title = (flatFiles.find((f) => String(f.rel).replace(/\\/g, '/') === e.rel) || {}).title || e.date;
+      t.textContent = e.date + ' ' + diaryWeekday(e.date) + ' · ' + title;
+      row.appendChild(t);
+      row.addEventListener('click', () => { closeModal(true); openFile(e.rel); });
+      wrap.appendChild(row);
+    }
+  };
+  const md = /^(\d{4})-(\d{2})-(\d{2})$/.exec(today);
+  const thatYear = all.filter((e) => e.date.slice(5) === today.slice(5) && e.year < md[1]);
+  const pm = Number(md[2]) === 1 ? 12 : (Number(md[2]) - 1);
+  const py = Number(md[2]) === 1 ? String(Number(md[1]) - 1) : md[1];
+  const lastMonthSameDay = all.filter((e) => e.year === py && Number(e.month.slice(5, 7)) === pm && e.date.slice(8) === md[3]);
+  mkSec('那年今天', thatYear);
+  mkSec('上月今天', lastMonthSameDay);
+  openModal({
+    title: '日记回顾 · ' + today,
+    message: '回头看，才写得出明天。',
+    body: wrap,
+    size: 'm',
+    okText: '随机回顾',
+    onOk: () => {
+      // 同日种子取一篇（pickDailyReview 与摘录共用同一种子算法）
+      const picks = pickDailyReview(all.map((e) => ({ id: e.rel, content: e.date, sourceDocId: e.rel })), 1);
+      if (picks.length) openFile(picks[0].sourceDocId);
+      return true;
+    },
+  });
+}
+// #36 断签提醒判据（纯前端：diaryList 有全部日期）
+function diaryBreakHint() {
+  const all = diaryList();
+  const dates = new Set(all.map((e) => e.date));
+  const y = yesterdayISOStr(), t = todayISOStr();
+  if (dates.has(y)) return null;               // 昨天写了 → 无断签风险
+  const wroteToday = dates.has(t);
+  return wroteToday
+    ? '昨天没写 —— 连续记录今天起重新计数了。'
+    : '昨天没写 —— 今天写一篇，连续记录从今天重新续上。';
+}
+// #38 AI 月报
+async function diaryMonthlyReport() {
+  const t = new Date();
+  const p2 = (n) => String(n).padStart(2, '0');
+  const ym = t.getFullYear() + '-' + p2(t.getMonth() + 1);
+  const items = diaryList().filter((e) => e.month === ym);
+  if (!items.length) { toast('本月还没有日记，先写几篇再生成月报', true); return; }
+  toast('正在让 AI 通读本月 ' + items.length + ' 篇日记…');
+  const parts = [];
+  for (const it of items.slice(0, 31)) {   // 一个月最多 31 篇，防御性上限
+    try {
+      const r = await window.api.readFile(it.rel);
+      const raw = r && r.ok ? String(r.raw || '') : '';
+      if (raw.trim()) parts.push('## ' + it.date + '\n\n' + raw.trim().slice(0, 2000));
+    } catch (_) { /* 单篇读失败不阻断 */ }
+  }
+  if (!parts.length) { toast('本月日记内容都读不出来', true); return; }
+  let out;
+  try {
+    out = await window.api.aiChat('diary-report-' + Date.now(), [
+      { role: 'system', content: '你是日记助手。通读用户这个月的日记，写一份月度总结（Markdown）：概述状态、提炼 3~5 个主题/变化、给下个月的 1~2 条小建议。只输出 Markdown 正文，语气平和，不评判。' },
+      { role: 'user', content: parts.join('\n\n') },
+    ], undefined);
+  } catch (err) { toast('AI 月报失败：' + (err && err.message), true); return; }
+  if (!out || !out.ok) { toast('AI 月报失败：' + ((out && out.error) || '请先在 AI 设置里配好接口'), true); return; }
+  const rel = '笔记/日记月报 ' + ym + '.md';
+  const md = '# 日记月报（' + ym + ' · ' + items.length + ' 篇）\n\n' + (out.text || '') + '\n';
+  const w = await window.api.writeFile(rel, md);
+  if (!w || !w.ok) { toast('写月报失败：' + ((w && w.error) || ''), true); return; }
+  toast('已生成「' + rel.replace(/^笔记\//, '') + '」');
+  await refresh();
+  await openFile(rel);
+}
+
 // v2.16 M5-a：本函数原定义在 FAB 段内（随 #fab 退役一并迁出）——Cmd+K「打开今天日记」项继续使用。
 // v2.5 R3：6 项扩 12 项环绕一圈（360° 均布）；新增动作全部复用现有 handler
 const todayISOStr = () => {
@@ -25339,21 +25509,8 @@ function diaryEnsure(dateISO) {
     await openFile(r.rel);
   }).catch((err) => toast('日记创建失败：' + (err && err.message), true));
 }
-function editDiaryTemplate() {
-  const wrap = document.createElement('div');
-  const ta = document.createElement('textarea');
-  ta.className = 'diary-tpl-input';
-  ta.value = settings.diaryTemplate || DEFAULT_DIARY_TPL;
-  ta.rows = 10;
-  wrap.appendChild(ta);
-  openModal({
-    title: '日记模板',
-    message: '占位符：{{date}} = 日期，{{weekday}} = 星期。新日记按此模板创建。',
-    body: wrap,
-    size: 'l',
-    onOk: () => { persist({ diaryTemplate: ta.value }); return true; },
-  });
-}
+// （旧 editDiaryTemplate 已由 V3.5 #35 的 editDiaryTemplateV350 承接：三预设 + 自定义 textarea
+//   + onOk persist —— 能力全覆盖，原文案「占位符：{{date}} = 日期…」保留在新弹窗 message 里。）
 function renderDiary() {
   if (view !== 'diary') return;
   listEl.innerHTML = '';
@@ -25363,7 +25520,7 @@ function renderDiary() {
   const todayISO = today.getFullYear() + '-' + p2(today.getMonth() + 1) + '-' + p2(today.getDate());
   const curYM = today.getFullYear() + '-' + p2(today.getMonth() + 1);
 
-  // ---- 头部：层级切换 + 今天 + 模板 ----
+  // ---- 头部：层级切换 + 今天（纯导航） + 回顾 + 模板 + AI 月报 ----
   const head = document.createElement('div');
   head.className = 'diary-head';
   const tabs = document.createElement('div');
@@ -25376,17 +25533,92 @@ function renderDiary() {
     tabs.appendChild(b);
   });
   head.appendChild(tabs);
+  // V3.5 #32：「今天」改纯导航（定位到今天所在档），不再承担「新建今天的日记」——
+  //   新建入口独立成 #33 的「写今天」主按钮（统计卡区常驻 + 空态主按钮）。
   const btnToday = document.createElement('button');
   btnToday.textContent = '今天';
-  btnToday.title = '打开或新建今天的日记（' + todayISO + '）';
-  btnToday.addEventListener('click', () => diaryEnsure(todayISO));
+  btnToday.title = '定位到今天的日记（' + todayISO + '）';
+  btnToday.addEventListener('click', () => diaryLocateToday());
   head.appendChild(btnToday);
+  const btnReview = document.createElement('button');
+  btnReview.textContent = '回顾';
+  btnReview.title = '那年今天 / 上月今天 / 随机回顾';
+  btnReview.addEventListener('click', () => openDiaryReview());
+  head.appendChild(btnReview);
   const btnTpl = document.createElement('button');
   btnTpl.textContent = '模板';
-  btnTpl.title = '自定义新日记的初始内容';
-  btnTpl.addEventListener('click', editDiaryTemplate);
+  btnTpl.title = '选模板（每日三问 / 自由写 / 复盘）或自定义';
+  btnTpl.addEventListener('click', editDiaryTemplateV350);
   head.appendChild(btnTpl);
+  const btnAI = document.createElement('button');
+  btnAI.textContent = 'AI 月报';
+  btnAI.title = 'AI 通读本月日记，生成月度总结（写入笔记/）';
+  btnAI.addEventListener('click', () => diaryMonthlyReport());
+  head.appendChild(btnAI);
   listEl.appendChild(head);
+
+  // ---- V3.5 #31/34/36/33：统计卡区 + 断签提示 + 常驻「写今天」----
+  const stats = document.createElement('div');
+  stats.className = 'diary-stats';
+  // hint 节点恒建（取数后回填激励文案；取数失败时空串不占版面）
+  const mkStat = (label, val, hint) => {
+    const c = document.createElement('div');
+    c.className = 'diary-stat';
+    const l = document.createElement('div');
+    l.className = 'diary-stat-label';
+    l.textContent = label;
+    c.appendChild(l);
+    const v = document.createElement('div');
+    v.className = 'diary-stat-value';
+    v.textContent = val;
+    c.appendChild(v);
+    const h = document.createElement('div');
+    h.className = 'diary-stat-hint';
+    h.textContent = hint || '';
+    c.appendChild(h);
+    return c;
+  };
+  // 挂载序：骨架先上（「…」占位），取数回来重填 —— 渲染层只画，口径全在主进程。
+  stats.appendChild(mkStat('连续记录', '…', ''));
+  stats.appendChild(mkStat('本月篇数', '…', ''));
+  stats.appendChild(mkStat('本月字数', '…', ''));
+  stats.appendChild(mkStat('本周字数', '…', ''));
+  listEl.appendChild(stats);
+  const breakMsg = diaryBreakHint();
+  if (breakMsg) {   // V3.5 #36 断签提醒（昨天没写才出现）
+    const bar = document.createElement('div');
+    bar.className = 'diary-break';
+    bar.textContent = '⏳ ' + breakMsg;
+    listEl.appendChild(bar);
+  }
+  const writeToday = document.createElement('button');
+  writeToday.type = 'button';
+  writeToday.className = 'diary-write-today';
+  writeToday.textContent = '＋ 写今天的日记';
+  writeToday.title = '按当前模板创建 / 打开今天的日记（' + todayISO + '）';
+  writeToday.addEventListener('click', () => diaryEnsure(todayISO));
+  listEl.appendChild(writeToday);
+  // 统计取数（statsOverview type=diary —— 与右侧总览页同一数据源，口径天然一致）
+  const statSeq = ++diaryStatSeq;
+  const statEls = stats.querySelectorAll('.diary-stat');
+  window.api.statsOverview({ type: 'diary', range: { from: curYM + '-01', to: todayISO } }).then((res) => {
+    if (statSeq !== diaryStatSeq || view !== 'diary') return;   // 晚到旧结果丢弃
+    // ★ statsShell 出参是平的（res.summaries，无 data 包装）—— 与 ovRender 消费口径一致
+    const sm = {};
+    for (const s of ((res && res.ok && res.summaries) || [])) sm[s.key] = s;
+    const streak = sm.streakDays || {};
+    const sv = statEls[0].querySelector('.diary-stat-value');
+    const sh = statEls[0].querySelector('.diary-stat-hint');
+    if (sv) sv.textContent = (Number(streak.value) || 0) + ' 天';
+    if (sh) sh.textContent = diaryStreakHint(streak.value, streak.best);   // #34 激励文案
+    const fill = (i, key, unit) => {
+      const v = statEls[i] && statEls[i].querySelector('.diary-stat-value');
+      if (v) v.textContent = (sm[key] ? Number(sm[key].value) || 0 : 0) + ' ' + unit;
+    };
+    fill(1, 'monthDocs', '篇');
+    fill(2, 'monthWords', '字');
+    fill(3, 'weekWords', '字');
+  }).catch(() => { /* 统计降级：骨架「…」保留，不打断日记浏览 */ });
 
   // ---- 三级视图 ----
   const mkGroup = (label) => {
@@ -25419,8 +25651,29 @@ function renderDiary() {
     if (!years.length) {
       const tip = document.createElement('div');
       tip.className = 'empty-tip';
-      tip.textContent = '还没有日记。点「今天」写下第一篇；日记会存到库内 日记/ 年/月/日 目录。';
+      tip.textContent = '还没有日记 —— 存到库内 日记/ 年/月/日 目录，随时可翻。';
       listEl.appendChild(tip);
+      // V3.5 #33：空态主按钮「写今天的日记」（新建入口独立，不再借用「今天」导航钮）
+      const emptyWrite = document.createElement('button');
+      emptyWrite.type = 'button';
+      emptyWrite.className = 'diary-write-today primary';
+      emptyWrite.textContent = '✍ 写今天的日记';
+      emptyWrite.title = '按当前模板创建今天的日记（' + todayISO + '）';
+      emptyWrite.addEventListener('click', () => diaryEnsure(todayISO));
+      listEl.appendChild(emptyWrite);
+      // V3.5 #35：空态直接展示模板选择（点了就存为当前模板并开写）
+      const tplRow = document.createElement('div');
+      tplRow.className = 'diary-tpl-presets diary-tpl-empty';
+      for (const p of DIARY_TPL_PRESETS) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'diary-tpl-preset';
+        b.textContent = p.label;
+        b.title = '用「' + p.label + '」模板写今天';
+        b.addEventListener('click', () => { persist({ diaryTemplate: p.text }); diaryEnsure(todayISO); });
+        tplRow.appendChild(b);
+      }
+      listEl.appendChild(tplRow);
     }
     years.forEach((y) => {
       mkItem(y + ' 年', byYear[y] + ' 篇', () => { diaryNav.year = y; diaryNav.level = 'month'; renderDiary(); });
