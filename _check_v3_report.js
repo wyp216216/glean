@@ -332,8 +332,14 @@ section('D. 零新通道：不新增 IPC / 不新增 preload 键 / handle 保持
 {
   const handles = (MAIN.match(/ipcMain\.handle\(/g) || []).length;
   ok(handles === 33, 'D1 ★★ ipcMain.handle( 计数保持 33（报告骨架走既有通道）', 'n=' + handles);
+  // v3.5 摘录批改判（更强，不是放宽）：报告 UI 区间内现在物理并存两段代码 ——
+  //   ① 报告 UI 本体（原语义不变）② V3.5 摘录片段段（独立功能，物理上插在区间内）。
+  //   本断言收窄回「报告 UI 本体只调既有桥」；摘录段的通道闭集由 _check_v35_exstore.js 单独钉
+  //   （10 键逐条显式 + invoke 计数 158），两段各自闭集、互相不掩护。
   const ui = region(R, UI_B, UI_E);
-  const calls = (ui.match(/window\.api\.([A-Za-z0-9_]+)\(/g) || []).map((s) => s.replace(/window\.api\.|\($/g, ''));
+  const exB = ui.indexOf('V3.5 #18~#28 · 摘录片段'), exE = ui.indexOf('// ===== v3.5 #3：摘书工作台');
+  const uiCore = (exB >= 0 && exE > exB) ? (ui.slice(0, exB) + ui.slice(exE)) : ui;
+  const calls = (uiCore.match(/window\.api\.([A-Za-z0-9_]+)\(/g) || []).map((s) => s.replace(/window\.api\.|\($/g, ''));
   // 只允许**既有**桥：todoScan（任务段）+ readFile（计划文件正文）+ createEntry/writeFile（用户点头后的另存）。
   // 这条钉的是「不新开桥」—— 新增任何键名都会在这里红，因为 allowed 是白名单。
   const allowed = ['todoScan', 'readFile', 'createEntry', 'writeFile'];

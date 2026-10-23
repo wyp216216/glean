@@ -6639,6 +6639,55 @@ body.scene-switch-fade #sidebar, body.scene-switch-fade #activity-rail { animati
   border-radius: 6px; background: transparent; color: var(--text-dim); font-size: 12px; cursor: pointer; }
 .xb-new:hover { border-color: var(--accent); color: var(--accent); }
 .xb-new-foot { margin-top: 12px; }
+
+/* ===== V3.5 #18~#28 摘录片段段（.ex-*）—— 18 主题 token 零字面色值红线 ===== */
+.ex-store { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); }
+.ex-store-head { font-size: 12px; font-weight: 600; color: var(--text); }
+.ex-store-stat { margin: 2px 0 6px; font-size: 11px; color: var(--text-dim); }
+.ex-store-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 6px; }
+.ex-q { flex: 1 1 120px; min-width: 0; padding: 4px 8px; border: 1px solid var(--line);
+  border-radius: 6px; background: var(--panel); color: var(--text); font-size: 12px; }
+.ex-tool-btn { padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px;
+  background: transparent; color: var(--text-dim); font-size: 11px; cursor: pointer; }
+.ex-tool-btn:hover { border-color: var(--accent); color: var(--accent); }
+.ex-tool-btn.active { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.ex-tool-btn.danger:hover { border-color: var(--danger); color: var(--danger); }
+.ex-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
+.ex-tags:empty { display: none; }
+.ex-tag-chip { padding: 1px 8px; border: 1px solid var(--line); border-radius: 999px;
+  background: transparent; color: var(--text-dim); font-size: 10px; cursor: pointer; }
+.ex-tag-chip.active { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.ex-range { display: flex; align-items: center; gap: 4px; margin-bottom: 8px; font-size: 11px; color: var(--text-dim); }
+.ex-date { padding: 2px 4px; border: 1px solid var(--line); border-radius: 4px;
+  background: var(--panel); color: var(--text); font-size: 11px; }
+.ex-tidy-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 6px; }
+.ex-tidy-bar.hidden { display: none; }
+.ex-tidy-info { font-size: 11px; color: var(--text-dim); }
+.ex-list { display: flex; flex-direction: column; gap: 6px; }
+.ex-card { position: relative; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--panel); cursor: default; }
+.ex-card.selected { border-color: var(--accent); background: var(--accent-soft); }
+.ex-check { position: absolute; top: 8px; right: 8px; }
+.ex-content { font-size: 12px; line-height: 1.6; color: var(--text); overflow-wrap: anywhere; }
+.ex-meta { margin-top: 4px; font-size: 10px; color: var(--text-dim); overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; }
+.ex-ops { position: absolute; top: 6px; right: 24px; display: none; gap: 4px; }
+.ex-card:hover .ex-ops { display: flex; }
+.ex-op { padding: 1px 6px; border: 1px solid var(--line); border-radius: 4px;
+  background: var(--panel); color: var(--text-dim); font-size: 10px; cursor: pointer; }
+.ex-op:hover { border-color: var(--accent); color: var(--accent); }
+.ex-op.danger:hover { border-color: var(--danger); color: var(--danger); }
+.ex-edit-content { width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--panel); color: var(--text); font-size: 12px; line-height: 1.6; resize: vertical; }
+.ex-edit-row { margin-top: 8px; display: flex; gap: 6px; }
+.ex-edit-row input, .ex-edit-coll { flex: 1; min-width: 0; padding: 4px 8px; border: 1px solid var(--line);
+  border-radius: 6px; background: var(--panel); color: var(--text); font-size: 12px; }
+.ex-coll-list { display: flex; flex-direction: column; gap: 4px; }
+.ex-coll-row { display: flex; align-items: center; gap: 6px; }
+.ex-coll-name { flex: 1; min-width: 0; font-size: 12px; color: var(--text); overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; }
+.ex-review-card { margin-top: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--panel); }
 .outline-empty { padding: 10px 6px; font-size: 12px; line-height: 1.7; color: var(--text-dim); }
 .outline-vol { margin: 10px 2px 2px; font-size: 11px; letter-spacing: 0.5px; color: var(--text-dim); }
 .outline-row { display: flex; align-items: center; gap: 8px; padding: 6px 4px; border-radius: 6px; }

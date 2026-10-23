@@ -2855,6 +2855,553 @@ function renderMeetingsPane() {
   }
 }
 
+// ==================================================================
+// V3.5 #18~#28 · 摘录片段（划词摘录 → SQLite excerpts/collections 表）
+// 数据真源：excerpt-store 模块 10 通道（excerpts:* / collections:*），渲染层零 SQL。
+//   #19 划词摘录：编辑态右键「加入摘抄」/ addSelectionToExcerpt()（sourceDocId=当前 rel +
+//     sourceAnchor=字符偏移 from-to），兼容入口「标签：摘抄摘记」原样保留；
+//   #20 文集（收藏夹）CRUD；#21 列表卡片（摘要+来源+标签+时间，hover 编辑/删除）；
+//   #22 标签自动汇聚 + 重命名即合并；#23 整理多选（打标签/移文集/删除）；
+//   #24 全文搜索 + 标签/文集/时间段筛选 + 「本周新增」统计；
+//   #25 一键插入当前文档（> 内容 ——《来源》）；#26 关联记录（linked_ids 非空计数）；
+//   #27 AI 归纳（多选 ≥2 → aiChat 大纲 → 新笔记文档）；#28 每日回顾（日期种子取 3 条）。
+// 竞态：异步取数带代序号（exSeq），晚到的旧结果丢弃 —— 快速改筛选必踩，先立后用。
+// ==================================================================
+let exSeq = 0;                      // 取数代序号
+// 弹窗轻量助手（openModal 之上的两个常用形态；不新造弹层——openModal 单例红线）
+function promptModal(title, message, value, cb) {
+  openModal({
+    title: title, message: message, input: true, value: value,
+    onOk: () => { cb(el('modal-input').value); return true; },
+  });
+}
+function confirmModal(title, message, cb) {
+  openModal({ title: title, message: message, onOk: () => { cb(); return true; } });
+}
+let exTidy = false;                 // #23 整理模式
+const exSelIds = new Set();         // 整理模式选中的摘录 id
+const exFilter = { q: '', tag: '', collId: null, fromDay: '', toDay: '' };
+const EX_REVIEW_N = 3;              // #28 每日回顾条数
+
+// —— #19 划词摘录（全产品共用一条采集链路：日记 #39 / 文档右键同走本函数）——
+async function addSelectionToExcerpt() {
+  if (!isWritable() || !currentRel) { toast('先打开一篇可编辑的文档', true); return; }
+  const sel = (cm ? cm.getSelection() : '').trim();
+  if (!sel) { toast('先选中要摘录的文字', true); return; }
+  let anchor = '';
+  try {
+    anchor = cm.indexFromPos(cm.getCursor('from')) + '-' + cm.indexFromPos(cm.getCursor('to'));
+  } catch (_) { /* 预览态无 cm → 锚留空，摘录仍可建 */ }
+  let res;
+  try { res = await window.api.excerptsCreate({ libraryId: activeLibId, content: sel, sourceDocId: currentRel, sourceAnchor: anchor }); }
+  catch (err) { toast('加入摘抄失败：' + (err && err.message), true); return; }
+  if (res && res.ok) {
+    toast(res.data && res.data.exists ? '该段已在摘抄中（未重复添加）' : '已加入摘抄');
+    if (settings.sideTab === 'excerpt') renderExcerptPane();
+  } else {
+    toast('加入摘抄失败：' + ((res && res.error) || '未知错误'), true);
+  }
+}
+
+// —— 时间戳 → 人话（卡片时间列）——
+function excerptTimeLabel(ms) {
+  const d = new Date(Number(ms) || 0);
+  if (!d.getTime()) return '';
+  const p2 = (n) => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate());
+}
+// 摘要截断（卡片只放 120 字，全文在编辑弹窗里）
+function excerptBrief(text) {
+  const t = String(text || '').replace(/\s+/g, ' ').trim();
+  return t.length > 120 ? t.slice(0, 119) + '…' : t;
+}
+// 来源文档名（rel → 标题）：flatFiles 有用标题，没有落 rel 尾段
+function excerptSourceName(rel) {
+  if (!rel) return '';
+  const hit = flatFiles.find((f) => String(f.rel).replace(/\\/g, '/') === String(rel).replace(/\\/g, '/'));
+  const name = (hit && hit.title) || String(rel).split('/').pop().replace(/\.(md|markdown|txt)$/i, '');
+  return name;
+}
+
+// —— 取数（筛选全交主进程，渲染层只画）——
+async function fetchExcerptStore() {
+  const seq = ++exSeq;
+  const args = { libraryId: activeLibId };
+  if (exFilter.q) args.q = exFilter.q;
+  if (exFilter.tag) args.tag = exFilter.tag;
+  if (exFilter.collId != null) args.collectionId = exFilter.collId;
+  if (exFilter.fromDay) args.fromDay = exFilter.fromDay;
+  if (exFilter.toDay) args.toDay = exFilter.toDay;
+  let res;
+  try { res = await window.api.excerptsList(args); } catch (_) { res = null; }
+  return (seq === exSeq) ? res : null;   // 晚到的旧结果丢弃
+}
+
+// —— #28 每日回顾：按「今天日期」做种子取 N 条（同一天推同一条，间隔复习语义）——
+function pickDailyReview(list, n) {
+  if (!list.length) return [];
+  const day = todayISOStr();
+  let seed = 0;
+  for (let i = 0; i < day.length; i++) seed = (seed * 31 + day.charCodeAt(i)) >>> 0;
+  const pool = list.slice();
+  const out = [];
+  while (out.length < n && pool.length) {
+    seed = (seed * 1103515245 + 12345) >>> 0;
+    out.push(pool.splice(seed % pool.length, 1)[0]);
+  }
+  return out;
+}
+
+// —— 摘录段主渲染（同步建骨架 + 异步填列表）——
+function renderExcerptStore() {
+  if (settings.sideTab !== 'excerpt') return;
+  const sec = document.createElement('div');
+  sec.className = 'ex-store';
+  // 小节头：统计（#24 本周新增 / #26 关联记录，全量口径由主进程给）
+  const head = document.createElement('div');
+  head.className = 'ex-store-head';
+  head.textContent = '摘录片段';
+  sec.appendChild(head);
+  const stat = document.createElement('div');
+  stat.className = 'ex-store-stat';
+  stat.textContent = '加载中…';
+  sec.appendChild(stat);
+  // 工具行：搜索 + 文集 + 标签 + 时间段 + 整理/回顾
+  const tools = document.createElement('div');
+  tools.className = 'ex-store-tools';
+  const q = document.createElement('input');
+  q.type = 'text';
+  q.className = 'ex-q';
+  q.placeholder = '搜摘录全文…';
+  q.value = exFilter.q;
+  let qTimer = null;
+  q.addEventListener('input', () => {
+    clearTimeout(qTimer);
+    qTimer = setTimeout(() => { exFilter.q = q.value.trim(); renderExcerptPane(); }, 300);
+  });
+  tools.appendChild(q);
+  const btnColl = document.createElement('button');
+  btnColl.type = 'button';
+  btnColl.className = 'ex-tool-btn';
+  btnColl.textContent = '文集…';
+  btnColl.title = '新建 / 重命名 / 删除文集（收藏夹）';
+  btnColl.addEventListener('click', openCollectionsPanel);
+  tools.appendChild(btnColl);
+  const btnTidy = document.createElement('button');
+  btnTidy.type = 'button';
+  btnTidy.className = 'ex-tool-btn' + (exTidy ? ' active' : '');
+  btnTidy.textContent = exTidy ? '退出整理' : '整理';
+  btnTidy.title = '多选批量：打标签 / 移动文集 / 删除';
+  btnTidy.addEventListener('click', () => { exTidy = !exTidy; exSelIds.clear(); renderExcerptPane(); });
+  tools.appendChild(btnTidy);
+  const btnReview = document.createElement('button');
+  btnReview.type = 'button';
+  btnReview.className = 'ex-tool-btn';
+  btnReview.textContent = '每日回顾';
+  btnReview.title = '今天推 ' + EX_REVIEW_N + ' 条旧摘抄（同一天推同一条）';
+  btnReview.addEventListener('click', () => { openDailyReview(); });
+  tools.appendChild(btnReview);
+  sec.appendChild(tools);
+  // 标签 chips（前 10 个；点选筛选，再点取消）
+  const chips = document.createElement('div');
+  chips.className = 'ex-tags';
+  sec.appendChild(chips);
+  // 时间段筛选（#24）：两个 date input
+  const range = document.createElement('div');
+  range.className = 'ex-range';
+  const dFrom = document.createElement('input');
+  dFrom.type = 'date';
+  dFrom.className = 'ex-date';
+  dFrom.value = exFilter.fromDay;
+  dFrom.title = '创建时间从（含）';
+  dFrom.addEventListener('change', () => { exFilter.fromDay = dFrom.value || ''; renderExcerptPane(); });
+  const dTo = document.createElement('input');
+  dTo.type = 'date';
+  dTo.className = 'ex-date';
+  dTo.value = exFilter.toDay;
+  dTo.title = '创建时间到（含）';
+  dTo.addEventListener('change', () => { exFilter.toDay = dTo.value || ''; renderExcerptPane(); });
+  const rangeLabel = document.createElement('span');
+  rangeLabel.className = 'ex-range-label';
+  rangeLabel.textContent = '时间';
+  range.appendChild(rangeLabel);
+  range.appendChild(dFrom);
+  range.appendChild(document.createTextNode(' ~ '));
+  range.appendChild(dTo);
+  sec.appendChild(range);
+  // 整理模式批量条（占位，取数后按选中数显隐）
+  const tidyBar = document.createElement('div');
+  tidyBar.className = 'ex-tidy-bar hidden';
+  sec.appendChild(tidyBar);
+  // 卡片列表
+  const listBox = document.createElement('div');
+  listBox.className = 'ex-list';
+  sec.appendChild(listBox);
+  excerptPaneEl.appendChild(sec);
+
+  fetchExcerptStore().then((res) => {
+    if (!res || !res.ok) {
+      stat.textContent = res ? ('摘录加载失败：' + (res.error || '')) : '';
+      listBox.textContent = '';
+      const tip = document.createElement('div');
+      tip.className = 'empty-tip';
+      tip.textContent = res ? '' : '摘录库未就绪。';
+      listBox.appendChild(tip);
+      return;
+    }
+    const data = res.data || {};
+    const its = data.items || [];
+    const counts = data.counts || {};
+    stat.textContent = '共 ' + (counts.total || 0) + ' 条 · 本周新增 ' + (counts.week || 0)
+      + ' · 关联记录 ' + (counts.linked || 0);
+    // 标签 chips（前 10）
+    chips.textContent = '';
+    const tags = (data.allTags || []).slice(0, 10);
+    for (const t of tags) {
+      const c = document.createElement('button');
+      c.type = 'button';
+      c.className = 'ex-tag-chip' + (exFilter.tag === t ? ' active' : '');
+      c.textContent = t;
+      c.addEventListener('click', () => { exFilter.tag = (exFilter.tag === t ? '' : t); renderExcerptPane(); });
+      chips.appendChild(c);
+    }
+    // 批量条
+    renderExcerptTidyBar(tidyBar, its);
+    // 卡片
+    listBox.textContent = '';
+    if (!its.length) {
+      const tip = document.createElement('div');
+      tip.className = 'empty-tip';
+      tip.textContent = '还没有摘录 —— 在编辑器里选中文字，右键「加入摘抄」。';
+      listBox.appendChild(tip);
+      return;
+    }
+    for (const it of its) listBox.appendChild(excerptCard(it));
+  });
+}
+
+// —— #23 整理模式批量条 ——
+function renderExcerptTidyBar(bar, its) {
+  bar.textContent = '';
+  if (!exTidy) { bar.classList.add('hidden'); return; }
+  bar.classList.remove('hidden');
+  const n = exSelIds.size;
+  const info = document.createElement('span');
+  info.className = 'ex-tidy-info';
+  info.textContent = n ? '已选 ' + n + ' 条' : '点卡片勾选（' + its.length + ' 条）';
+  bar.appendChild(info);
+  const mkBtn = (label, title, fn, danger) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'ex-tool-btn' + (danger ? ' danger' : '');
+    b.textContent = label;
+    b.title = title;
+    b.addEventListener('click', fn);
+    return b;
+  };
+  const selArg = () => ({ libraryId: activeLibId, ids: Array.from(exSelIds) });
+  bar.appendChild(mkBtn('打标签…', '给选中摘录追加标签', () => {
+    if (!n) { toast('先勾选摘录', true); return; }
+    promptModal('批量打标签', '标签（逗号分隔，追加到选中摘录）：', '', (val) => {
+      const tags = String(val || '').split(',').map((s) => s.trim()).filter(Boolean);
+      if (!tags.length) return;
+      window.api.excerptsBatch({ libraryId: activeLibId, ids: Array.from(exSelIds), tagsAdd: tags })
+        .then((r) => { if (r && r.ok) { toast('已打标签 ' + (r.data && r.data.n) + ' 条'); exSelIds.clear(); renderExcerptPane(); } else toast('批量失败：' + (r && r.error), true); });
+    });
+  }));
+  bar.appendChild(mkBtn('移入文集…', '把选中摘录移入某个文集', () => {
+    if (!n) { toast('先勾选摘录', true); return; }
+    pickCollection('移入文集', (collId) => {
+      window.api.excerptsBatch({ libraryId: activeLibId, ids: Array.from(exSelIds), collectionId: collId })
+        .then((r) => { if (r && r.ok) { toast('已移动 ' + (r.data && r.data.n) + ' 条'); exSelIds.clear(); renderExcerptPane(); } else toast('批量失败：' + (r && r.error), true); });
+    });
+  }));
+  bar.appendChild(mkBtn('AI 归纳', '选中 ≥2 条 → AI 生成笔记大纲写入新文档', () => {
+    if (n < 2) { toast('至少勾选 2 条', true); return; }
+    aiSummarizeExcerpts();
+  }));
+  bar.appendChild(mkBtn('删除', '删除选中摘录（不可撤销）', () => {
+    if (!n) { toast('先勾选摘录', true); return; }
+    confirmModal('删除 ' + n + ' 条摘录？', '删除后不可恢复（文集不受影响）。', () => {
+      window.api.excerptsBatch({ libraryId: activeLibId, ids: Array.from(exSelIds), remove: true })
+        .then((r) => { if (r && r.ok) { toast('已删除 ' + (r.data && r.data.n) + ' 条'); exSelIds.clear(); renderExcerptPane(); } else toast('删除失败：' + (r && r.error), true); });
+    });
+  }, true));
+}
+
+// —— #21 摘录卡片 ——
+function excerptCard(it) {
+  const card = document.createElement('div');
+  card.className = 'ex-card' + (exSelIds.has(it.id) ? ' selected' : '');
+  if (exTidy) {
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.className = 'ex-check';
+    box.checked = exSelIds.has(it.id);
+    box.addEventListener('change', () => {
+      if (box.checked) exSelIds.add(it.id); else exSelIds.delete(it.id);
+      renderExcerptPane();
+    });
+    card.appendChild(box);
+  }
+  const content = document.createElement('div');
+  content.className = 'ex-content';
+  content.textContent = excerptBrief(it.content);
+  card.appendChild(content);
+  const meta = document.createElement('div');
+  meta.className = 'ex-meta';
+  const bits = [];
+  if (it.sourceDocId) bits.push(excerptSourceName(it.sourceDocId));
+  if (it.tags && it.tags.length) bits.push(it.tags.join(' / '));
+  bits.push(excerptTimeLabel(it.updatedAtMs || it.createdAtMs));
+  meta.textContent = bits.filter(Boolean).join(' · ');
+  card.appendChild(meta);
+  // hover 快捷操作（#21 编辑/删除 + #25 插入 + 来源跳转）
+  const ops = document.createElement('div');
+  ops.className = 'ex-ops';
+  const mkOp = (label, title, fn) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'ex-op';
+    b.textContent = label;
+    b.title = title;
+    b.addEventListener('click', (e) => { e.stopPropagation(); fn(); });
+    return b;
+  };
+  if (it.sourceDocId) {
+    ops.appendChild(mkOp('原文', '打开来源文档', () => openFile(it.sourceDocId)));
+  }
+  ops.appendChild(mkOp('插入', '插入当前编辑文档（> 内容 ——《来源》）', () => insertExcerptToDoc(it)));
+  ops.appendChild(mkOp('编辑', '编辑内容 / 标签 / 文集', () => editExcerpt(it)));
+  ops.appendChild(mkOp('×', '删除这条摘录', () => {
+    confirmModal('删除这条摘录？', excerptBrief(it.content), () => {
+      window.api.excerptsRemove({ libraryId: activeLibId, id: it.id })
+        .then((r) => { if (r && r.ok) { toast('已删除'); exSelIds.delete(it.id); renderExcerptPane(); } else toast('删除失败：' + (r && r.error), true); });
+    });
+  }));
+  card.appendChild(ops);
+  return card;
+}
+
+// —— #25 一键插入当前文档（引用格式）——
+function insertExcerptToDoc(it) {
+  if (!isWritable() || !currentRel) { toast('先打开一篇可编辑的文档', true); return; }
+  const src = excerptSourceName(it.sourceDocId);
+  const quote = '> ' + String(it.content || '').trim().replace(/\n/g, '\n> ') + (src ? ' ——《' + src + '》' : '') + '\n\n';
+  const pos = cm ? cm.getCursor('to') : null;
+  if (cm && pos) { cm.replaceRange(quote, pos); }
+  else { editorEl.value = (editorEl.value || '') + '\n\n' + quote; }
+  dirty = true;
+  statusDirtyEl.classList.remove('hidden');
+  updateStatus();
+  toast('已插入到当前文档（记得保存）');
+}
+
+// —— #21 编辑弹窗（内容 / 标签 / 文集）——
+function editExcerpt(it) {
+  const wrap = document.createElement('div');
+  const ta = document.createElement('textarea');
+  ta.className = 'ex-edit-content';
+  ta.value = it.content || '';
+  ta.rows = 6;
+  wrap.appendChild(ta);
+  const tagRow = document.createElement('div');
+  tagRow.className = 'ex-edit-row';
+  const tagInp = document.createElement('input');
+  tagInp.type = 'text';
+  tagInp.value = (it.tags || []).join(', ');
+  tagInp.placeholder = '标签（逗号分隔）';
+  tagRow.appendChild(tagInp);
+  wrap.appendChild(tagRow);
+  const collRow = document.createElement('div');
+  collRow.className = 'ex-edit-row';
+  const collSel = document.createElement('select');
+  collSel.className = 'ex-edit-coll';
+  window.api.collectionsList({ libraryId: activeLibId }).then((r) => {
+    if (!r || !r.ok) return;
+    const opt0 = document.createElement('option');
+    opt0.value = '';
+    opt0.textContent = '未归档';
+    collSel.appendChild(opt0);
+    for (const c of (r.data.items || [])) {
+      const o = document.createElement('option');
+      o.value = String(c.id);
+      o.textContent = c.name + '（' + c.count + '）';
+      collSel.appendChild(o);
+    }
+    collSel.value = it.collectionId == null ? '' : String(it.collectionId);
+  });
+  collRow.appendChild(collSel);
+  wrap.appendChild(collRow);
+  openModal({
+    title: '编辑摘录',
+    message: '',
+    body: wrap,
+    size: 'l',
+    onOk: () => {
+      window.api.excerptsUpdate({
+        libraryId: activeLibId, id: it.id,
+        content: ta.value.trim(), tags: tagInp.value,
+        collectionId: collSel.value === '' ? null : Number(collSel.value),
+      }).then((r) => {
+        if (r && r.ok) { toast('已保存'); renderExcerptPane(); }
+        else toast('保存失败：' + (r && r.error), true);
+      });
+      return true;
+    },
+  });
+}
+
+// —— #20 文集管理弹窗（新建 / 重命名 / 删除）——
+function openCollectionsPanel() {
+  const wrap = document.createElement('div');
+  const list = document.createElement('div');
+  list.className = 'ex-coll-list';
+  wrap.appendChild(list);
+  const newRow = document.createElement('div');
+  newRow.className = 'ex-edit-row';
+  const inp = document.createElement('input');
+  inp.type = 'text';
+  inp.placeholder = '新文集名（收藏夹）';
+  newRow.appendChild(inp);
+  const add = document.createElement('button');
+  add.type = 'button';
+  add.className = 'ex-tool-btn';
+  add.textContent = '新建';
+  add.addEventListener('click', () => {
+    const name = inp.value.trim();
+    if (!name) { toast('先填文集名', true); return; }
+    window.api.collectionsCreate({ libraryId: activeLibId, name }).then((r) => {
+      if (r && r.ok) { inp.value = ''; fillList(); }
+      else toast('新建失败：' + (r && r.error), true);
+    });
+  });
+  newRow.appendChild(add);
+  wrap.appendChild(newRow);
+  const fillList = () => {
+    window.api.collectionsList({ libraryId: activeLibId }).then((r) => {
+      list.textContent = '';
+      if (!r || !r.ok) { list.textContent = '文集加载失败'; return; }
+      for (const c of (r.data.items || [])) {
+        const row = document.createElement('div');
+        row.className = 'ex-coll-row';
+        const nm = document.createElement('span');
+        nm.className = 'ex-coll-name';
+        nm.textContent = c.name + '（' + c.count + ' 条）';
+        row.appendChild(nm);
+        const rn = document.createElement('button');
+        rn.type = 'button';
+        rn.className = 'ex-op';
+        rn.textContent = '重命名';
+        rn.addEventListener('click', () => {
+          promptModal('重命名文集', '新名称：', c.name, (val) => {
+            window.api.collectionsRename({ libraryId: activeLibId, id: c.id, name: String(val || '').trim() })
+              .then((x) => { if (x && x.ok) fillList(); else toast('改名失败：' + (x && x.error), true); });
+          });
+        });
+        row.appendChild(rn);
+        const del = document.createElement('button');
+        del.type = 'button';
+        del.className = 'ex-op danger';
+        del.textContent = '删除';
+        del.addEventListener('click', () => {
+          confirmModal('删除文集「' + c.name + '」？', '文集里的 ' + c.count + ' 条摘录会变为「未归档」，不会被删除。', () => {
+            window.api.collectionsRemove({ libraryId: activeLibId, id: c.id })
+              .then((x) => { if (x && x.ok) fillList(); else toast('删除失败：' + (x && x.error), true); });
+          });
+        });
+        row.appendChild(del);
+        list.appendChild(row);
+      }
+      if (!(r.data.items || []).length) list.textContent = '还没有文集 —— 输入名字点「新建」。';
+    });
+  };
+  fillList();
+  openModal({ title: '文集（收藏夹）', message: '摘录可归入文集；删文集不删摘录。', body: wrap, size: 'm' });
+}
+
+// —— 文集下拉选择（批量移动用）：复用 openModal 单例的轻量输入 ——
+function pickCollection(title, onPick) {
+  window.api.collectionsList({ libraryId: activeLibId }).then((r) => {
+    const items = (r && r.ok && r.data.items) || [];
+    if (!items.length) { toast('先建一个文集（点「文集…」）', true); return; }
+    const names = items.map((c) => c.name);
+    promptModal(title, '输入文集名（可选：' + names.slice(0, 5).join(' / ') + '）：', '', (val) => {
+      const hit = items.find((c) => c.name === String(val || '').trim());
+      if (!hit) { toast('没有这个文集', true); return; }
+      onPick(hit.id);
+    });
+  });
+}
+
+// —— #28 每日回顾弹窗 ——
+function openDailyReview() {
+  window.api.excerptsList({ libraryId: activeLibId }).then((r) => {
+    if (!r || !r.ok) { toast('摘录加载失败：' + (r && r.error), true); return; }
+    const picks = pickDailyReview(r.data.items || [], EX_REVIEW_N);
+    if (!picks.length) { toast('还没有摘录可回顾', true); return; }
+    const wrap = document.createElement('div');
+    for (const it of picks) {
+      const card = document.createElement('div');
+      card.className = 'ex-review-card';
+      const c = document.createElement('div');
+      c.className = 'ex-content';
+      c.textContent = excerptBrief(it.content);
+      card.appendChild(c);
+      const m = document.createElement('div');
+      m.className = 'ex-meta';
+      const src = excerptSourceName(it.sourceDocId);
+      m.textContent = (src ? '——《' + src + '》' : '') + ' ' + excerptTimeLabel(it.createdAtMs);
+      card.appendChild(m);
+      if (it.sourceDocId) {
+        const go = document.createElement('button');
+        go.type = 'button';
+        go.className = 'ex-op';
+        go.textContent = '去原文';
+        go.addEventListener('click', () => {
+          closeModal();
+          if (settings.sideTab !== 'docs') { persist({ sideTab: 'docs' }); applyCollapse(); }
+          openFile(it.sourceDocId);
+        });
+        card.appendChild(go);
+      }
+      wrap.appendChild(card);
+    }
+    openModal({ title: '每日回顾 · ' + todayISOStr(), message: '同一天推同一条 —— 常回旧摘抄，才记得住。', body: wrap, size: 'm' });
+  });
+}
+
+// —— #27 AI 归纳：多选摘录 → 大纲 → 新文档 ——
+async function aiSummarizeExcerpts() {
+  const ids = Array.from(exSelIds);
+  let res;
+  try { res = await window.api.excerptsList({ libraryId: activeLibId }); } catch (_) { res = null; }
+  if (!res || !res.ok) { toast('摘录加载失败', true); return; }
+  const chosen = (res.data.items || []).filter((x) => ids.indexOf(x.id) >= 0);
+  if (chosen.length < 2) { toast('至少勾选 2 条', true); return; }
+  const body = chosen.map((x, i) => (i + 1) + '. ' + excerptBrief(x.content)).join('\n');
+  toast('正在让 AI 归纳 ' + chosen.length + ' 条摘录…');
+  let out;
+  try {
+    out = await window.api.aiChat('ex-sum-' + Date.now(), [
+      { role: 'system', content: '你是笔记助手。把用户给的摘录片段归纳成一份结构化笔记大纲（Markdown，二级标题分主题，每条要点一行，末尾给一句「综合洞察」）。只输出 Markdown 正文。' },
+      { role: 'user', content: body },
+    ], undefined);
+  } catch (err) { toast('AI 归纳失败：' + (err && err.message), true); return; }
+  if (!out || !out.ok) { toast('AI 归纳失败：' + ((out && out.error) || '请先在 AI 设置里配好接口'), true); return; }
+  const p2 = (n) => String(n).padStart(2, '0');
+  const t = new Date();
+  const rel = '笔记/AI 摘录归纳 ' + t.getFullYear() + '-' + p2(t.getMonth() + 1) + '-' + p2(t.getDate()) + ' ' + t.getHours() + p2(t.getMinutes()) + '.md';
+  const md = '# AI 摘录归纳（' + todayISOStr() + ' ' + chosen.length + ' 条）\n\n' + (out.text || '') + '\n\n## 来源摘录\n\n'
+    + chosen.map((x) => '- ' + excerptBrief(x.content) + (x.sourceDocId ? ('（' + excerptSourceName(x.sourceDocId) + '）') : '')).join('\n') + '\n';
+  const w = await window.api.writeFile(rel, md);
+  if (!w || !w.ok) { toast('写文档失败：' + ((w && w.error) || ''), true); return; }
+  toast('已生成「' + rel.replace(/^笔记\//, '') + '」');
+  exSelIds.clear();
+  await refresh();
+  await openFile(rel);
+}
+
 // ===== v3.5 #3：摘书工作台（rail「摘书」标签的面板）=====
 // 定位（为什么不是 note 的重复）：note 标签 = 「逐篇读摘抄」的文档视图；本面板 = 「按书看摘抄总量」的
 //   管理台（一本一本摊开，先看这本书我摘了多少、最近什么时候摘的，再点进去读）。
@@ -2950,6 +3497,9 @@ function renderExcerptPane() {
       if (settings.sideTab === 'excerpt') renderExcerptPane();
     });
     excerptPaneEl.appendChild(mk);
+    // V3.5 #18~#26：摘录片段段与「书形态」互不依赖 —— 空态（无摘抄 md 文档）也照常渲染
+    //   （划词摘录的数据源是 SQLite excerpts 表，不是 md 文档；return 前必须挂上）。
+    renderExcerptStore();
     return;
   }
 
@@ -2991,6 +3541,9 @@ function renderExcerptPane() {
     }
     excerptPaneEl.appendChild(wrap);
   }
+
+  // —— V3.5 #18~#26：摘录片段段（划词摘录的展示面：文集 / 搜索 / 卡片 / 整理 / 回顾）——
+  renderExcerptStore();
 
   // —— 底部：新建摘抄（常态入口；空态已有，这里只在有数据时出现，避免两处重复文案）——
   const mk = document.createElement('button');
@@ -17281,6 +17834,12 @@ function addCtxOcrItem(docSrc) {
 function showCtxMenu(x, y, node) {
   ctxMenuEl.innerHTML = '';
   if (node.kind === 'editor-ai') {
+    // V3.5 #19 划词摘录：有选区时最顶部给「加入摘抄」（写 sourceDocId + sourceAnchor，
+    //   落 excerpt-store 的 excerpts 表；兼容入口「标签：摘抄摘记」原样保留不动）。
+    if ((cm ? (cm.getSelection() || '').trim() : '') && currentRel) {
+      addCtxGroupLabel('摘抄');
+      addCtxItem('加入摘抄', () => addSelectionToExcerpt());
+    }
     // v3.0 批 8b（REQ-2403 前半）：表格网格编辑入口 —— 光标不在表内时由 openTablePanel 自己提示
     addCtxGroupLabel('表格');
     addCtxItem('编辑表格…', () => openTablePanel());

@@ -3245,6 +3245,19 @@ function bootstrap() {
       diag('tasks 模块挂载失败（任务工作台不可用）: ' + (err && err.message));
     }
 
+    // ---------- V3.5.0 #18~#26：摘录片段 + 文集（excerpt-store/ 模块，10 通道）----------
+    // 6 条 exstore:* + 4 条 collections:* 全在模块内 register（exstore: 前缀避开 main.js 既有
+    //   excerpts:list / excerpts:search 两条 md 形态通道 —— 撞名会让 register 当场抛 second handler）
+    // → **main.js 的 ipcMain.handle 计数保持 33**（_check_v33_b1 F 段红线）。
+    // 「摘抄笔记」md 文档形态原样保留；本模块只收「划词摘录」（#19）的片段级摘抄。
+    // 挂载失败只降级（摘录面板不可用），绝不阻塞窗口创建与任何文件读写。
+    try {
+      require('./excerpt-store').register(ipcMain, { activeLib, findLib, diag, db: dbLayer });
+      diag('excerpt-store 模块已挂载（10 通道：exstore list/create/update/remove/batch/tagRename + collections list/create/rename/remove）');
+    } catch (err) {
+      diag('excerpt-store 模块挂载失败（摘录面板不可用）: ' + (err && err.message));
+    }
+
     // ---------- v3.0 批 10（REQ-3001/3002）：场景配置导出 / 导入（scene/ 模块，2 通道）----------
     // scene:export（写盘）与 scene:import（读文件 + 写 settings.userScenes）两条通道全在本模块内 register
     // → **main.js 的 ipcMain.handle 计数保持 33**。两条都是写动作，动作本身在注册表工具

@@ -284,7 +284,7 @@ const API_RENDER = sbSandbox(R);     // 渲染层同源沙箱
   //   tasks 走模块内注册，本钉同时防「顺手在 main.js 里加一条 handle」。
   // ★ v3.3 REQ #2：invoke 143 → 144（office:preview 只读预览桥）。同理。
   // ★ v3.5 #4：invoke 144 → 147（自定义模板创建三条桥）；handle 仍 33（新通道挂模块内 register）。
-  ok(grepCount(MAIN, 'ipcMain.handle(') === 33 && grepCount(PRELOAD, 'ipcRenderer.invoke') === 148,
+  ok(grepCount(MAIN, 'ipcMain.handle(') === 33 && grepCount(PRELOAD, 'ipcRenderer.invoke') === 158,
     'F3 \u2605\u2605\u2605 本修复不动通道：ipcMain.handle 仍 33、ipcRenderer.invoke 仍 148（批 10 起 +2；v3.1 批二 cards +8；v3.3 批二 tasks +5；v3.3 REQ #2 officePreview +1；v3.5 #4 自定义模板 +3；v3.5 #7 defer +1）',
     'handle=' + grepCount(MAIN, 'ipcMain.handle(') + ' invoke=' + grepCount(PRELOAD, 'ipcRenderer.invoke'));
 

@@ -282,10 +282,10 @@ try {
   dbLayer.reset();
   const inst = dbLayer.openDb({ dbPath: dbPath, diag: () => {} });
   ok(!!inst && dbLayer.isAvailable() === true, 'E1 临时库 openDb 成功（os.tmpdir，不碰仓库/用户库）');
-  // ★ V3.5 #6 再重基线 3 → 4：加 0004_task_v350（source_doc_id / assignee / task_daily_snapshots）。
+  // ★ V3.5 摘录批再重基线 4 → 5：加 0005_excerpt_v350（excerpts / collections）。
   //   判据不变：「恰好等于最新迁移号」。
-  ok(dbLayer.getStatus().schemaVersion === 4,
-    'E2 \u2605\u2605 db.js **自动发现并执行**了 0004_task_v350，schemaVersion = 4（迁移链真的动了）',
+  ok(dbLayer.getStatus().schemaVersion === 5,
+    'E2 \u2605\u2605 db.js **自动发现并执行**了最新迁移（+0005_excerpt_v350，schemaVersion = 5）',
     'v=' + (dbLayer.getStatus() && dbLayer.getStatus().schemaVersion));
   const cols = dbLayer.all('PRAGMA table_info(tasks)').map((c) => c.name);
   ok(EXPECT_COLS.every((c) => cols.indexOf(c) >= 0) && cols.length === EXPECT_COLS.length,

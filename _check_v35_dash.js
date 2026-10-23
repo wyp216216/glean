@@ -71,7 +71,7 @@ ok(/INSERT OR REPLACE INTO schema_meta\(key, value\) VALUES \('schema_version', 
 {
   // 迁移链断言：migrations 目录必须恰好 4 个 SQL（新增忘了推进版本号会在这里翻红）
   const n = fs.readdirSync(path.join(ROOT, 'db', 'migrations')).filter((f) => /\.sql$/i.test(f)).length;
-  ok(n === 4, 'A4 迁移文件共 4 份（0001~0004，删一份 / 多一份都红）', 'n=' + n);
+  ok(n === 5, 'A4 迁移文件共 5 份（0001~0004，删一份 / 多一份都红；v3.5 摘抄批 +0005_excerpt_v350）', 'n=' + n);
 }
 
 /* ---------- B. tasks/index.js ---------- */
@@ -108,8 +108,8 @@ ok(/ipcMain\.handle\('tasks:defer', \(_e, a\) => guard\(async \(\) => \{/.test(T
 }
 ok(/rowToTask[\s\S]*?sourceDocId: r\.source_doc_id == null \? '' : String\(r\.source_doc_id\)/.test(TK),
   'B13 rowToTask 出参带 sourceDocId / assignee（渲染层零 SQL）');
-ok(countOf(PRE, 'ipcRenderer.invoke') === 148,
-  'B14 preload invoke 计数 = 148（147 + tasks:defer 一条；V3.5 #4 基线 147）',
+ok(countOf(PRE, 'ipcRenderer.invoke') === 158,
+  'B14 preload invoke 计数 = 158（147 + tasks:defer + 摘录批 10 条；V3.5 #4 基线 147）',
   'n=' + countOf(PRE, 'ipcRenderer.invoke'));
 ok(/tasksDefer: \(args\) => ipcRenderer\.invoke\('tasks:defer', args\)/.test(PRE),
   'B15 preload 显式暴露 tasksDefer（逐条显式红线）');

@@ -115,6 +115,18 @@ contextBridge.exposeInMainWorld('api', {
   // V3.5 #7：延期 ±N 天（主进程算日期，渲染层不重复实现日历）
   tasksDefer: (args) => ipcRenderer.invoke('tasks:defer', args),
   tasksStats: (args) => ipcRenderer.invoke('tasks:stats', args),
+  // ---------- V3.5.0 #18~#26：摘录片段 + 文集（excerpt-store/index.js，10 通道）----------
+  //   ★ 逐条显式暴露、无通用转发 —— 加通道必须同时补 _check_v28.js / _check_v29.js 两处 API_METHODS 闭集。
+  excerptsList: (args) => ipcRenderer.invoke('exstore:list', args),
+  excerptsCreate: (args) => ipcRenderer.invoke('exstore:create', args),
+  excerptsUpdate: (args) => ipcRenderer.invoke('exstore:update', args),
+  excerptsRemove: (args) => ipcRenderer.invoke('exstore:remove', args),
+  excerptsBatch: (args) => ipcRenderer.invoke('exstore:batch', args),
+  excerptsTagRename: (args) => ipcRenderer.invoke('exstore:tagRename', args),
+  collectionsList: (args) => ipcRenderer.invoke('collections:list', args),
+  collectionsCreate: (args) => ipcRenderer.invoke('collections:create', args),
+  collectionsRename: (args) => ipcRenderer.invoke('collections:rename', args),
+  collectionsRemove: (args) => ipcRenderer.invoke('collections:remove', args),
   // ---------- v3.0 批 9b-1（REQ-2506/2510）：AI 素材产出目录（storyboard/index.js，3 通道）----------
   // storyboardOutputs：列 <库>/素材/<分镜名>/ 的产出文件（只读，免审批；目录不存在返回空数组不是错误）
   // storyboardEnsureDir：建素材目录 + 目录内自写 .gitignore（写，走审批）
