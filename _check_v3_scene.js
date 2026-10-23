@@ -136,11 +136,11 @@ section('A. 落点与切片安全');
   // ★ v3.5 #4 自定义模板：94 → **95**（+1）。模板选择器 renderGroups 的分档表多一档
   //   `{ key: 'mine', title: '我的模板', … }`（与既有 scene/content/ai 三档同形）。
   //   仍是同形命中、与场景维度无关；收紧钉口径不变（多一处少一处都红）。
-  ok((RNC.match(/key: '/g) || []).length === 95,
-    '★ 全文 key: \u0027 计数 === 95（批 6c 收口 59 + 7b CARD_TYPES 6 类 + 7c REPORT_RANGES 2 档 + 8c 上周 1 档'
+  ok((RNC.match(/key: '/g) || []).length === 98,
+    '★ 全文 key: \u0027 计数 === 98（批 6c 收口 59 + 7b CARD_TYPES 6 类 + 7c REPORT_RANGES 2 档 + 8c 上周 1 档'
     + ' + 9a 分镜 1 + 槽位表 4 + 适配器 5 + v3.1 #12 工作台分页 8；v3.2 REQ #2 -1（类型胶囊退役）'
     + ' + v3.2 REQ #6 +3（模板三分档的分档表）+ v3.5 设置壳 SETTINGS_NAV 六页 +6-3'
-    + ' + v3.5 #4 模板选择器「我的模板」档 +1；增量台账见上行注释，收紧钉）',
+    + ' + v3.5 #4 模板选择器「我的模板」档 +1；v3.5 日记批 DIARY_TPL_PRESETS 三预设 +3；增量台账见上行注释，收紧钉）',
     'n=' + (RNC.match(/key: '/g) || []).length);
 }
 
