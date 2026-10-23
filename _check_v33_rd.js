@@ -334,8 +334,9 @@ const cssNoLiteral = (s) => {
   hasTeeth('C2b API_METHODS 闭集不许回退（删掉条目 = 渲染层初始化拿到 undefined 桥）',
     (s) => s.indexOf("'officePreview',") >= 0,
     V28, repAll(V28, "\n  'officePreview',", ''));
-  ok((PRELOAD.match(/ipcRenderer\.invoke/g) || []).length === 144,
-    'C3 ★ preload invoke 计数 = 144（138 + 5 tasks + 1 officePreview；_check_v3_media F1 同判据）',
+  // ★ v3.5 #4：144 → 147（自定义模板创建三条桥）。重基线不删断言，仍是逐条闭集计数。
+  ok((PRELOAD.match(/ipcRenderer\.invoke/g) || []).length === 147,
+    'C3 ★ preload invoke 计数 = 147（138 + 5 tasks + 1 officePreview + 3 自定义模板；_check_v3_media F1 同判据）',
     'n=' + (PRELOAD.match(/ipcRenderer\.invoke/g) || []).length);
   ok(MAIN.indexOf('office 模块已挂载（6 通道') >= 0 && MAIN.indexOf('office 模块已挂载（5 通道') < 0,
     'C4 diag 串里 5 通道字样已消失（防新旧并存）');

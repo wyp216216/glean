@@ -2515,6 +2515,16 @@ body[data-ai-state='expanded']:not(.ai-narrow) #ai-pane { padding-right: var(--r
 .tpl-card .meta { min-width: 0; }
 .tpl-card .nm { font-size: 13px; font-weight: 600; }
 .tpl-card .ds { font-size: 11px; color: var(--text-dim); margin-top: 3px; line-height: 1.5; }
+/* v3.5 #4：自建模板卡上的删除角标。
+   ★ 走**正常流 + margin-left:auto**，不 absolute 定位 —— 3 列栅格里 absolute 会压到标题上；
+   ★ 字形恒为 ×，两段式确认只改颜色 + 卡内 ds 提示（改字会把栅格里的文字挤换行 = 跳动）。 */
+.tpl-card .tpl-del {
+  flex: none; margin-left: auto; width: 18px; height: 18px; padding: 0;
+  border: 0; border-radius: 4px; background: transparent;
+  color: var(--text-dim); font-size: 14px; line-height: 1; cursor: pointer;
+}
+.tpl-card .tpl-del:hover { color: var(--danger); }
+.tpl-card .tpl-del.armed { color: var(--danger); font-weight: 700; }
 
 /* v2.16 M4-4：#syntax-bar 样式整段删除（长条已取消；能力拆入 #selbar / #slash / Ctrl+K）。
    原 #syntax-bar code 的 code 基础样式随宿主迁移 —— /img 提示的 code 样式改由 #syntax-img-hint code 自带。 */
@@ -6466,6 +6476,22 @@ button.is-done, button.is-error, button.is-pending { transition: color var(--mot
 .scene-actions > .scene-import { grid-column: 1 / -1; }
 .scene-actions > .scene-cloud-note { grid-column: 1 / -1; margin: 0; padding: 2px 2px 0; }
 .scene-actions > .scene-import-cloud { grid-column: 1 / -1; }
+/* ===== v3.5 #4：自定义模板创建（设置壳「场景与模板」页底部独立一段）=====
+   ★ 与 .scene-actions 分开：上面那段是「场景」动作，这段是写模板文件，语义不同段。
+   ★ 色值全走变量表（零字面色值），按钮沿用场景面板同族描边样式。 */
+.tpl-save-sec { margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--line); display: flex; flex-direction: column; gap: 8px; }
+.tpl-save-title { font-size: 12px; font-weight: 600; color: var(--accent); letter-spacing: 0.5px; }
+.tpl-save-desc { font-size: 11px; color: var(--text-dim); line-height: 1.6; }
+.tpl-save-row { display: flex; gap: 8px; align-items: stretch; }
+.tpl-save-name { flex: 1 1 auto; min-width: 0; padding: 7px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); font-size: 12px; }
+.tpl-save-name:focus { outline: none; border-color: var(--accent); }
+.tpl-save-current { flex: none; padding: 7px 14px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--text); font-size: 12px; cursor: pointer; }
+.tpl-save-current:hover { border-color: var(--accent); color: var(--accent); }
+/* 撞名后的第二态：按钮转危险色，提示「再点一次就覆盖」——用户不会在没看见变化的情况下被覆盖 */
+.tpl-save-current.armed { border-color: var(--danger); color: var(--danger); }
+.tpl-save-hint { font-size: 11px; color: var(--text-dim); line-height: 1.6; }
+.tpl-open-dir { align-self: flex-start; margin-top: 2px; padding: 6px 10px; border: 1px dashed var(--line); border-radius: 6px; background: transparent; color: var(--text-dim); font-size: 12px; cursor: pointer; }
+.tpl-open-dir:hover { border-color: var(--accent); color: var(--accent); }
 .toast-act { margin-left: 10px; padding: 0 4px; background: transparent; border: 0; color: var(--accent); font-size: 12px; cursor: pointer; text-decoration: underline; }
 body.scene-switch-fade #sidebar, body.scene-switch-fade #activity-rail { animation: scene-fade-in 200ms var(--ease-out); }
 @keyframes scene-fade-in { from { opacity: 0.55; } to { opacity: 1; } }

@@ -464,6 +464,61 @@ function createTemplates({ legacyTemplates, activeLib, userDataDir, diag }) {
     return userDataDir ? path.join(userDataDir(), SUBMISSIONS_USER_DIR) : '';
   }
 
+  // ---------- v3.5 #4：自定义模板创建（存 / 删 / 目录）----------
+  // 口径与 saveSubmission / deleteSubmission 完全同构，只换了目录与字段集：
+  //   · 只写 <userData>/templates/（USER_DIR）—— 库级 .glean-templates 由用户自己在库目录里维护
+  //   · **同名不覆盖**：已存在就返回 exists，渲染层显式确认后才带 overwrite 重发（不静默覆盖用户的作品）
+  //   · front-matter 是「一行一键」结构 → 所有标量必须过 sanitizeValue（值里夹换行就能伪造新键 / 新围栏）
+  //   · 正文原样落盘（不做转义）：模板本来就要保留 `**加粗**` / 列表 / 标题等记号
+  function templatesUserDir() {
+    return userDataDir ? path.join(userDataDir(), USER_DIR) : '';
+  }
+
+  function saveTemplate(args) {
+    const a = args || {};
+    const name = sanitizeValue(a.name);
+    if (!name) return { ok: false, error: '模板名为空' };
+    const id = sanitizeId(a.id || name);
+    if (!id) return { ok: false, error: '模板名含非法字符（\\ / : * ? " < > |）' };
+    const dir = templatesUserDir();
+    if (!dir) return { ok: false, error: '用户目录不可用' };
+    const body = String(a.body == null ? '' : a.body).replace(/\r\n/g, '\n');
+    if (!body.trim()) return { ok: false, error: '正文为空（当前文档还没有内容）' };
+    const fm = ['---', 'id: ' + id, 'name: ' + name];
+    const desc = sanitizeValue(a.desc);
+    if (desc) fm.push('desc: ' + desc);
+    fm.push('icon: ' + (sanitizeValue(a.icon) || DEFAULT_ICON));
+    const type = sanitizeValue(a.type);
+    if (type) fm.push('type: ' + type);
+    const scene = sanitizeValue(a.scene);
+    if (scene) fm.push('scene: ' + scene);
+    fm.push('---', '');
+    const text = fm.join('\n') + body.replace(/^\n+/, '').replace(/\s*$/, '\n');
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      const abs = path.join(dir, id + '.md');
+      if (fs.existsSync(abs) && !a.overwrite) {
+        return { ok: false, error: '同名模板已存在：' + name + '（未覆盖）', exists: true, id };
+      }
+      fs.writeFileSync(abs, text, 'utf-8');
+      return { ok: true, id, name, file: abs };
+    } catch (err) { return { ok: false, error: err.message }; }
+  }
+
+  // 只删用户级：内置 / 库级模板不归这条通道管（与 deleteSubmission 同口径）
+  function deleteTemplate(id) {
+    const name = sanitizeId(id);
+    if (!name) return { ok: false, error: '名字为空或含非法字符' };
+    const dir = templatesUserDir();
+    if (!dir) return { ok: false, error: '用户目录不可用' };
+    try {
+      const abs = path.join(dir, name + '.md');
+      if (!fs.existsSync(abs)) return { ok: false, error: '用户级没有这个模板（内置/库级模板不可删）' };
+      fs.unlinkSync(abs);
+      return { ok: true };
+    } catch (err) { return { ok: false, error: err.message }; }
+  }
+
   // 取完整的单模板（含 body）——供 main.js 生成文档时用。
   function resolveOne(id) {
     const key = String(id == null ? '' : id);
@@ -552,6 +607,8 @@ function createTemplates({ legacyTemplates, activeLib, userDataDir, diag }) {
   return {
     list, resolve, resolveOne, builtinFallback, render, missingRequired,
     listSubmissions, saveSubmission, deleteSubmission, submissionsUserDir,
+    // v3.5 #4：自定义模板创建（写 / 删 / 用户级目录）
+    saveTemplate, deleteTemplate, templatesUserDir,
     // 纯函数一并导出，便于门禁直接做边界单测（无副作用、不牵动 IO）
     previewOf, sanitizeValue,
     parseTemplateDoc, PROJECT_DIR, USER_DIR,
@@ -582,9 +639,30 @@ function registerSubmissionIpc(ipcMain, { templates, shell }) {
   });
 }
 
+/**
+ * v3.5 #4：自定义模板创建 —— 保存 / 删除 / 打开模板目录三条通道。
+ * ★ 与 registerSubmissionIpc 同一纪律：挂模块内 register，main.js 只加一行**函数调用**
+ *   （不写 `ipcMain.handle(`），顶层句柄计数保持 33 —— 十几个门禁钉着这个数字。
+ */
+function registerTemplateIpc(ipcMain, { templates, shell }) {
+  ipcMain.handle('templates:user:save', (_e, args) => templates.saveTemplate(args || {}));
+  ipcMain.handle('templates:user:delete', (_e, args) => templates.deleteTemplate((args || {}).id));
+  // 「打开模板目录」——想自己用编辑器批量维护模板时的出口（与投稿目录同一体验）
+  ipcMain.handle('templates:user:openDir', async () => {
+    const dir = templates.templatesUserDir();
+    if (!dir) return { ok: false, error: '用户目录不可用' };
+    try { fs.mkdirSync(dir, { recursive: true }); } catch (_) { }
+    if (!shell || !shell.openPath) return { ok: false, error: '无法打开目录' };
+    const msg = await shell.openPath(dir);
+    return msg ? { ok: false, error: msg } : { ok: true, dir: dir };
+  });
+}
+
 module.exports = {
   createTemplates,
   registerSubmissionIpc,
+  // v3.5 #4：自定义模板创建的编辑通道（同样挂模块内，main.js 顶层句柄计数保持 33）
+  registerTemplateIpc,
   PROJECT_DIR,
   USER_DIR,
   SUBMISSIONS_USER_DIR,

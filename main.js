@@ -974,6 +974,10 @@ function bootstrap() {
   // registerSubmissionIpc 内 —— 不在这里新增顶层句柄（main.js 的句柄计数必须保持 33）。
   templatesEngine.registerSubmissionIpc(ipcMain, { templates, shell });
 
+  // v3.5 #4：自定义模板创建的三条通道（save / delete / openDir）—— 同样注册在 templates/index.js 内，
+  //   这里只多一行函数调用，**不新增顶层句柄**（句柄计数保持 33；注释里也别写那个字面量，会被计数门禁数进去）。
+  templatesEngine.registerTemplateIpc(ipcMain, { templates, shell });
+
   // 由模板生成新文档：模板 body 占位符在此替换。
   // 自动变量 {{title}} {{date}} {{time}}；模板自定义变量（front-matter variables 声明）由第 5 参 vars 传入。
   ipcMain.handle('file:createFromTemplate', (_e, parentRel, name, templateId, ensureDir, vars) => {

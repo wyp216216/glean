@@ -32,6 +32,10 @@ contextBridge.exposeInMainWorld('api', {
   submissionSave: (args) => ipcRenderer.invoke('templates:submission:save', args),
   submissionDelete: (args) => ipcRenderer.invoke('templates:submission:delete', args),
   submissionOpenDir: () => ipcRenderer.invoke('templates:submission:openDir'),
+  // v3.5 #4：自定义模板创建 —— 存 / 删 / 打开模板目录（写 userData/templates；同名不覆盖的兜底在主进程）
+  templateSave: (args) => ipcRenderer.invoke('templates:user:save', args),
+  templateDelete: (args) => ipcRenderer.invoke('templates:user:delete', args),
+  templateOpenDir: () => ipcRenderer.invoke('templates:user:openDir'),
 
   // 文件操作
   readFile: (rel) => ipcRenderer.invoke('file:read', rel),

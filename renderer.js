@@ -707,6 +707,19 @@ function setTypePath(key, p) {
   m[key] = p;
   persist({ typePaths: m });
 }
+// v3.5 #4：路径反查类型键 —— 「把当前文档存成模板」要把它归到同一个类型目录里，
+//   否则新模板建出来的文档不会自动归档到类型路径（typePathOf 是唯一真源，这里只做前缀比对）。
+function typeKeyOfRel(rel) {
+  const p = String(rel || '');
+  if (!p) return '';
+  const head = p.split('/')[0];
+  if (!head) return '';
+  for (const d of TYPE_DEFS) {
+    const db = String(typePathOf(d.key) || '').split('/')[0];
+    if ((d.defPath && head === d.defPath) || (db && head === db)) return d.key;
+  }
+  return '';
+}
 
 // ===== 设置持久化 =====
 // v2.19 B8（捎带 A-5）：原实现用**单个 saveTimer** 去抖 →
@@ -7613,7 +7626,8 @@ function askNewDoc(defaultName, presetType) {
   // v3.0 批 3（H6/REQ-2010）：模板池按场景模板集置顶 —— scene 标记来自模板 front-matter 的可选键 scene
   //   （templates:list 透传；旧模板无该键 → '' → 原序不动，零回归）。无匹配时 orderTemplatesForScene
   //   原样返回，不隐藏任何模板（不空转）。
-  const ordered = orderTemplatesForScene(templates, activeLibId);
+  // v3.5 #4：改为 let —— 删掉一个自建模板后要就地重算（不能整表关掉重开）
+  let ordered = orderTemplatesForScene(templates, activeLibId);
   const sceneSet = getSceneTemplateSet(activeLibId);
   // v2.7 R3：从类型工具列进来时预选该类型的首选模板（日记→diary / 摘抄笔记→excerpt / 会议周报→meeting）
   const inType = presetType ? ordered.filter((t) => t.type === presetType) : [];
@@ -7653,13 +7667,18 @@ function askNewDoc(defaultName, presetType) {
    *   旧库观感等价于「按 category 分两栏」，零回归。
    */
   function renderGroups() {
-    const buckets = { scene: [], content: [], ai: [] };
+    // v3.5 #4：「我的模板」= source==='user'（<userData>/templates/ 里落盘的自建模板）。
+    //   ★ 单独成组且**优先于本场景组**：自建模板在别的分组里出现会让人找不到自己刚存的那张。
+    //     互斥口径不变 —— 每张卡只落一档，优先级 mine > scene > ai > content。
+    const buckets = { mine: [], scene: [], content: [], ai: [] };
     for (const t of ordered) {
-      if (sceneSet && t.scene === sceneSet) buckets.scene.push(t);
+      if (t.source === 'user') buckets.mine.push(t);
+      else if (sceneSet && t.scene === sceneSet) buckets.scene.push(t);
       else if (t.category === 'ai-doc') buckets.ai.push(t);
       else buckets.content.push(t);
     }
     const defs = [
+      { key: 'mine', title: '我的模板', items: buckets.mine },
       { key: 'scene', title: '本场景模板', items: buckets.scene },
       { key: 'content', title: '内容模板', items: buckets.content },
       { key: 'ai', title: 'AI 文档', items: buckets.ai },
@@ -7690,7 +7709,10 @@ function askNewDoc(defaultName, presetType) {
     const card = document.createElement('div');
     card.className = 'tpl-card' + (picked === t.id ? ' active' : '');
     // 场景模板集命中 → 视觉标记（置顶由 orderTemplatesForScene 负责，这里只标「本场景」）
-    if (sceneSet && t.scene === sceneSet) card.classList.add('tpl-scene');
+    // v3.5 #4：自建模板已独占「我的模板」档 → 不再重复打「本场景模板」标（同一件事说两遍只是噪声）
+    const isMine = t.source === 'user';
+    if (!isMine && sceneSet && t.scene === sceneSet) card.classList.add('tpl-scene');
+    if (isMine) card.classList.add('tpl-mine');
     const ic = document.createElement('span');
     ic.className = 'ic';
     ic.textContent = t.icon || '·';
@@ -7703,7 +7725,7 @@ function askNewDoc(defaultName, presetType) {
     ds.className = 'ds';
     ds.textContent = t.desc || '';
     meta.appendChild(nm);
-    if (sceneSet && t.scene === sceneSet) {
+    if (!isMine && sceneSet && t.scene === sceneSet) {
       const tag = document.createElement('div');
       tag.className = 'ds tpl-scene-tag';
       tag.textContent = '本场景模板';
@@ -7712,6 +7734,45 @@ function askNewDoc(defaultName, presetType) {
     meta.appendChild(ds);
     card.appendChild(ic);
     card.appendChild(meta);
+    // v3.5 #4：自建模板给一个删除角标。**两段式确认**（第一下变「确认」，第二下才删）：
+    //   这里不能弹 openModal —— 选择器自己就是一个弹层，openModal 是单例，嵌套打开会互相清 body。
+    if (isMine) {
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'tpl-del';
+      del.textContent = '×';
+      del.title = '删除这个自建模板（已经用它建过的文档不受影响）';
+      let armed = false;
+      let armTimer = null;
+      del.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        if (!armed) {
+          // 第一下只改变状态与文案，不动按钮字形（×→确认删除 会把 3 列栅格里的文字挤换行）
+          armed = true;
+          del.classList.add('armed');
+          del.title = '再点一次就删除';
+          ds.textContent = '再点一次就删掉这个模板（已经建出来的文档不受影响）';
+          armTimer = setTimeout(() => {
+            armed = false;
+            del.classList.remove('armed');
+            del.title = '删除这个自建模板（已经用它建过的文档不受影响）';
+            ds.textContent = t.desc || '';
+          }, 3000);
+          return;
+        }
+        clearTimeout(armTimer);
+        let r = null;
+        try { r = await window.api.templateDelete({ id: t.id }); } catch (err) { r = { ok: false, error: (err && err.message) || String(err) }; }
+        if (!r || !r.ok) { toast('删除失败：' + ((r && r.error) || '未知错误'), true); return; }
+        toast('已删除模板「' + t.name + '」');
+        templates = templates.filter((x) => x.id !== t.id);
+        if (picked === t.id) picked = 'blank';
+        ordered = orderTemplatesForScene(templates, activeLibId);
+        renderGroups();
+        refreshHint();
+      });
+      card.appendChild(del);
+    }
     card.addEventListener('click', () => {
       picked = t.id;
       renderGroups();
@@ -21634,6 +21695,113 @@ function buildScenePanelBody(body, opts) {
   });
   actions.appendChild(btnImportCloud);
   body.appendChild(actions);
+  // ===== v3.5 #4：自定义模板创建（「存为模板」+「打开模板目录」）=====
+  // ★ 单独成段、不进 .scene-actions 的两列动作网格：那里是「场景」动作（切 / 设默认 / 恢复 / 导入导出），
+  //   模板写入是另一件事，混进同一个网格会让人以为也作用于当前场景。
+  // ★ 也不开二级弹窗：设置壳本身就是一个 openModal，而 openModal 是**单例** —— 嵌套打开会覆盖
+  //   modalResolve 并把 modal-body 清空。所以命名走**内联输入框**，全程零新弹层。
+  const tplSec = document.createElement('div');
+  tplSec.className = 'tpl-save-sec';
+  const tplTitle = document.createElement('div');
+  tplTitle.className = 'tpl-save-title';
+  tplTitle.textContent = '我的模板';
+  tplSec.appendChild(tplTitle);
+  const tplDesc = document.createElement('div');
+  tplDesc.className = 'tpl-save-desc';
+  tplDesc.textContent = '把当前打开的文档存成模板：正文原样当骨架，{{title}} / {{date}} / {{time}} 这类占位符照旧会填。模板存进本机模板目录，跨库可用，新建文档时会出现在「我的模板」组里。';
+  tplSec.appendChild(tplDesc);
+  const tplRow = document.createElement('div');
+  tplRow.className = 'tpl-save-row';
+  const tplName = document.createElement('input');
+  tplName.type = 'text';
+  tplName.className = 'tpl-save-name';
+  tplName.id = 'tpl-save-name';
+  tplName.placeholder = '模板名（默认取当前文档名）';
+  tplName.value = currentRel
+    ? String(currentRel).split('/').pop().replace(/\.(md|markdown|txt)$/i, '')
+    : '';
+  const btnSaveTpl = document.createElement('button');
+  btnSaveTpl.type = 'button';
+  btnSaveTpl.className = 'tpl-save-current';
+  btnSaveTpl.textContent = '存为模板';
+  btnSaveTpl.title = '把当前打开的文档存成模板（写进本机模板目录）';
+  const tplHint = document.createElement('div');
+  tplHint.className = 'tpl-save-hint';
+  tplHint.textContent = currentRel ? '当前文档：' + currentRel : '先打开一篇文档，再把它存成模板';
+  // 同名两段式确认：第一下撞名 → 按钮变「覆盖保存」，第二下才真覆盖。
+  //   ★ 不静默覆盖用户的东西，也不为了覆盖再开一个弹层（单例约束见上）。
+  let armedOverwrite = false;
+  const disarmOverwrite = () => {
+    armedOverwrite = false;
+    btnSaveTpl.textContent = '存为模板';
+    btnSaveTpl.classList.remove('armed');
+  };
+  btnSaveTpl.addEventListener('click', async () => {
+    if (!currentRel) { toast('先打开一篇文档（草稿不能存模板）', true); return; }
+    // ★★ 正文来源**两级**：编辑器当前值（含未保存改动）优先 → 回落 currentRaw / 磁盘原文。
+    //   真机实测踩到：预览态下 `editorEl.value` 恒为空串（getter 是 `cm ? cm.getValue() : ''`，
+    //   预览时 CodeMirror 里根本没有正文）→ 只认编辑器会把「明明有内容的文档」判成空，
+    //   按钮点了没反应还弹「文档是空的」。渲染层仍零 fs：兜底读盘走 preload 的 file:read。
+    let bodyText = String((editorEl && editorEl.value) || '');
+    if (!bodyText.trim()) bodyText = String(currentRaw || '');
+    if (!bodyText.trim()) {
+      try {
+        const rr = await window.api.readFile(currentRel);
+        if (rr && rr.ok) bodyText = String(rr.raw || '');
+      } catch (_) {}
+    }
+    if (!bodyText.trim()) { toast('当前文档还是空的，存不出模板', true); return; }
+    const nm = String(tplName.value || '').trim();
+    if (!nm) { toast('给模板起个名字', true); tplName.focus(); return; }
+    const payload = {
+      name: nm,
+      desc: '来自「' + currentRel + '」',
+      icon: '📄',
+      type: typeKeyOfRel(currentRel),
+      scene: getSceneTemplateSet(activeLibId),
+      body: bodyText,
+      overwrite: armedOverwrite,
+    };
+    let r = null;
+    try { r = await window.api.templateSave(payload); } catch (err) {
+      r = { ok: false, error: (err && err.message) || String(err) };
+    }
+    if (r && !r.ok && r.exists) {
+      armedOverwrite = true;
+      btnSaveTpl.textContent = '覆盖保存';
+      btnSaveTpl.classList.add('armed');
+      tplHint.textContent = '已有同名模板「' + nm + '」：再点一次「覆盖保存」就替换它';
+      return;
+    }
+    if (!r || !r.ok) {
+      disarmOverwrite();
+      toast('保存失败：' + ((r && r.error) || '未知错误'), true);
+      return;
+    }
+    disarmOverwrite();
+    tplHint.textContent = '已存为模板「' + nm + '」——新建文档时可在「我的模板」里选到它';
+    try { templates = (await window.api.listTemplates()) || templates; } catch (_) {}
+    toast('已存为模板「' + nm + '」');
+  });
+  tplRow.appendChild(tplName);
+  tplRow.appendChild(btnSaveTpl);
+  tplSec.appendChild(tplRow);
+  tplSec.appendChild(tplHint);
+  const btnTplDir = document.createElement('button');
+  btnTplDir.type = 'button';
+  btnTplDir.className = 'tpl-open-dir';
+  btnTplDir.textContent = '打开模板目录';
+  btnTplDir.title = '打开本机模板目录（可以自己用编辑器改 md / 删模板 / 批量备份）';
+  btnTplDir.addEventListener('click', async () => {
+    let r = null;
+    try { r = await window.api.templateOpenDir(); } catch (err) {
+      r = { ok: false, error: (err && err.message) || String(err) };
+    }
+    if (!r || !r.ok) { toast('打开失败：' + ((r && r.error) || '未知错误'), true); return; }
+    tplHint.textContent = '已打开模板目录：' + (r.dir || '');
+  });
+  tplSec.appendChild(btnTplDir);
+  body.appendChild(tplSec);
   return body;
 }
 
