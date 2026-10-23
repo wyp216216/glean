@@ -11334,7 +11334,9 @@ function normalizeMode(v) {
 // v2.19 B7（step4，V3.6 R4 改判 2026-10-23）：Ctrl+E 已改「读↔写」二值往返（不再走本表，见 keydown Ctrl+E 分支）；
 //   本表唯一消费方 = 命令面板「视图循环」项（三段钮与快捷键走二值往返，高级用户保留三档直达循环）。
 const MODE_CYCLE = { preview: 'edit', edit: 'markdown', markdown: 'preview' };
-// v2.19 B7（step3）：文档模式两个具名谓词 —— 全仓禁裸判据（本文件仅此二处直接比较档位值）。
+// v2.19 B7（step3）：文档模式具名谓词族 —— 全仓禁裸判据（档位值的直接比较只许在谓词体内）：
+//   isWritable 体内 m !== 'preview' / isWys 体内 mode === 'edit' / isRichEdit 体内 mode === 'markdown' /
+//   isPreview 体内 m === 'preview'（V3.6 批3 整改新增，S3-6b 白名单钉死）。
 //   isWritable(m = mode)  可写档（编辑 / Markdown）：能保存、写入正文、有 CM 编辑器。
 //     ★ 参数化：入参 m 也走同一真源 —— requestMode 里判「目标档是否可写」时用 isWritable(m)，
 //       将来加第四档只改这一处，不会漏掉入参侧（B7 收口 ③）。
@@ -11354,6 +11356,11 @@ function isWys() { return mode === 'edit'; }
 // CM 系编辑增强（斜杠菜单/选区浮条/打字机/文档内查找/格式化快捷键/脑图对照）v1 只在源码档提供。
 //   原 isRichEdit() 的调用点全是「CM 光标/选区/行坐标」类操作，WYSIWYG DOM 上不成立 → 统一改判 markdown 档。
 function isRichEdit() { return mode === 'markdown'; }
+// V3.6 批3 整改（小沈 §3 修2）：预览档具名谓词 —— Ctrl+E 二值往返判据收口。
+//   ★ 与 !isWritable() **不等价**：二进制文档 isWritable() 恒 false（任何档位），
+//     若拿 !isWritable() 顶替，二进制文档会把「记录可写档」分支走歪 —— 行为正确性优先，
+//     预览判据必须精确等价 mode === 'preview'（normalizeMode 保证取值域，谓词零漂移）。
+function isPreview(m = mode) { return m === 'preview'; }
 // ★ WYSIWYG 数据安全守卫：源码级写操作（CM 区间替换/全文替换）改的是「防抖镜像」，
 //   DOM 不知道 → 下一次 DOM 回写会**静默覆盖**这些改动 = 用户数据丢失。
 //   所有源码级写入口第一行必须 wysGuard()，WYSIWYG 档下拦截并指引去 Markdown 档。
@@ -18213,7 +18220,7 @@ document.addEventListener('keydown', async (e) => {
       //   Ctrl+E 语义由「三档强制循环」改为「读 ↔ 写二值往返，记忆上次可写档」——
       //   从 md 进预览、再按回 md，不路过编辑档（PRD「误入可写态」痛点根除）。
       //   MODE_CYCLE 表保留（唯一消费方 = 命令面板「视图循环」项；三段钮与快捷键走二值往返，见 _check_v219_b3 S4-7）。
-      if (mode === 'preview') {
+      if (isPreview()) {
         await requestMode(settings.modeLastWritable === 'markdown' ? 'markdown' : 'edit'); // 无记忆回落 edit（与原首步一致）
       } else {
         settings.modeLastWritable = mode; // 记住这次的可写档，下次从预览一步到位

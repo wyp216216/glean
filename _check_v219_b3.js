@@ -176,8 +176,12 @@ section('S3. 谓词拆分 isWritable() / isRichEdit()（step3 · 零行为变化
     'S3-5 ★ 裸 mode-edit 判据仅剩 isWys() 内 1 处（v3.1 起由 isWys 持有）',
     'eqEdit=' + cnt(RNC, "mode === 'edit'") + ' neEdit=' + cnt(RNC, "mode !== 'edit'"));
   ok(cnt(RNC, "m !== 'preview'") === 1 && cnt(RNC, "mode !== 'preview'") === 0,
-    'S3-6 ★ 裸 preview 判据仅剩 isWritable() 体内 1 处（全局 mode 比较已清零）',
+    'S3-6 ★ 裸 preview 判据仅剩 isWritable() 体内 1 处（全局 mode !== 比较已清零）',
     'm-1=' + cnt(RNC, "m !== 'preview'") + ' mode-0=' + cnt(RNC, "mode !== 'preview'"));
+  ok(cnt(RNC, "mode === 'preview'") === 0 && /function isPreview\(m = mode\) \{ return m === 'preview'; \}/.test(R),
+    'S3-6b ★ 裸 mode === preview 全局清零，唯一持有方 = isPreview 谓词（V3.6 批3 整改收口；'
+    + '不用 !isWritable() 顶替 —— 二进制文档 isWritable 恒 false，不等价）',
+    'eq=' + cnt(RNC, "mode === 'preview'"));
   ok(cnt(RNC, 'isWritable()') >= 20 && cnt(RNC, 'isRichEdit()') >= 12,
     'S3-7 ★ 调用面铺开（禁单点摆设）',
     'isWritable()=' + cnt(RNC, 'isWritable()') + ' isRichEdit()=' + cnt(RNC, 'isRichEdit()'));

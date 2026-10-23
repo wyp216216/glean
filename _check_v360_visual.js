@@ -179,8 +179,8 @@ hasTeeth('E3 会话旗标', (src) => /function exitReaderFull\(\) \{[\s\S]{0,120
 // ============================================================================
 section('F. R4 Ctrl+E 二值往返（设计风格方案 §4.2 推荐案：记忆上次可写档）');
 // ============================================================================
-ok(/if \(mode === 'preview'\) \{[\s\S]{0,200}?settings\.modeLastWritable === 'markdown' \? 'markdown' : 'edit'/.test(R),
-  'F1 ★ preview → 记忆的可写档（三元白名单：非法/无记忆回落 edit，与原首步一致）');
+ok(/if \(isPreview\(\)\) \{[\s\S]{0,200}?settings\.modeLastWritable === 'markdown' \? 'markdown' : 'edit'/.test(R),
+  'F1 ★ preview → 记忆的可写档（判据 isPreview 谓词，V3.6 批3 修2 收口；三元白名单：非法/无记忆回落 edit，与原首步一致）');
 ok(/settings\.modeLastWritable = mode;[\s\S]{0,80}?persist\(\{ modeLastWritable: mode \}\);[\s\S]{0,80}?await requestMode\('preview'\);/.test(R),
   'F2 ★ 可写档 → 记忆本次档 + persist + 回 preview（读↔写二值往返闭环）');
 ok(/const MODE_CYCLE = \{ preview: 'edit', edit: 'markdown', markdown: 'preview' \};/.test(R),
