@@ -5,7 +5,7 @@
  *   A. 迁移 0005：excerpts / collections 两表 + schema_version 5 + 迁移链 5 份
  *   B. excerpt-store/index.js：10 通道 + 去重 + tx 纪律 + ON DELETE SET NULL
  *   C. main.js：模块挂载（ipcMain.handle 计数保持 33）
- *   D. preload：10 条逐条显式暴露 + invoke 计数 163（计划批再 +5）
+ *   D. preload：10 条逐条显式暴露 + invoke 计数 164（计划批再 +5）
  *   E. renderer：划词摘录 / 摘录段挂进摘书工作台 / 每日回顾 / AI 归纳 / 一键插入
  *   F. 右键菜单「加入摘抄」（有选区才出现）
  *   G. 样式：.ex-* 类族 + hidden 覆盖红线
@@ -109,8 +109,8 @@ ok(/excerpt-store 模块已挂载（10 通道/.test(MAIN),
 
 /* ---------- D. preload ---------- */
 section('D. preload 显式暴露');
-ok(countOf(PRE, 'ipcRenderer.invoke') === 163,
-  'D1 preload invoke 计数 = 163（148 + excerpt-store 10 条 + 计划批 5 条）',
+ok(countOf(PRE, 'ipcRenderer.invoke') === 164,
+  'D1 preload invoke 计数 = 164（148 + excerpt-store 10 条 + 计划批 5 条）',
   'n=' + countOf(PRE, 'ipcRenderer.invoke'));
 {
   const chans = ['excerptsList', 'excerptsCreate', 'excerptsUpdate', 'excerptsRemove',

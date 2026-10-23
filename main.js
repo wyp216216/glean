@@ -3244,7 +3244,7 @@ function bootstrap() {
           //   提醒不是报错，不该占 6 秒红条；也不为此新开 preload 通道（invoke 计数 144 是门禁红线）。
           try { if (win) win.webContents.send('app:notice', { text: String(body || title || ''), kind: 'info' }); } catch (_) {}
         } });
-      diag('tasks 模块已挂载（11 通道：list / save / remove / toggle / defer / stats / batch + milestones 4 条）');
+      diag('tasks 模块已挂载（12 通道：list / save / remove / toggle / defer / stats / batch + milestones 4 条 + brief）');
     } catch (err) {
       diag('tasks 模块挂载失败（任务工作台不可用）: ' + (err && err.message));
     }

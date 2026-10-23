@@ -5437,6 +5437,36 @@ body[data-mindmap-dual='on'] #mindmap {
   cursor: pointer;
 }
 .task-ms-del:hover { color: var(--danger); }
+/* #15 每日简报卡（仪表盘置顶） */
+.task-brief { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 2px 4px; }
+.task-brief-row {
+  flex: 1;
+  min-width: 200px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  font-size: 12px;
+  text-align: left;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  cursor: pointer;
+  transition: border-color var(--motion-fast) var(--ease-out);
+}
+.task-brief-row:hover { border-color: var(--accent); }
+.task-brief-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.task-brief-row b { flex: none; font-variant-numeric: tabular-nums; }
+.task-brief-row.is-overdue b { color: var(--danger); }
+.task-brief-items {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--text-dim);
+}
 
 /* wiki 链接（[[目标]]）：虚线下划线区别于普通外链 */
 #content a.wikilink {

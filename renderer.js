@@ -9124,6 +9124,15 @@ function ovCardEl(c) {
 function ovBuildSkeleton(type) {
   if (!overviewEl) return;
   overviewEl.innerHTML = '';
+  // V3.5 #15：每日简报卡（仪表盘**置顶**）—— 取数走 tasks:brief，host 先占位防塌陷
+  if (type === 'todo') {
+    const briefHost = document.createElement('div');
+    briefHost.id = 'task-brief';
+    briefHost.className = 'task-brief';
+    briefHost.setAttribute('aria-label', '每日简报（逾期 / 今日到期 / 本周新增，点条目直达任务）');
+    briefHost.textContent = '正在读取简报…';
+    overviewEl.appendChild(briefHost);
+  }
   const sums = document.createElement('div');
   sums.className = 'ov-sums';
   for (let i = 0; i < 4; i++) { // 加载期占位，避免摘要条塌陷
@@ -9326,7 +9335,7 @@ async function ovRender(type) {
   overviewType = type;
   overviewData = null;
   ovBuildSkeleton(type);
-  if (type === 'todo') renderTaskAnalysis(); // B1-3：挂载后立即取数（不是切档才想起来取；paintTodo 里的同款触发管切档重绘）
+  if (type === 'todo') { renderTaskAnalysis(); renderTaskBrief(); } // B1-3：挂载后立即取数（不是切档才想起来取；paintTodo 里的同款触发管切档重绘）+ #15 简报
   const to = ovTodayISO();
   const days = OV_RANGE_DAYS[type] || 30;
   let res = null;
@@ -17850,6 +17859,8 @@ function showCtxMenu(x, y, node) {
     addCtxItem('AI：改写', () => runCtxAi('rewrite'));
     addCtxItem('AI：总结', () => runCtxAi('summarize'));
     addCtxItem('AI：翻译', () => runCtxAi('translate'));
+    // V3.5 #14：文档 → 待办抽取（有选区用选区，无选区用整篇；sourceDocId 自动回写）
+    addCtxItem('AI：提取待办', () => extractTodosFromDoc());
   } else if (node.kind === 'export') {
     addCtxItem('导出为 HTML', () => doExport('html', node.rel));
     addCtxItem('导出为 PDF', () => doExport('pdf', node.rel));
@@ -25990,6 +26001,139 @@ async function renderTaskAnalysis() {
   taskStats = res.data || {};
   taskStatsKey = key;
   paintTaskAnalysis(host2, taskStats);
+}
+
+// ---- V3.5 #15：每日简报卡（仪表盘置顶）----
+//   口径在 tasks:brief（主进程 SQL），渲染层只画。点条目 = 跳任务工作台（全部档）→ 开该任务详情抽屉。
+let taskBriefSeq = 0;
+async function renderTaskBrief() {
+  const host = el('task-brief');
+  if (!host || !window.api || typeof window.api.tasksBrief !== 'function') return; // vm 探针静默
+  const seq = ++taskBriefSeq;
+  let res = null;
+  try { res = await window.api.tasksBrief({ libraryId: activeLibId }); } catch (e) { res = null; }
+  if (seq !== taskBriefSeq) return;                 // 期间又重绘了 → 丢弃
+  const host2 = el('task-brief');
+  if (!host2) return;                               // 骨架已被重建
+  host2.textContent = '';
+  if (!res || res.ok !== true) {
+    host2.appendChild(todoTip('简报暂不可用（任务列表不受影响）'));
+    return;
+  }
+  const d = res.data || {};
+  const rows = [
+    ['逾期', d.overdue, d.overdueList, '已过截止日还没做完的任务'],
+    ['今日到期', d.dueToday, d.dueTodayList, '今天截止的任务'],
+    ['本周新增', d.weekNew, d.weekNewList, '本周一以来新建的任务'],
+  ];
+  for (const r of rows) host2.appendChild(taskBriefRowEl(r[0], r[1], r[2], r[3]));
+}
+function taskBriefRowEl(label, n, list, tip) {
+  const row = document.createElement('button');
+  row.type = 'button';
+  row.className = 'task-brief-row' + (label === '逾期' && (Number(n) || 0) > 0 ? ' is-overdue' : '');
+  row.title = tip + '（点条目直达任务）';
+  const b = document.createElement('b');
+  b.textContent = label + ' ' + (Number(n) || 0) + ' 条';
+  row.appendChild(b);
+  if (Array.isArray(list) && list.length) {
+    const span = document.createElement('span');
+    span.className = 'task-brief-items';
+    span.textContent = list.map((x) => String(x.title || '').slice(0, 18)).join(' · ');
+    row.appendChild(span);
+  }
+  row.addEventListener('click', async () => {
+    if (!Array.isArray(list) || !list.length) { setView('todo'); return; }
+    const first = list[0];
+    setView('todo'); // 直达任务工作台
+    settings.taskScope = 'all'; // 全部档必含该任务（简报口径不受窗口约束）
+    persist({ taskScope: 'all' });
+    await renderTodo();
+    const hit = todoItems.find((x) => Number(x.id) === Number(first.id));
+    if (hit) openTaskDrawer(hit);
+  });
+  return row;
+}
+
+// ---- V3.5 #14：文档 → 待办抽取（AI 生成行动项并建任务，自动回写 sourceDocId）----
+//   入口：编辑态右键「AI：提取待办」（有选区用选区，无选区用整篇，正文截 6000 字防超长）。
+//   #17 去重合并建议：建前对**同来源**既有任务做相似识别 —— 先子串快判，再 AI 逐条判重
+//   （同来源任务 ≤20 且标题 ≥6 字才问 AI，防小题大做）；命中给「跳过（合并）/ 仍要新建」确认。
+//   sourceDocId = 当前文档 rel → 与「按来源文档筛选 / 来源 facets」统计天然打通（#13 同一条链）。
+async function extractTodosFromDoc() {
+  if (!isWritable() || !currentRel) { toast('先打开一篇可编辑的文档', true); return; }
+  const sel = (cm ? (cm.getSelection() || '').trim() : '');
+  const body = sel || (cm ? String(cm.getValue() || '') : '');
+  if (!body.trim()) { toast('文档是空的，没有可提取的行动项', true); return; }
+  if (!aiReady()) { toast('需先在 AI 设置里配好接口', true); openAiConfig(); return; }
+  toast('正在让 AI 提取行动项…');
+  let out;
+  try {
+    out = await window.api.aiChat('ex-todo-' + Date.now(), [
+      { role: 'system', content: '你是待办助手。从用户给的文本里提取**可执行的行动项**（动作明确、一句话一条），'
+        + '输出 JSON 数组，每项形如 {"title":"…","priority":1}，priority 取 0/1/2/3（0 低 3 紧急，不确定给 1）。'
+        + '最多 8 条；没有可提取的行动项就输出 []。只输出 JSON，不要多余文字。' },
+      { role: 'user', content: body.slice(0, 6000) },
+    ], undefined);
+  } catch (err) { toast('提取失败：' + (err && err.message), true); return; }
+  if (!out || !out.ok) { toast('提取失败：' + ((out && out.error) || '请先配置 AI 接口'), true); return; }
+  let items = [];
+  try {
+    const m = String(out.text || '').match(/\[[\s\S]*\]/);
+    items = m ? JSON.parse(m[0]) : [];
+  } catch (_) { items = []; }
+  items = (Array.isArray(items) ? items : []).slice(0, 8).map((x) => ({
+    title: String(x && x.title == null ? '' : x.title).trim().slice(0, 120),
+    priority: Math.max(0, Math.min(3, Number(x && x.priority) || 0)),
+  })).filter((x) => x.title);
+  if (!items.length) { toast('AI 没有提取到行动项'); return; }
+  // #17：同来源既有任务 = 去重建议的比对集（source 筛选在主进程，#13 同一参数）
+  let existing = [];
+  try {
+    const ex = await window.api.tasksList({ libraryId: activeLibId, scope: 'all', source: currentRel });
+    if (ex && ex.ok) existing = (ex.data.items || []).filter((x) => x.state === 'open');
+  } catch (_) { existing = []; }
+  let created = 0, skipped = 0;
+  for (const it of items) {
+    // #17 第一层：子串快判（零成本）；第二层：AI 判重（同来源 ≤20 且标题 ≥6 字才问）
+    let dup = existing.find((e) => e.title === it.title)
+      || existing.find((e) => e.title.indexOf(it.title) >= 0 || it.title.indexOf(e.title) >= 0);
+    if (!dup && existing.length && existing.length <= 20 && it.title.length >= 6) {
+      try {
+        const r2 = await window.api.aiChat('ex-dup-' + Date.now() + '-' + created, [
+          { role: 'system', content: '判断新任务与既有任务列表里是否已存在指同一件事的条目。只输出 JSON：{"dup":true,"match":索引数字} 或 {"dup":false,"match":-1}。' },
+          { role: 'user', content: '新任务：' + it.title + '\n既有任务：\n' + existing.map((e, i) => i + '. ' + e.title).join('\n') },
+        ], undefined);
+        if (r2 && r2.ok) {
+          const m2 = String(r2.text || '').match(/\{[\s\S]*\}/);
+          const j = m2 ? JSON.parse(m2[0]) : null;
+          if (j && j.dup && Number(j.match) >= 0 && Number(j.match) < existing.length) {
+            dup = existing[Number(j.match)];
+          }
+        }
+      } catch (_) { /* 判重失败就当不重复，不阻断主流程 */ }
+    }
+    if (dup) {
+      const choice = await askConfirm('疑似重复任务',
+        '「' + it.title + '」与既有任务「' + (dup.title || '') + '」相似。\n'
+        + '点「跳过（合并）」= 不重复建，沿用既有任务；点「仍要新建」= 忽略建议照常建。',
+        '跳过（合并）');
+      if (choice !== null) { skipped++; continue; } // 取消（null）= 仍要新建
+    }
+    let r3;
+    try {
+      r3 = await window.api.tasksSave({
+        libraryId: activeLibId, title: it.title, priority: it.priority,
+        sourceDocId: currentRel, // #14：自动回写来源文档（分布统计与来源筛选的口径全靠它）
+      });
+    } catch (err) { r3 = null; }
+    if (r3 && r3.ok) {
+      created++;
+      existing.push({ title: it.title, state: 'open' }); // 本批内新建的也算后续比对的既有
+    }
+  }
+  if (!created && !skipped) { toast('没有建成任何任务', true); return; }
+  toast('已提取 ' + created + ' 条任务' + (skipped ? '（跳过 ' + skipped + ' 条疑似重复）' : '') + '，来源已回写');
 }
 
 function paintTaskAnalysis(host, st) {

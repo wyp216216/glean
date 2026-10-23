@@ -726,6 +726,43 @@ function register(ipcMain, ctx) {
     });
   }));
 
+  // ---- V3.5 #15：每日简报（仪表盘置顶卡：逾期 / 今日到期 / 本周新增，点条目直达任务） ----
+  //   口径全部在主进程算（渲染层只画，与 stats 同纪律）：逾期 = open 且 due_date < 今天（截至今天，
+  //   不受窗口约束）；今日到期 = due_date = 今天；本周新增 = created_at_ms >= 本周一 00:00（周一起算，
+  //   与 windowOf 同口径）。各给前 5 条明细（id/title/dueDate/priority）供「点条目直达任务」。
+  ipcMain.handle('tasks:brief', (_e, a) => guard(async () => {
+    const db = dbOf();
+    if (!db) return fail(E.NO_DB, '数据库未就绪');
+    const libId = libIdOf(a && a.libraryId);
+    if (!libId) return fail(E.PARAM, '缺少库 ID');
+    const today = dayOf(new Date());
+    const monday = parseDay(today);
+    monday.setDate(monday.getDate() - (monday.getDay() + 6) % 7); // 周一起算
+    monday.setHours(0, 0, 0, 0);
+    const OVERDUE_W = "AND state = 'open' AND due_date IS NOT NULL AND due_date <> '' AND due_date < ?";
+    const TODAY_W = "AND state = 'open' AND due_date = ?";
+    const WEEK_W = 'AND created_at_ms >= ?';
+    const count = (where, args) => {
+      const r = db.get('SELECT COUNT(*) AS n FROM tasks WHERE library_id = ? ' + where,
+        [libId].concat(args || [])) || {};
+      return Number(r.n) || 0;
+    };
+    const top = (where, order, args) => db.all(
+      'SELECT id, title, due_date, priority FROM tasks WHERE library_id = ? ' + where + ' ' + order + ' LIMIT 5',
+      [libId].concat(args || [])).map((r) => ({
+        id: Number(r.id), title: String(r.title || ''), dueDate: r.due_date || '', priority: Number(r.priority) || 0,
+      }));
+    return ok({
+      overdue: count(OVERDUE_W, [today]),
+      dueToday: count(TODAY_W, [today]),
+      weekNew: count(WEEK_W, [monday.getTime()]),
+      overdueList: top(OVERDUE_W, 'ORDER BY due_date, priority DESC', [today]),
+      dueTodayList: top(TODAY_W, 'ORDER BY (due_time IS NULL), due_time, priority DESC', [today]),
+      weekNewList: top(WEEK_W, 'ORDER BY created_at_ms DESC', [monday.getTime()]),
+      asOf: today,
+    });
+  }));
+
   // ---------- v3.4 REQ#6：任务定时到期提醒（系统联动消息提示） ----------
   //   调度器只依赖 setTimeout（纯 JS，不破「不 require electron / 不 require fs」红线）；
   //   通知出口经 ctx.notify（main.js 注入：系统 Notification + 应用内 app:notice toast）。
@@ -776,11 +813,90 @@ function register(ipcMain, ctx) {
     for (const [id, rec] of reminderTimers) { // 已完成 / 已删除的任务：清在途 timer
       if (!alive.has(id)) { clearTimeout(rec.t); reminderTimers.delete(id); }
     }
-    if (ctx && ctx.diag) ctx.diag('任务提醒排程：' + alive.size + ' 条（24h 窗口）');
+  if (ctx && ctx.diag) ctx.diag('任务提醒排程：' + alive.size + ' 条（24h 窗口）');
+  try { scheduleDueReminders(); } catch (_) {} // V3.5 #16：到期节点提醒随同一次重扫补排
+}
+
+  // ---------- V3.5 #16：临期 / 逾期提醒（D-3 / D-1 / 逾期每日 = Snooze 次日再提醒） ----------
+  //   需求原文的「飞书/Slack webhook」在 Glean 里落成**内置通知**（零外部依赖、零密钥）：
+  //   出口同 ctx.notify（系统 Notification + 应用内 toast）。
+  //   节点口径：到期日前 3 天 / 前 1 天的 09:00 各提一次；逾期后每天 09:00 再提一次 ——
+  //   这就是「Snooze 次日再提醒」的落地：逾期任务在完成 / 改期前天然每天催一次。
+  //   timer 键 'due:<taskId>:<node>'（与 plan_at_ms 的数字键隔离，两张 Map 各管各的）。
+  const DUE_REMIND_HOUR = 9;
+  const dueRemindTimers = new Map();
+  function dueRemindAtMs(dueDateStr, dayOffset) {
+    const d = parseDay(dueDateStr);
+    if (!d) return 0;
+    d.setDate(d.getDate() + dayOffset);
+    d.setHours(DUE_REMIND_HOUR, 0, 0, 0);
+    return d.getTime();
+  }
+  function scheduleDueReminders() {
+    const db = dbOf();
+    if (!db) return;
+    const now = Date.now();
+    const today = dayOf(new Date());
+    let rows = [];
+    try {
+      rows = db.all("SELECT id, title, due_date FROM tasks WHERE state = 'open'"
+        + " AND due_date IS NOT NULL AND due_date <> ''") || [];
+    } catch (e) { rows = []; }
+    const alive = new Set();
+    for (const r of rows) {
+      const id = Number(r.id);
+      const due = String(r.due_date || '');
+      const dueD = parseDay(due);
+      if (!dueD) continue;
+      const nodes = [];
+      const at3 = dueRemindAtMs(due, -3);
+      const at1 = dueRemindAtMs(due, -1);
+      if (at3 > now) nodes.push(['D3', at3, '还有 3 天到期']);
+      if (at1 > now) nodes.push(['D1', at1, '明天到期']);
+      if (due < today) {
+        // 逾期：下一次提醒点 = max(到期日+1, 今天) 的 09:00；今天的点已过就自动落到明天
+        let base = parseDay(due);
+        base.setDate(base.getDate() + 1);
+        const todayD = parseDay(today);
+        if (base < todayD) base = todayD;
+        base.setHours(DUE_REMIND_HOUR, 0, 0, 0);
+        if (base.getTime() > now) nodes.push(['OD', base.getTime(), '已逾期']);
+      }
+      for (const nd of nodes) {
+        const key = 'due:' + id + ':' + nd[0];
+        alive.add(key);
+        const cur = dueRemindTimers.get(key);
+        if (cur && cur.at === nd[1]) continue; // 同一节点同一次不重排
+        if (cur) clearTimeout(cur.t);
+        const at = nd[1];
+        const label = nd[2];
+        const t = setTimeout(() => {
+          dueRemindTimers.delete(key);
+          // 到点瞬间重读：可能已完成 / 删除 / 改期（那时不该再弹）
+          let title = '';
+          try {
+            const live = db.get('SELECT title, state, due_date FROM tasks WHERE id = ?', [id]);
+            if (!live || String(live.state) !== 'open') return;
+            title = String(live.title || '').trim() || '（无标题任务）';
+          } catch (_) { return; }
+          try {
+            if (ctx && typeof ctx.notify === 'function') {
+              ctx.notify('任务到期提醒', '「' + title + '」' + label + '：' + due);
+            }
+          } catch (_) {}
+        }, Math.max(0, at - now));
+        if (typeof t.unref === 'function') t.unref();
+        dueRemindTimers.set(key, { t: t, at: at });
+      }
+    }
+    for (const [key, rec] of dueRemindTimers) { // 已完成 / 已删除：清在途节点
+      if (!alive.has(key)) { clearTimeout(rec.t); dueRemindTimers.delete(key); }
+    }
+    if (ctx && ctx.diag) ctx.diag('临期/逾期提醒排程：' + alive.size + ' 个节点（D-3 / D-1 / 逾期每日）');
   }
   try { scheduleReminders(); } catch (_) {} // 挂载即首扫（dbLayer 已就绪；失败只降级）
 
-  diag('任务工作台数据层已挂载（6 通道：list / save / remove / toggle / defer / stats）');
+  diag('任务工作台数据层已挂载（11 通道：list / save / remove / toggle / defer / stats / batch + milestones 4 条）');
 }
 
 module.exports = {

@@ -7,7 +7,7 @@
  *   B. tasks/index.js：sort/source 口径在主进程 + sources facets + tasks:batch
  *      （三选一 / tx / 快照 / 提醒）+ milestones 4 通道（SQL 聚合进度）
  *   C. main.js：ipcMain.handle 计数恒 33（计划通道全在模块内 register，不动 main.js）
- *   D. preload：5 条逐条显式暴露 + invoke 计数 163
+ *   D. preload：5 条逐条显式暴露 + invoke 计数 164
  *   E. renderer：P 档徽标 / 排序切换 / 日历视图（逾期红点）/ 里程碑段 /
  *      批量整理 / 来源筛选与跳转 / 抽屉挂靠
  *   F. 样式：新类族全 token 零字面色值
@@ -109,8 +109,8 @@ ok(/tasksBatch: \(args\) => ipcRenderer\.invoke\('tasks:batch', args\),/.test(PR
   && /milestonesUpdate: \(args\) => ipcRenderer\.invoke\('milestones:update', args\),/.test(PRE)
   && /milestonesRemove: \(args\) => ipcRenderer\.invoke\('milestones:remove', args\),/.test(PRE),
   'D1 #12/#13 五条通道逐条显式暴露（无通用转发）');
-ok(countOf(PRE, 'ipcRenderer.invoke') === 163,
-  'D2 invoke 计数 163（158 + 本批 5）', 'n=' + countOf(PRE, 'ipcRenderer.invoke'));
+ok(countOf(PRE, 'ipcRenderer.invoke') === 164,
+  'D2 invoke 计数 164（158 + 本批 5）', 'n=' + countOf(PRE, 'ipcRenderer.invoke'));
 
 /* ---------- E. renderer ---------- */
 section('E. renderer：P 档 / 排序 / 日历 / 里程碑 / 批量 / 来源');

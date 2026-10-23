@@ -3,7 +3,7 @@
  *
  * 覆盖（renderer.js / styles.css）：
  *   A 右键入口：sync-image 仍**优先**（行内含本地图 → return 早退）；无图时编辑态 + 有文档 → editor-ai
- *   B showCtxMenu：editor-ai 分支存在、恰 4 项、标签「AI：续写/改写/总结/翻译」、有分组标题
+ *   B showCtxMenu：editor-ai 分支存在、恰 5 项、标签「AI：续写/改写/总结/翻译」、有分组标题
  *   C runCtxAi：mode/currentRel 守卫 → 算区间 → 无选区摆成段落选区 → openAiPane → runAi(act, '')
  *   D 纯逻辑 v215CtxAiRange：选区原样 / 无选区取光标段落 / 空行空文本 from==to（实跑）
  *   E 复用既有动作表：4 个 act 键 === AI_ACTIONS 的键（不新造指令串）
@@ -77,12 +77,12 @@ ok(handlerBody.includes("if (isWritable() && currentRel) {"), 'editor-ai 分支�
 ok(handlerBody.indexOf("if (isWritable() && currentRel) {") > handlerBody.indexOf("if (img) {"), '守卫位于图片分支之后', '');
 
 // ---------- B ----------
-section('B. showCtxMenu 的 editor-ai 分支（恰 4 项）');
+section('B. showCtxMenu 的 editor-ai 分支（恰 5 项）');
 ok(menuBody.includes(AI_BRANCH), 'editor-ai 分支存在', '');
 ok(aiBranch.includes("addCtxGroupLabel('AI 快捷指令')"), '有分组标题「AI 快捷指令」', '');
 ok(aiBranch.includes("'AI：续写'") && aiBranch.includes("'AI：改写'") && aiBranch.includes("'AI：总结'") && aiBranch.includes("'AI：翻译'"),
   '四项标签齐全（AI：续写/改写/总结/翻译）', '');
-ok((aiBranch.match(/addCtxItem\('AI：/g) || []).length === 4, 'AI 分组恰 4 个可点项', 'count=' + (aiBranch.match(/addCtxItem\('AI：/g) || []).length);
+ok((aiBranch.match(/addCtxItem\('AI：/g) || []).length === 5, 'AI 分组恰 5 个可点项', 'count=' + (aiBranch.match(/addCtxItem\('AI：/g) || []).length);
 ok(aiBranch.indexOf("'AI：续写'") < aiBranch.indexOf("'AI：改写'")
   && aiBranch.indexOf("'AI：改写'") < aiBranch.indexOf("'AI：总结'")
   && aiBranch.indexOf("'AI：总结'") < aiBranch.indexOf("'AI：翻译'"), '顺序：续写 → 改写 → 总结 → 翻译', '');
@@ -172,11 +172,11 @@ hasTeeth('无选区取光标段落（非整篇）', (s) => {
   return r.from === 0 && r.to === 7;
 }, R, R.replace('return { from: pr.from, to: pr.to, selected: false };', "return { from: 0, to: String(text || '').length, selected: false };"));
 
-hasTeeth('AI 分组恰 4 项', (s) => {
+hasTeeth('AI 分组恰 5 项', (s) => {
   const mb = sliceBetween(s, MENU, '// sync-image 分支提前 return 用这个收尾');
   const ab = sliceBetween(mb, AI_BRANCH, "} else if (node.kind === 'export') {");
-  return (ab.match(/addCtxItem\('AI：/g) || []).length === 4;
-}, R, R.replace("    addCtxItem('AI：翻译', () => runCtxAi('translate'));\n", ''));
+  return (ab.match(/addCtxItem\('AI：/g) || []).length === 5;
+}, R, R.replace("    // V3.5 #14：文档 → 待办抽取（有选区用选区，无选区用整篇；sourceDocId 自动回写）\n    addCtxItem('AI：提取待办', () => extractTodosFromDoc());\n", ''));
 
 hasTeeth('act 键复用 AI_ACTIONS', (s) => {
   const mb = sliceBetween(s, MENU, '// sync-image 分支提前 return 用这个收尾');

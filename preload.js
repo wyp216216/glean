@@ -117,6 +117,8 @@ contextBridge.exposeInMainWorld('api', {
   tasksStats: (args) => ipcRenderer.invoke('tasks:stats', args),
   // V3.5 #13：批量操作（done / deferDays / remove 三选一，一个事务）
   tasksBatch: (args) => ipcRenderer.invoke('tasks:batch', args),
+  // V3.5 #15：每日简报（逾期 / 今日到期 / 本周新增 + 各前 5 条明细）
+  tasksBrief: (args) => ipcRenderer.invoke('tasks:brief', args),
   // V3.5 #12：里程碑（月度目标拆解；进度由主进程 SQL 聚合）
   milestonesList: (args) => ipcRenderer.invoke('milestones:list', args),
   milestonesCreate: (args) => ipcRenderer.invoke('milestones:create', args),

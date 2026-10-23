@@ -165,7 +165,7 @@ section('B. 模块 tasks/index.js：5 通道 / ctx.db 注入 / 错误码 / 零 r
 // ==========================================================================
 const MOD = readSrc('tasks/index.js');
 const MODC = stripJs(MOD);
-const CHANNELS = ['tasks:list', 'tasks:save', 'tasks:remove', 'tasks:toggle', 'tasks:defer', 'tasks:stats', 'tasks:batch', 'milestones:list', 'milestones:create', 'milestones:update', 'milestones:remove'];
+const CHANNELS = ['tasks:list', 'tasks:save', 'tasks:remove', 'tasks:toggle', 'tasks:defer', 'tasks:stats', 'tasks:batch', 'milestones:list', 'milestones:create', 'milestones:update', 'milestones:remove', 'tasks:brief'];
 ok(MODC.length > 500, 'B0 tasks/index.js 存在且非空（注释已剥，只看活代码）', 'len=' + MODC.length);
 ok(/function register\(ipcMain, ctx\)/.test(MODC), 'B1 导出 register(ipcMain, ctx) 范式（与 cards/index.js 同款）');
 {
@@ -210,9 +210,9 @@ ok(/require\('\.\/tasks\/index'\)\.register\(ipcMain, \{ activeLib, findLib, dia
   const n = (MAINH.match(/ipcMain\.handle\(/g) || []).length;
   ok(n === 33, 'C2 \u2605\u2605 main.js ipcMain.handle 计数仍 33（tasks 走模块内注册，一条都没多加）', 'n=' + n);
 }
-ok(MainDiagOk(), 'C3 main.js 的 diag 串写「tasks 模块已挂载（11 通道…」（v3.5 #12 #13）', MainDiagExtra());
+ok(MainDiagOk(), 'C3 main.js 的 diag 串写「tasks 模块已挂载（12 通道…」（v3.5 #12 #13 #15）', MainDiagExtra());
 function MainDiagOk() {
-  return /tasks 模块已挂载（11 通道/.test(MAIN);
+  return /tasks 模块已挂载（12 通道/.test(MAIN);
 }
 function MainDiagExtra() { return '6 通道 = 模块内 handle 计数'; }
 ok((PKG.build && Array.isArray(PKG.build.files) ? PKG.build.files : []).indexOf('tasks/**') >= 0,
@@ -322,7 +322,7 @@ try {
   const fakeIpc = { handle: (name, fn) => { handlers[name] = fn; } };
   const mod = require('./tasks/index');
   mod.register(fakeIpc, { activeLib: () => ({ id: 'lib-test' }), findLib: () => null, diag: () => {}, db: dbLayer });
-  ok(Object.keys(handlers).length === 11, 'E4 注册期捕获到 11 个 handler（键名 = 通道名；v3.5 #7 + #12 #13）', Object.keys(handlers).join(','));
+  ok(Object.keys(handlers).length === 12, 'E4 注册期捕获到 12 个 handler（键名 = 通道名；v3.5 #7 #12 #13 #15）', Object.keys(handlers).join(','));
   const call = (ch, args) => handlers[ch]({}, args);
 
   // E5 验收标准：空库 tasks:list 真跑返回空数组
@@ -783,9 +783,9 @@ hasTeeth('B8 变异：把 stats 的 GROUP BY 删掉 → 聚合退回渲染层算
 hasTeeth('C1 变异：删掉 main.js 的 tasks 挂载 → 通道注册不上（渲染层全部 reject）',
   (s) => /require\('\.\/tasks\/index'\)\.register\(ipcMain,/.test(stripJs(s)),
   MAIN, repAll(MAIN, "require('./tasks/index').register(ipcMain, { activeLib, findLib, diag, db: dbLayer,", ''));
-hasTeeth('C3 变异：diag 串写 10 通道 → 与模块活代码计数（11）脱节（_check_v219_diag §A 会红）',
-  (s) => /tasks 模块已挂载（11 通道/.test(s),
-  MAIN, repAll(MAIN, 'tasks 模块已挂载（11 通道', 'tasks 模块已挂载（10 通道'));
+hasTeeth('C3 变异：diag 串写 11 通道 → 与模块活代码计数（12）脱节（_check_v219_diag §A 会红）',
+  (s) => /tasks 模块已挂载（12 通道/.test(s),
+  MAIN, repAll(MAIN, 'tasks 模块已挂载（12 通道', 'tasks 模块已挂载（11 通道'));
 hasTeeth('C4 变异：build.files 去掉 tasks/** → 打包后模块缺失、运行期静默降级',
   (s) => { try { return (JSON.parse(s).build.files || []).indexOf('tasks/**') >= 0; } catch (_) { return false; } },
   fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'),
@@ -970,8 +970,8 @@ hasTeeth('H4 变异：把挂载挪回侧栏 #todo-pane → 窄栏竖摞回归（
     && s.indexOf('todoPaneEl.appendChild(taskAnalysisEl())') < 0,
   REN, repAll(REN, "if (type === 'todo') overviewEl.appendChild(taskAnalysisEl());",
     'todoPaneEl.appendChild(taskAnalysisEl());'));
-ok(/renderTaskAnalysis\(\);/.test(RENC) && /if \(type === 'todo'\) renderTaskAnalysis\(\);/.test(RENC),
-  'H4b ★★ 改判：两个挂载/重绘时机都立即取数（ovBuildSkeleton 挂上即取 + paintTodo 切档重绘即取）');
+ok(/renderTaskAnalysis\(\);/.test(RENC) && /if \(type === 'todo'\) \{ renderTaskAnalysis\(\); renderTaskBrief\(\); \}/.test(RENC),
+  'H4b ★★ 改判：两个挂载/重绘时机都立即取数（ovBuildSkeleton 挂上即取 + paintTodo 切档重绘即取；v3.5 #15 起挂载点同排简报取数）');
 ok(/\['s', '优势', 'Strengths'\]/.test(RENC) && /\['w', '劣势', 'Weaknesses'\]/.test(RENC)
   && /\['o', '机会', 'Opportunities'\]/.test(RENC) && /\['t', '威胁', 'Threats'\]/.test(RENC),
   'H5 ★★ SWOT 四格齐（优势/劣势/机会/威胁，中英对照）');
