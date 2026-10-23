@@ -5698,7 +5698,9 @@ body[data-theme='mo'] {
    ================================================================== */
 .brand {
   flex: none;
-  font-size: 13px;
+  /* V3.6 批3 整改（小沈 §3 修3）：13px → var(--fs-title)（15px），对齐设计风格方案 §2.3 声明。
+     真机探针 _probe_v36_brand.sh 8/8 全绿：无横向溢出 / 垂直容内 / 不压红绿灯与徽标 / 顶栏高度 Δ0。 */
+  font-size: var(--fs-title);
   font-weight: 600;
   letter-spacing: 0.5px;
   color: var(--text);

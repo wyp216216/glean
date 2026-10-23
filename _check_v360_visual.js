@@ -81,6 +81,10 @@ ok(/--tl-close:\s*#FF5F57;/.test(TOKNC) && /--tl-min:\s*#FEBC2E;/.test(TOKNC)
   ok(litLines.length > 0 && litLines.every((l) => /--tl-(close|min|max|glyph)\s*:/.test(l)),
     'A8 ★ 令牌块字面色仅限 --tl-* 四行（其余全走 var()）', 'n=' + litLines.length);
 }
+ok(/\.brand \{[^}]*font-size:\s*var\(--fs-title\)/.test(S) && !/\.brand \{[^}]*font-size:\s*13px/.test(S),
+  'A9 ★ .brand 字号消费 --fs-title（设计 §2.3 声明；V3.6 批3 修3 起禁字面 13px，真机探针 _probe_v36_brand.sh 验过不溢出）');
+hasTeeth('A9 brand 字阶', (src) => /\.brand \{[^}]*font-size:\s*var\(--fs-title\)/.test(cssNC(src)),
+  S, S.replace('font-size: var(--fs-title);\n  font-weight: 600;', 'font-size: 13px;\n  font-weight: 600;'));
 hasTeeth('A2 间距阶', (src) => /--sp-5:\s*24px;/.test(cssNC(src)),
   S, S.replace('--sp-5: 24px;', '--sp-5: 20px;'));
 hasTeeth('A7 红绿灯令牌', (src) => {
