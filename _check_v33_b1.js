@@ -104,10 +104,10 @@ ok(/CREATE TABLE IF NOT EXISTS tasks \(/.test(SQL3C),
   'A1 \u2605 tasks 表用 CREATE TABLE IF NOT EXISTS（迁移可重入：重复 open 不会炸）');
 // 列齐：从建表语句里解析列名再逐列比对（不是只搜字符串 —— 少了逗号或写错列名都要红）
 //   ★ 规格 §二 SQL 块是 15 列（§五 的「13 列」与之不一致，以可执行 SQL 块为准，见文件头）。
-//   ★ V3.5 #6：0003 仍 15 列；新列走 0004 的 ALTER（A2b 单独钉），PRAGMA 实表 17 列（E3）。
+//   ★ V3.5 #6：0003 仍 15 列；新列走 0004/0006 的 ALTER（A2b 单独钉），PRAGMA 实表 18 列（E3）。
 const BASE_COLS = ['id', 'library_id', 'title', 'note', 'state', 'due_date', 'due_time',
   'plan_at_ms', 'recurrence', 'priority', 'tags', 'source', 'created_at_ms', 'updated_at_ms', 'done_at_ms'];
-const EXPECT_COLS = BASE_COLS.concat(['source_doc_id', 'assignee']);
+const EXPECT_COLS = BASE_COLS.concat(['source_doc_id', 'assignee', 'milestone_id']);
 function taskCols(sql) {
   const i = sql.indexOf('CREATE TABLE IF NOT EXISTS tasks (');
   if (i < 0) return [];
@@ -165,7 +165,7 @@ section('B. 模块 tasks/index.js：5 通道 / ctx.db 注入 / 错误码 / 零 r
 // ==========================================================================
 const MOD = readSrc('tasks/index.js');
 const MODC = stripJs(MOD);
-const CHANNELS = ['tasks:list', 'tasks:save', 'tasks:remove', 'tasks:toggle', 'tasks:defer', 'tasks:stats'];
+const CHANNELS = ['tasks:list', 'tasks:save', 'tasks:remove', 'tasks:toggle', 'tasks:defer', 'tasks:stats', 'tasks:batch', 'milestones:list', 'milestones:create', 'milestones:update', 'milestones:remove'];
 ok(MODC.length > 500, 'B0 tasks/index.js 存在且非空（注释已剥，只看活代码）', 'len=' + MODC.length);
 ok(/function register\(ipcMain, ctx\)/.test(MODC), 'B1 导出 register(ipcMain, ctx) 范式（与 cards/index.js 同款）');
 {
@@ -210,9 +210,9 @@ ok(/require\('\.\/tasks\/index'\)\.register\(ipcMain, \{ activeLib, findLib, dia
   const n = (MAINH.match(/ipcMain\.handle\(/g) || []).length;
   ok(n === 33, 'C2 \u2605\u2605 main.js ipcMain.handle 计数仍 33（tasks 走模块内注册，一条都没多加）', 'n=' + n);
 }
-ok(MainDiagOk(), 'C3 main.js 的 diag 串写「tasks 模块已挂载（6 通道…」（v3.5 #7 + defer）', MainDiagExtra());
+ok(MainDiagOk(), 'C3 main.js 的 diag 串写「tasks 模块已挂载（11 通道…」（v3.5 #12 #13）', MainDiagExtra());
 function MainDiagOk() {
-  return /tasks 模块已挂载（6 通道/.test(MAIN);
+  return /tasks 模块已挂载（11 通道/.test(MAIN);
 }
 function MainDiagExtra() { return '6 通道 = 模块内 handle 计数'; }
 ok((PKG.build && Array.isArray(PKG.build.files) ? PKG.build.files : []).indexOf('tasks/**') >= 0,
@@ -284,7 +284,7 @@ try {
   ok(!!inst && dbLayer.isAvailable() === true, 'E1 临时库 openDb 成功（os.tmpdir，不碰仓库/用户库）');
   // ★ V3.5 摘录批再重基线 4 → 5：加 0005_excerpt_v350（excerpts / collections）。
   //   判据不变：「恰好等于最新迁移号」。
-  ok(dbLayer.getStatus().schemaVersion === 5,
+  ok(dbLayer.getStatus().schemaVersion === 6,
     'E2 \u2605\u2605 db.js **自动发现并执行**了最新迁移（+0005_excerpt_v350，schemaVersion = 5）',
     'v=' + (dbLayer.getStatus() && dbLayer.getStatus().schemaVersion));
   const cols = dbLayer.all('PRAGMA table_info(tasks)').map((c) => c.name);
@@ -322,7 +322,7 @@ try {
   const fakeIpc = { handle: (name, fn) => { handlers[name] = fn; } };
   const mod = require('./tasks/index');
   mod.register(fakeIpc, { activeLib: () => ({ id: 'lib-test' }), findLib: () => null, diag: () => {}, db: dbLayer });
-  ok(Object.keys(handlers).length === 6, 'E4 注册期捕获到 6 个 handler（键名 = 通道名；v3.5 #7 + defer）', Object.keys(handlers).join(','));
+  ok(Object.keys(handlers).length === 11, 'E4 注册期捕获到 11 个 handler（键名 = 通道名；v3.5 #7 + #12 #13）', Object.keys(handlers).join(','));
   const call = (ch, args) => handlers[ch]({}, args);
 
   // E5 验收标准：空库 tasks:list 真跑返回空数组
@@ -647,8 +647,8 @@ try {
   ]]), 'tasks:toggle', { libraryId: 'lib-test', id: rS2Target.data.id });
   // ③ E14f：source 回到「原样入库」（★ v3.5 #6 起锚跟 INSERT 新列序走）
   const mutSave = await runMutant(mutOf([[
-    "        normSource(a && a.source), sourceDocId || null, assignee || null, now, now]);",
-    "        String((a && a.source) || 'manual'), sourceDocId || null, assignee || null, now, now]);",
+    "        normSource(a && a.source), sourceDocId || null, assignee || null,\n        milestoneId === undefined ? null : milestoneId, now, now]);",
+    "        String((a && a.source) || 'manual'), sourceDocId || null, assignee || null,\n        milestoneId === undefined ? null : milestoneId, now, now]);",
   ]]), 'tasks:save', { libraryId: 'lib-test', title: 'S1 变异靶', dueDate: '2026-10-21', source: '../../etc/passwd' });
   const mutSaveRow = mutSave && mutSave.ok ? dbLayer.get('SELECT source FROM tasks WHERE id = ?', [mutSave.data.id]) : null;
   // ④ E14g：planAtMs 回到 Number() 口径 + priority 的 null 不再回落默认
@@ -783,9 +783,9 @@ hasTeeth('B8 变异：把 stats 的 GROUP BY 删掉 → 聚合退回渲染层算
 hasTeeth('C1 变异：删掉 main.js 的 tasks 挂载 → 通道注册不上（渲染层全部 reject）',
   (s) => /require\('\.\/tasks\/index'\)\.register\(ipcMain,/.test(stripJs(s)),
   MAIN, repAll(MAIN, "require('./tasks/index').register(ipcMain, { activeLib, findLib, diag, db: dbLayer,", ''));
-hasTeeth('C3 变异：diag 串写 5 通道 → 与模块活代码计数（6）脱节（_check_v219_diag §A 会红）',
-  (s) => /tasks 模块已挂载（6 通道/.test(s),
-  MAIN, repAll(MAIN, 'tasks 模块已挂载（6 通道', 'tasks 模块已挂载（5 通道'));
+hasTeeth('C3 变异：diag 串写 10 通道 → 与模块活代码计数（11）脱节（_check_v219_diag §A 会红）',
+  (s) => /tasks 模块已挂载（11 通道/.test(s),
+  MAIN, repAll(MAIN, 'tasks 模块已挂载（11 通道', 'tasks 模块已挂载（10 通道'));
 hasTeeth('C4 变异：build.files 去掉 tasks/** → 打包后模块缺失、运行期静默降级',
   (s) => { try { return (JSON.parse(s).build.files || []).indexOf('tasks/**') >= 0; } catch (_) { return false; } },
   fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'),

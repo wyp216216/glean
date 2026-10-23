@@ -177,7 +177,9 @@ function rowToTask(r) {
     libraryId: r.library_id,
     title: r.title,
     note: r.note == null ? '' : r.note,
-    state: r.state === 'done' ? 'done' : 'open',
+    // V3.5 计划批修正：三态原样透传（此前折叠成 done/open，cancelled 传到渲染层就丢，
+    //   列表取消态样式与日历逾期口径全被打破 —— 取消的任务不该被算成「未完成逾期」）
+    state: r.state === 'done' ? 'done' : (r.state === 'cancelled' ? 'cancelled' : 'open'),
     dueDate: r.due_date || '',
     dueTime: r.due_time || '',
     planAtMs: r.plan_at_ms == null ? null : Number(r.plan_at_ms),
@@ -187,6 +189,7 @@ function rowToTask(r) {
     source: r.source || 'manual',
     // V3.5 #6：来源文档（库内 rel，渲染层「跳转原文档」用）+ 指派人（空串 = 未指派）
     sourceDocId: r.source_doc_id == null ? '' : String(r.source_doc_id),
+    milestoneId: r.milestone_id == null ? null : Number(r.milestone_id),
     assignee: r.assignee == null ? '' : String(r.assignee),
     createdAtMs: Number(r.created_at_ms) || 0,
     updatedAtMs: Number(r.updated_at_ms) || 0,
@@ -229,9 +232,14 @@ function register(ipcMain, ctx) {
     const anchor = normAnchor(a && a.anchor);
     const st = STATES.indexOf(String((a && a.state) || '')) >= 0 ? String(a.state) : '';
     const win = windowOf(scope, anchor);
+    // V3.5 #10：排序口径二选一（due=截止时间主序[默认，原行为] / priority=优先级高者先）；
+    //   #13：source（来源文档 rel）筛选——口径在主进程，渲染层不自己 filter。
+    const sort = String((a && a.sort) || '') === 'priority' ? 'priority' : 'due';
+    const source = String((a && a.source) == null ? '' : a.source).trim().slice(0, 512);
 
     const where = ['library_id = ?'];
     const args = [libId];
+    if (source) { where.push('source_doc_id = ?'); args.push(source); }
     if (win) {
       // 无 due_date 的任务不属于任何自然日档（只在 scope='all' 里出现）
       where.push('due_date IS NOT NULL', 'due_date >= ?', 'due_date <= ?');
@@ -239,9 +247,12 @@ function register(ipcMain, ctx) {
     }
     const whereSql = where.join(' AND ');
     // 排序口径（日档主序）：到期日 → 到期时刻（未定时排当日末尾）→ 优先级高者先 → 建得早者先
+    // #10 排序切换：priority 档 = 优先级主序（高者先）→ 截止日次序；due 档保持原口径
+    const orderSql = sort === 'priority'
+      ? ' ORDER BY priority DESC, (due_date IS NULL), due_date, (due_time IS NULL), due_time, created_at_ms'
+      : ' ORDER BY (due_date IS NULL), due_date, (due_time IS NULL), due_time, priority DESC, created_at_ms';
     const rows = db.all(
-      'SELECT * FROM tasks WHERE ' + whereSql + (st ? ' AND state = ?' : '')
-      + ' ORDER BY (due_date IS NULL), due_date, (due_time IS NULL), due_time, priority DESC, created_at_ms',
+      'SELECT * FROM tasks WHERE ' + whereSql + (st ? ' AND state = ?' : '') + orderSql,
       st ? args.concat([st]) : args);
     // V3.5 #6：计数口径三分 —— open 只认 state='open'（cancelled 不再混进「未完成」，
     //   否则取消的任务永远挂在「2 未完成」里，用户取消了也清不掉）。
@@ -253,6 +264,12 @@ function register(ipcMain, ctx) {
     return ok({
       items: rows.map(rowToTask),
       counts: { open: Number(agg.open) || 0, done: Number(agg.done) || 0 },
+      // V3.5 #13：来源文档 facets（全库 DISTINCT，**不受本请求 source 筛选影响**——
+      //   否则筛上某文档后下拉里只剩它自己，再也筛不回来）。渲染层只画不查库。
+      sources: db.all(
+        "SELECT DISTINCT source_doc_id FROM tasks WHERE library_id = ? "
+        + "AND source_doc_id IS NOT NULL AND source_doc_id <> '' ORDER BY source_doc_id", [libId])
+        .map((r) => String(r.source_doc_id)),
     });
   }));
 
@@ -285,11 +302,22 @@ function register(ipcMain, ctx) {
     //   空串/缺省 = 清空。截断到 512 字符防脏数据（路径不该那么长，超了说明调用方拼错了）。
     const sourceDocId = String((a && a.sourceDocId) == null ? '' : a.sourceDocId).trim().slice(0, 512);
     const assignee = String((a && a.assignee) == null ? '' : a.assignee).trim().slice(0, 64);
+    // V3.5 #12：里程碑挂靠（null/undefined 语义区分：undefined=不改，null=摘下）
+    let milestoneId;
+    if (a && a.milestoneId !== undefined) {
+      if (a.milestoneId == null) milestoneId = null;
+      else {
+        milestoneId = Number(a.milestoneId);
+        if (!Number.isFinite(milestoneId)) return fail(E.PARAM, 'milestoneId 必须是数字');
+        const m = db.get('SELECT id FROM milestones WHERE id = ? AND library_id = ?', [milestoneId, libId]);
+        if (!m) return fail(E.NOT_FOUND, '里程碑不存在');
+      }
+    }
     const now = Date.now();
     const id = Number(a && a.id) || 0;
 
     if (id) {
-      const cur = db.get('SELECT id, state, done_at_ms FROM tasks WHERE id = ? AND library_id = ?', [id, libId]);
+      const cur = db.get('SELECT id, state, done_at_ms, milestone_id FROM tasks WHERE id = ? AND library_id = ?', [id, libId]);
       if (!cur) return fail(E.NOT_FOUND, '任务不存在');
       // state 语义与 toggle 对齐：改成 done 落完成时刻；改成 open / cancelled 清掉
       //   （「取消的任务还挂着完成时刻」会让按期完成数虚增）。不给 state = 维持原状。
@@ -303,10 +331,12 @@ function register(ipcMain, ctx) {
       db.tx(() => {
         db.run(
           'UPDATE tasks SET title=?, note=?, due_date=?, due_time=?, plan_at_ms=?, recurrence=?, '
-          + 'priority=?, tags=?, source_doc_id=?, assignee=?, state=?, done_at_ms=?, updated_at_ms=? '
-          + 'WHERE id=? AND library_id=?',
+          + 'priority=?, tags=?, source_doc_id=?, assignee=?, state=?, done_at_ms=?, updated_at_ms=?, '
+          + 'milestone_id=? WHERE id=? AND library_id=?',
           [title, note, dueDate, dueTime, planAtMs, recurrence, priority, tags,
-            sourceDocId, assignee, nextState, nextDoneAt, now, id, libId]);
+            sourceDocId, assignee, nextState, nextDoneAt, now,
+            milestoneId === undefined ? (cur.milestone_id == null ? null : Number(cur.milestone_id)) : milestoneId,
+            id, libId]);
         if (nextState !== String(cur.state)) snapshotToday(db, libId, diag); // 状态动了 → 当天快照跟一次
       });
     diag('更新任务 id=' + id + ' title=' + title);
@@ -315,10 +345,11 @@ function register(ipcMain, ctx) {
     }
     db.run(
       'INSERT INTO tasks(library_id, title, note, state, due_date, due_time, plan_at_ms, recurrence, '
-      + 'priority, tags, source, source_doc_id, assignee, created_at_ms, updated_at_ms) '
-      + 'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      + 'priority, tags, source, source_doc_id, assignee, milestone_id, created_at_ms, updated_at_ms) '
+      + 'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
       [libId, title, note, saveState || 'open', dueDate, dueTime, planAtMs, recurrence, priority, tags,
-        normSource(a && a.source), sourceDocId || null, assignee || null, now, now]);
+        normSource(a && a.source), sourceDocId || null, assignee || null,
+        milestoneId === undefined ? null : milestoneId, now, now]);
     const nid = db.get('SELECT last_insert_rowid() AS id');
     const newId = nid ? Number(nid.id) : 0;
     diag('新建任务 id=' + newId + ' title=' + title);
@@ -406,6 +437,121 @@ function register(ipcMain, ctx) {
   const STALE_DAYS = 14;
   const GAP_LIST_MAX = 10;
   const PLAN_CLUSTER_MIN = 3;
+
+  // ---- V3.5 #13：批量操作（多选完成 / 延期 / 删除），一个事务 ----
+  //   完成走与 toggle 同口径（state + done_at_ms + 快照）；延期复用 defer 的日期算法；
+  //   删除为硬删（与 tasks:remove 同口径）。三条动作一次调用只执行一种（防误传组合）。
+  ipcMain.handle('tasks:batch', (_e, a) => guard(async () => {
+    const db = dbOf();
+    if (!db) return fail(E.NO_DB, '数据库未就绪');
+    const libId = libIdOf(a && a.libraryId);
+    if (!libId) return fail(E.PARAM, '缺少库 ID');
+    const ids = Array.isArray(a && a.ids) ? a.ids.map(Number).filter((n) => Number.isFinite(n) && n > 0) : [];
+    if (!ids.length) return fail(E.PARAM, '缺少 ids');
+    if (ids.length > 500) return fail(E.PARAM, '一次最多 500 条');
+    const done = !!(a && a.done);
+    const deferDays = Number(a && a.deferDays) || 0;
+    const remove = !!(a && a.remove);
+    const acts = [done, deferDays !== 0, remove].filter(Boolean).length;
+    if (acts !== 1) return fail(E.PARAM, 'done / deferDays / remove 三选一');
+    const now = Date.now();
+    let n = 0;
+    db.tx(() => {
+      for (const id of ids) {
+        const cur = db.get('SELECT id, state, due_date FROM tasks WHERE id = ? AND library_id = ?', [id, libId]);
+        if (!cur) continue;
+        if (remove) { n += db.run('DELETE FROM tasks WHERE id = ? AND library_id = ?', [id, libId]).changes; continue; }
+        if (done) {
+          if (String(cur.state) !== 'done') {
+            db.run("UPDATE tasks SET state='done', done_at_ms=?, updated_at_ms=? WHERE id=? AND library_id=?",
+              [now, now, id, libId]);
+            snapshotToday(db, libId, diag);
+          }
+          n += 1;
+          continue;
+        }
+        // deferDays（正数顺延；0 已在 acts 检查排除）
+        const base = parseDay(cur.due_date) || parseDay(dayOf(new Date()));
+        if (base) {
+          base.setDate(base.getDate() + deferDays);
+          db.run('UPDATE tasks SET due_date=?, updated_at_ms=? WHERE id=? AND library_id=?',
+            [dayOf(base), now, id, libId]);
+        }
+        n += 1;
+      }
+    });
+    if (n) scheduleReminders();
+    return ok({ n: n });
+  }));
+
+  // ---- V3.5 #12：里程碑（月度目标拆解，进度自动从下属任务汇总） ----
+  //   list 出参带每条的 done/total（SQL 聚合：done = state='done'；total 不含 cancelled）
+  ipcMain.handle('milestones:list', (_e, a) => guard(async () => {
+    const db = dbOf();
+    if (!db) return fail(E.NO_DB, '数据库未就绪');
+    const libId = libIdOf(a && a.libraryId);
+    if (!libId) return fail(E.PARAM, '缺少库 ID');
+    const rows = db.all(
+      "SELECT m.id, m.title, m.due_date, m.created_at_ms, "
+      + "COUNT(t.id) AS total, "
+      + "SUM(CASE WHEN t.state = 'done' THEN 1 ELSE 0 END) AS done "
+      + 'FROM milestones m LEFT JOIN tasks t ON t.milestone_id = m.id AND t.state <> \'cancelled\' '
+      + 'WHERE m.library_id = ? GROUP BY m.id ORDER BY m.created_at_ms', [libId]);
+    return ok({
+      items: rows.map((r) => ({
+        id: Number(r.id), title: String(r.title || ''), dueDate: r.due_date || '',
+        total: Number(r.total) || 0, done: Number(r.done) || 0,
+        createdAtMs: Number(r.created_at_ms) || 0,
+      })),
+    });
+  }));
+
+  ipcMain.handle('milestones:create', (_e, a) => guard(async () => {
+    const db = dbOf();
+    if (!db) return fail(E.NO_DB, '数据库未就绪');
+    const libId = libIdOf(a && a.libraryId);
+    if (!libId) return fail(E.PARAM, '缺少库 ID');
+    const title = String((a && a.title) == null ? '' : a.title).trim().slice(0, 120);
+    if (!title) return fail(E.PARAM, '里程碑名不能为空');
+    const dueDate = normDueDate(a && a.dueDate);
+    if (dueDate === false) return fail(E.PARAM, 'dueDate 必须是 YYYY-MM-DD');
+    const r = db.run('INSERT INTO milestones (library_id, title, due_date, created_at_ms) VALUES (?, ?, ?, ?)',
+      [libId, title, dueDate, Date.now()]);
+    return ok({ id: Number(r.lastInsertRowid) });
+  }));
+
+  ipcMain.handle('milestones:update', (_e, a) => guard(async () => {
+    const db = dbOf();
+    if (!db) return fail(E.NO_DB, '数据库未就绪');
+    const libId = libIdOf(a && a.libraryId);
+    if (!libId) return fail(E.PARAM, '缺少库 ID');
+    const id = Number(a && a.id) || 0;
+    if (!id) return fail(E.PARAM, '缺少 id');
+    const cur = db.get('SELECT * FROM milestones WHERE id = ? AND library_id = ?', [id, libId]);
+    if (!cur) return fail(E.NOT_FOUND, '里程碑不存在');
+    const title = a && a.title != null ? String(a.title).trim().slice(0, 120) : cur.title;
+    if (!title) return fail(E.PARAM, '里程碑名不能为空');
+    const dueDate = a && a.dueDate !== undefined ? normDueDate(a.dueDate) : cur.due_date;
+    if (dueDate === false) return fail(E.PARAM, 'dueDate 必须是 YYYY-MM-DD');
+    db.run('UPDATE milestones SET title = ?, due_date = ? WHERE id = ? AND library_id = ?',
+      [title, dueDate, id, libId]);
+    return ok({ id: id });
+  }));
+
+  ipcMain.handle('milestones:remove', (_e, a) => guard(async () => {
+    const db = dbOf();
+    if (!db) return fail(E.NO_DB, '数据库未就绪');
+    const libId = libIdOf(a && a.libraryId);
+    if (!libId) return fail(E.PARAM, '缺少库 ID');
+    const id = Number(a && a.id) || 0;
+    if (!id) return fail(E.PARAM, '缺少 id');
+    const cur = db.get('SELECT id FROM milestones WHERE id = ? AND library_id = ?', [id, libId]);
+    if (!cur) return fail(E.NOT_FOUND, '里程碑不存在');
+    // 删里程碑不删任务：milestone_id 由外键 ON DELETE SET NULL 置空（0006 表结构红线）
+    db.run('DELETE FROM milestones WHERE id = ? AND library_id = ?', [id, libId]);
+    return ok({ removed: 1 });
+  }));
+
   ipcMain.handle('tasks:stats', (_e, a) => guard(async () => {
     const db = dbOf();
     if (!db) return fail(E.NO_DB, '数据库未就绪');

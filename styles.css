@@ -5223,6 +5223,221 @@ body[data-mindmap-dual='on'] #mindmap {
   .task-lower { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
+/* ==================================================================
+   V3.5 #10~#13 计划视图：P 档徽标 / 工具行 / 日历视图 / 里程碑 / 批量整理
+   全 token 零字面色值；同选择器追加（不动上面逐字钉住的块）
+   ================================================================== */
+/* #10：P0/P1/P2 三字符徽标比原数字圆标宽 —— 另起同选择器追加，不改原块 */
+.task-pri { width: 28px; border-radius: 9px; font-weight: 600; }
+/* #13：来源文档名（点击直达原文档） */
+.task-src {
+  flex: none;
+  max-width: 130px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+}
+/* 工具行：视图 + 排序 + 来源筛选 + 整理 */
+.task-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 4px 0; }
+.task-view-chips, .task-sort-chips { display: flex; gap: 4px; }
+.task-src-filter {
+  max-width: 180px;
+  padding: 3px 6px;
+  font-size: 11px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.task-src-filter:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.task-batch-toggle {
+  padding: 3px 10px;
+  font-size: 11px;
+  color: var(--text-dim);
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  cursor: pointer;
+  transition: border-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
+}
+.task-batch-toggle:hover { border-color: var(--accent); color: var(--accent); }
+.task-batch-toggle.active { color: var(--on-accent); background: var(--accent); border-color: var(--accent); }
+.task-batch-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* 批量条（仅整理模式） */
+.task-batch-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 10px;
+  margin-bottom: 6px;
+  font-size: 12px;
+  background: var(--bg);
+  border: 1px dashed var(--accent);
+  border-radius: 8px;
+}
+.task-batch-count { color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.task-batch-bar button { cursor: pointer; }
+.task-batch-do, .task-batch-defer {
+  padding: 3px 10px;
+  font-size: 11px;
+  color: var(--text);
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  transition: border-color var(--motion-fast) var(--ease-out);
+}
+.task-batch-do:hover, .task-batch-defer:hover { border-color: var(--accent); color: var(--accent); }
+.task-batch-do:disabled { opacity: 0.45; cursor: default; }
+.task-batch-remove { color: var(--danger); }
+/* 整理模式：行首勾选框 + 选中态 */
+.task-batch-check { display: none; }
+.task-batch-on .task-batch-check {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  font-size: 12px;
+  color: var(--on-accent);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+.task-batch-on .todo-item.batched .task-batch-check { background: var(--accent); border-color: var(--accent); }
+.task-batch-on .todo-item.batched { background: color-mix(in srgb, var(--accent) 8%, var(--bg)); }
+/* #11 日历视图：月历铺 dueDate，逾期红点 */
+.task-calendar {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+  padding: 8px 0;
+}
+.task-cal-head { display: contents; }
+.task-cal-dow {
+  padding: 2px 4px;
+  font-size: 11px;
+  text-align: center;
+  color: var(--text-dim);
+}
+.task-cal-cell {
+  position: relative;
+  min-height: 54px;
+  padding: 4px 6px;
+  font-size: 11px;
+  text-align: left;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  cursor: pointer;
+  transition: border-color var(--motion-fast) var(--ease-out), background-color var(--motion-fast) var(--ease-out);
+}
+.task-cal-cell:hover { border-color: var(--accent); }
+.task-cal-cell:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.task-cal-cell.dim { opacity: 0.45; }
+.task-cal-cell.today { border-color: var(--accent); }
+.task-cal-cell.is-overdue { border-color: var(--danger); }
+.task-cal-num { color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.task-cal-cell.today .task-cal-num { color: var(--accent); font-weight: 600; }
+.task-cal-count {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  font-size: 10px;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+.task-cal-dot {
+  position: absolute;
+  right: 7px;
+  bottom: 7px;
+  width: 6px;
+  height: 6px;
+  background: var(--danger);
+  border-radius: 50%;
+}
+/* #12 里程碑段 */
+.task-milestones {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 2px 6px;
+  border-top: 1px solid var(--line);
+}
+.task-ms-head { display: flex; align-items: center; gap: 8px; }
+.task-ms-head b { font-size: 13px; }
+.task-ms-head > span { font-size: 11px; color: var(--text-dim); }
+.task-ms-add { margin-left: auto; font-size: 12px; }
+.task-ms-form { display: flex; flex-wrap: wrap; gap: 6px; }
+.task-ms-form.hidden { display: none; }
+.task-ms-title-in {
+  flex: 1;
+  min-width: 180px;
+  padding: 5px 8px;
+  font-size: 12px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.task-ms-title-in:focus-visible, .task-ms-due-in:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.task-ms-due-in {
+  padding: 5px 8px;
+  font-size: 12px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.task-ms-ok {
+  padding: 5px 12px;
+  font-size: 12px;
+  color: var(--on-accent);
+  background: var(--accent);
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.task-ms-list { display: flex; flex-direction: column; gap: 6px; }
+.task-ms-row {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 10px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.task-ms-main { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.task-ms-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-ms-due { flex: none; font-size: 11px; color: var(--text-dim); }
+.task-ms-rate { margin-left: auto; flex: none; font-size: 11px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.task-ms-track { height: 4px; overflow: hidden; background: var(--line); border-radius: 2px; }
+.task-ms-fill {
+  height: 100%;
+  background: var(--accent);
+  border-radius: 2px;
+  transition: width var(--motion-fast) var(--ease-out);
+}
+.task-ms-fill.all-done { background: color-mix(in srgb, var(--accent) 55%, var(--bg)); }
+.task-ms-del {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  font-size: 11px;
+  color: var(--text-dim);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+}
+.task-ms-del:hover { color: var(--danger); }
+
 /* wiki 链接（[[目标]]）：虚线下划线区别于普通外链 */
 #content a.wikilink {
   color: var(--accent);

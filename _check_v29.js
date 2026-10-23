@@ -1593,7 +1593,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   //   判据不变（恰好等于最新迁移号），只跟着迁移链走；新增迁移必须同步改这里，否则本条翻红。
   // ★ V3.5 #6 再重基线 3 → 4：加 db/migrations/0004_task_v350.sql（source_doc_id / assignee /
   //   task_daily_snapshots）。判据仍「恰好等于最新迁移号」，牙没松。
-  ok(!!re && dbLayer.getStatus().schemaVersion === 5, '场景②删库后自动重建（schemaVersion=5，最新迁移 0005_excerpt_v350）',
+  ok(!!re && dbLayer.getStatus().schemaVersion === 6, '场景②删库后自动重建（schemaVersion=6，最新迁移 0006_plan_v350）',
     'n=' + (dbLayer.getStatus() && dbLayer.getStatus().schemaVersion));
   ok(dbLayer.get('SELECT COUNT(*) AS c FROM documents').c === 0, '重建后索引为空（md 是真源，重扫即恢复）');
 

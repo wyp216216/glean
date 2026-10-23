@@ -25731,6 +25731,28 @@ const TASK_STATES = [['all', '全部'], ['open', '未完成'], ['done', '已完�
 const TASK_PRI_LABELS = ['低', '普通', '高', '紧急'];
 const TASK_NODATE = '__nodate__';         // 无到期日的桶 key（折叠记忆也按它记）
 const TASK_WEEKDAY = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+// V3.5 #10/#11：视图模式与排序口径（settings 持久化；白名单外的值一律回落默认）
+const TASK_VIEWS = [['list', '列表'], ['calendar', '日历']];
+const TASK_SORTS = [['due', '按截止'], ['priority', '按优先级']];
+// V3.5 #13：批量整理是**运行态**（不进 settings —— 没人希望下次启动还停在多选模式）
+let taskBatchOn = false;
+let taskBatchSel = new Set();             // 已勾选的任务 id（Number）
+let taskSources = [];                     // 来源文档下拉选项（主进程全库 DISTINCT，渲染层不查库）
+
+// #10：库内优先级 0~3 → P 档展示（P0 最急，与产品口径对齐）：3=P0 / 2=P1 / 1,0=P2
+function taskPriPLabel(p) {
+  const n = Number(p) || 0;
+  return n >= 3 ? 'P0' : n === 2 ? 'P1' : 'P2';
+}
+function taskViewModeValue() {
+  return settings.taskViewMode === 'calendar' ? 'calendar' : 'list';
+}
+function taskSortValue() {
+  return settings.taskSort === 'priority' ? 'priority' : 'due';
+}
+function taskSourceValue() {
+  return String(settings.taskSource || '');
+}
 
 function dayISO(d) {
   const p2 = (n) => String(n).padStart(2, '0');
@@ -25756,8 +25778,8 @@ function taskAnchorValue() {
 function taskScopeName(scope) {
   return ({ day: '日', week: '周', month: '月', year: '年' })[scope] || '';
 }
-function shiftTaskAnchor(dir) {
-  const scope = taskScopeValue();
+function shiftTaskAnchor(dir, scopeOverride) {
+  const scope = scopeOverride || taskScopeValue(); // #11：日历视图下 ‹ › 按月移（scopeOverride='month'）
   const d = parseISO(taskAnchorValue()) || new Date();
   if (scope === 'day') d.setDate(d.getDate() + dir);
   else if (scope === 'week') d.setDate(d.getDate() + 7 * dir);
@@ -25768,8 +25790,8 @@ function shiftTaskAnchor(dir) {
   persist({ taskAnchor: settings.taskAnchor });
   renderTodo(); // 时间窗在主进程算 → 必须重取，不能只重绘
 }
-function taskWindowLabel() {
-  const scope = taskScopeValue();
+function taskWindowLabel(scopeOverride) {
+  const scope = scopeOverride || taskScopeValue();
   const d = parseISO(taskAnchorValue()) || new Date();
   if (scope === 'day') return dayISO(d) + ' ' + TASK_WEEKDAY[d.getDay()];
   if (scope === 'week') {
@@ -25792,6 +25814,13 @@ async function renderTodo(silent) {
   clearTimeout(taskTipTimer);
   taskTipTimer = setTimeout(() => { if (seq === taskSeq && view === 'todo') showTodoScanning(); }, 220);
   const args = { libraryId: activeLibId, scope: taskScopeValue(), anchor: taskAnchorValue() };
+  // V3.5 #11：日历视图固定要**整月**数据（月历要铺满一个月，日/周档窗口会漏别的周）——
+  //   口径仍在主进程（scope='month' + anchor），渲染层不自己扩窗。
+  if (taskViewModeValue() === 'calendar') args.scope = 'month';
+  // V3.5 #10/#13：排序与来源筛选都在主进程 SQL 里（渲染层不自己 sort/filter，计数才是真的）
+  if (taskSortValue() === 'priority') args.sort = 'priority';
+  const srcFilter = taskSourceValue();
+  if (srcFilter) args.source = srcFilter;
   const st = taskStateValue();
   if (st !== 'all') args.state = st; // all 不下发该参数（主进程按「不筛」处理）
   let res;
@@ -25815,6 +25844,7 @@ async function renderTodo(silent) {
   }
   const data = res.data || {};
   todoItems = (data.items || []).map(taskOf);
+  if (Array.isArray(data.sources)) taskSources = data.sources; // #13：下拉选项全库口径，随取数刷新
   taskCounts = {
     open: Number(data.counts && data.counts.open) || 0,
     done: Number(data.counts && data.counts.done) || 0,
@@ -25832,7 +25862,9 @@ function taskOf(it) {
     title: title,
     text: title, // aiScope / 历史取数口径的兼容字段（内容与 title 同源）
     done: t.state === 'done',
-    state: t.state === 'done' ? 'done' : 'open',
+    // V3.5 计划批修正：cancelled 三态原样透传（与主进程 rowToTask 同口径修正）——
+    //   折叠成 open 会让已取消任务披着「未完成」皮进日历逾期红点
+    state: t.state === 'done' ? 'done' : (t.state === 'cancelled' ? 'cancelled' : 'open'),
     note: t.note == null ? '' : String(t.note),
     dueDate: t.dueDate || '',
     dueTime: t.dueTime || '',
@@ -25843,6 +25875,8 @@ function taskOf(it) {
     // V3.5 #6：来源文档 / 指派人透传（详情抽屉的跳转与保存回传都吃这两个字段，漏了=永远空）
     sourceDocId: t.sourceDocId == null ? '' : String(t.sourceDocId),
     assignee: t.assignee == null ? '' : String(t.assignee),
+    // V3.5 #12：挂靠的里程碑 id（null=未挂靠；抽屉保存回传吃它，漏了=挂靠一保存就丢）
+    milestoneId: t.milestoneId == null ? null : (Number(t.milestoneId) || null),
     createdAtMs: Number(t.createdAtMs) || 0,
   };
 }
@@ -25862,31 +25896,41 @@ function todoTip(text, cls) {
 function paintTodo(silent, errText) {
   if (view !== 'todo') return;
   todoPaneEl.innerHTML = '';
+  todoPaneEl.classList.toggle('task-batch-on', taskBatchOn); // #13：整理模式下行首出勾选框
   const scope = taskScopeValue();
   const state = taskStateValue();
   const collapsed = new Set(Array.isArray(settings.todoCollapsedRels) ? settings.todoCollapsedRels : []);
 
-  // ---- 顶部（sticky）：五档 + 锚点导航 + 状态筛选 + 计数 + 新建 ----
+  // ---- 顶部（sticky）：五档 + 锚点导航 + 状态筛选 + 工具行 + 计数 + 新建 ----
   todoPaneEl.appendChild(taskBarEl(scope, state));
+  // #13：批量条（仅整理模式）
+  if (taskBatchOn) todoPaneEl.appendChild(taskBatchBarEl());
 
   if (errText) {
     todoPaneEl.appendChild(todoTip(errText, 'todo-hint'));
     applyTodoFocusables();
     return;
   }
-  // 年档：先给 12 个月格（点格直接跳到该月档），下面是当月分桶列表的同年概览
-  if (scope === 'year') todoPaneEl.appendChild(taskYearGridEl());
-
-  const buckets = taskBuckets(todoItems, scope);
-  if (!buckets.length) {
-    todoPaneEl.appendChild(todoTip(taskEmptyText(scope, state)));
+  // #11：日历视图分支 —— 月历替代分桶列表（里程碑段 / 分析区照常在下面）
+  if (taskViewModeValue() === 'calendar') {
+    todoPaneEl.appendChild(taskCalendarEl());
   } else {
-    const list = document.createElement('div');
-    list.className = 'todo-list';
-    list.setAttribute('role', 'list');
-    for (const b of buckets) list.appendChild(taskBucketEl(b, collapsed));
-    todoPaneEl.appendChild(list);
+    // 年档：先给 12 个月格（点格直接跳到该月档），下面是当月分桶列表的同年概览
+    if (scope === 'year') todoPaneEl.appendChild(taskYearGridEl());
+
+    const buckets = taskBuckets(todoItems, scope);
+    if (!buckets.length) {
+      todoPaneEl.appendChild(todoTip(taskEmptyText(scope, state)));
+    } else {
+      const list = document.createElement('div');
+      list.className = 'todo-list';
+      list.setAttribute('role', 'list');
+      for (const b of buckets) list.appendChild(taskBucketEl(b, collapsed));
+      todoPaneEl.appendChild(list);
+    }
   }
+  // V3.5 #12：里程碑段（月度目标拆解；列表自治取数，不阻塞主列表）
+  todoPaneEl.appendChild(taskMilestonesEl());
   // B1-3 分析区（整改后）：挂载点已挪主面板 #overview 统计排下方（见 ovBuildSkeleton），
   //   侧栏只保留任务列表本身。这里保留取数触发：切档/重绘列表后同步刷新统计（host 不在时静默跳过）。
   applyTodoFocusables();
@@ -26151,17 +26195,19 @@ function taskBarEl(scope, state) {
   });
   bar.appendChild(scopeRow);
 
-  if (scope !== 'all') {
+  // #11：日历模式下 ‹ › 恒按月移档（日/周档锚点移一天对月历没有意义）
+  const navScope = taskViewModeValue() === 'calendar' ? 'month' : scope;
+  if (scope !== 'all' || navScope === 'month') {
     const nav = document.createElement('div');
     nav.className = 'task-nav';
-    const unit = taskScopeName(scope);
-    nav.appendChild(taskNavBtn('‹', '上一' + unit, () => shiftTaskAnchor(-1)));
+    const unit = taskScopeName(navScope);
+    nav.appendChild(taskNavBtn('‹', '上一' + unit, () => shiftTaskAnchor(-1, navScope)));
     const label = document.createElement('span');
     label.className = 'task-anchor';
     label.setAttribute('aria-live', 'polite');
-    label.textContent = taskWindowLabel();
+    label.textContent = taskWindowLabel(navScope);
     nav.appendChild(label);
-    nav.appendChild(taskNavBtn('›', '下一' + unit, () => shiftTaskAnchor(1)));
+    nav.appendChild(taskNavBtn('›', '下一' + unit, () => shiftTaskAnchor(1, navScope)));
     nav.appendChild(taskNavBtn('今天', '回到今天', () => {
       settings.taskAnchor = dayISO(new Date());
       persist({ taskAnchor: settings.taskAnchor });
@@ -26191,6 +26237,95 @@ function taskBarEl(scope, state) {
     stateRow.appendChild(b);
   });
   bar.appendChild(stateRow);
+
+  // ---- V3.5 #10/#11/#13 工具行：视图切换 + 排序切换 + 来源筛选 + 批量整理 ----
+  const tools = document.createElement('div');
+  tools.className = 'task-tools';
+  // 视图（列表 / 日历）
+  const viewGroup = document.createElement('div');
+  viewGroup.className = 'todo-chips task-view-chips';
+  viewGroup.setAttribute('role', 'group');
+  viewGroup.setAttribute('aria-label', '视图（列表 / 日历）');
+  TASK_VIEWS.forEach((pair) => {
+    const key = pair[0];
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'chip task-view-chip' + (taskViewModeValue() === key ? ' active' : '');
+    b.dataset.view = key;
+    b.textContent = pair[1];
+    b.setAttribute('aria-pressed', taskViewModeValue() === key ? 'true' : 'false');
+    b.addEventListener('click', () => {
+      if (taskViewModeValue() === key) return;
+      settings.taskViewMode = key;
+      persist({ taskViewMode: key });
+      renderTodo(); // 日历要整月窗口 → 必须重取
+    });
+    viewGroup.appendChild(b);
+  });
+  tools.appendChild(viewGroup);
+  // 排序（按截止 / 按优先级）—— #10：排序在主进程 SQL，切档必须重取
+  const sortGroup = document.createElement('div');
+  sortGroup.className = 'todo-chips task-sort-chips';
+  sortGroup.setAttribute('role', 'group');
+  sortGroup.setAttribute('aria-label', '排序（按截止 / 按优先级）');
+  TASK_SORTS.forEach((pair) => {
+    const key = pair[0];
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'chip task-sort-chip' + (taskSortValue() === key ? ' active' : '');
+    b.dataset.sort = key;
+    b.textContent = pair[1];
+    b.setAttribute('aria-pressed', taskSortValue() === key ? 'true' : 'false');
+    b.addEventListener('click', () => {
+      if (taskSortValue() === key) return;
+      settings.taskSort = key;
+      persist({ taskSort: key });
+      renderTodo();
+    });
+    sortGroup.appendChild(b);
+  });
+  tools.appendChild(sortGroup);
+  // 来源筛选（#13）：选项来自主进程全库 DISTINCT；「全部」= 不下发 source 参数
+  const srcSel = document.createElement('select');
+  srcSel.className = 'task-src-filter';
+  srcSel.setAttribute('aria-label', '按来源文档筛选');
+  const allOpt = document.createElement('option');
+  allOpt.value = '';
+  allOpt.textContent = '全部来源';
+  srcSel.appendChild(allOpt);
+  for (const rel of taskSources) {
+    const o = document.createElement('option');
+    o.value = rel;
+    o.textContent = excerptSourceName(rel);
+    if (rel === taskSourceValue()) o.selected = true;
+    srcSel.appendChild(o);
+  }
+  if (taskSourceValue() && !taskSources.includes(taskSourceValue())) {
+    // 当前筛选值不在选项里（库刚被清空等）：兜底补一项，别让下拉显示成空
+    const o = document.createElement('option');
+    o.value = taskSourceValue();
+    o.textContent = excerptSourceName(taskSourceValue());
+    o.selected = true;
+    srcSel.appendChild(o);
+  }
+  srcSel.addEventListener('change', () => {
+    settings.taskSource = srcSel.value;
+    persist({ taskSource: srcSel.value });
+    renderTodo(); // 筛选在主进程 → 计数才是真的
+  });
+  tools.appendChild(srcSel);
+  // 批量整理（#13）：运行态开关，进入后行首出勾选框 + 批量条
+  const tidy = document.createElement('button');
+  tidy.type = 'button';
+  tidy.className = 'task-batch-toggle' + (taskBatchOn ? ' active' : '');
+  tidy.textContent = taskBatchOn ? '退出整理' : '整理';
+  tidy.title = '批量整理：多选任务后统一完成 / 延期 / 删除';
+  tidy.setAttribute('aria-pressed', taskBatchOn ? 'true' : 'false');
+  tidy.addEventListener('click', () => {
+    setTaskBatchOn(!taskBatchOn);
+  });
+  tools.appendChild(tidy);
+  bar.appendChild(tools);
 
   const count = document.createElement('span');
   count.className = 'todo-count';
@@ -26284,6 +26419,332 @@ function taskYearGridEl() {
     grid.appendChild(b);
   }
   return grid;
+}
+
+// ------------------------------------------------------------------
+// V3.5 #13：批量整理（多选 → 统一完成 / 延期 +7 / 删除，一次事务走 tasks:batch）
+//   模式是运行态：进整理后行点击 = 勾选（不开抽屉），批量条常驻批量条位。
+// ------------------------------------------------------------------
+function setTaskBatchOn(on) {
+  taskBatchOn = !!on;
+  if (!taskBatchOn) taskBatchSel.clear();
+  renderTodo(); // 行内结构随模式变（勾选框显隐 + 点击语义换），走全量重绘最稳
+}
+
+function toggleTaskBatchSel(id) {
+  const n = Number(id);
+  if (!n) return;
+  if (taskBatchSel.has(n)) taskBatchSel.delete(n);
+  else taskBatchSel.add(n);
+  const row = todoPaneEl.querySelector('.todo-item[data-id="' + n + '"]');
+  if (row) {
+    row.classList.toggle('batched', taskBatchSel.has(n));
+    row.setAttribute('aria-checked', taskBatchSel.has(n) ? 'true' : 'false');
+  }
+  const bar = todoPaneEl.querySelector('.task-batch-bar');
+  if (bar) {
+    const n2 = bar.querySelector('.task-batch-count');
+    if (n2) n2.textContent = '已选 ' + taskBatchSel.size + ' 条';
+    const doneB = bar.querySelector('.task-batch-do');
+    if (doneB) doneB.disabled = taskBatchSel.size === 0;
+  }
+}
+
+function taskBatchBarEl() {
+  const bar = document.createElement('div');
+  bar.className = 'task-batch-bar';
+  bar.setAttribute('role', 'toolbar');
+  bar.setAttribute('aria-label', '批量操作');
+  const cnt = document.createElement('span');
+  cnt.className = 'task-batch-count';
+  cnt.setAttribute('aria-live', 'polite');
+  cnt.textContent = '已选 ' + taskBatchSel.size + ' 条';
+  bar.appendChild(cnt);
+  const mkBtn = (cls, text, title, fn) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = cls;
+    b.textContent = text;
+    b.title = title;
+    b.addEventListener('click', fn);
+    return b;
+  };
+  bar.appendChild(mkBtn('task-batch-selall link-btn', '全选', '选中当前视野全部任务', () => {
+    for (const it of todoItems) taskBatchSel.add(Number(it.id));
+    renderTodo();
+  }));
+  bar.appendChild(mkBtn('task-batch-clear link-btn', '清空', '取消全部勾选', () => {
+    taskBatchSel.clear();
+    renderTodo();
+  }));
+  const doneB = mkBtn('task-batch-do', '完成所选', '把勾选任务统一标记完成', () => runTaskBatch({ done: true }));
+  doneB.disabled = taskBatchSel.size === 0;
+  bar.appendChild(doneB);
+  bar.appendChild(mkBtn('task-batch-defer', '延期 +7 天', '勾选任务统一顺延 7 天', () => runTaskBatch({ deferDays: 7 })));
+  bar.appendChild(mkBtn('task-batch-remove task-danger', '删除所选…', '勾选任务统一删除（二次确认）', () => runTaskBatch({ remove: true })));
+  return bar;
+}
+
+// 批量动作收口：动作发给主进程（三选一），删除走二次确认；成功后清选择 + 重取。
+async function runTaskBatch(action) {
+  const ids = Array.from(taskBatchSel);
+  if (!ids.length) { toast('先勾选任务', true); return; }
+  if (action && action.remove) {
+    const choice = await askConfirm('批量删除',
+      '选中的 ' + ids.length + ' 条任务将被永久删除（不进回收站）。', '删除');
+    if (choice === null) return;
+  }
+  let res;
+  try {
+    res = await window.api.tasksBatch(Object.assign({ libraryId: activeLibId, ids: ids }, action));
+  } catch (e) {
+    res = { ok: false, message: String(e && e.message ? e.message : e) };
+  }
+  if (!res || res.ok !== true) {
+    toast('批量操作失败：' + ((res && (res.message || res.error)) || 'IO'), true);
+    return;
+  }
+  const n = Number(res.data && res.data.n) || 0;
+  toast('已处理 ' + n + ' 条');
+  taskBatchSel.clear();
+  await renderTodo(true);
+}
+
+// ------------------------------------------------------------------
+// V3.5 #11：日历视图 —— 月历按 dueDate 铺任务，逾期未完成红点标识。
+//   数据 = renderTodo 在日历模式下强制 scope='month' 拉回的整月（口径在主进程）。
+//   周一起算（与周档 windowOf 同口径）；格点击 = 跳回列表日档看当天明细。
+// ------------------------------------------------------------------
+function taskCalendarEl() {
+  const anchor = parseISO(taskAnchorValue()) || new Date();
+  const y = anchor.getFullYear();
+  const m = anchor.getMonth();
+  const todayISO = dayISO(new Date());
+  const byDay = new Map();
+  for (const it of todoItems) {
+    if (!it.dueDate) continue;
+    let arr = byDay.get(it.dueDate);
+    if (!arr) { arr = []; byDay.set(it.dueDate, arr); }
+    arr.push(it);
+  }
+  const wrap = document.createElement('div');
+  wrap.className = 'task-calendar';
+  wrap.setAttribute('role', 'grid');
+  wrap.setAttribute('aria-label', taskWindowLabel('month') + ' 任务日历（点日期格回列表看当天）');
+  // 星期表头（周一起算）
+  const head = document.createElement('div');
+  head.className = 'task-cal-head';
+  for (let i = 0; i < 7; i++) {
+    const c = document.createElement('span');
+    c.className = 'task-cal-dow';
+    c.textContent = TASK_WEEKDAY[(i + 1) % 7];
+    head.appendChild(c);
+  }
+  wrap.appendChild(head);
+  // 42 格（6 行 × 7 列）：月首前的空位用上月尾巴补齐（真实日期，置灰）
+  const first = new Date(y, m, 1);
+  const lead = (first.getDay() + 6) % 7;
+  for (let i = 0; i < 42; i++) {
+    const d = new Date(y, m, 1 - lead + i);
+    const key = dayISO(d);
+    const cell = document.createElement('button');
+    cell.type = 'button';
+    cell.className = 'task-cal-cell' + (d.getMonth() !== m ? ' dim' : '');
+    cell.dataset.day = key;
+    if (key === todayISO) cell.classList.add('today');
+    const items = byDay.get(key) || [];
+    const openN = items.filter((x) => !x.done && x.state !== 'cancelled').length;
+    const overdue = key < todayISO && openN > 0; // 逾期 = 今天之前还有没做完的
+    if (overdue) cell.classList.add('is-overdue');
+    const num = document.createElement('span');
+    num.className = 'task-cal-num';
+    num.textContent = String(d.getDate());
+    cell.appendChild(num);
+    if (items.length) {
+      const tag = document.createElement('span');
+      tag.className = 'task-cal-count';
+      tag.textContent = String(items.length);
+      tag.title = items.map((x) => (x.done ? '✓ ' : '') + (x.title || '')).join('\n');
+      cell.appendChild(tag);
+    }
+    if (overdue) {
+      const dot = document.createElement('span');
+      dot.className = 'task-cal-dot';
+      dot.setAttribute('aria-hidden', 'true');
+      dot.title = '有逾期未完成任务';
+      cell.appendChild(dot);
+    }
+    cell.setAttribute('aria-label', key + '：' + items.length + ' 条任务' + (overdue ? '，含逾期' : ''));
+    cell.addEventListener('click', () => {
+      settings.taskViewMode = 'list';
+      settings.taskScope = 'day';
+      settings.taskAnchor = key;
+      persist({ taskViewMode: 'list', taskScope: 'day', taskAnchor: key });
+      renderTodo();
+    });
+    wrap.appendChild(cell);
+  }
+  return wrap;
+}
+
+// ------------------------------------------------------------------
+// V3.5 #12：里程碑段 —— 月度目标拆解，进度由主进程 SQL 聚合（done/total，渲染层只画）。
+//   新建 = 段头「新建」就地展开表单（名称 + 截止日）；删除 = 二次确认。
+//   任务挂靠在详情抽屉（td-ms 下拉），保存回传 milestoneId。
+// ------------------------------------------------------------------
+function taskMilestonesEl() {
+  const sec = document.createElement('section');
+  sec.className = 'task-milestones';
+  sec.setAttribute('aria-label', '里程碑（月度目标拆解，进度自动汇总）');
+  const head = document.createElement('div');
+  head.className = 'task-ms-head';
+  const b = document.createElement('b');
+  b.textContent = '里程碑';
+  head.appendChild(b);
+  const hint = document.createElement('span');
+  hint.textContent = '把本月目标拆成可勾选的任务，进度自动从下属任务汇总';
+  head.appendChild(hint);
+  const add = document.createElement('button');
+  add.type = 'button';
+  add.className = 'task-ms-add link-btn';
+  add.textContent = '+ 新建里程碑';
+  add.addEventListener('click', () => {
+    const form = sec.querySelector('.task-ms-form');
+    if (form) form.classList.toggle('hidden');
+  });
+  head.appendChild(add);
+  sec.appendChild(head);
+  sec.appendChild(taskMsFormEl());
+  const list = document.createElement('div');
+  list.className = 'task-ms-list';
+  sec.appendChild(list);
+  loadTaskMilestones(list);
+  return sec;
+}
+
+function taskMsFormEl() {
+  const form = document.createElement('div');
+  form.className = 'task-ms-form hidden';
+  const title = document.createElement('input');
+  title.type = 'text';
+  title.className = 'task-ms-title-in';
+  title.placeholder = '里程碑名称（如：本月上线数据质量模块）';
+  title.setAttribute('aria-label', '里程碑名称');
+  const due = document.createElement('input');
+  due.type = 'date';
+  due.className = 'task-ms-due-in';
+  due.setAttribute('aria-label', '里程碑截止日');
+  const ok = document.createElement('button');
+  ok.type = 'button';
+  ok.className = 'task-ms-ok';
+  ok.textContent = '创建';
+  ok.addEventListener('click', async () => {
+    const name = String(title.value || '').trim();
+    if (!name) { toast('里程碑名称不能为空', true); return; }
+    let res;
+    try {
+      res = await window.api.milestonesCreate({
+        libraryId: activeLibId, title: name, dueDate: due.value || null,
+      });
+    } catch (e) {
+      res = { ok: false, message: String(e && e.message ? e.message : e) };
+    }
+    if (!res || res.ok !== true) {
+      toast('创建失败：' + ((res && (res.message || res.error)) || 'IO'), true);
+      return;
+    }
+    toast('已创建里程碑');
+    title.value = '';
+    due.value = '';
+    form.classList.add('hidden');
+    renderTodo(true); // 段重画（loadTaskMilestones 随之重取）
+  });
+  form.appendChild(title);
+  form.appendChild(due);
+  form.appendChild(ok);
+  return form;
+}
+
+async function loadTaskMilestones(host) {
+  if (!host) return;
+  if (!window.api || typeof window.api.milestonesList !== 'function') return; // vm 探针静默
+  let res;
+  try {
+    res = await window.api.milestonesList({ libraryId: activeLibId });
+  } catch (e) {
+    res = null;
+  }
+  if (view !== 'todo') return; // 期间切走了视图 → 不画
+  host.textContent = '';
+  if (!res || res.ok !== true) {
+    host.appendChild(todoTip('里程碑读取失败：' + ((res && (res.message || res.error)) || 'IO')));
+    return;
+  }
+  const items = (res.data && res.data.items) || [];
+  if (!items.length) {
+    host.appendChild(todoTip('还没有里程碑。点右上「+ 新建里程碑」把本月目标拆成任务。'));
+    return;
+  }
+  for (const ms of items) host.appendChild(taskMsRowEl(ms));
+}
+
+function taskMsRowEl(ms) {
+  const row = document.createElement('div');
+  row.className = 'task-ms-row';
+  row.dataset.msId = String(ms.id);
+  const main = document.createElement('div');
+  main.className = 'task-ms-main';
+  const t = document.createElement('span');
+  t.className = 'task-ms-name';
+  t.textContent = ms.title || '(未命名里程碑)';
+  main.appendChild(t);
+  if (ms.dueDate) {
+    const due = document.createElement('span');
+    due.className = 'task-ms-due';
+    due.textContent = '截止 ' + ms.dueDate;
+    main.appendChild(due);
+  }
+  const rate = document.createElement('span');
+  rate.className = 'task-ms-rate';
+  const total = Number(ms.total) || 0;
+  const done = Number(ms.done) || 0;
+  rate.textContent = total ? (done + '/' + total) : '暂无下属任务';
+  main.appendChild(rate);
+  row.appendChild(main);
+  const track = document.createElement('div');
+  track.className = 'task-ms-track';
+  track.setAttribute('aria-hidden', 'true');
+  const fill = document.createElement('div');
+  fill.className = 'task-ms-fill' + (total > 0 && done >= total ? ' all-done' : '');
+  fill.style.width = (total ? Math.round(done / total * 100) : 0) + '%';
+  track.appendChild(fill);
+  row.appendChild(track);
+  const del = document.createElement('button');
+  del.type = 'button';
+  del.className = 'task-ms-del';
+  del.textContent = '✕';
+  del.title = '删除里程碑（下属任务自动摘下，不删任务）';
+  del.setAttribute('aria-label', '删除里程碑「' + (ms.title || '') + '」');
+  del.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    const choice = await askConfirm('删除里程碑',
+      '「' + (ms.title || '未命名里程碑') + '」将被删除，下属任务保留但自动摘下挂靠。', '删除');
+    if (choice === null) return;
+    let res;
+    try {
+      res = await window.api.milestonesRemove({ libraryId: activeLibId, id: ms.id });
+    } catch (err) {
+      res = { ok: false, message: String(err && err.message ? err.message : err) };
+    }
+    if (!res || res.ok !== true) {
+      toast('删除失败：' + ((res && (res.message || res.error)) || 'IO'), true);
+      return;
+    }
+    toast('已删除里程碑');
+    renderTodo(true);
+  });
+  row.appendChild(del);
+  return row;
 }
 
 function taskEmptyText(scope, state) {
@@ -26411,16 +26872,27 @@ function taskItemEl(it) {
   check.appendChild(box);
   row.appendChild(check);
 
-  // 优先级：0 低 / 1 普通 / 2 高 / 3 紧急；点一下升一档（3 → 0 循环），走 tasksSave 真落库
+  // 优先级：0 低 / 1 普通 / 2 高 / 3 紧急；#10 按 P 档展示（P0/P1/P2），点一下升一档走 tasksSave 真落库
   const pri = document.createElement('button');
   pri.type = 'button';
   pri.className = 'task-pri task-pri-' + it.priority;
   pri.dataset.pri = String(it.priority);
-  pri.textContent = String(it.priority);
-  pri.title = '优先级：' + TASK_PRI_LABELS[it.priority] + '（点击切换）';
-  pri.setAttribute('aria-label', '优先级 ' + TASK_PRI_LABELS[it.priority] + '，点击切换');
+  pri.textContent = taskPriPLabel(it.priority);
+  pri.title = '优先级：' + TASK_PRI_LABELS[it.priority] + '（' + taskPriPLabel(it.priority) + '，点击切换）';
+  pri.setAttribute('aria-label', '优先级 ' + TASK_PRI_LABELS[it.priority] + '（' + taskPriPLabel(it.priority) + '），点击切换');
   pri.addEventListener('click', (e) => { e.stopPropagation(); cycleTaskPriority(it); });
   row.appendChild(pri);
+
+  // #13：整理模式的勾选框（非整理模式不渲染，靠 CSS 隐藏会让 Tab 焦点穿过隐形节点）
+  if (taskBatchOn) {
+    const bc = document.createElement('span');
+    bc.className = 'task-batch-check' + (taskBatchSel.has(Number(it.id)) ? ' batched' : '');
+    bc.setAttribute('aria-hidden', 'true');
+    bc.textContent = taskBatchSel.has(Number(it.id)) ? '✓' : '';
+    row.appendChild(bc);
+    row.classList.toggle('batched', taskBatchSel.has(Number(it.id)));
+    row.setAttribute('role', 'checkbox');
+  }
 
   const txt = document.createElement('span');
   txt.className = 'todo-text';
@@ -26431,6 +26903,18 @@ function taskItemEl(it) {
 
   const meta = taskMetaEl(it);
   if (meta) row.appendChild(meta);
+
+  // V3.5 #13：来源文档名进卡片，点击直达原文档（excerptSourceName 解析标题，openFile 跳转）
+  if (it.sourceDocId && !taskBatchOn) {
+    const src = document.createElement('button');
+    src.type = 'button';
+    src.className = 'task-src link-btn';
+    src.textContent = '《' + excerptSourceName(it.sourceDocId) + '》';
+    src.title = '打开来源文档：' + it.sourceDocId;
+    src.setAttribute('aria-label', '打开来源文档 ' + excerptSourceName(it.sourceDocId));
+    src.addEventListener('click', (e) => { e.stopPropagation(); openFile(it.sourceDocId); });
+    row.appendChild(src);
+  }
 
   // V3.5 #7：卡片快捷操作 —— 不进详情也能直接延期（+1 天 / +7 天；已完成 / 已取消不给）。
   //   日期加法在主进程（tasks:defer），这里只报意图。
@@ -26458,12 +26942,15 @@ function taskItemEl(it) {
   row.appendChild(del);
 
   // 行内分派：勾选框 = 勾选；标题文本 = 就地改标题；点卡片其余区域 = 详情抽屉（V3.5 #8）；
-  //   快捷钮（优先级 / 延期 / 删除）各自 stopPropagation，不会误开抽屉。
+  //   快捷钮（优先级 / 延期 / 删除 / 来源跳转）各自 stopPropagation，不会误开抽屉。
+  //   #13：整理模式下整行点击 = 勾选/反选（不开抽屉、不改标题）。
   row.addEventListener('click', (e) => {
     const t = e.target;
     if (t && t.closest && t.closest('.task-del')) return;
     if (t && t.closest && t.closest('.task-pri')) return;
     if (t && t.closest && t.closest('.task-defer')) return;
+    if (t && t.closest && t.closest('.task-src')) return;
+    if (taskBatchOn) { toggleTaskBatchSel(it.id); return; }
     if (t && t.closest && t.closest('.todo-check')) { toggleTodoItem(row); return; }
     if (t && t.closest && t.closest('.todo-text')) { startTaskTitleEdit(row, it); return; }
     openTaskDrawer(it);
@@ -26607,6 +27094,9 @@ function ensureTaskDrawer() {
     + '<label class="td-field"><span>优先级</span><select class="td-pri" aria-label="优先级">'
     + '<option value="0">低</option><option value="1">普通</option><option value="2">高</option><option value="3">紧急</option>'
     + '</select></label>'
+    + '<label class="td-field"><span>里程碑</span><select class="td-ms" aria-label="所属里程碑">'
+    + '<option value="">（不挂靠）</option>'
+    + '</select></label>'
     + '<label class="td-field"><span>备注</span><textarea class="td-note" rows="4" aria-label="备注"></textarea></label>'
     + '<div class="td-source"><span class="td-source-label">来源文档</span><span class="td-source-name">—</span>'
     + '<button type="button" class="td-source-jump link-btn hidden">跳转原文档</button></div>'
@@ -26650,13 +27140,15 @@ function openTaskDrawer(it) {
   d.querySelector('.td-due').value = it.dueDate || '';
   d.querySelector('.td-due-time').value = it.dueTime || '';
   d.querySelector('.td-pri').value = String(Number(it.priority) || 0);
+  fillTaskDrawerMilestones(d, it); // #12：里程碑下拉异步填充（失败静默保空选项）
   d.querySelector('.td-note').value = it.note || '';
   const srcName = d.querySelector('.td-source-name');
   const jump = d.querySelector('.td-source-jump');
   if (it.sourceDocId) {
-    srcName.textContent = it.sourceDocId;
+    srcName.textContent = excerptSourceName(it.sourceDocId); // #13：显示文档名而不是 rel
+    srcName.title = it.sourceDocId;
     jump.classList.remove('hidden');
-    jump.title = '打开「' + it.sourceDocId + '」';
+    jump.title = '打开「' + excerptSourceName(it.sourceDocId) + '」';
   } else {
     srcName.textContent = '—';
     jump.classList.add('hidden');
@@ -26671,6 +27163,35 @@ function closeTaskDrawer() {
   taskDrawerTask = null;
 }
 
+// #12：抽屉里程碑下拉 —— 全量里程碑 + 当前值回显；取数失败静默（只剩「不挂靠」）。
+//   竞态兜底：抽屉已关（taskDrawerTask 空）就不回填值。
+async function fillTaskDrawerMilestones(d, it) {
+  const sel = d.querySelector('.td-ms');
+  if (!sel) return;
+  sel.value = '';
+  let res;
+  try {
+    res = await window.api.milestonesList({ libraryId: activeLibId });
+  } catch (e) { res = null; }
+  if (!res || res.ok !== true) return;
+  const items = (res.data && res.data.items) || [];
+  // 保留首个「（不挂靠）」占位，其余重建
+  sel.textContent = '';
+  const blank = document.createElement('option');
+  blank.value = '';
+  blank.textContent = '（不挂靠）';
+  sel.appendChild(blank);
+  for (const ms of items) {
+    const o = document.createElement('option');
+    o.value = String(ms.id);
+    o.textContent = (ms.title || '(未命名)') + (ms.total ? '（' + ms.done + '/' + ms.total + '）' : '');
+    sel.appendChild(o);
+  }
+  if (taskDrawerTask && taskDrawerTask.id === it.id) {
+    sel.value = it.milestoneId ? String(it.milestoneId) : '';
+  }
+}
+
 async function saveTaskDrawer() {
   const d = taskDrawerEl;
   const it = taskDrawerTask;
@@ -26681,6 +27202,10 @@ async function saveTaskDrawer() {
   const dueTime = String(d.querySelector('.td-due-time').value || '').trim();
   const priority = Number(d.querySelector('.td-pri').value) || 0;
   const note = String(d.querySelector('.td-note').value || '');
+  // #12：挂靠三态由值域表达 —— 空=摘下（null），有值=挂上（id）。
+  //   数据层约定「不带 milestoneId = 不改」，但抽屉恒回传（用户看到的就是要存的）。
+  const msVal = String(d.querySelector('.td-ms').value || '');
+  const milestoneId = msVal ? (Number(msVal) || null) : null;
   let res;
   try {
     res = await window.api.tasksSave({
@@ -26689,6 +27214,7 @@ async function saveTaskDrawer() {
       note: note || null, planAtMs: it.planAtMs || null,
       recurrence: it.recurrence || null, tags: it.tags,
       sourceDocId: it.sourceDocId || '', assignee: it.assignee || '',
+      milestoneId: milestoneId,
     });
   } catch (e) {
     res = { ok: false, message: String(e && e.message ? e.message : e) };

@@ -5,7 +5,7 @@
  *   A. 迁移 0005：excerpts / collections 两表 + schema_version 5 + 迁移链 5 份
  *   B. excerpt-store/index.js：10 通道 + 去重 + tx 纪律 + ON DELETE SET NULL
  *   C. main.js：模块挂载（ipcMain.handle 计数保持 33）
- *   D. preload：10 条逐条显式暴露 + invoke 计数 158
+ *   D. preload：10 条逐条显式暴露 + invoke 计数 163（计划批再 +5）
  *   E. renderer：划词摘录 / 摘录段挂进摘书工作台 / 每日回顾 / AI 归纳 / 一键插入
  *   F. 右键菜单「加入摘抄」（有选区才出现）
  *   G. 样式：.ex-* 类族 + hidden 覆盖红线
@@ -61,7 +61,7 @@ ok(/INSERT OR REPLACE INTO schema_meta\(key, value\) VALUES \('schema_version', 
   'A5 schema_version 推进到 5');
 {
   const n = fs.readdirSync(path.join(ROOT, 'db', 'migrations')).filter((f) => /\.sql$/i.test(f)).length;
-  ok(n === 5, 'A6 迁移文件共 5 份（0001~0005，删一份 / 多一份都红）', 'n=' + n);
+  ok(n === 6, 'A6 迁移文件共 6 份（0001~0006，删一份 / 多一份都红；计划批 0006_plan_v350 加入链）', 'n=' + n);
 }
 ok(/CREATE INDEX IF NOT EXISTS idx_excerpts_lib/.test(MIG5) && /CREATE INDEX IF NOT EXISTS idx_excerpts_source/.test(MIG5),
   'A7 两个查询索引（列表按库+时间、来源跳转）');
@@ -109,8 +109,8 @@ ok(/excerpt-store 模块已挂载（10 通道/.test(MAIN),
 
 /* ---------- D. preload ---------- */
 section('D. preload 显式暴露');
-ok(countOf(PRE, 'ipcRenderer.invoke') === 158,
-  'D1 preload invoke 计数 = 158（148 + excerpt-store 10 条；切换批基线 148）',
+ok(countOf(PRE, 'ipcRenderer.invoke') === 163,
+  'D1 preload invoke 计数 = 163（148 + excerpt-store 10 条 + 计划批 5 条）',
   'n=' + countOf(PRE, 'ipcRenderer.invoke'));
 {
   const chans = ['excerptsList', 'excerptsCreate', 'excerptsUpdate', 'excerptsRemove',

@@ -115,6 +115,13 @@ contextBridge.exposeInMainWorld('api', {
   // V3.5 #7：延期 ±N 天（主进程算日期，渲染层不重复实现日历）
   tasksDefer: (args) => ipcRenderer.invoke('tasks:defer', args),
   tasksStats: (args) => ipcRenderer.invoke('tasks:stats', args),
+  // V3.5 #13：批量操作（done / deferDays / remove 三选一，一个事务）
+  tasksBatch: (args) => ipcRenderer.invoke('tasks:batch', args),
+  // V3.5 #12：里程碑（月度目标拆解；进度由主进程 SQL 聚合）
+  milestonesList: (args) => ipcRenderer.invoke('milestones:list', args),
+  milestonesCreate: (args) => ipcRenderer.invoke('milestones:create', args),
+  milestonesUpdate: (args) => ipcRenderer.invoke('milestones:update', args),
+  milestonesRemove: (args) => ipcRenderer.invoke('milestones:remove', args),
   // ---------- V3.5.0 #18~#26：摘录片段 + 文集（excerpt-store/index.js，10 通道）----------
   //   ★ 逐条显式暴露、无通用转发 —— 加通道必须同时补 _check_v28.js / _check_v29.js 两处 API_METHODS 闭集。
   excerptsList: (args) => ipcRenderer.invoke('exstore:list', args),

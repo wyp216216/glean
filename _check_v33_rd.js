@@ -335,8 +335,8 @@ const cssNoLiteral = (s) => {
     (s) => s.indexOf("'officePreview',") >= 0,
     V28, repAll(V28, "\n  'officePreview',", ''));
   // ★ v3.5 #4：144 → 147（自定义模板创建三条桥）。重基线不删断言，仍是逐条闭集计数。
-  ok((PRELOAD.match(/ipcRenderer\.invoke/g) || []).length === 158,
-    'C3 ★ preload invoke 计数 = 158（138 + 6 tasks + 1 officePreview + 3 自定义模板 + 摘录批 10 条；v3.5 摘抄批）',
+  ok((PRELOAD.match(/ipcRenderer\.invoke/g) || []).length === 163,
+    'C3 ★ preload invoke 计数 = 163（138 + 6 tasks + 1 officePreview + 3 自定义模板 + 摘录批 10 条；计划批 +5）',
     'n=' + (PRELOAD.match(/ipcRenderer\.invoke/g) || []).length);
   ok(MAIN.indexOf('office 模块已挂载（6 通道') >= 0 && MAIN.indexOf('office 模块已挂载（5 通道') < 0,
     'C4 diag 串里 5 通道字样已消失（防新旧并存）');
