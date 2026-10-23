@@ -196,9 +196,9 @@ async function waitFor(fn, ms) {
   // ★ v3.3 批次二（V3.2 遗留 #15 / B1-1）：138 → **143**（tasks/index.js 五条桥逐条显式暴露）。
   //   意图不变：preload 只做逐条显式转发、不许通用转发，故计数必须与「已登记的桥」逐条对齐。
   // ★ v3.3 REQ #2：143 → **144**（office:preview 只读预览桥一条）。同理。
-  // ★ v3.5 #4：144 → **147**（自定义模板创建三条桥：templateSave / templateDelete / templateOpenDir）。
-  ok(grepCount(PRELOAD, 'ipcRenderer.invoke') === 147,
-    'A7 \u2605\u2605\u2605 preload 的 ipcRenderer.invoke 仍 147（批 10 起 +2；v3.1 批二 cards +8；v3.3 批二 tasks +5；v3.3 REQ #2 officePreview +1；v3.5 #4 自定义模板 +3）', '实测=' + grepCount(PRELOAD, 'ipcRenderer.invoke'));
+  // ★ v3.5 需求批：147 → **148**（tasks:defer 一条；卡片快捷延期）。
+  ok(grepCount(PRELOAD, 'ipcRenderer.invoke') === 148,
+    'A7 \u2605\u2605\u2605 preload 的 ipcRenderer.invoke 仍 148（批 10 起 +2；v3.1 批二 cards +8；v3.3 批二 tasks +5；v3.3 REQ #2 officePreview +1；v3.5 #4 自定义模板 +3；v3.5 #7 defer +1）', '实测=' + grepCount(PRELOAD, 'ipcRenderer.invoke'));
 
   /* ==========================================================================
    * B. danger 档真值（切片实跑 + 端到端两次审批）
@@ -541,11 +541,11 @@ async function waitFor(fn, ms) {
       R, repAll(R, "cost.textContent = '成本：' + String((gen && gen.costNote) || '（工具未返回成本说明）');",
         "cost.textContent = '成本：';"));
 
-    // G16 preload 闭集 + 计数（v3.3 REQ #2：基线 143 → 144，+1 officePreview；v3.5 #4：144 → 147，+3 自定义模板）
-    hasTeeth('F8/A7 preload 桥闭集三条 + invoke 147（偷偷加一条 bridge 就翻红）',
+    // G16 preload 闭集 + 计数（v3.3 REQ #2：143 → 144；v3.5 #4：→ 147；v3.5 需求批：→ 148，+1 defer）
+    hasTeeth('F8/A7 preload 桥闭集三条 + invoke 148（偷偷加一条 bridge 就翻红）',
       (s) => {
         const keys = (codeOnly(s).match(/^\s*storyboard[A-Za-z0-9]*:/gm) || []).map((x) => x.trim().replace(':', '')).sort();
-        return grepCount(s, 'ipcRenderer.invoke') === 147
+        return grepCount(s, 'ipcRenderer.invoke') === 148
           && JSON.stringify(keys) === JSON.stringify(['storyboardEnsureDir', 'storyboardOpenOutput', 'storyboardOutputs']);
       },
       PRELOAD, repAll(PRELOAD, "storyboardEnsureDir: (args) => ipcRenderer.invoke('storyboard:ensureDir', args),", ''));

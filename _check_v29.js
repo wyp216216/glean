@@ -1591,7 +1591,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   //   只把期望值跟着迁移链走 —— 别改成 >=1（那就变成「只要不是 0 都算过」，牙就没了）。
   // ★ v3.3 批二再重基线 2 → 3：加 db/migrations/0003_tasks.sql（任务工作台 tasks 表）。
   //   判据不变（恰好等于最新迁移号），只跟着迁移链走；新增迁移必须同步改这里，否则本条翻红。
-  ok(!!re && dbLayer.getStatus().schemaVersion === 3, '场景②删库后自动重建（schemaVersion=3，最新迁移 0003_tasks）',
+  // ★ V3.5 #6 再重基线 3 → 4：加 db/migrations/0004_task_v350.sql（source_doc_id / assignee /
+  //   task_daily_snapshots）。判据仍「恰好等于最新迁移号」，牙没松。
+  ok(!!re && dbLayer.getStatus().schemaVersion === 4, '场景②删库后自动重建（schemaVersion=4，最新迁移 0004_task_v350）',
     'n=' + (dbLayer.getStatus() && dbLayer.getStatus().schemaVersion));
   ok(dbLayer.get('SELECT COUNT(*) AS c FROM documents').c === 0, '重建后索引为空（md 是真源，重扫即恢复）');
 

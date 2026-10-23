@@ -4946,6 +4946,111 @@ body[data-mindmap-dual='on'] #mindmap {
 .todo-item:hover .task-del, .todo-item:focus-within .task-del { opacity: 1; }
 .task-del:hover { color: var(--danger); border-color: var(--danger); background: var(--danger-bg); }
 .task-del:focus-visible { opacity: 1; outline: 2px solid var(--danger); outline-offset: 2px; }
+
+/* ===== V3.5 #7：卡片快捷延期钮（+1 天 / +7 天，与删除同族的悬停显形小钮） ===== */
+.task-defer {
+  flex: none;
+  padding: 1px 6px;
+  font-size: 10px;
+  line-height: 16px;
+  color: var(--text-dim);
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  cursor: pointer;
+  opacity: 0; /* 同 .task-del：悬停/聚焦才显形，常驻会挤占标题行 */
+}
+.todo-item:hover .task-defer, .todo-item:focus-within .task-defer { opacity: 1; }
+.task-defer:hover { color: var(--accent); border-color: var(--accent); background: var(--panel); }
+.task-defer:focus-visible { opacity: 1; outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ===== V3.5 #6：取消态（既非完成也非待办：删除线 + 再降一档） ===== */
+.todo-item.cancelled .todo-text { text-decoration: line-through; opacity: 0.55; }
+.todo-item.cancelled .todo-check { opacity: 0.4; }
+
+/* ===== V3.5 #8：任务详情抽屉（右侧滑出，范式对齐 #ai-pane） ===== */
+.task-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  z-index: 90; /* 低于模态弹层（100 档），可与 askConfirm 同屏叠放 */
+  width: min(360px, 92vw);
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  border-left: 1px solid var(--line);
+  box-shadow: -12px 0 32px var(--shadow);
+  transform: translateX(102%); /* 关闭态整体推出视口，不占命中区 */
+  transition: transform 0.22s ease;
+  visibility: hidden;
+}
+.task-drawer.open { transform: translateX(0); visibility: visible; }
+.td-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line);
+}
+.td-head b { font-size: 13px; }
+.td-close {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  font-size: 14px;
+  line-height: 22px;
+  text-align: center;
+  color: var(--text-dim);
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.td-close:hover { color: var(--text); background: var(--panel); }
+.td-body { flex: 1; overflow: auto; padding: 12px 14px; display: grid; gap: 10px; align-content: start; }
+.td-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.td-field { display: grid; gap: 4px; font-size: 11px; color: var(--text-dim); }
+.td-field input, .td-field select, .td-field textarea {
+  font: inherit;
+  font-size: 12px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px 8px;
+}
+.td-field textarea { resize: vertical; min-height: 64px; }
+.td-source { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--text-dim); }
+.td-source-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.td-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--line);
+}
+.td-space { flex: 1; }
+.td-foot button {
+  font: inherit;
+  font-size: 12px;
+  padding: 5px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+}
+.td-foot .td-save { background: var(--accent); border-color: var(--accent); color: var(--bg); }
+.td-foot .td-del { color: var(--danger); border-color: transparent; }
+.td-foot .td-del:hover { border-color: var(--danger); }
+.td-foot button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ===== V3.5 #9：完成率环 0% 的行动引导（环下方一行，不抢环心） ===== */
+.ov-ring-guide { margin-top: 8px; font-size: 11px; color: var(--text-dim); text-align: center; line-height: 1.6; }
+
 .task-edit {
   flex: 1;
   min-width: 0;

@@ -2800,6 +2800,13 @@ function bootstrap() {
         { key: 'openCount', label: '未完成', value: ts.kpi.undone, unit: '条' },
         { key: 'overdue', label: '已过期', value: ts.kpi.overdue, unit: '条' },
         { key: 'doneLast30', label: '近 30 天完成', value: ts.kpi.doneLast30, unit: '条' },
+        // V3.5 Bug1：口径拆分 —— 「最近截止剩余」独立成卡，hover 给口径说明（ovSumEl 落 title）。
+        //   与任务分析里的「窗口剩余天数」（统计窗口的剩余）是两个指标，不得互相顶替。
+        {
+          key: 'dueLeft', label: '最近截止剩余',
+          value: ts.kpi.dueLeft == null ? null : ts.kpi.dueLeft, unit: '天',
+          hint: '最近一条未完成任务的到期日（' + (ts.kpi.dueLeftDay || '无') + '）距今天的天数；没有未到期任务时显示 —',
+        },
       ],
       charts: {
         rateRing: {
@@ -3233,7 +3240,7 @@ function bootstrap() {
           //   提醒不是报错，不该占 6 秒红条；也不为此新开 preload 通道（invoke 计数 144 是门禁红线）。
           try { if (win) win.webContents.send('app:notice', { text: String(body || title || ''), kind: 'info' }); } catch (_) {}
         } });
-      diag('tasks 模块已挂载（5 通道：list / save / remove / toggle / stats）');
+      diag('tasks 模块已挂载（6 通道：list / save / remove / toggle / defer / stats）');
     } catch (err) {
       diag('tasks 模块挂载失败（任务工作台不可用）: ' + (err && err.message));
     }

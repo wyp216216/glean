@@ -5,7 +5,7 @@
 //   老库 md 里的 `- [ ]` 不迁移、不进本表、不在工作台展示（规格「已拍板」节）。
 //
 // 定位：与 cards / novel / office 同范式 —— **IO 单点模块**，渲染层零 fs、零 sqlite。
-//   5 条通道全在本模块内 `register`，故 main.js 的 `ipcMain.handle` 计数保持 33。
+//   6 条通道全在本模块内 `register`，故 main.js 的 `ipcMain.handle` 计数保持 33。
 //
 //   tasks:list   { libraryId, scope:'day'|'week'|'month'|'year'|'all', anchor:'YYYY-MM-DD', state? }
 //                → { items:[…], counts:{open,done} }        （时间窗由 scope+anchor 决定；all 忽略 anchor）
@@ -13,6 +13,7 @@
 //                → { id }                                    （id 缺省 = 新建；写 updated_at_ms）
 //   tasks:remove { libraryId, id }                            → { removed:1 }   （硬删，规格未要求软删）
 //   tasks:toggle { libraryId, id, done }                      → { id, state, doneAtMs }
+//   tasks:defer  { libraryId, id, days }                      → { id, dueDate }  （V3.5 #7：延期 ±N 天，主进程算日期）
 //   tasks:stats  { libraryId, from:'YYYY-MM-DD', to:'YYYY-MM-DD' }
 //                → { byDay:[…], byPriority:[…], rate, streak, overdue }  （全 SQL 聚合，渲染层只画）
 //
@@ -31,11 +32,10 @@
 //        起始符，各门禁的 stripJs 会把本文件下半段（含 const E 错误码表）当注释整段剥掉，
 //        表现是「明明有的字符串，剥注释后 indexOf 返回 -1」。2026-10-21 实测踩过。
 //
-// 【本批为什么没用到 `ctx.db.tx`】
-//   5 条通道每条都只有 **1 条写语句**（save 是 INSERT 或 UPDATE 二选一，toggle 是单条 UPDATE），
-//   没有「一半成功一半失败」的中间态，包事务只是白加 BEGIN/COMMIT。
-//   判据（后人照此执行）：**一次操作里出现 ≥2 条写语句就必须用 `ctx.db.tx(fn)`**
-//   （db/db.js:329，抛错自动 ROLLBACK）—— 例如 B1-3 若实现「完成任务 + 生成下一次重复实例」
+// 【tx 的使用判据（v3.5 起有两处达标）】
+//   一次操作里出现 ≥2 条写语句就必须用 `ctx.db.tx(fn)`
+//   （db/db.js:329，抛错自动 ROLLBACK）—— 目前两处：save（更新 state 时改任务 + 快照）、
+//   toggle（完成任务 + 快照，V3.5 #6）。例如 B1-3 若实现「完成任务 + 生成下一次重复实例」
 
 const E = {
   PARAM: 400,
@@ -46,7 +46,10 @@ const E = {
 
 // 时间窗四档 + 全部（规格 §2.2：scope 只有这五个值，非法值按 day 兜底并留痕在代码里）
 const SCOPES = ['day', 'week', 'month', 'year', 'all'];
-const STATES = ['open', 'done'];
+// V3.5 #6：状态补第三态 cancelled（取消 ≠ 完成 ≠ 待办）。
+//   全模块口径：**凡「未完成」语义的判定一律用 state = 'open'**（不再写 state <> 'done'），
+//   否则取消的任务会被当成逾期 / 长期未动 / 待办堆积算进威胁格 —— 用户明明取消了还挨骂。
+const STATES = ['open', 'done', 'cancelled'];
 
 // ---------- 本地时区自然日工具（不引依赖、不用 Date.toISOString —— 那是 UTC，会跨时区漂一天） ----------
 function pad2(n) { return String(n).padStart(2, '0'); }
@@ -149,6 +152,23 @@ function parseJson(s) {
   try { return JSON.parse(String(s)); } catch (_) { return null; }
 }
 
+// ---------- V3.5 #6：每日快照（DailySnapshot { date, total, done }） ----------
+//   需求原文「每次勾选完成落一条快照」。实现按 (library_id, day) **upsert 当天全量计数**：
+//   同一天勾了又取消再勾，保留的是「当天该时刻」的最新形态，趋势图不会重复累加。
+//   ★ total / done 都不含 cancelled（取消既不是待办也不是完成，进了快照趋势就是假的）。
+//   ★ 调用方必须在 tx 里调（toggle = 改任务 + 写快照 ≥2 条写语句，db.js 红线）。
+function snapshotToday(db, libId, diag) {
+  const day = dayOf(new Date());
+  const row = db.get(
+    "SELECT COUNT(*) AS total, SUM(CASE WHEN state = 'done' THEN 1 ELSE 0 END) AS done "
+    + "FROM tasks WHERE library_id = ? AND state <> 'cancelled'", [libId]) || {};
+  db.run(
+    'INSERT INTO task_daily_snapshots(library_id, day, total, done) VALUES(?,?,?,?) '
+    + 'ON CONFLICT(library_id, day) DO UPDATE SET total = excluded.total, done = excluded.done',
+    [libId, day, Number(row.total) || 0, Number(row.done) || 0]);
+  if (diag) diag('任务快照落库 ' + libId + ' ' + day + ' total=' + (Number(row.total) || 0) + ' done=' + (Number(row.done) || 0));
+}
+
 // 行 → 对外任务对象（DB 列名与 UI 字段名解耦：改表结构不影响渲染层）
 function rowToTask(r) {
   if (!r) return null;
@@ -165,6 +185,9 @@ function rowToTask(r) {
     priority: Number(r.priority) || 0,
     tags: r.tags ? String(r.tags).split(',').filter(Boolean) : [],
     source: r.source || 'manual',
+    // V3.5 #6：来源文档（库内 rel，渲染层「跳转原文档」用）+ 指派人（空串 = 未指派）
+    sourceDocId: r.source_doc_id == null ? '' : String(r.source_doc_id),
+    assignee: r.assignee == null ? '' : String(r.assignee),
     createdAtMs: Number(r.created_at_ms) || 0,
     updatedAtMs: Number(r.updated_at_ms) || 0,
     doneAtMs: r.done_at_ms == null ? null : Number(r.done_at_ms),
@@ -220,9 +243,12 @@ function register(ipcMain, ctx) {
       'SELECT * FROM tasks WHERE ' + whereSql + (st ? ' AND state = ?' : '')
       + ' ORDER BY (due_date IS NULL), due_date, (due_time IS NULL), due_time, priority DESC, created_at_ms',
       st ? args.concat([st]) : args);
+    // V3.5 #6：计数口径三分 —— open 只认 state='open'（cancelled 不再混进「未完成」，
+    //   否则取消的任务永远挂在「2 未完成」里，用户取消了也清不掉）。
     const agg = db.get(
       "SELECT SUM(CASE WHEN state = 'done' THEN 1 ELSE 0 END) AS done, "
-      + "SUM(CASE WHEN state <> 'done' THEN 1 ELSE 0 END) AS open "
+      + "SUM(CASE WHEN state = 'open' THEN 1 ELSE 0 END) AS open, "
+      + "SUM(CASE WHEN state = 'cancelled' THEN 1 ELSE 0 END) AS cancelled "
       + 'FROM tasks WHERE ' + whereSql, args) || {};
     return ok({
       items: rows.map(rowToTask),
@@ -248,25 +274,51 @@ function register(ipcMain, ctx) {
     const priority = normPriority(a && a.priority);
     const tags = normTags(a && a.tags);
     const planAtMs = normPlanAt(a && a.planAtMs);
+    // V3.5 #6：可选 state（详情抽屉 / 后续 AI 导入用取消态）。给非法值直接报参数错，
+    //   不静默改写 —— 「传了 'cancel' 想取消却被存成 open」比报错更伤。
+    let saveState = null;
+    if (a && a.state != null && a.state !== '') {
+      if (STATES.indexOf(String(a.state)) < 0) return fail(E.PARAM, 'state 必须是 open / done / cancelled');
+      saveState = String(a.state);
+    }
+    // V3.5 #6：来源文档 / 指派人。sourceDocId 约定存**库内相对路径 rel**（渲染层 openFile(rel) 直达）；
+    //   空串/缺省 = 清空。截断到 512 字符防脏数据（路径不该那么长，超了说明调用方拼错了）。
+    const sourceDocId = String((a && a.sourceDocId) == null ? '' : a.sourceDocId).trim().slice(0, 512);
+    const assignee = String((a && a.assignee) == null ? '' : a.assignee).trim().slice(0, 64);
     const now = Date.now();
     const id = Number(a && a.id) || 0;
 
     if (id) {
-      const cur = db.get('SELECT id FROM tasks WHERE id = ? AND library_id = ?', [id, libId]);
+      const cur = db.get('SELECT id, state, done_at_ms FROM tasks WHERE id = ? AND library_id = ?', [id, libId]);
       if (!cur) return fail(E.NOT_FOUND, '任务不存在');
-      db.run(
-        'UPDATE tasks SET title=?, note=?, due_date=?, due_time=?, plan_at_ms=?, recurrence=?, '
-        + 'priority=?, tags=?, updated_at_ms=? WHERE id=? AND library_id=?',
-        [title, note, dueDate, dueTime, planAtMs, recurrence, priority, tags, now, id, libId]);
+      // state 语义与 toggle 对齐：改成 done 落完成时刻；改成 open / cancelled 清掉
+      //   （「取消的任务还挂着完成时刻」会让按期完成数虚增）。不给 state = 维持原状。
+      //   ★ 本来就是 done 的任务再被编辑（改标题/备注…）**不得重写完成时刻** ——
+      //     否则改一次备注，「按期完成」就被改成「今天才完成」，亮点数据被悄悄污染。
+      const nextState = saveState || String(cur.state || 'open');
+      const prevDoneAt = cur.done_at_ms == null ? null : Number(cur.done_at_ms);
+      const nextDoneAt = nextState === 'done'
+        ? (nextState === String(cur.state) ? (prevDoneAt || now) : now)
+        : null;
+      db.tx(() => {
+        db.run(
+          'UPDATE tasks SET title=?, note=?, due_date=?, due_time=?, plan_at_ms=?, recurrence=?, '
+          + 'priority=?, tags=?, source_doc_id=?, assignee=?, state=?, done_at_ms=?, updated_at_ms=? '
+          + 'WHERE id=? AND library_id=?',
+          [title, note, dueDate, dueTime, planAtMs, recurrence, priority, tags,
+            sourceDocId, assignee, nextState, nextDoneAt, now, id, libId]);
+        if (nextState !== String(cur.state)) snapshotToday(db, libId, diag); // 状态动了 → 当天快照跟一次
+      });
     diag('更新任务 id=' + id + ' title=' + title);
     scheduleReminders(); // v3.4 REQ#6：计划时间可能被改 → 重排提醒
     return ok({ id: id });
     }
     db.run(
       'INSERT INTO tasks(library_id, title, note, state, due_date, due_time, plan_at_ms, recurrence, '
-      + 'priority, tags, source, created_at_ms, updated_at_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
-      [libId, title, note, 'open', dueDate, dueTime, planAtMs, recurrence, priority, tags,
-        normSource(a && a.source), now, now]);
+      + 'priority, tags, source, source_doc_id, assignee, created_at_ms, updated_at_ms) '
+      + 'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      [libId, title, note, saveState || 'open', dueDate, dueTime, planAtMs, recurrence, priority, tags,
+        normSource(a && a.source), sourceDocId || null, assignee || null, now, now]);
     const nid = db.get('SELECT last_insert_rowid() AS id');
     const newId = nid ? Number(nid.id) : 0;
     diag('新建任务 id=' + newId + ' title=' + title);
@@ -305,10 +357,37 @@ function register(ipcMain, ctx) {
     const now = Date.now();
     const state = done ? 'done' : 'open';
     const doneAtMs = done ? now : null;
-    db.run('UPDATE tasks SET state=?, done_at_ms=?, updated_at_ms=? WHERE id = ? AND library_id = ?',
-      [state, doneAtMs, now, id, libId]);
+    // V3.5 #6：勾选完成 = 改任务 + 落当天快照，两条写语句 → 必须包 tx（db.js 红线：
+    //   快照写失败而任务改成功，趋势图就和列表对不上账）。
+    db.tx(() => {
+      db.run('UPDATE tasks SET state=?, done_at_ms=?, updated_at_ms=? WHERE id = ? AND library_id = ?',
+        [state, doneAtMs, now, id, libId]);
+      snapshotToday(db, libId, diag);
+    });
     scheduleReminders(); // v3.4 REQ#6：完成任务 → 清其提醒；恢复 → 补排
     return ok({ id: id, state: state, doneAtMs: doneAtMs });
+  }));
+
+  // ---- defer：延期 N 天（V3.5 #7 卡片快捷操作：+1 天 / +7 天）----
+  //   日期加法在**主进程**做（渲染层不重复实现日历逻辑，与 windowOf 同纪律）；
+  //   无到期日的任务从「今天」起算（+1 天 = 明天），否则没有锚点可延。
+  ipcMain.handle('tasks:defer', (_e, a) => guard(async () => {
+    const db = dbOf();
+    if (!db) return fail(E.NO_DB, '数据库未就绪');
+    const libId = libIdOf(a && a.libraryId);
+    const id = Number(a && a.id);
+    const days = Math.round(Number(a && a.days));
+    if (!libId || !id) return fail(E.PARAM, '缺少参数（libraryId / id）');
+    if (!Number.isFinite(days) || days === 0 || Math.abs(days) > 3650) return fail(E.PARAM, 'days 必须是非零整数（±3650 内）');
+    const row = db.get('SELECT id, due_date FROM tasks WHERE id = ? AND library_id = ?', [id, libId]);
+    if (!row) return fail(E.NOT_FOUND, '任务不存在');
+    const base = parseDay(row.due_date) || parseDay(dayOf(new Date()));
+    const next = dayOf(addDays(base, days));
+    db.run('UPDATE tasks SET due_date=?, updated_at_ms=? WHERE id = ? AND library_id = ?',
+      [next, Date.now(), id, libId]);
+    diag('延期任务 id=' + id + ' → ' + next + '（' + (days > 0 ? '+' : '') + days + ' 天）');
+    scheduleReminders(); // 计划提醒按 plan_at_ms 排，不受延期影响；但重扫一次无害且口径单一
+    return ok({ id: id, dueDate: next });
   }));
 
   // ---- stats：全 SQL 聚合（规格 §2.2 末行「禁在渲染层算」）----
@@ -366,7 +445,7 @@ function register(ipcMain, ctx) {
     const byDay = db.all(
       "SELECT due_date AS day, "
       + "SUM(CASE WHEN state = 'done' THEN 1 ELSE 0 END) AS done, "
-      + "SUM(CASE WHEN state <> 'done' THEN 1 ELSE 0 END) AS open "
+      + "SUM(CASE WHEN state = 'open' THEN 1 ELSE 0 END) AS open "
       + 'FROM tasks WHERE library_id = ? AND due_date IS NOT NULL AND due_date >= ? AND due_date <= ? '
       + 'GROUP BY due_date ORDER BY due_date',
       [libId, from, to]).map((r) => ({
@@ -388,13 +467,30 @@ function register(ipcMain, ctx) {
       done: Number(r.done) || 0,
     }));
 
+    // V3.5 #6：total 不含 cancelled（取消的任务不进完成率分母）；
+    //   onTime = 按期完成（完成时刻的本地日 ≤ 到期日）—— V3.5 Bug3「优势格放亮点指标」的数据源。
     const win = db.get(
-      "SELECT SUM(CASE WHEN state = 'done' THEN 1 ELSE 0 END) AS done, COUNT(*) AS total "
+      "SELECT SUM(CASE WHEN state = 'done' THEN 1 ELSE 0 END) AS done, "
+      + "SUM(CASE WHEN state <> 'cancelled' THEN 1 ELSE 0 END) AS total, "
+      + "SUM(CASE WHEN state = 'done' AND due_date IS NOT NULL AND due_date <> '' "
+      + "AND date(done_at_ms / 1000, 'unixepoch', 'localtime') <= due_date THEN 1 ELSE 0 END) AS onTime "
       + 'FROM tasks WHERE library_id = ? AND due_date IS NOT NULL AND due_date >= ? AND due_date <= ?',
       [libId, from, to]) || {};
     const total = Number(win.total) || 0;
     const doneTotal = Number(win.done) || 0;
     const rate = total ? Math.round(doneTotal / total * 10000) / 10000 : 0;
+    const onTimeCount = Number(win.onTime) || 0;
+
+    // V3.5 Bug1：两个「剩余天数」拆开算，口径互不混用 ——
+    //   windowLeft：**窗口剩余天数** = 分析窗口结束日(to) 距今天几天（窗口是统计口径，不是任务）；
+    //   dueLeft：**最近截止剩余** = 最近一条未完成任务的到期日距今天几天（没有到期任务 → null）。
+    //   旧版把两者混着展示（顶部「距离截止 0 天」vs 机会卡「剩余 8 天」打架），根因就是口径没拆。
+    const windowLeft = Math.max(0, Math.round((parseDay(to) - parseDay(todayDay)) / 86400000));
+    const dueRow = db.get(
+      "SELECT MIN(due_date) AS d FROM tasks WHERE library_id = ? AND state = 'open' "
+      + 'AND due_date IS NOT NULL AND due_date >= ?', [libId, todayDay]) || {};
+    const dueDay = dueRow.d ? String(dueRow.d) : '';
+    const dueLeft = dueDay ? Math.round((parseDay(dueDay) - parseDay(todayDay)) / 86400000) : null;
 
     // streak：连续段语义（SQL 聚不出来），从「to 与今天里更早的那个」往回走到第一个
     //   「无任务或未全完成」的日子为止。
@@ -417,14 +513,14 @@ function register(ipcMain, ctx) {
 
     // ② overdue：截至今天（与窗口无关）
     const od = db.get(
-      "SELECT COUNT(*) AS n FROM tasks WHERE library_id = ? AND state <> 'done' "
+      "SELECT COUNT(*) AS n FROM tasks WHERE library_id = ? AND state = 'open' "
       + 'AND due_date IS NOT NULL AND due_date < ?', [libId, todayDay]) || {};
     const overdue = Number(od.n) || 0;
 
     // ---- Weaknesses：长期未动（未完成 + ≥STALE_DAYS 天没改过）----
     const staleSince = Date.now() - STALE_DAYS * 86400000;
     const sl = db.get(
-      "SELECT COUNT(*) AS n FROM tasks WHERE library_id = ? AND state <> 'done' AND updated_at_ms < ?",
+      "SELECT COUNT(*) AS n FROM tasks WHERE library_id = ? AND state = 'open' AND updated_at_ms < ?",
       [libId, staleSince]) || {};
     const staleCount = Number(sl.n) || 0;
 
@@ -448,7 +544,7 @@ function register(ipcMain, ctx) {
     //   plan_at_ms 是 epoch ms，按本地日历分组必须落到 JS（SQLite 侧时区不可靠）；
     //   分组逻辑仍在数据层，渲染层只拿结果画。
     const planRows = db.all(
-      'SELECT plan_at_ms AS ms FROM tasks WHERE library_id = ? AND state <> \'done\' '
+      'SELECT plan_at_ms AS ms FROM tasks WHERE library_id = ? AND state = \'open\' '
       + 'AND plan_at_ms IS NOT NULL AND plan_at_ms > ?', [libId, Date.now()]);
     const planMap = {};
     for (const r of planRows) {
@@ -476,6 +572,11 @@ function register(ipcMain, ctx) {
       stale: { days: STALE_DAYS, count: staleCount },
       gaps: { count: gapCount, days: gapDays },
       plans: { threshold: PLAN_CLUSTER_MIN, clusters: planClusters },
+      // V3.5 Bug1/Bug3：口径拆分后的新字段（渲染层只画不算）
+      onTime: onTimeCount,
+      windowLeft: windowLeft,
+      dueLeft: dueLeft,
+      dueLeftDay: dueDay,
     });
   }));
 
@@ -533,7 +634,7 @@ function register(ipcMain, ctx) {
   }
   try { scheduleReminders(); } catch (_) {} // 挂载即首扫（dbLayer 已就绪；失败只降级）
 
-  diag('任务工作台数据层已挂载（5 通道：list / save / remove / toggle / stats）');
+  diag('任务工作台数据层已挂载（6 通道：list / save / remove / toggle / defer / stats）');
 }
 
 module.exports = {
@@ -554,4 +655,5 @@ module.exports = {
   normTags,
   normRecurrence,
   rowToTask,
+  snapshotToday,
 };

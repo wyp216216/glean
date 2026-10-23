@@ -499,22 +499,36 @@ function todoTaskStats(dbh, libraryId, opts) {
   const libWhere = libraryId ? ' WHERE library_id = ?' : '';
   const libParams = libraryId ? [libraryId] : [];
 
-  // KPI：一条 SQL 出 total / done（tasks 表全量，不设时间窗 —— 与任务工作台「全部」档同口径）
+  // KPI：一条 SQL 出 total / done（tasks 表全量，不设时间窗 —— 与任务工作台「全部」档同口径）。
+  //   V3.5 #6：total 不含 cancelled（取消既非待办也非完成，进分母完成率就是假的）
   const kpiRow = db.get(
-    'SELECT COUNT(*) AS total, SUM(CASE WHEN state = \'done\' THEN 1 ELSE 0 END) AS done'
+    "SELECT SUM(CASE WHEN state <> 'cancelled' THEN 1 ELSE 0 END) AS total, "
+    + "SUM(CASE WHEN state = 'done' THEN 1 ELSE 0 END) AS done"
     + ' FROM tasks' + libWhere, libParams) || {};
   const total = Number(kpiRow.total) || 0;
   const done = Number(kpiRow.done) || 0;
   const undone = Math.max(0, total - done);
   const rate = total ? done / total : 0;
 
-  // 过期：未完成且 due_date < 今天（本地时区 todayISO，不进渲染层）
+  // 过期：未完成且 due_date < 今天（本地时区 todayISO，不进渲染层）。
+  //   V3.5 #6：只认 state = 'open'（cancelled 不是「未完成」，不该算逾期）
   const today = todayISO();
   const overdueRow = db.get(
-    'SELECT COUNT(*) AS c FROM tasks WHERE state <> \'done\' AND due_date IS NOT NULL'
+    'SELECT COUNT(*) AS c FROM tasks WHERE state = \'open\' AND due_date IS NOT NULL'
     + " AND due_date <> '' AND due_date < ?" + (libraryId ? ' AND library_id = ?' : ''),
     libraryId ? [today, libraryId] : [today]) || {};
   const overdue = Number(overdueRow.c) || 0;
+
+  // V3.5 Bug1：最近截止剩余 —— 最近一条**未完成**任务的到期日距今天几天（无 → null）。
+  //   与「窗口剩余」（任务分析里的 windowLeft，tasks/index.js 算）是两个独立口径，别合并。
+  const dueRow = db.get(
+    "SELECT MIN(due_date) AS d FROM tasks WHERE state = 'open' AND due_date IS NOT NULL"
+    + " AND due_date <> '' AND due_date >= ?" + (libraryId ? ' AND library_id = ?' : ''),
+    libraryId ? [today, libraryId] : [today]) || {};
+  const dueLeftDay = dueRow.d ? String(dueRow.d) : '';
+  const dueLeft = dueLeftDay
+    ? Math.max(0, Math.round((parseDay(dueLeftDay) - parseDay(today)) / 86400000))
+    : null;
 
   // 近 N 天完成趋势：done_at_ms 按**本地日**聚合（date(...,'localtime)，聚合不进渲染层）；
   //   缺日补 0（空轴不隐藏，与 todoStats 的 daily 同纪律）。
@@ -542,7 +556,7 @@ function todoTaskStats(dbh, libraryId, opts) {
   };
 
   return {
-    kpi: { total, done, undone, rate, overdue, doneLast30 },
+    kpi: { total, done, undone, rate, overdue, doneLast30, dueLeft, dueLeftDay },
     dailyTrend: { xAxis: seq, series: [{ name: '完成条数', type: 'bar', data: daily }] },
     byPriority: byPriority,
     meta: { source: 'tasks-table', from: fromDay, days: days },

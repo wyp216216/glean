@@ -112,6 +112,8 @@ contextBridge.exposeInMainWorld('api', {
   tasksSave: (args) => ipcRenderer.invoke('tasks:save', args),
   tasksRemove: (args) => ipcRenderer.invoke('tasks:remove', args),
   tasksToggle: (args) => ipcRenderer.invoke('tasks:toggle', args),
+  // V3.5 #7：延期 ±N 天（主进程算日期，渲染层不重复实现日历）
+  tasksDefer: (args) => ipcRenderer.invoke('tasks:defer', args),
   tasksStats: (args) => ipcRenderer.invoke('tasks:stats', args),
   // ---------- v3.0 批 9b-1（REQ-2506/2510）：AI 素材产出目录（storyboard/index.js，3 通道）----------
   // storyboardOutputs：列 <库>/素材/<分镜名>/ 的产出文件（只读，免审批；目录不存在返回空数组不是错误）

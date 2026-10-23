@@ -8499,6 +8499,8 @@ function ovSumEl(s) {
   const l = document.createElement('div');
   l.className = 'ov-sum-l';
   l.textContent = s.label;
+  // V3.5 Bug1：口径说明挂 hover（需求「卡片 hover 加口径说明」）—— title 属性零布局成本
+  if (s.hint) wrap.title = s.hint;
   wrap.appendChild(v);
   wrap.appendChild(l);
   return wrap;
@@ -8670,6 +8672,14 @@ function ovPaint(type, res) {
       uEl.className = 'u';
       uEl.textContent = d.center.label || '';
       ce.appendChild(nEl); ce.appendChild(uEl); body.appendChild(ce);
+      // V3.5 #9：完成率 0%（有任务但一条没完成）→ 环下给行动引导，不留一个孤零零的 0% 环。
+      //   total=0 的情形走 ovIsEmpty → 卡片整张显示 empty 文案，不进这支。
+      if (type === 'todo' && !(Number(d.center.value) || 0)) {
+        const g = document.createElement('div');
+        g.className = 'ov-ring-guide';
+        g.textContent = '还没有完成的任务 — 到「任务工作台」勾选第一个任务，或从文档导入待办，进度环从这里转起来。';
+        body.appendChild(g);
+      }
     }
     if (!ovMount(c.key, holder, ovOption(c.kind, d, pal, ovRangeOf(c)))) ovCardFail(body, type);
   });
@@ -24960,6 +24970,9 @@ function taskOf(it) {
     recurrence: t.recurrence || null,
     priority: Number.isFinite(priority) ? Math.max(0, Math.min(3, priority)) : 1,
     tags: Array.isArray(t.tags) ? t.tags : [],
+    // V3.5 #6：来源文档 / 指派人透传（详情抽屉的跳转与保存回传都吃这两个字段，漏了=永远空）
+    sourceDocId: t.sourceDocId == null ? '' : String(t.sourceDocId),
+    assignee: t.assignee == null ? '' : String(t.assignee),
     createdAtMs: Number(t.createdAtMs) || 0,
   };
 }
@@ -25097,16 +25110,34 @@ function paintTaskAnalysis(host, st) {
   // ---- SWOT 四格：全部文案由 stats 字段拼出，没有一处本地再算 ----
   const grid = document.createElement('div');
   grid.className = 'task-swot';
+  // ---- SWOT 四格：全部文案由 stats 字段拼出，没有一处本地再算 ----
+  //   V3.5 Bug3 重排（需求原文：0% 完成率不该出现在「优势」里）：
+  //     s 优势 = 亮点指标（按期完成数 + 连续达成），全 0 时给兜底文案，不再硬撑；
+  //     w 劣势 = 完成率 + 逾期 + 长期未动（完成率低就该在劣势格，0% 时给行动引导）；
+  //     o 机会 = 窗口剩余天数（V3.5 Bug1 拆出的独立口径）+ 空档日；
+  //     t 威胁 = 定时堆积（不动）。
+  const windowLeft = Number(d.windowLeft) || 0;
+  const onTime = Number(d.onTime) || 0;
   const cells = {
-    s: [
-      ['完成率', total ? (Math.round(rate * 1000) / 10) + '%' : '—', '（' + doneTotal + ' / ' + total + ' 条，窗口内）'],
-      ['连续达成', streak + ' 天', '（今天往回数，当天任务全完成才算）'],
-    ],
+    s: onTime > 0 || streak > 0
+      ? [
+        ['按期完成', onTime + ' 条', '（完成时刻不晚于到期日，窗口内）'],
+        ['连续达成', streak + ' 天', '（今天往回数，当天任务全完成才算）'],
+      ]
+      : [
+        ['按期完成', '暂无', '（还没有按期完成的记录）'],
+        ['亮点待点亮', '—', '（完成第一个任务，亮点就落在这格）'],
+      ],
     w: [
+      ['完成率', total ? (Math.round(rate * 1000) / 10) + '%' : '—', total
+        ? (rate > 0 ? '（' + doneTotal + ' / ' + total + ' 条，窗口内）' : '（0 / ' + total + ' 条 — 勾选第一个任务，进度就转起来）')
+        : '（窗口内还没有任务）'],
       ['逾期', overdue + ' 条', '（截至 ' + (d.overdueAsOf || '—') + '，未完成且过了到期日）'],
       ['长期未动', (Number(stale.count) || 0) + ' 条', '（' + (Number(stale.days) || 0) + ' 天没改动过的未完成任务）'],
     ],
     o: [
+      // V3.5 Bug1：「窗口剩余天数」——统计窗口（from → to）还剩几天，与「最近截止剩余」两码事
+      ['窗口剩余', windowLeft + ' 天', '（' + (d.from || '—') + ' → ' + (d.to || '—') + '，窗口口径）'],
       ['空档日', (Number(gaps.count) || 0) + ' 天', '（今天及以后、窗口内没有任何任务）'],
       gapDays.length
         ? ['最近空档', gapDays.slice(0, 3).map((x) => String(x).slice(5)).join(' / '), '']
@@ -25490,11 +25521,12 @@ function taskBucketEl(b, collapsed) {
 }
 
 function taskItemEl(it) {
+  const cancelled = it.state === 'cancelled'; // V3.5 #6：取消态（不算完成也不占未完成）
   const row = document.createElement('div');
-  row.className = 'todo-item todo-focusable' + (it.done ? ' done' : '');
+  row.className = 'todo-item todo-focusable' + (it.done ? ' done' : '') + (cancelled ? ' cancelled' : '');
   row.setAttribute('role', 'checkbox');
   row.setAttribute('aria-checked', it.done ? 'true' : 'false');
-  row.setAttribute('aria-label', (it.title || '任务') + (it.done ? '（已完成）' : ''));
+  row.setAttribute('aria-label', (it.title || '任务') + (it.done ? '（已完成）' : '') + (cancelled ? '（已取消）' : ''));
   row.setAttribute('tabindex', '-1');
   row.dataset.id = String(it.id);
   row.dataset.state = it.state;
@@ -25530,6 +25562,22 @@ function taskItemEl(it) {
   const meta = taskMetaEl(it);
   if (meta) row.appendChild(meta);
 
+  // V3.5 #7：卡片快捷操作 —— 不进详情也能直接延期（+1 天 / +7 天；已完成 / 已取消不给）。
+  //   日期加法在主进程（tasks:defer），这里只报意图。
+  if (!it.done && it.state !== 'cancelled') {
+    for (const n of [1, 7]) {
+      const df = document.createElement('button');
+      df.type = 'button';
+      df.className = 'task-defer';
+      df.dataset.defer = String(n);
+      df.textContent = '+' + n + '天';
+      df.title = '延期 ' + n + ' 天' + (it.dueDate ? '（' + it.dueDate + ' → 顺延）' : '（当前未定日期，从今天起算）');
+      df.setAttribute('aria-label', '延期 ' + n + ' 天');
+      df.addEventListener('click', (e) => { e.stopPropagation(); deferTask(it, n); });
+      row.appendChild(df);
+    }
+  }
+
   const del = document.createElement('button');
   del.type = 'button';
   del.className = 'task-del';
@@ -25539,13 +25587,16 @@ function taskItemEl(it) {
   del.addEventListener('click', (e) => { e.stopPropagation(); removeTask(it); });
   row.appendChild(del);
 
-  // 行内分派：勾选框 = 勾选；标题文本 = 就地改标题；其余区域不响应（避免误触删除/勾选）
+  // 行内分派：勾选框 = 勾选；标题文本 = 就地改标题；点卡片其余区域 = 详情抽屉（V3.5 #8）；
+  //   快捷钮（优先级 / 延期 / 删除）各自 stopPropagation，不会误开抽屉。
   row.addEventListener('click', (e) => {
     const t = e.target;
     if (t && t.closest && t.closest('.task-del')) return;
     if (t && t.closest && t.closest('.task-pri')) return;
+    if (t && t.closest && t.closest('.task-defer')) return;
     if (t && t.closest && t.closest('.todo-check')) { toggleTodoItem(row); return; }
-    if (t && t.closest && t.closest('.todo-text')) startTaskTitleEdit(row, it);
+    if (t && t.closest && t.closest('.todo-text')) { startTaskTitleEdit(row, it); return; }
+    openTaskDrawer(it);
   });
   return row;
 }
@@ -25562,6 +25613,7 @@ function taskMetaEl(it) {
   }
   if (it.recurrence) bits.push('↻ 重复');
   if (it.tags && it.tags.length) bits.push('#' + it.tags.join(' #'));
+  if (it.assignee) bits.push('@' + it.assignee); // V3.5 #6：指派人进元信息（空 = 未指派不占位）
   if (!bits.length) return null;
   const meta = document.createElement('span');
   meta.className = 'task-meta';
@@ -25637,6 +25689,148 @@ async function cycleTaskPriority(it) {
     return;
   }
   await renderTodo(true);
+}
+
+// V3.5 #7：延期 ±N 天（日期加法在主进程 tasks:defer，这里只报意图 + 刷新）
+async function deferTask(it, days) {
+  if (!it || !it.id) return;
+  let res;
+  try {
+    res = await window.api.tasksDefer({ libraryId: activeLibId, id: it.id, days: days });
+  } catch (e) {
+    res = { ok: false, message: String(e && e.message ? e.message : e) };
+  }
+  if (!res || res.ok !== true) {
+    toast('延期失败：' + ((res && (res.message || res.error)) || 'IO'), true);
+    return;
+  }
+  toast('已延期至 ' + ((res.data && res.data.dueDate) || '—'));
+  closeTaskDrawer(); // 抽屉里也可能点延期 → 旧数据别留场
+  await renderTodo(true);
+  if (ovVisible() && overviewType === 'todo') ovRender('todo'); // V3.5 P0#9：KPI/SWOT 与列表同源刷新
+}
+
+// ------------------------------------------------------------------
+// V3.5 #8：任务详情抽屉（右侧滑出）
+//   编辑：标题 / 截止日 / 截止时刻 / 备注 / 优先级；来源文档一键跳转（sourceDocId 存库内 rel）。
+//   范式对齐 #ai-pane：singleton DOM + .open 类控制 transform，Esc 收起；不占用 openModal
+//   （openModal 是单例弹层，抽屉要和「删除确认」askConfirm 同时在场，占弹层会互相顶掉）。
+// ------------------------------------------------------------------
+let taskDrawerEl = null;
+let taskDrawerTask = null; // 当前抽屉里的任务快照（保存时用它补全 tasksSave 全字段）
+
+function ensureTaskDrawer() {
+  if (taskDrawerEl) return taskDrawerEl;
+  const d = document.createElement('div');
+  d.id = 'task-drawer';
+  d.className = 'task-drawer';
+  d.setAttribute('role', 'dialog');
+  d.setAttribute('aria-label', '任务详情');
+  d.innerHTML = ''
+    + '<div class="td-head"><b>任务详情</b><button type="button" class="td-close" title="关闭（Esc）" aria-label="关闭详情">×</button></div>'
+    + '<div class="td-body">'
+    + '<label class="td-field"><span>标题</span><input type="text" class="td-title" aria-label="任务标题"></label>'
+    + '<div class="td-row">'
+    + '<label class="td-field"><span>截止日期</span><input type="date" class="td-due" aria-label="截止日期"></label>'
+    + '<label class="td-field"><span>截止时刻</span><input type="time" class="td-due-time" aria-label="截止时刻"></label>'
+    + '</div>'
+    + '<label class="td-field"><span>优先级</span><select class="td-pri" aria-label="优先级">'
+    + '<option value="0">低</option><option value="1">普通</option><option value="2">高</option><option value="3">紧急</option>'
+    + '</select></label>'
+    + '<label class="td-field"><span>备注</span><textarea class="td-note" rows="4" aria-label="备注"></textarea></label>'
+    + '<div class="td-source"><span class="td-source-label">来源文档</span><span class="td-source-name">—</span>'
+    + '<button type="button" class="td-source-jump link-btn hidden">跳转原文档</button></div>'
+    + '</div>'
+    + '<div class="td-foot">'
+    + '<button type="button" class="td-del">删除…</button>'
+    + '<span class="td-space"></span>'
+    + '<button type="button" class="td-cancel">取消</button>'
+    + '<button type="button" class="td-save">保存</button>'
+    + '</div>';
+  document.body.appendChild(d);
+  taskDrawerEl = d;
+  d.querySelector('.td-close').addEventListener('click', closeTaskDrawer);
+  d.querySelector('.td-cancel').addEventListener('click', closeTaskDrawer);
+  d.querySelector('.td-save').addEventListener('click', saveTaskDrawer);
+  d.querySelector('.td-del').addEventListener('click', async () => {
+    if (!taskDrawerTask) return;
+    const it = taskDrawerTask;
+    closeTaskDrawer();
+    await removeTask(it);
+  });
+  d.querySelector('.td-source-jump').addEventListener('click', () => {
+    const rel = taskDrawerTask && taskDrawerTask.sourceDocId;
+    if (!rel) return;
+    closeTaskDrawer();
+    setView('tree'); // 来源跳转 = 回文档区再开那篇（keepOverview=false，右侧交还文档）
+    openFile(rel);
+  });
+  d.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { e.stopPropagation(); closeTaskDrawer(); }
+    else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); saveTaskDrawer(); }
+  });
+  return d;
+}
+
+function openTaskDrawer(it) {
+  if (!it || !it.id) return;
+  const d = ensureTaskDrawer();
+  taskDrawerTask = it;
+  d.querySelector('.td-title').value = it.title || '';
+  d.querySelector('.td-due').value = it.dueDate || '';
+  d.querySelector('.td-due-time').value = it.dueTime || '';
+  d.querySelector('.td-pri').value = String(Number(it.priority) || 0);
+  d.querySelector('.td-note').value = it.note || '';
+  const srcName = d.querySelector('.td-source-name');
+  const jump = d.querySelector('.td-source-jump');
+  if (it.sourceDocId) {
+    srcName.textContent = it.sourceDocId;
+    jump.classList.remove('hidden');
+    jump.title = '打开「' + it.sourceDocId + '」';
+  } else {
+    srcName.textContent = '—';
+    jump.classList.add('hidden');
+  }
+  d.classList.add('open');
+  const t = d.querySelector('.td-title');
+  if (t && t.focus) t.focus();
+}
+
+function closeTaskDrawer() {
+  if (taskDrawerEl) taskDrawerEl.classList.remove('open');
+  taskDrawerTask = null;
+}
+
+async function saveTaskDrawer() {
+  const d = taskDrawerEl;
+  const it = taskDrawerTask;
+  if (!d || !it) return;
+  const title = String(d.querySelector('.td-title').value || '').trim();
+  if (!title) { toast('标题不能为空', true); return; }
+  const dueDate = String(d.querySelector('.td-due').value || '').trim();
+  const dueTime = String(d.querySelector('.td-due-time').value || '').trim();
+  const priority = Number(d.querySelector('.td-pri').value) || 0;
+  const note = String(d.querySelector('.td-note').value || '');
+  let res;
+  try {
+    res = await window.api.tasksSave({
+      libraryId: activeLibId, id: it.id, title: title,
+      dueDate: dueDate || null, dueTime: dueTime || null, priority: priority,
+      note: note || null, planAtMs: it.planAtMs || null,
+      recurrence: it.recurrence || null, tags: it.tags,
+      sourceDocId: it.sourceDocId || '', assignee: it.assignee || '',
+    });
+  } catch (e) {
+    res = { ok: false, message: String(e && e.message ? e.message : e) };
+  }
+  if (!res || res.ok !== true) {
+    toast('保存失败：' + ((res && (res.message || res.error)) || 'IO'), true);
+    return;
+  }
+  toast('已保存');
+  closeTaskDrawer();
+  await renderTodo(true);
+  if (ovVisible() && overviewType === 'todo') ovRender('todo'); // V3.5 P0#9：同源刷新
 }
 
 // 删除：二次确认（任务硬删、不进回收站，误点代价是「重建一条」）
@@ -25820,6 +26014,9 @@ async function toggleTodoItem(el) {
   // 重取而不是就地重绘：计数（整窗）、分桶、以及「按状态筛选时这条该不该消失」都变了，
   //   主进程是唯一真源，一次 IPC 换零口径分歧。
   await renderTodo(true);
+  // V3.5 P0#9：总览页（完成率环 / KPI / SWOT）与列表同源 —— 勾选后不重取，
+  //   右侧还是旧的 0% 环和旧计数（本轮真机走查抓出）。数据真源已变 → 整页重取。
+  if (ovVisible() && overviewType === 'todo') ovRender('todo');
   let target = null;
   todoPaneEl.querySelectorAll('.todo-item').forEach((n) => {
     if (!target && Number(n.dataset.id) === id) target = n;

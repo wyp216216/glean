@@ -102,12 +102,12 @@ ok(/function scheduleReminders\(\) \{/.test(TASKS), 'E1 tasks 模块内调度器
 ok(/"SELECT id, title, plan_at_ms FROM tasks WHERE state = 'open' AND plan_at_ms IS NOT NULL"/.test(TASKS),
   'E2 只扫未完成 + 有计划时间的任务');
 ok(/if \(typeof t\.unref === 'function'\) t\.unref\(\);/.test(TASKS), 'E3 timer unref（不阻塞进程退出）');
-ok((TASKS.match(/scheduleReminders\(\);/g) || []).length === 5,
-  'E4 ★ 调用恰 5 处（save 更新/新建 + remove + toggle + 挂载首扫）', 'n=' + (TASKS.match(/scheduleReminders\(\);/g) || []).length);
+ok((TASKS.match(/scheduleReminders\(\);/g) || []).length === 6,
+  'E4 ★ 调用恰 6 处（save 更新/新建 + remove + toggle + defer + 挂载首扫；v3.5 #7 + defer）', 'n=' + (TASKS.match(/scheduleReminders\(\);/g) || []).length);
 ok(/notify: \(title, body\) => \{/.test(MAIN) && /Notification\.isSupported\(\)/.test(MAIN),
   'E5 main.js 注入 notify（系统 Notification + app:notice 双出口）');
-hasTeeth('E4 变异：toggle 后不重排 → 完成任务到点仍弹提醒（幽灵提醒）',
-  (s) => (s.match(/scheduleReminders\(\);/g) || []).length === 5,
+hasTeeth('E4 变异：toggle 后不重排 → 完成任务到点仍弹提醒（幽灵提醒；v3.5 起基线 6 处）',
+  (s) => (s.match(/scheduleReminders\(\);/g) || []).length === 6,
   TASKS, repAll(TASKS, '    scheduleReminders(); // v3.4 REQ#6：完成任务 → 清其提醒；恢复 → 补排', ''));
 
 // ==================================================================

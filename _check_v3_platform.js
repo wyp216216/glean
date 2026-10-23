@@ -386,7 +386,7 @@ async function runT31() {
   // ★ v3.3 REQ #2：143 → 144（office:preview 只读预览桥一条）。同理。
   // ★ v3.5 #4：144 → 147（自定义模板创建三条桥：templateSave / templateDelete / templateOpenDir）。
   //   重基线不放松：仍是「逐条显式暴露」的闭集计数，多一条少一条都翻红。
-  ok(countOf(PRELOAD, 'ipcRenderer.invoke') === 147, '★ C1 preload ipcRenderer.invoke = 147（138 + 5 tasks + 1 officePreview + 3 自定义模板）',
+  ok(countOf(PRELOAD, 'ipcRenderer.invoke') === 148, '★ C1 preload ipcRenderer.invoke = 148（138 + 6 tasks + 1 officePreview + 3 自定义模板；v3.5 #7 +defer）',
     'n=' + countOf(PRELOAD, 'ipcRenderer.invoke'));
   ok(/sceneExport: \(args\) => ipcRenderer\.invoke\('scene:export', args\)/.test(PRELOAD)
     && /sceneImport: \(args\) => ipcRenderer\.invoke\('scene:import', args\)/.test(PRELOAD),

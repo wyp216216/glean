@@ -338,8 +338,9 @@ function loadSbFrom(src) {
   //   「已登记的桥」逐条对齐，新增一条就同步这里 —— 数字变大不是放宽，是跟着真实增量一起收紧。
   // ★ v3.3 批次二（V3.2 遗留 #15 / B1-1）：138 → **143**（tasks/index.js 五条桥）。同理。
   // ★ v3.3 REQ #2：143 → **144**（office:preview 只读预览桥一条）。同理。
-  // ★ v3.5 #4：144 → **147**（自定义模板创建三条桥：templateSave / templateDelete / templateOpenDir）。
-  ok(grepCount(PRELOAD, 'ipcRenderer.invoke') === 147,
+  // ★ v3.5 #4：144 → **147**（自定义模板创建三条桥）。同理。
+  // ★ v3.5 需求批：147 → **148**（tasks:defer 一条；卡片快捷延期）。同理。
+  ok(grepCount(PRELOAD, 'ipcRenderer.invoke') === 148,
     'F1 \u2605\u2605\u2605 preload 的 ipcRenderer.invoke 计数 = 147（138 + 5 tasks + 1 officePreview + 3 自定义模板）',
     '实测=' + grepCount(PRELOAD, 'ipcRenderer.invoke'));
   const exp = ['storyboardOutputs', 'storyboardEnsureDir', 'storyboardOpenOutput'];
@@ -483,10 +484,10 @@ function loadSbFrom(src) {
       },
       R, repAll(R, 'degraded: true', 'degraded: false'));
 
-    // G17 preload 三条（v3.3 REQ #2：143 → 144，+1 officePreview；v3.5 #4：144 → 147，+3 自定义模板；
-    //   牙的语义仍是「删一条 invoke 就红」—— 少一条即 146 ≠ 147）
-    hasTeeth('F1/F2 preload 三条暴露（删掉一条 invoke 就掉到 146）',
-      (s) => grepCount(s, 'ipcRenderer.invoke') === 147
+    // G17 preload 三条（v3.3 REQ #2：143 → 144；v3.5 #4：→ 147；v3.5 需求批：→ 148，+1 defer；
+    //   牙的语义仍是「删一条 invoke 就红」—— 少一条即 147 ≠ 148）
+    hasTeeth('F1/F2 preload 三条暴露（删掉一条 invoke 就掉到 147）',
+      (s) => grepCount(s, 'ipcRenderer.invoke') === 148
         && exp.every((n) => new RegExp('\\b' + n + ':\\s*\\(args\\)\\s*=>\\s*ipcRenderer\\.invoke\\(\'storyboard:').test(s)),
       PRELOAD, repAll(PRELOAD, "storyboardOpenOutput: (args) => ipcRenderer.invoke('storyboard:openOutput', args),", ''));
 

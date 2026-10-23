@@ -104,8 +104,10 @@ ok(/CREATE TABLE IF NOT EXISTS tasks \(/.test(SQL3C),
   'A1 \u2605 tasks 表用 CREATE TABLE IF NOT EXISTS（迁移可重入：重复 open 不会炸）');
 // 列齐：从建表语句里解析列名再逐列比对（不是只搜字符串 —— 少了逗号或写错列名都要红）
 //   ★ 规格 §二 SQL 块是 15 列（§五 的「13 列」与之不一致，以可执行 SQL 块为准，见文件头）。
-const EXPECT_COLS = ['id', 'library_id', 'title', 'note', 'state', 'due_date', 'due_time',
+//   ★ V3.5 #6：0003 仍 15 列；新列走 0004 的 ALTER（A2b 单独钉），PRAGMA 实表 17 列（E3）。
+const BASE_COLS = ['id', 'library_id', 'title', 'note', 'state', 'due_date', 'due_time',
   'plan_at_ms', 'recurrence', 'priority', 'tags', 'source', 'created_at_ms', 'updated_at_ms', 'done_at_ms'];
+const EXPECT_COLS = BASE_COLS.concat(['source_doc_id', 'assignee']);
 function taskCols(sql) {
   const i = sql.indexOf('CREATE TABLE IF NOT EXISTS tasks (');
   if (i < 0) return [];
@@ -116,11 +118,16 @@ function taskCols(sql) {
 }
 {
   const cols = taskCols(SQL3C);
-  const missing = EXPECT_COLS.filter((c) => cols.indexOf(c) < 0);
-  const extra = cols.filter((c) => EXPECT_COLS.indexOf(c) < 0);
-  ok(cols.length === EXPECT_COLS.length && missing.length === 0 && extra.length === 0,
-    'A2 \u2605\u2605 列齐 ' + EXPECT_COLS.length + ' 列逐列对上（缺/多都红）',
+  const missing = BASE_COLS.filter((c) => cols.indexOf(c) < 0);
+  const extra = cols.filter((c) => BASE_COLS.indexOf(c) < 0);
+  ok(cols.length === BASE_COLS.length && missing.length === 0 && extra.length === 0,
+    'A2 \u2605\u2605 0003 建表 15 列逐列对上（缺/多都红）',
     'n=' + cols.length + (missing.length ? ' 缺:' + missing.join(',') : '') + (extra.length ? ' 多:' + extra.join(',') : ''));
+  // V3.5 #6：新列必须走 ALTER（增量迁移，老库零风险），不许回头改 0003 的 CREATE
+  const mig4 = fs.readFileSync(path.join(ROOT, 'db', 'migrations', '0004_task_v350.sql'), 'utf8');
+  ok(/ALTER TABLE tasks ADD COLUMN source_doc_id TEXT;/.test(mig4)
+    && /ALTER TABLE tasks ADD COLUMN assignee TEXT;/.test(mig4),
+    'A2b \u2605 0004 以 ALTER 补 source_doc_id / assignee（不回头改 0003 建表）');
 }
 // 3 个索引：名字 + 表 + 列，一条不落（少了任一 = 某个视图档会全表扫）
 const IDX = [
@@ -158,14 +165,14 @@ section('B. 模块 tasks/index.js：5 通道 / ctx.db 注入 / 错误码 / 零 r
 // ==========================================================================
 const MOD = readSrc('tasks/index.js');
 const MODC = stripJs(MOD);
-const CHANNELS = ['tasks:list', 'tasks:save', 'tasks:remove', 'tasks:toggle', 'tasks:stats'];
+const CHANNELS = ['tasks:list', 'tasks:save', 'tasks:remove', 'tasks:toggle', 'tasks:defer', 'tasks:stats'];
 ok(MODC.length > 500, 'B0 tasks/index.js 存在且非空（注释已剥，只看活代码）', 'len=' + MODC.length);
 ok(/function register\(ipcMain, ctx\)/.test(MODC), 'B1 导出 register(ipcMain, ctx) 范式（与 cards/index.js 同款）');
 {
   const missing = CHANNELS.filter((ch) => MODC.indexOf("ipcMain.handle('" + ch + "'") < 0);
   const n = (MODC.match(/ipcMain\.handle\(/g) || []).length;
   ok(missing.length === 0 && n === CHANNELS.length,
-    'B2 \u2605\u2605 5 条通道齐且**只有** 5 条（list / save / remove / toggle / stats）',
+    'B2 \u2605\u2605 6 条通道齐且**只有** 6 条（list / save / remove / toggle / defer / stats；v3.5 #7 + defer）',
     'n=' + n + (missing.length ? ' 缺:' + missing.join(',') : ''));
 }
 ok(/const d = ctx && ctx\.db;/.test(MODC) && /typeof d\.all !== 'function'/.test(MODC),
@@ -203,11 +210,11 @@ ok(/require\('\.\/tasks\/index'\)\.register\(ipcMain, \{ activeLib, findLib, dia
   const n = (MAINH.match(/ipcMain\.handle\(/g) || []).length;
   ok(n === 33, 'C2 \u2605\u2605 main.js ipcMain.handle 计数仍 33（tasks 走模块内注册，一条都没多加）', 'n=' + n);
 }
-ok(MainDiagOk(), 'C3 main.js 的 diag 串写「tasks 模块已挂载（5 通道…」', MainDiagExtra());
+ok(MainDiagOk(), 'C3 main.js 的 diag 串写「tasks 模块已挂载（6 通道…」（v3.5 #7 + defer）', MainDiagExtra());
 function MainDiagOk() {
-  return /tasks 模块已挂载（5 通道/.test(MAIN);
+  return /tasks 模块已挂载（6 通道/.test(MAIN);
 }
-function MainDiagExtra() { return '5 通道 = 模块内 handle 计数'; }
+function MainDiagExtra() { return '6 通道 = 模块内 handle 计数'; }
 ok((PKG.build && Array.isArray(PKG.build.files) ? PKG.build.files : []).indexOf('tasks/**') >= 0,
   'C4 \u2605 build.files 含 "tasks/**"（漏了 = 打包后模块缺失、运行期静默降级）');
 ok(/\[\s*'tasks',\s*'tasks\/index\.js'\s*\]/.test(DIAG),
@@ -275,8 +282,10 @@ try {
   dbLayer.reset();
   const inst = dbLayer.openDb({ dbPath: dbPath, diag: () => {} });
   ok(!!inst && dbLayer.isAvailable() === true, 'E1 临时库 openDb 成功（os.tmpdir，不碰仓库/用户库）');
-  ok(dbLayer.getStatus().schemaVersion === 3,
-    'E2 \u2605\u2605 db.js **自动发现并执行**了 0003_tasks，schemaVersion = 3（迁移链真的动了）',
+  // ★ V3.5 #6 再重基线 3 → 4：加 0004_task_v350（source_doc_id / assignee / task_daily_snapshots）。
+  //   判据不变：「恰好等于最新迁移号」。
+  ok(dbLayer.getStatus().schemaVersion === 4,
+    'E2 \u2605\u2605 db.js **自动发现并执行**了 0004_task_v350，schemaVersion = 4（迁移链真的动了）',
     'v=' + (dbLayer.getStatus() && dbLayer.getStatus().schemaVersion));
   const cols = dbLayer.all('PRAGMA table_info(tasks)').map((c) => c.name);
   ok(EXPECT_COLS.every((c) => cols.indexOf(c) >= 0) && cols.length === EXPECT_COLS.length,
@@ -313,7 +322,7 @@ try {
   const fakeIpc = { handle: (name, fn) => { handlers[name] = fn; } };
   const mod = require('./tasks/index');
   mod.register(fakeIpc, { activeLib: () => ({ id: 'lib-test' }), findLib: () => null, diag: () => {}, db: dbLayer });
-  ok(Object.keys(handlers).length === 5, 'E4 注册期捕获到 5 个 handler（键名 = 通道名）', Object.keys(handlers).join(','));
+  ok(Object.keys(handlers).length === 6, 'E4 注册期捕获到 6 个 handler（键名 = 通道名；v3.5 #7 + defer）', Object.keys(handlers).join(','));
   const call = (ch, args) => handlers[ch]({}, args);
 
   // E5 验收标准：空库 tasks:list 真跑返回空数组
@@ -636,10 +645,10 @@ try {
   const mutToggle = await runMutant(mutOf([[
     "    if (typeof done !== 'boolean') return fail(E.PARAM, '缺少参数（done 必须是 true / false）');\n", '',
   ]]), 'tasks:toggle', { libraryId: 'lib-test', id: rS2Target.data.id });
-  // ③ E14f：source 回到「原样入库」
+  // ③ E14f：source 回到「原样入库」（★ v3.5 #6 起锚跟 INSERT 新列序走）
   const mutSave = await runMutant(mutOf([[
-    '        normSource(a && a.source), now, now]);',
-    "        String((a && a.source) || 'manual'), now, now]);",
+    "        normSource(a && a.source), sourceDocId || null, assignee || null, now, now]);",
+    "        String((a && a.source) || 'manual'), sourceDocId || null, assignee || null, now, now]);",
   ]]), 'tasks:save', { libraryId: 'lib-test', title: 'S1 变异靶', dueDate: '2026-10-21', source: '../../etc/passwd' });
   const mutSaveRow = mutSave && mutSave.ok ? dbLayer.get('SELECT source FROM tasks WHERE id = ?', [mutSave.data.id]) : null;
   // ④ E14g：planAtMs 回到 Number() 口径 + priority 的 null 不再回落默认
@@ -745,10 +754,10 @@ section('F. 有牙自证（变异锚：本批新增字符串）');
 hasTeeth('A1 变异：建表去掉 IF NOT EXISTS → 第二次 open 必炸',
   (s) => /CREATE TABLE IF NOT EXISTS tasks \(/.test(stripSql(s)),
   SQL3, repAll(SQL3, 'CREATE TABLE IF NOT EXISTS tasks (', 'CREATE TABLE tasks ('));
-hasTeeth('A2 变异：删掉 done_at_ms 列 → 完成时刻无处可存',
+hasTeeth('A2 变异：删掉 done_at_ms 列 → 完成时刻无处可存（对 0003 的 15 列基线）',
   (s) => {
     const cols = taskCols(stripSql(s));
-    return cols.length === EXPECT_COLS.length && EXPECT_COLS.every((c) => cols.indexOf(c) >= 0);
+    return cols.length === BASE_COLS.length && BASE_COLS.every((c) => cols.indexOf(c) >= 0);
   },
   SQL3, repAll(SQL3, '  done_at_ms    INTEGER                                -- 完成时刻（epoch ms；state 回 open 时置 NULL）\n', ''));
 hasTeeth('A3 变异：删掉定时计划索引 → B1-3「即将到点」查询全表扫',
@@ -774,15 +783,15 @@ hasTeeth('B8 变异：把 stats 的 GROUP BY 删掉 → 聚合退回渲染层算
 hasTeeth('C1 变异：删掉 main.js 的 tasks 挂载 → 通道注册不上（渲染层全部 reject）',
   (s) => /require\('\.\/tasks\/index'\)\.register\(ipcMain,/.test(stripJs(s)),
   MAIN, repAll(MAIN, "require('./tasks/index').register(ipcMain, { activeLib, findLib, diag, db: dbLayer,", ''));
-hasTeeth('C3 变异：diag 串写 4 通道 → 与模块活代码计数脱节（_check_v219_diag §A 会红）',
-  (s) => /tasks 模块已挂载（5 通道/.test(s),
-  MAIN, repAll(MAIN, 'tasks 模块已挂载（5 通道', 'tasks 模块已挂载（4 通道'));
+hasTeeth('C3 变异：diag 串写 5 通道 → 与模块活代码计数（6）脱节（_check_v219_diag §A 会红）',
+  (s) => /tasks 模块已挂载（6 通道/.test(s),
+  MAIN, repAll(MAIN, 'tasks 模块已挂载（6 通道', 'tasks 模块已挂载（5 通道'));
 hasTeeth('C4 变异：build.files 去掉 tasks/** → 打包后模块缺失、运行期静默降级',
   (s) => { try { return (JSON.parse(s).build.files || []).indexOf('tasks/**') >= 0; } catch (_) { return false; } },
   fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'),
   repAll(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'), '      "tasks/**"\n', ''));
-hasTeeth('D 变异：preload 少写 tasksStats → 渲染层读不到 stats 聚合',
-  (s) => (stripJs(s).match(/\btasks(List|Save|Remove|Toggle|Stats):/g) || []).length === 5,
+hasTeeth('D 变异：preload 少写 tasksStats → 渲染层读不到 stats 聚合（v3.5 #7 起闭集 6 条：+tasksDefer）',
+  (s) => (stripJs(s).match(/\btasks(List|Save|Remove|Toggle|Defer|Stats):/g) || []).length === 6,
   PRE, repAll(PRE, "  tasksStats: (args) => ipcRenderer.invoke('tasks:stats', args),\n", ''));
 hasTeeth('D2 变异：v28 闭集少写 tasksList → 三份闭集不再逐字一致',
   (s) => {

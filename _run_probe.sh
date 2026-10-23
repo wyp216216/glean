@@ -40,9 +40,11 @@ if [ -z "$PROBE" ] || [ ! -f "$PROBE" ]; then
 fi
 
 # 隔离 profile 按探针名派生：_probe_v216_rail.js -> D:/tmp/v219prof-v216_rail
+#   ★ PROF_UNIQUE=1 → 追加时间戳后缀（上一轮实例没死透时握着同名 profile 的单实例锁，
+#     新实例会秒退，探针 40s 连不上 CDP——2026-10-23 实测。需要隔离复现时打开）。
 TAG=$(basename "$PROBE" .js)
 TAG=${TAG#_probe_}
-PROFILE="D:/tmp/v219prof-$TAG"
+PROFILE="D:/tmp/v219prof-$TAG${PROF_UNIQUE:+-$(date +%s)}"
 
 mkdir -p build-tmp
 rm -rf "$PROFILE" 2>/dev/null
