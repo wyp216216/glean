@@ -280,6 +280,13 @@
       <div id="project-pane" class="pane hidden"></div>
       <div id="task-pane" class="pane hidden"></div>
       <div id="meetings-pane" class="pane hidden"></div>
+      <!-- v3.5 #3：摘书工作台 —— 与 #tree/#list/#todo-pane/#meetings-pane **同级**（同一父容器 #sidebar），
+           复用 .pane 显隐族。显隐唯一真源 = applySideTab()（excerpt 档一路，T1 内容由
+           body.side-tab-excerpt 整片隐藏；与 search/recent/ai 同款「独立面板档」）。
+           内容全部由渲染层填充（renderExcerptPane），数据源 = 全局 items（excerpts:list 已带
+           book/tags/type/words/date），**不新起扫描、不新开 IPC**。
+           初始带 hidden（防 FOUC / 防「默认可见」回归，与 H1/H1b/H1c 同口径）。 -->
+      <div id="excerpt-pane" class="pane hidden"></div>
       <!-- v2.19.1（#5 云 / Git 迁顶栏）：原侧栏底部的「同步状态条」#sync-bar（含 #sync-info / #sync-text /
            #btn-sync-now / #btn-git 四件）已整簇迁入顶栏 .tb-right（见 #topbar 右区）。
            ★ 侧栏此处不再保留空壳：syncBarEl 仍非空（#sync-bar 本体随簇迁走，id 未变），

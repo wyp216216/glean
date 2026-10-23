@@ -66,7 +66,8 @@ const SCENE_B = '/* V3_SCENE_DEFS_BEGIN */', SCENE_E = '/* V3_SCENE_DEFS_END */'
 // ★ 顺序即契约（裁决 B）：工作族三标签紧邻，ai 永远最后
 // v3.1 批次六（走查 #4）：池 11 → 12 —— 追加创作工作台直选标签 studio（场景专属标签第一个成员）。
 //   ★ 「ai 永远最后」的旧契约由 studio 接棒收尾（studio 是内容入口，不是设置类，允许在 ai 后）。
-const EXPECT = ['docs', 'recent', 'search', 'diary', 'note', 'meeting', 'todo',
+// v3.5 #3：excerpt（摘书工作台）紧跟 note（摘书 = 摘抄的聚合台，两者池内相邻）
+const EXPECT = ['docs', 'recent', 'search', 'diary', 'note', 'excerpt', 'meeting', 'todo',
   'project', 'task', 'meetings', 'ai', 'studio'];
 const NEW3 = ['project', 'task', 'meetings'];
 // v3.1 批次六：场景专属标签（只有场景 railOrder 点名的场景才渲染；现仅 write）
@@ -95,7 +96,7 @@ section('A. RAIL_TABS 11 项 + 顺序精确（新三标签紧跟 todo、ai 收�
   const reg = region(R, RAIL_B, RAIL_E);
   ok(reg.length > 0, 'A0 RAIL_TABS 标记区存在（V219_B1B_RAILTABS_BEGIN/END）');
   const ids = TABS_IN(reg);
-  ok(ids.length === 12, 'A1 ★ RAIL_TABS 恰 12 项（11 → 12，v3.1 批次六加 studio）', 'n=' + ids.length + ' → ' + ids.join(','));
+  ok(ids.length === 13, 'A1 ★ RAIL_TABS 恰 13 项（11 → 12 studio → 13 excerpt，v3.5 #3）', 'n=' + ids.length + ' → ' + ids.join(','));
   ok(ids.join(',') === EXPECT.join(','), 'A2 ★★ 顺序契约精确匹配（工作族紧跟 todo、ai 次尾、studio 收尾）', ids.join(','));
   // 反向钉：既有 8 项 id 一个不少、一个不改名（扩池不等于重排既有能力）
   const lost = OLD8.filter((id) => ids.indexOf(id) < 0);
@@ -122,20 +123,20 @@ section('A. RAIL_TABS 11 项 + 顺序精确（新三标签紧跟 todo、ai 收�
   ok(titles.meeting === '会议周报（点击展开 / 收起侧栏）',
     'A7 ★★ 反向：既有 meeting 的 title 一字不动（裁决 A：meeting 是文档视图，不是工作族入口）', titles.meeting);
   const glyphs = (reg.match(/glyph: '([^']*)'/g) || []).map((g) => g.replace(/glyph: '|'/g, ''));
-  ok(glyphs.length === 12 && new Set(glyphs).size === 12,
-    'A8 ★ 12 个 glyph 互不相同（无回退环境下的可辨性；防复制粘贴留重复）',
+  ok(glyphs.length === 13 && new Set(glyphs).size === 13,
+    'A8 ★ 13 个 glyph 互不相同（无回退环境下的可辨性；防复制粘贴留重复）',
     'n=' + glyphs.length + ' uniq=' + new Set(glyphs).size);
   const iconOf = {};
   const reIcon = /\{ id: '([a-z]+)', glyph: '(?:\\u[0-9A-Fa-f]{4}|[^']*)', icon: '([a-z-]+)'/g;
   let mm;
   while ((mm = reIcon.exec(reg)) !== null) iconOf[mm[1]] = mm[2];
-  ok(Object.keys(iconOf).length === 12, 'A9 ★ 12 项逐项带 icon 字段（glyph 保留第二字段，既有门禁锚不动）',
+  ok(Object.keys(iconOf).length === 13, 'A9 ★ 13 项逐项带 icon 字段（glyph 保留第二字段，既有门禁锚不动）',
     'n=' + Object.keys(iconOf).length);
   ok(!!iconOf.project && !!iconOf.task && !!iconOf.meetings
     && iconOf.project !== 'dot' && iconOf.task !== 'dot' && iconOf.meetings !== 'dot',
     'A10 ★ 三个新标签的 icon 不是兜底 dot（防「名字写错 → 静默小圆」）', JSON.stringify({ p: iconOf.project, t: iconOf.task, m: iconOf.meetings }));
-  ok(new Set(Object.keys(iconOf).map((k) => iconOf[k])).size === 12,
-    'A11 ★ 12 个 icon 名互不相同（同一套图标里不许两个标签共用一个图形）');
+  ok(new Set(Object.keys(iconOf).map((k) => iconOf[k])).size === 13,
+    'A11 ★ 13 个 icon 名互不相同（同一套图标里不许两个标签共用一个图形）');
 }
 
 /* ==========================================================================
@@ -149,7 +150,7 @@ let SCN = null;
   SCN = sceneApi(reg);
   const S6 = SCN.SCENE_DEFS;
   const pool = TABS_IN(region(R, RAIL_B, RAIL_E));
-  ok(pool.length === 12, 'B1 池提取自洽（12 标签，与 A1 同源）', 'n=' + pool.length);
+  ok(pool.length === 13, 'B1 池提取自洽（13 标签，与 A1 同源；v3.5 池 13）', 'n=' + pool.length);
   ok(S6.every((s) => s.railOrder.every((t) => pool.indexOf(t) >= 0)),
     'B2 ★ 每场景 railOrder ⊆ 12 标签池（不引用不存在的标签）');
   const badComp = S6.filter((s) => s.railHidden.join(',') !== pool.filter((t) => s.railOrder.indexOf(t) < 0).join(','));
@@ -210,12 +211,12 @@ function TPLSET_OK() {
 /* ==========================================================================
  * C. applySideTab 11 路
  * ========================================================================== */
-section('C. applySideTab() 11 路分发（三新档 + 三面板显隐 + 边沿渲染守卫）');
+section('C. applySideTab() 13 路分发（三新档 + 三面板显隐 + 边沿渲染守卫 + v3.5 excerpt 档）');
 {
   const reg = region(R, STAB_B, STAB_E);
   ok(reg.length > 0, 'C0 applySideTab 分发标记区存在（V219_B1B_SIDETAB_BEGIN/END）');
   const cases = (reg.match(/case\s+'[a-z]+'/g) || []);
-  ok(cases.length === 12, 'C1 ★ applySideTab 分支数 = 12（11 → 12，v3.1 批次六加 studio）', 'n=' + cases.length + ' → ' + cases.join(','));
+  ok(cases.length === 13, 'C1 ★ applySideTab 分支数 = 13（11 → 12 studio → 13 excerpt）', 'n=' + cases.length + ' → ' + cases.join(','));
   for (const id of NEW3) {
     ok(new RegExp("case\\s+'" + id + "'").test(reg), 'C2·' + id + ' ★ 新分支 case \'' + id + '\' 在场');
   }
@@ -353,7 +354,7 @@ section('F. renderProjectPane / renderTaskPane / renderMeetingsPane：定义 + �
  * ========================================================================== */
 section('G. 有牙自证（6 颗，变异锚互不共用）');
 {
-  const A1 = (src) => TABS_IN(region(src, RAIL_B, RAIL_E)).length === 12;
+  const A1 = (src) => TABS_IN(region(src, RAIL_B, RAIL_E)).length === 13;
   hasTeeth('A1 池子被退回 8 项（扩池被回滚）', A1, R,
     repAll(R, "{ id: 'meetings', glyph:", "{ id: 'meetingsX', glyph:"));
 
@@ -367,8 +368,8 @@ section('G. 有牙自证（6 颗，变异锚互不共用）');
       .every((s) => NEW3.every((id) => s.railOrder.indexOf(id) < 0));
   };
   hasTeeth('B4 生活场景被挂上工作族标签（死标签）', B4, R,
-    repAll(R, "railOrder: ['diary', 'note', 'todo', 'docs', 'search', 'recent', 'ai']",
-      "railOrder: ['diary', 'note', 'todo', 'task', 'docs', 'search', 'recent', 'ai']"));
+    repAll(R, "railOrder: ['diary', 'note', 'excerpt', 'todo', 'docs', 'search', 'recent', 'ai']",
+      "railOrder: ['diary', 'note', 'excerpt', 'todo', 'task', 'docs', 'search', 'recent', 'ai']"));
 
   const E1 = (src) => {
     let I = null;
@@ -378,8 +379,8 @@ section('G. 有牙自证（6 颗，变异锚互不共用）');
   hasTeeth('E1 新标签 icon 指向幽灵名（icons.js 里没有）', E1, ICON_SRC,
     repAll(ICON_SRC, "  'progress':", "  'progress-ghost':"));
 
-  const C1 = (src) => (region(src, STAB_B, STAB_E).match(/case\s+'[a-z]+'/g) || []).length === 12;
-  hasTeeth('C1 applySideTab 少了 task 分支（12 → 11）', C1, R,
+  const C1 = (src) => (region(src, STAB_B, STAB_E).match(/case\s+'[a-z]+'/g) || []).length === 13;
+  hasTeeth('C1 applySideTab 少了 task 分支（13 → 12）', C1, R,
     repAll(R, "    case 'task': // 10 任务视图（跨计划文件任务段）\n", ''));
 
   // ★ 批 7c 收口补丁的新牙：把 project 从自身 railOrder 里摘掉（回到「场景里点不到主工作台」）

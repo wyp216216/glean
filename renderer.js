@@ -25,6 +25,8 @@ const relPaneEl = el('rel-pane');           // 关系图（数据源 = 设定/ �
 const projectPaneEl = el('project-pane');   // 项目工作台（计划文件 + 报告骨架）
 const taskPaneEl = el('task-pane');         // 任务视图（跨计划文件的任务段）
 const meetingsPaneEl = el('meetings-pane'); // 会议（工作台）：会议记录 + 行动项汇总
+// v3.5 #3：摘书工作台面板（同 .pane 显隐族；内容由 renderExcerptPane 填充）
+const excerptPaneEl = el('excerpt-pane');   // 摘书工作台（按书名聚合摘抄）
 const dirTextEl = el('dir-text');
 const btnRandom = el('btn-random');
 
@@ -809,13 +811,13 @@ for (const t of THEMES) THEME_MAP[t.id] = t;
 const SCENE_TOOL_KEYS = ['office', 'writing', 'meeting', 'collect'];
 const SCENE_DEFS = [
   { key: 'daily', label: '日常记录', family: 'life',
-    railOrder: ['diary', 'note', 'todo', 'docs', 'search', 'recent', 'ai'],
+    railOrder: ['diary', 'note', 'excerpt', 'todo', 'docs', 'search', 'recent', 'ai'],
     railHidden: ['meeting', 'project', 'task', 'meetings', 'studio'],
     defaultTab: 'diary', typeKeys: ['diary', 'note', 'todo'], cardTypes: [], newDefault: 'diary',
     workbenchView: 'list', templateSet: 'daily', agent: '记录助手', theme: 'paper',
     tools: [], officeOn: false, exportFormat: 'md', searchSort: 'mtime', collapse: null },
   { key: 'collect', label: '素材收集', family: 'life',
-    railOrder: ['note', 'docs', 'search', 'recent', 'ai'],
+    railOrder: ['note', 'excerpt', 'docs', 'search', 'recent', 'ai'],
     railHidden: ['diary', 'meeting', 'todo', 'project', 'task', 'meetings', 'studio'],
     defaultTab: 'note', typeKeys: ['note', 'clip', 'tag'], cardTypes: [], newDefault: 'note',
     workbenchView: 'cardwall', templateSet: 'collect', agent: '采集助手', theme: 'paper',
@@ -823,7 +825,7 @@ const SCENE_DEFS = [
   { key: 'office', label: '通用办公', family: 'work',
     // ★ 批 7c：办公 = 工作总台 → protocol 三入口（project/task/meetings）都挂，紧跟 todo
     railOrder: ['meeting', 'docs', 'todo', 'project', 'task', 'meetings', 'search', 'recent', 'ai'],
-    railHidden: ['diary', 'note', 'studio'],
+    railHidden: ['diary', 'note', 'excerpt', 'studio'],
     defaultTab: 'meeting', typeKeys: ['meeting', 'doc', 'prd'], cardTypes: ['term', 'client'], newDefault: 'doc',
     workbenchView: 'list', templateSet: 'office', agent: '办公助手', theme: 'zhi',
     tools: ['office', 'meeting'], officeOn: true, exportFormat: 'docx', searchSort: 'mtime', collapse: null },
@@ -832,14 +834,14 @@ const SCENE_DEFS = [
     //   「切到这个场景，第一眼该看到的就是它的主工作台」；railOrder 只是顺序数组，self-reference 无技术问题。
     //   同步把 project 从 railHidden 摘掉（railHidden 必须恒等于 池 − railOrder，门禁 B3 钉住精确补集）。
     railOrder: ['project', 'todo', 'task', 'docs', 'meeting', 'search', 'recent', 'ai'],
-    railHidden: ['diary', 'note', 'meetings', 'studio'],
+    railHidden: ['diary', 'note', 'excerpt', 'meetings', 'studio'],
     defaultTab: 'todo', typeKeys: ['milestone', 'task', 'stakeholder'], cardTypes: ['project', 'colleague'], newDefault: 'task',
     workbenchView: 'list', templateSet: 'project', agent: '项目助手', theme: 'zhi',
     tools: ['office'], officeOn: true, exportFormat: 'docx', searchSort: 'due', collapse: null },
   { key: 'conference', label: '会议跟踪', family: 'work',
     // ★ 批 7c：会议聚合入口 meetings 与既有 meeting（会议周报）相邻并存（裁决 A：两个 id 两种语义）
     railOrder: ['meeting', 'meetings', 'todo', 'docs', 'search', 'recent', 'ai'],
-    railHidden: ['diary', 'note', 'project', 'task', 'studio'],
+    railHidden: ['diary', 'note', 'excerpt', 'project', 'task', 'studio'],
     defaultTab: 'meeting', typeKeys: ['minutes', 'action'], cardTypes: ['client', 'colleague', 'term'], newDefault: 'meeting',
     workbenchView: 'list', templateSet: 'conference', agent: '会议助手', theme: 'zhi',
     tools: ['office', 'meeting'], officeOn: true, exportFormat: 'md', searchSort: 'meetingDate', collapse: null },
@@ -848,7 +850,7 @@ const SCENE_DEFS = [
     //   收起 recent / note（摘抄是素材收集场景的主入口，创作场景不默认露出）。
     //   railHidden 恒等于 池(12) − railOrder（门禁 B3 钉精确补集）。
     railOrder: ['docs', 'studio', 'search', 'ai'],
-    railHidden: ['recent', 'diary', 'note', 'meeting', 'todo', 'project', 'task', 'meetings'],
+    railHidden: ['recent', 'diary', 'note', 'excerpt', 'meeting', 'todo', 'project', 'task', 'meetings'],
     defaultTab: 'docs', typeKeys: ['chapter', 'character', 'setting'], cardTypes: ['character', 'faction', 'location', 'item'], newDefault: 'chapter',
     workbenchView: 'outline', templateSet: 'write', agent: '责编', theme: 'mo',
     tools: ['writing'], officeOn: false, exportFormat: 'docx', searchSort: 'chapterOrder', collapse: null },
@@ -2838,6 +2840,156 @@ function renderMeetingsPane() {
     empty.textContent = '这里还没有会议记录 —— 会议文档里的 check-box 会汇总到这里（与待办视图同源，不额外扫描）。';
     meetingsPaneEl.appendChild(empty);
   }
+}
+
+// ===== v3.5 #3：摘书工作台（rail「摘书」标签的面板）=====
+// 定位（为什么不是 note 的重复）：note 标签 = 「逐篇读摘抄」的文档视图；本面板 = 「按书看摘抄总量」的
+//   管理台（一本一本摊开，先看这本书我摘了多少、最近什么时候摘的，再点进去读）。
+//   ★ 与 studio 之于 writing 同一分工口径（速查 vs 管理），两处并存不互相顶替。
+// 数据真源：全局 items（excerpts:list 出参，字段 file/title/date/words/type/book/tags/binary）——
+//   主进程 parseBookTitle 已把「书名：」行解析成 it.book；标题里的《…》由 readBookSource 兜底，
+//   **零新 IPC、零额外 IO**（不读正文）。
+//   ★ 不读正文：本面板只做聚合与跳转，任何需要正文的信息（金句数等）一律不猜不编。
+// 展开态：默认展开「最近摘抄的那本书」，用户点击书行切换；展开态存 renderExcerptPane 的局部 Map，
+//   数据刷新（新建 / 外部变更后重进面板）时按书 key 保留，不因重渲丢用户的选择。
+const excerptOpenBooks = new Set();
+// 书名来源解析（纯函数，零 IO）：file → 书名。两级口径，先精确后宽松：
+//   ① it.book —— 主进程 parseBookTitle 已解析的「**书名：**」行（最可信）
+//   ② 标题 / 文件名里的《…》—— 真实库最常见的形态（文档标题就是《书名》，正文是 bullets 摘录）
+//   取不到 → 不进 Map（调用方归「未标书名」并沉底）。
+//   ★ 不读正文、不猜：只认同一个「书名载体」，不把作者行/日期行当书名。
+const EXCERPT_BOOK_RE = /《([^》\n]{1,80})》/;
+function readBookSource() {
+  const list = Array.isArray(items) ? items : [];
+  const map = new Map();
+  for (const it of list) {
+    if (!it || !it.file) continue;
+    const fromLine = String(it.book || '').trim();
+    if (fromLine) { map.set(it.file, fromLine); continue; }
+    const t = String(it.title || '').trim();
+    const n = String(it.name || '').replace(/\.(md|markdown|txt)$/i, '');
+    const m = EXCERPT_BOOK_RE.exec(t) || EXCERPT_BOOK_RE.exec(n);
+    if (m) map.set(it.file, '《' + m[1].trim() + '》');
+  }
+  return map;
+}
+function renderExcerptPane() {
+  if (!excerptPaneEl) return;
+  excerptPaneEl.textContent = '';
+  const all = Array.isArray(items) ? items : [];
+  // 摘抄口径（两条命中任一即算，真机取数后校准过）：
+  //   ① typeMatches(it, '摘抄笔记') —— 走仓内唯一匹配器（typeMatchSet 口径）。
+  //      ★ 踩过的坑：excerpts:list 的 it.type 是「标签行首标签**文本**」（'摘抄笔记'），不是 TYPE_DEFS 的 key
+  //        （'note'）—— 写成 it.type === 'note' 恒不成立 → 面板永远空态（真机探针抓到的）。
+  //      ★ typeMatches 还顺带覆盖 match 集里的历史标签（现代散文随笔 / 古典诗词文赋 / 中外文学经典）。
+  //   ② 有「书名来源」（见 readBookSource）—— 真实库里的读书摘抄常常是「文档标题 =《书名》 + 正文 bullets」，
+  //      没有「标签：」行（真机取数：143 篇里 0 篇带标签行，却有多篇《书名》笔记）。
+  //      只认标签会让这类用户看到空白工作台 —— 故以「书名来源」作为第二入口。
+  const books = readBookSource();
+  const notes = all.filter((it) => it && !it.binary && it.file
+    && (typeMatches(it, '摘抄笔记') || !!books.get(it.file)));
+  // 按书聚合：书名来源优先用主进程解析的 it.book（「书名：」行），否则用标题 / 文件名里的《…》
+  const NO_BOOK = '(未标书名)';
+  const byBook = new Map();
+  for (const it of notes) {
+    const b = books.get(it.file) || NO_BOOK;
+    if (!byBook.has(b)) byBook.set(b, []);
+    byBook.get(b).push(it);
+  }
+  // 组内按日期倒序（date 为 YYYY-MM-DD，可直接字符串比较）；组间按「最近摘抄日期」倒序，未标书名沉底
+  const latestOf = (arr) => arr.reduce((m, it) => (it.date && it.date > m ? it.date : m), '');
+  const groups = [...byBook.entries()].map(([book, arr]) => ({
+    book, items: arr.sort((a, b) => String(b.date || '').localeCompare(String(a.date || ''))), latest: latestOf(arr),
+  }));
+  groups.sort((a, b) => {
+    if (a.book === NO_BOOK) return 1;
+    if (b.book === NO_BOOK) return -1;
+    return String(b.latest || '').localeCompare(String(a.latest || ''));
+  });
+  const totalWords = notes.reduce((s, it) => s + (Number(it.words) || 0), 0);
+
+  // —— 顶部统计条（与工作族面板同款 .outline-bar/.outline-tip，不新造表头形态）——
+  const bar = document.createElement('div');
+  bar.className = 'outline-bar';
+  const tip = document.createElement('span');
+  tip.className = 'outline-tip';
+  tip.textContent = notes.length
+    ? '摘抄 ' + notes.length + ' 篇 · ' + groups.filter((g) => g.book !== NO_BOOK).length + ' 本书'
+      + ' · 共 ' + totalWords.toLocaleString() + ' 字'
+    : '摘书工作台';
+  bar.appendChild(tip);
+  excerptPaneEl.appendChild(bar);
+
+  // —— 空态：不造假数据，给一条明确的起手路径（复用既有新建流程，不新写创建逻辑）——
+  if (!notes.length) {
+    const empty = document.createElement('div');
+    empty.className = 'empty-tip';
+    empty.textContent = '还没有摘抄 —— 新建一篇「摘抄卡片」并填上「书名：」，它就会出现在这里，按书聚合。';
+    excerptPaneEl.appendChild(empty);
+    const mk = document.createElement('button');
+    mk.type = 'button';
+    mk.className = 'xb-new';
+    mk.textContent = '＋ 新建摘抄';
+    mk.title = '打开新建文档面板（预选摘抄模板）';
+    mk.addEventListener('click', async () => {
+      // typeKey='note' → askNewDoc 预选 typeDef('note').tpl（摘抄卡片），与类型工具列入口同一真源
+      await newFile('', { typeKey: 'note' });
+      if (settings.sideTab === 'excerpt') renderExcerptPane();
+    });
+    excerptPaneEl.appendChild(mk);
+    return;
+  }
+
+  // —— 书行（点击展开/收起该书的摘抄流）——
+  for (const g of groups) {
+    const wrap = document.createElement('div');
+    wrap.className = 'xb-book' + (excerptOpenBooks.has(g.book) ? ' open' : '');
+    const head = document.createElement('button');
+    head.type = 'button';
+    head.className = 'xb-book-head';
+    head.title = '展开 / 收起这本书的摘抄';
+    head.setAttribute('aria-expanded', excerptOpenBooks.has(g.book) ? 'true' : 'false');
+    const caret = document.createElement('span');
+    caret.className = 'xb-caret';
+    caret.textContent = excerptOpenBooks.has(g.book) ? '\u25BE' : '\u25B8';
+    const nm = document.createElement('span');
+    nm.className = 'xb-book-name';
+    nm.textContent = g.book;
+    const cnt = document.createElement('span');
+    cnt.className = 'xb-book-cnt';
+    cnt.textContent = g.items.length + ' 篇' + (g.latest ? ' · 最近 ' + g.latest.slice(5) : '');
+    head.appendChild(caret);
+    head.appendChild(nm);
+    head.appendChild(cnt);
+    head.addEventListener('click', () => {
+      if (excerptOpenBooks.has(g.book)) excerptOpenBooks.delete(g.book);
+      else excerptOpenBooks.add(g.book);
+      renderExcerptPane();
+    });
+    wrap.appendChild(head);
+    if (excerptOpenBooks.has(g.book)) {
+      const box = document.createElement('div');
+      box.className = 'xb-items';
+      for (const it of g.items) {
+        const sub = [it.date || '', Number(it.words) > 0 ? it.words + ' 字' : ''].filter(Boolean).join(' · ');
+        box.appendChild(reportPaneItem(it.title || it.name || it.file, sub, () => openFile(it.file)));
+      }
+      wrap.appendChild(box);
+    }
+    excerptPaneEl.appendChild(wrap);
+  }
+
+  // —— 底部：新建摘抄（常态入口；空态已有，这里只在有数据时出现，避免两处重复文案）——
+  const mk = document.createElement('button');
+  mk.type = 'button';
+  mk.className = 'xb-new xb-new-foot';
+  mk.textContent = '＋ 新建摘抄';
+  mk.title = '打开新建文档面板（预选摘抄模板）';
+  mk.addEventListener('click', async () => {
+    await newFile('', { typeKey: 'note' });
+    if (settings.sideTab === 'excerpt') renderExcerptPane();
+  });
+  excerptPaneEl.appendChild(mk);
 }
 
 // —— 空态提示（自然周特有）：文案 + 「看上周」一键切档，绝不给全空表 ——
@@ -20901,6 +21053,8 @@ const aiResPaneEl = el('ai-res-pane');
 let projectPaneShown = false;
 let taskPaneShown = false;
 let meetingsPaneShown = false;
+// v3.5 #3：摘书工作台同款边沿判定（进档渲一次；切回不重跑）
+let excerptPaneShown = false;
 // v2.18 M2：rail 顶部库切换入口的库列表浮层（#rail-lib 点击弹出；与 #doc-peek 同族）
 const libPeekEl = el('rail-lib-peek');
 // v2.18 M2：rail 键盘激活的**显式来源标志**（R1 焦点还原）——onRailKeydown 的 Enter/Space 分支置 true，
@@ -20935,6 +21089,14 @@ const RAIL_TABS = [
   //   四类内容视图升为**直选标签**（点标签即进对应视图，不再「先点标签再点行」）。
   { id: 'diary', glyph: '\u2600', icon: 'sun', title: '日记（点击展开 / 收起侧栏）' },
   { id: 'note', glyph: '\u275D', icon: 'quote', title: '摘抄笔记（点击展开 / 收起侧栏）' },
+  // v3.5 #3（若云老师：摘书笔记增加工作台）：摘书工作台直选标签 —— 按「书名」聚合摘抄
+  //   （书墙 + 选中书的摘抄流 + 摘抄量统计）。池 12 → 13。
+  //   ★ 数据源 = excerpts:list 出参里**已有**的 book/tags/type/words/date/title 字段
+  //     （主进程 parseBookTitle 口径），零新 IPC、零额外 IO。
+  //   ★ 只挂 daily / collect（摘抄所在的两个场景），其余场景进 railHidden（B3 精确补集）。
+  //   ★ 语义边界：note = 「逐篇读摘抄」的文档视图；本标签 = 「按书看摘抄总量」的管理台
+  //     （与 studio 之于 writing 同一分工：速查 vs 管理，不互相顶替）。
+  { id: 'excerpt', glyph: '\u275E', icon: 'book-open', title: '摘书工作台（按书名聚合摘抄 + 阅读量统计；点击展开 / 收起侧栏）' },
   { id: 'meeting', glyph: '\u2630', icon: 'calendar', title: '会议周报（点击展开 / 收起侧栏）' },
   // v3.3 批次二（V3.2 遗留 #15 / B1-2）：「待办事项」升级为「任务工作台」——
   //   数据源从「扫 md 里的 - [ ]」换成 tasks 表（SQLite 独立存储），能力扩到
@@ -20968,7 +21130,7 @@ const RAIL_TABS = [
 // ★ v3.3 批二（#15 B1-2）：todo 的**短名保持「待办」不动** —— 它只是 rail / 场景预览行里的缩写
 //   （同「摘抄」之于摘抄笔记），完整语义由 RAIL_TABS 的 title「任务工作台（…）」承担；
 //   而场景预览行是 _check_v3_scene_switch.js 逐字钉的对外契约，为一个缩写去改那条字符串不划算。
-const RAIL_SHORT_LABELS = { docs: '文档', recent: '最近', search: '搜索', diary: '日记', note: '摘抄', meeting: '会议', todo: '待办', project: '项目', task: '任务', meetings: '会议台', ai: 'AI', studio: '创作' };
+const RAIL_SHORT_LABELS = { docs: '文档', recent: '最近', search: '搜索', diary: '日记', note: '摘抄', excerpt: '摘书', meeting: '会议', todo: '待办', project: '项目', task: '任务', meetings: '会议台', ai: 'AI', studio: '创作' };
 // 场景胶囊短名（48px rail 内放不下全名；面板仍用 SCENE_DEFS 全名）
 const SCENE_SHORT_LABELS = { daily: '日常', collect: '素材', office: '办公', project: '项目', conference: '会议', write: '创作' };
 // 六拍第 6 拍：撤销窗口 5s（远超 toast 默认 3s，故 toastAction 会撤原计时重挂）
@@ -22656,6 +22818,9 @@ function applySideTab() {
   const isMeetings = settings.sideTab === 'meetings';
   // v3.1 批次六（走查 #4）：第十二路 studio（创作工作台直选标签）
   const isStudio = settings.sideTab === 'studio';
+  // v3.5 #3：第十三路 excerpt（摘书工作台直选标签）—— 与 search/recent/ai 同款「独立面板档」，
+  //   T1 内容由 body.side-tab-excerpt 整片隐藏（见 styles.css 该档规则）。
+  const isExcerpt = settings.sideTab === 'excerpt';
   document.body.classList.toggle('side-tab-search', isSearch);
   document.body.classList.toggle('side-tab-recent', isRecent);
   document.body.classList.toggle('side-tab-ai', isAi);
@@ -22663,12 +22828,14 @@ function applySideTab() {
   document.body.classList.toggle('side-tab-task', isTask);
   document.body.classList.toggle('side-tab-meetings', isMeetings);
   document.body.classList.toggle('side-tab-studio', isStudio);
+  document.body.classList.toggle('side-tab-excerpt', isExcerpt);
   if (searchPaneEl) searchPaneEl.classList.toggle('hidden', !isSearch);
   if (recentPaneEl) recentPaneEl.classList.toggle('hidden', !isRecent);
   if (aiResPaneEl) aiResPaneEl.classList.toggle('hidden', !isAi);
   if (projectPaneEl) projectPaneEl.classList.toggle('hidden', !isProject);
   if (taskPaneEl) taskPaneEl.classList.toggle('hidden', !isTask);
   if (meetingsPaneEl) meetingsPaneEl.classList.toggle('hidden', !isMeetings);
+  if (excerptPaneEl) excerptPaneEl.classList.toggle('hidden', !isExcerpt);
   // 仅在「进入搜索档」的边沿重渲结果（切库 / 数据变化后重新进入时取新数据；切回 T1 不重跑）
   if (isSearch && !searchPaneShown) renderSearchPane();
   searchPaneShown = isSearch;
@@ -22684,6 +22851,9 @@ function applySideTab() {
   taskPaneShown = isTask;
   if (isMeetings && !meetingsPaneShown) renderMeetingsPane();
   meetingsPaneShown = isMeetings;
+  // v3.5 #3：摘书工作台同款边沿守卫（进档渲一次；切回 T1 不重跑）
+  if (isExcerpt && !excerptPaneShown) renderExcerptPane();
+  excerptPaneShown = isExcerpt;
   // v3.1 批次六（走查 #4）：离开 studio 档时把视图从工作台拉回结构视图 ——
   //   否则「侧栏头是文档头、内容还是工作台」的错位态（走查 #3 的同族问题）。
   //   ★ setView 内部 persist 的是 sidebarView，不碰 sideTab，不会递归回本函数。
@@ -22731,6 +22901,10 @@ function applySideTab() {
     case 'task': // 10 任务视图（跨计划文件任务段）
       break;
     case 'meetings': // 11 会议（工作台）：会议记录 + 行动项汇总
+      break;
+    // v3.5 #3：13 摘书工作台 —— 面板显隐与边沿渲染已在上方收口；它不是内容类型，
+    //   **不许**走 enterTypeView（会把 currentType 改成不存在的类型）。
+    case 'excerpt':
       break;
     // v3.1 批次六（走查 #4）：12 创作工作台 —— 内容显隐走 setView('studio')（与命令面板 view-studio 同一落点），
     //   #studio-pane 的显隐真源在 setView（v !== 'studio'），这里只负责进视图。

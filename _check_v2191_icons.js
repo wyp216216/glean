@@ -81,7 +81,9 @@ const FILES = (PKGJ && PKGJ.build && PKGJ.build.files) || [];
 const BUBBLE_REQUIRED = ['search', 'save', 'sun', 'shuffle', 'palette', 'arrow-up'];
 // ★ 批 7c（REQ-2307）：三新标签图标登记 —— progress（项目/进度）/ check-list（任务清单）/ calendar-stack（会议聚合）
 const RAIL_REQUIRED = ['docs', 'search', 'quote', 'calendar', 'check-box', 'check-clock', 'clock', 'history', 'spark',
-  'progress', 'check-list', 'calendar-stack'];
+  'progress', 'check-list', 'calendar-stack',
+  // v3.5 #3：摘书工作台标签（rail 池 12 → 13）—— 翻开的书，与 library / docs 不同族
+  'book-open'];
 const SHARED_REQUIRED = ['folder', 'file', 'dot',
   // ★ v3.2 REQ #4：#rail-lib 库入口改用图标（原为「当前库首字」）
   'library'];
@@ -93,7 +95,7 @@ const ALL_REQUIRED = [...new Set([...BUBBLE_REQUIRED, ...RAIL_REQUIRED, ...SHARE
      口径变了 → 收紧计数（一律不删断言）；再新增图标须同步本条。 */
 // v3.1 批次六：21（新增 studio —— 创作工作台 rail 标签的卡片墙四方块）
 // v3.2 REQ #4：22（新增 library —— #rail-lib 库入口图标，替代原「当前库首字」）
-const EXPECT_ICON_TOTAL = 22;
+const EXPECT_ICON_TOTAL = 23;
 
 /* ------------------------------------------------------------------ *
  * A. icons.js 本体规格（唯一真源）
@@ -121,7 +123,7 @@ let ICONS = null;
       '缺=' + (missReq.join(',') || '无'));
 
     /* v2.19.1 #6：数量断言随口径收紧 16 → 17（新增 history）。再新增图标须同步本条与 EXPECT_ICON_TOTAL。 */
-    ok(NAMES.length === EXPECT_ICON_TOTAL, 'A3b ★★ 图标总数恰 ' + EXPECT_ICON_TOTAL + '（16 → 17 history → 20 progress/check-list/calendar-stack → 21 studio → 22 v3.2 library）',
+    ok(NAMES.length === EXPECT_ICON_TOTAL, 'A3b ★★ 图标总数恰 ' + EXPECT_ICON_TOTAL + '（16 → 17 history → 20 progress/check-list/calendar-stack → 21 studio → 22 v3.2 library → 23 v3.5 book-open）',
       'n=' + NAMES.length);
 
     /* v3.2 REQ #4 正向钉：library 真有非空图形（防「只改了 rail-lib 渲染、图标没加」→ 静默兜底小圆） */
@@ -389,9 +391,11 @@ section('D. rail 八标签：RAIL_TABS.icon → iconSvg 注入');
     ['project', 'progress'], ['task', 'check-list'], ['meetings', 'calendar-stack'], ['ai', 'spark'],
     // v3.1 批次六（走查 #4）：场景专属标签 studio（创作工作台）
     ['studio', 'studio'],
+    // v3.5 #3：摘书工作台（按书名聚合摘抄）
+    ['excerpt', 'book-open'],
   ];
   const missId = EXPECT_RAIL.filter(([id]) => RA.indexOf("id: '" + id + "'") < 0).map(([id]) => id);
-  ok(missId.length === 0, 'D2 ★ rail 12 标签 id 齐备（既有八项 + 工作族三 + studio；v3.1 批次六）',
+  ok(missId.length === 0, 'D2 ★ rail 13 标签 id 齐备（既有八项 + 工作族三 + studio + excerpt；v3.5 #3）',
     '缺=' + (missId.join(',') || '无'));
 
   const RE_RAIL_ITEM = /\{ id: '([a-z-]+)', glyph: '(?:\\u[0-9A-Fa-f]{4}|[^']*)', icon: '([a-z-]+)'/g;
@@ -399,8 +403,8 @@ section('D. rail 八标签：RAIL_TABS.icon → iconSvg 注入');
   let mm;
   RE_RAIL_ITEM.lastIndex = 0;
   while ((mm = RE_RAIL_ITEM.exec(RA)) !== null) pairs[mm[1]] = mm[2];
-  ok(Object.keys(pairs).length === 12,
-    'D3 ★★ 12 标签逐项带 icon 字段（glyph 保留在第二字段：既有门禁按 { id: \'x\', glyph: 定位，删不得）',
+  ok(Object.keys(pairs).length === 13,
+    'D3 ★★ 13 标签逐项带 icon 字段（glyph 保留在第二字段：既有门禁按 { id: \'x\', glyph: 定位，删不得；v3.5 池 13）',
     'n=' + Object.keys(pairs).length);
 
   const wrongMap = EXPECT_RAIL.filter(([id, want]) => pairs[id] !== want)
@@ -548,7 +552,7 @@ section('E. 有牙自证（pristine PASS / mutated FAIL）');
       const got = {};
       let m;
       while ((m = re.exec(ra)) !== null) got[m[1]] = m[2];
-      if (Object.keys(got).length !== 12) return false; // 批 7c：11；v3.1 批次六：12
+      if (Object.keys(got).length !== 13) return false; // 批 7c：11；v3.1 批次六：12；v3.5 #3：13
       return Object.keys(got).every((id) => names.indexOf(got[id]) >= 0);
     };
     hasTeeth('E6 rail icon 取值必须是既有图标名',

@@ -113,16 +113,19 @@ ok(/\.wysiwyg-editing/.test(V33_RULE) && !/#content(?!\.wysiwyg-editing)/.test(s
   'A6 选择器只挂编辑档载体类 .wysiwyg-editing（不裸写 #content，预览/源码档零影响）');
 
 // ==========================================================================
-section('B. 反向钉：styles.css:2047 阅读版心原行逐字未改（只许追加，不许改写）');
+section('B. 反向钉：styles.css:2072 阅读版心原行逐字未改（只许追加，不许改写）');
+// ★ v3.5 #3 显式重基线（本门禁自己要求的口径）：摘书工作台在 styles.css 1452 附近新增了
+//   body.side-tab-excerpt 档位规则（25 行，位于本行**上方**）→ 原行自 2047 顺移到 2072。
+//   只改行号钉与段标题，逐字判据（B1/B3）与语义判据一字未动 —— 检查的仍是「原行未被改写 + 全仓唯一」。
 // ==========================================================================
 {
   const LINES = C.split('\n');
-  const at2047 = String(LINES[2046] || '');
+  const at2047 = String(LINES[2071] || '');
   ok(C.indexOf(ORIG_CONTENT_LINE) >= 0,
     'B1 \u2605 原行逐字存在（一个字符未改：max-width / margin / padding 三段全在）');
   ok(at2047 === ORIG_CONTENT_LINE,
-    'B2 \u2605 原行仍在第 2047 行（行号也是钉：变了说明上方插/删，须显式重基线）',
-    'line2047=' + JSON.stringify(at2047.slice(0, 42)) + '…');
+    'B2 \u2605 原行仍在第 2072 行（行号也是钉：变了说明上方插/删，须显式重基线；v3.5 #3 已显式重基线）',
+    'line2072=' + JSON.stringify(at2047.slice(0, 42)) + '…');
   // 原行唯一性：出现两次说明有人复制粘贴出第二条阅读版心规则（行为将取决于顺序，不可接受）
   const n = (C.split(ORIG_CONTENT_LINE).length - 1);
   ok(n === 1, 'B3 原行全仓唯一（多条同规则 = 版心行为取决于声明顺序）', 'n=' + n);

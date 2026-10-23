@@ -1450,6 +1450,31 @@ body.side-tab-ai #list,
 body.side-tab-ai #todo-pane,
 body.side-tab-ai #recent-pane,
 body.side-tab-ai #search-pane { display: none; }
+
+/* ===== v3.5 #3：摘书工作台面板（#excerpt-pane）=====
+   第十三路：excerpt 档与 T1 内容 + 既有一切「独立面板档」互斥（与 search/recent/ai 同口径）。
+   ★ 只隐藏 T1 内容与其它独立面板；#excerpt-pane 自身由 applySideTab() 摘 hidden 显示
+     （.hidden 是 !important → 显隐交 JS 收口，不用 CSS 压 .hidden）。
+   ★ 为什么连 #todo-pane / #outline-pane 等视图面板一起隐：它们是 T1 内容的另一档，
+     若不隐，从「待办」切到「摘书」会看到任务工作台与书墙上下堆叠（工作族三档是叠加式，
+     本档刻意选互斥式 —— 工作台 = 独立面板，与 studio 同语义）。 */
+body.side-tab-excerpt .sidebar-head,
+body.side-tab-excerpt #side-tools,
+body.side-tab-excerpt #type-ops,
+body.side-tab-excerpt #tree,
+body.side-tab-excerpt #list,
+body.side-tab-excerpt #todo-pane,
+body.side-tab-excerpt #outline-pane,
+body.side-tab-excerpt #cardwall-pane,
+body.side-tab-excerpt #rel-pane,
+body.side-tab-excerpt #writing-pane,
+body.side-tab-excerpt #studio-pane,
+body.side-tab-excerpt #project-pane,
+body.side-tab-excerpt #task-pane,
+body.side-tab-excerpt #meetings-pane,
+body.side-tab-excerpt #recent-pane,
+body.side-tab-excerpt #search-pane,
+body.side-tab-excerpt #ai-res-pane { display: none; }
 /* 分组组头（上「置顶」/ 下「最近」）——复用 .type-header 观感（不新造组头形态） */
 .recent-group + .recent-group { margin-top: 12px; }
 .recent-group-head {
@@ -6463,6 +6488,26 @@ body.scene-switch-fade #sidebar, body.scene-switch-fade #activity-rail { animati
    色值/间距一律走变量表，无硬编码（02 规范 §5.2）。 */
 .outline-bar { display: flex; align-items: center; gap: 8px; padding: 4px 2px 8px; }
 .outline-tip { flex: 1; min-width: 0; font-size: 11px; line-height: 1.5; color: var(--text-dim); }
+
+/* ===== v3.5 #3：摘书工作台（#excerpt-pane 内 .xb-*）=====
+   形态：一本书一行（书行 = 折叠头 + 展开的摘抄流），复用既有词汇（.item 卡片）与字号档。
+   ★ 零字面色值：边框/文字/高亮全走变量（--line / --text / --text-dim / --accent / --accent-soft / --panel）。
+   ★ 交互只切背景/边框色，不做升层类属性；transition 不碰阴影（全仓红线）。 */
+.xb-book { margin: 0 0 4px; }
+.xb-book-head { display: flex; align-items: center; gap: 6px; width: 100%; padding: 6px 6px;
+  border: 0; border-radius: 6px; background: transparent; color: var(--text); font: inherit;
+  text-align: left; cursor: pointer; }
+.xb-book-head:hover { background: var(--accent-soft); }
+.xb-book.open > .xb-book-head { background: var(--accent-soft); }
+.xb-caret { flex: 0 0 auto; width: 12px; font-size: 10px; color: var(--text-dim); }
+.xb-book-name { flex: 1; min-width: 0; font-size: 13px; line-height: 1.5; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; }
+.xb-book-cnt { flex: 0 0 auto; font-size: 11px; color: var(--text-dim); }
+.xb-items { padding: 2px 0 6px 16px; border-left: 1px solid var(--line); margin-left: 12px; }
+.xb-new { display: block; width: 100%; margin: 8px 0 2px; padding: 6px 10px; border: 1px dashed var(--line);
+  border-radius: 6px; background: transparent; color: var(--text-dim); font-size: 12px; cursor: pointer; }
+.xb-new:hover { border-color: var(--accent); color: var(--accent); }
+.xb-new-foot { margin-top: 12px; }
 .outline-empty { padding: 10px 6px; font-size: 12px; line-height: 1.7; color: var(--text-dim); }
 .outline-vol { margin: 10px 2px 2px; font-size: 11px; letter-spacing: 0.5px; color: var(--text-dim); }
 .outline-row { display: flex; align-items: center; gap: 8px; padding: 6px 4px; border-radius: 6px; }

@@ -336,8 +336,8 @@ section('G. REQ-C07（#19+#14）studio 日常不显示 + 点 studio 切主区');
     '★ 场景表损坏时的兜底同样不是全量池（否则「复活」全部标签）');
   // G2 池本身不动（5 处 12 计数门禁的真源）
   const pool = regionRaw(R, 'const RAIL_TABS = [', '];');
-  ok((pool.match(/\{ id: '/g) || []).length === 12,
-    '★ RAIL_TABS 池仍 12 项（REQ #19 只收窄「渲染集」，不动池）',
+  ok((pool.match(/\{ id: '/g) || []).length === 13,
+    '★ RAIL_TABS 池仍 13 项（REQ #19 只收窄「渲染集」，不动池；v3.5 #3 池 12 → 13）',
     'n=' + (pool.match(/\{ id: '/g) || []).length);
   // G3 syncStudioMain：view === 'studio' 优先接管（不看 currentRel）
   const ssm = region(R, 'function syncStudioMain()', '// ---------- 卡片编辑器');

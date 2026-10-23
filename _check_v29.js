@@ -1058,14 +1058,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       const TYPE_IDS = ['diary', 'note', 'meeting', 'todo'];
 
       ok(loaded, 'renderer.js 在 vm 环境完整加载（真 renderer，不是静态锚）');
-      // ★ 批 7c（REQ-2307）口径迁移：8 → 11；v3.1 批次六（走查 #4）：11 → 12（studio 收尾）
+      // ★ 批 7c（REQ-2307）口径迁移：8 → 11；v3.1 批次六（走查 #4）：11 → 12（studio 收尾）；v3.5 #3：12 → 13（excerpt）
       // ★ v3.2 REQ #19 重基线（不删断言、改判更强）：fixture 库**未声明场景**，post-#19 的兜底
       //   不再是全量 12 项池，而是 daily 场景集（railOrder − railHidden）→ 期望值改为这 7 项。
       //   同时把「池仍是 12 项」单独立钉：REQ #19 只收窄「渲染集」，池与 5 处计数门禁都不许动。
-      ok(railIds().join('/') === 'diary/note/todo/docs/search/recent/ai',
-        '★ v3.2 REQ #19：未声明场景的库 → rail 回落 daily 场景集（7 项，与新建库选日常记录一致）', railIds().join('/'));
-      ok(ev('RAIL_TABS.length') === 12,
-        '★ RAIL_TABS 池仍是 12 项（REQ #19 只改「给谁看哪几项」，不动池 → 5 处计数门禁不破）',
+      // ★ v3.5 #3 重基线（不删断言、改判更强）：daily 场景新增 excerpt（摘书工作台）→ 兜底集 7 → 8 项；
+      //   池 12 → 13。判据形态不变（仍逐项相等 + 池计数单钉），只是口径随真实场景集更新。
+      ok(railIds().join('/') === 'diary/note/excerpt/todo/docs/search/recent/ai',
+        '★ v3.2 REQ #19：未声明场景的库 → rail 回落 daily 场景集（8 项，与新建库选日常记录一致；v3.5 加 excerpt）', railIds().join('/'));
+      ok(ev('RAIL_TABS.length') === 13,
+        '★ RAIL_TABS 池仍是 13 项（REQ #19 只改「给谁看哪几项」，不动池 → 各计数门禁同一口径；v3.5 池 13）',
         'pool=' + ev('RAIL_TABS.length'));
       ok(railTab('studio') === undefined && railTab('meeting') === undefined,
         '★★ v3.2 REQ #19：#19 根因反向钉 —— 日常兜底集里**不含** studio（创作工作台）与 meeting（会议周报）',

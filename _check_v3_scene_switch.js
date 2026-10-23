@@ -123,6 +123,8 @@ const TABS8 = [
   { id: 'ai', glyph: 'h', icon: 'ai', title: 'AI' },
   // v3.1 批次六：池加 studio（否则 write 的 studio 会被池过滤掉）
   { id: 'studio', glyph: 'l', icon: 'studio', title: '创作工作台' },
+  // v3.5 #3：池加 excerpt（摘书工作台）—— 否则 daily / collect 的 excerpt 会被池过滤掉
+  { id: 'excerpt', glyph: 'm', icon: 'book-open', title: '摘书工作台' },
 ];
 
 console.log('===== v3.0 批 2 门禁：场景切换交互（胶囊 / 面板 / 临时态 / 六拍 / 切库跟随）=====');
@@ -178,10 +180,11 @@ section('C. T-04 悬停差异预览：rail 一行、隐藏项不列（沙箱实�
     '★ 面板项预览行常显（零 hover 显隐联动 —— 批次九裁决，原「悬停显示/移出隐藏」退役）');
   ok(/'rail：'/.test(reg) && /join\(' · '\)/.test(reg), "★ 预览格式 = `rail：A · B · …`（间隔 · ）");
   const X = makeSwitchSandbox(R, { RAIL_TABS: TABS8, settings: { sideTab: 'docs', theme: 'paper' }, libraries: [], activeLibId: null });
-  ok(X && X.sceneRailPreviewLine('daily') === 'rail：日记 · 摘抄 · 待办 · 文档 · 搜索 · 最近 · AI',
-    '★ 沙箱：daily 预览行逐字匹配（与矩阵 H1 一致）', X ? X.sceneRailPreviewLine('daily') : '沙箱失败');
-  ok(X && X.sceneRailPreviewLine('collect') === 'rail：摘抄 · 文档 · 搜索 · 最近 · AI',
-    '★ 沙箱：collect 隐藏项（日记/会议/待办）不列', X ? X.sceneRailPreviewLine('collect') : '沙箱失败');
+  // v3.5 #3：daily / collect 各加 excerpt（摘书）→ 预览行逐字值同步（仍是逐字钉，不是放宽）
+  ok(X && X.sceneRailPreviewLine('daily') === 'rail：日记 · 摘抄 · 摘书 · 待办 · 文档 · 搜索 · 最近 · AI',
+    '★ 沙箱：daily 预览行逐字匹配（与矩阵 H1 一致；v3.5 加 摘书）', X ? X.sceneRailPreviewLine('daily') : '沙箱失败');
+  ok(X && X.sceneRailPreviewLine('collect') === 'rail：摘抄 · 摘书 · 文档 · 搜索 · 最近 · AI',
+    '★ 沙箱：collect 隐藏项（日记/会议/待办）不列（v3.5 加 摘书）', X ? X.sceneRailPreviewLine('collect') : '沙箱失败');
 }
 
 // ---------- D. 临时态（T-05） ----------
@@ -337,7 +340,7 @@ section('H. 反向钉：RAIL_TABS 池子保持 11 项不动（隐藏 = 渲染时
   const re = /\{\s*id:\s*'([a-z]+)'/g;
   let m;
   while ((m = re.exec(rb))) ids.push(m[1]);
-  ok(ids.length === 12, '★ RAIL_TABS 恰 12 项（批 7c：11；批次六 +studio；改池必须同步本夹具）', 'n=' + ids.length);
+  ok(ids.length === 13, '★ RAIL_TABS 恰 13 项（批 7c：11；批次六 +studio；v3.5 +excerpt；改池必须同步本夹具）', 'n=' + ids.length);
   ok((RNC.match(/RAIL_TABS\s*=\s*\[/g) || []).length === 1, '★ RAIL_TABS 全文唯一定义（无重赋值/无运行时改写）');
   const reg = region(R, WB, WE);
   ok(/RAIL_TABS\.map\(\(t\) => t\.id\)/.test(reg), 'scene 非法 → 回落 RAIL_TABS 原序全量（不空 rail）');
@@ -456,8 +459,8 @@ section('I. 沙箱实跑：applyScene 各路径（silent / toast / temp / undo /
   S = baseSettings();
   X = makeSwitchSandbox(R, { RAIL_TABS: inj, settings: S, libraries: libs(), activeLibId: 'L1' });
   if (X) X.applyScene('collect', { silent: true });
-  // v3.1 批次六：11 → 12
-  ok(inj.length === 12, '★ 切换后注入池子仍 12 项（渲染时过滤，不改数组；批 7c：11；批次六 +studio）', 'n=' + inj.length);
+  // v3.1 批次六：11 → 12；v3.5 #3：12 → 13
+  ok(inj.length === 13, '★ 切换后注入池子仍 13 项（渲染时过滤，不改数组；批次六 +studio；v3.5 +excerpt）', 'n=' + inj.length);
 
   // I8 ★ 迁移策略（D-76）：老库（投影补了 scene:'daily' 但无 sceneDeclared）→ 按 daily 场景缺省集渲染；
   //    显式声明的库 → 场景过滤；老库 + 临时切 → 过滤生效（用户显式动作不等库声明）
@@ -468,26 +471,26 @@ section('I. 沙箱实跑：applyScene 各路径（silent / toast / temp / undo /
   const oldLib = () => [{ id: 'L1', name: '老库', path: '/x', scene: 'daily' }]; // 投影补值，未声明
   X = makeSwitchSandbox(R, { RAIL_TABS: TABS8, settings: S, libraries: oldLib(), activeLibId: 'L1' });
   const r8 = X ? X.railTabsForRender() : null;
-  // v3.1 批次六：11 → 12；v3.2 C07：全量 → daily 缺省集 7 项
-  const R8_IDS = 'diary,note,todo,docs,search,recent,ai';
+  // v3.1 批次六：11 → 12；v3.2 C07：全量 → daily 缺省集；v3.5 #3：7 → 8 项（加 excerpt）
+  const R8_IDS = 'diary,note,excerpt,todo,docs,search,recent,ai';
   ok(r8 && r8.map((t) => t.id).join(',') === R8_IDS,
-    '★ 老库（无 sceneDeclared）→ 按 daily 场景缺省集 7 项渲染（v3.2 C07：pool 12 不动，缺省集收敛）',
+    '★ 老库（无 sceneDeclared）→ 按 daily 场景缺省集 8 项渲染（v3.2 C07：pool 不动，缺省集收敛；v3.5 加 excerpt）',
     r8 ? r8.map((t) => t.id).join(',') : '沙箱失败');
-  ok(r8 && r8.length === 7 && !r8.some((t) => t.id === 'studio' || t.id === 'meeting'),
-    '★ 反向钉：daily 缺省集不含 studio / meeting（原「12 全量」口径由 C07 收窄）',
+  ok(r8 && r8.length === 8 && !r8.some((t) => t.id === 'studio' || t.id === 'meeting'),
+    '★ 反向钉：daily 缺省集不含 studio / meeting（原「全量」口径由 C07 收窄；v3.5 仍是 8 项精确集）',
     r8 ? r8.map((t) => t.id).join(',') : '沙箱失败');
   const newLib = () => [{ id: 'L1', name: '新库', path: '/x', scene: 'collect', sceneDeclared: true }];
   X = makeSwitchSandbox(R, { RAIL_TABS: TABS8, settings: S, libraries: newLib(), activeLibId: 'L1' });
   const r5 = X ? X.railTabsForRender() : null;
-  ok(r5 && r5.map((t) => t.id).join(',') === 'note,docs,search,recent,ai',
-    '★ 显式声明 collect → 按场景过滤（diary/meeting/todo 隐藏）', r5 ? r5.map((t) => t.id).join(',') : '沙箱失败');
+  ok(r5 && r5.map((t) => t.id).join(',') === 'note,excerpt,docs,search,recent,ai',
+    '★ 显式声明 collect → 按场景过滤（diary/meeting/todo 隐藏；v3.5 collect 挂 excerpt）', r5 ? r5.map((t) => t.id).join(',') : '沙箱失败');
   X = makeSwitchSandbox(R, { RAIL_TABS: TABS8, settings: S, libraries: oldLib(), activeLibId: 'L1' });
   if (X) X.setSession('collect');
   const r5b = X ? X.railTabsForRender() : null;
-  ok(r5b && r5b.length === 5, '★ 老库 + 临时切 collect → 过滤生效（临时态优先于声明位）',
+  ok(r5b && r5b.length === 6, '★ 老库 + 临时切 collect → 过滤生效（临时态优先于声明位；v3.5 collect 6 项）',
     r5b ? r5b.map((t) => t.id).join(',') : '沙箱失败');
-  // v3.2 C07：两条路径的长度差仍成立（7 vs 5），证明声明位/临时态真的在起作用
-  ok(r8 && r5b && r8.length === 7 && r5b.length === 5, '★ 同一函数两种库两种结果（声明位真的在起作用）',
+  // v3.2 C07：两条路径的长度差仍成立（8 vs 6，v3.5 各 +1），证明声明位/临时态真的在起作用
+  ok(r8 && r5b && r8.length === 8 && r5b.length === 6, '★ 同一函数两种库两种结果（声明位真的在起作用）',
     (r8 ? r8.length : '?') + '/' + (r5b ? r5b.length : '?'));
 }
 
