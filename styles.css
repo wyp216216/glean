@@ -7971,3 +7971,53 @@ body:not(.sidebar-rail) #shell-row > .activity-rail { margin-right: calc(-1 * va
      会把选中态的 `inset 2px 0 0` 左侧竖条整个顶掉（box-shadow 是整条覆盖，不叠加）。
      选中态视觉真源收敛到 `.node.active` 单处（柔和底 + 左侧竖条 + accent 字），此处只管行间距。 */
 #tree .node { margin-top: 2px; margin-bottom: 2px; }
+
+/* ===== v3.6 P0-1：Notion 式内联表格编辑（UI 视觉，全走令牌；零 chrome 平时，hover 才现控制件）=====
+   · 控制件为 td/th 内绝对定位浮层，平时 opacity:0 + pointer-events:none，hover 命中区 ≥24×24 浮现
+   · 字形走伪元素（零 DOM 文本 → turndown 序列化零污染）；深色主题自动继承（令牌无硬编码色值）
+   · 列对齐三态指示 ←/↔/→ 依对齐类，常驻表头右上角、点击循环 */
+.gfm-table { position: relative; }
+.gfm-table th, .gfm-table td { position: relative; }
+.tbl-ctrl {
+  position: absolute;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 18px; height: 18px; border-radius: var(--r-m);
+  background: var(--panel); color: var(--text-dim);
+  border: 1px solid var(--line);
+  font-size: 12px; line-height: 1;
+  opacity: 0; pointer-events: none;
+  transition: opacity var(--motion-fast) var(--ease-out), background-color var(--motion-fast) var(--ease-out);
+  cursor: pointer; user-select: none; z-index: 2;
+}
+.tbl-ctrl::before { content: attr(data-glyph); }
+.tbl-ctrl:hover { background: var(--fill-hover); color: var(--text); }
+/* 行控制：首列 td 左缘、垂直居中、两枚并排（hover 首列浮现）*/
+.gfm-table td:first-child .tbl-row-add { left: 2px; top: 50%; transform: translateY(-50%); }
+.gfm-table td:first-child .tbl-row-del { left: 22px; top: 50%; transform: translateY(-50%); }
+.gfm-table td:first-child:hover .tbl-ctrl { opacity: 1; pointer-events: auto; }
+/* 列控制：表头 th 上缘、左对齐、两枚并排 */
+.gfm-table th .tbl-col-add { top: 2px; left: 2px; }
+.gfm-table th .tbl-col-del { top: 2px; left: 22px; }
+.gfm-table th:hover .tbl-col-add, .gfm-table th:hover .tbl-col-del { opacity: 1; pointer-events: auto; }
+/* 对齐指示：表头右上角常驻，点击循环三态 */
+.tbl-align {
+  position: absolute; top: 2px; right: 2px;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 16px; height: 16px; border-radius: 6px;
+  color: var(--text-dim); cursor: pointer; user-select: none; font-size: 11px;
+  opacity: .5; transition: opacity var(--motion-fast) var(--ease-out);
+}
+.gfm-table th:hover .tbl-align { opacity: .9; }
+.gfm-table th.align-left .tbl-align::before { content: '←'; }
+.gfm-table th.align-center .tbl-align::before { content: '↔'; }
+.gfm-table th.align-right .tbl-align::before { content: '→'; }
+
+/* 工具条「插入表格」钮（与 .mode-opt 同族视觉，走令牌）*/
+.doc-toolbar .dtb-btn {
+  height: 26px; padding: 0 10px;
+  background: var(--panel); color: var(--text-dim);
+  border: 1px solid var(--line); border-radius: 7px;
+  font-size: 12px; cursor: pointer; user-select: none;
+  transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
+}
+.doc-toolbar .dtb-btn:hover { background: var(--fill-hover); color: var(--text); }

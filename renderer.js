@@ -11018,6 +11018,7 @@ async function renderCurrent() {
       enhanceMdVideo(contentEl);
       enhanceSbGenerate(contentEl);
       WYSIWYG.enter(contentEl);
+      enhanceTables(contentEl);
       wysDomRel = currentRel;    // ★ 标记「contentEl 当前呈现的是哪一篇」——renderCurrent 靠它判「要不要重渲」
       contentEl.classList.remove('hidden');
       contentEl.classList.remove('doc-enter');
@@ -28742,8 +28743,369 @@ async function openTablePanel() {
 }
 /* V3_TABLE_UI_END */
 
+/* V3_TABLE_INLINE_BEGIN */
+// ==================================================================
+// v3.6 P0-1：Notion 式内联表格编辑（点击即编辑 / 悬浮控制 / 键盘 grid / 三态对齐）
+//   · 单元格是真实 td/th，继承 contenteditable（contentEl 可编辑 → 单元格直接敲字，空单元格也可点）
+//   · 行/列控制（＋/✕）悬浮于首列左缘 / 首行上缘，命中区 ≥24×24，平时 opacity:0
+//   · 键盘 APG Grid：方向键在边界移焦（不绕回）、Tab/Shift+Tab/Enter 上下格、增删行列纯键盘、Alt+L/M/R 三态对齐
+//   · 列对齐三态（左/中/右）写 style.textAlign + class（指示 ←/↔/→ 走 CSS ::before）
+//   · 写回一律走 tblReplaceInText + markDirty()（绝不新开 IPC 桥；落盘仍走既有 save()）
+//   · 控制件为 td/th 内的「空 span + contenteditable=false + 伪元素字形」（data-tbl-ctrl 标记），
+//     turndown cellText 跳过它们 → 序列化零污染、字节保真
+//   · 结构性增删：DOM 重建（buildGfmTable）后与 raw 同步；对齐：DOM-only 更新保光标
+// ==================================================================
+
+let tableInlineWired = false;
+
+function tblAlignClass(a) { return 'align-' + (a === 'center' || a === 'right' ? a : 'left'); }
+
+// 给单元格落 text-align + 对齐类（指示字形 + 显示对齐；turndown 读 style.textAlign）
+function applyCellAlign(cell, a) {
+  if (!cell) return;
+  const al = (a === 'center' || a === 'right') ? a : 'left';
+  cell.style.textAlign = al;
+  cell.classList.remove('align-left', 'align-center', 'align-right');
+  cell.classList.add(tblAlignClass(al));
+}
+
+// 控件 span 工厂（零文本，字形走 CSS ::before content:attr(data-glyph)）
+function mkCtrl(cls, act, attrs, glyph) {
+  const s = document.createElement('span');
+  s.className = 'tbl-ctrl ' + cls;
+  s.setAttribute('data-tbl-act', act);
+  s.setAttribute('data-tbl-ctrl', '');
+  for (const k in attrs) s.setAttribute('data-' + k, String(attrs[k]));
+  s.setAttribute('data-glyph', glyph);
+  s.contentEditable = 'false';
+  return s;
+}
+function injectThControls(th, c) {
+  th.appendChild(mkCtrl('tbl-col-add', 'colAdd', { c: c }, '＋'));
+  th.appendChild(mkCtrl('tbl-col-del', 'colDel', { c: c }, '✕'));
+  const ind = document.createElement('span');
+  ind.className = 'tbl-align';
+  ind.setAttribute('data-tbl-act', 'alignCycle');
+  ind.setAttribute('data-c', String(c));
+  ind.setAttribute('data-tbl-ctrl', '');
+  ind.contentEditable = 'false';
+  th.appendChild(ind);
+}
+function injectTdControls(td, r) {
+  td.appendChild(mkCtrl('tbl-row-add', 'rowAdd', { r: r }, '＋'));
+  td.appendChild(mkCtrl('tbl-row-del', 'rowDel', { r: r }, '✕'));
+}
+
+// 从 rows/align 重建一张 <table>（含控件 + 对齐）—— 结构性增删后让 DOM 与 raw 同步
+function buildGfmTable(rows, align) {
+  const g = tblNorm(rows);
+  const w = (g[0] || []).length || 1;
+  const al = (Array.isArray(align) && align.length === w) ? align.slice() : [];
+  while (al.length < w) al.push('left');
+  const table = document.createElement('table');
+  table.className = 'gfm-table';
+  table.dataset.tblAlign = JSON.stringify(al);
+  const thead = document.createElement('thead');
+  const htr = document.createElement('tr');
+  for (let c = 0; c < w; c++) {
+    const th = document.createElement('th');
+    th.textContent = (g[0] && g[0][c] != null) ? g[0][c] : '';
+    applyCellAlign(th, al[c]);
+    injectThControls(th, c);
+    htr.appendChild(th);
+  }
+  thead.appendChild(htr);
+  table.appendChild(thead);
+  const tbody = document.createElement('tbody');
+  for (let r = 1; r < g.length; r++) {
+    const tr = document.createElement('tr');
+    for (let c = 0; c < w; c++) {
+      const td = document.createElement('td');
+      td.textContent = (g[r] && g[r][c] != null) ? g[r][c] : '';
+      applyCellAlign(td, al[c]);
+      if (c === 0) injectTdControls(td, r);
+      tr.appendChild(td);
+    }
+    tbody.appendChild(tr);
+  }
+  table.appendChild(tbody);
+  return table;
+}
+
+// 给 contentEl 内所有 table 加控件 + 对齐（幂等：先清旧控件），并把 raw 行区间写进 dataset
+function enhanceTables(root) {
+  if (!root) return;
+  const tables = root.querySelectorAll('table');
+  const found = tblFindAll(currentRaw || '');
+  tables.forEach((table, idx) => {
+    table.classList.add('gfm-table');
+    table.querySelectorAll('.tbl-ctrl, .tbl-align').forEach((n) => n.remove());
+    const f = found[idx];
+    if (f) {
+      table.dataset.tblStart = String(f.start);
+      table.dataset.tblEnd = String(f.end);
+      if (f.align && f.align.length) table.dataset.tblAlign = JSON.stringify(f.align);
+    }
+    const thead = table.querySelector('thead');
+    const allTrs = [].slice.call(table.querySelectorAll('tr'));
+    let headerRow, dataRows;
+    if (thead && thead.querySelector('tr')) {
+      headerRow = thead.querySelector('tr');
+      const tb = table.querySelector('tbody') || table;
+      dataRows = [].slice.call(tb.querySelectorAll('tr'));
+    } else {
+      headerRow = allTrs[0];
+      dataRows = allTrs.slice(1);
+    }
+    if (!headerRow) return;
+    const al = (f && f.align && f.align.length) ? f.align : null;
+    const hcells = [].slice.call(headerRow.querySelectorAll('th, td'));
+    hcells.forEach((th, c) => {
+      if (al && al[c]) applyCellAlign(th, al[c]);
+      injectThControls(th, c);
+    });
+    dataRows.forEach((tr, ri) => {
+      const first = tr.querySelector('td, th');
+      if (first) injectTdControls(first, ri + 1);
+    });
+  });
+}
+
+// ---- 区块定位：优先 dataset 行区间（tblFindAt），兜底按表头首格文本匹配 ----
+function locateRegion(table) {
+  const s = parseInt(table.dataset.tblStart || '-1', 10);
+  if (!isNaN(s) && s >= 0) {
+    const f = tblFindAt(currentRaw, s);
+    if (f.ok) return f;
+  }
+  const th = table.querySelector('th, td');
+  const key = th ? (th.textContent || '').replace(/\s+/g, ' ').trim() : '';
+  const all = tblFindAll(currentRaw);
+  for (const b of all) {
+    const h0 = ((b.rows[0] && b.rows[0][0]) || '').replace(/\s+/g, ' ').trim();
+    if (h0 === key) return { ok: true, start: b.start, end: b.end, rows: b.rows, align: b.align };
+  }
+  return { ok: false };
+}
+
+// ---- 结构性：行 ----
+function tableRowOp(table, at, kind) {
+  flushWys(); // 先确保 currentRaw 与 DOM 一致（含未落盘的击键），否则结构性操作会丢字
+  const reg = locateRegion(table);
+  if (!reg.ok) { toast('找不到对应表格区块', true); return null; }
+  const rows = (kind === 'add') ? tblInsertRow(reg.rows, at) : tblDelRow(reg.rows, at);
+  const newRaw = tblReplaceInText(currentRaw, reg.start, reg.end, rows, reg.align);
+  currentRaw = newRaw; editorEl.value = newRaw;
+  const newTable = buildGfmTable(rows, reg.align);
+  table.replaceWith(newTable);
+  enhanceTables(contentEl);
+  markDirty();
+  return newTable;
+}
+// ---- 结构性：列 ----
+function tableColOp(table, at, kind) {
+  flushWys();
+  const reg = locateRegion(table);
+  if (!reg.ok) { toast('找不到对应表格区块', true); return null; }
+  const al = reg.align.slice();
+  const rows = (kind === 'add') ? tblInsertCol(reg.rows, at, al) : tblDelCol(reg.rows, at, al);
+  const newRaw = tblReplaceInText(currentRaw, reg.start, reg.end, rows, al);
+  currentRaw = newRaw; editorEl.value = newRaw;
+  const newTable = buildGfmTable(rows, al);
+  table.replaceWith(newTable);
+  enhanceTables(contentEl);
+  markDirty();
+  return newTable;
+}
+// ---- 对齐：DOM-only（保光标）----
+function tableAlignSet(table, c, align) {
+  flushWys();
+  const reg = locateRegion(table);
+  if (!reg.ok) { toast('找不到对应表格区块', true); return; }
+  const al = reg.align.slice();
+  const w = (reg.rows[0] || []).length || 1;
+  while (al.length < w) al.push('left');
+  if (c < 0 || c >= al.length) return;
+  al[c] = align;
+  const newRaw = tblReplaceInText(currentRaw, reg.start, reg.end, reg.rows, al);
+  currentRaw = newRaw; editorEl.value = newRaw;
+  const trs = [].slice.call(table.querySelectorAll('tr'));
+  trs.forEach((tr) => { const cell = tr.children[c]; if (cell) applyCellAlign(cell, align); });
+  table.dataset.tblAlign = JSON.stringify(al);
+  markDirty();
+}
+function tableAlignCycle(table, c) {
+  const reg = locateRegion(table);
+  if (!reg.ok) return;
+  const al = reg.align.slice();
+  const w = (reg.rows[0] || []).length || 1;
+  while (al.length < w) al.push('left');
+  const cur = (al[c] === 'center' || al[c] === 'right') ? al[c] : 'left';
+  const order = ['left', 'center', 'right'];
+  const next = order[(order.indexOf(cur) + 1) % 3];
+  tableAlignSet(table, c, next);
+}
+
+// ---- 点击控制件 ----
+function onTableClick(e) {
+  if (!isWys()) return;
+  const actEl = e.target.closest && e.target.closest('[data-tbl-act]');
+  if (!actEl) return;
+  const table = actEl.closest('table.gfm-table');
+  if (!table) return;
+  const act = actEl.getAttribute('data-tbl-act');
+  const c = parseInt(actEl.getAttribute('data-c') || '-1', 10);
+  const r = parseInt(actEl.getAttribute('data-r') || '-1', 10);
+  if (act === 'colAdd') { const nt = tableColOp(table, c + 1, 'add'); if (nt) refocusAfterStruct(nt, 0, c + 1); return; }
+  if (act === 'colDel') { const nt = tableColOp(table, c, 'del'); if (nt) refocusAfterStruct(nt, 0, Math.max(0, c - 1)); return; }
+  if (act === 'rowAdd') { const nt = tableRowOp(table, r + 1, 'add'); if (nt) refocusAfterStruct(nt, r + 1, 0); return; }
+  if (act === 'rowDel') { const nt = tableRowOp(table, r, 'del'); if (nt) refocusAfterStruct(nt, Math.max(1, r - 1), 0); return; }
+  if (act === 'alignCycle') { tableAlignCycle(table, c); return; }
+}
+
+// ---- 键盘 grid ----
+function currentGridCell() {
+  const sel = window.getSelection();
+  if (!sel || !sel.anchorNode) return null;
+  let node = sel.anchorNode;
+  if (node.nodeType === 3) node = node.parentElement;
+  const cell = node && node.closest ? node.closest('td, th') : null;
+  return (cell && cell.closest('table.gfm-table')) ? cell : null;
+}
+function caretAtBoundary(cell, dir) {
+  const sel = window.getSelection();
+  if (!sel || sel.rangeCount === 0) return true;
+  const r = sel.getRangeAt(0);
+  if (!r.collapsed) return false;
+  const pre = document.createRange();
+  pre.selectNodeContents(cell);
+  try { pre.setEnd(r.endContainer, r.endOffset); } catch (_) { return true; }
+  const before = pre.toString().length;
+  const total = (cell.textContent || '').length;
+  return dir < 0 ? before <= 0 : before >= total;
+}
+function focusCell(cell, atEnd) {
+  if (!cell) return;
+  cell.focus();
+  const sel = window.getSelection();
+  if (sel) {
+    const r = document.createRange();
+    r.selectNodeContents(cell);
+    r.collapse(!atEnd); // true→末尾，false→开头
+    sel.removeAllRanges();
+    sel.addRange(r);
+  }
+}
+function focusCellAt(row, ci, atEnd) {
+  if (!row) return;
+  const cells = [].slice.call(row.children).filter((x) => x.tagName === 'TD' || x.tagName === 'TH');
+  const c = Math.max(0, Math.min(ci, cells.length - 1));
+  focusCell(cells[c], atEnd);
+}
+function refocusAfterStruct(table, r, c) {
+  const trs = table.querySelectorAll('tr');
+  const tr = trs[r];
+  focusCellAt(tr, c, false);
+}
+function flattenCell(cell) {
+  cell.querySelectorAll('br').forEach((br) => br.replaceWith(document.createTextNode(' ')));
+}
+function gridKeydown(e) {
+  if (!isWys()) return;
+  const cell = currentGridCell();
+  if (!cell) return;
+  const table = cell.closest('table.gfm-table');
+  const tr = cell.parentElement;
+  const rowsArr = [].slice.call(table.querySelectorAll('tr'));
+  const ri = rowsArr.indexOf(tr);
+  const cellsArr = [].slice.call(tr.children).filter((x) => x.tagName === 'TD' || x.tagName === 'TH');
+  const ci = cellsArr.indexOf(cell);
+  const k = e.key;
+
+  // 结构性 / 对齐（带修饰键）
+  if (e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey) {
+    if (k === 'ArrowDown') { e.preventDefault(); tableRowOp(table, ri + 1, 'add'); return; }
+    if (k === 'ArrowUp')   { e.preventDefault(); tableRowOp(table, ri, 'add'); return; }
+    if (k === 'ArrowRight'){ e.preventDefault(); tableColOp(table, ci + 1, 'add'); return; }
+    if (k === 'ArrowLeft') { e.preventDefault(); tableColOp(table, ci, 'add'); return; }
+  }
+  if (e.ctrlKey && e.altKey && !e.shiftKey && (k === '-' || k === '_')) { e.preventDefault(); tableRowOp(table, ri, 'del'); return; }
+  if (e.ctrlKey && e.altKey && !e.shiftKey && (k === 'Backspace' || k === 'Delete')) { e.preventDefault(); tableColOp(table, ci, 'del'); return; }
+  if (e.altKey && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+    if (k === 'l' || k === 'L') { e.preventDefault(); tableAlignSet(table, ci, 'left'); return; }
+    if (k === 'm' || k === 'M') { e.preventDefault(); tableAlignSet(table, ci, 'center'); return; }
+    if (k === 'r' || k === 'R') { e.preventDefault(); tableAlignSet(table, ci, 'right'); return; }
+  }
+
+  // 导航（无修饰键）：方向键在边界移焦（不绕回）；Tab/Enter 上下格；Shift+Enter 压平；Esc 失焦
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (k === 'Enter' && e.shiftKey) { e.preventDefault(); flattenCell(cell); return; }
+  if (k === 'Enter')      { if (ri < rowsArr.length - 1) { e.preventDefault(); focusCellAt(rowsArr[ri + 1], ci, false); } return; }
+  if (k === 'Tab')        { if (e.shiftKey) { if (ri > 0) { e.preventDefault(); focusCellAt(rowsArr[ri - 1], ci, false); } } else { if (ri < rowsArr.length - 1) { e.preventDefault(); focusCellAt(rowsArr[ri + 1], ci, false); } } return; }
+  if (k === 'ArrowLeft')  { if (caretAtBoundary(cell, -1)) { if (ci > 0) { e.preventDefault(); focusCell(cellsArr[ci - 1], true); } } return; }
+  if (k === 'ArrowRight') { if (caretAtBoundary(cell, 1))  { if (ci < cellsArr.length - 1) { e.preventDefault(); focusCell(cellsArr[ci + 1], false); } } return; }
+  if (k === 'ArrowUp')    { if (ri > 0) { e.preventDefault(); focusCellAt(rowsArr[ri - 1], ci, false); } return; }
+  if (k === 'ArrowDown')  { if (ri < rowsArr.length - 1) { e.preventDefault(); focusCellAt(rowsArr[ri + 1], ci, false); } return; }
+  if (k === 'Escape')     { e.preventDefault(); cell.blur(); return; }
+}
+
+// ---- 插入表格（编辑态插真实 DOM；Markdown 态插骨架，与 /表格 同口径）----
+function insertNodeAtCaret(node) {
+  const sel = window.getSelection();
+  if (sel && sel.rangeCount) {
+    const range = sel.getRangeAt(0);
+    range.deleteContents();
+    range.insertNode(node);
+    const after = document.createRange();
+    after.setStartAfter(node); after.collapse(true);
+    sel.removeAllRanges(); sel.addRange(after);
+  } else {
+    contentEl.appendChild(node);
+  }
+}
+function insertTableAtCursor() {
+  if (!currentRel) { toast('请先打开一篇文档', true); return; }
+  if (isWys()) {
+    const table = buildGfmTable([['', ''], ['', ''], ['', '']], ['left', 'left']);
+    insertNodeAtCaret(table);
+    enhanceTables(contentEl);
+    wysWriteBack(); // 整篇序列化 → currentRaw（含新表）
+    markDirty();
+    const firstTh = table.querySelector('th');
+    if (firstTh) focusCell(firstTh, false);
+  } else if (isRichEdit()) {
+    const it = mdSyntaxItem('表格（3 列）');
+    if (it) insertText(it.insert.replace(/^\n/, ''), it);
+  } else {
+    toast('切换到「编辑」或「Markdown」视图再插入表格', true);
+  }
+}
+function addInsertTableButton() {
+  if (!docToolbarEl) return;
+  if (docToolbarEl.querySelector('#btn-insert-table')) return;
+  const btn = document.createElement('button');
+  btn.id = 'btn-insert-table';
+  btn.className = 'dtb-btn';
+  btn.type = 'button';
+  btn.textContent = '▦ 插入表格';
+  btn.title = '在当前位置插入表格（编辑态插真实表格，Markdown 态插骨架）';
+  btn.addEventListener('click', insertTableAtCursor);
+  docToolbarEl.appendChild(btn);
+}
+
+// 一次性接线（contentEl 是稳定元素，仅 innerHTML 变；监听器挂一次）
+function wireTableInline() {
+  if (tableInlineWired) return;
+  tableInlineWired = true;
+  contentEl.addEventListener('click', onTableClick);
+  contentEl.addEventListener('keydown', gridKeydown);
+  addInsertTableButton();
+}
+/* V3_TABLE_INLINE_END */
+
 // ===== 启动 =====
 (async function init() {
+  wireTableInline(); // 一次性接线内联表格编辑（监听器挂 contentEl / 工具条插「插入表格」钮；在文档渲染前就绪）
   settings = await window.api.getSettings();
   // v2.19 A 批B（④）：把既有 localStorage v1 会话历史迁入主进程（首次一次；幂等；不清源）。
   //   起早不阻塞：迁移失败/无数据都静默（.catch 已吞），不影响启动。

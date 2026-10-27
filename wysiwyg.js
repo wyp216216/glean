@@ -88,6 +88,7 @@
             var n = cn[i];
             if (n.nodeType === 3) out += n.nodeValue;                 // 文本节点
             else if (n.nodeType === 1) {                              // 元素节点
+              if (n.getAttribute && n.getAttribute('data-tbl-ctrl')) continue; // 内联表格控制件：零文本，跳过（防序列化污染）
               if (n.getAttribute && n.getAttribute('data-wd')) out += (n.getAttribute('data-wd-payload') || '');
               else out += cellText(n);                                // 递归取文本
             }
