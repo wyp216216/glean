@@ -217,7 +217,7 @@ function getJson(url) {
   // ==========================================================================
   // D 组：v3.4 本版需求的打包产物实证（静态门禁全绿 ≠ 产物里也成立）
   //   D1~D3 REQ#3 列表滤图片（预置库里同时有 甲文档.md 与 乙图片.png）
-  //   D4~D6 REQ#1 阅读态工具条 env(titlebar-area-*) 让位系统三钮
+  //   D4~D6 REQ#1 阅读态工具条（V3.6 R5 差异表 D-3 已决：titleBarOverlay 钮带退役 → env() 让位退役，右端改 8px 呼吸边常量）
   //   D7 REQ#4/#5 切类型工作台 → 主区回工作台首页（#overview 接管）
   //   D8 REQ#8  切待办 → 任务工作台（SQLite tasks 表）渲染
   // ==========================================================================
@@ -254,7 +254,7 @@ function getJson(url) {
   await sleep(700);
   const geo = await ev("(function(){var t=document.getElementById('doc-toolbar');var s=document.getElementById('mode-seg');if(!t||!s)return null;var cs=getComputedStyle(t);return {padR:Math.round(parseFloat(cs.paddingRight)*10)/10, segRight:Math.round(s.getBoundingClientRect().right), win:window.innerWidth, clean:document.body.classList.contains('reader-clean')}})()");
   ok(geo && geo.clean === true, 'D5 已进入阅读态（body.reader-clean）', JSON.stringify(geo));
-  ok(geo && geo.padR >= 60, 'D6 REQ#1 阅读态工具条右端内缩 ≥60px —— env(titlebar-area-*) 让位生效',
+  ok(geo && geo.padR >= 4 && geo.padR <= 24, 'D6 REQ#1 阅读态工具条右端呼吸边（V3.6 R5 退役 titleBarOverlay 让位，8px 常量）',
     'padding-right=' + (geo && geo.padR) + 'px');
   ok(geo && geo.segRight <= geo.win - 50, 'D7 REQ#1 三档钮右边界离窗口右边 ≥50px（实际没被系统三钮压住）',
     'segRight=' + (geo && geo.segRight) + ' win=' + (geo && geo.win));
