@@ -136,13 +136,17 @@
           return '| ' + parts.join(' | ') + ' |';
         }
         function sepLine() {
+          var anyNonLeft = aligns.indexOf('center') >= 0 || aligns.indexOf('right') >= 0;
           var parts = [];
           for (var k = 0; k < colCount; k++) {
             var a = aligns[k];
-            if (a === 'center') parts.push(':--:');
-            else if (a === 'right') parts.push('---:');
-            else if (a === 'left') parts.push(':---');
-            else parts.push('---');
+            if (anyNonLeft) {
+              if (a === 'center') parts.push(':--:');
+              else if (a === 'right') parts.push('---:');
+              else parts.push(':---'); // 混合对齐时左也显式（与 tbl* 同形，两路径闭环）
+            } else {
+              parts.push('---');       // 全左 / 无对齐 → 纯 ---（字节兼容旧版）
+            }
           }
           return '| ' + parts.join(' | ') + ' |';
         }

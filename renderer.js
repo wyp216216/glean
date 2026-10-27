@@ -28296,10 +28296,40 @@ function tblJoinRow(cells) {
   return '| ' + list.join(' | ') + ' |';
 }
 
-// 分隔行判定（与 office/mdblocks.isTableSep 同规则，两处必须同形）
+// 分隔行判定（与 office/mdblocks.isTableSep 同规则，两处必须同形；`:---`/`:--:`/`---:` 冒号对齐行同样判为分隔行）
 function tblIsSep(line) {
   const s = String(line == null ? '' : line);
   return /^\s*\|?[\s:-]*-[\s:-]*\|/.test(s) && /^\s*\|?[\s:|-]+\|?\s*$/.test(s);
+}
+
+// 分隔行 → 列对齐数组（与 turndown table 规则、marked 渲染同口径）：`:---`=左 `:--:`=中 `---:`=右 无冒号=左（默认）
+// ★ 一致性缺口补丁：网格带 align[] —— 解析侧从这里取对齐、渲染侧由 tblSepLine 落回冒号分隔行，两条路径闭环。
+function tblParseAlign(line) {
+  const s = String(line == null ? '' : line).trim();
+  const body = s.replace(/^\|/, '').replace(/\|$/, '');
+  return body.split('|').map((c) => {
+    const t = c.trim();
+    if (!/-/.test(t)) return 'left';
+    const l = /^:/.test(t), r = /:$/.test(t);
+    if (l && r) return 'center';
+    if (r) return 'right';
+    return 'left'; // `:---` 与 `---` 都归左（默认）
+  });
+}
+
+// 对齐数组 → 分隔行文本（与 turndown table 规则同口径：存在任一非左对齐时，左列也显式 `:---`；
+//   全左 / 无对齐 → 纯 ` --- `，保持与旧版字节一致、避免无意义 churn）
+function tblSepLine(align) {
+  const a = Array.isArray(align) ? align : [];
+  const anyNonLeft = a.some((x) => x === 'center' || x === 'right');
+  return '|' + a.map((x) => {
+    if (anyNonLeft) {
+      if (x === 'center') return ' :--: ';
+      if (x === 'right') return ' ---: ';
+      return ' :--- '; // 混合对齐时左也显式（与 turndown 同形，两路径闭环）
+    }
+    return ' --- ';
+  }).join('|') + '|';
 }
 
 // 网格归一为矩形（空网格 → 1×1，保证渲染结果永远是合法表格）
@@ -28322,18 +28352,20 @@ function tblNorm(rows) {
 }
 
 // 网格 → md 表格文本（第 0 行当表头，分隔行由渲染时生成，不进数据）
-function tblRender(rows) {
+//   align：列对齐数组（'left'/'center'/'right'），与分隔行冒号同形；缺省或长度≠列数 → 全左（字节兼容旧版）。
+function tblRender(rows, align) {
   const g = tblNorm(rows);
   const w = (g[0] || []).length || 1;
+  const al = (Array.isArray(align) && align.length === w) ? align : null;
   const out = [tblJoinRow(g[0] || [''])];
   const sep = [];
-  for (let i = 0; i < w; i++) sep.push(TBL_SEP_CELL);
-  out.push('|' + sep.join('|') + '|');
+  for (let i = 0; i < w; i++) sep.push(al ? al[i] : 'left');
+  out.push(tblSepLine(sep));
   for (let i = 1; i < g.length; i++) out.push(tblJoinRow(g[i]));
   return out.join('\n');
 }
 
-// 全文里所有表格块（rows 已归一为矩形）
+// 全文里所有表格块（rows 已归一为矩形；分隔行解析出 align[] 一并带回）
 function tblFindAll(text) {
   const lines = String(text == null ? '' : text).replace(/\r\n?/g, '\n').split('\n');
   const out = [];
@@ -28344,7 +28376,7 @@ function tblFindAll(text) {
       const rows = [tblSplitRow(lines[i])];
       i += 2;
       while (i < lines.length && /^\s*\|/.test(lines[i])) { rows.push(tblSplitRow(lines[i])); i++; }
-      out.push({ start: start, end: i - 1, rows: tblNorm(rows) });
+      out.push({ start: start, end: i - 1, rows: tblNorm(rows), align: tblParseAlign(lines[start + 1]) });
       continue;
     }
     i++;
@@ -28358,17 +28390,17 @@ function tblFindAt(text, lineIdx) {
   const ln = Number(lineIdx);
   for (let i = 0; i < all.length; i++) {
     const b = all[i];
-    if (ln >= b.start && ln <= b.end) return { ok: true, start: b.start, end: b.end, rows: b.rows };
+    if (ln >= b.start && ln <= b.end) return { ok: true, start: b.start, end: b.end, rows: b.rows, align: b.align };
   }
-  return { ok: false, reason: 'none', start: -1, end: -1, rows: [] };
+  return { ok: false, reason: 'none', start: -1, end: -1, rows: [], align: [] };
 }
 
 // 用新网格替换 [start, end] 行区间；**只动这几行**，其余行逐字不变；保留原文换行符（CRLF 不被洗成 LF）
-function tblReplaceInText(text, start, end, rows) {
+function tblReplaceInText(text, start, end, rows, align) {
   const src = String(text == null ? '' : text);
   const eol = /\r\n/.test(src) ? '\r\n' : '\n';
   const lines = src.split(/\r?\n/);
-  const block = tblRender(rows).split('\n');
+  const block = tblRender(rows, align).split('\n');
   const s = Math.max(0, Math.min(Number(start) || 0, lines.length));
   const e = Math.max(s, Math.min(Number(end) || 0, lines.length - 1));
   return lines.slice(0, s).concat(block, lines.slice(e + 1)).join(eol);
@@ -28398,21 +28430,23 @@ function tblDelRow(rows, at) {
   g.splice(Math.max(1, Math.min(n, g.length - 1)), 1);
   return g;
 }
-function tblInsertCol(rows, at) {
+function tblInsertCol(rows, at, align) {
   const g = tblNorm(rows);
   const w = (g[0] || []).length || 1;
   const n = Number.isFinite(Number(at)) ? Number(at) : w;
   const i = Math.max(0, Math.min(n, w));
   for (let k = 0; k < g.length; k++) g[k].splice(i, 0, '');
+  if (Array.isArray(align)) align.splice(i, 0, 'left'); // 新列默认左对齐（与网格矩形补空同口径）
   return g;
 }
-function tblDelCol(rows, at) {
+function tblDelCol(rows, at, align) {
   const g = tblNorm(rows);
   const w = (g[0] || []).length || 1;
   if (w <= 1) return g; // 至少留一列
   const n = Number.isFinite(Number(at)) ? Number(at) : w - 1;
   const i = Math.max(0, Math.min(n, w - 1));
   for (let k = 0; k < g.length; k++) g[k].splice(i, 1);
+  if (Array.isArray(align)) align.splice(i, 1); // 对齐数组与列同步（否则列数对不上）
   return g;
 }
 /* V3_TABLE_END */
@@ -28599,7 +28633,12 @@ async function openTablePanel() {
     toast('光标不在表格内（表格需以 | 开头，且第二行是 | --- | 分隔行）', true);
     return;
   }
-  const st = { rows: tblNorm(hit.rows), r: 1, c: 0, start: hit.start, end: hit.end };
+  const st = {
+    rows: tblNorm(hit.rows),
+    align: Array.isArray(hit.align) && hit.align.length === (tblNorm(hit.rows)[0] || []).length
+      ? hit.align.slice() : (tblNorm(hit.rows)[0] || []).map(() => 'left'),
+    r: 1, c: 0, start: hit.start, end: hit.end,
+  };
 
   const wrap = document.createElement('div');
   wrap.className = 'tbl-wrap';
@@ -28679,15 +28718,15 @@ async function openTablePanel() {
     renderGrid();
   });
   mkBtn('＋列', '在当前位置右侧插入一列', () => {
-    st.rows = tblInsertCol(st.rows, st.c + 1);
+    st.rows = tblInsertCol(st.rows, st.c + 1, st.align);
     renderGrid();
   });
   mkBtn('−列', '删除当前列（至少留一列）', () => {
-    st.rows = tblDelCol(st.rows, st.c);
+    st.rows = tblDelCol(st.rows, st.c, st.align);
     renderGrid();
   });
   mkBtn('写入正文', '把网格写回文档（再按 Ctrl+S 保存）', () => {
-    const next = tblReplaceInText(String(editorEl.value == null ? '' : editorEl.value), st.start, st.end, st.rows);
+    const next = tblReplaceInText(String(editorEl.value == null ? '' : editorEl.value), st.start, st.end, st.rows, st.align);
     editorEl.value = next; // 代理到 CodeMirror；cmSilent 抑制 change→input 桥（程序化写入）
     markDirty();           // ★ 必须显式标脏，否则用户以为改了、状态栏也不亮「未保存」
     closeModal(true);

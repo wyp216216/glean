@@ -76,7 +76,7 @@ function tableApi(src) {
   if (!pure) return null;
   return new Function(pure + '\nreturn { TBL_SEP_CELL, tblEscCell, tblSplitRow, tblJoinRow, tblIsSep, tblNorm,'
     + ' tblRender, tblFindAll, tblFindAt, tblReplaceInText, tblSetCell, tblInsertRow, tblDelRow,'
-    + ' tblInsertCol, tblDelCol };')();
+    + ' tblInsertCol, tblDelCol, tblParseAlign, tblSepLine };')();
 }
 
 // ---- 固定夹具 ----
@@ -210,6 +210,22 @@ if (API) {
     'A26 ★★ 单元格内换行被压成空格（否则一行数据变两行，表格直接散架）',
     JSON.stringify(API.tblRender(nlGrid)));
 
+  // ---- A28 对齐往返（一致性缺口补丁：模态面板路径不再丢对齐）----
+  const aligned = '| 名称 | 数量 | 单价 |\n| :--- | :--: | ---: |\n| 甲 | 10 | 1.5 |';
+  const ah = API.tblFindAt(aligned, 0);
+  ok(ah.ok && Array.isArray(ah.align) && ah.align[0] === 'left' && ah.align[1] === 'center' && ah.align[2] === 'right',
+    'A28 ★★ 分隔行冒号 → 解析出 align[]（:---=左 / :--:=中 / ---:=右）', JSON.stringify(ah.align));
+  const arend = API.tblRender(ah.rows, ah.align);
+  ok(arend.split('\n')[1] === '| :--- | :--: | ---: |',
+    'A29 ★★ align[] 落回冒号分隔行（与解析同形，两路径闭环一致）', arend.split('\n')[1]);
+  const aback = API.tblFindAt(arend, 0);
+  ok(aback.ok && aback.align.join(',') === 'left,center,right',
+    'A30 ★★★ 对齐往返稳定：md → 网格(align) → md → 网格(align) 逐列一致（模态面板写回不再丢对齐）');
+  // 全左表格无冒号（字节兼容旧版：普通表格不无故多出冒号）
+  const leftOnly = API.tblRender([['a', 'b'], ['1', '2']]);
+  ok(leftOnly.split('\n')[1] === '| --- | --- |',
+    'A31 ★ 全左对齐渲染为无冒号分隔行（与旧版字节一致，避免无意义 churn）', leftOnly.split('\n')[1]);
+
   // ---- A27 纯函数区纪律 ----
   const pureCode = codeOnly(region(R, PURE_B, PURE_E));
   ok(!/document\.|window\.|require\(|\bfs\.|ipcRenderer|localStorage/.test(pureCode),
@@ -296,7 +312,7 @@ section('C. 有牙自证（3 颗：多表合并 / 首 sheet 之外被读 / 转�
   };
   hasTeeth('C1 tblFindAt 把所有表合并返回（多表混进一张网格，编辑保存即毁全文）', C1, R,
     patchRegion(R, PURE_B, PURE_E, (b) => repAll(b,
-      'return { ok: true, start: b.start, end: b.end, rows: b.rows };',
+      'return { ok: true, start: b.start, end: b.end, rows: b.rows, align: b.align };',
       'return { ok: true, start: b.start, end: b.end, rows: tblFindAll(text).reduce((a, x) => a.concat(x.rows), []) };')));
 
   // C2 首 sheet 之外被读：xlsx → md 改读最后一张 → 编辑保存就把首表内容换成了末表
