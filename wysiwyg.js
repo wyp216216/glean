@@ -43,8 +43,9 @@
       strongDelimiter: '**',
       hr: '---',
     });
-    // 保留原生 md 语法的直通：这些节点 turndown 自带规则已覆盖（img/a/表格/列表），
-    // 这里只补仓内特有形态：
+    // turndown **没有**内置 table 规则：默认会把 <table> 展平成纯文本，WYSIWYG 保存即丢表格
+    // （本 bug 根因）。img/a/列表 turndown 确实自带规则；「表格」须本项目手写补 GFM 表格
+    // （见下方 addRule('table')）。以下再补两类仓内特有形态：
     // 1) task list checkbox → - [ ] / - [x]（turndown 默认会把 <input> 丢掉）
     td.addRule('taskItem', {
       filter: function (node) {
@@ -58,6 +59,98 @@
     td.addRule('strikethrough', {
       filter: ['del', 's'],
       replacement: function (content) { return '~~' + content + '~~'; },
+    });
+    // 3) 表格 → GFM（turndown 无内置 table 规则，必须手写，否则保存丢表格）
+    //    - 遍历 thead/tbody 的 tr，每个 th/td 文本拼成 `| 单元格 |`；
+    //    - 表头后补分隔行 `| --- | --- |`；列对齐从 th/td 的 text-align / align 映射
+    //      （:--- 左 / :--: 中 / ---: 右；无对齐则纯 ---）；
+    //    - 单元格内 `|` 转义为 `\|`、换行压成空格，避免破坏 `|` 分隔结构。
+    td.addRule('table', {
+      filter: 'table',
+      replacement: function (content, node) {
+        function cellsOf(row) {
+          return row ? [].slice.call(row.querySelectorAll('th, td')) : [];
+        }
+        function alignmentOf(cell) {
+          var a = (cell.getAttribute && cell.getAttribute('align')) || '';
+          var st = (cell.style && cell.style.textAlign) || '';
+          var v = (st || a).toLowerCase();
+          if (v === 'center' || v === 'centre') return 'center';
+          if (v === 'right') return 'right';
+          if (v === 'left') return 'left';
+          return '';
+        }
+        // 单元格文本：递归取子节点；白名单占位 span（katex/mermaid 等）取回源码载荷，避免丢公式
+        function cellText(cell) {
+          if (!cell) return '';
+          var out = '', cn = cell.childNodes;
+          for (var i = 0; i < cn.length; i++) {
+            var n = cn[i];
+            if (n.nodeType === 3) out += n.nodeValue;                 // 文本节点
+            else if (n.nodeType === 1) {                              // 元素节点
+              if (n.getAttribute && n.getAttribute('data-wd')) out += (n.getAttribute('data-wd-payload') || '');
+              else out += cellText(n);                                // 递归取文本
+            }
+          }
+          return out;
+        }
+        // 转义：先反斜杠、再管道（避免 \| 被二次转义）、换行压空格（GFM 单元格内禁裸换行）
+        function escapeCell(t) {
+          return String(t)
+            .replace(/\\/g, '\\\\')
+            .replace(/\|/g, '\\|')
+            .replace(/\r?\n/g, ' ');
+        }
+
+        // 收集行：有 thead 取 thead 首 tr 作表头、tbody 作数据；无 thead 则首 tr 当表头
+        var thead = node.querySelector('thead');
+        var tbody = node.querySelector('tbody');
+        var allTrs = [].slice.call(node.querySelectorAll('tr'));
+        var headerRow, dataRows = [];
+        if (thead && thead.querySelector('tr')) {
+          headerRow = thead.querySelector('tr');
+          if (tbody) dataRows = [].slice.call(tbody.querySelectorAll('tr'));
+        } else {
+          headerRow = allTrs[0];
+          dataRows = allTrs.slice(1);
+        }
+        if (!headerRow) return '';
+
+        var headerCells = cellsOf(headerRow);
+        var colCount = headerCells.length;
+        dataRows.forEach(function (r) {
+          var c = cellsOf(r).length;
+          if (c > colCount) colCount = c;
+        });
+        if (colCount === 0) return '';
+
+        var aligns = [];
+        for (var k = 0; k < colCount; k++) aligns.push(alignmentOf(headerCells[k]));
+
+        function lineFor(row) {
+          var cells = cellsOf(row), parts = [];
+          for (var k = 0; k < colCount; k++) {
+            var c = cells[k];
+            parts.push(c ? escapeCell(cellText(c).trim()) : '');
+          }
+          return '| ' + parts.join(' | ') + ' |';
+        }
+        function sepLine() {
+          var parts = [];
+          for (var k = 0; k < colCount; k++) {
+            var a = aligns[k];
+            if (a === 'center') parts.push(':--:');
+            else if (a === 'right') parts.push('---:');
+            else if (a === 'left') parts.push(':---');
+            else parts.push('---');
+          }
+          return '| ' + parts.join(' | ') + ' |';
+        }
+
+        var lines = [lineFor(headerRow), sepLine()];
+        dataRows.forEach(function (r) { lines.push(lineFor(r)); });
+        return lines.join('\n');
+      },
     });
     return td;
   }
