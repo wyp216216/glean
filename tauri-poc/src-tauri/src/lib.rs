@@ -1,23 +1,58 @@
 mod commands;
 
-// 生产迁移时，这里会引入更多模块：
-//   mod db;          // rusqlite 数据层（替代 node-sqlite3-wasm 主进程侧）
-//   mod fs_ops;      // 文件/目录读写（替代 main.js 的 fs 调用）
-//   mod git_sync;    // 系统 git CLI 封装（替代 sync/gitcli.js 的 spawn）
-//   mod mcp;         // 独立 MCP stdio 服务的重新落地方式
-//   mod tray_menu;   // 托盘 / 菜单（替代 main.js 的 Menu/Notification）
-
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
+            // 设置 / 诊断
             commands::settings_get,
             commands::settings_set,
-            commands::pick_directory,
+            commands::diag_append,
+            // 窗口控制 / 全屏 / 标题栏 overlay
+            commands::win_minimize,
+            commands::win_maximize_restore,
+            commands::win_close,
+            commands::app_toggle_fullscreen,
+            commands::app_titlebar_overlay,
+            // 库管理
+            commands::library_list,
+            commands::library_add,
+            commands::library_remove,
+            commands::library_set_active,
+            commands::library_rename,
+            // 目录树 / 摘录列表 / 搜索 / 待办（纯文件 IO，不依赖 DB）
+            commands::tree_list,
+            commands::excerpts_list,
+            commands::excerpts_search,
+            commands::todo_scan,
+            commands::todo_toggle,
+            // 文件读写 / 创建 / 重命名 / 删除 / 移动
+            commands::file_read,
+            commands::file_preview,
+            commands::file_write,
+            commands::file_create,
+            commands::file_rename,
+            commands::file_delete,
+            commands::file_move,
+            // 日记 / 阅读背景
+            commands::diary_ensure,
+            commands::app_pick_background,
+            // 模板（骨架版）
+            commands::templates_list,
+            commands::file_create_from_template,
+            // 导出存档（渲染计算下沉前端，Rust 只存档）
+            commands::export_save_text,
+            commands::export_save_bytes,
+            // 打开 / 目录选择
             commands::open_path,
             commands::open_external,
-            commands::excerpts_list,
+            commands::pick_directory,
+            // 统计聚合（feature real-db 下实装 rusqlite）
+            commands::stats_words_series,
+            commands::stats_source_dist,
+            commands::stats_todo_rate,
+            commands::stats_overview,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Glean Tauri PoC");

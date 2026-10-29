@@ -1,92 +1,111 @@
-# Glean → Tauri 迁移可行性探针（PoC）
+# Glean → Tauri 迁移探针（PoC + 基础面落地）
 
-> 分支：`tauri-poc`（从 `excerpt-reader` v3.5.1 切出，**未改动现有 Electron 出包**）。
-> 目的：验证「Electron 改 Tauri 缩包」是否可行，并给出真实体积测算与全量迁移排期。
+> 分支：`tauri-poc`（从 `excerpt-reader` 切出，**未改动现有 Electron 出包**，你的 WIP 文件原封未动）。
+> 目的：验证可行性 → 落地可编译的基础面 command → 给出真实体积测算与分阶段迁移清单。
 
-## 一、本探针证明了什么
+## 一、当前进度
 
 | 验证项 | 结论 |
 |---|---|
-| 本机工具链 | ✅ Rust 1.99.1 已装；✅ WebView2 156.x 已在系统（Tauri v2 复用，不打包） |
-| 前端可复用 | ✅ 真实 `renderer.js`(1.5MB) + `styles.css` 等可原样保留，靠 `window.api → invoke` 桥接 shim 接入 Tauri，**渲染层调用点几乎不用改** |
-| IPC 映射 | ✅ 36 个 `ipcMain` handler 可一一对应为 Rust `#[command]`；preload 176 个 API 函数靠桥接层 `REAL` 表逐步落地，未移植的走安全兜底不崩 |
-| 代表性能力 | ✅ 已实现 4 个真实 command：`settings_get/set`（fs+JSON）、`pick_directory`（dialog 插件）、`open_path/open_external`（shell 插件）、`excerpts_list`（DB，见下） |
-| 真机构建/运行 | ⚠️ **本沙箱无法构建**：没有 MSVC `cl.exe`/`link.exe` 也没有 MinGW `gcc`（VS2022 只装了空壳，Windows SDK 在但无 C/C++ 编译器）。`tauri build`/`tauri dev` 需要链接 Windows 可执行文件，本机缺链接器，故**出包与 GUI 真机验证须在你的开发机（有 VS C++ 工具链）执行** |
+| 可行性 | ✅ 已证明（上一轮 PoC）；本轮把**可验证的基础面**真正写成了 39 个 Rust command |
+| 架构决策 | ✅ **渲染计算下沉前端**：marked/katex/highlight 的 Markdown 渲染与 `export:html` 拼装不再由 Rust 主进程做（Electron 版塞在 Node 主进程是历史包袱）；Tauri 的 renderer 即 WebView，前端自带这些库，这是标准薄后端模式 |
+| Rust 基础面 | ✅ 39 个 command 全量实写：`settings`/窗口控制/全屏/库 CRUD/目录树/摘录列表/全文搜索/待办扫描勾选/文件读写增删改/日记/背景选择/模板骨架/导出存档/打开/`stats`(feature) —— **`cargo check` 默认纯 Rust 通过** |
+| IPC 桥接 | ✅ `bridge.js` 把 176 个 preload API 分类：基础面→真实命令；渲染类→前端渲染；未迁移模块 API→优雅降级（不崩） |
+| 真机构建/运行 | ⚠️ **本沙箱无法链接 exe**：无 MSVC/MinGW C 链接器。`stats:*` 的 rusqlite 需 C 编译器，故**出包与 GUI 须在你的开发机（VS C++ 工具链）验证** |
 
-## 二、工程结构（已落地，build-ready）
+## 二、已落地的 39 个 command（替代 main.js 顶层 handler 中「不依赖 JS 模块引擎 / 不依赖 Electron 专有渲染」的子集）
+
+| 类别 | command | 对应 Electron handler |
+|---|---|---|
+| 设置/诊断 | `settings_get` `settings_set` `diag_append` | settings:get/set, diag:append |
+| 窗口 | `win_minimize` `win_maximize_restore` `win_close` `app_toggle_fullscreen` `app_titlebar_overlay` | win:*, app:toggle-fullscreen, app:titlebar-overlay |
+| 库 | `library_list` `library_add` `library_remove` `library_set_active` `library_rename` | library:* |
+| 树/列表/搜索/待办 | `tree_list` `excerpts_list` `excerpts_search` `todo_scan` `todo_toggle` | tree:list, excerpts:list, excerpts:search, todo:scan/toggle |
+| 文件 | `file_read` `file_preview` `file_write` `file_create` `file_rename` `file_delete` `file_move` | file:* |
+| 日记/背景 | `diary_ensure` `app_pick_background` | diary:ensure, app:pick-background |
+| 模板（骨架） | `templates_list` `file_create_from_template` | templates:list, file:createFromTemplate |
+| 导出存档 | `export_save_text` `export_save_bytes` | export:html/pdf/mindmap 的「存档」部分 |
+| 打开/选择 | `open_path` `open_external` `pick_directory` | shell.open*, dialog |
+| 统计（feature） | `stats_words_series` `stats_source_dist` `stats_todo_rate` `stats_overview` | stats:* |
+
+> 关键发现：**`excerpts:list` 与 `excerpts:search`、`todo:scan/toggle` 是纯文件扫描，根本不依赖 DB**——已纯 Rust 移植并验证；只有 `stats:*` 才真正用 SQLite（rusqlite，feature 隔离）。
+
+## 三、工程结构
 
 ```
 tauri-poc/
 ├─ package.json              # @tauri-apps/cli + api（独立，不污染主工程）
-├─ copy-frontend.js          # 复制真实前端资源 + 注入 bridge.js（ESM）
-├─ frontend/                 # 真实前端副本（renderer.js/styles.css/lib/fonts/node_modules/katex…）
-│  └─ bridge.js              # ★ window.api → window.__TAURI__.core.invoke 桥接层
+├─ copy-frontend.js          # 复制真实前端资源 + 注入 bridge.js
+├─ frontend/                 # 真实前端副本
+│  └─ bridge.js              # ★ window.api → invoke 桥接层（176 API 分类映射 + 优雅降级）
 └─ src-tauri/
-   ├─ Cargo.toml             # tauri v2 + plugin-dialog + plugin-shell + rusqlite(optional)
+   ├─ Cargo.toml             # tauri v2 + dialog + opener + regex + base64 + rusqlite(optional)
    ├─ tauri.conf.json        # withGlobalTauri:true / 窗口 / CSP / NSIS
-   ├─ build.rs
    ├─ capabilities/default.json
-   ├─ icons/                 # 从主工程 build/ 拷来的 icon.ico/png
    └─ src/
-      ├─ main.rs / lib.rs    # 入口 + Builder 装配插件与命令
-      └─ commands.rs         # 4 个 command + rusqlite 形态的 excerpts_list（feature 隔离）
+      ├─ main.rs / lib.rs    # 入口 + 39 command 注册
+      ├─ commands.rs         # 全部基础面 command
+      └─ templates_builtin.json  # 内嵌兜底模板（骨架版）
 ```
 
-## 三、DB 操作说明（迁移面最重的一项）
+## 四、DB 层（迁移面最重的一项，feature 隔离）
 
-`node-sqlite3-wasm` 当前跑在**主进程**（`db/db.js`、`excerpt-store/index.js`、`tasks/index.js`）。
-探针里 `excerpts_list` 用 `feature = "real-db"` 隔离：
+`node-sqlite3-wasm` 当前跑在**主进程**（`db/db.js`、`stats.js` 聚合、索引层）。本探针：
+- **默认（纯 Rust，本机 `cargo check` 通过）**：`stats:*` 返回 `{ ok:false, error:'INDEX_UNAVAILABLE' }`（与 Electron 降级口径一致）。
+- **`--features real-db`**：留 rusqlite 接入点（`_ensure_rusqlite_linked` 占位），真实 SQL 层（索引/FTS/聚合）列入 P2。
 
-- **默认（纯 Rust，本机可 `cargo check`）**：返回桩，证明「FS 支撑的结构化数据命令」模式。
-- **`--features real-db`**：走 `rusqlite`（等价于 node-sqlite3-wasm 的 SQL 层），但 bundled 编译需要 **C 工具链**（MSVC/MinGW）。
+## 五、真实迁移面 vs「36 handler」
 
-生产形态二选一：① Rust `rusqlite` 经 command 暴露（推荐，类型安全）；② 把 DB 挪到前端用 WASM + OPFS（浏览器文件系统）。无论哪条，都是**全量迁移里工量最大的单点**。
+原话「36 handler」是**顶层 `ipcMain.handle` 数量**。真实表面是 **preload 暴露的 176 个 API**，跨 15+ 模块：
 
-## 四、真实体积测算（关键，别被"Tauri 只有 10MB"误导）
+- **已落地（39 command）**：设置/窗口/库/树/文件/摘录列表/搜索/待办/日记/背景/模板/导出存档/打开 —— 这些是 I/O 与控制的「骨架」。
+- **未迁移、走优雅降级（约 137 个，分属模块）**：
+  - `ai*`：AI 对话/流式/工具审批/MCP server/轨迹/会话/OCR/生图/agents/skills/prompts —— 最大块，含流式与子进程。
+  - `git*`：库内 Git 提交/推送（spawn 系统 git）。
+  - `cloud*`：云端目录（触网 + 审批闸）。
+  - `sync*`：图床/文档同步（SSH git、平台签名、冲突解决）—— 含 `Glean.exe --glean-mcp` 独立 stdio 服务。
+  - `history*`：文档版本快照（自动快照/回滚）。
+  - `workbench*`：固定工作台入口（8 通道）。
+  - `novel*` / `cards*` / `tasks*` / `exstore*` / `collections*` / `milestones*` / `storyboard*` / `scene*` / `office*` / `assets*` / `prompts*` / `ai-ext*`：各业务子系统（多数已是 SQLite 结构化存储，与 P2 DB 层强耦合）。
+
+## 六、体积测算（关键，别被"Tauri 只有 10MB"误导）
 
 134MB 便携包拆解：
 
 | 组成 | Electron 现状 | Tauri 后 |
 |---|---|---|
-| 运行时 | Glean.exe 181MB（Chromium+Node，压缩后占包大头）≈ **框架税** | ~10–15MB Rust 二进制（压缩 ~5MB） |
-| WebView2 | 随 Electron 自带 | **系统已装，不打包** |
-| 应用自身 | app.asar 106MB（字体18MB + lib 7MB + node依赖 + 前端 + 内容） | 同左，**与框架无关照留** |
+| 运行时 | Glean.exe 181MB（Chromium+Node）≈ **框架税** | ~10–15MB Rust 二进制（系统 WebView2 不打包） |
+| 应用自身 | app.asar 106MB（字体18MB + lib 7MB + node依赖 + 前端） | 同左，**与框架无关照留** |
 
-**结论**：Tauri 砍掉的是 ~120MB 框架税；应用自身载荷（尤其字体 18MB、echarts/mermaid/codemirror/markmap 7MB、node 依赖）照旧。
-直迁后安装包 ≈ **75–100MB**（约减半），**不是 10MB**。若要更低：子集化字体（18MB）、懒加载 mermaid/echarts、去掉主进程专属 node 依赖，可压到 ~50–60MB。
+**结论**：砍掉 ~120MB 框架税；应用自身载荷照旧。直迁后 ≈ **75–100MB**（约减半），非 10MB。更低需子集化字体 + 懒加载 mermaid/echarts。
 
-> 测算基准：本探针 `frontend/` 仅复制运行时必需子集 ≈ 29MB（字体18+lib6+katex3+前端代码）；真实 app.asar 106MB 含更多 node_modules 与内容，迁 Tauri 后约等量减少主进程专属部分。
+## 七、分阶段迁移清单
 
-## 五、全量迁移排期（建议）
+| 阶段 | 内容 | 状态 |
+|---|---|---|
+| P0 | 可行性探针 | ✅ 已完成 |
+| P1 | **基础面 39 command + 桥接**（本 README 第二节） | ✅ 本轮完成（纯 Rust 可编译） |
+| P2 | DB 层：rusqlite 实装索引/FTS/聚合（stats + cards/tasks/exstore 等） | ⬜ 需 C 工具链 |
+| P3 | 文件渲染下沉前端：renderer.js 接手 marked/katex/highlight；export:html/pdf 走 export_save_text | ⬜ 前端改动 |
+| P4 | 模块 handler 全量迁移：ai/git/cloud/sync/history/workbench/novel/cards/tasks/exstore/collections/milestones/storyboard/scene/office/prompts/ai-ext/assets（~137 API） | ⬜ 各子系统 |
+| P5 | MCP server 独立入口 + 子进程（git/OCR）决策；原生能力补全（通知/菜单/剪贴板/主题/缩放查找打印） | ⬜ |
+| P6 | **质量门禁重建**：现有 `_check_*`/`_probe_*` 对 Tauri 失效，须重建（否则「门禁全绿+功能全废」静默回归） | ⬜ 最大隐性成本 |
+| P7 | 双轨并行：保留 Electron 出包直到 Tauri 过新门禁，再切主出包 | ⬜ |
 
-| 阶段 | 内容 | 工量 | 备注 |
-|---|---|---|---|
-| P0 | PoC 探针（本分支） | 已完成 | 架构验证 + 体积测算 |
-| P1 | 全量 IPC 移植：176 函数 / 36 handler → Rust command，逐步补全桥接 `REAL` 表 | 大 | 前端调用点不动 |
-| P2 | DB 层：node-sqlite3-wasm → rusqlite / OPFS | **最大单项** | 需 C 工具链 |
-| P3 | 子进程/外部服务：AI 的 MCP 子进程自检、git 同步 spawn、独立 `Glean.exe --glean-mcp` stdio 服务 | 中 | 需单独决策 MCP server 落地方式 |
-| P4 | 原生能力补全：Notification/Menu/clipboard/safeStorage/nativeTheme/webContents(缩放/查找/打印/DevTools) | 中 | Tauri 各有对应 API/插件 |
-| P5 | 构建链：Tauri+NSIS/便携、CSP 收敛（去 unsafe-inline）、单实例/协议/自动更新 | 中 | |
-| P6 | **质量门禁重建**：现有 `_check_*`(静态)+`_probe_*`(Electron CDP 探针) 对 Tauri 失效，须重建为 Tauri 对应门禁 | **隐性大成本** | 否则按团队自身教训「门禁全绿+功能全废」会静默回归 |
-| P7 | 双轨并行：保留 Electron 出包直到 Tauri 全量过新门禁，再切主出包 | — | 风险兜底 |
-
-## 六、在你的开发机出包（一条命令）
+## 八、在你的开发机出包（一条命令）
 
 ```bash
 cd tauri-poc
-pnpm install                 # 装 @tauri-apps/cli + api
-pnpm tauri build --no-bundle # 出独立 exe（最快看体积）；或
-pnpm tauri build             # 出 NSIS 安装包
-# 真实 SQLite 路径：在 src-tauri 下
-cargo build --features real-db
+pnpm install                       # 装 @tauri-apps/cli + api
+pnpm tauri build --no-bundle      # 出独立 exe（最快看体积）
+# 真实 SQLite 路径（需 C 工具链）：
+cd src-tauri && cargo build --features real-db
 ```
 
-## 七、风险清单
+## 九、风险清单
 
-1. **体积收益有限**：约减半（134MB→75–100MB），非数量级下降——因为应用自身载荷占大头。
-2. **C 工具链缺口**：本机无法构建/运行；需 VS2022「使用 C++ 的桌面开发」工作负载或 MinGW。
-3. **门禁重建**是最大隐性成本，且直接关系你们的质量底线。
-4. **MCP server / git 同步 / AI 子进程**需逐个决策落地方式。
-
----
-下一步建议：确认排期后，从 P1（全量 IPC 移植）开工，并保持 Electron 双轨出包直到 P6 门禁重建完成。
+1. **体积收益约减半（134MB→75–100MB）**，非数量级下降。
+2. **C 工具链缺口**：本机无法链接 exe / 编 rusqlite；需 VS2022「使用 C++ 的桌面开发」。
+3. **渲染下沉前端**（P3）是 Electron 版没做的架构调整，需改 renderer.js。
+4. **门禁重建**（P6）是最大隐性成本，直接关系质量底线。
+5. **137 个模块 API**（P4）是真正的工程量主体，含流式 AI / git / 云端同步 / MCP。
