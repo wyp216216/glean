@@ -103,7 +103,40 @@
     novelCardMove: 'novel_card_move',
     novelOutlineBuild: 'novel_outline_build',
     novelRelScan: 'novel_rel_scan',
-    novelSubmissionPacket: 'novel_submission_packet'
+    novelSubmissionPacket: 'novel_submission_packet',
+    // 任务工作台数据层（SQLite → JSON 数据层；tasks 8 + milestones 4）
+    tasksList: 'tasks_list',
+    tasksSave: 'tasks_save',
+    tasksRemove: 'tasks_remove',
+    tasksToggle: 'tasks_toggle',
+    tasksDefer: 'tasks_defer',
+    tasksBatch: 'tasks_batch',
+    tasksStats: 'tasks_stats',
+    tasksBrief: 'tasks_brief',
+    milestonesList: 'milestones_list',
+    milestonesCreate: 'milestones_create',
+    milestonesUpdate: 'milestones_update',
+    milestonesRemove: 'milestones_remove',
+    // 摘录库（exstore 6 + collections 4）
+    excerptsList: 'exstore_list',
+    excerptsCreate: 'exstore_create',
+    excerptsUpdate: 'exstore_update',
+    excerptsRemove: 'exstore_remove',
+    excerptsBatch: 'exstore_batch',
+    excerptsTagRename: 'exstore_tag_rename',
+    collectionsList: 'collections_list',
+    collectionsCreate: 'collections_create',
+    collectionsRename: 'collections_rename',
+    collectionsRemove: 'collections_remove',
+    // 设定卡库（cards 8；importScan 解析器同规则平移）
+    cardsList: 'cards_list',
+    cardsGet: 'cards_get',
+    cardsSave: 'cards_save',
+    cardsRemove: 'cards_remove',
+    cardsRelAdd: 'cards_rel_add',
+    cardsRelRemove: 'cards_rel_remove',
+    cardsImportScan: 'cards_import_scan',
+    cardsLayout: 'cards_layout'
   };
 
   // 已知未迁移模块前缀（这些通道还不存在于 Rust 侧）
@@ -111,7 +144,6 @@
     'aiGet', 'aiProviders', 'aiSet', 'aiTest', 'aiChat', 'aiAbort', 'aiTool', 'aiTools',
     'aiAgents', 'aiRefs', 'aiOcr', 'aiImage', 'aiMcp', 'aiSession', 'aiTrace',
     'git', 'cloud', 'sync', 'getSync', 'setSync', 'clearSync', 'testSync', 'uploadImage',
-    'cards', 'tasks', 'excerpts', 'collections', 'milestones',
     'scene', 'assets'
   ];
 

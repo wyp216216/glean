@@ -6008,6 +6008,2059 @@ pub fn novel_submission_packet(app: AppHandle, args: Vec<Value>) -> Value {
     nv_ok(json!({ "dir": dir_rel, "files": files }))
 }
 
+// ==================== SQLite 三件 → JSON 数据层（tasks / exstore / cards） ====================
+// 原版三模块全部 ctx.db（SQLite）backed；本沙箱无 C 工具链编不出 rusqlite，
+// 按拍板走「纯 Rust JSON 重造数据层」：行对象沿用 DB 列名（snake_case），
+// 聚合逻辑按 SQL 语义直译；rowTo* 输出转换对齐原版 rowToTask / rowToCard / rowToExcerpt。
+// 存储布局：<app_data_dir>/dbjson/{tasks,exstore,cards}.json
+// ★ 登记降级：tasks 的 plan_at_ms / due_date 提醒调度器（setTimeout + ctx.notify）不迁 ——
+//   Tauri 侧无通知出口（tauri-plugin-notification 未装），排程了也弹不出来；补通知插件后再接线。
+
+fn dbjson_dir(app: &AppHandle) -> PathBuf {
+    app_data_dir(app).join("dbjson")
+}
+fn dbjson_load(app: &AppHandle, name: &str) -> Value {
+    let p = dbjson_dir(app).join(format!("{}.json", name));
+    fs::read_to_string(&p)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_else(|| json!({}))
+}
+fn dbjson_save(app: &AppHandle, name: &str, v: &Value) {
+    let dir = dbjson_dir(app);
+    let _ = fs::create_dir_all(&dir);
+    let p = dir.join(format!("{}.json", name));
+    let tmp = dir.join(format!("{}.json.tmp", name));
+    if fs::write(&tmp, serde_json::to_string_pretty(v).unwrap_or_default()).is_ok() {
+        let _ = fs::rename(&tmp, &p);
+    }
+}
+fn db_today_iso() -> String {
+    let n = Local::now();
+    format!("{:04}-{:02}-{:02}", n.year(), n.month(), n.day())
+}
+fn db_now_ms() -> i64 {
+    Local::now().timestamp_millis()
+}
+fn arr_of<'a>(v: &'a Value, key: &str) -> &'a Vec<Value> {
+    v.get(key).and_then(|x| x.as_array()).unwrap_or(&EMPTY_ARR)
+}
+static EMPTY_ARR: Vec<Value> = Vec::new();
+fn seq_next(root: &mut Value, key: &str) -> i64 {
+    let cur = root.get(key).and_then(|v| v.as_i64()).unwrap_or(0) + 1;
+    root[key] = json!(cur);
+    cur
+}
+fn t_ok(data: Value) -> Value {
+    json!({ "ok": true, "code": 0, "message": "成功", "data": data })
+}
+fn t_fail(code: Value, message: &str) -> Value {
+    json!({ "ok": false, "code": code, "message": message, "data": null })
+}
+fn db_lib_id(app: &AppHandle, v: &Value) -> String {
+    if let Some(s) = v.as_str() {
+        if !s.is_empty() {
+            return s.to_string();
+        }
+    }
+    active_lib(app).and_then(|l| l.get("id").and_then(|x| x.as_str()).map(|s| s.to_string())).unwrap_or_default()
+}
+
+// ---------- 时间窗（对齐 tasks/index.js windowOf：周一起算；all 不限窗；非法 scope 兜底 day） ----------
+fn db_window_of(scope: &str, anchor: &str) -> Option<(String, String)> {
+    let scope = match scope {
+        "day" | "week" | "month" | "year" | "all" => scope,
+        _ => "day", // 对齐 normScope：非法值按 day 兜底
+    };
+    let anchor_num = parse_day(anchor).unwrap_or_else(|| {
+        let t = db_today_iso();
+        parse_day(&t).unwrap_or(0)
+    });
+    if scope == "all" {
+        return None;
+    }
+    if scope == "day" {
+        let s = day_iso_from_num(anchor_num);
+        return Some((s.clone(), s));
+    }
+    if scope == "week" {
+        // 周一起算：day 序对 1970-01-01（周四）取模。dow: 周一=0
+        let dow = ((anchor_num + 3) % 7 + 7) % 7; // 1970-01-01 是周四（序 0 → dow 3）
+        let from = anchor_num - dow;
+        return Some((day_iso_from_num(from), day_iso_from_num(from + 6)));
+    }
+    if scope == "month" {
+        let iso = day_iso_from_num(anchor_num);
+        let y: i64 = iso[0..4].parse().unwrap_or(1970);
+        let m: i64 = iso[5..7].parse().unwrap_or(1);
+        let from = days_from_civil(y, m, 1);
+        let (ny, nm) = if m == 12 { (y + 1, 1) } else { (y, m + 1) };
+        let to = days_from_civil(ny, nm, 1) - 1;
+        return Some((day_iso_from_num(from), day_iso_from_num(to)));
+    }
+    // year
+    let iso = day_iso_from_num(anchor_num);
+    let y: i64 = iso[0..4].parse().unwrap_or(1970);
+    Some((format!("{:04}-01-01", y), format!("{:04}-12-31", y)))
+}
+
+// ---------- tasks 归一（对齐 normDueDate/normDueTime/normPriority/normTags/normRecurrence/normSource） ----------
+fn db_norm_due_date(v: &Value) -> Result<Option<String>, ()> {
+    match v {
+        Value::Null => Ok(None),
+        Value::String(s) if s.trim().is_empty() => Ok(None),
+        Value::String(s) => match parse_day(s) {
+            Some(n) => Ok(Some(day_iso_from_num(n))),
+            None => Err(()),
+        },
+        _ => Err(()),
+    }
+}
+fn db_norm_due_time(v: &Value) -> Result<Option<String>, ()> {
+    let s = match v {
+        Value::Null => return Ok(None),
+        Value::String(s) if s.trim().is_empty() => return Ok(None),
+        Value::String(s) => s.trim().to_string(),
+        _ => return Err(()),
+    };
+    let caps = regex::Regex::new(r"^(\d{1,2}):(\d{2})$").unwrap();
+    let c = caps.captures(&s).ok_or(())?;
+    let h: i64 = c[1].parse().map_err(|_| ())?;
+    let mi: i64 = c[2].parse().map_err(|_| ())?;
+    if h > 23 || mi > 59 {
+        return Err(());
+    }
+    Ok(Some(format!("{:02}:{:02}", h, mi)))
+}
+fn db_norm_plan_at(v: &Value) -> Option<i64> {
+    // 只认正数 number（对齐 2026-10-21 审查 S3：字符串数字 / true 一律不收）
+    v.as_f64().filter(|f| f.is_finite() && *f > 0.0).map(|f| f.round() as i64)
+}
+fn db_norm_priority(v: &Value) -> i64 {
+    let n = match v {
+        Value::Null => return 1,
+        Value::Number(_) => v.as_f64().unwrap_or(1.0),
+        Value::String(s) if s.trim().is_empty() => return 1,
+        Value::String(s) => s.trim().parse::<f64>().unwrap_or(1.0),
+        _ => 1.0,
+    };
+    if !n.is_finite() {
+        return 1;
+    }
+    n.round().clamp(0.0, 3.0) as i64
+}
+fn db_norm_tags(v: &Value) -> String {
+    let parts: Vec<String> = match v {
+        Value::Array(a) => a.iter().filter_map(|x| x.as_str().map(|s| s.trim().to_string())).filter(|s| !s.is_empty()).collect(),
+        Value::String(s) => s
+            .split(|c| c == '、' || c == ',' || c == '，' || c == ';' || c == '；')
+            .map(|x| x.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect(),
+        _ => vec![],
+    };
+    parts.join(",")
+}
+fn db_norm_source(v: &Value) -> String {
+    match v.as_str() {
+        Some("manual") => "manual".into(),
+        Some("import") => "import".into(),
+        _ => "manual".into(),
+    }
+}
+fn db_norm_recurrence(v: &Value) -> Result<Option<String>, ()> {
+    match v {
+        Value::Null => Ok(None),
+        Value::String(s) if s.trim().is_empty() => Ok(None),
+        Value::String(s) => {
+            let t = s.trim();
+            match serde_json::from_str::<Value>(t) {
+                Ok(_) => Ok(Some(t.to_string())),
+                Err(_) => Err(()),
+            }
+        }
+        other => Ok(Some(other.to_string())),
+    }
+}
+
+/// 行 → 对外任务对象（对齐 rowToTask；V3.5 三态原样透传）
+fn db_row_to_task(r: &Value) -> Value {
+    let g = |k: &str| r.get(k).unwrap_or(&Value::Null);
+    let tags_csv = g("tags").as_str().unwrap_or("");
+    let rec: Value = g("recurrence")
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .and_then(|s| serde_json::from_str(s).ok())
+        .unwrap_or(Value::Null);
+    json!({
+        "id": g("id"), "libraryId": g("library_id"), "title": g("title"),
+        "note": g("note").as_str().unwrap_or(""),
+        "state": match g("state").as_str() { Some("done") => "done", Some("cancelled") => "cancelled", _ => "open" },
+        "dueDate": g("due_date").as_str().unwrap_or(""),
+        "dueTime": g("due_time").as_str().unwrap_or(""),
+        "planAtMs": g("plan_at_ms").as_i64(),
+        "recurrence": rec,
+        "priority": g("priority").as_i64().unwrap_or(0),
+        "tags": tags_csv.split(',').filter(|s| !s.is_empty()).collect::<Vec<_>>(),
+        "source": g("source").as_str().unwrap_or("manual"),
+        "sourceDocId": g("source_doc_id").as_str().unwrap_or(""),
+        "milestoneId": g("milestone_id").as_i64(),
+        "assignee": g("assignee").as_str().unwrap_or(""),
+        "createdAtMs": g("created_at_ms").as_i64().unwrap_or(0),
+        "updatedAtMs": g("updated_at_ms").as_i64().unwrap_or(0),
+        "doneAtMs": g("done_at_ms").as_i64(),
+    })
+}
+
+/// V3.5 #6：每日快照 upsert（同天多次勾选保留最新全量计数；total/done 不含 cancelled）
+fn db_snapshot_today(app: &AppHandle, db: &mut Value, lib_id: &str) {
+    let tasks = arr_of(db, "tasks");
+    let (mut total, mut done) = (0i64, 0i64);
+    for t in tasks {
+        if t.get("library_id").and_then(|v| v.as_str()) != Some(lib_id) {
+            continue;
+        }
+        if t.get("state").and_then(|v| v.as_str()) == Some("cancelled") {
+            continue;
+        }
+        total += 1;
+        if t.get("state").and_then(|v| v.as_str()) == Some("done") {
+            done += 1;
+        }
+    }
+    let key = format!("{}|{}", lib_id, db_today_iso());
+    if db.get_mut("snapshots").is_none() { db["snapshots"] = json!({}); }
+    let snaps = db.get_mut("snapshots").unwrap();
+    snaps[&key] = json!({ "total": total, "done": done });
+    let _ = app;
+}
+
+// ---------- tasks 命令（8 + milestones 4） ----------
+
+#[tauri::command]
+pub fn tasks_list(app: AppHandle, args: Vec<Value>) -> Value {
+    let a = args.first().cloned().unwrap_or(json!({}));
+    let lib_id = db_lib_id(&app, a.get("libraryId").unwrap_or(&Value::Null));
+    if lib_id.is_empty() {
+        return t_fail(json!(400), "缺少库 ID");
+    }
+    let scope = match a.get("scope").and_then(|v| v.as_str()) {
+        Some(s @ ("day" | "week" | "month" | "year" | "all")) => s.to_string(),
+        _ => "day".to_string(),
+    };
+    let anchor = a
+        .get("anchor")
+        .and_then(|v| v.as_str())
+        .filter(|s| parse_day(s).is_some())
+        .map(|s| s.to_string())
+        .unwrap_or_else(db_today_iso);
+    let st = a.get("state").and_then(|v| v.as_str()).unwrap_or("");
+    let win = db_window_of(&scope, &anchor);
+    let sort_priority = a.get("sort").and_then(|v| v.as_str()) == Some("priority");
+    let source = a.get("source").and_then(|v| v.as_str()).unwrap_or("").trim().chars().take(512).collect::<String>();
+
+    let mut items: Vec<Value> = Vec::new();
+    for r in arr_of(&dbjson_load(&app, "tasks"), "tasks") {
+        if r.get("library_id").and_then(|v| v.as_str()) != Some(lib_id.as_str()) {
+            continue;
+        }
+        if !source.is_empty() && r.get("source_doc_id").and_then(|v| v.as_str()).unwrap_or("") != source {
+            continue;
+        }
+        if let Some((from, to)) = &win {
+            let dd = r.get("due_date").and_then(|v| v.as_str()).unwrap_or("");
+            if dd.is_empty() || dd < from.as_str() || dd > to.as_str() {
+                continue;
+            }
+        }
+        if !st.is_empty() && r.get("state").and_then(|v| v.as_str()) != Some(st) {
+            continue;
+        }
+        items.push(r.clone());
+    }
+    // 排序（对齐两条 ORDER BY）
+    let due_key = |t: &Value| -> (String, String, i64, i64) {
+        let dd = t.get("due_date").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let dt = t.get("due_time").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        (dd, dt, -(t["priority"].as_i64().unwrap_or(0)), t["created_at_ms"].as_i64().unwrap_or(0))
+    };
+    if sort_priority {
+        items.sort_by(|x, y| {
+            let kx = due_key(x);
+            let ky = due_key(y);
+            ky.2.cmp(&kx.2)
+                .then((ky.0.is_empty()).cmp(&kx.0.is_empty()))
+                .then(kx.0.cmp(&ky.0))
+                .then((ky.1.is_empty()).cmp(&kx.1.is_empty()))
+                .then(kx.1.cmp(&ky.1))
+                .then(kx.3.cmp(&ky.3))
+        });
+    } else {
+        items.sort_by(|x, y| {
+            let kx = due_key(x);
+            let ky = due_key(y);
+            (ky.0.is_empty()).cmp(&kx.0.is_empty())
+                .then(kx.0.cmp(&ky.0))
+                .then((ky.1.is_empty()).cmp(&kx.1.is_empty()))
+                .then(kx.1.cmp(&ky.1))
+                .then(ky.2.cmp(&kx.2))
+                .then(kx.3.cmp(&ky.3))
+        });
+    }
+    // 同窗口计数（不受 state 筛选影响）：open 只认 state='open'（cancelled 不混进未完成）
+    let (mut open, mut done) = (0i64, 0i64);
+    for r in arr_of(&dbjson_load(&app, "tasks"), "tasks") {
+        if r.get("library_id").and_then(|v| v.as_str()) != Some(lib_id.as_str()) {
+            continue;
+        }
+        if !source.is_empty() && r.get("source_doc_id").and_then(|v| v.as_str()).unwrap_or("") != source {
+            continue;
+        }
+        if let Some((from, to)) = &win {
+            let dd = r.get("due_date").and_then(|v| v.as_str()).unwrap_or("");
+            if dd.is_empty() || dd < from.as_str() || dd > to.as_str() {
+                continue;
+            }
+        }
+        match r.get("state").and_then(|v| v.as_str()) {
+            Some("open") => open += 1,
+            Some("done") => done += 1,
+            _ => {}
+        }
+    }
+    // 来源文档 facets（全库 DISTINCT，不受本请求 source 筛选影响）
+    let mut sources: Vec<String> = arr_of(&dbjson_load(&app, "tasks"), "tasks")
+        .iter()
+        .filter(|r| r.get("library_id").and_then(|v| v.as_str()) == Some(lib_id.as_str()))
+        .filter_map(|r| r.get("source_doc_id").and_then(|v| v.as_str()).map(|s| s.to_string()))
+        .filter(|s| !s.is_empty())
+        .collect();
+    sources.sort();
+    sources.dedup();
+    t_ok(json!({
+        "items": items.iter().map(db_row_to_task).collect::<Vec<_>>(),
+        "counts": { "open": open, "done": done },
+        "sources": sources,
+    }))
+}
+
+#[tauri::command]
+pub fn tasks_save(app: AppHandle, args: Vec<Value>) -> Value {
+    let a = args.first().cloned().unwrap_or(json!({}));
+    let lib_id = db_lib_id(&app, a.get("libraryId").unwrap_or(&Value::Null));
+    if lib_id.is_empty() {
+        return t_fail(json!(400), "缺少库 ID");
+    }
+    let title = a.get("title").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    if title.is_empty() {
+        return t_fail(json!(400), "任务标题不能为空");
+    }
+    let due_date = match db_norm_due_date(a.get("dueDate").unwrap_or(&Value::Null)) {
+        Ok(d) => d,
+        Err(_) => return t_fail(json!(400), "dueDate 必须是 YYYY-MM-DD"),
+    };
+    let due_time = match db_norm_due_time(a.get("dueTime").unwrap_or(&Value::Null)) {
+        Ok(d) => d,
+        Err(_) => return t_fail(json!(400), "dueTime 必须是 HH:MM"),
+    };
+    let recurrence = match db_norm_recurrence(a.get("recurrence").unwrap_or(&Value::Null)) {
+        Ok(d) => d,
+        Err(_) => return t_fail(json!(400), "recurrence 必须是合法 JSON"),
+    };
+    let note = a.get("note").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let priority = db_norm_priority(a.get("priority").unwrap_or(&Value::Null));
+    let tags = db_norm_tags(a.get("tags").unwrap_or(&Value::Null));
+    let plan_at = db_norm_plan_at(a.get("planAtMs").unwrap_or(&Value::Null));
+    let save_state = match a.get("state").and_then(|v| v.as_str()) {
+        None | Some("") => None,
+        Some(s @ ("open" | "done" | "cancelled")) => Some(s.to_string()),
+        Some(_) => return t_fail(json!(400), "state 必须是 open / done / cancelled"),
+    };
+    let source_doc_id = a.get("sourceDocId").and_then(|v| v.as_str()).unwrap_or("").trim().chars().take(512).collect::<String>();
+    let assignee = a.get("assignee").and_then(|v| v.as_str()).unwrap_or("").trim().chars().take(64).collect::<String>();
+    let now = db_now_ms();
+    let id = a.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+
+    let mut db = dbjson_load(&app, "tasks");
+    if id > 0 {
+        let pos = arr_of(&db, "tasks").iter().position(|t| {
+            t.get("id").and_then(|v| v.as_i64()) == Some(id)
+                && t.get("library_id").and_then(|v| v.as_str()) == Some(lib_id.as_str())
+        });
+        let pos = match pos {
+            Some(p) => p,
+            None => return t_fail(json!(404), "任务不存在"),
+        };
+        let cur_state = db["tasks"][pos]["state"].as_str().unwrap_or("open").to_string();
+        let prev_done_at = db["tasks"][pos]["done_at_ms"].as_i64();
+        let next_state = save_state.unwrap_or_else(|| cur_state.clone());
+        let next_done_at = if next_state == "done" {
+            if next_state == cur_state {
+                Some(prev_done_at.unwrap_or(now))
+            } else {
+                Some(now)
+            }
+        } else {
+            None
+        };
+        // milestoneId：undefined=不改，null=摘下，数字=校验后挂上
+        let next_milestone = match a.get("milestoneId") {
+            None => db["tasks"][pos]["milestone_id"].clone(),
+            Some(Value::Null) => json!(null),
+            Some(v) => {
+                let mid = match v.as_i64() {
+                    Some(m) => m,
+                    None => return t_fail(json!(400), "milestoneId 必须是数字"),
+                };
+                let exists = arr_of(&db, "milestones").iter().any(|m| {
+                    m.get("id").and_then(|x| x.as_i64()) == Some(mid)
+                        && m.get("library_id").and_then(|x| x.as_str()) == Some(lib_id.as_str())
+                });
+                if !exists {
+                    return t_fail(json!(404), "里程碑不存在");
+                }
+                json!(mid)
+            }
+        };
+        let state_changed = next_state != cur_state;
+        let t = &mut db["tasks"][pos];
+        t["title"] = json!(title);
+        t["note"] = json!(note);
+        t["due_date"] = match &due_date { Some(d) => json!(d), None => json!(null) };
+        t["due_time"] = match &due_time { Some(d) => json!(d), None => json!(null) };
+        t["plan_at_ms"] = match plan_at { Some(p) => json!(p), None => json!(null) };
+        t["recurrence"] = match &recurrence { Some(r) => json!(r), None => json!(null) };
+        t["priority"] = json!(priority);
+        t["tags"] = json!(tags);
+        t["source_doc_id"] = json!(source_doc_id);
+        t["assignee"] = json!(assignee);
+        t["state"] = json!(next_state);
+        t["done_at_ms"] = match next_done_at { Some(d) => json!(d), None => json!(null) };
+        t["updated_at_ms"] = json!(now);
+        t["milestone_id"] = next_milestone;
+        if state_changed {
+            db_snapshot_today(&app, &mut db, &lib_id);
+        }
+        dbjson_save(&app, "tasks", &db);
+        return t_ok(json!({ "id": id }));
+    }
+    // 新建
+    let new_id = seq_next(&mut db, "seq_task");
+    db["tasks"] = db.get("tasks").cloned().unwrap_or_else(|| json!([]));
+    db["tasks"].as_array_mut().unwrap().push(json!({
+        "id": new_id, "library_id": lib_id, "title": title, "note": note,
+        "state": save_state.unwrap_or_else(|| "open".to_string()),
+        "due_date": due_date, "due_time": due_time, "plan_at_ms": plan_at,
+        "recurrence": recurrence, "priority": priority, "tags": tags,
+        "source": db_norm_source(a.get("source").unwrap_or(&Value::Null)),
+        "source_doc_id": if source_doc_id.is_empty() { Value::Null } else { json!(source_doc_id) },
+        "assignee": if assignee.is_empty() { Value::Null } else { json!(assignee) },
+        "milestone_id": a.get("milestoneId").and_then(|v| v.as_i64()).map(|x| json!(x)).unwrap_or(Value::Null),
+        "created_at_ms": now, "updated_at_ms": now, "done_at_ms": Value::Null,
+    }));
+    dbjson_save(&app, "tasks", &db);
+    t_ok(json!({ "id": new_id }))
+}
+
+#[tauri::command]
+pub fn tasks_remove(app: AppHandle, args: Vec<Value>) -> Value {
+    let a = args.first().cloned().unwrap_or(json!({}));
+    let lib_id = db_lib_id(&app, a.get("libraryId").unwrap_or(&Value::Null));
+    let id = a.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+    if lib_id.is_empty() || id == 0 {
+        return t_fail(json!(400), "缺少参数（libraryId / id）");
+    }
+    let mut db = dbjson_load(&app, "tasks");
+    let before = arr_of(&db, "tasks").len();
+    let keep: Vec<Value> = arr_of(&db, "tasks")
+        .iter()
+        .filter(|t| !(t.get("id").and_then(|v| v.as_i64()) == Some(id)
+            && t.get("library_id").and_then(|v| v.as_str()) == Some(lib_id.as_str())))
+        .cloned()
+        .collect();
+    if keep.len() == before {
+        return t_fail(json!(404), "任务不存在");
+    }
+    db["tasks"] = json!(keep);
+    dbjson_save(&app, "tasks", &db);
+    t_ok(json!({ "removed": 1 }))
+}
+
+#[tauri::command]
+pub fn tasks_toggle(app: AppHandle, args: Vec<Value>) -> Value {
+    let a = args.first().cloned().unwrap_or(json!({}));
+    let lib_id = db_lib_id(&app, a.get("libraryId").unwrap_or(&Value::Null));
+    let id = a.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+    if lib_id.is_empty() || id == 0 {
+        return t_fail(json!(400), "缺少参数（libraryId / id）");
+    }
+    // ★ 审查 S2：done 必须是真 boolean（漏传/字符串一律报错，不静默置回未完成）
+    let done = match a.get("done") {
+        Some(Value::Bool(b)) => *b,
+        _ => return t_fail(json!(400), "缺少参数（done 必须是 true / false）"),
+    };
+    let mut db = dbjson_load(&app, "tasks");
+    let pos = arr_of(&db, "tasks").iter().position(|t| {
+        t.get("id").and_then(|v| v.as_i64()) == Some(id)
+            && t.get("library_id").and_then(|v| v.as_str()) == Some(lib_id.as_str())
+    });
+    let pos = match pos {
+        Some(p) => p,
+        None => return t_fail(json!(404), "任务不存在"),
+    };
+    let now = db_now_ms();
+    let state = if done { "done" } else { "open" };
+    db["tasks"][pos]["state"] = json!(state);
+    db["tasks"][pos]["done_at_ms"] = if done { json!(now) } else { json!(null) };
+    db["tasks"][pos]["updated_at_ms"] = json!(now);
+    db_snapshot_today(&app, &mut db, &lib_id);
+    dbjson_save(&app, "tasks", &db);
+    t_ok(json!({ "id": id, "state": state, "doneAtMs": if done { json!(now) } else { json!(null) } }))
+}
+
+#[tauri::command]
+pub fn tasks_defer(app: AppHandle, args: Vec<Value>) -> Value {
+    let a = args.first().cloned().unwrap_or(json!({}));
+    let lib_id = db_lib_id(&app, a.get("libraryId").unwrap_or(&Value::Null));
+    let id = a.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+    let days_f = a.get("days").and_then(|v| v.as_f64());
+    if lib_id.is_empty() || id == 0 {
+        return t_fail(json!(400), "缺少参数（libraryId / id）");
+    }
+    let days = match days_f {
+        Some(f) if f.is_finite() => f.round() as i64,
+        _ => return t_fail(json!(400), "days 必须是非零整数（±3650 内）"),
+    };
+    if days == 0 || days.abs() > 3650 {
+        return t_fail(json!(400), "days 必须是非零整数（±3650 内）");
+    }
+    let mut db = dbjson_load(&app, "tasks");
+    let pos = arr_of(&db, "tasks").iter().position(|t| {
+        t.get("id").and_then(|v| v.as_i64()) == Some(id)
+            && t.get("library_id").and_then(|v| v.as_str()) == Some(lib_id.as_str())
+    });
+    let pos = match pos {
+        Some(p) => p,
+        None => return t_fail(json!(404), "任务不存在"),
+    };
+    // 无到期日从「今天」起算，否则没有锚点可延
+    let base = db["tasks"][pos]["due_date"]
+        .as_str()
+        .and_then(parse_day)
+        .or_else(|| parse_day(&db_today_iso()))
+        .unwrap_or(0);
+    let next = day_iso_from_num(base + days);
+    db["tasks"][pos]["due_date"] = json!(next);
+    db["tasks"][pos]["updated_at_ms"] = json!(db_now_ms());
+    dbjson_save(&app, "tasks", &db);
+    t_ok(json!({ "id": id, "dueDate": next }))
+}
+
+#[tauri::command]
+pub fn tasks_batch(app: AppHandle, args: Vec<Value>) -> Value {
+    let a = args.first().cloned().unwrap_or(json!({}));
+    let lib_id = db_lib_id(&app, a.get("libraryId").unwrap_or(&Value::Null));
+    if lib_id.is_empty() {
+        return t_fail(json!(400), "缺少库 ID");
+    }
+    let ids: Vec<i64> = a
+        .get("ids")
+        .and_then(|v| v.as_array())
+        .map(|arr| arr.iter().filter_map(|x| x.as_i64().filter(|n| *n > 0)).collect())
+        .unwrap_or_default();
+    if ids.is_empty() {
+        return t_fail(json!(400), "缺少 ids");
+    }
+    if ids.len() > 500 {
+        return t_fail(json!(400), "一次最多 500 条");
+    }
+    let done = a.get("done").and_then(|v| v.as_bool()).unwrap_or(false);
+    let defer_days = a.get("deferDays").and_then(|v| v.as_f64()).unwrap_or(0.0) as i64;
+    let remove = a.get("remove").and_then(|v| v.as_bool()).unwrap_or(false);
+    let acts = [done, defer_days != 0, remove].iter().filter(|x| **x).count();
+    if acts != 1 {
+        return t_fail(json!(400), "done / deferDays / remove 三选一");
+    }
+    let mut db = dbjson_load(&app, "tasks");
+    let now = db_now_ms();
+    let mut n = 0i64;
+    let mut new_tasks: Vec<Value> = Vec::new();
+    for t in arr_of(&db, "tasks").clone() {
+        let is_target = t.get("library_id").and_then(|v| v.as_str()) == Some(lib_id.as_str())
+            && ids.contains(&t.get("id").and_then(|v| v.as_i64()).unwrap_or(0));
+        if !is_target {
+            new_tasks.push(t);
+            continue;
+        }
+        if remove {
+            n += 1;
+            continue;
+        }
+        let mut t = t;
+        if done {
+            if t["state"].as_str() != Some("done") {
+                t["state"] = json!("done");
+                t["done_at_ms"] = json!(now);
+                t["updated_at_ms"] = json!(now);
+                db_snapshot_today(&app, &mut db, &lib_id);
+            }
+            n += 1;
+            new_tasks.push(t);
+            continue;
+        }
+        // deferDays（正数顺延）
+        let base = t["due_date"].as_str().and_then(parse_day).or_else(|| parse_day(&db_today_iso()));
+        if let Some(b) = base {
+            t["due_date"] = json!(day_iso_from_num(b + defer_days));
+            t["updated_at_ms"] = json!(now);
+        }
+        n += 1;
+        new_tasks.push(t);
+    }
+    db["tasks"] = json!(new_tasks);
+    dbjson_save(&app, "tasks", &db);
+    t_ok(json!({ "n": n }))
+}
+
+#[tauri::command]
+pub fn tasks_stats(app: AppHandle, args: Vec<Value>) -> Value {
+    let a = args.first().cloned().unwrap_or(json!({}));
+    let lib_id = db_lib_id(&app, a.get("libraryId").unwrap_or(&Value::Null));
+    if lib_id.is_empty() {
+        return t_fail(json!(400), "缺少库 ID");
+    }
+    let db = dbjson_load(&app, "tasks");
+    let today_iso = db_today_iso();
+    let today_num = parse_day(&today_iso).unwrap_or(0);
+    // 定窗口：显式 from/to 或 scope/anchor（二选一，不许半给）
+    let has_from = a.get("from").and_then(|v| v.as_str()).map(|s| !s.is_empty()).unwrap_or(false);
+    let has_to = a.get("to").and_then(|v| v.as_str()).map(|s| !s.is_empty()).unwrap_or(false);
+    let (from_num, to_num, scope): (i64, i64, String);
+    if has_from || has_to {
+        if !has_from || !has_to {
+            return t_fail(json!(400), "from / to 必须成对给出");
+        }
+        let f = parse_day(a["from"].as_str().unwrap_or(""));
+        let t = parse_day(a["to"].as_str().unwrap_or(""));
+        (from_num, to_num) = match (f, t) {
+            (Some(x), Some(y)) => (x, y),
+            _ => return t_fail(json!(400), "缺少参数（from / to，格式 YYYY-MM-DD）"),
+        };
+        scope = String::new();
+    } else {
+        let scope_s = match a.get("scope").and_then(|v| v.as_str()) {
+            Some(s @ ("day" | "week" | "month" | "year" | "all")) => s.to_string(),
+            _ => "day".to_string(),
+        };
+        let anchor = a
+            .get("anchor")
+            .and_then(|v| v.as_str())
+            .filter(|s| parse_day(s).is_some())
+            .map(|s| s.to_string())
+            .unwrap_or_else(db_today_iso);
+        match db_window_of(&scope_s, &anchor) {
+            Some((f, t)) => {
+                from_num = parse_day(&f).unwrap_or(0);
+                to_num = parse_day(&t).unwrap_or(0);
+                scope = scope_s;
+            }
+            None => {
+                // 全部档：最早任务日 .. 今天
+                let min_day = arr_of(&db, "tasks")
+                    .iter()
+                    .filter(|r| r.get("library_id").and_then(|v| v.as_str()) == Some(lib_id.as_str()))
+                    .filter_map(|r| r.get("due_date").and_then(|v| v.as_str()).and_then(parse_day))
+                    .min()
+                    .unwrap_or(today_num);
+                from_num = min_day;
+                to_num = today_num;
+                scope = scope_s;
+            }
+        }
+    }
+    let from = day_iso_from_num(from_num);
+    let to = day_iso_from_num(to_num);
+    if from > to {
+        return t_fail(json!(400), "from 不能晚于 to");
+    }
+
+    let in_win = |r: &Value| -> bool {
+        r.get("library_id").and_then(|v| v.as_str()) == Some(lib_id.as_str())
+            && r.get("due_date").and_then(|v| v.as_str()).map(|dd| !dd.is_empty() && dd >= from.as_str() && dd <= to.as_str()).unwrap_or(false)
+    };
+    // byDay / byPriority（SQL GROUP BY 直译）
+    let mut by_day: BTreeMap<String, (i64, i64)> = BTreeMap::new(); // day -> (done, open)
+    let mut by_priority: BTreeMap<i64, (i64, i64)> = BTreeMap::new(); // priority -> (total, done)
+    let (mut total, mut done_total, mut on_time) = (0i64, 0i64, 0i64);
+    for r in arr_of(&db, "tasks") {
+        if !in_win(r) {
+            continue;
+        }
+        let day = r["due_date"].as_str().unwrap_or("").to_string();
+        let st = r["state"].as_str().unwrap_or("open");
+        let e = by_day.entry(day).or_insert((0, 0));
+        if st == "done" {
+            e.0 += 1;
+        } else if st == "open" {
+            e.1 += 1;
+        }
+        let p = r["priority"].as_i64().unwrap_or(0);
+        let pe = by_priority.entry(p).or_insert((0, 0));
+        pe.0 += 1;
+        if st == "done" {
+            pe.1 += 1;
+        }
+        if st != "cancelled" {
+            total += 1;
+        }
+        if st == "done" {
+            done_total += 1;
+            // onTime：完成时刻的本地日 ≤ 到期日
+            if let (Some(dam), Some(dnum)) = (r["done_at_ms"].as_i64(), parse_day(r["due_date"].as_str().unwrap_or(""))) {
+                let done_day = chrono::Local.timestamp_millis_opt(dam).unwrap().date_naive();
+                let done_num = days_from_civil(done_day.year() as i64, done_day.month() as i64, done_day.day() as i64);
+                if done_num <= dnum {
+                    on_time += 1;
+                }
+            }
+        }
+    }
+    let rate = if total > 0 { (done_total as f64 / total as f64 * 10000.0).round() / 10000.0 } else { 0.0 };
+    let window_left = (to_num - today_num).max(0);
+    // dueLeft：最近一条未完成任务的到期日（今天起）
+    let due_day: String = arr_of(&db, "tasks")
+        .iter()
+        .filter(|r| r.get("library_id").and_then(|v| v.as_str()) == Some(lib_id.as_str()))
+        .filter(|r| r["state"].as_str() == Some("open"))
+        .filter_map(|r| r["due_date"].as_str().and_then(parse_day))
+        .filter(|n| *n >= today_num)
+        .min()
+        .map(day_iso_from_num)
+        .unwrap_or_default();
+    let due_left = parse_day(&due_day).map(|d| d - today_num);
+    // streak：从 min(to, 今天) 往回数「当天有任务且全部完成」
+    let mut streak = 0i64;
+    let mut cursor = to_num.min(today_num);
+    while cursor >= from_num {
+        match by_day.get(&day_iso_from_num(cursor)) {
+            Some((d, o)) if *d + *o > 0 && *o == 0 => {
+                streak += 1;
+                cursor -= 1;
+            }
+            _ => break,
+        }
+    }
+    // overdue：截至今天
+    let overdue = arr_of(&db, "tasks")
+        .iter()
+        .filter(|r| r.get("library_id").and_then(|v| v.as_str()) == Some(lib_id.as_str()))
+        .filter(|r| r["state"].as_str() == Some("open"))
+        .filter(|r| r["due_date"].as_str().map(|dd| !dd.is_empty() && dd < today_iso.as_str()).unwrap_or(false))
+        .count() as i64;
+    // stale：未完成且 ≥14 天没改过
+    let stale_since = db_now_ms() - 14 * 86400000;
+    let stale_count = arr_of(&db, "tasks")
+        .iter()
+        .filter(|r| r.get("library_id").and_then(|v| v.as_str()) == Some(lib_id.as_str()))
+        .filter(|r| r["state"].as_str() == Some("open"))
+        .filter(|r| r["updated_at_ms"].as_i64().unwrap_or(i64::MAX) < stale_since)
+        .count() as i64;
+    // gaps：窗口内「今天及以后」没有任何任务的日子
+    let mut gap_days: Vec<String> = Vec::new();
+    let mut gap_count = 0i64;
+    let mut d = from_num.max(today_num);
+    while d <= to_num {
+        if !by_day.contains_key(&day_iso_from_num(d)) {
+            gap_count += 1;
+            if gap_days.len() < 10 {
+                gap_days.push(day_iso_from_num(d));
+            }
+        }
+        d += 1;
+    }
+    // plans：未到点定时计划按本地自然日堆积 ≥3
+    let mut plan_map: BTreeMap<String, i64> = BTreeMap::new();
+    for r in arr_of(&db, "tasks") {
+        if r.get("library_id").and_then(|v| v.as_str()) != Some(lib_id.as_str()) {
+            continue;
+        }
+        if r["state"].as_str() != Some("open") {
+            continue;
+        }
+        if let Some(ms) = r["plan_at_ms"].as_i64() {
+            if ms > db_now_ms() {
+                let day = chrono::Local.timestamp_millis_opt(ms).unwrap().date_naive();
+                *plan_map
+                    .entry(format!("{:04}-{:02}-{:02}", day.year(), day.month(), day.day()))
+                    .or_insert(0) += 1;
+            }
+        }
+    }
+    let plan_clusters: Vec<Value> = plan_map
+        .into_iter()
+        .filter(|(_, n)| *n >= 3)
+        .map(|(k, n)| json!({ "day": k, "n": n }))
+        .take(5)
+        .collect();
+    t_ok(json!({
+        "from": from, "to": to, "scope": scope,
+        "byDay": by_day.iter().map(|(day, (dn, on))| json!({ "day": day, "open": on, "done": dn })).collect::<Vec<_>>(),
+        "byPriority": by_priority.iter().map(|(p, (t, dn))| json!({ "priority": p, "total": t, "done": dn })).collect::<Vec<_>>(),
+        "total": total, "doneTotal": done_total, "rate": rate,
+        "streak": streak, "overdue": overdue, "overdueAsOf": today_iso,
+        "stale": { "days": 14, "count": stale_count },
+        "gaps": { "count": gap_count, "days": gap_days },
+        "plans": { "threshold": 3, "clusters": plan_clusters },
+        "onTime": on_time, "windowLeft": window_left,
+        "dueLeft": due_left, "dueLeftDay": due_day,
+    }))
+}
+
+#[tauri::command]
+pub fn tasks_brief(app: AppHandle, args: Vec<Value>) -> Value {
+    let a = args.first().cloned().unwrap_or(json!({}));
+    let lib_id = db_lib_id(&app, a.get("libraryId").unwrap_or(&Value::Null));
+    if lib_id.is_empty() {
+        return t_fail(json!(400), "缺少库 ID");
+    }
+    let db = dbjson_load(&app, "tasks");
+    let today = db_today_iso();
+    let today_num = parse_day(&today).unwrap_or(0);
+    let monday_num = today_num - ((today_num + 3) % 7); // 周一起算
+    let monday_date = chrono::NaiveDate::from_num_days_from_ce_opt((monday_num + 719163) as i32)
+        .unwrap_or_else(|| Local::now().date_naive());
+    let monday_ms = chrono::Local
+        .with_ymd_and_hms(monday_date.year(), monday_date.month(), monday_date.day(), 0, 0, 0)
+        .earliest()
+        .map(|d| d.timestamp_millis())
+        .unwrap_or(0);
+    let top5 = |pred: &dyn Fn(&Value) -> bool, order: u8| -> Vec<Value> {
+        let mut rows: Vec<&Value> = arr_of(&db, "tasks")
+            .iter()
+            .filter(|r| r.get("library_id").and_then(|v| v.as_str()) == Some(lib_id.as_str()))
+            .filter(|r| pred(r))
+            .collect();
+        match order {
+            0 => rows.sort_by(|x, y| x["due_date"].as_str().unwrap_or("").cmp(y["due_date"].as_str().unwrap_or("")).then(y["priority"].as_i64().unwrap_or(0).cmp(&x["priority"].as_i64().unwrap_or(0)))),
+            1 => rows.sort_by(|x, y| {
+                let xt = x["due_time"].as_str().unwrap_or("");
+                let yt = y["due_time"].as_str().unwrap_or("");
+                (yt.is_empty()).cmp(&(xt.is_empty())).then(xt.cmp(yt)).then(y["priority"].as_i64().unwrap_or(0).cmp(&x["priority"].as_i64().unwrap_or(0)))
+            }),
+            _ => rows.sort_by(|x, y| y["created_at_ms"].as_i64().unwrap_or(0).cmp(&x["created_at_ms"].as_i64().unwrap_or(0))),
+        }
+        rows.iter().take(5)
+            .map(|r| json!({ "id": r["id"], "title": r["title"].as_str().unwrap_or(""), "dueDate": r["due_date"].as_str().unwrap_or(""), "priority": r["priority"].as_i64().unwrap_or(0) }))
+            .collect()
+    };
+    let is_open = |r: &Value| r["state"].as_str() == Some("open");
+    let overdue_pred = |r: &Value| {
+        is_open(r) && r["due_date"].as_str().map(|dd| !dd.is_empty() && dd < today.as_str()).unwrap_or(false)
+    };
+    let today_pred = |r: &Value| is_open(r) && r["due_date"].as_str() == Some(today.as_str());
+    let week_pred = |r: &Value| r["created_at_ms"].as_i64().unwrap_or(0) >= monday_ms;
+    let cnt = |pred: &dyn Fn(&Value) -> bool| -> i64 {
+        arr_of(&db, "tasks").iter().filter(|r| r.get("library_id").and_then(|v| v.as_str()) == Some(lib_id.as_str()) && pred(r)).count() as i64
+    };
+    t_ok(json!({
+        "overdue": cnt(&overdue_pred),
+        "dueToday": cnt(&today_pred),
+        "weekNew": cnt(&week_pred),
+        "overdueList": top5(&overdue_pred, 0),
+        "dueTodayList": top5(&today_pred, 1),
+        "weekNewList": top5(&week_pred, 2),
+        "asOf": today,
+    }))
+}
+
+// ---------- milestones（V3.5 #12，4 条） ----------
+
+#[tauri::command]
+pub fn milestones_list(app: AppHandle, args: Vec<Value>) -> Value {
+    let a = args.first().cloned().unwrap_or(json!({}));
+    let lib_id = db_lib_id(&app, a.get("libraryId").unwrap_or(&Value::Null));
+    if lib_id.is_empty() {
+        return t_fail(json!(400), "缺少库 ID");
+    }
+    let db = dbjson_load(&app, "tasks");
+    let mut items: Vec<Value> = Vec::new();
+    for m in arr_of(&db, "milestones") {
+        if m.get("library_id").and_then(|v| v.as_str()) != Some(lib_id.as_str()) {
+            continue;
+        }
+        let (mut total, mut done) = (0i64, 0i64);
+        for t in arr_of(&db, "tasks") {
+            if t["milestone_id"].as_i64() != m["id"].as_i64()
+                || t.get("library_id").and_then(|v| v.as_str()) != Some(lib_id.as_str())
+                || t["state"].as_str() == Some("cancelled")
+            {
+                continue;
+            }
+            total += 1;
+            if t["state"].as_str() == Some("done") {
+                done += 1;
+            }
+        }
+        items.push(json!({
+            "id": m["id"], "title": m["title"].as_str().unwrap_or(""),
+            "dueDate": m["due_date"].as_str().unwrap_or(""),
+            "total": total, "done": done,
+            "createdAtMs": m["created_at_ms"].as_i64().unwrap_or(0),
+        }));
+    }
+    items.sort_by_key(|x| x["createdAtMs"].as_i64().unwrap_or(0));
+    t_ok(json!({ "items": items }))
+}
+
+#[tauri::command]
+pub fn milestones_create(app: AppHandle, args: Vec<Value>) -> Value {
+    let a = args.first().cloned().unwrap_or(json!({}));
+    let lib_id = db_lib_id(&app, a.get("libraryId").unwrap_or(&Value::Null));
+    if lib_id.is_empty() {
+        return t_fail(json!(400), "缺少库 ID");
+    }
+    let title = a.get("title").and_then(|v| v.as_str()).unwrap_or("").trim().chars().take(120).collect::<String>();
+    if title.is_empty() {
+        return t_fail(json!(400), "里程碑名不能为空");
+    }
+    let due_date = match db_norm_due_date(a.get("dueDate").unwrap_or(&Value::Null)) {
+        Ok(d) => d,
+        Err(_) => return t_fail(json!(400), "dueDate 必须是 YYYY-MM-DD"),
+    };
+    let mut db = dbjson_load(&app, "tasks");
+    let new_id = seq_next(&mut db, "seq_milestone");
+    db["milestones"] = db.get("milestones").cloned().unwrap_or_else(|| json!([]));
+    db["milestones"].as_array_mut().unwrap().push(json!({
+        "id": new_id, "library_id": lib_id, "title": title, "due_date": due_date,
+        "created_at_ms": db_now_ms(),
+    }));
+    dbjson_save(&app, "tasks", &db);
+    t_ok(json!({ "id": new_id }))
+}
+
+#[tauri::command]
+pub fn milestones_update(app: AppHandle, args: Vec<Value>) -> Value {
+    let a = args.first().cloned().unwrap_or(json!({}));
+    let lib_id = db_lib_id(&app, a.get("libraryId").unwrap_or(&Value::Null));
+    let id = a.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+    if lib_id.is_empty() || id == 0 {
+        return t_fail(json!(400), "缺少 id");
+    }
+    let mut db = dbjson_load(&app, "tasks");
+    let pos = arr_of(&db, "milestones").iter().position(|m| {
+        m["id"].as_i64() == Some(id) && m.get("library_id").and_then(|v| v.as_str()) == Some(lib_id.as_str())
+    });
+    let pos = match pos {
+        Some(p) => p,
+        None => return t_fail(json!(404), "里程碑不存在"),
+    };
+    let title = match a.get("title") {
+        Some(Value::Null) | None => db["milestones"][pos]["title"].clone(),
+        Some(v) => {
+            let t = v.as_str().unwrap_or("").trim().chars().take(120).collect::<String>();
+            if t.is_empty() {
+                return t_fail(json!(400), "里程碑名不能为空");
+            }
+            json!(t)
+        }
+    };
+    let due_date = match a.get("dueDate") {
+        None => db["milestones"][pos]["due_date"].clone(),
+        Some(v) => match db_norm_due_date(v) {
+            Ok(d) => match d { Some(x) => json!(x), None => json!(null) },
+            Err(_) => return t_fail(json!(400), "dueDate 必须是 YYYY-MM-DD"),
+        },
+    };
+    db["milestones"][pos]["title"] = title;
+    db["milestones"][pos]["due_date"] = due_date;
+    dbjson_save(&app, "tasks", &db);
+    t_ok(json!({ "id": id }))
+}
+
+#[tauri::command]
+pub fn milestones_remove(app: AppHandle, args: Vec<Value>) -> Value {
+    let a = args.first().cloned().unwrap_or(json!({}));
+    let lib_id = db_lib_id(&app, a.get("libraryId").unwrap_or(&Value::Null));
+    let id = a.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+    if lib_id.is_empty() || id == 0 {
+        return t_fail(json!(400), "缺少 id");
+    }
+    let mut db = dbjson_load(&app, "tasks");
+    let before = arr_of(&db, "milestones").len();
+    let keep: Vec<Value> = arr_of(&db, "milestones")
+        .iter()
+        .filter(|m| !(m["id"].as_i64() == Some(id) && m.get("library_id").and_then(|v| v.as_str()) == Some(lib_id.as_str())))
+        .cloned()
+        .collect();
+    if keep.len() == before {
+        return t_fail(json!(404), "里程碑不存在");
+    }
+    db["milestones"] = json!(keep);
+    // 删里程碑不删任务：milestone_id 置空（对齐 ON DELETE SET NULL）
+    for t in db["tasks"].as_array_mut().unwrap_or(&mut Vec::new()).iter_mut() {
+        if t["milestone_id"].as_i64() == Some(id) {
+            t["milestone_id"] = Value::Null;
+        }
+    }
+    dbjson_save(&app, "tasks", &db);
+    t_ok(json!({ "removed": 1 }))
+}
+
+// ==================== excerpt-store（10 通道 → exstore.json） ====================
+// 行：excerpts {id, library_id, content, source_doc_id, source_anchor, tags, collection_id,
+//              linked_ids, created_at_ms, updated_at_ms}；collections {id, library_id, name, sort, created_at_ms}
+
+const ES_CONTENT_MAX: usize = 20000;
+const ES_NAME_MAX: usize = 40;
+const ES_ID_MAX: usize = 500;
+
+fn es_norm_tags(v: &Value) -> String {
+    let arr: Vec<String> = match v {
+        Value::Array(a) => a.iter().map(|x| x.as_str().unwrap_or("").to_string()).collect(),
+        Value::String(s) => s.split(',').map(|x| x.to_string()).collect(),
+        _ => vec![],
+    };
+    let mut seen: Vec<String> = Vec::new();
+    for t in arr {
+        let t: String = t.trim().chars().take(40).collect();
+        if t.is_empty() || seen.contains(&t) {
+            continue;
+        }
+        seen.push(t);
+    }
+    seen.join(",")
+}
+fn es_norm_linked(v: &Value) -> String {
+    let arr: Vec<String> = match v {
+        Value::Array(a) => a.iter().map(|x| x.as_str().unwrap_or("").to_string()).collect(),
+        Value::String(s) => s.split(',').map(|x| x.to_string()).collect(),
+        _ => vec![],
+    };
+    let mut seen: Vec<String> = Vec::new();
+    for t in arr {
+        let t: String = t.trim().chars().take(560).collect();
+        if t.is_empty() || seen.contains(&t) {
+            continue;
+        }
+        seen.push(t);
+    }
+    seen.join(",")
+}
+fn es_row_to_excerpt(r: &Value) -> Value {
+    let g = |k: &str| r.get(k).unwrap_or(&Value::Null);
+    let tags = g("tags").as_str().unwrap_or("");
+    let linked = g("linked_ids").as_str().unwrap_or("");
+    json!({
+        "id": g("id"), "content": g("content").as_str().unwrap_or(""),
+        "sourceDocId": g("source_doc_id").as_str().unwrap_or(""),
+        "sourceAnchor": g("source_anchor").as_str().unwrap_or(""),
+        "tags": tags.split(',').filter(|s| !s.is_empty()).collect::<Vec<_>>(),
+        "collectionId": g("collection_id").as_i64(),
+        "linkedIds": linked.split(',').filter(|s| !s.is_empty()).collect::<Vec<_>>(),
+        "createdAtMs": g("created_at_ms").as_i64().unwrap_or(0),
+        "updatedAtMs": g("updated_at_ms").as_i64().unwrap_or(0),
+    })
+}
+fn es_day_start_ms(s: &str) -> Option<i64> {
+    // 本地时区当天 00:00 的 epoch ms
+    let n = parse_day(s)?;
+    let date = chrono::NaiveDate::from_num_days_from_ce_opt((n + 719163) as i32)?;
+    chrono::Local.with_ymd_and_hms(date.year(), date.month(), date.day(), 0, 0, 0).earliest().map(|d| d.timestamp_millis())
+}
+
+#[tauri::command]
+pub fn exstore_list(app: AppHandle, args: Vec<Value>) -> Value {
+    let a = args.first().cloned().unwrap_or(json!({}));
+    let lib_id = db_lib_id(&app, a.get("libraryId").unwrap_or(&Value::Null));
+    if lib_id.is_empty() {
+        return t_fail(json!(400), "缺少库 ID");
+    }
+    let db = dbjson_load(&app, "exstore");
+    let q = a.get("q").and_then(|v| v.as_str()).unwrap_or("").trim().chars().take(200).collect::<String>();
+    let coll = a.get("collectionId").and_then(|v| v.as_i64());
+    let tag = a.get("tag").and_then(|v| v.as_str()).unwrap_or("").trim().chars().take(40).collect::<String>();
+    let from_ms = match a.get("fromDay").and_then(|v| v.as_str()) {
+        Some(s) if !s.is_empty() => match es_day_start_ms(s) {
+            Some(m) => m,
+            None => return t_fail(json!(400), "fromDay/toDay 必须是 YYYY-MM-DD"),
+        },
+        _ => i64::MIN,
+    };
+    let to_ms = match a.get("toDay").and_then(|v| v.as_str()) {
+        Some(s) if !s.is_empty() => match es_day_start_ms(s) {
+            Some(m) => m,
+            None => return t_fail(json!(400), "fromDay/toDay 必须是 YYYY-MM-DD"),
+        },
+        _ => i64::MAX,
+    };
+    let mut rows: Vec<Value> = Vec::new();
+    for r in arr_of(&db, "excerpts") {
+        if r.get("library_id").and_then(|v| v.as_str()) != Some(lib_id.as_str()) {
+            continue;
+        }
+        if !q.is_empty() && !r["content"].as_str().unwrap_or("").contains(&q) {
+            continue;
+        }
+        if let Some(c) = coll {
+            if r["collection_id"].as_i64() != Some(c) {
+                continue;
+            }
+        }
+        if !tag.is_empty() {
+            // (',' || tags || ',') LIKE '%,tag,%'
+            let csv = format!(",{},", r["tags"].as_str().unwrap_or(""));
+            if !csv.contains(&format!(",{},", tag)) {
+                continue;
+            }
+        }
+        let created = r["created_at_ms"].as_i64().unwrap_or(0);
+        if created < from_ms || created >= to_ms.saturating_add(86400000) {
+            continue;
+        }
+        rows.push(r.clone());
+    }
+    rows.sort_by(|x, y| {
+        y["updated_at_ms"].as_i64().unwrap_or(0).cmp(&x["updated_at_ms"].as_i64().unwrap_or(0))
+            .then(y["id"].as_i64().unwrap_or(0).cmp(&x["id"].as_i64().unwrap_or(0)))
+    });
+    // 全量标签汇聚（不受筛选影响）
+    let mut all_tags: Vec<String> = Vec::new();
+    for r in arr_of(&db, "excerpts") {
+        if r.get("library_id").and_then(|v| v.as_str()) != Some(lib_id.as_str()) {
+            continue;
+        }
+        for t in r["tags"].as_str().unwrap_or("").split(',') {
+            if !t.is_empty() && !all_tags.iter().any(|x| x == t) {
+                all_tags.push(t.to_string());
+            }
+        }
+    }
+    all_tags.sort();
+    // 统计（全量口径）
+    let week_ago = db_now_ms() - 7 * 86400000;
+    let (mut total, mut week, mut linked) = (0i64, 0i64, 0i64);
+    for r in arr_of(&db, "excerpts") {
+        if r.get("library_id").and_then(|v| v.as_str()) != Some(lib_id.as_str()) {
+            continue;
+        }
+        total += 1;
+        if r["created_at_ms"].as_i64().unwrap_or(0) >= week_ago {
+            week += 1;
+        }
+        if !r["linked_ids"].as_str().unwrap_or("").is_empty() {
+            linked += 1;
+        }
+    }
+    t_ok(json!({
+        "items": rows.iter().map(es_row_to_excerpt).collect::<Vec<_>>(),
+        "allTags": all_tags,
+        "counts": { "total": total, "week": week, "linked": linked },
+    }))
+}
+
+#[tauri::command]
+pub fn exstore_create(app: AppHandle, args: Vec<Value>) -> Value {
+    let a = args.first().cloned().unwrap_or(json!({}));
+    let lib_id = db_lib_id(&app, a.get("libraryId").unwrap_or(&Value::Null));
+    if lib_id.is_empty() {
+        return t_fail(json!(400), "缺少库 ID");
+    }
+    let content = a.get("content").and_then(|v| v.as_str()).unwrap_or("").trim().chars().take(ES_CONTENT_MAX).collect::<String>();
+    if content.is_empty() {
+        return t_fail(json!(400), "摘录内容不能为空");
+    }
+    let source_doc_id = a.get("sourceDocId").and_then(|v| v.as_str()).unwrap_or("").trim().chars().take(512).collect::<String>();
+    let source_anchor = a.get("sourceAnchor").and_then(|v| v.as_str()).unwrap_or("").trim().chars().take(64).collect::<String>();
+    let tags = es_norm_tags(a.get("tags").unwrap_or(&Value::Null));
+    let collection_id = match a.get("collectionId") {
+        None | Some(Value::Null) => None,
+        Some(v) => {
+            let c = match v.as_i64() {
+                Some(c) => c,
+                None => return t_fail(json!(400), "collectionId 必须是数字"),
+            };
+            let db = dbjson_load(&app, "exstore");
+            let exists = arr_of(&db, "collections").iter().any(|x| {
+                x["id"].as_i64() == Some(c) && x.get("library_id").and_then(|y| y.as_str()) == Some(lib_id.as_str())
+            });
+            if !exists {
+                return t_fail(json!(404), "文集不存在");
+            }
+            Some(c)
+        }
+    };
+    let mut db = dbjson_load(&app, "exstore");
+    let now = db_now_ms();
+    // 同来源同内容去重（#17 AI 重复抽取 / #19 重复划词兜底）
+    if !source_doc_id.is_empty() {
+        if let Some(dup) = arr_of(&db, "excerpts").iter().find(|r| {
+            r.get("library_id").and_then(|v| v.as_str()) == Some(lib_id.as_str())
+                && r["source_doc_id"].as_str() == Some(source_doc_id.as_str())
+                && r["content"].as_str() == Some(content.as_str())
+        }) {
+            return t_ok(json!({ "id": dup["id"], "exists": true }));
+        }
+    }
+    let new_id = seq_next(&mut db, "seq_excerpt");
+    db["excerpts"] = db.get("excerpts").cloned().unwrap_or_else(|| json!([]));
+    db["excerpts"].as_array_mut().unwrap().push(json!({
+        "id": new_id, "library_id": lib_id, "content": content,
+        "source_doc_id": source_doc_id, "source_anchor": source_anchor,
+        "tags": tags, "collection_id": collection_id, "linked_ids": "",
+        "created_at_ms": now, "updated_at_ms": now,
+    }));
+    dbjson_save(&app, "exstore", &db);
+    t_ok(json!({ "id": new_id, "exists": false }))
+}
+
+#[tauri::command]
+pub fn exstore_update(app: AppHandle, args: Vec<Value>) -> Value {
+    let a = args.first().cloned().unwrap_or(json!({}));
+    let lib_id = db_lib_id(&app, a.get("libraryId").unwrap_or(&Value::Null));
+    let id = a.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+    if lib_id.is_empty() || id == 0 {
+        return t_fail(json!(400), "缺少 id");
+    }
+    let mut db = dbjson_load(&app, "exstore");
+    let pos = arr_of(&db, "excerpts").iter().position(|r| {
+        r["id"].as_i64() == Some(id) && r.get("library_id").and_then(|v| v.as_str()) == Some(lib_id.as_str())
+    });
+    let pos = match pos {
+        Some(p) => p,
+        None => return t_fail(json!(404), "摘录不存在"),
+    };
+    let next_content = match a.get("content") {
+        None | Some(Value::Null) => db["excerpts"][pos]["content"].as_str().unwrap_or("").to_string(),
+        Some(v) => v.as_str().unwrap_or("").trim().chars().take(ES_CONTENT_MAX).collect(),
+    };
+    if next_content.is_empty() {
+        return t_fail(json!(400), "摘录内容不能为空");
+    }
+    let next_tags = match a.get("tags") {
+        None | Some(Value::Null) => db["excerpts"][pos]["tags"].as_str().unwrap_or("").to_string(),
+        Some(v) => es_norm_tags(v),
+    };
+    let next_coll = match a.get("collectionId") {
+        None => db["excerpts"][pos]["collection_id"].as_i64(),
+        Some(Value::Null) => None,
+        Some(v) => {
+            let c = match v.as_i64() {
+                Some(c) => c,
+                None => return t_fail(json!(400), "collectionId 必须是数字"),
+            };
+            let cur_coll = db["excerpts"][pos]["collection_id"].as_i64();
+            if c != cur_coll.unwrap_or(-1) {
+                let exists = arr_of(&db, "collections").iter().any(|x| {
+                    x["id"].as_i64() == Some(c) && x.get("library_id").and_then(|y| y.as_str()) == Some(lib_id.as_str())
+                });
+                if !exists {
+                    return t_fail(json!(404), "文集不存在");
+                }
+            }
+            Some(c)
+        }
+    };
+    let next_linked = match a.get("linkedIds") {
+        None | Some(Value::Null) => db["excerpts"][pos]["linked_ids"].as_str().unwrap_or("").to_string(),
+        Some(v) => es_norm_linked(v),
+    };
+    db["excerpts"][pos]["content"] = json!(next_content);
+    db["excerpts"][pos]["tags"] = json!(next_tags);
+    db["excerpts"][pos]["collection_id"] = match next_coll { Some(c) => json!(c), None => json!(null) };
+    db["excerpts"][pos]["linked_ids"] = json!(next_linked);
+    db["excerpts"][pos]["updated_at_ms"] = json!(db_now_ms());
+    dbjson_save(&app, "exstore", &db);
+    t_ok(json!({ "id": id }))
+}
+
+#[tauri::command]
+pub fn exstore_remove(app: AppHandle, args: Vec<Value>) -> Value {
+    let a = args.first().cloned().unwrap_or(json!({}));
+    let lib_id = db_lib_id(&app, a.get("libraryId").unwrap_or(&Value::Null));
+    let id = a.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+    if lib_id.is_empty() || id == 0 {
+        return t_fail(json!(400), "缺少 id");
+    }
+    let mut db = dbjson_load(&app, "exstore");
+    let before = arr_of(&db, "excerpts").len();
+    let keep: Vec<Value> = arr_of(&db, "excerpts")
+        .iter()
+        .filter(|r| !(r["id"].as_i64() == Some(id) && r.get("library_id").and_then(|v| v.as_str()) == Some(lib_id.as_str())))
+        .cloned()
+        .collect();
+    if keep.len() == before {
+        return t_fail(json!(404), "摘录不存在");
+    }
+    db["excerpts"] = json!(keep);
+    dbjson_save(&app, "exstore", &db);
+    t_ok(json!({ "removed": 1 }))
+}
+
+#[tauri::command]
+pub fn exstore_batch(app: AppHandle, args: Vec<Value>) -> Value {
+    let a = args.first().cloned().unwrap_or(json!({}));
+    let lib_id = db_lib_id(&app, a.get("libraryId").unwrap_or(&Value::Null));
+    if lib_id.is_empty() {
+        return t_fail(json!(400), "缺少库 ID");
+    }
+    let ids: Vec<i64> = a
+        .get("ids")
+        .and_then(|v| v.as_array())
+        .map(|arr| arr.iter().filter_map(|x| x.as_i64().filter(|n| *n > 0)).collect())
+        .unwrap_or_default();
+    if ids.is_empty() {
+        return t_fail(json!(400), "缺少 ids");
+    }
+    if ids.len() > ES_ID_MAX {
+        return t_fail(json!(400), format!("一次最多 {} 条", ES_ID_MAX).as_str());
+    }
+    let add_tags = match a.get("tagsAdd") {
+        None | Some(Value::Null) => String::new(),
+        Some(v) => es_norm_tags(v),
+    };
+    let coll_opt: Option<Option<i64>> = match a.get("collectionId") {
+        None => None, // 未传该字段
+        Some(Value::Null) => Some(None),
+        Some(v) => Some(Some(v.as_i64().unwrap_or(-1))),
+    };
+    let do_remove = a.get("remove").and_then(|v| v.as_bool()).unwrap_or(false);
+    if add_tags.is_empty() && coll_opt.is_none() && !do_remove {
+        return t_fail(json!(400), "没有任何批量动作");
+    }
+    let mut db = dbjson_load(&app, "exstore");
+    let mut n = 0i64;
+    let mut new_rows: Vec<Value> = Vec::new();
+    for r in arr_of(&db, "excerpts").clone() {
+        let is_target = r.get("library_id").and_then(|v| v.as_str()) == Some(lib_id.as_str())
+            && ids.contains(&r["id"].as_i64().unwrap_or(0));
+        if !is_target {
+            new_rows.push(r);
+            continue;
+        }
+        if do_remove {
+            n += 1;
+            continue;
+        }
+        let mut r = r;
+        if !add_tags.is_empty() {
+            let cur: Vec<String> = r["tags"].as_str().unwrap_or("").split(',').map(|s| s.to_string()).collect();
+            let add: Vec<String> = add_tags.split(',').map(|s| s.to_string()).collect();
+            let merged: Vec<String> = cur.into_iter().chain(add.into_iter()).collect();
+            r["tags"] = json!(es_norm_tags(&json!(merged)));
+        }
+        if let Some(c) = coll_opt {
+            r["collection_id"] = match c { Some(x) => json!(x), None => json!(null) };
+        }
+        r["updated_at_ms"] = json!(db_now_ms());
+        n += 1;
+        new_rows.push(r);
+    }
+    db["excerpts"] = json!(new_rows);
+    dbjson_save(&app, "exstore", &db);
+    t_ok(json!({ "n": n }))
+}
+
+#[tauri::command]
+pub fn exstore_tag_rename(app: AppHandle, args: Vec<Value>) -> Value {
+    let a = args.first().cloned().unwrap_or(json!({}));
+    let lib_id = db_lib_id(&app, a.get("libraryId").unwrap_or(&Value::Null));
+    if lib_id.is_empty() {
+        return t_fail(json!(400), "缺少库 ID");
+    }
+    let from = a.get("from").and_then(|v| v.as_str()).unwrap_or("").trim().chars().take(40).collect::<String>();
+    let to = a.get("to").and_then(|v| v.as_str()).unwrap_or("").trim().chars().take(40).collect::<String>();
+    if from.is_empty() || to.is_empty() {
+        return t_fail(json!(400), "from/to 标签名不能为空");
+    }
+    let mut db = dbjson_load(&app, "exstore");
+    let mut n = 0i64;
+    for r in db["excerpts"].as_array_mut().unwrap_or(&mut Vec::new()).iter_mut() {
+        if r.get("library_id").and_then(|v| v.as_str()) != Some(lib_id.as_str()) {
+            continue;
+        }
+        let csv = r["tags"].as_str().unwrap_or("").to_string();
+        if !format!(",{},", csv).contains(&format!(",{},", from)) {
+            continue;
+        }
+        // 重命名即合并：旧标签换挂新标签，Set 去重
+        let mut seen: Vec<String> = Vec::new();
+        for t in csv.split(',') {
+            let t = t.trim();
+            if t.is_empty() {
+                continue;
+            }
+            let nt = if t == from { to.as_str() } else { t };
+            if !seen.iter().any(|x| x == nt) {
+                seen.push(nt.to_string());
+            }
+        }
+        let next = seen.join(",");
+        if next != csv {
+            r["tags"] = json!(next);
+            r["updated_at_ms"] = json!(db_now_ms());
+            n += 1;
+        }
+    }
+    dbjson_save(&app, "exstore", &db);
+    t_ok(json!({ "n": n }))
+}
+
+// ---------- collections（4 条） ----------
+
+#[tauri::command]
+pub fn collections_list(app: AppHandle, args: Vec<Value>) -> Value {
+    let a = args.first().cloned().unwrap_or(json!({}));
+    let lib_id = db_lib_id(&app, a.get("libraryId").unwrap_or(&Value::Null));
+    if lib_id.is_empty() {
+        return t_fail(json!(400), "缺少库 ID");
+    }
+    let db = dbjson_load(&app, "exstore");
+    let mut items: Vec<Value> = Vec::new();
+    for c in arr_of(&db, "collections") {
+        if c.get("library_id").and_then(|v| v.as_str()) != Some(lib_id.as_str()) {
+            continue;
+        }
+        let n = arr_of(&db, "excerpts")
+            .iter()
+            .filter(|e| e["collection_id"].as_i64() == c["id"].as_i64())
+            .count() as i64;
+        items.push(json!({
+            "id": c["id"], "name": c["name"].as_str().unwrap_or(""),
+            "sort": c["sort"].as_i64().unwrap_or(0), "count": n,
+            "createdAtMs": c["created_at_ms"].as_i64().unwrap_or(0),
+        }));
+    }
+    items.sort_by_key(|x| (x["sort"].as_i64().unwrap_or(0), x["id"].as_i64().unwrap_or(0)));
+    let unfiled = arr_of(&db, "excerpts")
+        .iter()
+        .filter(|e| e.get("library_id").and_then(|v| v.as_str()) == Some(lib_id.as_str()) && e["collection_id"].is_null())
+        .count() as i64;
+    t_ok(json!({ "items": items, "unfiled": unfiled }))
+}
+
+#[tauri::command]
+pub fn collections_create(app: AppHandle, args: Vec<Value>) -> Value {
+    let a = args.first().cloned().unwrap_or(json!({}));
+    let lib_id = db_lib_id(&app, a.get("libraryId").unwrap_or(&Value::Null));
+    if lib_id.is_empty() {
+        return t_fail(json!(400), "缺少库 ID");
+    }
+    let name = a.get("name").and_then(|v| v.as_str()).unwrap_or("").trim().chars().take(ES_NAME_MAX).collect::<String>();
+    if name.is_empty() {
+        return t_fail(json!(400), "文集名不能为空");
+    }
+    let mut db = dbjson_load(&app, "exstore");
+    let dup = arr_of(&db, "collections").iter().any(|c| {
+        c.get("library_id").and_then(|v| v.as_str()) == Some(lib_id.as_str()) && c["name"].as_str() == Some(name.as_str())
+    });
+    if dup {
+        return t_fail(json!(409), "同名文集已存在");
+    }
+    let max_sort = arr_of(&db, "collections")
+        .iter()
+        .filter(|c| c.get("library_id").and_then(|v| v.as_str()) == Some(lib_id.as_str()))
+        .filter_map(|c| c["sort"].as_i64())
+        .max()
+        .unwrap_or(0);
+    let new_id = seq_next(&mut db, "seq_collection");
+    db["collections"] = db.get("collections").cloned().unwrap_or_else(|| json!([]));
+    db["collections"].as_array_mut().unwrap().push(json!({
+        "id": new_id, "library_id": lib_id, "name": name,
+        "sort": max_sort + 1, "created_at_ms": db_now_ms(),
+    }));
+    dbjson_save(&app, "exstore", &db);
+    t_ok(json!({ "id": new_id }))
+}
+
+#[tauri::command]
+pub fn collections_rename(app: AppHandle, args: Vec<Value>) -> Value {
+    let a = args.first().cloned().unwrap_or(json!({}));
+    let lib_id = db_lib_id(&app, a.get("libraryId").unwrap_or(&Value::Null));
+    let id = a.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+    let name = a.get("name").and_then(|v| v.as_str()).unwrap_or("").trim().chars().take(ES_NAME_MAX).collect::<String>();
+    if lib_id.is_empty() || id == 0 || name.is_empty() {
+        return t_fail(json!(400), "id 与文集名不能为空");
+    }
+    let mut db = dbjson_load(&app, "exstore");
+    let pos = arr_of(&db, "collections").iter().position(|c| {
+        c["id"].as_i64() == Some(id) && c.get("library_id").and_then(|v| v.as_str()) == Some(lib_id.as_str())
+    });
+    let pos = match pos {
+        Some(p) => p,
+        None => return t_fail(json!(404), "文集不存在"),
+    };
+    let dup = arr_of(&db, "collections").iter().any(|c| {
+        c.get("library_id").and_then(|v| v.as_str()) == Some(lib_id.as_str())
+            && c["name"].as_str() == Some(name.as_str())
+            && c["id"].as_i64() != Some(id)
+    });
+    if dup {
+        return t_fail(json!(409), "同名文集已存在");
+    }
+    db["collections"][pos]["name"] = json!(name);
+    dbjson_save(&app, "exstore", &db);
+    t_ok(json!({ "id": id }))
+}
+
+#[tauri::command]
+pub fn collections_remove(app: AppHandle, args: Vec<Value>) -> Value {
+    let a = args.first().cloned().unwrap_or(json!({}));
+    let lib_id = db_lib_id(&app, a.get("libraryId").unwrap_or(&Value::Null));
+    let id = a.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+    if lib_id.is_empty() || id == 0 {
+        return t_fail(json!(400), "缺少 id");
+    }
+    let mut db = dbjson_load(&app, "exstore");
+    let before = arr_of(&db, "collections").len();
+    let keep: Vec<Value> = arr_of(&db, "collections")
+        .iter()
+        .filter(|c| !(c["id"].as_i64() == Some(id) && c.get("library_id").and_then(|v| v.as_str()) == Some(lib_id.as_str())))
+        .cloned()
+        .collect();
+    if keep.len() == before {
+        return t_fail(json!(404), "文集不存在");
+    }
+    db["collections"] = json!(keep);
+    // 删文集不删摘抄：collection_id 置 NULL（对齐 ON DELETE SET NULL）
+    for e in db["excerpts"].as_array_mut().unwrap_or(&mut Vec::new()).iter_mut() {
+        if e["collection_id"].as_i64() == Some(id)
+            && e.get("library_id").and_then(|v| v.as_str()) == Some(lib_id.as_str())
+        {
+            e["collection_id"] = Value::Null;
+        }
+    }
+    dbjson_save(&app, "exstore", &db);
+    t_ok(json!({ "removed": 1 }))
+}
+
+// ==================== cards（8 通道 → cards.json） ====================
+// 行：cards {id, library_id, rel, type_key, name, aliases, one_line, fields, body, source,
+//            created_ms, updated_ms}；card_relations {id, library_id, from_id, to_id, label,
+//            note, directed, source, created_ms, updated_ms}；workbench_layout {library_id, ...}
+
+const CD_TYPE_KEYS: [&str; 14] = ["character", "faction", "place", "item", "system", "event",
+    "client", "project", "colleague", "supplier", "term", "contract", "storyboard", "custom"];
+
+fn cd_norm_type(raw: &Value) -> String {
+    let k = raw.as_str().unwrap_or("").trim();
+    if CD_TYPE_KEYS.contains(&k) {
+        k.to_string()
+    } else {
+        "custom".to_string()
+    }
+}
+fn cd_norm_aliases(v: &Value) -> String {
+    let parts: Vec<String> = match v {
+        Value::Array(a) => a.iter().filter_map(|x| x.as_str().map(|s| s.trim().to_string())).filter(|s| !s.is_empty()).collect(),
+        Value::String(s) => s
+            .split(|c| c == '、' || c == ',' || c == '，' || c == ';' || c == '；' || c == '/')
+            .map(|x| x.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect(),
+        _ => vec![],
+    };
+    parts.join(",")
+}
+fn cd_norm_fields(v: &Value) -> String {
+    match v {
+        Value::Null => "{}".to_string(),
+        Value::String(s) if s.trim().is_empty() => "{}".to_string(),
+        Value::String(s) => match serde_json::from_str::<Value>(s.trim()) {
+            Ok(_) => s.trim().to_string(),
+            Err(_) => "{}".to_string(), // 坏 JSON 不写进去
+        },
+        other => other.to_string(),
+    }
+}
+fn cd_row_to_card(r: &Value) -> Value {
+    let g = |k: &str| r.get(k).unwrap_or(&Value::Null);
+    let aliases = g("aliases").as_str().unwrap_or("");
+    let fields: Value = serde_json::from_str(g("fields").as_str().unwrap_or("{}")).unwrap_or(json!({}));
+    json!({
+        "id": g("id"), "libraryId": g("library_id"),
+        "rel": g("rel").as_str().unwrap_or(""),
+        "typeKey": g("type_key"), "name": g("name"),
+        "aliases": aliases.split(',').filter(|s| !s.is_empty()).collect::<Vec<_>>(),
+        "oneLine": g("one_line").as_str().unwrap_or(""),
+        "fields": fields, "body": g("body").as_str().unwrap_or(""),
+        "source": g("source").as_str().unwrap_or("ui"),
+        "createdMs": g("created_ms").as_i64().unwrap_or(0),
+        "updatedMs": g("updated_ms").as_i64().unwrap_or(0),
+    })
+}
+fn cd_row_to_rel(r: &Value) -> Value {
+    json!({
+        "id": r["id"], "fromId": r["from_id"], "toId": r["to_id"],
+        "label": r["label"].as_str().unwrap_or(""),
+        "note": r["note"].as_str().unwrap_or(""),
+        "directed": if r["directed"].as_i64().unwrap_or(1) != 0 { 1 } else { 0 },
+        "source": r["source"].as_str().unwrap_or("ui"),
+    })
+}
+/// workbench_layout 的合法页白名单（对齐 pageOf）
+fn cd_page_of(v: &str) -> String {
+    const PAGES: [&str; 8] = ["character", "faction", "place", "item", "system", "event", "relations", "draft"];
+    if PAGES.contains(&v) {
+        v.to_string()
+    } else {
+        "character".to_string()
+    }
+}
+
+#[tauri::command]
+pub fn cards_list(app: AppHandle, args: Vec<Value>) -> Value {
+    let a = args.first().cloned().unwrap_or(json!({}));
+    let lib_id = db_lib_id(&app, a.get("libId").unwrap_or(&Value::Null));
+    if lib_id.is_empty() {
+        return t_fail(json!(400), "缺少库 ID");
+    }
+    let db = dbjson_load(&app, "cards");
+    let type_key = match a.get("typeKey") {
+        Some(v) if !v.as_str().unwrap_or("").is_empty() => cd_norm_type(v),
+        _ => String::new(),
+    };
+    let kw = a.get("keyword").and_then(|v| v.as_str()).unwrap_or("").trim().to_lowercase();
+    let mut cards: Vec<Value> = Vec::new();
+    for r in arr_of(&db, "cards") {
+        if r.get("library_id").and_then(|v| v.as_str()) != Some(lib_id.as_str()) {
+            continue;
+        }
+        if !type_key.is_empty() && r["type_key"].as_str() != Some(type_key.as_str()) {
+            continue;
+        }
+        cards.push(r.clone());
+    }
+    cards.sort_by(|x, y| {
+        x["type_key"].as_str().unwrap_or("").cmp(y["type_key"].as_str().unwrap_or(""))
+            .then(x["name"].as_str().unwrap_or("").cmp(y["name"].as_str().unwrap_or("")))
+    });
+    let mut out: Vec<Value> = cards.iter().map(cd_row_to_card).collect();
+    if !kw.is_empty() {
+        out.retain(|c| {
+            c["name"].as_str().unwrap_or("").to_lowercase().contains(&kw)
+                || c["oneLine"].as_str().unwrap_or("").to_lowercase().contains(&kw)
+                || c["body"].as_str().unwrap_or("").to_lowercase().contains(&kw)
+                || c["aliases"].as_array().map(|a| {
+                    a.iter().any(|x| x.as_str().unwrap_or("").to_lowercase().contains(&kw))
+                }).unwrap_or(false)
+        });
+    }
+    let total = out.len() as i64;
+    t_ok(json!({ "cards": out, "total": total }))
+}
+
+#[tauri::command]
+pub fn cards_get(app: AppHandle, args: Vec<Value>) -> Value {
+    let a = args.first().cloned().unwrap_or(json!({}));
+    let lib_id = db_lib_id(&app, a.get("libId").unwrap_or(&Value::Null));
+    let id = a.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+    if lib_id.is_empty() || id == 0 {
+        return t_fail(json!(400), "缺少参数（libId / id）");
+    }
+    let db = dbjson_load(&app, "cards");
+    let row = arr_of(&db, "cards").iter().find(|r| {
+        r["id"].as_i64() == Some(id) && r.get("library_id").and_then(|v| v.as_str()) == Some(lib_id.as_str())
+    });
+    let row = match row {
+        Some(r) => r,
+        None => return t_fail(json!(404), "卡片不存在"),
+    };
+    let card_name_of = |cid: i64| -> (String, String) {
+        arr_of(&db, "cards")
+            .iter()
+            .find(|c| c["id"].as_i64() == Some(cid))
+            .map(|c| (c["name"].as_str().unwrap_or("").to_string(), c["type_key"].as_str().unwrap_or("custom").to_string()))
+            .unwrap_or_default()
+    };
+    let mut relations: Vec<Value> = Vec::new();
+    for r in arr_of(&db, "card_relations") {
+        if r.get("library_id").and_then(|v| v.as_str()) != Some(lib_id.as_str()) {
+            continue;
+        }
+        let (fid, tid) = (r["from_id"].as_i64().unwrap_or(0), r["to_id"].as_i64().unwrap_or(0));
+        if fid != id && tid != id {
+            continue;
+        }
+        let mut out = cd_row_to_rel(r);
+        let (fn_, ft) = card_name_of(fid);
+        let (tn, tt) = card_name_of(tid);
+        out["fromName"] = json!(fn_);
+        out["fromType"] = json!(ft);
+        out["toName"] = json!(tn);
+        out["toType"] = json!(tt);
+        out["dir"] = json!(if fid == id { "out" } else { "in" });
+        relations.push(out);
+    }
+    relations.sort_by_key(|x| x["id"].as_i64().unwrap_or(0));
+    t_ok(json!({ "card": cd_row_to_card(row), "relations": relations }))
+}
+
+#[tauri::command]
+pub fn cards_save(app: AppHandle, args: Vec<Value>) -> Value {
+    let a = args.first().cloned().unwrap_or(json!({}));
+    let lib_id = db_lib_id(&app, a.get("libId").unwrap_or(&Value::Null));
+    if lib_id.is_empty() {
+        return t_fail(json!(400), "缺少库 ID");
+    }
+    let name = a.get("name").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    if name.is_empty() {
+        return t_fail(json!(400), "卡名不能为空");
+    }
+    let type_key = cd_norm_type(a.get("typeKey").unwrap_or(&Value::Null));
+    let aliases = cd_norm_aliases(a.get("aliases").unwrap_or(&Value::Null));
+    let one_line = a.get("oneLine").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    let fields = cd_norm_fields(a.get("fields").unwrap_or(&Value::Null));
+    let body = a.get("body").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let rel = a.get("rel").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let source = a.get("source").and_then(|v| v.as_str()).unwrap_or("ui").to_string();
+    let now = db_now_ms();
+    let id = a.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+    let mut db = dbjson_load(&app, "cards");
+    if id > 0 {
+        let pos = arr_of(&db, "cards").iter().position(|r| {
+            r["id"].as_i64() == Some(id) && r.get("library_id").and_then(|v| v.as_str()) == Some(lib_id.as_str())
+        });
+        let pos = match pos {
+            Some(p) => p,
+            None => return t_fail(json!(404), "卡片不存在"),
+        };
+        let dup = arr_of(&db, "cards").iter().any(|r| {
+            r.get("library_id").and_then(|v| v.as_str()) == Some(lib_id.as_str())
+                && r["name"].as_str() == Some(name.as_str())
+                && r["id"].as_i64() != Some(id)
+        });
+        if dup {
+            return t_fail(json!(400), format!("卡名重复：{}（同库内唯一）", name).as_str());
+        }
+        let c = &mut db["cards"][pos];
+        c["type_key"] = json!(type_key);
+        c["name"] = json!(name);
+        c["aliases"] = json!(aliases);
+        c["one_line"] = json!(one_line);
+        c["fields"] = json!(fields);
+        c["body"] = json!(body);
+        c["rel"] = json!(rel);
+        c["updated_ms"] = json!(now);
+        dbjson_save(&app, "cards", &db);
+        return t_ok(json!({ "id": id, "created": false }));
+    }
+    let dup = arr_of(&db, "cards").iter().any(|r| {
+        r.get("library_id").and_then(|v| v.as_str()) == Some(lib_id.as_str()) && r["name"].as_str() == Some(name.as_str())
+    });
+    if dup {
+        return t_fail(json!(400), format!("卡名重复：{}（同库内唯一，要改它请打开已存在的那张）", name).as_str());
+    }
+    let new_id = seq_next(&mut db, "seq_card");
+    db["cards"] = db.get("cards").cloned().unwrap_or_else(|| json!([]));
+    db["cards"].as_array_mut().unwrap().push(json!({
+        "id": new_id, "library_id": lib_id, "rel": rel, "type_key": type_key,
+        "name": name, "aliases": aliases, "one_line": one_line, "fields": fields,
+        "body": body, "source": source, "created_ms": now, "updated_ms": now,
+    }));
+    dbjson_save(&app, "cards", &db);
+    t_ok(json!({ "id": new_id, "created": true }))
+}
+
+#[tauri::command]
+pub fn cards_remove(app: AppHandle, args: Vec<Value>) -> Value {
+    let a = args.first().cloned().unwrap_or(json!({}));
+    let lib_id = db_lib_id(&app, a.get("libId").unwrap_or(&Value::Null));
+    let id = a.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+    if lib_id.is_empty() || id == 0 {
+        return t_fail(json!(400), "缺少参数（libId / id）");
+    }
+    let mut db = dbjson_load(&app, "cards");
+    let row = arr_of(&db, "cards").iter().find(|r| {
+        r["id"].as_i64() == Some(id) && r.get("library_id").and_then(|v| v.as_str()) == Some(lib_id.as_str())
+    });
+    let rel = match row {
+        Some(r) => r["rel"].as_str().unwrap_or("").to_string(),
+        None => return t_fail(json!(404), "卡片不存在"),
+    };
+    // 级联删关系（对齐 ON DELETE CASCADE）
+    db["card_relations"] = json!(arr_of(&db, "card_relations")
+        .iter()
+        .filter(|r| !(r.get("library_id").and_then(|v| v.as_str()) == Some(lib_id.as_str())
+            && (r["from_id"].as_i64() == Some(id) || r["to_id"].as_i64() == Some(id))))
+        .cloned()
+        .collect::<Vec<_>>());
+    db["cards"] = json!(arr_of(&db, "cards")
+        .iter()
+        .filter(|r| !(r["id"].as_i64() == Some(id) && r.get("library_id").and_then(|v| v.as_str()) == Some(lib_id.as_str())))
+        .cloned()
+        .collect::<Vec<_>>());
+    dbjson_save(&app, "cards", &db);
+    t_ok(json!({ "removed": id, "rel": rel }))
+}
+
+#[tauri::command]
+pub fn cards_rel_add(app: AppHandle, args: Vec<Value>) -> Value {
+    let a = args.first().cloned().unwrap_or(json!({}));
+    let lib_id = db_lib_id(&app, a.get("libId").unwrap_or(&Value::Null));
+    let from_id = a.get("fromId").and_then(|v| v.as_i64()).unwrap_or(0);
+    let to_id = a.get("toId").and_then(|v| v.as_i64()).unwrap_or(0);
+    if lib_id.is_empty() || from_id == 0 || to_id == 0 {
+        return t_fail(json!(400), "缺少参数（libId / fromId / toId）");
+    }
+    if from_id == to_id {
+        return t_fail(json!(400), "不能把一张卡连到它自己");
+    }
+    let db = dbjson_load(&app, "cards");
+    let endpoint_ok = |cid: i64| {
+        arr_of(&db, "cards").iter().any(|c| {
+            c["id"].as_i64() == Some(cid) && c.get("library_id").and_then(|v| v.as_str()) == Some(lib_id.as_str())
+        })
+    };
+    if !endpoint_ok(from_id) || !endpoint_ok(to_id) {
+        return t_fail(json!(404), "关系端点卡片不存在");
+    }
+    let label = a.get("label").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    let note = a.get("note").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    let directed = if a.get("directed").and_then(|v| v.as_i64()) == Some(0) { 0 } else { 1 };
+    let source = a.get("source").and_then(|v| v.as_str()).unwrap_or("ui").to_string();
+    // 同一条边重复加 → 幂等返回
+    if let Some(ex) = arr_of(&db, "card_relations").iter().find(|r| {
+        r.get("library_id").and_then(|v| v.as_str()) == Some(lib_id.as_str())
+            && r["from_id"].as_i64() == Some(from_id)
+            && r["to_id"].as_i64() == Some(to_id)
+            && r["label"].as_str() == Some(label.as_str())
+    }) {
+        return t_ok(json!({ "id": ex["id"], "existed": true }));
+    }
+    let mut db = dbjson_load(&app, "cards");
+    let new_id = seq_next(&mut db, "seq_rel");
+    let now = db_now_ms();
+    db["card_relations"] = db.get("card_relations").cloned().unwrap_or_else(|| json!([]));
+    db["card_relations"].as_array_mut().unwrap().push(json!({
+        "id": new_id, "library_id": lib_id, "from_id": from_id, "to_id": to_id,
+        "label": label, "note": note, "directed": directed, "source": source,
+        "created_ms": now, "updated_ms": now,
+    }));
+    dbjson_save(&app, "cards", &db);
+    t_ok(json!({ "id": new_id, "existed": false }))
+}
+
+#[tauri::command]
+pub fn cards_rel_remove(app: AppHandle, args: Vec<Value>) -> Value {
+    let a = args.first().cloned().unwrap_or(json!({}));
+    let lib_id = db_lib_id(&app, a.get("libId").unwrap_or(&Value::Null));
+    let id = a.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+    if lib_id.is_empty() || id == 0 {
+        return t_fail(json!(400), "缺少参数（libId / id）");
+    }
+    let mut db = dbjson_load(&app, "cards");
+    db["card_relations"] = json!(arr_of(&db, "card_relations")
+        .iter()
+        .filter(|r| !(r["id"].as_i64() == Some(id) && r.get("library_id").and_then(|v| v.as_str()) == Some(lib_id.as_str())))
+        .cloned()
+        .collect::<Vec<_>>());
+    dbjson_save(&app, "cards", &db);
+    t_ok(json!({ "removed": id }))
+}
+
+/// 设定卡导入扫描：只扫 `设定/` 子树，返回待导入卡分组（只读，未写表）。
+/// ★ 解析器对齐 cards/index.js 的 parseCardsForImport（frontmatter 整篇一张 / ## 二级标题卡 + 引用块头）。
+#[tauri::command]
+pub fn cards_import_scan(app: AppHandle, args: Vec<Value>) -> Value {
+    let a = args.first().cloned().unwrap_or(json!({}));
+    let lib_id = db_lib_id(&app, a.get("libId").unwrap_or(&Value::Null));
+    let lib = nv_lib_of(&app, a.get("libId").unwrap_or(&Value::Null));
+    let lib_path = match lib.as_ref().and_then(lib_path_of) {
+        Some(p) if !lib_id.is_empty() => p,
+        _ => return t_fail(json!(400), "库不存在"),
+    };
+    // 收集 设定/ 子树的 md（与 nv_list_card_files 同口径：根层只下钻 设定）
+    let mut files: Vec<String> = Vec::new();
+    fn walk_md(abs: &Path, rel: &str, out: &mut Vec<String>) {
+        let ents = match fs::read_dir(abs) {
+            Ok(e) => e,
+            Err(_) => return,
+        };
+        for e in ents.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') {
+                continue;
+            }
+            let r = if rel.is_empty() { name.clone() } else { format!("{}/{}", rel, name) };
+            let p = abs.join(&name);
+            if p.is_dir() {
+                walk_md(&p, &r, out);
+            } else if name.to_lowercase().ends_with(".md") {
+                out.push(r);
+            }
+        }
+    }
+    let set_root = Path::new(&lib_path).join("设定");
+    walk_md(&set_root, "设定", &mut files);
+    let db = dbjson_load(&app, "cards");
+    let in_db: Vec<String> = arr_of(&db, "cards")
+        .iter()
+        .filter(|r| r.get("library_id").and_then(|v| v.as_str()) == Some(lib_id.as_str()))
+        .filter_map(|r| r["rel"].as_str().map(|s| s.to_string()))
+        .filter(|s| !s.is_empty())
+        .collect();
+    let mut groups: Vec<Value> = Vec::new();
+    for rel in &files {
+        if in_db.contains(rel) {
+            continue;
+        }
+        let text = match fs::read_to_string(Path::new(&lib_path).join(rel)) {
+            Ok(t) => t,
+            Err(_) => continue,
+        };
+        for c in cd_parse_cards_for_import(&text) {
+            if c["name"].as_str().unwrap_or("").is_empty() {
+                continue;
+            }
+            groups.push(json!({
+                "rel": rel,
+                "typeKey": cd_norm_type(&c["typeKey"]),
+                "name": c["name"].as_str().unwrap_or(""),
+                "aliases": cd_norm_aliases(&c["aliases"]),
+                "oneLine": c["oneLine"].as_str().unwrap_or(""),
+                "body": c["body"].as_str().unwrap_or(""),
+            }));
+        }
+    }
+    let total = groups.len() as i64;
+    let scanned = files.len() as i64;
+    t_ok(json!({ "groups": groups, "total": total, "scanned": scanned }))
+}
+
+/// parseCardsForImport 的 Rust 平移（frontmatter / ## 标题卡 / 引用块头三态）
+fn cd_parse_cards_for_import(s: &str) -> Vec<Value> {
+    let normalized = s.replace("\r\n", "\n");
+    let mut out: Vec<Value> = Vec::new();
+    // 引用块头解析：`> 类型：item｜别名：…｜一句话：…`
+    let read_head = |buf: &str| -> (String, String, String) {
+        let mut o = (String::new(), String::new(), String::new()); // (type, aliases, oneLine)
+        let key_re = regex::Regex::new(
+            r"^(类型|type|别名|aliases|一句话|one[lL]ine|简介|summary)\s*[：:]\s*(.*)$",
+        )
+        .unwrap();
+        for line in buf.lines() {
+            let t = line.trim().trim_start_matches('>').trim_start().trim().to_string();
+            for part in t.split(|c| c == '｜' || c == '|') {
+                if let Some(c) = key_re.captures(part.trim()) {
+                    let k = c[1].to_lowercase();
+                    let v = c[2].trim().to_string();
+                    if k == "类型" || k == "type" {
+                        o.0 = v;
+                    } else if k == "别名" || k == "aliases" {
+                        o.1 = v;
+                    } else {
+                        o.2 = v;
+                    }
+                }
+            }
+        }
+        o
+    };
+    // ① frontmatter（整篇一张卡）
+    let fm_re = regex::Regex::new(r"(?s)^---\n([\s\S]*?)\n---\n?").unwrap();
+    if let Some(fm) = fm_re.captures(&normalized) {
+        let fm_body = fm.get(1).map(|m| m.as_str()).unwrap_or("");
+        let head = read_head(&fm_body.lines().map(|l| format!("> {}", l)).collect::<Vec<_>>().join("\n"));
+        let nm_re = regex::Regex::new(r"(?m)^\s*(name|卡名|标题)\s*[：:]\s*(.+)$").unwrap();
+        if let Some(nm) = nm_re.captures(fm_body) {
+            let name = nm[2].trim().to_string();
+            if !name.is_empty() {
+                let body = &normalized[fm.get(0).unwrap().end()..];
+                out.push(json!({
+                    "name": name, "typeKey": head.0, "aliases": head.1,
+                    "oneLine": head.2, "body": body.trim(),
+                }));
+                return out;
+            }
+        }
+    }
+    // ② 二级标题卡（卡头行 > 引用块是元数据，从 body 剔掉）
+    let head_line_re = regex::Regex::new(
+        r"^(类型|type|别名|aliases|一句话|one[lL]ine|简介|summary)\s*[：:]",
+    )
+    .unwrap();
+    let is_head_line = |ln: &str| -> bool {
+        let t = ln.trim().trim_start_matches('>').trim_start().trim().to_string();
+        if t.is_empty() {
+            return false;
+        }
+        let first = t.split(|c| c == '｜' || c == '|').next().unwrap_or("").trim();
+        head_line_re.is_match(first)
+    };
+    let h_re = regex::Regex::new(r"^##\s+(.+?)\s*$").unwrap();
+    struct Cur {
+        name: String,
+        buf: Vec<String>,
+    }
+    let mut cur: Option<Cur> = None;
+    let flush = |cur: &mut Option<Cur>, out: &mut Vec<Value>| {
+        if let Some(c) = cur.take() {
+            let joined = c.buf.join("\n");
+            let head = read_head(&c.buf.iter().take(12).cloned().collect::<Vec<_>>().join("\n"));
+            let rest: Vec<&str> = c.buf.iter().map(|s| s.as_str()).filter(|ln| !is_head_line(ln)).collect();
+            out.push(json!({
+                "name": c.name, "typeKey": head.0, "aliases": head.1,
+                "oneLine": head.2, "body": rest.join("\n").trim(),
+            }));
+            let _ = joined;
+        }
+    };
+    for line in normalized.split('\n') {
+        if let Some(h) = h_re.captures(line) {
+            flush(&mut cur, &mut out);
+            cur = Some(Cur { name: h[1].to_string(), buf: Vec::new() });
+            continue;
+        }
+        if let Some(c) = cur.as_mut() {
+            c.buf.push(line.to_string());
+        }
+    }
+    flush(&mut cur, &mut out);
+    out
+}
+
+#[tauri::command]
+pub fn cards_layout(app: AppHandle, args: Vec<Value>) -> Value {
+    let a = args.first().cloned().unwrap_or(json!({}));
+    let lib_id = db_lib_id(&app, a.get("libId").unwrap_or(&Value::Null));
+    if lib_id.is_empty() {
+        return t_fail(json!(400), "缺少库 ID");
+    }
+    let mut db = dbjson_load(&app, "cards");
+    db["layouts"] = db.get("layouts").cloned().unwrap_or_else(|| json!({}));
+    let cur = db["layouts"].get(&lib_id).cloned();
+    let has_write = a.get("pages").is_some() || a.get("activePage").is_some() || a.get("viewMode").is_some();
+    if !has_write {
+        let layout = match &cur {
+            Some(c) => json!({
+                "pages": c["pages"].as_str().unwrap_or(""),
+                "activePage": cd_page_of(c["active_page"].as_str().unwrap_or("character")),
+                "viewMode": c["view_mode"].as_str().unwrap_or("grid"),
+            }),
+            None => json!({ "pages": "", "activePage": "character", "viewMode": "grid" }),
+        };
+        return t_ok(json!({ "layout": layout, "existed": cur.is_some() }));
+    }
+    let pages = match a.get("pages") {
+        Some(v) => v.as_str().unwrap_or("").to_string(),
+        None => cur.as_ref().map(|c| c["pages"].as_str().unwrap_or("").to_string()).unwrap_or_default(),
+    };
+    let active_page = match a.get("activePage") {
+        Some(v) => cd_page_of(v.as_str().unwrap_or("character")),
+        None => cur.as_ref().map(|c| cd_page_of(c["active_page"].as_str().unwrap_or("character"))).unwrap_or_else(|| "character".to_string()),
+    };
+    let view_mode = match a.get("viewMode") {
+        Some(v) => if v.as_str() == Some("list") { "list" } else { "grid" }.to_string(),
+        None => cur.as_ref().map(|c| c["view_mode"].as_str().unwrap_or("grid").to_string()).unwrap_or_else(|| "grid".to_string()),
+    };
+    db["layouts"][&lib_id] = json!({
+        "pages": pages, "active_page": active_page, "view_mode": view_mode,
+        "updated_ms": db_now_ms(),
+    });
+    dbjson_save(&app, "cards", &db);
+    t_ok(json!({ "layout": { "pages": pages, "activePage": active_page, "viewMode": view_mode }, "existed": cur.is_some() }))
+}
+
 #[cfg(test)]
 mod stats_tests {
     use super::*;
@@ -6630,5 +8683,147 @@ mod office_novel_tests {
         assert_eq!(off_safe_base_name("表.XLSX"), "表");
         assert_eq!(off_safe_base_name("a<b>c?.pptx"), "abc");
         assert_eq!(off_safe_base_name(""), "import");
+    }
+}
+
+#[cfg(test)]
+mod dbjson_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn test_db_window_of() {
+        // 2026-10-29 是周四 → 本周从周一 10-26 到周日 11-01
+        let w = db_window_of("week", "2026-10-29").unwrap();
+        assert_eq!(w, ("2026-10-26".to_string(), "2026-11-01".to_string()));
+        // day 档 = 当天
+        assert_eq!(db_window_of("day", "2026-10-29").unwrap(), ("2026-10-29".to_string(), "2026-10-29".to_string()));
+        // month 档
+        let m = db_window_of("month", "2026-02-15").unwrap();
+        assert_eq!(m, ("2026-02-01".to_string(), "2026-02-28".to_string()));
+        // year 档
+        let y = db_window_of("year", "2026-03-01").unwrap();
+        assert_eq!(y, ("2026-01-01".to_string(), "2026-12-31".to_string()));
+        // all 档 = 无窗
+        assert!(db_window_of("all", "2026-10-29").is_none());
+        // 非法 scope 兜底 day
+        assert_eq!(db_window_of("bogus", "2026-10-29").unwrap(), ("2026-10-29".to_string(), "2026-10-29".to_string()));
+    }
+
+    #[test]
+    fn test_db_norms() {
+        // dueDate：合法/非法/空
+        assert_eq!(db_norm_due_date(&json!("2026-02-28")).unwrap(), Some("2026-02-28".to_string()));
+        assert!(db_norm_due_date(&json!("2026-13-40")).is_err());
+        assert_eq!(db_norm_due_date(&Value::Null).unwrap(), None);
+        // dueTime：HH:MM 归一两位；越界拒绝
+        assert_eq!(db_norm_due_time(&json!("9:05")).unwrap(), Some("09:05".to_string()));
+        assert!(db_norm_due_time(&json!("24:00")).is_err());
+        // planAt：只认正数（true/字符串数字不收 —— 审查 S3）
+        assert_eq!(db_norm_plan_at(&json!(1234.7)), Some(1235));
+        assert_eq!(db_norm_plan_at(&json!("1234")), None);
+        assert_eq!(db_norm_plan_at(&json!(true)), None);
+        assert_eq!(db_norm_plan_at(&json!(0)), None);
+        // priority：省略回落 1；越界 clamp 0..3
+        assert_eq!(db_norm_priority(&Value::Null), 1);
+        assert_eq!(db_norm_priority(&json!(9)), 3);
+        assert_eq!(db_norm_priority(&json!(-2)), 0);
+        // tags：多分隔符归一
+        assert_eq!(db_norm_tags(&json!("a、b, c；d")), "a,b,c,d");
+        // recurrence：字符串必须合法 JSON；对象序列化
+        assert!(db_norm_recurrence(&json!("{bad")).is_err());
+        assert_eq!(db_norm_recurrence(&json!({ "kind": "daily" })).unwrap().unwrap(), r#"{"kind":"daily"}"#);
+        // source 白名单
+        assert_eq!(db_norm_source(&json!("weird")), "manual");
+        assert_eq!(db_norm_source(&json!("import")), "import");
+    }
+
+    #[test]
+    fn test_db_snapshot_and_row() {
+        let mut db = json!({
+            "tasks": [
+                { "id": 1, "library_id": "l1", "state": "done", "title": "t" },
+                { "id": 2, "library_id": "l1", "state": "open", "title": "u" },
+                { "id": 3, "library_id": "l1", "state": "cancelled", "title": "v" },
+                { "id": 4, "library_id": "l2", "state": "open", "title": "w" }
+            ]
+        });
+        db_snapshot_today_noio(&mut db, "l1");
+        // total/done 不含 cancelled、不串库
+        let key = db["snapshots"].as_object().unwrap().keys().next().unwrap().clone();
+        assert!(key.starts_with("l1|"));
+        assert_eq!(db["snapshots"][&key]["total"].as_i64().unwrap(), 2);
+        assert_eq!(db["snapshots"][&key]["done"].as_i64().unwrap(), 1);
+        // rowToTask：三态透传 + tags 拆数组
+        let row = db_row_to_task(&json!({
+            "id": 5, "library_id": "l1", "title": "x", "state": "cancelled",
+            "tags": "a,b", "priority": 2
+        }));
+        assert_eq!(row["state"], json!("cancelled"));
+        assert_eq!(row["tags"], json!(["a", "b"]));
+        assert_eq!(row["milestoneId"], Value::Null);
+    }
+
+    // 无 IO 版快照（测试用；生产版 db_snapshot_today 只差落盘调用）
+    fn db_snapshot_today_noio(db: &mut Value, lib_id: &str) {
+        let tasks = arr_of(db, "tasks");
+        let (mut total, mut done) = (0i64, 0i64);
+        for t in tasks {
+            if t.get("library_id").and_then(|v| v.as_str()) != Some(lib_id) {
+                continue;
+            }
+            if t.get("state").and_then(|v| v.as_str()) == Some("cancelled") {
+                continue;
+            }
+            total += 1;
+            if t.get("state").and_then(|v| v.as_str()) == Some("done") {
+                done += 1;
+            }
+        }
+        let key = format!("{}|{}", lib_id, db_today_iso());
+        if db.get_mut("snapshots").is_none() { db["snapshots"] = json!({}); }
+    let snaps = db.get_mut("snapshots").unwrap();
+        snaps[&key] = json!({ "total": total, "done": done });
+    }
+
+    #[test]
+    fn test_cd_parse_cards_for_import() {
+        // ① frontmatter 整篇一张卡
+        let fm = "---\nname: 林晚\n类型: character\n---\n正文内容";
+        let cards = cd_parse_cards_for_import(fm);
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0]["name"], json!("林晚"));
+        assert_eq!(cards[0]["body"], json!("正文内容"));
+        // ② ## 二级标题卡 + 引用块头（元数据不进 body）
+        let book = "## 卡A\n> 类型：item｜一句话：测试\n正文甲\n\n## 卡B\n正文乙";
+        let cards = cd_parse_cards_for_import(book);
+        assert_eq!(cards.len(), 2);
+        assert_eq!(cards[0]["name"], json!("卡A"));
+        assert_eq!(cards[0]["typeKey"], json!("item"));
+        assert_eq!(cards[0]["oneLine"], json!("测试"));
+        assert!(!cards[0]["body"].as_str().unwrap().contains("类型"), "卡头不应进 body: {}", cards[0]["body"]);
+        assert_eq!(cards[1]["body"], json!("正文乙"));
+    }
+
+    #[test]
+    fn test_cd_norms_and_page() {
+        assert_eq!(cd_norm_type(&json!("character")), "character");
+        assert_eq!(cd_norm_type(&json!("weird")), "custom");
+        assert_eq!(cd_norm_aliases(&json!("a、b/c")), "a,b,c");
+        assert_eq!(cd_norm_fields(&json!("{bad")), "{}");
+        assert_eq!(cd_norm_fields(&json!({"age": 18})), r#"{"age":18}"#);
+        assert_eq!(cd_page_of("relations"), "relations");
+        assert_eq!(cd_page_of("bogus"), "character");
+    }
+
+    #[test]
+    fn test_es_norms() {
+        assert_eq!(es_norm_tags(&json!("a,a,b")), "a,b"); // 去重
+        assert_eq!(es_norm_linked(&json!(["x:1", "d:a/b.md"])), "x:1,d:a/b.md");
+        let r = es_row_to_excerpt(&json!({
+            "id": 7, "content": "c", "tags": "t1,t2", "linked_ids": "", "collection_id": null
+        }));
+        assert_eq!(r["tags"], json!(["t1", "t2"]));
+        assert_eq!(r["collectionId"], Value::Null);
     }
 }
