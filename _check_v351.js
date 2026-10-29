@@ -199,6 +199,47 @@ section('F. 零新通道 + 有牙自证');
   ok(pristineD3 && !mutatedD3, 'F6 有牙自证：D3 谓词（pristine=true mutated=false）');
 }
 
+/* ======================= G. 图标（v3.5.2：明亮一些 + 和文档挂钩） ======================= */
+section('G. 命令面板分组图标 + 图标亮度');
+{
+  // G1：分组 → 图形的映射表存在，且文档/文件/视图三个分组落在文档语族的图形上（「和文档挂钩」）
+  const mapBlock = (R_C.match(/const CMD_ICON = \{[\s\S]*?\};/) || [''])[0];
+  ok(/'文档': 'docs'/.test(mapBlock) && /'文件': 'file'/.test(mapBlock) && /'视图': 'book-open'/.test(mapBlock),
+    'G1 ★ 文档 / 文件 / 视图三个分组映射到 docs / file / book-open（图形与文档挂钩）', 'block=' + mapBlock.length + 'B');
+  // 只有 icons.js 已有的名字才允许上表 —— 映射值全是已注册图标（不新造图形）
+  const ICONS = readSrc('icons.js');
+  const used = (mapBlock.match(/'[a-z-]+'/g) || []).map((s) => s.replace(/'/g, ''));
+  const unknown = used.filter((n) => n !== 'AI' && !new RegExp("^\\s*'" + n + "':", 'm').test(ICONS));
+  ok(used.length >= 12 && unknown.length === 0,
+    'G2 映射表只引用 icons.js 已注册的图标名（不新造图形）', 'used=' + used.length + ' unknown=' + JSON.stringify(unknown));
+
+  // G3：渲染侧真的用上了 —— 分组位走 iconSvg，且组名退到 title（灰字换图标但信息不丢）
+  const listFn = (R_C.match(/function renderCmdList\(\) \{[\s\S]*?\n\}/) || [''])[0];
+  ok(/iconSvg\(CMD_ICON\[it\.group\] \|\| CMD_ICON_DEFAULT, 15\)/.test(listFn) && /g\.title = it\.group/.test(listFn),
+    'G3 分组位渲染为内联 SVG（iconSvg + 15px），组名写进 title（tooltip 可读、信息不丢）');
+  // 定义必须先于消费（const 有 TDZ：写在 renderCmdList 之后会 ReferenceError，静态检查不会报）
+  ok(R.indexOf('const CMD_ICON = {') > 0 && R.indexOf('const CMD_ICON = {') < R.indexOf('function renderCmdList('),
+    'G4 ★ CMD_ICON 定义在 renderCmdList 之前（const TDZ：顺序反了运行时直接 ReferenceError）');
+
+  // G5：明亮 —— 覆盖规则用 color-mix 走 token，零字面色值（18 主题自适应）
+  const v352 = (CSS.match(/v3\.5\.2：图标提亮[\s\S]*$/) || [''])[0];
+  ok(/#cmd-list \.cmd-item \.cmd-group \{[\s\S]{0,400}color: color-mix\(in srgb, var\(--text\) \d+%, var\(--text-dim\)\)/.test(v352),
+    'G5 ★ 命令面板图标颜色由 --text-dim 抬到 color-mix(--text, --text-dim) 之间（暗色主题下不再糊成一团）');
+  ok(/#cmd-list \.cmd-item \.cmd-group svg \{[\s\S]{0,120}width: 15px/.test(v352),
+    'G6 图标槽内 SVG 定死 15px（与左侧行首图标同族，不随字体缩放抖）');
+  ok(/\.rail-tab \{ color: color-mix\(in srgb, var\(--text\) \d+%, var\(--text-dim\)\); \}/.test(v352)
+    && /\.rail-lib \{ color: color-mix\(in srgb, var\(--text\) \d+%, var\(--text-dim\)\); \}/.test(v352),
+    'G7 侧栏 rail 与库切换入口同一亮度（一列里不出现明显偏暗的方格）');
+  ok(!/#[0-9a-fA-F]{3,8}\b/.test(v352) && !/\brgba?\(/.test(v352) && !/\bhsla?\(/.test(v352),
+    'G8 本段零字面色值（18 套主题零改动自适应）');
+
+  // 有牙自证：把 G3 的 title 写回去掉，谓词必须翻红
+  const mG = repAll(listFn, 'g.title = it.group || \'\';', '');
+  const pristineG = /g\.title = it\.group/.test(listFn);
+  const mutatedG = /g\.title = it\.group/.test(mG);
+  ok(pristineG && !mutatedG, 'G9 有牙自证：G3 的 title 谓词（pristine=true mutated=false）');
+}
+
 /* ---------- 收尾 ---------- */
 console.log('\n============================================');
 console.log('TOTAL pass=' + pass + ' fail=' + fail);

@@ -187,7 +187,9 @@ function spawnSecond(absMd) {
       return JSON.stringify({
         open: !!p && !p.classList.contains('hidden'),
         labels: rows.map(function (r) { var l = r.querySelector('.cmd-label'); return l ? l.textContent : ''; }),
-        groups: rows.map(function (r) { var g = r.querySelector('.cmd-group'); return g ? g.textContent : ''; })
+        // v3.5.2：分组位改成图标后 textContent 为空 —— 组名改读 title（图形语义不变，判据口径随结构走）
+        groups: rows.map(function (r) { var g = r.querySelector('.cmd-group'); return g ? (g.getAttribute('title') || g.textContent || '') : ''; }),
+        icons: rows.map(function (r) { return !!r.querySelector('.cmd-group svg'); })
       });
     },
     typeCmd: function (v) {
@@ -259,6 +261,10 @@ function spawnSecond(absMd) {
   await ev('__p351.clickOk(); 1');
   const gotA = await until("currentRel === '甲文档.md'", 15000);
   ok(gotA === true, 'C5 ★ 点「添加并打开」→ currentRel 切到「甲文档.md」（登记 + 打开一次完成）', 'rel=' + await ev('currentRel'));
+  // ★ C-1 收尾必须等确认框真的关掉：C11「没弹第二次」读的是 #modal-mask 状态，
+  //   若这里不等，读到的是 C-1 那个框的残影 → 间歇性假红（2026-10-29 复跑时栽过一次）。
+  const closed1 = await until("document.getElementById('modal-mask').classList.contains('hidden')", 6000);
+  ok(!!closed1, 'C5b C-1 的确认框已关闭（不留残影干扰后续判据）');
   if (!gotA) {
     console.log('  [diag] openExternalPath 返回 = ' + J(await ev('window.__p351_r1')));
     console.log('  [diag] toasts = ' + J(await ev('__p351.toasts()')));
@@ -337,10 +343,73 @@ function spawnSecond(absMd) {
   ok(firstCmd === docIdx.length || firstCmd === -1, 'A7 所有文档项都聚在命令项之前（不乱序混排）',
     'doc=' + docIdx.length + ' firstCmd=' + firstCmd);
 
+  // v3.5.2：分组位从灰字换成图标（每行都有，不是只给文档项特供）
+  ok(cs.icons.length === cs.labels.length && cs.icons.every(Boolean),
+    'A9 ★ 每一行都渲染出内联 SVG 图标（不再是那格 10px 灰字）', 'n=' + cs.icons.length);
+
   // 点首项 → 直达
   await ev("(function(){var r=document.querySelectorAll('#cmd-list .cmd-item'); r[0].click(); return 1;})()");
   const jumped = await until("document.getElementById('cmd-palette').classList.contains('hidden') && currentRel === '甲文档.md'", 10000);
   ok(!!jumped, 'A8 ★ 点文档项 → 面板关闭 + 直接打开「甲文档.md」', 'rel=' + await ev('currentRel') + ' open=' + !!(await ev("!document.getElementById('cmd-palette').classList.contains('hidden')")));
+
+  // v3.5.2 亮度：非激活行的图标槽必须落在 --text 与 --text-dim 之间。
+  //   ★ 不能取 active 行 —— 那里被 --accent 覆盖，测出来是 accent 而不是图标底色（第一版就栽在这）。
+  //   ★ 不能假设暗色主题：亮色主题下 --text 反而更暗（lum 更小），判据写成「在两者之间」两种主题都成立。
+  await ev('__p351.key({ key: "Escape", code: "Escape" }, null)');
+  await sleep(200);
+  await ev("__p351.key({ key: 'k', code: 'KeyK', ctrlKey: true }, null)");
+  await sleep(300);
+  await ev("__p351.typeCmd('')"); // 清空 → 完整命令列表回来（文档项不占满）
+  await sleep(300);
+  const lum = JSON.parse(await ev('(function(){' +
+    'function parse(s){ s=String(s).trim();' +
+    '  var nums=(s.match(/[0-9.]+/g)||[]).map(Number);' +
+    '  if(s.indexOf("color(")===0) return [nums[0]*255, nums[1]*255, nums[2]*255];' + // color(srgb r g b)：0-1 归一化，不能按 0-255 解
+    '  if(s.charAt(0)==="#"){ var h=s.slice(1); if(h.length===3) h=h[0]+h[0]+h[1]+h[1]+h[2]+h[2];' +
+    '    return [parseInt(h.slice(0,2),16),parseInt(h.slice(2,4),16),parseInt(h.slice(4,6),16)]; }' +
+    '  return nums.slice(0,3); }' +
+    'function L(c){ if(!c) return 0; var f=c.map(function(v){v/=255; return v<=0.03928? v/12.92 : Math.pow((v+0.055)/1.055,2.4);}); return 0.2126*f[0]+0.7152*f[1]+0.0722*f[2]; }' +
+    'var rs=getComputedStyle(document.documentElement);' +
+    'var t=L(parse(rs.getPropertyValue("--text"))), d=L(parse(rs.getPropertyValue("--text-dim")));' +
+    'var gs=document.querySelectorAll("#cmd-list .cmd-item .cmd-group"), gi=-1;' +
+    'for(var i=0;i<gs.length;i++){ var r=gs[i].closest(".cmd-item"); if(r && !r.classList.contains("active")){ gi=i; break; } }' +
+    'var rt=document.querySelectorAll(".rail-tab"), ri=-1;' +
+    'for(var j=0;j<rt.length;j++){ if(!rt[j].classList.contains("on")){ ri=j; break; } }' +
+    'return JSON.stringify({ text:+t.toFixed(4), dim:+d.toFixed(4), rows: gs.length,' +
+    '  ico: gi>=0? +L(parse(getComputedStyle(gs[gi]).color)).toFixed(4) : -1,' +
+    '  rail: ri>=0? +L(parse(getComputedStyle(rt[ri]).color)).toFixed(4) : -1 });' +
+    '})()'));
+  const between = (v, a, b) => v > Math.min(a, b) - 0.002 && v < Math.max(a, b) + 0.002;
+  ok(lum.ico >= 0 && Math.abs(lum.ico - lum.dim) > 0.002 && between(lum.ico, lum.text, lum.dim),
+    'A10 \u2605 命令面板图标色落在 --text 与 --text-dim 之间（不是原来的纯 --text-dim）',
+    'ico=' + lum.ico + ' text=' + lum.text + ' dim=' + lum.dim + ' rows=' + lum.rows);
+  ok(lum.rail >= 0 && Math.abs(lum.rail - lum.dim) > 0.002 && between(lum.rail, lum.text, lum.dim),
+    'A11 \u2605 侧栏 rail 图标同步提亮（一列里不再全是暗点）', 'rail=' + lum.rail + ' text=' + lum.text + ' dim=' + lum.dim);
+
+  await ev('__p351.key({ key: "Escape", code: "Escape" }, null)'); // 收回去，别把面板状态带给 B 段
+  await sleep(200);
+
+  // A12：几何自检 —— 换图标后行不能被压扁、图标不能压到标题上（这轮改的是 30px 文字槽 → 18px 图标槽）
+  await ev("__p351.key({ key: 'k', code: 'KeyK', ctrlKey: true }, null)");
+  await sleep(300);
+  const geo = JSON.parse(await ev('(function(){' +
+    'var g=document.querySelector("#cmd-list .cmd-item .cmd-group");' +
+    'var lb=document.querySelector("#cmd-list .cmd-item .cmd-label");' +
+    'if(!g||!lb) return JSON.stringify({ok:false});' +
+    'var row=g.closest(".cmd-item"), gr=g.getBoundingClientRect(), lr=lb.getBoundingClientRect(), rr=row.getBoundingClientRect();' +
+    'var sv=g.querySelector("svg"), sr=sv?sv.getBoundingClientRect():null;' +
+    'return JSON.stringify({ok:true, gw:Math.round(gr.width), gh:Math.round(gr.height),' +
+    '  gap:Math.round(lr.left-gr.right), rowH:Math.round(rr.height),' +
+    '  sw:sr?Math.round(sr.width):-1, sh:sr?Math.round(sr.height):-1, overlap:gr.right>lr.left+0.5});' +
+    '})()'));
+  ok(geo.ok && geo.gw === 18 && geo.gh === 18, 'A12 图标槽 18×18（原来 30px 的文字位收窄，不占多余横向空间）',
+    'w=' + geo.gw + ' h=' + geo.gh);
+  ok(geo.sw >= 14 && geo.sh >= 14 && !geo.overlap && geo.gap >= 4,
+    'A13 ★ 图标 15px 真实出图且不压标题（图标右缘与标题左缘留 >=4px）',
+    'svg=' + geo.sw + 'x' + geo.sh + ' gap=' + geo.gap + ' overlap=' + geo.overlap);
+  ok(geo.rowH >= 28, 'A14 行高未被图标压扁（>=28px，与原来的单行密度一致）', 'rowH=' + geo.rowH);
+  await ev('__p351.key({ key: "Escape", code: "Escape" }, null)');
+  await sleep(200);
 
   // ========================================================================
   console.log('\n--- B. 先写后归（Ctrl+N 快速记录）---');

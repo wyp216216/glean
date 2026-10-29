@@ -8082,3 +8082,27 @@ body:not(.sidebar-rail) #shell-row > .activity-rail { margin-right: calc(-1 * va
 }
 .recall-ops .ex-tool-btn[disabled] { opacity: .5; cursor: default; }
 .recall-done { font-size: 14.5px; color: var(--text); line-height: 1.9; }
+
+/* ---------- v3.5.2：图标提亮 + 命令面板分组图标（若云老师：图标改得明亮一些，和文档挂钩一点）----------
+   ★ 原规则一字未改：文件通篇有「逐字正则钉 CSS 块」的门禁，改写已钉的块会让它们假红。
+     这里一律**另起同选择器追加**，靠「同特异性 + 后出现」覆盖，回退只需删本段。 */
+/* ① 命令面板：分组位原本是 10px 灰字（.cmd-group 原 min-width:30px），暗色主题下几乎糊成一团。
+   改成 icons.js 同族的内联 SVG 图标槽 —— 图形按分组语义取（文档/文件/书 → 文档相关的三个图形）。 */
+#cmd-list .cmd-item .cmd-group {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  min-width: 18px;
+  height: 18px;
+  /* 提亮一档：原 --text-dim 在暗色底板上的对比太低，15px 线性图标会发虚 */
+  color: color-mix(in srgb, var(--text) 84%, var(--text-dim));
+}
+#cmd-list .cmd-item .cmd-group svg { width: 15px; height: 15px; display: block; }
+#cmd-list .cmd-item.active .cmd-group { color: var(--accent); }
+
+/* ② 侧栏 rail：34px 方块里的图标原用 --text-dim，与底板几乎同深，一列看过去全是「暗点」。
+   只抬这一列的颜色（hover / .on 的特异性更高，不受影响）。 */
+.rail-tab { color: color-mix(in srgb, var(--text) 74%, var(--text-dim)); }
+/* 库切换入口与 rail 同一竖列，必须同亮度 —— 否则整列出现一个明显偏暗的方格 */
+.rail-lib { color: color-mix(in srgb, var(--text) 74%, var(--text-dim)); }

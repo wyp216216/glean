@@ -12029,6 +12029,34 @@ const CMD_MAX = 200;   // 列表上限（口径同 openAiRefPicker 的「仅显�
 let cmdShown = [];     // 当前渲染出来的项（供 ↑↓ / Enter 复用，避免重复过滤）
 let cmdActiveIdx = 0;  // 当前选中项索引（相对过滤后列表）
 
+/* V352_CMD_ICON_BEGIN */
+// v3.5.2（若云老师：图标要更明亮、和文档挂钩）：分组原本是一格 10px 灰字（.cmd-group），
+//   在暗色主题下几乎糊成一团。改成 icons.js 同族的内联 SVG，一个分组一个图形 ——
+//   文档类走 docs/file/book-open（与文档直接挂钩），其余按语义取图形。
+//   ★ 只在 icons.js 已有的名字里挑（零新造图形，_check_v2191_icons.js 的 EXPECT_ICONS 不动）。
+//   ★ 组名不丢：挂到 .cmd-group 的 title + data-group 上（tooltip 可读，门禁/探针仍能取到）。
+const CMD_ICON = {
+  '文件': 'file',
+  '文档': 'docs',
+  '视图': 'book-open',
+  '顶栏': 'palette',
+  '布局': 'shuffle',
+  '工具': 'spark',
+  'AI': 'spark',
+  '编辑': 'quote',
+  '插入': 'quote',
+  '标题与段落': 'quote',
+  '强调': 'quote',
+  '列表': 'check-list',
+  '链接与图片': 'folder',
+  '代码块与表格': 'check-list',
+  '数据': 'library',
+  '导航': 'arrow-up',
+  '通用': 'dot',
+};
+const CMD_ICON_DEFAULT = 'dot';
+/* V352_CMD_ICON_END */
+
 // 命令数据源：先把顶栏次级动作全部接进来（M2-b 把顶栏按钮移走后能力不丢）。
 // run 一律「判空 → 转调既有按钮/函数」，**不复制业务逻辑**；按钮缺失时静默跳过（不抛）。
 const CMD_ITEMS = [
@@ -12191,9 +12219,15 @@ function renderCmdList() {
     row.className = 'cmd-item' + (i === cmdActiveIdx ? ' active' : '');
     row.setAttribute('role', 'option');
     if (i === cmdActiveIdx) row.setAttribute('aria-selected', 'true');
+    /* V352_CMD_ICON_BEGIN */
+    // v3.5.2：灰字分组 → 内联 SVG 图标（图形即分组语义；组名退到 title/data-group，信息不丢）
     const g = document.createElement('span');
     g.className = 'cmd-group';
-    g.textContent = it.group || '';
+    g.title = it.group || '';
+    g.setAttribute('data-group', it.group || '');
+    if (typeof iconSvg === 'function') g.innerHTML = iconSvg(CMD_ICON[it.group] || CMD_ICON_DEFAULT, 15);
+    else g.textContent = it.group || ''; // icons.js 未加载时的降级（与既有 iconSvg 守卫同范式）
+    /* V352_CMD_ICON_END */
     const lb = document.createElement('span');
     lb.className = 'cmd-label';
     lb.textContent = it.label;
