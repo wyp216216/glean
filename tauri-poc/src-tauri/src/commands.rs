@@ -4,15 +4,16 @@
 // 架构决策（与 Electron 版的关键差异）：
 //   · 渲染计算（marked/katex/highlight 的 Markdown 渲染、export:html 的 body 拼装）下沉前端 WebView，
 //     不再由 Rust 主进程做——Tauri 的 renderer 就是 WebView，这是标准薄后端模式。
-//   · 仅 IO / 窗口控制 / 对话框 / DB 聚合 / 子进程 留在 Rust。
-//   · stats:* 与 DB 索引层依赖 SQLite（rusqlite），需 C 工具链，故放在 #[cfg(feature="real-db")] 隔离，
-//     默认纯 Rust 编译可过；启用 --features real-db 后在你机器出包验证。
+//   · 仅 IO / 窗口控制 / 对话框 / 统计聚合 / 子进程 留在 Rust。
+//   · stats:* 用纯 Rust 派生索引（md 为真源），不依赖 SQLite/C 编译器，在 Rust 主进程直接聚合。
 //
 // 全部 command 统一约定：前端 bridge 以 `{ args: [...] }` 透传位置参数（与 Electron preload 一致），
 //   Rust 侧从 `args: Vec<Value>` 按下标取参，避免逐个命名导致的迁移漂移。
 
 use base64::Engine as _;
+use chrono::{Datelike, Local, Timelike};
 use serde_json::{json, Value};
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager};
@@ -879,6 +880,10 @@ pub fn todo_toggle(app: AppHandle, args: Vec<Value>) -> Value {
     if fs::write(&abs, lines.join("\n")).is_err() {
         return json!({ "ok": false, "error": "IO" });
     }
+    if let Some(lid) = lib.as_ref().and_then(|l| l.get("id").and_then(|v| v.as_str())) {
+        let delta = if done { 1i64 } else { -1i64 };
+        record_daily(&app, lid, &DailyRec { todos_done: delta, ..Default::default() });
+    }
     let mtime_after = fs::metadata(&abs).ok().and_then(|m| m.modified().ok()).map(|t| t.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as f64).unwrap_or(0.0)).unwrap_or(0.0);
     json!({ "ok": true, "line": i + 1, "mtime": mtime_after, "mtimeChanged": false, "statsDelta": null })
 }
@@ -924,6 +929,9 @@ pub fn file_read(app: AppHandle, args: Vec<Value>) -> Value {
         Ok(r) => r,
         Err(e) => return json!({ "ok": false, "error": e.to_string() }),
     };
+    if let Some(lid) = lib.get("id").and_then(|v| v.as_str()) {
+        record_daily(&app, lid, &DailyRec { docs_opened: 1, ..Default::default() });
+    }
     let mtime = fs::metadata(&abs).ok().and_then(|m| m.modified().ok()).map(|t| t.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as f64).unwrap_or(0.0)).unwrap_or(0.0);
     let is_txt = rel.to_lowercase().ends_with(".txt");
     json!({ "ok": true, "raw": raw, "html": "", "docKind": if is_txt { "txt" } else { "md" }, "mtime": mtime, "rel": rel })
@@ -969,8 +977,25 @@ pub fn file_write(app: AppHandle, args: Vec<Value>) -> Value {
     if let Some(parent) = abs.parent() {
         let _ = fs::create_dir_all(parent);
     }
+    let old_words = if abs.exists() {
+        fs::read_to_string(&abs).map(|s| s.chars().filter(|c| !c.is_whitespace()).count() as i64).unwrap_or(0)
+    } else { 0 };
+    let new_words = content.chars().filter(|c| !c.is_whitespace()).count() as i64;
+    // 自动版本快照（best-effort）：覆盖写且内容有变时，先对旧内容打快照（回滚可撤）
+    if abs.exists() {
+        if let Ok(old) = fs::read_to_string(&abs) {
+            if old != content {
+                if let Some(lid) = lib.get("id").and_then(|v| v.as_str()) {
+                    auto_snapshot(&app, lid, &rel, &old);
+                }
+            }
+        }
+    }
     if fs::write(&abs, content).is_err() {
         return json!({ "ok": false, "error": "写入失败" });
+    }
+    if let Some(lid) = lib.get("id").and_then(|v| v.as_str()) {
+        record_daily(&app, lid, &DailyRec { docs_saved: 1, words_added: new_words - old_words, ..Default::default() });
     }
     let mtime = fs::metadata(&abs).ok().and_then(|m| m.modified().ok()).map(|t| t.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as f64).unwrap_or(0.0)).unwrap_or(0.0);
     json!({ "ok": true, "mtime": mtime })
@@ -1466,61 +1491,1338 @@ fn day_of_year(y: i64, mut day: i64) -> (i64, u32, u32) {
 }
 
 // =====================================================================
-// DB 聚合（stats:*）—— 仅在 --features real-db 下编译（需 C 工具链）。
-// 默认（纯 Rust）返回「降级」结构，对齐 main.js 的 { ok:false, error:'INDEX_UNAVAILABLE' }。
-// 完整 rusqlite 实现（索引层 / FTS / 聚合）列入 DB 层迁移阶段。
 // =====================================================================
-#[tauri::command]
-pub fn stats_words_series(_app: AppHandle, _args: Vec<Value>) -> Value {
-    #[cfg(feature = "real-db")]
-    {
-        return json!({ "ok": false, "error": "stats 聚合在 --features real-db 下待实装（见 db.rs）" });
+// 统计聚合（纯 Rust 派生索引：md 为真源，索引为派生缓存；不依赖 SQLite/C）
+// 解析口径严格对齐 main.js indexDocRowInner / db/stats.js：
+//   · doc_type = 标签首值 > 作者分类；book/author 取「**书名：/作者：**」行
+//   · word_count = 去空白字符数（与状态栏一致）；title = 首个 H1，否则文件名去扩展名
+//   · date 桶在 Rust 里分桶 + 补 0（不依赖 SQLite strftime），口径与 stats.js 一致
+//   · 时间桶：day/week(ISO 周)/month；ISO 周与周一为一周起点，跨年周归含周四那年
+// =====================================================================
+
+// ---------- 类型键 ⇄ 落库值（唯一映射，对齐 db/stats.js TYPE_KEY_TO_DOC_TYPES）----------
+fn doc_type_values(doc_type: Option<&str>) -> Option<Vec<String>> {
+    match doc_type {
+        None | Some("") => None,
+        Some(k) => match k {
+            "diary" => Some(vec!["日记".to_string()]),
+            "note" => Some(vec![
+                "摘抄笔记".to_string(),
+                "现代散文随笔".to_string(),
+                "古典诗词文赋".to_string(),
+                "中外文学经典".to_string(),
+            ]),
+            "meeting" => Some(vec!["会议周报".to_string()]),
+            "todo" => Some(vec!["待办事项".to_string()]),
+            _ => Some(vec![k.to_string()]),
+        },
     }
-    #[cfg(not(feature = "real-db"))]
-    {
-        json!({ "ok": false, "error": "INDEX_UNAVAILABLE" })
+}
+fn doc_type_match(doc_type: &str, filter: Option<&str>) -> bool {
+    match doc_type_values(filter) {
+        None => true,
+        Some(vals) => vals.iter().any(|v| v == doc_type),
+    }
+}
+fn lib_match(doc_lib: &str, filter: &Option<String>) -> bool {
+    match filter {
+        None => true,
+        Some(f) => doc_lib == f,
     }
 }
 
-#[tauri::command]
-pub fn stats_source_dist(_app: AppHandle, _args: Vec<Value>) -> Value {
-    #[cfg(feature = "real-db")]
-    {
-        return json!({ "ok": false, "error": "stats 聚合在 --features real-db 下待实装（见 db.rs）" });
+// ---------- 日期工具（本地时区，周一为一周起点；纯 Gregorian 日序，避免时区漂移）----------
+const DAY_MS: i64 = 86_400_000;
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+fn civil_from_days(z0: i64) -> (i64, i64, i64) {
+    let z = z0 + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    ((if m <= 2 { y + 1 } else { y }), m, d)
+}
+fn parse_day(s: &str) -> Option<i64> {
+    let caps = regex::Regex::new(r"^(\d{4})-(\d{2})-(\d{2})$").ok()?.captures(s.trim())?;
+    let y: i64 = caps[1].parse().ok()?;
+    let m: i64 = caps[2].parse().ok()?;
+    let d: i64 = caps[3].parse().ok()?;
+    if m < 1 || m > 12 || d < 1 || d > 31 {
+        return None;
     }
-    #[cfg(not(feature = "real-db"))]
-    {
-        json!({ "ok": false, "error": "INDEX_UNAVAILABLE" })
+    Some(days_from_civil(y, m, d))
+}
+fn day_iso_from_num(n: i64) -> String {
+    let (y, m, d) = civil_from_days(n);
+    format!("{:04}-{:02}-{:02}", y, m, d)
+}
+fn weekday_from_day(z: i64) -> i64 {
+    ((z % 7) + 7) % 7 // 0=周一 … 6=周日（0001-01-01 为周一）
+}
+fn is_day(s: &str) -> bool {
+    parse_day(s).is_some()
+}
+fn day_iso_today() -> String {
+    let now = Local::now();
+    format!("{:04}-{:02}-{:02}", now.year(), now.month(), now.day())
+}
+fn add_days_str(s: &str, n: i64) -> Option<String> {
+    parse_day(s).map(|d| day_iso_from_num(d + n))
+}
+fn monday_of(s: &str) -> Option<String> {
+    let d = parse_day(s)?;
+    let off = weekday_from_day(d);
+    Some(day_iso_from_num(d - off))
+}
+fn iso_week(s: &str) -> Option<String> {
+    let d = parse_day(s)?;
+    let thursday = d - weekday_from_day(d) + 3;
+    let (ty, _, _) = civil_from_days(thursday);
+    let jan4 = days_from_civil(ty, 1, 4);
+    let fw = weekday_from_day(jan4);
+    // 取「含 Jan4 那一周的周四」，要求 |偏移| ≤ 3（落同一周）
+    let mut off = (3 - fw + 7) % 7;
+    if off > 3 {
+        off -= 7;
+    }
+    let first_thu = jan4 + off;
+    let week = 1 + (thursday - first_thu) / 7;
+    Some(format!("{:04}-W{:02}", ty, week))
+}
+fn month_key(s: &str) -> String {
+    s.get(..7).unwrap_or("").to_string()
+}
+fn bucket_key_for(day: &str, dim: &str) -> String {
+    if dim == "week" {
+        iso_week(day).unwrap_or_default()
+    } else if dim == "month" {
+        month_key(day)
+    } else {
+        day.to_string()
     }
 }
-
-#[tauri::command]
-pub fn stats_todo_rate(_app: AppHandle, _args: Vec<Value>) -> Value {
-    #[cfg(feature = "real-db")]
-    {
-        return json!({ "ok": false, "error": "stats 聚合在 --features real-db 下待实装（见 db.rs）" });
-    }
-    #[cfg(not(feature = "real-db"))]
-    {
-        json!({ "ok": false, "error": "INDEX_UNAVAILABLE" })
+fn parse_month(s: &str) -> (i64, i64) {
+    let caps = regex::Regex::new(r"^(\d{4})-(\d{2})").ok().and_then(|re| re.captures(s));
+    match caps {
+        Some(c) => (c[1].parse().unwrap_or(0), c[2].parse().unwrap_or(1)),
+        None => (0, 1),
     }
 }
-
-#[tauri::command]
-pub fn stats_overview(_app: AppHandle, _args: Vec<Value>) -> Value {
-    #[cfg(feature = "real-db")]
-    {
-        return json!({ "ok": false, "error": "stats 聚合在 --features real-db 下待实装（见 db.rs）" });
+fn resolve_range(from: Option<&str>, to: Option<&str>, def_days: i64) -> Result<(String, String), String> {
+    let t = if let Some(t) = to {
+        if is_day(t) { t.to_string() } else { day_iso_today() }
+    } else {
+        day_iso_today()
+    };
+    let f = if let Some(f) = from {
+        if is_day(f) {
+            f.to_string()
+        } else {
+            add_days_str(&t, -(def_days - 1)).unwrap_or_else(|| t.clone())
+        }
+    } else {
+        add_days_str(&t, -(def_days - 1)).unwrap_or_else(|| t.clone())
+    };
+    if f > t {
+        return Err("BAD_RANGE".to_string());
     }
-    #[cfg(not(feature = "real-db"))]
-    {
-        json!({ "ok": false, "error": "INDEX_UNAVAILABLE" })
+    Ok((f, t))
+}
+fn bucket_seq(from: &str, to: &str, dim: &str) -> Vec<String> {
+    let mut out = vec![];
+    if parse_day(from).is_none() || parse_day(to).is_none() || from > to {
+        return out;
     }
+    if dim == "month" {
+        let (mut y, mut m) = parse_month(from);
+        let (ey, em) = parse_month(to);
+        let mut guard = 0;
+        while (y < ey || (y == ey && m <= em)) && guard < 600 {
+            out.push(format!("{:04}-{:02}", y, m));
+            m += 1;
+            if m > 12 {
+                m = 1;
+                y += 1;
+            }
+            guard += 1;
+        }
+    } else if dim == "week" {
+        let mut cur = monday_of(from).unwrap_or_default();
+        let end = monday_of(to).unwrap_or_default();
+        let mut guard = 0;
+        while cur <= end && guard < 600 {
+            out.push(iso_week(&cur).unwrap_or_default());
+            cur = add_days_str(&cur, 7).unwrap_or_default();
+            guard += 1;
+        }
+    } else {
+        let mut cur = from.to_string();
+        let mut guard = 0;
+        while cur <= to.to_string() && guard < 1200 {
+            out.push(cur.clone());
+            cur = add_days_str(&cur, 1).unwrap_or_default();
+            guard += 1;
+        }
+    }
+    out
 }
 
-// 占位：让 real-db feature 下仍引用 rusqlite（避免未使用依赖告警）；生产接入 db.rs 时移除。
-#[cfg(feature = "real-db")]
+// ---------- 派生索引结构 ----------
+#[derive(Clone)]
 #[allow(dead_code)]
-fn _ensure_rusqlite_linked() {
-    let _ = rusqlite::version();
+struct DocRec {
+    library_id: String,
+    rel: String,
+    dir_rel: String,
+    name: String,
+    title: String,
+    doc_date: Option<String>,
+    fallback_day: String, // doc_date 缺失时回退（文件 mtime 日期），对齐「doc_date || indexed_at」口径
+    author: String,
+    book_title: String,
+    doc_type: String,
+    word_count: u32,
+    tags: Vec<String>,
+    people: Vec<String>,
+}
+#[derive(Clone)]
+#[allow(dead_code)]
+struct TodoRec {
+    doc_idx: usize,
+    line_no: usize,
+    text: String,
+    done: bool,
+    due_date: Option<String>,
+    scope: String,
+}
+#[derive(Clone, Default)]
+struct DailyRec {
+    docs_opened: i64,
+    docs_saved: i64,
+    words_added: i64,
+    todos_done: i64,
+}
+#[allow(dead_code)]
+struct StatsIndex {
+    docs: Vec<DocRec>,
+    todos: Vec<TodoRec>,
+    daily: HashMap<(String, String), DailyRec>,
+    epoch_day: Option<String>,
+}
+
+fn todo_file_title(raw: &str, name: &str) -> String {
+    let re = regex::Regex::new(r"(?m)^\s*#\s+(.+)$").unwrap();
+    if let Some(m) = re.captures(&raw[..raw.len().min(400)]) {
+        return m[1].trim().to_string();
+    }
+    name.trim_end_matches(".md")
+        .trim_end_matches(".markdown")
+        .to_string()
+}
+fn parse_meeting_people(raw: &str) -> Vec<String> {
+    let head = &raw[..raw.len().min(4000)];
+    let re1 = regex::Regex::new(r"(?m)^\|\s*参与人\s*\|\s*(.+?)\s*\|\s*$").unwrap();
+    let re2 = regex::Regex::new(r"(?m)^\*{0,2}(?:参与人|参会人|与会人)\*{0,2}\s*[：:]\s*(.+)").unwrap();
+    let m = re1.captures(head).or_else(|| re2.captures(head));
+    match m {
+        Some(c) => c[1]
+            .split(|c| matches!(c, '、' | ',' | '，' | ';' | '；' | '/' | ' '))
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect(),
+        None => vec![],
+    }
+}
+
+/// 扫描活动库 → 派生索引（md 为真源；本函数即「索引构建」，对齐 main.js indexLibrary 的解析口径）
+fn build_stats_index(app: &AppHandle, a: &Value) -> Result<StatsIndex, String> {
+    let lib = match a
+        .get("libraryId")
+        .and_then(|v| v.as_str())
+        .and_then(|id| find_lib(app, id))
+        .or_else(|| active_lib(app))
+    {
+        Some(l) => l,
+        None => return Err("NO_LIB".to_string()),
+    };
+    let path = match lib_path_of(&lib) {
+        Some(p) => p,
+        None => return Err("NO_LIB".to_string()),
+    };
+    let root = Path::new(&path);
+    if !root.exists() {
+        return Err("NO_LIB".to_string());
+    }
+    let lib_id = lib.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let lib_id_for_filter = if lib_id.is_empty() { None } else { Some(lib_id.clone()) };
+    let tree = scan_tree(root, "", 0);
+    let flat = flatten(&tree, "");
+    let today = day_iso_today();
+    let mut docs: Vec<DocRec> = vec![];
+    let mut todos: Vec<TodoRec> = vec![];
+    for f in &flat {
+        if f.get("binary").and_then(|v| v.as_bool()).unwrap_or(false) {
+            continue;
+        }
+        let rel = f.get("rel").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let name = f.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let dir_rel = f.get("dirRel").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let p = root.join(&rel);
+        let raw = match fs::read_to_string(&p) {
+            Ok(r) => r,
+            Err(_) => continue,
+        };
+        let parsed = parse_file_name(&name);
+        let tags = parse_tags(&raw);
+        let author = parse_author(&raw);
+        let book = parse_book_title(&raw);
+        let doc_type = if !tags.is_empty() {
+            tags[0].clone()
+        } else {
+            classify_type(&author)
+        };
+        let title = todo_file_title(&raw, &name);
+        let word_count = raw.chars().filter(|c| !c.is_whitespace()).count() as u32;
+        let doc_date = parsed.as_ref().map(|(d, _)| d.clone());
+        // 回退日：文件 mtime（对齐 doc_date || indexed_at_ms），mtime 为 0 时落今天
+        let fallback_day = f
+            .get("mtime")
+            .and_then(|v| v.as_f64())
+            .filter(|m| *m > 0.0)
+            .map(|m| day_iso_from_num((m / DAY_MS as f64) as i64))
+            .unwrap_or_else(|| today.clone());
+        let people = parse_meeting_people(&raw);
+        let idx = docs.len();
+        docs.push(DocRec {
+            library_id: lib_id.clone(),
+            rel,
+            dir_rel,
+            name,
+            title,
+            doc_date,
+            fallback_day,
+            author,
+            book_title: book,
+            doc_type,
+            word_count,
+            tags,
+            people,
+        });
+        let scan = scan_checkbox_lines(&raw);
+        for t in &scan {
+                let line_no = t.get("line").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                let text = t.get("text").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let done = t.get("done").and_then(|v| v.as_bool()).unwrap_or(false);
+                let scope = t
+                    .get("scope")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("body")
+                    .to_string();
+                let due = t.get("dueDate").and_then(|v| v.as_str()).map(|s| s.to_string());
+                todos.push(TodoRec {
+                    doc_idx: idx,
+                    line_no,
+                    text,
+                    done,
+                    due_date: due,
+                    scope,
+                });
+            }
+    }
+    let (daily, epoch_day) = load_daily(app);
+    let _ = lib_id_for_filter;
+    Ok(StatsIndex {
+        docs,
+        todos,
+        daily,
+        epoch_day,
+    })
+}
+
+// ---------- ① bucket_documents（字数/篇数时间序列）----------
+fn bucket_documents(idx_docs: &[DocRec], library_id: &Option<String>, a: &Value) -> Value {
+    let dim = a.get("dim").and_then(|v| v.as_str()).unwrap_or("day");
+    let dim = if matches!(dim, "day" | "week" | "month") {
+        dim
+    } else {
+        "day"
+    };
+    let def = if dim == "month" { 365 } else { 90 };
+    let range = resolve_range(
+        a.get("from").and_then(|v| v.as_str()),
+        a.get("to").and_then(|v| v.as_str()),
+        def,
+    )
+    .unwrap_or_else(|_| (day_iso_today(), day_iso_today()));
+    let seq = bucket_seq(&range.0, &range.1, dim);
+    let mut map: BTreeMap<String, (i64, i64)> = BTreeMap::new();
+    for k in &seq {
+        map.insert(k.clone(), (0, 0));
+    }
+    let doc_type = a.get("docType").and_then(|v| v.as_str());
+    let filtered: Vec<&DocRec> = idx_docs
+        .iter()
+        .filter(|d| lib_match(&d.library_id, library_id) && doc_type_match(&d.doc_type, doc_type))
+        .collect();
+    let mut in_range = 0i64;
+    let mut words_total = 0i64;
+    for d in &filtered {
+        let day = d.doc_date.clone().unwrap_or_else(|| d.fallback_day.clone());
+        if day >= range.0 && day <= range.1 {
+            let k = bucket_key_for(&day, dim);
+            if let Some(b) = map.get_mut(&k) {
+                b.0 += d.word_count as i64;
+                b.1 += 1;
+            }
+            in_range += 1;
+            words_total += d.word_count as i64;
+        }
+    }
+    let buckets: Vec<Value> = seq
+        .iter()
+        .map(|k| {
+            let (w, c) = map.get(k).copied().unwrap_or((0, 0));
+            json!({ "key": k, "words": w, "docs": c })
+        })
+        .collect();
+    let x_axis: Vec<String> = seq.clone();
+    let words_data: Vec<i64> = buckets.iter().map(|b| b["words"].as_i64().unwrap()).collect();
+    let docs_data: Vec<i64> = buckets.iter().map(|b| b["docs"].as_i64().unwrap()).collect();
+    let single = a.get("single").and_then(|v| v.as_str());
+    let series = if single == Some("words") {
+        json!([{ "name": a.get("name").and_then(|v| v.as_str()).unwrap_or("字数"), "type": "bar", "data": words_data }])
+    } else if single == Some("docs") {
+        json!([{ "name": a.get("name").and_then(|v| v.as_str()).unwrap_or("篇数"), "type": "bar", "data": docs_data }])
+    } else {
+        json!([
+            { "name": a.get("name").and_then(|v| v.as_str()).unwrap_or("字数"), "type": "bar", "data": words_data },
+            { "name": "篇数", "type": "line", "yAxisIndex": 1, "smooth": true, "data": docs_data }
+        ])
+    };
+    json!({
+        "xAxis": x_axis,
+        "series": series,
+        "buckets": buckets,
+        "totals": { "docs": in_range, "words": words_total },
+        "meta": { "dim": dim, "docType": doc_type, "from": range.0, "to": range.1, "units": { "字数": "字", "篇数": "篇" } }
+    })
+}
+
+// ---------- ② distribute（来源/类型/作者/标签/会议类型分布）----------
+fn dist_label(by: &str) -> &'static str {
+    match by {
+        "type" => "类型分布",
+        "book" => "来源书分布",
+        "author" => "作者分布",
+        "tag" => "标签分布",
+        "meetingTag" => "会议类型",
+        _ => "分布",
+    }
+}
+fn dist_empty(by: &str) -> &'static str {
+    match by {
+        "book" | "author" => "未标注",
+        _ => "未分类",
+    }
+}
+fn distribute(idx_docs: &[DocRec], _idx_todos: &[TodoRec], library_id: &Option<String>, a: &Value) -> Value {
+    let by = a.get("by").and_then(|v| v.as_str()).unwrap_or("type");
+    let by = if matches!(by, "type" | "book" | "author" | "tag" | "meetingTag") {
+        by
+    } else {
+        "type"
+    };
+    let limit = a.get("limit").and_then(|v| v.as_i64()).unwrap_or(0);
+    let limit = if limit > 0 { limit as usize } else { if by == "book" { 10 } else { 12 } };
+    let doc_type = a.get("docType").and_then(|v| v.as_str());
+    let mut counter: BTreeMap<String, i64> = BTreeMap::new();
+    let bump = |counter: &mut BTreeMap<String, i64>, k: &str, n: i64| {
+        *counter.entry(k.to_string()).or_insert(0) += n;
+    };
+    match by {
+        "tag" => {
+            for d in idx_docs.iter().filter(|d| lib_match(&d.library_id, library_id) && doc_type_match(&d.doc_type, doc_type)) {
+                for t in &d.tags {
+                    bump(&mut counter, t, 1);
+                }
+            }
+        }
+        "meetingTag" => {
+            let empty = dist_empty("meetingTag");
+            for d in idx_docs.iter().filter(|d| lib_match(&d.library_id, library_id) && doc_type_match(&d.doc_type, Some("meeting"))) {
+                let tags: Vec<&String> = d.tags.iter().filter(|t| t.as_str() != "会议周报").collect();
+                if tags.is_empty() {
+                    bump(&mut counter, empty, 1);
+                } else {
+                    for t in tags {
+                        bump(&mut counter, t, 1);
+                    }
+                }
+            }
+        }
+        _ => {
+            let col: fn(&DocRec) -> &str = match by {
+                "book" => |d| &d.book_title,
+                "author" => |d| &d.author,
+                _ => |d| &d.doc_type,
+            };
+            let empty = dist_empty(by);
+            for d in idx_docs.iter().filter(|d| lib_match(&d.library_id, library_id) && doc_type_match(&d.doc_type, doc_type)) {
+                let k = col(d);
+                let k = if k.trim().is_empty() { empty } else { k };
+                bump(&mut counter, k, 1);
+            }
+        }
+    }
+    let drop_list: Vec<String> = if a.get("dropEmpty").and_then(|v| v.as_bool()).unwrap_or(false) {
+        vec![dist_empty(by).to_string()]
+    } else {
+        vec![]
+    };
+    let mut pairs: Vec<Value> = counter
+        .into_iter()
+        .filter(|(k, v)| *v > 0 && !drop_list.contains(k))
+        .map(|(k, v)| json!({ "name": k, "value": v }))
+        .collect();
+    pairs.sort_by(|a, b| {
+        let va = b["value"].as_i64().unwrap();
+        let vb = a["value"].as_i64().unwrap();
+        va.cmp(&vb).then_with(|| a["name"].as_str().cmp(&b["name"].as_str()))
+    });
+    let total: i64 = pairs.iter().map(|p| p["value"].as_i64().unwrap()).sum();
+    let mut others = 0i64;
+    if pairs.len() > limit {
+        others = pairs[limit..].iter().map(|p| p["value"].as_i64().unwrap()).sum();
+        pairs.truncate(limit);
+        if others > 0 {
+            pairs.push(json!({ "name": "其他", "value": others }));
+        }
+    }
+    let series = json!([{
+        "name": dist_label(by),
+        "type": "pie",
+        "radius": ["40%", "70%"],
+        "avoidLabelOverlap": true,
+        "data": pairs
+    }]);
+    json!({
+        "ok": true,
+        "series": series,
+        "pairs": pairs,
+        "meta": { "by": by, "total": total, "limit": limit, "mergedOthers": others, "docType": doc_type, "dropEmpty": a.get("dropEmpty").and_then(|v| v.as_bool()).unwrap_or(false) }
+    })
+}
+
+// ---------- ③ todo_stats（待办 KPI + 日趋势 + 来源文档）----------
+fn todo_stats(
+    idx_docs: &[DocRec],
+    idx_todos: &[TodoRec],
+    daily: &HashMap<(String, String), DailyRec>,
+    library_id: &Option<String>,
+    a: &Value,
+) -> Value {
+    let range = resolve_range(
+        a.get("from").and_then(|v| v.as_str()),
+        a.get("to").and_then(|v| v.as_str()),
+        30,
+    )
+    .unwrap_or_else(|_| (day_iso_today(), day_iso_today()));
+    let total = idx_todos.len() as i64;
+    let done = idx_todos.iter().filter(|t| t.done).count() as i64;
+    let today = day_iso_today();
+    let overdue = idx_todos
+        .iter()
+        .filter(|t| {
+            !t.done
+                && t.due_date.as_deref().map(|d| d < today.as_str()).unwrap_or(false)
+        })
+        .count() as i64;
+    // 趋势：起点 = epoch_day；X 轴从起点起，缺日补 0
+    let epoch = match &idx_epoch(daily, library_id) {
+        Some(e) => e.clone(),
+        None => today.clone(),
+    };
+    let from = if range.0 > epoch { range.0.clone() } else { epoch.clone() };
+    let seq = if from <= range.1 {
+        bucket_seq(&from, &range.1, "day")
+    } else {
+        vec![]
+    };
+    let day_map: HashMap<String, i64> = daily
+        .iter()
+        .filter(|((d, l), _)| {
+            d.as_str() >= from.as_str()
+                && d.as_str() <= range.1.as_str()
+                && lib_match(l, library_id)
+        })
+        .map(|((d, _), v)| (d.clone(), v.todos_done))
+        .collect();
+    let daily_vec: Vec<i64> = seq.iter().map(|d| day_map.get(d).copied().unwrap_or(0)).collect();
+    let mut acc = 0i64;
+    let cumulative: Vec<i64> = daily_vec
+        .iter()
+        .map(|v| {
+            acc += v;
+            if acc < 0 {
+                0
+            } else {
+                acc
+            }
+        })
+        .collect();
+    // 按来源文档分布 Top 8（全部条数；标签用文档标题）
+    let mut by_src: Vec<(String, String, i64, i64)> = vec![];
+    let mut by_src_open: Vec<(String, String, i64)> = vec![];
+    for t in idx_todos.iter() {
+        if !lib_match(&idx_docs[t.doc_idx].library_id, library_id) {
+            continue;
+        }
+        let doc = &idx_docs[t.doc_idx];
+        let title = if doc.title.is_empty() {
+            doc.rel.clone()
+        } else {
+            doc.title.clone()
+        };
+        // 聚合到 by_src
+        if let Some(e) = by_src.iter_mut().find(|x| x.0 == title && x.1 == doc.rel) {
+            e.2 += 1;
+            if t.done {
+                e.3 += 1;
+            }
+        } else {
+            by_src.push((title.clone(), doc.rel.clone(), 1, if t.done { 1 } else { 0 }));
+        }
+        by_src_open.push((title.clone(), doc.rel.clone(), 1 - if t.done { 1 } else { 0 }));
+    }
+    by_src.sort_by(|a, b| b.2.cmp(&a.2));
+    by_src.truncate(8);
+    by_src_open.sort_by(|a, b| b.2.cmp(&a.2));
+    by_src_open.truncate(8);
+    let by_source_doc = json!({
+        "xAxis": by_src.iter().map(|x| x.0.clone()).collect::<Vec<_>>(),
+        "series": [{ "name": "待办数", "type": "bar", "data": by_src.iter().map(|x| x.2).collect::<Vec<_>>() }],
+        "rows": by_src.iter().map(|x| json!({ "title": x.0, "rel": x.1, "count": x.2, "done": x.3, "openCount": x.2 - x.3 })).collect::<Vec<_>>()
+    });
+    let by_source_doc_open = json!({
+        "xAxis": by_src_open.iter().map(|x| x.0.clone()).collect::<Vec<_>>(),
+        "series": [{ "name": "未完成", "type": "bar", "data": by_src_open.iter().map(|x| x.2).collect::<Vec<_>>() }]
+    });
+    json!({
+        "ok": true,
+        "kpi": { "total": total, "done": done, "undone": total - done, "rate": if total > 0 { done as f64 / total as f64 } else { 0.0 }, "overdue": overdue, "openCount": total - done },
+        "xAxis": seq,
+        "series": [
+            { "name": "当日净完成", "type": "line", "data": daily_vec },
+            { "name": "累计完成", "type": "line", "smooth": true, "data": cumulative }
+        ],
+        "bySourceDoc": by_source_doc,
+        "bySourceDocOpen": by_source_doc_open,
+        "daily": daily_vec,
+        "meta": { "statsEpochDay": epoch, "from": from, "to": range.1, "note": "趋势自建库之日起记录；此前已完成的待办只计入完成率，不计入历史趋势" }
+    })
+}
+fn idx_epoch(daily: &HashMap<(String, String), DailyRec>, library_id: &Option<String>) -> Option<String> {
+    // stats_epoch_day 简化：取该库 daily 记录中最早的一天；无则 None（调用方回落今天）
+    let mut best: Option<String> = None;
+    for ((d, l), _) in daily.iter() {
+        if lib_match(l, library_id) {
+            match &best {
+                Some(b) => if d < b { best = Some(d.clone()); },
+                None => best = Some(d.clone()),
+            }
+        }
+    }
+    best
+}
+
+// ---------- 持久化：stats_daily（todos_done / 打开 / 保存 净额记账）----------
+fn daily_path(app: &AppHandle) -> PathBuf {
+    config_dir(app).join("stats_daily.json")
+}
+fn load_daily(app: &AppHandle) -> (HashMap<(String, String), DailyRec>, Option<String>) {
+    let p = daily_path(app);
+    let mut map: HashMap<(String, String), DailyRec> = HashMap::new();
+    let mut epoch = None;
+    if let Ok(s) = fs::read_to_string(&p) {
+        if let Ok(v) = serde_json::from_str::<Value>(&s) {
+            if let Some(rows) = v.get("rows").and_then(|x| x.as_array()) {
+                for r in rows {
+                    let day = r.get("day").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                    let lib = r.get("libraryId").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                    let e = map.entry((day, lib)).or_default();
+                    e.docs_opened = r.get("docsOpened").and_then(|x| x.as_i64()).unwrap_or(0);
+                    e.docs_saved = r.get("docsSaved").and_then(|x| x.as_i64()).unwrap_or(0);
+                    e.words_added = r.get("wordsAdded").and_then(|x| x.as_i64()).unwrap_or(0);
+                    e.todos_done = r.get("todosDone").and_then(|x| x.as_i64()).unwrap_or(0);
+                }
+            }
+            epoch = v.get("epochDay").and_then(|x| x.as_str()).map(|s| s.to_string());
+        }
+    }
+    (map, epoch)
+}
+fn save_daily(app: &AppHandle, daily: &HashMap<(String, String), DailyRec>, epoch: &Option<String>) {
+    let rows: Vec<Value> = daily
+        .iter()
+        .map(|((d, l), v)| {
+            json!({
+                "day": d,
+                "libraryId": l,
+                "docsOpened": v.docs_opened,
+                "docsSaved": v.docs_saved,
+                "wordsAdded": v.words_added,
+                "todosDone": v.todos_done
+            })
+        })
+        .collect();
+    let payload = json!({ "epochDay": epoch, "rows": rows });
+    if let Some(dir) = daily_path(app).parent() {
+        let _ = fs::create_dir_all(dir);
+    }
+    let _ = fs::write(daily_path(app), serde_json::to_string_pretty(&payload).unwrap_or_default());
+}
+/// 净额制记账（对齐 main.js recordDaily / recordTodoToggle）：状态跃迁才计 todos_done
+fn record_daily(app: &AppHandle, library_id: &str, patch: &DailyRec) {
+    let (mut daily, mut epoch) = load_daily(app);
+    let day = day_iso_today();
+    if epoch.is_none() {
+        epoch = Some(day.clone());
+    }
+    let key = (day.clone(), library_id.to_string());
+    let e = daily.entry(key).or_default();
+    e.docs_opened += patch.docs_opened;
+    e.docs_saved += patch.docs_saved;
+    e.words_added += patch.words_added;
+    e.todos_done += patch.todos_done;
+    save_daily(app, &daily, &epoch);
+}
+
+// ---------- 四个 stats 通道（对齐 main.js statsShell 的「库解析 + 降级 + 错误收敛」）----------
+fn stats_dispatch(app: &AppHandle, args: &[Value], f: impl Fn(&StatsIndex, &Value) -> Value) -> Value {
+    let a = args.get(0).cloned().unwrap_or(Value::Null);
+    let idx = match build_stats_index(app, &a) {
+        Ok(x) => x,
+        Err(e) => return json!({ "ok": false, "error": e }),
+    };
+    let out = f(&idx, &a);
+    // 注入 ok:true（聚合函数内部不保证，降级路径已早返）
+    let mut v = out;
+    if v.get("ok").is_none() {
+        v["ok"] = json!(true);
+    }
+    v
+}
+
+#[tauri::command]
+pub fn stats_words_series(app: AppHandle, args: Vec<Value>) -> Value {
+    stats_dispatch(&app, &args, |idx, a| {
+        bucket_documents(&idx.docs, &idx.docs.first().map(|d| d.library_id.clone()), a)
+    })
+}
+#[tauri::command]
+pub fn stats_source_dist(app: AppHandle, args: Vec<Value>) -> Value {
+    stats_dispatch(&app, &args, |idx, a| {
+        distribute(&idx.docs, &idx.todos, &idx.docs.first().map(|d| d.library_id.clone()), a)
+    })
+}
+#[tauri::command]
+pub fn stats_todo_rate(app: AppHandle, args: Vec<Value>) -> Value {
+    stats_dispatch(&app, &args, |idx, a| {
+        todo_stats(
+            &idx.docs,
+            &idx.todos,
+            &idx.daily,
+            &idx.docs.first().map(|d| d.library_id.clone()),
+            a,
+        )
+    })
+}
+#[tauri::command]
+pub fn stats_overview(app: AppHandle, args: Vec<Value>) -> Value {
+    let a = args.get(0).cloned().unwrap_or(Value::Null);
+    let idx = match build_stats_index(&app, &a) {
+        Ok(x) => x,
+        Err(e) => return json!({ "ok": false, "error": e }),
+    };
+    // overview 当前聚焦 todo 档（最常用）+ 各类型总量摘要；后续可扩 diary/note/meeting 子图
+    let todo = todo_stats(
+        &idx.docs,
+        &idx.todos,
+        &idx.daily,
+        &idx.docs.first().map(|d| d.library_id.clone()),
+        &a,
+    );
+    let mut summaries = serde_json::Map::new();
+    summaries.insert("todo".to_string(), todo.get("kpi").cloned().unwrap_or(Value::Null));
+    let mut charts = serde_json::Map::new();
+    charts.insert("todoRate".to_string(), todo);
+    json!({ "ok": true, "summaries": Value::Object(summaries), "charts": Value::Object(charts), "meta": { "source": "rust-derived-index" } })
+}
+
+// 让 lib_id 真正生效：四个通道用 docs[0].library_id 作过滤，等价于「按当前活动库」——
+// 因为 build_stats_index 已按 a.libraryId / 活动库扫描，docs 全部来自同一库。
+
+// =====================================================================
+// 文档版本快照（替代 history:*；纯文件 IO，零外部依赖，数据模型对齐 history/index.js）
+//   存储布局：<app_data_dir>/snapshots/<libraryId>/<encodeURIComponent(rel)>/<id>.md
+//   元数据全从 statSync 派生（不建 index.json）；id=本地时间 YYYYMMDD-HHmmss-SSS（-n 退避）
+//   越界拦截由 validate_rel_history 在编码之前完成（snap_dir_name 只负责生成安全目录名）
+// =====================================================================
+const SNAP_MAX_BYTES: u64 = 2 * 1024 * 1024; // 单文件 > 2MB 不打快照（静默跳过）
+const SNAP_KEEP_MAX: usize = 50; // 每篇最多保留 50 个快照
+
+/// 快照目录名 = encodeURIComponent(rel) 整体编成一个目录名（天然无路径分隔符）。
+fn snap_dir_name(rel: &str) -> String {
+    let mut out = String::with_capacity(rel.len() * 3);
+    for &b in rel.as_bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')' => {
+                out.push(b as char);
+            }
+            _ => out.push_str(&format!("%{:02X}", b)),
+        }
+    }
+    out
+}
+
+/// rel 合法性（纯字符串判定）：拒绝 空/含 NUL/以 / 或 \ 开头/盘符(C:)/任一段 === '..'。
+/// 判据是「按 / 与 \ 切段后任一段 === '..'」，不是子串匹配（否则 a..b.md 合法名被误伤）。
+fn validate_rel_history(rel: &str) -> Option<String> {
+    let s = rel.trim();
+    if s.is_empty() || s.contains('\0') {
+        return None;
+    }
+    let b = s.as_bytes();
+    if b[0] == b'/' || b[0] == b'\\' {
+        return None;
+    }
+    if s.len() >= 2 && b[1] == b':' {
+        return None; // Windows 盘符
+    }
+    if s.split(['/', '\\']).any(|seg| seg == "..") {
+        return None;
+    }
+    Some(s.to_string())
+}
+
+/// 本地时间 id：YYYYMMDD-HHmmss-SSS（毫秒补 3 位；n>1 时追加 -n）。
+fn snap_id(d: chrono::DateTime<Local>, n: u32) -> String {
+    let date = d.date_naive();
+    let time = d.time();
+    let base = format!(
+        "{:04}{:02}{:02}-{:02}{:02}{:02}-{:03}",
+        date.year(),
+        date.month(),
+        date.day(),
+        time.hour(),
+        time.minute(),
+        time.second(),
+        time.nanosecond() / 1_000_000
+    );
+    if n > 1 {
+        format!("{}-{}", base, n)
+    } else {
+        base
+    }
+}
+
+/// 快照 id 合法性：^[0-9]{8}-[0-9]{6}-[0-9]{3}(-[0-9]+)?$
+fn is_valid_snap_id(id: &str) -> bool {
+    let b = id.as_bytes();
+    if b.len() < 19 {
+        return false;
+    }
+    for i in 0..19 {
+        if i == 8 || i == 15 {
+            if b[i] != b'-' {
+                return false;
+            }
+        } else if !b[i].is_ascii_digit() {
+            return false;
+        }
+    }
+    if b.len() == 19 {
+        return true;
+    }
+    // 后缀必须是 '-' + 至少一位数字（"-" 后无数字不算合法，对齐正则 (-[0-9]+)?）
+    if b[19] != b'-' || b.len() < 21 {
+        return false;
+    }
+    b[20..].iter().all(|c| c.is_ascii_digit())
+}
+
+/// 时间序比较：前 19 位为本地时间戳，相同则比 -n 后缀（数值）→ 裁剪/排序按时间序稳定。
+fn compare_snap_id(a: &str, b: &str) -> std::cmp::Ordering {
+    let ba = &a[..19.min(a.len())];
+    let bb = &b[..19.min(b.len())];
+    if ba != bb {
+        return ba.cmp(bb);
+    }
+    let na: u32 = if a.len() > 19 { a[20..].parse().unwrap_or(1) } else { 1 };
+    let nb: u32 = if b.len() > 19 { b[20..].parse().unwrap_or(1) } else { 1 };
+    na.cmp(&nb)
+}
+
+/// 快照目录绝对路径；libraryId 含分隔符/为 '..' 或 rel 非法 → None（越界拦截在此完成）。
+fn snap_dir_of(user_data_dir: &Path, library_id: &str, rel: &str) -> Option<PathBuf> {
+    if library_id.is_empty() || library_id.contains('\\') || library_id.contains('/') || library_id == ".." {
+        return None;
+    }
+    let v = validate_rel_history(rel)?;
+    Some(user_data_dir.join("snapshots").join(library_id).join(snap_dir_name(&v)))
+}
+
+fn ts_millis(m: &fs::Metadata) -> i64 {
+    m.modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+/// 列快照（纯 statSync 派生；倒序 = 新→旧）。
+fn list_snap_items(dir: &Path) -> Vec<(String, i64, u64)> {
+    let mut items = Vec::new();
+    let entries = match fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(_) => return items,
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !name.ends_with(".md") {
+            continue;
+        }
+        let id = name[..name.len() - 3].to_string();
+        if !is_valid_snap_id(&id) {
+            continue;
+        }
+        match entry.metadata() {
+            Ok(m) if m.is_file() => items.push((id, ts_millis(&m), m.len())),
+            _ => {}
+        }
+    }
+    items.sort_by(|a, b| compare_snap_id(&b.0, &a.0)); // 新→旧
+    items
+}
+
+/// 裁剪：仅保留最新 SNAP_KEEP_MAX 个（按 id 时间序从最旧删）；删除失败不阻断（best-effort）。
+fn trim_snap_items(dir: &Path) {
+    let items = list_snap_items(dir); // 新→旧
+    for item in items.into_iter().skip(SNAP_KEEP_MAX) {
+        let _ = fs::remove_file(dir.join(format!("{}.md", item.0)));
+    }
+}
+
+/// 写一个快照；返回 (id, dedup, skipped_too_large)。
+///   · > SNAP_MAX_BYTES → 静默跳过（不落盘）
+///   · 最新快照逐字节相同 → 复用既有 id（不新建）
+fn write_snapshot(user_data_dir: &Path, library_id: &str, rel: &str, text: &str) -> (String, bool, bool) {
+    let bytes = text.len() as u64;
+    if bytes > SNAP_MAX_BYTES {
+        return (String::new(), false, true);
+    }
+    let dir = match snap_dir_of(user_data_dir, library_id, rel) {
+        Some(d) => d,
+        None => return (String::new(), false, true),
+    };
+    let _ = fs::create_dir_all(&dir);
+    trim_snap_items(&dir); // 先自愈超限
+    let latest = list_snap_items(&dir).first().map(|x| x.0.clone());
+    if let Some(latest_id) = latest {
+        if let Ok(prev) = fs::read_to_string(dir.join(format!("{}.md", latest_id))) {
+            if prev == text {
+                return (latest_id, true, false);
+            }
+        }
+    }
+    let now = Local::now();
+    let base = snap_id(now, 1);
+    let mut id = base.clone();
+    let mut n: u32 = 1;
+    while dir.join(format!("{}.md", id)).exists() {
+        n += 1;
+        id = format!("{}-{}", base, n);
+    }
+    let _ = fs::write(dir.join(format!("{}.md", id)), text);
+    trim_snap_items(&dir); // 新增后可能 51 → 再裁一次
+    (id, false, false)
+}
+
+/// 自动快照当前磁盘内容（best-effort，绝不打断保存）；覆盖写且内容有变时由 file_write 调用。
+fn auto_snapshot(app: &AppHandle, library_id: &str, rel: &str, old_text: &str) {
+    if library_id.is_empty() || rel.is_empty() {
+        return;
+    }
+    let udd = app_data_dir(app);
+    let _ = write_snapshot(&udd, library_id, rel, old_text);
+}
+
+fn app_data_dir(app: &AppHandle) -> PathBuf {
+    app.path().app_data_dir().unwrap_or_default()
+}
+
+fn count_words(text: &str) -> usize {
+    text.chars().filter(|c| !c.is_whitespace()).count()
+}
+
+// ==================== history:list ====================
+#[tauri::command]
+pub fn history_list(app: AppHandle, args: Vec<Value>) -> Value {
+    let library_id = args.get(0).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let rel = args.get(1).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let v = match validate_rel_history(&rel) {
+        Some(s) => s,
+        None => return json!({ "ok": false, "code": 1001, "message": "rel 不合法" }),
+    };
+    if find_lib(&app, &library_id).is_none() {
+        return json!({ "ok": false, "code": 1003, "message": "文档库不存在" });
+    }
+    let udd = app_data_dir(&app);
+    let dir = match snap_dir_of(&udd, &library_id, &v) {
+        Some(d) => d,
+        None => return json!({ "ok": false, "code": 1006, "message": "路径越界，已拒绝" }),
+    };
+    let items: Vec<Value> = list_snap_items(&dir)
+        .into_iter()
+        .take(SNAP_KEEP_MAX)
+        .map(|(id, ts, bytes)| json!({ "id": id, "ts": ts, "bytes": bytes }))
+        .collect();
+    json!({ "ok": true, "code": 0, "message": "成功", "data": { "rel": v, "items": items } })
+}
+
+// ==================== history:read ====================
+#[tauri::command]
+pub fn history_read(app: AppHandle, args: Vec<Value>) -> Value {
+    let library_id = args.get(0).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let rel = args.get(1).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let id = args.get(2).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let v = match validate_rel_history(&rel) {
+        Some(s) => s,
+        None => return json!({ "ok": false, "code": 1001, "message": "rel 不合法" }),
+    };
+    if find_lib(&app, &library_id).is_none() {
+        return json!({ "ok": false, "code": 1003, "message": "文档库不存在" });
+    }
+    if !is_valid_snap_id(&id) {
+        return json!({ "ok": false, "code": 1001, "message": "快照 id 不合法" });
+    }
+    let udd = app_data_dir(&app);
+    let dir = match snap_dir_of(&udd, &library_id, &v) {
+        Some(d) => d,
+        None => return json!({ "ok": false, "code": 1006, "message": "路径越界，已拒绝" }),
+    };
+    let file = dir.join(format!("{}.md", id));
+    if !file.is_file() {
+        return json!({ "ok": false, "code": 4003, "message": "该版本不存在" });
+    }
+    let text = match fs::read_to_string(&file) {
+        Ok(t) => t,
+        Err(_) => return json!({ "ok": false, "code": 1003, "message": "版本读取失败" }),
+    };
+    json!({ "ok": true, "code": 0, "message": "成功", "data": { "id": id, "text": text, "bytes": text.len() as u64, "words": count_words(&text) } })
+}
+
+// ==================== history:restore ====================
+// 顺序（门禁断言点）：先把「当前磁盘内容」打一次快照（保证回滚本身可撤），再写回该版本。
+#[tauri::command]
+pub fn history_restore(app: AppHandle, args: Vec<Value>) -> Value {
+    let library_id = args.get(0).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let rel = args.get(1).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let id = args.get(2).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let v = match validate_rel_history(&rel) {
+        Some(s) => s,
+        None => return json!({ "ok": false, "code": 1001, "message": "rel 不合法" }),
+    };
+    let lib = match find_lib(&app, &library_id) {
+        Some(l) => l,
+        None => return json!({ "ok": false, "code": 1003, "message": "文档库不存在" }),
+    };
+    let lib_path = match lib_path_of(&lib) {
+        Some(p) => p,
+        None => return json!({ "ok": false, "code": 1003, "message": "文档库不存在" }),
+    };
+    let abs = match safe_join(&lib_path, &v) {
+        Ok(p) => p,
+        Err(_) => return json!({ "ok": false, "code": 1006, "message": "路径越界，已拒绝" }),
+    };
+    if !is_valid_snap_id(&id) {
+        return json!({ "ok": false, "code": 1001, "message": "快照 id 不合法" });
+    }
+    let udd = app_data_dir(&app);
+    let dir = match snap_dir_of(&udd, &library_id, &v) {
+        Some(d) => d,
+        None => return json!({ "ok": false, "code": 1006, "message": "路径越界，已拒绝" }),
+    };
+    let file = dir.join(format!("{}.md", id));
+    if !file.is_file() {
+        return json!({ "ok": false, "code": 4003, "message": "该版本不存在" });
+    }
+    let text = match fs::read_to_string(&file) {
+        Ok(t) => t,
+        Err(_) => return json!({ "ok": false, "code": 1003, "message": "版本读取失败" }),
+    };
+    // (1) 先快照当前磁盘内容（回滚可撤；失败不阻断本次回滚）
+    if abs.is_file() {
+        if let Ok(old) = fs::read_to_string(&abs) {
+            let _ = write_snapshot(&udd, &library_id, &v, &old);
+        }
+    }
+    // (2) 再写回该版本
+    if let Some(parent) = abs.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if fs::write(&abs, &text).is_err() {
+        return json!({ "ok": false, "code": 1003, "message": "文档写入失败" });
+    }
+    let mtime = fs::metadata(&abs)
+        .ok()
+        .and_then(|m| m.modified().ok())
+        .map(|t| t.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as f64).unwrap_or(0.0))
+        .unwrap_or(0.0);
+    json!({ "ok": true, "code": 0, "message": "成功", "data": { "mtime": mtime, "bytes": text.len() as u64 } })
+}
+
+// ==================== history:snapshot（手动） ====================
+#[tauri::command]
+pub fn history_snapshot(app: AppHandle, args: Vec<Value>) -> Value {
+    let library_id = args.get(0).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let rel = args.get(1).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let v = match validate_rel_history(&rel) {
+        Some(s) => s,
+        None => return json!({ "ok": false, "code": 1001, "message": "rel 不合法" }),
+    };
+    let lib = match find_lib(&app, &library_id) {
+        Some(l) => l,
+        None => return json!({ "ok": false, "code": 1003, "message": "文档库不存在" }),
+    };
+    let lib_path = match lib_path_of(&lib) {
+        Some(p) => p,
+        None => return json!({ "ok": false, "code": 1003, "message": "文档库不存在" }),
+    };
+    let abs = match safe_join(&lib_path, &v) {
+        Ok(p) => p,
+        Err(_) => return json!({ "ok": false, "code": 1006, "message": "路径越界，已拒绝" }),
+    };
+    if !abs.is_file() {
+        return json!({ "ok": false, "code": 4003, "message": "文档不存在" });
+    }
+    let text = match fs::read_to_string(&abs) {
+        Ok(t) => t,
+        Err(_) => return json!({ "ok": false, "code": 1003, "message": "文档读取失败" }),
+    };
+    let udd = app_data_dir(&app);
+    let (id, _dedup, skipped) = write_snapshot(&udd, &library_id, &v, &text);
+    if skipped {
+        return json!({ "ok": false, "code": 1001, "message": "文档过大，未创建快照" });
+    }
+    json!({ "ok": true, "code": 0, "message": "成功", "data": { "id": id } })
+}
+
+#[cfg(test)]
+mod stats_tests {
+    use super::*;
+    fn mk_doc(id: &str, day: &str, dtype: &str, words: u32, lib: &str) -> DocRec {
+        DocRec {
+            library_id: lib.to_string(),
+            rel: format!("{}/{}", id, day),
+            dir_rel: String::new(),
+            name: format!("{}.md", day),
+            title: id.to_string(),
+            doc_date: Some(day.to_string()),
+            fallback_day: day.to_string(),
+            author: String::new(),
+            book_title: String::new(),
+            doc_type: dtype.to_string(),
+            word_count: words,
+            tags: vec![],
+            people: vec![],
+        }
+    }
+    fn mk_todo(done: bool, due: Option<&str>) -> TodoRec {
+        TodoRec {
+            doc_idx: 0,
+            line_no: 1,
+            text: "x".to_string(),
+            done,
+            due_date: due.map(|s| s.to_string()),
+            scope: "body".to_string(),
+        }
+    }
+    #[test]
+    fn test_bucket_day() {
+        let docs = vec![
+            mk_doc("a", "2026-01-01", "日记", 100, "lib-1"),
+            mk_doc("b", "2026-01-02", "日记", 50, "lib-1"),
+            mk_doc("c", "2026-02-01", "摘抄笔记", 200, "lib-1"),
+        ];
+        let a = json!({ "dim": "day", "from": "2026-01-01", "to": "2026-01-31", "docType": "diary" });
+        let lib = Some("lib-1".to_string());
+        let r = bucket_documents(&docs, &lib, &a);
+        assert_eq!(r["totals"]["docs"].as_i64().unwrap(), 2);
+        assert_eq!(r["totals"]["words"].as_i64().unwrap(), 150);
+        // 桶补 0：1 月应有 31 天
+        assert_eq!(r["xAxis"].as_array().unwrap().len(), 31);
+    }
+    #[test]
+    fn test_bucket_month() {
+        let docs = vec![mk_doc("a", "2026-01-15", "日记", 10, "lib-1"), mk_doc("b", "2026-03-15", "日记", 20, "lib-1")];
+        let a = json!({ "dim": "month", "from": "2026-01-01", "to": "2026-03-31" });
+        let r = bucket_documents(&docs, &Some("lib-1".to_string()), &a);
+        assert_eq!(r["xAxis"].as_array().unwrap().len(), 3);
+        assert_eq!(r["totals"]["docs"].as_i64().unwrap(), 2);
+    }
+    #[test]
+    fn test_distribute_type() {
+        let docs = vec![
+            mk_doc("a", "2026-01-01", "日记", 10, "lib-1"),
+            mk_doc("b", "2026-01-02", "摘抄笔记", 10, "lib-1"),
+            mk_doc("c", "2026-01-03", "摘抄笔记", 10, "lib-1"),
+        ];
+        let a = json!({ "by": "type" });
+        let r = distribute(&docs, &[], &Some("lib-1".to_string()), &a);
+        let pairs = r["pairs"].as_array().unwrap();
+        let note = pairs.iter().find(|p| p["name"].as_str() == Some("摘抄笔记")).unwrap();
+        assert_eq!(note["value"].as_i64().unwrap(), 2);
+        let diary = pairs.iter().find(|p| p["name"].as_str() == Some("日记")).unwrap();
+        assert_eq!(diary["value"].as_i64().unwrap(), 1);
+    }
+    #[test]
+    fn test_todo_stats_kpi() {
+        let docs = vec![mk_doc("a", "2026-01-01", "待办事项", 10, "lib-1")];
+        let todos = vec![mk_todo(true, None), mk_todo(false, None), mk_todo(false, Some("2020-01-01"))];
+        let mut daily = HashMap::new();
+        daily.insert(("2026-01-01".to_string(), "lib-1".to_string()), DailyRec { todos_done: 5, ..Default::default() });
+        let a = json!({ "from": "2026-01-01", "to": "2026-01-03" });
+        let r = todo_stats(&docs, &todos, &daily, &Some("lib-1".to_string()), &a);
+        assert_eq!(r["kpi"]["total"].as_i64().unwrap(), 3);
+        assert_eq!(r["kpi"]["done"].as_i64().unwrap(), 1);
+        assert_eq!(r["kpi"]["overdue"].as_i64().unwrap(), 1);
+        assert_eq!(r["kpi"]["rate"].as_f64().unwrap(), 1.0 / 3.0);
+        // 累计趋势：起始日 2026-01-01，todos_done=5
+        assert_eq!(r["series"][1]["data"][0].as_i64().unwrap(), 5);
+    }
+    #[test]
+    fn test_iso_week() {
+        // 2026-01-01 是周四 → 其 ISO 周应含该周四，归 2026 年
+        assert_eq!(iso_week("2026-01-01").unwrap(), "2026-W01");
+    }
+}
+
+#[cfg(test)]
+mod history_tests {
+    use super::*;
+    use std::fs;
+
+    fn tmp_root(tag: &str) -> PathBuf {
+        let p = std::env::temp_dir().join(format!("glean_hist_{}_{}", tag, std::process::id()));
+        let _ = fs::remove_dir_all(&p);
+        let _ = fs::create_dir_all(&p);
+        p
+    }
+
+    #[test]
+    fn test_validate_rel_history() {
+        assert!(validate_rel_history("a/b.md").is_some());
+        assert!(validate_rel_history("note/2026.md").is_some());
+        assert!(validate_rel_history("a..b.md").is_some()); // 合法文件名（非 '..' 段）
+        assert!(validate_rel_history("").is_none());
+        assert!(validate_rel_history("  ").is_none());
+        assert!(validate_rel_history("/abs").is_none());
+        assert!(validate_rel_history("\\abs").is_none());
+        assert!(validate_rel_history("C:/x").is_none());
+        assert!(validate_rel_history("a/../b").is_none());
+        assert!(validate_rel_history("..").is_none());
+    }
+
+    #[test]
+    fn test_snap_dir_name() {
+        assert_eq!(snap_dir_name("a/b.md"), "a%2Fb.md");
+        assert_eq!(snap_dir_name("笔记/2026.md"), "%E7%AC%94%E8%AE%B0%2F2026.md");
+        assert_eq!(snap_dir_name("a-b_c.d"), "a-b_c.d");
+        // 反斜杠也被编码（天然无路径分隔符）
+        assert_eq!(snap_dir_name("a\\b.md"), "a%5Cb.md");
+    }
+
+    #[test]
+    fn test_is_valid_snap_id() {
+        assert!(is_valid_snap_id("20260101-120000-000"));
+        assert!(is_valid_snap_id("20260101-120000-000-2"));
+        assert!(is_valid_snap_id("20260101-120000-000-12"));
+        assert!(!is_valid_snap_id("x"));
+        assert!(!is_valid_snap_id("20260101-120000-00")); // 毫秒只 2 位
+        assert!(!is_valid_snap_id("20260101-120000-000-")); // 尾横杠无数字
+        assert!(!is_valid_snap_id("20260101_120000_000")); // 分隔符错
+    }
+
+    #[test]
+    fn test_compare_snap_id() {
+        use std::cmp::Ordering;
+        assert_eq!(compare_snap_id("20260101-120000-000", "20260101-120000-001"), Ordering::Less);
+        assert_eq!(compare_snap_id("20260101-120000-000", "20260101-120000-000-2"), Ordering::Less);
+        assert_eq!(compare_snap_id("20260102-000000-000", "20260101-120000-000"), Ordering::Greater);
+        assert_eq!(compare_snap_id("20260101-120000-000", "20260101-120000-000"), Ordering::Equal);
+    }
+
+    #[test]
+    fn test_write_list_dedup_trim() {
+        let tmp = tmp_root("wl");
+        // 首次写
+        let (id1, dedup1, skip1) = write_snapshot(&tmp, "lib1", "note/a.md", "hello");
+        assert!(!skip1 && !dedup1 && !id1.is_empty());
+        assert!(is_valid_snap_id(&id1));
+        // 同内容 → 去重复用
+        let (id2, dedup2, _) = write_snapshot(&tmp, "lib1", "note/a.md", "hello");
+        assert!(dedup2);
+        assert_eq!(id1, id2);
+        // 不同内容 → 新 id
+        let (id3, dedup3, _) = write_snapshot(&tmp, "lib1", "note/a.md", "world");
+        assert!(!dedup3 && id3 != id1);
+        let dir = snap_dir_of(&tmp, "lib1", "note/a.md").unwrap();
+        let items = list_snap_items(&dir);
+        assert_eq!(items.len(), 2); // hello 去重只留 1 + world 1
+        // 倒序：最新在前
+        assert_eq!(items[0].0, id3);
+
+        // 裁剪：写 60 个不同内容 → 保留 50
+        let tmp2 = tmp_root("trim");
+        for i in 0..60 {
+            let _ = write_snapshot(&tmp2, "lib2", "x.md", &format!("v{}", i));
+        }
+        let dir2 = snap_dir_of(&tmp2, "lib2", "x.md").unwrap();
+        assert_eq!(list_snap_items(&dir2).len(), SNAP_KEEP_MAX);
+        let _ = fs::remove_dir_all(&tmp);
+        let _ = fs::remove_dir_all(&tmp2);
+    }
+
+    #[test]
+    fn test_too_large_skipped() {
+        let tmp = tmp_root("big");
+        let big = "x".repeat((SNAP_MAX_BYTES + 1) as usize);
+        let (_id, _dedup, skipped) = write_snapshot(&tmp, "lib1", "big.md", &big);
+        assert!(skipped);
+        let dir = snap_dir_of(&tmp, "lib1", "big.md").unwrap();
+        assert!(!dir.exists() || list_snap_items(&dir).is_empty());
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_bad_library_id_rejected() {
+        let tmp = tmp_root("lib");
+        // libraryId 含分隔符 / 为 '..' → None（越界拦截）
+        assert!(snap_dir_of(&tmp, "a/b", "x.md").is_none());
+        assert!(snap_dir_of(&tmp, "..", "x.md").is_none());
+        assert!(snap_dir_of(&tmp, "", "x.md").is_none());
+        assert!(snap_dir_of(&tmp, "ok", "x.md").is_some());
+    }
 }

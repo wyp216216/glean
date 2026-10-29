@@ -21,13 +21,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 regex = "1"
 base64 = "0.22"
-# 生产形态 DB 层：rusqlite（需 C 工具链：MSVC cl.exe/link.exe 或 MinGW gcc）。
-# 默认关闭（纯 Rust 可编译）；启用真实 SQLite 用 `cargo check/build --features real-db`。
-rusqlite = { version = "0.32", features = ["bundled"], optional = true }
-
-[features]
-default = []
-real-db = ["rusqlite"]
+# 统计：纯 Rust 派生索引（不依赖 SQLite/C 编译器）；chrono 取本地自然日。
+chrono = "0.4"
 
 [profile.release]
 # 与 Electron 便携版体积对比时，release 产物即最终二进制。

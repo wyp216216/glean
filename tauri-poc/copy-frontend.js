@@ -28,6 +28,10 @@ for (const f of STATIC) {
   fs.copyFileSync(path.join(SRC, f), path.join(DST, f));
 }
 
+// 1.1) bridge.js：Tauri 专用桥接层（真源在 tauri-poc/bridge.js，不来自 Electron 工程 SRC）。
+//      放在 tauri-poc 根目录纳入版本库；此处拷入生成目录 frontend/（frontend/ 整体 gitignore）。
+fs.copyFileSync(path.join(__dirname, 'bridge.js'), path.join(DST, 'bridge.js'));
+
 // 2) 目录
 for (const d of DIRS) {
   cpDir(path.join(SRC, d), path.join(DST, d));

@@ -48,11 +48,16 @@ pub fn run() {
             commands::open_path,
             commands::open_external,
             commands::pick_directory,
-            // 统计聚合（feature real-db 下实装 rusqlite）
+            // 统计聚合（纯 Rust 派生索引）
             commands::stats_words_series,
             commands::stats_source_dist,
             commands::stats_todo_rate,
             commands::stats_overview,
+            // 文档版本快照（纯文件 IO，零外部依赖；替代 history:*）
+            commands::history_list,
+            commands::history_read,
+            commands::history_restore,
+            commands::history_snapshot,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Glean Tauri PoC");
