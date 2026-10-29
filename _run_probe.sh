@@ -76,8 +76,41 @@ RC=$?
 echo "===== $PROBE rc=$RC ====="
 tail -60 "$PROBE_OUT" 2>/dev/null
 
-# 3) 回收：只杀本批启动的 electron 进程树（★ 绝不 taskkill /F /IM electron.exe）
+# 3) 回收 —— 先礼后兵。
+#   先礼：走 CDP 的 Browser.close，让 app 自己干净退出（连带渲染/GPU 子进程）。
+#     ★ 为什么不能只靠 taskkill：`$APP_PID` 取的是 `env ... exe &` 的 PID，和 electron 真实主进程
+#       未必一致 —— 实测多次静默失手，留下的 app 仍占着 --remote-debugging-port 与 --user-data-dir，
+#       下一次探针就**连到上一次的实例**，读到旧 settings（2026-10-29 v351 探针连栽两次：
+#       一次报「profile 未隔离 n=1」、一次报「库数不为 0」）。
+#   后兵：taskkill //F //T //PID 兜底（只杀本批进程树，绝不 taskkill /F /IM electron.exe）。
+node -e "
+const http = require('http');
+http.get('http://127.0.0.1:' + process.argv[1] + '/json/version', (r) => {
+  let d = '';
+  r.on('data', (c) => (d += c));
+  r.on('end', () => {
+    let v = null; try { v = JSON.parse(d); } catch (_) { process.exit(0); }
+    if (!v || !v.webSocketDebuggerUrl) process.exit(0);
+    const ws = new WebSocket(v.webSocketDebuggerUrl);
+    ws.addEventListener('open', () => {
+      ws.send(JSON.stringify({ id: 1, method: 'Browser.close' }));
+      setTimeout(() => process.exit(0), 900);
+    });
+    ws.addEventListener('error', () => process.exit(0));
+    setTimeout(() => process.exit(0), 4000);
+  });
+}).on('error', () => process.exit(0));
+" "$PORT" 2>/dev/null
+sleep 1
 taskkill //F //T //PID "$APP_PID" >/dev/null 2>&1
-rm -rf "$PROFILE" 2>/dev/null
+# 3b) 删 profile：删不掉 = 还有进程占着 → 重试并如实告警（不再静默吞掉，否则下一次探针会连到僵尸实例）
+for _i in 1 2 3 4 5; do
+  rm -rf "$PROFILE" 2>/dev/null
+  [ -d "$PROFILE" ] || break
+  sleep 0.6
+done
+if [ -d "$PROFILE" ]; then
+  echo "[warn] profile 未删干净（疑似仍有残留进程）：$PROFILE" >&2
+fi
 
 exit $RC

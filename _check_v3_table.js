@@ -383,6 +383,24 @@ section('D. 零新通道（handle 33 / 无新桥）+ UI 写明「仅处理第一
     'D7 ★★ 写回正文后显式 markDirty()（程序化写入被 cmSilent 抑制了 change 桥，不标脏 = 用户以为改了其实没保存）');
 }
 
+// ---------- E. 单元格硬换行（<br>）支持（放开原「禁硬换行」设计取舍）----------
+section('E. 单元格硬换行 <br> 支持（序列化 ↔ 渲染 ↔ 编辑输入闭环）');
+{
+  const WY = readSrc('wysiwyg.js');
+  // E1 序列化：cellText 把单元格内 <br> 输出为 <br>（GFM 单元格换行载体；marked 渲染侧原样保留）
+  ok(/n\.tagName\s*===\s*['"]BR['"]/.test(WY) && /out\s*\+=\s*['"]<br>['"]/.test(WY),
+    'E1 ★ cellText 把单元格内 <br> 序列化为 <br>（不再是吞掉的纯文本拼接）',
+    (/n\.tagName\s*===\s*['"]BR['"]/.test(WY) && /out\s*\+=\s*['"]<br>['"]/.test(WY)) ? 'ok' : '缺 BR 分支');
+  // E2 渲染侧：主进程 marked.parse(raw, { breaks:false, gfm:true }) 在 GFM 表格单元格内透传内联 <br>
+  ok(/breaks:\s*false,\s*gfm:\s*true/.test(MAIN),
+    'E2 主进程渲染约定 breaks:false, gfm:true（内联 <br> 透传，单元格硬换行可还原）');
+  // E3 编辑输入：Shift+Enter 由「压平」改为「插入 <br>」—— flattenCell 已退役、tableCellInsertBr 接管
+  ok(!/\bflattenCell\b/.test(R),
+    'E3 ★ flattenCell 已退役（原「压平=禁硬换行」实现彻底移除，不留 dead code）');
+  ok(/k\s*===\s*'Enter'\s*&&\s*e\.shiftKey\)\s*\{\s*e\.preventDefault\(\);\s*tableCellInsertBr\(cell\)/.test(R),
+    'E4 ★ 单元格 keydown：Shift+Enter 调 tableCellInsertBr 插入 <br>（不再移焦/压平）', 'handler ok');
+}
+
 // ---------- 收尾 ----------
 console.log('\n============================================');
 console.log('TOTAL pass=' + pass + ' fail=' + fail);

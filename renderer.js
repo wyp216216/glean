@@ -2886,7 +2886,7 @@ function confirmModal(title, message, cb) {
 let exTidy = false;                 // #23 整理模式
 const exSelIds = new Set();         // 整理模式选中的摘录 id
 const exFilter = { q: '', tag: '', collId: null, fromDay: '', toDay: '' };
-const EX_REVIEW_N = 3;              // #28 每日回顾条数
+// #28 每日回顾条数常量随 v3.5.1「忆」上线退役（批次大小改由 RECALL_BATCH 承担，单一真源）
 
 // —— #19 划词摘录（全产品共用一条采集链路：日记 #39 / 文档右键同走本函数）——
 async function addSelectionToExcerpt() {
@@ -3002,9 +3002,10 @@ function renderExcerptStore() {
   const btnReview = document.createElement('button');
   btnReview.type = 'button';
   btnReview.className = 'ex-tool-btn';
-  btnReview.textContent = '每日回顾';
-  btnReview.title = '今天推 ' + EX_REVIEW_N + ' 条旧摘抄（同一天推同一条）';
-  btnReview.addEventListener('click', () => { openDailyReview(); });
+  // v3.5.1（建议 6）：入口名从「每日回顾」改成「忆」——它现在不只是读一遍，而是先回忆再揭示
+  btnReview.textContent = '忆';
+  btnReview.title = '忆：遮挡后半句先回忆，揭示后自评「记住了 / 没记住」，按间隔重排（每次 ' + RECALL_BATCH + ' 条）';
+  btnReview.addEventListener('click', () => { openRecallSession(); });
   tools.appendChild(btnReview);
   sec.appendChild(tools);
   // 标签 chips（前 10 个；点选筛选，再点取消）
@@ -3185,8 +3186,227 @@ function excerptCard(it) {
     });
   }));
   card.appendChild(ops);
+  /* V351_SWIPE_BEGIN */
+  // v3.5.1（建议 3）：右滑 → 加入「忆」队列；左滑 → 今天不再推。
+  //   整理模式（多选）下不接手势：那里每个点击都是勾选意图，滑动会变成误操作。
+  bindSwipe(card, {
+    ignore: () => !!exTidy,
+    onRight: () => recallEnqueue(it),
+    onLeft: () => recallSkip(it),
+  });
+  /* V351_SWIPE_END */
   return card;
 }
+
+/* V351_SWIPE_BEGIN */
+// ===== v3.5.1（建议 3）：行级方向手势（triage）=====
+// 来源：Cubox 的「滑卡批量清理」——把三态决定从「点进菜单」压缩成一个方向动作。
+// 纪律（写过一次就够，别在每处重写）：
+//   ① 只在**水平位移 > 8px 且明显大于垂直位移**时接管 → 竖滚始终可用；
+//   ② 过阈值 64px 才触发，触发后**吞掉紧随的 click**（否则滑完顺手把文档也打开了）；
+//   ③ 手势本身不做业务，只回调；撤销由调用方在自己的 toast 里给。
+function bindSwipe(node, opts) {
+  if (!node || !opts) return;
+  const TH = 64;
+  let sx = 0, sy = 0, dx = 0, active = false, moved = false;
+  const reset = () => {
+    node.classList.remove('swiping', 'sw-left', 'sw-right');
+    node.style.transform = '';
+    active = false; moved = false; dx = 0;
+  };
+  node.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    if (opts.ignore && opts.ignore(e)) return;
+    sx = e.clientX; sy = e.clientY; active = true; moved = false; dx = 0;
+  });
+  node.addEventListener('pointermove', (e) => {
+    if (!active) return;
+    dx = e.clientX - sx;
+    const dy = e.clientY - sy;
+    if (!moved) {
+      if (Math.abs(dx) < 8 || Math.abs(dx) <= Math.abs(dy)) return;
+      moved = true;
+      node.classList.add('swiping');
+    }
+    const clamped = Math.max(-96, Math.min(96, dx));
+    node.style.transform = 'translateX(' + clamped + 'px)';
+    node.classList.toggle('sw-left', clamped < 0);
+    node.classList.toggle('sw-right', clamped > 0);
+  });
+  const finish = (commit) => {
+    if (!active) return;
+    const passed = commit && Math.abs(dx) >= TH;
+    const dir = dx < 0 ? 'left' : 'right';
+    reset();
+    if (!passed) return;
+    node.dataset.swiped = '1';                       // 给下面的 click 拦截器看
+    setTimeout(() => { try { delete node.dataset.swiped; } catch (_) {} }, 0);
+    try { if (dir === 'left') opts.onLeft && opts.onLeft(); else opts.onRight && opts.onRight(); } catch (_) {}
+  };
+  node.addEventListener('pointerup', () => finish(true));
+  node.addEventListener('pointercancel', () => finish(false));
+  // 捕获阶段拦一次：滑完那一下不能同时被当点击（ex-card 的 click 会 openFile）
+  node.addEventListener('click', (e) => {
+    if (node.dataset.swiped) { e.preventDefault(); e.stopPropagation(); }
+  }, true);
+}
+/* V351_SWIPE_END */
+
+/* V351_RECALL_BEGIN */
+// ===== v3.5.1（建议 6）：「忆」——用已有摘录做主动回忆 =====
+// 对标 MarginNote 的「忆」姿态 + Readwise 的 Daily Review，但**不引入 FSRS**：
+//   五档间隔（0/1/3/7/21 天）足够覆盖个人摘录量，算法复杂度换不来体验差异。
+// 存储：settings.recallState = { [excerptId]: { box, due, last } } —— 渲染层持久化位，
+//   **不新增数据表、不新增 IPC**（摘录本体仍在 SQLite，这里只记「我记没记住」）。
+const RECALL_BATCH = 8;
+const RECALL_GAPS = [0, 1, 3, 7, 21];   // box 0..4 → 下次间隔天数
+function recallStateMap() {
+  if (!settings.recallState || typeof settings.recallState !== 'object') settings.recallState = {};
+  return settings.recallState;
+}
+function recallOf(it) {
+  const id = it && it.id != null ? String(it.id) : '';
+  if (!id) return null;
+  return recallStateMap()[id] || null;
+}
+function recallDayAdd(iso, n) {
+  const t = new Date(String(iso || '') + 'T00:00:00');
+  if (isNaN(t.getTime())) return todayISOStr();
+  t.setDate(t.getDate() + Number(n || 0));
+  const p = (x) => String(x).padStart(2, '0');
+  return t.getFullYear() + '-' + p(t.getMonth() + 1) + '-' + p(t.getDate());
+}
+/** 没进过队列的摘录 = 还没复习过 → 视为「今天到期」（新东西才会被推到眼前） */
+function recallDueOf(it) {
+  const st = recallOf(it);
+  return st && st.due ? String(st.due) : todayISOStr();
+}
+function recallWrite(it, patch) {
+  const id = it && it.id != null ? String(it.id) : '';
+  if (!id) return;
+  const map = recallStateMap();
+  const prev = map[id] || { box: 0, due: todayISOStr(), last: '' };
+  map[id] = Object.assign({}, prev, patch);
+  // 防膨胀：超过 800 条按插入顺序丢最老的（只丢记忆进度，不碰摘录本体）
+  const keys = Object.keys(map);
+  if (keys.length > 800) { for (const k of keys.slice(0, keys.length - 800)) delete map[k]; }
+  persist({ recallState: map });
+}
+function recallSchedule(it, remembered) {
+  const cur = recallOf(it);
+  const box0 = cur && Number.isFinite(Number(cur.box)) ? Number(cur.box) : 0;
+  const box = Math.max(0, Math.min(RECALL_GAPS.length - 1, remembered ? box0 + 1 : box0 - 1));
+  recallWrite(it, { box: box, due: recallDayAdd(todayISOStr(), RECALL_GAPS[box]), last: todayISOStr() });
+  return box;
+}
+/** 右滑：加入忆队列（今天就会被推到眼前） */
+function recallEnqueue(it) {
+  recallWrite(it, { box: 0, due: todayISOStr() });
+  toast('已加入「忆」· 今天就会推给你（左滑可推走）');
+}
+/** 左滑：今天不再出现（推到明天，档位不降） */
+function recallSkip(it) {
+  const st = recallOf(it);
+  recallWrite(it, { box: st ? st.box : 0, due: recallDayAdd(todayISOStr(), 1) });
+  toast('今天不再推这条（明天再说）');
+}
+/** 遮挡：保留前 45% 作为提示，其余藏起来——「看得见开头、想不起结尾」才有回忆效果 */
+function recallMask(text) {
+  const s = String(text || '').replace(/\s+/g, ' ').trim();
+  if (s.length <= 24) return { head: s, tail: '' };
+  const cut = Math.max(12, Math.floor(s.length * 0.45));
+  return { head: s.slice(0, cut), tail: s.slice(cut) };
+}
+async function openRecallSession() {
+  let res = null;
+  try { res = await window.api.excerptsList({ libraryId: activeLibId }); } catch (_) { res = null; }
+  if (!res || !res.ok) { toast('摘录加载失败：' + ((res && (res.error || res.message)) || '未知错误'), true); return; }
+  const all = (res.data && res.data.items) || [];
+  const today = todayISOStr();
+  const due = all.filter((it) => it && String(it.content || '').trim() && recallDueOf(it).localeCompare(today) <= 0);
+  due.sort((a, b) => recallDueOf(a).localeCompare(recallDueOf(b)));
+  const picks = due.slice(0, RECALL_BATCH);
+  if (!picks.length) {
+    toast(all.length ? '今天没有到期的 —— 都排到后面去了' : '还没有摘录，先划两句再来', true);
+    return;
+  }
+  const wrap = document.createElement('div');
+  wrap.className = 'recall-wrap';
+  const head = document.createElement('div');
+  head.className = 'recall-head';
+  const body = document.createElement('div');
+  body.className = 'recall-body';
+  wrap.appendChild(head);
+  wrap.appendChild(body);
+  let idx = 0, okN = 0, missed = 0;
+  const paint = () => {
+    body.textContent = '';
+    if (idx >= picks.length) {
+      head.textContent = '本轮结束';
+      const done = document.createElement('div');
+      done.className = 'recall-done';
+      done.textContent = '记住 ' + okN + ' 条 · 没记住 ' + missed + ' 条。'
+        + (missed ? '没记住的明天会再来找你。' : '这批都记住了，后面的间隔会更长。');
+      body.appendChild(done);
+      return;
+    }
+    const it = picks[idx];
+    head.textContent = '第 ' + (idx + 1) + ' / ' + picks.length + ' 条 · 先回忆，再揭示';
+    const card = document.createElement('div');
+    card.className = 'recall-card';
+    const m = recallMask(it.content);
+    const headEl = document.createElement('div');
+    headEl.className = 'recall-text';
+    headEl.textContent = m.head;
+    card.appendChild(headEl);
+    const veil = document.createElement('div');
+    veil.className = 'recall-veil';
+    veil.textContent = m.tail ? '（后半句已遮住）' : '（整条已遮住）';
+    card.appendChild(veil);
+    const tailEl = document.createElement('div');
+    tailEl.className = 'recall-text recall-tail hidden';
+    tailEl.textContent = m.tail || it.content;
+    card.appendChild(tailEl);
+    const src = excerptSourceName(it.sourceDocId);
+    if (src) {
+      const sm = document.createElement('div');
+      sm.className = 'recall-src';
+      sm.textContent = '——《' + src + '》';
+      card.appendChild(sm);
+    }
+    const ops = document.createElement('div');
+    ops.className = 'recall-ops';
+    const mk = (label, cls, fn) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'ex-tool-btn ' + (cls || '');
+      b.textContent = label;
+      b.addEventListener('click', fn);
+      return b;
+    };
+    const bShow = mk('揭示', 'primary', () => {
+      tailEl.classList.remove('hidden');
+      veil.classList.add('hidden');
+      card.classList.add('revealed');
+      bShow.disabled = true;
+    });
+    ops.appendChild(bShow);
+    ops.appendChild(mk('记住了', '', () => { okN++; recallSchedule(it, true); idx++; paint(); }));
+    ops.appendChild(mk('没记住', '', () => { missed++; recallSchedule(it, false); idx++; paint(); }));
+    card.appendChild(ops);
+    body.appendChild(card);
+  };
+  paint();
+  openModal({
+    title: '忆 · ' + today,
+    message: '',
+    body: wrap,
+    size: 'l',
+    hideOk: true,
+    cancelText: '结束',
+  });
+}
+/* V351_RECALL_END */
 
 // —— #25 一键插入当前文档（引用格式）——
 function insertExcerptToDoc(it) {
@@ -3340,40 +3560,11 @@ function pickCollection(title, onPick) {
 }
 
 // —— #28 每日回顾弹窗 ——
+// v3.5.1（建议 6）：原「每日回顾」= 同一天固定推 3 条、只能读一遍，没有「回忆」也没有进度。
+//   现升级为「忆」（openRecallSession）：遮挡 → 揭示 → 记住了/没记住 → 按间隔重排。
+//   本函数名保留为旧入口的转发（旧调用点与命令面板无需改动）；pickDailyReview 仍被日记「随机回顾」复用。
 function openDailyReview() {
-  window.api.excerptsList({ libraryId: activeLibId }).then((r) => {
-    if (!r || !r.ok) { toast('摘录加载失败：' + (r && r.error), true); return; }
-    const picks = pickDailyReview(r.data.items || [], EX_REVIEW_N);
-    if (!picks.length) { toast('还没有摘录可回顾', true); return; }
-    const wrap = document.createElement('div');
-    for (const it of picks) {
-      const card = document.createElement('div');
-      card.className = 'ex-review-card';
-      const c = document.createElement('div');
-      c.className = 'ex-content';
-      c.textContent = excerptBrief(it.content);
-      card.appendChild(c);
-      const m = document.createElement('div');
-      m.className = 'ex-meta';
-      const src = excerptSourceName(it.sourceDocId);
-      m.textContent = (src ? '——《' + src + '》' : '') + ' ' + excerptTimeLabel(it.createdAtMs);
-      card.appendChild(m);
-      if (it.sourceDocId) {
-        const go = document.createElement('button');
-        go.type = 'button';
-        go.className = 'ex-op';
-        go.textContent = '去原文';
-        go.addEventListener('click', () => {
-          closeModal();
-          if (settings.sideTab !== 'docs') { persist({ sideTab: 'docs' }); applyCollapse(); }
-          openFile(it.sourceDocId);
-        });
-        card.appendChild(go);
-      }
-      wrap.appendChild(card);
-    }
-    openModal({ title: '每日回顾 · ' + todayISOStr(), message: '同一天推同一条 —— 常回旧摘抄，才记得住。', body: wrap, size: 'm' });
-  });
+  return openRecallSession();
 }
 
 // —— #27 AI 归纳：多选摘录 → 大纲 → 新文档 ——
@@ -9772,6 +9963,15 @@ function bindOfficeDrop() {
       if (typeof p === 'string' && p) paths.push(p);
     }
     if (!paths.length) { toast('没能读取拖入文件的路径', true); return; }
+    // v3.5.1：**把一个文件拖进来 = 打开它**（这是「打开单个文件」最自然的手势）。
+    //   先拦 md/txt/pdf：命中就直接打开第一篇（多选时逐篇依次打开会让库归属弹窗叠加，故只取第一篇并提示）。
+    //   不命中再落到下面的 Office 导入链路（原逻辑一字不动）。
+    const openable = paths.filter((p) => /\.(md|markdown|txt|pdf)$/i.test(p));
+    if (openable.length) {
+      if (paths.length > 1) toast('一次只打开第一篇：' + openable[0].split(/[\\/]/).pop());
+      Promise.resolve(openExternalPath(openable[0])).catch((e) => toast('打开失败：' + (e && e.message), true));
+      return;
+    }
     const hit = paths.filter((p) => OFFICE_EXT_RE.test(p));
     if (!hit.length) { toast('只支持 .docx / .xlsx / .pptx（旧版格式请先另存为新格式）', true); return; }
     // v3.0 批 5（裁决 3）：拖到目录行 → 落该目录；空白处 → 落库根（认 data-rel，不猜）
@@ -10968,6 +11168,77 @@ async function openFile(rel, keepOverview) {
   if (aiPaneEl && aiPaneEl.classList.contains('open')) aiScopeSwitchedBubble(rel);
 }
 
+/* V351_OPEN_PATH_BEGIN */
+// ===== v3.5.1：打开「外部的一个文件」（双击 .md / 右键打开方式 / 拖到窗口上）=====
+// 设计口径：
+//   ① 库是拾穗的唯一容器 → 文件在某个库内就切库 + 按 rel 打开（走既有 openFile，不另写打开逻辑）；
+//   ② 不在任何库内 → 问一次「把它的文件夹登记为库」，**只登记不改文件**（不写骨架、不建目录）；
+//   ③ 路径比较一律「分隔符归一 + 小写」只用于**判定**，切片仍用原串（Windows 路径大小写可能和用户输入不同，
+//      用归一后的串切会切出大小写不匹配的 rel，主进程 safeJoin 之后找不到文件）。
+function normSlash(p) { return String(p || '').replace(/\\/g, '/').replace(/\/+$/, ''); }
+function libOfAbs(abs) {
+  const a = normSlash(abs);
+  const la = a.toLowerCase();
+  // ★ 库清单的真源是 `libraries`（loadLibraries() 每次刷新写这里 + activeLibId），
+  //   `settings.libraries` 只是持久化副本 —— 加库后两者**不同步**（loadLibraries 不写 settings）。
+  //   早期版本这里只读 settings.libraries，导致「刚登记的库当场认不出来」：双击库外 .md →
+  //   确认添加 → 库建好了却说「没定位到该文件」。真机探针 C5 抓到的就是这个。
+  //   口径：优先 libraries（运行时真源），为空（启动早期/极端情况）再退回 settings 副本。
+  const libs = (Array.isArray(libraries) && libraries.length)
+    ? libraries
+    : (Array.isArray(settings.libraries) ? settings.libraries : []);
+  for (const l of libs) {
+    if (!l || !l.path) continue;
+    const base = normSlash(l.path);
+    if (!base) continue;
+    if (la === base.toLowerCase()) continue;          // 文件不可能等于库根
+    if (la.indexOf(base.toLowerCase() + '/') !== 0) continue;
+    return { lib: l, rel: a.slice(base.length + 1) };
+  }
+  return null;
+}
+async function openExternalPath(abs) {
+  const p = String(abs || '');
+  if (!p) return false;
+  if (!/\.(md|markdown|txt|pdf)$/i.test(p)) { toast('只支持 .md / .markdown / .txt / .pdf', true); return false; }
+  // ① 已在某个库内
+  const hit = libOfAbs(p);
+  if (hit) {
+    if (hit.lib.id !== activeLibId) {
+      const moved = await switchLibrary(hit.lib.id);
+      if (!moved) return false;         // guardDirty 取消了（有未保存改动）
+    }
+    await openFile(hit.rel);
+    return true;
+  }
+  // ② 不在任何库内 → 问一次，只登记父目录
+  const a = normSlash(p);
+  const cut = a.lastIndexOf('/');
+  const dirAbs = cut > 0 ? a.slice(0, cut) : '';
+  const dirName = dirAbs ? dirAbs.slice(dirAbs.lastIndexOf('/') + 1) : a;
+  if (!dirAbs) { toast('无法识别该文件的所在目录', true); return false; }
+  const okAdd = await askConfirm(
+    '这篇不在文档库里',
+    '把「' + dirName + '」添加为文档库，然后打开《' + (a.slice(cut + 1)) + '》？\n只登记这个文件夹，不会改动里面的任何文件。',
+    '添加并打开'
+  );
+  if (!okAdd) return false;
+  const res = await window.api.addLibrary({ path: dirAbs });
+  if (!res || !res.ok) { toast('添加库失败：' + ((res && (res.error || res.message)) || '未知错误'), true); return false; }
+  activeLibId = res.activeId;
+  await loadLibraries();
+  currentRel = null;
+  expanded.clear();
+  await refresh();
+  autoExpandRootDirs();
+  renderTree();
+  const hit2 = libOfAbs(p);
+  if (!hit2) { toast('已添加库，但没定位到该文件：' + p, true); return false; }
+  await openFile(hit2.rel);
+  return true;
+}
+/* V351_OPEN_PATH_END */
+
 // v2.19 B8 §5.1：切文档作用域跟随气泡（AI 面板可见时）
 function aiScopeSwitchedBubble(rel) {
   try {
@@ -11761,7 +12032,9 @@ let cmdActiveIdx = 0;  // 当前选中项索引（相对过滤后列表）
 // 命令数据源：先把顶栏次级动作全部接进来（M2-b 把顶栏按钮移走后能力不丢）。
 // run 一律「判空 → 转调既有按钮/函数」，**不复制业务逻辑**；按钮缺失时静默跳过（不抛）。
 const CMD_ITEMS = [
-  { id: 'new-file',     group: '文件', label: '新建文档',           hint: 'Ctrl+N',       alias: '新建 文档 new',            run: () => { const b = el('btn-new-file'); if (b) b.click(); } },
+  { id: 'new-file',     group: '文件', label: '快速记录（先写后归）', hint: 'Ctrl+N',       alias: '新建 文档 快速 记录 捕获 capture new note', run: () => { const b = el('btn-new-file'); if (b) b.click(); } },
+  // v3.5.1（建议 2）：模板新建从 Ctrl+N 退到 Ctrl+Alt+N（原路径一条不丢，只是不再挡在捕获路径上）
+  { id: 'new-file-tpl', group: '文件', label: '模板新建…',           hint: 'Ctrl+Alt+N',   alias: '新建 模板 template 日记 摘抄 会议 周报', run: () => { newFile(currentRel ? parentDirOf(currentRel) : ''); } },
   // v3.0 批 4（REQ-2012）：Office 导入入口（与右键菜单同一函数，不复制逻辑）
   { id: 'import-office', group: '文件', label: '导入 Office 文档…', hint: '',             alias: '导入 office docx xlsx pptx word excel 幻灯片', visible: () => isOfficeEnabled(activeLibId), run: () => { importOfficeByDialog(''); } },
   // v3.0 批 5（REQ-2102~2104）：导出入口（三个格式各一条；默认项来自场景 exportFormat）
@@ -11795,6 +12068,8 @@ const CMD_ITEMS = [
   { id: 'view-note',    group: '视图', label: '摘抄笔记',           hint: '',             alias: '摘抄 笔记 note',           run: () => flushThenType('note') },
   { id: 'view-meeting', group: '视图', label: '会议周报',           hint: '',             alias: '会议 周报 meeting',        run: () => flushThenType('meeting') },
   { id: 'view-todo',    group: '视图', label: '待办事项',           hint: '',             alias: '待办 任务 todo',           run: () => flushThenType('todo') },
+  // v3.5.1（建议 6）：忆的全局入口（摘录面板里的「忆」钮同一个函数，不复制逻辑）
+  { id: 'recall',       group: '视图', label: '忆 · 摘录主动回忆',   hint: '',             alias: '忆 回顾 复习 回忆 recall review 摘录 记忆',  run: () => openRecallSession() },
   // v3.0 批 6b（T-18）：关系图入口。视图没有入口 = 建了没人能打开（与批 6a 的 outline/cardwall 同口径）
   { id: 'view-rel',     group: '视图', label: '关系图',             hint: '',             alias: '关系图 人物关系 图谱 relations graph',  run: () => flushThenView('rel') },
   // v3.0 批 6c（T-20）：写作台入口（同上：视图没有入口 = 建了没人能打开）
@@ -11851,6 +12126,38 @@ function m44InsertItems() {
 }
 for (const m44It of m44InsertItems()) CMD_ITEMS.push(m44It);
 
+/* V351_CMDK_CONTENT_BEGIN */
+// ===== v3.5.1（建议 1）：命令面板「不只搜动作，也搜内容」=====
+// 对标 Obsidian 命令面板 / Heptabase Cmd+O：同一个入口既能执行命令，也能直达某篇文档。
+// 取舍：
+//   ① 数据源只吃**已有内存投影** flatFiles（refresh() 维护），不新开通道、不建索引、不异步取数
+//      —— 面板每敲一个字都要过滤一次，同步比「更好但会闪」重要；
+//   ② 只在**有查询词**时混入：空查询仍只列命令（否则一开面板就是几百篇文档，命令就找不到了）；
+//   ③ 文档项排在最前：用户敲的是标题时，「直达那篇」比「执行同名命令」更可能是本意。
+const CMD_DOC_MAX = 6;
+function cmdContentItems(q) {
+  if (!q) return [];
+  const docs = Array.isArray(flatFiles) ? flatFiles : [];
+  const out = [];
+  for (const f of docs) {
+    if (out.length >= CMD_DOC_MAX) break;
+    if (!f || !f.rel) continue;
+    const title = String(f.title || f.name || f.rel);
+    const rel = String(f.rel);
+    if (title.toLowerCase().indexOf(q) < 0 && rel.toLowerCase().indexOf(q) < 0) continue;
+    out.push({
+      id: 'doc:' + rel,
+      group: '文档',
+      label: title,
+      hint: f.dirRel || '',
+      alias: rel,
+      run: () => openFile(rel),
+    });
+  }
+  return out;
+}
+/* V351_CMDK_CONTENT_END */
+
 /** 过滤命令（label + 别名 + 分组，不区分大小写）；空查询返回全集副本 */
 function cmdMatches() {
   const q = String(cmdInputEl ? cmdInputEl.value : '').trim().toLowerCase();
@@ -11859,10 +12166,12 @@ function cmdMatches() {
   // v3.0 批 5：可见性谓词（officeOn 门控）——在「编辑态过滤」之后统一收口，不另建过滤链
   const vis = base.filter((it) => !it.visible || it.visible());
   if (!q) return vis.slice();
-  return vis.filter((it) => {
+  const cmds = vis.filter((it) => {
     const hay = (it.label + ' ' + (it.alias || '') + ' ' + (it.group || '')).toLowerCase();
     return hay.indexOf(q) >= 0;
   });
+  // v3.5.1：文档直达排命令之前（见 cmdContentItems 取舍③）
+  return cmdContentItems(q).concat(cmds);
 }
 
 /** 重建列表（过滤 + 上限 + 空态）；选中一律回到第 0 项 */
@@ -17607,6 +17916,92 @@ function parentDirOf(rel) {
   return i === -1 ? '' : rel.slice(0, i);
 }
 
+/* V351_QUICKCAP_BEGIN */
+// ===== v3.5.1（建议 2）：先写后归 =====
+// 旧链路：Ctrl+N → 模板选择器 →（模板带类型还会归档到类型路径）→ 创建 → 打开。
+//   问题：还没写一个字，先让人做三个决定（选模板 / 定类型 / 认路径）——这是「捕获时的决策成本」。
+// 新链路：Ctrl+N → 一个输入框（标题可空）+ 正文 → 存 → 落「收件箱/」→ 打开。
+//   模板新建仍然在：Ctrl+Alt+N、命令面板「模板新建…」，以及快速记录弹层底部的…入口文案。
+// ★ 不做「保存后再问归类」的第二步 —— 那是又一次打断。归类交给收件箱里的批量整理（摘录/整理模式同族）。
+const QC_DIR = '收件箱';
+function qcSafeName(s) {
+  const t = String(s || '').replace(/[\\/:*?"<>|]/g, '').replace(/^\s+|\s+$/g, '').slice(0, 60);
+  return t || '';
+}
+function qcStamp() {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, '0');
+  return d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '-' + p(d.getHours()) + p(d.getMinutes());
+}
+async function ensureQcDir() {
+  // 幂等：已存在时主进程返回失败（已存在），这里一律当成功继续
+  try { await window.api.createEntry('', QC_DIR, 'dir'); } catch (_) {}
+  return QC_DIR;
+}
+async function saveQuickCapture(got) {
+  if (!got) return false;
+  const dir = await ensureQcDir();
+  const base = qcSafeName(got.title) || ('随手记-' + qcStamp());
+  let res = await window.api.createEntry(dir, base, 'file');
+  if (!res || !res.ok) {
+    // 同名 / 非法名 → 加时间戳再试一次（不弹二次确认，捕获路径上不打断）
+    res = await window.api.createEntry(dir, base + '-' + qcStamp(), 'file');
+  }
+  if (!res || !res.ok) { toast('保存失败：' + ((res && res.error) || '未知错误'), true); return false; }
+  const body = String(got.body || '');
+  if (body.trim()) {
+    const w = await window.api.writeFile(res.rel, body.replace(/\s+$/, '') + '\n');
+    if (!w || !w.ok) toast('已建文件，但正文写入失败：' + ((w && w.error) || ''), true);
+  }
+  expanded.add(dir);
+  await refresh();
+  await openFile(res.rel);
+  toast('已存入 ' + res.rel + '（进收件箱，之后慢慢归）');
+  return true;
+}
+function quickCapture() {
+  const wrap = document.createElement('div');
+  wrap.className = 'qc-wrap';
+  const ti = document.createElement('input');
+  ti.type = 'text';
+  ti.className = 'qc-title';
+  ti.placeholder = '标题（可空 —— 空着就用「随手记-时间」）';
+  ti.spellcheck = false;
+  const ta = document.createElement('textarea');
+  ta.className = 'qc-body';
+  ta.rows = 9;
+  ta.placeholder = '想到什么写什么，不用管格式 / 分类 / 放哪儿';
+  ta.spellcheck = false;
+  const tip = document.createElement('div');
+  tip.className = 'qc-tip';
+  tip.textContent = '存进「' + QC_DIR + '/」· 想套模板就按 Ctrl+Alt+N';
+  wrap.appendChild(ti);
+  wrap.appendChild(ta);
+  wrap.appendChild(tip);
+  // 正文优先聚焦：标题是可选项，焦点不该先落在可选项上。
+  //   ★ openModal 是**同步**完成挂载并顺手 okBtn.focus() 的（input:false 分支），
+  //     所以在它返回后立刻抢焦点就能覆盖 —— 早期版本用 setTimeout(30)，与 okBtn.focus()
+  //     谁先谁后纯靠运气，真机探针 B4 抓到过焦点停在「存下」上（非确定性假绿/假红都有）。
+  //     60ms 兜底只为防入场动画（anim-pop）首帧切换样式把焦点甩回 body。
+  const m = openModal({
+    title: '快速记录',
+    message: '',
+    body: wrap,
+    okText: '存下',
+    size: 'l',
+    onOk: () => {
+      const title = ti.value.trim();
+      const body = ta.value;
+      if (!title && !body.trim()) { toast('写点什么再存', true); return undefined; } // undefined = 校验未过，弹层保持
+      return { title: title, body: body };
+    },
+  });
+  try { ta.focus(); } catch (_) {}
+  setTimeout(() => { try { if (ta.isConnected) ta.focus(); } catch (_) {} }, 60);
+  return m.then((got) => (got ? saveQuickCapture(got) : false));
+}
+/* V351_QUICKCAP_END */
+
 async function newFile(parentRel, opts) {
   if (!templates.length) {
     try {
@@ -18083,13 +18478,13 @@ document.addEventListener('click', (e) => {
 btnNewFile.addEventListener('click', (e) => {
   // 同 btnExport：不阻止冒泡则菜单弹出即被 document 级监听关掉（新建看起来"没反应"）。
   e.stopPropagation();
-  // #6 缺陷根因修复：原实现把菜单硬编码在 (innerWidth-220, 60)，与按钮实际位置脱钩，
-  // 窗口尺寸/顶栏布局一变菜单就「跑偏」。改为锚定按钮矩形（与 btnExport 同款算法），
-  // showCtxMenu 内部再做「不越界」clamp，任何窗口尺寸下菜单都紧贴按钮下方。
-  const r = btnNewFile.getBoundingClientRect();
-  const parent = currentRel ? parentDirOf(currentRel) : '';
-  if (parent) showCtxMenu(r.left, r.bottom + 4, { kind: 'dir', rel: parent, name: parent });
-  else showCtxMenu(r.left, r.bottom + 4, { kind: 'root', rel: '' });
+  /* V351_QUICKCAP_BEGIN */
+  // v3.5.1（建议 2）：＋ 钮 = 先写后归（快速记录），不再先弹「在哪新建」的目录菜单。
+  //   能力没丢：新建文件夹仍在 Ctrl+Shift+N 与右键菜单；模板新建在 Ctrl+Alt+N 与命令面板「模板新建…」。
+  //   理由：这是最高频的捕获入口，它的第一下不该是「选位置」。
+  //   ★ 原「锚定按钮矩形的目录菜单」实现整段撤下（不保留为不可达代码）——同一入口的右键菜单仍有同一能力。
+  quickCapture();
+  /* V351_QUICKCAP_END */
 });
 
 // ===== 快捷键 =====
@@ -18251,7 +18646,13 @@ document.addEventListener('keydown', async (e) => {
     await newFolder(currentRel ? parentDirOf(currentRel) : '');
     return;
   }
-  if (mod && e.key.toLowerCase() === 'n') {
+  if (mod && e.key.toLowerCase() === 'n' && !e.altKey) {
+    e.preventDefault();
+    // v3.5.1（建议 2）：Ctrl+N = 先写后归（快速记录）；模板新建退到 Ctrl+Alt+N
+    await quickCapture();
+    return;
+  }
+  if (mod && e.altKey && e.key.toLowerCase() === 'n') {
     e.preventDefault();
     await newFile(currentRel ? parentDirOf(currentRel) : '');
     return;
@@ -27241,6 +27642,19 @@ function taskItemEl(it) {
     if (t && t.closest && t.closest('.todo-text')) { startTaskTitleEdit(row, it); return; }
     openTaskDrawer(it);
   });
+  /* V351_SWIPE_BEGIN */
+  // v3.5.1（建议 3）：右滑 = 完成 / 取消完成（复用勾选的乐观+回滚链路，不另写落库）；
+  //   左滑 = 延期一天（复用 #7 的 tasks:defer，日期加法仍在主进程）。
+  //   整理模式不接手势（那里整行点击已经是「勾选」语义，再叠滑动必误触）。
+  bindSwipe(row, {
+    ignore: () => !!taskBatchOn,
+    onRight: () => {
+      if (it.state === 'cancelled') { toast('已取消的任务先恢复再完成', true); return; }
+      toggleTodoItem(row);
+    },
+    onLeft: () => deferTask(it, 1),
+  });
+  /* V351_SWIPE_END */
   return row;
 }
 
@@ -27732,6 +28146,15 @@ if (contentEl) {
 if (window.api && window.api.onOpenRel) {
   window.api.onOpenRel((rel) => {
     if (rel && typeof openFile === 'function') openFile(rel);
+  });
+}
+
+// ---- v3.5.1：主进程转发「外部打开单个文件」（绝对路径）→ 切库/登记库 + 定位打开 ----
+//   ★ 不在启动时无条件跑：只在真的收到载荷时动作，避免正常启动多做一次 IO。
+if (window.api && window.api.onOpenPath) {
+  window.api.onOpenPath((abs) => {
+    if (!abs) return;
+    Promise.resolve(openExternalPath(abs)).catch((e) => toast('打开失败：' + (e && e.message), true));
   });
 }
 
@@ -29007,8 +29430,19 @@ function refocusAfterStruct(table, r, c) {
   const tr = trs[r];
   focusCellAt(tr, c, false);
 }
-function flattenCell(cell) {
-  cell.querySelectorAll('br').forEach((br) => br.replaceWith(document.createTextNode(' ')));
+function tableCellInsertBr(cell) {
+  const br = document.createElement('br');
+  const sel = window.getSelection();
+  if (sel && sel.rangeCount && cell.contains(sel.anchorNode)) {
+    const range = sel.getRangeAt(0);
+    range.deleteContents();
+    range.insertNode(br);
+    const after = document.createRange();
+    after.setStartAfter(br); after.collapse(true);
+    sel.removeAllRanges(); sel.addRange(after);
+  } else {
+    cell.appendChild(br);
+  }
 }
 function gridKeydown(e) {
   if (!isWys()) return;
@@ -29037,9 +29471,9 @@ function gridKeydown(e) {
     if (k === 'r' || k === 'R') { e.preventDefault(); tableAlignSet(table, ci, 'right'); return; }
   }
 
-  // 导航（无修饰键）：方向键在边界移焦（不绕回）；Tab/Enter 上下格；Shift+Enter 压平；Esc 失焦
+  // 导航（无修饰键）：方向键在边界移焦（不绕回）；Tab/Enter 上下格；Shift+Enter 单元格内硬换行（插入 <br>）；Esc 失焦
   if (e.ctrlKey || e.metaKey || e.altKey) return;
-  if (k === 'Enter' && e.shiftKey) { e.preventDefault(); flattenCell(cell); return; }
+  if (k === 'Enter' && e.shiftKey) { e.preventDefault(); tableCellInsertBr(cell); return; }
   if (k === 'Enter')      { if (ri < rowsArr.length - 1) { e.preventDefault(); focusCellAt(rowsArr[ri + 1], ci, false); } return; }
   if (k === 'Tab')        { if (e.shiftKey) { if (ri > 0) { e.preventDefault(); focusCellAt(rowsArr[ri - 1], ci, false); } } else { if (ri < rowsArr.length - 1) { e.preventDefault(); focusCellAt(rowsArr[ri + 1], ci, false); } } return; }
   if (k === 'ArrowLeft')  { if (caretAtBoundary(cell, -1)) { if (ci > 0) { e.preventDefault(); focusCell(cellsArr[ci - 1], true); } } return; }

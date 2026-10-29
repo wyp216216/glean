@@ -529,6 +529,30 @@ if (!allowMulti) {
   } catch {}
 }
 const gotLock = allowMulti ? true : app.requestSingleInstanceLock();
+
+/* V351_OPEN_PATH_BEGIN */
+// ===== v3.5.1：从命令行里认出「要打开的那一个文件」 =====
+// 场景：资源管理器「右键 → 打开方式 → Glean.exe」、把 .md 拖到 exe 图标上、快捷方式带参数。
+//   判据刻意从严：非开关（不以 - 开头）、扩展名在白名单内、**文件真实存在**。
+//   不做「任意参数当路径」——exe 后面可能跟着 --glean-mcp 之类开关，误判会让应用去读一个不存在的路径。
+//   ★ 只认文本 + PDF：图片 / Office 走库内预览链路，从这里进来会变成「先把父目录加成库再预览」，
+//     用户预期不对（双击图片应该开看图软件），故不在白名单。
+const OPEN_FILE_EXT_RE = /\.(md|markdown|txt|pdf)$/i;
+function pickOpenPathArg(argv) {
+  const list = Array.isArray(argv) ? argv : [];
+  for (let i = 1; i < list.length; i++) {
+    const a = String(list[i] || '');
+    if (!a || a.charAt(0) === '-') continue;      // 开关（--open-rel / --focus-library / --glean-cli …）
+    if (!OPEN_FILE_EXT_RE.test(a)) continue;      // 不是我们要接的文件类型
+    let abs = '';
+    try { abs = path.resolve(a); } catch (_) { continue; }
+    try { if (!fs.statSync(abs).isFile()) continue; } catch (_) { continue; }
+    return abs;
+  }
+  return '';
+}
+/* V351_OPEN_PATH_END */
+
 bootstrap();
 
 function bootstrap() {
@@ -1096,6 +1120,30 @@ function bootstrap() {
   }
 
   ipcMain.handle('library:add', async (_e, opts) => {
+    /* V351_LIBPATH_BEGIN */
+    // v3.5.1（外部打开单个文件）：把**已存在的目录**登记为库。
+    //   与下方 create 分支的关键差别：**不建目录、不写骨架** —— 用户的文件夹不该被我们塞模板进去。
+    //   只做三件事：校验目录存在、按 path.resolve 去重、置为活动库 + 入索引。
+    if (opts && typeof opts.path === 'string' && opts.path.trim()) {
+      const abs = path.resolve(String(opts.path).trim());
+      let st = null;
+      try { st = fs.statSync(abs); } catch (_) { st = null; }
+      if (!st || !st.isDirectory()) return { ok: false, error: '目录不存在：' + abs };
+      const dupByPath = settings.libraries.find((l) => path.resolve(l.path) === abs);
+      if (dupByPath) {
+        settings.activeLibraryId = dupByPath.id;
+        saveSettings();
+        return { ok: true, activeId: dupByPath.id, reused: true };
+      }
+      const libByPath = { id: 'lib-' + Date.now(), name: path.basename(abs) || abs, path: abs };
+      settings.libraries.push(libByPath);
+      settings.activeLibraryId = libByPath.id;
+      saveSettings();
+      scheduleIndex(libByPath);
+      return { ok: true, activeId: libByPath.id, created: false, added: true };
+    }
+    /* V351_LIBPATH_END */
+
     /* V3_LIBADD_CREATE_BEGIN */
     // v3.0 T-02（REQ-2002）：可选 create 分支 —— { create: { parentPath?, name, scene? } }。
     //   ★ 零参调用（不传 opts）走下方既有「弹目录选择器」路径，行为逐字节不变
@@ -3012,6 +3060,11 @@ function bootstrap() {
         if (i >= 0 && argv[i + 1]) {
           try { win.webContents.send('app:open-rel', String(argv[i + 1])); } catch {}
         }
+        // v3.5.1：第二个实例是被「双击某个 .md」拉起来的 → 把绝对路径交给 GUI（库归属由渲染层裁决）
+        const openAbs2 = pickOpenPathArg(argv);
+        if (openAbs2) {
+          try { win.webContents.send('app:open-path', openAbs2); } catch {}
+        }
       }
     });
 
@@ -3099,6 +3152,17 @@ function bootstrap() {
         try { win.webContents.send('app:open-rel', relArg); } catch {}
       });
     }
+    /* V351_BOOT_PATH_BEGIN */
+    // v3.5.1：首启就带着「要打开的文件」（双击 .md / 打开方式 / 拖到 exe 上）→ 加载完成后交给渲染层。
+    //   放在 did-finish-load 里：渲染层的 settings / 库列表要到首帧之后才就绪。
+    const openAbsBoot = pickOpenPathArg(process.argv);
+    if (openAbsBoot && win) {
+      win.webContents.once('did-finish-load', () => {
+        try { win.webContents.send('app:open-path', openAbsBoot); } catch {}
+      });
+      diag('v3.5.1 启动携带外部文件：' + openAbsBoot);
+    }
+    /* V351_BOOT_PATH_END */
     const lib = activeLib();
     if (lib && fs.existsSync(lib.path)) setupWatch(lib.path);
 

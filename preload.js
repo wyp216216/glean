@@ -243,6 +243,9 @@ contextBridge.exposeInMainWorld('api', {
   diaryEnsure: (dateISO, template) => ipcRenderer.invoke('diary:ensure', dateISO, template),
   // F4 CLI `glean open`：主进程转发 --open-rel，渲染层定位打开
   onOpenRel: (cb) => ipcRenderer.on('app:open-rel', (_e, rel) => cb(rel)),
+  // v3.5.1：外部「打开单个文件」（资源管理器双击 .md / 右键打开方式 / 把文件拖到 exe 上）
+  //   → 主进程转发**绝对路径**；库归属（要不要把父目录加成库）由渲染层裁决。
+  onOpenPath: (cb) => ipcRenderer.on('app:open-path', (_e, p) => cb(p)),
   // v2.18 M10（V18-11 多开产品化）：主进程转发 `--focus-library` 唤醒请求 → 渲染层切到该库。
   // ★ 载荷是**库绝对路径**（不是 rel、不是 id）；渲染层负责 path → id 归一后走既有 switchLibrary。
   onFocusLibrary: (cb) => ipcRenderer.on('app:focus-library', (_e, libAbs) => cb(libAbs)),

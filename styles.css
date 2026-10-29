@@ -7981,7 +7981,7 @@ body:not(.sidebar-rail) #shell-row > .activity-rail { margin-right: calc(-1 * va
 .tbl-ctrl {
   position: absolute;
   display: inline-flex; align-items: center; justify-content: center;
-  width: 18px; height: 18px; border-radius: var(--r-m);
+  width: 22px; height: 22px; border-radius: var(--r-m);
   background: var(--panel); color: var(--text-dim);
   border: 1px solid var(--line);
   font-size: 12px; line-height: 1;
@@ -7993,17 +7993,17 @@ body:not(.sidebar-rail) #shell-row > .activity-rail { margin-right: calc(-1 * va
 .tbl-ctrl:hover { background: var(--fill-hover); color: var(--text); }
 /* 行控制：首列 td 左缘、垂直居中、两枚并排（hover 首列浮现）*/
 .gfm-table td:first-child .tbl-row-add { left: 2px; top: 50%; transform: translateY(-50%); }
-.gfm-table td:first-child .tbl-row-del { left: 22px; top: 50%; transform: translateY(-50%); }
+.gfm-table td:first-child .tbl-row-del { left: 26px; top: 50%; transform: translateY(-50%); }
 .gfm-table td:first-child:hover .tbl-ctrl { opacity: 1; pointer-events: auto; }
 /* 列控制：表头 th 上缘、左对齐、两枚并排 */
 .gfm-table th .tbl-col-add { top: 2px; left: 2px; }
-.gfm-table th .tbl-col-del { top: 2px; left: 22px; }
+.gfm-table th .tbl-col-del { top: 2px; left: 26px; }
 .gfm-table th:hover .tbl-col-add, .gfm-table th:hover .tbl-col-del { opacity: 1; pointer-events: auto; }
 /* 对齐指示：表头右上角常驻，点击循环三态 */
 .tbl-align {
   position: absolute; top: 2px; right: 2px;
   display: inline-flex; align-items: center; justify-content: center;
-  width: 16px; height: 16px; border-radius: 6px;
+  width: 22px; height: 22px; border-radius: 6px;
   color: var(--text-dim); cursor: pointer; user-select: none; font-size: 11px;
   opacity: .5; transition: opacity var(--motion-fast) var(--ease-out);
 }
@@ -8021,3 +8021,64 @@ body:not(.sidebar-rail) #shell-row > .activity-rail { margin-right: calc(-1 * va
   transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
 }
 .doc-toolbar .dtb-btn:hover { background: var(--fill-hover); color: var(--text); }
+
+/* ===== v3.5.1（建议 2 / 3 / 6）：快速记录 · 方向手势 · 忆 ===== */
+/* 全部走 token，零字面色值 —— 18 套主题自动跟随（与 wcag 门禁同口径） */
+
+/* —— 快速记录弹层（先写后归）—— */
+.qc-wrap { display: flex; flex-direction: column; gap: 8px; }
+.qc-title {
+  width: 100%; padding: 8px 10px; font-size: 15px;
+  color: var(--text); background: var(--bg);
+  border: 1px solid var(--line); border-radius: var(--r-m);
+  outline: none;
+}
+.qc-title:focus, .qc-body:focus { border-color: var(--accent); }
+.qc-body {
+  width: 100%; min-height: 180px; padding: 10px 12px;
+  font-family: inherit; font-size: 14.5px; line-height: 1.85;
+  color: var(--text); background: var(--bg);
+  border: 1px solid var(--line); border-radius: var(--r-m);
+  outline: none; resize: vertical;
+}
+.qc-tip { font-size: 12px; color: var(--text-dim); }
+
+/* —— 方向手势（摘录卡 / 待办行共用）—— */
+.ex-card.swiping, .todo-item.swiping {
+  transition: transform var(--motion-fast) var(--ease-out);
+  cursor: grabbing;
+}
+.ex-card.sw-right, .todo-item.sw-right {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.ex-card.sw-left, .todo-item.sw-left {
+  background: color-mix(in srgb, var(--text-dim) 12%, transparent);
+}
+
+/* —— 忆（主动回忆）—— */
+.recall-wrap { display: flex; flex-direction: column; gap: 12px; }
+.recall-head { font-size: 12.5px; color: var(--text-dim); letter-spacing: .02em; }
+.recall-body { display: flex; flex-direction: column; gap: 10px; }
+.recall-card {
+  padding: 18px 20px; background: var(--bg);
+  border: 1px solid var(--line); border-radius: var(--r-l);
+}
+.recall-text {
+  font-size: 16px; line-height: 1.95; color: var(--text);
+  white-space: pre-wrap; word-break: break-word;
+}
+.recall-veil {
+  margin-top: 8px; padding: 10px 12px;
+  font-size: 13px; color: var(--text-dim);
+  background: var(--panel); border: 1px dashed var(--line); border-radius: var(--r-m);
+  text-align: center;
+}
+.recall-tail { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+.recall-src { margin-top: 10px; font-size: 12.5px; color: var(--text-dim); text-align: right; }
+.recall-ops { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+.recall-ops .ex-tool-btn { min-width: 84px; }
+.recall-ops .ex-tool-btn.primary {
+  color: var(--on-accent); background: var(--accent); border-color: var(--accent);
+}
+.recall-ops .ex-tool-btn[disabled] { opacity: .5; cursor: default; }
+.recall-done { font-size: 14.5px; color: var(--text); line-height: 1.9; }
