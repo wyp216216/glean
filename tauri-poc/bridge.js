@@ -90,7 +90,20 @@
     // AI 素材产出目录（3 通道；带 adapter 时 fail-closed 返回 NOT_CONFIGURED）
     storyboardOutputs: 'storyboard_outputs',
     storyboardEnsureDir: 'storyboard_ensure_dir',
-    storyboardOpenOutput: 'storyboard_open_output'
+    storyboardOpenOutput: 'storyboard_open_output',
+    // Office 只读导入 + md 导出（6 通道；剪贴板通道降级恒返回「剪贴板不可用」）
+    officeImport: 'office_import',
+    officeConvert: 'office_convert',
+    officeOpenExternal: 'office_open_external',
+    officeExport: 'office_export',
+    officePreview: 'office_preview',
+    officeClipboardHtml: 'office_clipboard_html',
+    // 创作内核写侧（5 通道：设定卡升格/并入、卡清单、大纲落成、关系图扫库、投稿出包）
+    novelCards: 'novel_cards',
+    novelCardMove: 'novel_card_move',
+    novelOutlineBuild: 'novel_outline_build',
+    novelRelScan: 'novel_rel_scan',
+    novelSubmissionPacket: 'novel_submission_packet'
   };
 
   // 已知未迁移模块前缀（这些通道还不存在于 Rust 侧）
@@ -98,8 +111,8 @@
     'aiGet', 'aiProviders', 'aiSet', 'aiTest', 'aiChat', 'aiAbort', 'aiTool', 'aiTools',
     'aiAgents', 'aiRefs', 'aiOcr', 'aiImage', 'aiMcp', 'aiSession', 'aiTrace',
     'git', 'cloud', 'sync', 'getSync', 'setSync', 'clearSync', 'testSync', 'uploadImage',
-    'novel', 'cards', 'tasks', 'excerpts', 'collections', 'milestones',
-    'scene', 'office', 'assets'
+    'cards', 'tasks', 'excerpts', 'collections', 'milestones',
+    'scene', 'assets'
   ];
 
   function isPending(method) {

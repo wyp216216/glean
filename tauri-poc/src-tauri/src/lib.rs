@@ -75,6 +75,19 @@ pub fn run() {
             commands::storyboard_outputs,
             commands::storyboard_ensure_dir,
             commands::storyboard_open_output,
+            // Office 只读导入 + md 导出（6 通道；OOXML 读写纯 Rust，zip 读 inflate / 写 store）
+            commands::office_import,
+            commands::office_convert,
+            commands::office_open_external,
+            commands::office_export,
+            commands::office_preview,
+            commands::office_clipboard_html,
+            // 创作内核写侧（5 通道；设定卡升格/并入、大纲落成、关系图扫库、投稿出包）
+            commands::novel_card_move,
+            commands::novel_cards,
+            commands::novel_outline_build,
+            commands::novel_rel_scan,
+            commands::novel_submission_packet,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Glean Tauri PoC");

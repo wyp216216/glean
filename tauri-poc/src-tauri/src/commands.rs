@@ -3811,6 +3811,2203 @@ pub fn storyboard_open_output(app: AppHandle, args: Vec<Value>) -> Value {
     }
 }
 
+// ==================== office：OOXML 读/写（对齐 office/index.js + ooxml.js + mdblocks.js + zipw.js） ====================
+// 读侧：自写 zip 解析（EOCD + 中央目录 + inflate via miniz_oxide，method 0/8）+ 字符级 XML 解析。
+// 写侧：zip 打包用 store（method 0）+ 固定 DOS 时间戳（确定性输出；与原版 deflate 字节不同、语义相同）。
+// 错误码与 office/index.js 一致：PARAM 400 / PATH_ESCAPE 403 / FORMAT 415 / LOCAL_IO 500 / UNKNOWN 599。
+const OFF_E_PARAM: i64 = 400;
+const OFF_E_PATH_ESCAPE: i64 = 403;
+const OFF_E_FORMAT: i64 = 415;
+const OFF_E_LOCAL_IO: i64 = 500;
+const OFF_E_OFF: &str = "OFFICE_OFF";
+
+fn off_ok(data: Value) -> Value {
+    json!({ "ok": true, "code": 0, "message": "成功", "data": data })
+}
+fn off_fail(code: Value, message: &str) -> Value {
+    json!({ "ok": false, "code": code, "message": message, "data": null })
+}
+
+// ---------- zip 读侧 ----------
+
+fn rd16(b: &[u8], at: usize) -> Option<u16> {
+    if at + 2 > b.len() { return None; }
+    Some(u16::from_le_bytes([b[at], b[at + 1]]))
+}
+fn rd32(b: &[u8], at: usize) -> Option<u32> {
+    if at + 4 > b.len() { return None; }
+    Some(u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]))
+}
+
+/// 读 zip → (条目列表保持中央目录顺序, 不支持压缩方法的条目名)。
+/// 支持 method 0（store）与 8（deflate raw inflate）；其余方法记入 unsupported 由调用方降级。
+fn zip_read(buf: &[u8]) -> Result<(Vec<(String, Vec<u8>)>, Vec<String>), String> {
+    // 从尾部找 EOCD（PK\x05\x06）
+    let len = buf.len();
+    let max_back = len.min(0xFFFF + 22);
+    let mut eocd: Option<(usize, usize, usize)> = None; // (pos, count, cd_offset)
+    if len >= 22 {
+        let start = len - 22;
+        let lo = len - max_back;
+        let mut i = start as i64;
+        while i >= lo as i64 {
+            let p = i as usize;
+            if rd32(buf, p) == Some(0x06054b50) {
+                if let (Some(count), Some(cd_off)) = (rd16(buf, p + 10), rd32(buf, p + 16)) {
+                    eocd = Some((p, count as usize, cd_off as usize));
+                }
+                break;
+            }
+            i -= 1;
+        }
+    }
+    let (_pos, count, mut p) = eocd.ok_or_else(|| "不是有效的 zip/OOXML 文件（找不到中央目录）".to_string())?;
+    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut unsupported: Vec<String> = Vec::new();
+    for _ in 0..count {
+        if rd32(buf, p) != Some(0x02014b50) { break; }
+        let method = rd16(buf, p + 10).unwrap_or(0);
+        let comp_size = rd32(buf, p + 20).unwrap_or(0) as usize;
+        let name_len = rd16(buf, p + 28).unwrap_or(0) as usize;
+        let extra_len = rd16(buf, p + 30).unwrap_or(0) as usize;
+        let comment_len = rd16(buf, p + 32).unwrap_or(0) as usize;
+        let local_off = rd32(buf, p + 42).unwrap_or(0) as usize;
+        if p + 46 + name_len > len { return Err("zip 中央目录越界".into()); }
+        let name = String::from_utf8_lossy(&buf[p + 46..p + 46 + name_len]).to_string();
+        // local header 的 nameLen/extraLen 可能与中央目录不同 → 以 local 为准
+        let l_name_len = rd16(buf, local_off + 26).unwrap_or(0) as usize;
+        let l_extra_len = rd16(buf, local_off + 28).unwrap_or(0) as usize;
+        let data_start = local_off + 30 + l_name_len + l_extra_len;
+        if data_start + comp_size > len { return Err(format!("zip 条目数据越界：{}", name)); }
+        let raw = &buf[data_start..data_start + comp_size];
+        if method == 0 {
+            files.push((name, raw.to_vec()));
+        } else if method == 8 {
+            match miniz_oxide::inflate::decompress_to_vec(raw) {
+                Ok(out) => files.push((name, out)),
+                Err(_) => unsupported.push(name),
+            }
+        } else {
+            unsupported.push(name);
+        }
+        p += 46 + name_len + extra_len + comment_len;
+    }
+    Ok((files, unsupported))
+}
+
+fn zip_get<'a>(files: &'a [(String, Vec<u8>)], name: &str) -> Option<&'a [u8]> {
+    files.iter().find(|(n, _)| n == name).map(|(_, d)| d.as_slice())
+}
+fn zip_names(files: &[(String, Vec<u8>)]) -> Vec<String> {
+    files.iter().map(|(n, _)| n.clone()).collect()
+}
+
+// ---------- XML 小工具（字符级，不引 DOM 解析器） ----------
+
+fn xml_unescape(s: &str) -> String {
+    let re = regex::Regex::new(r"&(#x?[0-9a-fA-F]+|[a-z]+);").unwrap();
+    re.replace_all(s, |c: &regex::Captures| {
+        let g = c.get(1).map(|m| m.as_str()).unwrap_or("");
+        if let Some(rest) = g.strip_prefix('#') {
+            let n = if let Some(hex) = rest.strip_prefix('x').or_else(|| rest.strip_prefix('X')) {
+                u32::from_str_radix(hex, 16).ok()
+            } else {
+                rest.parse::<u32>().ok()
+            };
+            if let Some(n) = n {
+                if let Some(ch) = char::from_u32(n) {
+                    return ch.to_string();
+                }
+            }
+            return c.get(0).map(|m| m.as_str().to_string()).unwrap_or_default();
+        }
+        match g {
+            "amp" => "&".into(),
+            "lt" => "<".into(),
+            "gt" => ">".into(),
+            "quot" => "\"".into(),
+            "apos" => "'".into(),
+            _ => c.get(0).map(|m| m.as_str().to_string()).unwrap_or_default(),
+        }
+    })
+    .to_string()
+}
+
+/// 取标签里的属性值：attr_of("<w:pStyle w:val=\"Heading1\"/>", "w:val") → "Heading1"
+fn attr_of(tag: &str, name: &str) -> String {
+    let esc_name = regex::escape(name);
+    let re = regex::Regex::new(&format!(r#"{}\s*=\s*"([^"]*)""#, esc_name)).unwrap();
+    re.captures(tag)
+        .and_then(|c| c.get(1))
+        .map(|m| xml_unescape(m.as_str()))
+        .unwrap_or_default()
+}
+
+/// 取某标签内所有 <t> / <a:t> 文本并拼接
+fn texts_of(chunk: &str, tag: &str) -> String {
+    let re = regex::Regex::new(&format!(r#"(?s)<{}(?:\s[^>]*)?>([\s\S]*?)</{}>"#, tag, tag)).unwrap();
+    let mut out = String::new();
+    for c in re.captures_iter(chunk) {
+        if let Some(m) = c.get(1) {
+            out.push_str(&xml_unescape(m.as_str()));
+        }
+    }
+    out
+}
+
+fn re_count(s: &str, pattern: &str) -> usize {
+    regex::Regex::new(pattern).map(|re| re.find_iter(s).count()).unwrap_or(0)
+}
+
+fn re_match_all(s: &str, pattern: &str) -> Vec<String> {
+    regex::Regex::new(pattern)
+        .map(|re| re.find_iter(s).map(|m| m.as_str().to_string()).collect())
+        .unwrap_or_default()
+}
+
+// ---------- docx → md ----------
+
+fn docx_paragraphs(xml: &str) -> Vec<String> {
+    // 精确匹配 <w:p> / <w:p ...>（排除 <w:pPr> / <w:pStyle> 前缀误判）
+    re_match_all(xml, r"(?s)<w:p(?:\s[^>]*)?>.*?</w:p>")
+}
+
+fn tbl_to_md(tbl: &str) -> String {
+    let rows = re_match_all(tbl, r"(?s)<w:tr(?:\s[^>]*)?>.*?</w:tr>");
+    let cells: Vec<Vec<String>> = rows
+        .iter()
+        .map(|r| {
+            re_match_all(r, r"(?s)<w:tc(?:\s[^>]*)?>.*?</w:tc>")
+                .iter()
+                .map(|c| texts_of(c, "w:t").replace('|', "\\|").trim().to_string())
+                .collect()
+        })
+        .collect();
+    if cells.is_empty() {
+        return String::new();
+    }
+    let width = cells.iter().map(|c| c.len()).max().unwrap_or(0);
+    let mut out: Vec<String> = Vec::new();
+    let row_str = |row: &Vec<String>| -> String {
+        let mut padded: Vec<String> = row.clone();
+        while padded.len() < width {
+            padded.push(String::new());
+        }
+        format!("| {} |", padded.join(" | "))
+    };
+    out.push(row_str(&cells[0]));
+    out.push(format!("|{}|", vec![" --- "; width].join("|")));
+    for r in cells.iter().skip(1) {
+        out.push(row_str(r));
+    }
+    out.join("\n")
+}
+
+fn parse_docx(files: &[(String, Vec<u8>)]) -> Result<(String, Vec<Value>), String> {
+    let doc = zip_get(files, "word/document.xml").ok_or_else(|| "docx 缺 word/document.xml".to_string())?;
+    let xml = String::from_utf8_lossy(doc).to_string();
+    let mut degrade: Vec<Value> = Vec::new();
+
+    // 表格块先抽走，剩余文本再按段落处理（避免表格里的段落重复计入正文）
+    let tbl_re = regex::Regex::new(r"(?s)<w:tbl>.*?</w:tbl>").unwrap();
+    let tables: Vec<String> = tbl_re.find_iter(&xml).map(|m| m.as_str().to_string()).collect();
+    let body_only = tbl_re.replace_all(&xml, "\n<!--TBL-->\n").to_string();
+
+    let mut lines: Vec<String> = Vec::new();
+    let mut table_idx = 0usize;
+    for raw in body_only.split('\n') {
+        if raw.contains("<!--TBL-->") {
+            if let Some(t) = tables.get(table_idx) {
+                lines.push(tbl_to_md(t));
+                lines.push(String::new());
+            }
+            table_idx += 1;
+            continue;
+        }
+        for p in docx_paragraphs(raw) {
+            let pstyle = regex::Regex::new(r"<w:pStyle[^>]*>").unwrap();
+            let style = pstyle
+                .find(&p)
+                .map(|m| attr_of(m.as_str(), "w:val"))
+                .unwrap_or_default();
+            let is_list = p.contains("<w:numPr>");
+            let run_re = regex::Regex::new(r"(?s)<w:r(?:\s[^>]*)?>([\s\S]*?)</w:r>").unwrap();
+            let text = run_re
+                .replace_all(&p, |c: &regex::Captures| {
+                    let inner = c.get(1).map(|m| m.as_str()).unwrap_or("");
+                    let t = texts_of(inner, "w:t");
+                    if t.is_empty() {
+                        return String::new();
+                    }
+                    let bold = regex::Regex::new(r"<w:b\s*/>|<w:b\s+[^>]*/>").unwrap().is_match(inner);
+                    let ital = regex::Regex::new(r"<w:i\s*/>|<w:i\s+[^>]*/>").unwrap().is_match(inner);
+                    if bold {
+                        format!("**{}**", t)
+                    } else if ital {
+                        format!("*{}*", t)
+                    } else {
+                        t
+                    }
+                })
+                .to_string();
+            let plain = regex::Regex::new(r"</?[a-zA-Z:][^>]*>")
+                .map(|re| re.replace_all(&text, "").to_string())
+                .unwrap_or(text)
+                .trim()
+                .to_string();
+            if plain.is_empty() {
+                continue;
+            }
+            if style.eq_ignore_ascii_case("Heading1") || style == "1" {
+                lines.push(format!("# {}", plain));
+            } else if style.eq_ignore_ascii_case("Heading2") || style == "2" {
+                lines.push(format!("## {}", plain));
+            } else if style.eq_ignore_ascii_case("Heading3") {
+                lines.push(format!("### {}", plain));
+            } else if is_list {
+                let num_id = regex::Regex::new(r"<w:numId[^>]*>")
+                    .ok()
+                    .and_then(|re| re.find(&p))
+                    .map(|m| attr_of(m.as_str(), "w:val"))
+                    .unwrap_or_default();
+                lines.push(format!("{}{}", if num_id == "1" { "1. " } else { "- " }, plain));
+            } else {
+                lines.push(plain);
+            }
+            lines.push(String::new());
+        }
+    }
+
+    // 降级清单：按包内条目与标记一起收集（每项 { feature, count, where }）
+    let names = zip_names(files);
+    let pick = |re: &str| -> usize {
+        regex::Regex::new(re).map(|r| names.iter().filter(|n| r.is_match(n)).count()).unwrap_or(0)
+    };
+    let mut add = |feature: &str, count: usize, r#where: &str| {
+        if count > 0 {
+            degrade.push(json!({ "feature": feature, "count": count, "where": r#where }));
+        }
+    };
+    add("页眉页脚", pick(r"^word/(header|footer)\d*\.xml$"), "word/header*.xml, word/footer*.xml");
+    add("脚注尾注", pick(r"^word/(footnotes|endnotes)\.xml$"), "word/footnotes.xml");
+    add("批注", pick(r"^word/comments\.xml$"), "word/comments.xml");
+    add("嵌入图片", pick(r"^word/media/"), "word/media/");
+    add("嵌入对象", pick(r"^word/embeddings/"), "word/embeddings/");
+    add("文本框", re_count(&xml, r"<w:txbxContent>"), "w:txbxContent");
+    add("域代码", re_count(&xml, r"<w:instrText"), "w:instrText");
+    add("修订痕迹", re_count(&xml, r"<w:(ins|del)\s"), "w:ins / w:del");
+    add("合并单元格", re_count(&xml, r"<w:(vMerge|gridSpan)\s"), "w:vMerge / w:gridSpan");
+
+    let joined = lines.join("\n");
+    let collapsed = regex::Regex::new(r"\n{3,}")
+        .map(|re| re.replace_all(&joined, "\n\n").to_string())
+        .unwrap_or(joined);
+    Ok((format!("{}\n", collapsed.trim()), degrade))
+}
+
+// ---------- xlsx → md ----------
+
+fn col_index(r: &str) -> usize {
+    let re = regex::Regex::new(r"^([A-Z]+)").unwrap();
+    let m = match re.captures(r).and_then(|c| c.get(1)) {
+        Some(m) => m.as_str().to_string(),
+        None => return 0,
+    };
+    let mut n = 0usize;
+    for ch in m.chars() {
+        n = n * 26 + (ch as usize - 64);
+    }
+    n - 1
+}
+
+fn parse_xlsx(files: &[(String, Vec<u8>)]) -> Result<(String, Vec<Value>), String> {
+    let mut shared: Vec<String> = Vec::new();
+    if let Some(sh) = zip_get(files, "xl/sharedStrings.xml") {
+        let xml = String::from_utf8_lossy(sh).to_string();
+        for si in re_match_all(&xml, r"(?s)<si>[\s\S]*?</si>") {
+            shared.push(texts_of(&si, "t"));
+        }
+    }
+    let sheet_re = regex::Regex::new(r"^xl/worksheets/sheet\d+\.xml$").unwrap();
+    let num_re = regex::Regex::new(r"(\d+)\.xml$").unwrap();
+    let mut sheet_names: Vec<(usize, String)> = zip_names(files)
+        .into_iter()
+        .filter(|n| sheet_re.is_match(n))
+        .filter_map(|n| {
+            num_re.captures(&n).and_then(|c| c.get(1)).and_then(|m| m.as_str().parse::<usize>().ok()).map(|k| (k, n))
+        })
+        .collect();
+    sheet_names.sort_by_key(|(k, _)| *k);
+    if sheet_names.is_empty() {
+        return Err("xlsx 缺 xl/worksheets/sheetN.xml".into());
+    }
+    let first_name = sheet_names[0].1.clone();
+    let sheet_bytes = zip_get(files, &first_name).ok_or_else(|| "xlsx 缺 xl/worksheets/sheetN.xml".to_string())?;
+    let sheet = String::from_utf8_lossy(sheet_bytes).to_string();
+    let mut degrade: Vec<Value> = Vec::new();
+
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    for r in re_match_all(&sheet, r"(?s)<row(?:\s[^>]*)?>[\s\S]*?</row>") {
+        let mut cells: Vec<String> = Vec::new();
+        for c in re_match_all(&r, r"(?s)<c(?:\s[^>]*)?>[\s\S]*?</c>") {
+            let r#ref = attr_of(&c, "r");
+            let ty = attr_of(&c, "t");
+            let v = regex::Regex::new(r"(?s)<v>([\s\S]*?)</v>")
+                .ok()
+                .and_then(|re| re.captures(&c))
+                .and_then(|cc| cc.get(1))
+                .map(|m| m.as_str().to_string())
+                .unwrap_or_default();
+            let val = if ty == "s" {
+                shared.get(v.parse::<usize>().unwrap_or(usize::MAX)).cloned().unwrap_or_default()
+            } else if ty == "inlineStr" {
+                texts_of(&c, "t")
+            } else {
+                xml_unescape(&v)
+            };
+            let idx = if !r#ref.is_empty() { col_index(&r#ref) } else { cells.len() };
+            if idx >= cells.len() {
+                cells.resize(idx + 1, String::new());
+            }
+            cells[idx] = val.replace('|', "\\|");
+        }
+        if !cells.is_empty() {
+            rows.push(cells);
+        }
+    }
+    if rows.is_empty() {
+        return Err("xlsx 首表无数据行".into());
+    }
+    let width = rows.iter().map(|r| r.len()).max().unwrap_or(0);
+    let mut md: Vec<String> = Vec::new();
+    let row_str = |row: &Vec<String>| -> String {
+        let mut padded: Vec<String> = row.clone();
+        while padded.len() < width {
+            padded.push(String::new());
+        }
+        format!("| {} |", padded.join(" | "))
+    };
+    md.push(row_str(&rows[0]));
+    md.push(format!("|{}|", vec![" --- "; width].join("|")));
+    for r in rows.iter().skip(1) {
+        md.push(row_str(r));
+    }
+
+    let merge_re = regex::Regex::new(r"<mergeCell\b[^>]*>").unwrap();
+    let merges: Vec<String> = merge_re
+        .find_iter(&sheet)
+        .filter_map(|m| {
+            let a = attr_of(m.as_str(), "ref");
+            if a.is_empty() {
+                None
+            } else {
+                Some(a)
+            }
+        })
+        .collect();
+    if !merges.is_empty() {
+        degrade.push(json!({ "feature": "合并单元格", "count": merges.len(), "where": merges.iter().take(8).cloned().collect::<Vec<_>>().join(", ") }));
+    }
+    let formulas = re_count(&sheet, r"<f[\s>]");
+    if formulas > 0 {
+        degrade.push(json!({ "feature": "公式（仅保留计算结果）", "count": formulas, "where": first_name }));
+    }
+    if sheet_names.len() > 1 {
+        let rest: Vec<String> = sheet_names.iter().skip(1).map(|(_, n)| n.clone()).collect();
+        degrade.push(json!({ "feature": "多工作表（仅导入第一张）", "count": sheet_names.len() - 1, "where": rest.join(", ") }));
+    }
+    let imgs = zip_names(files).iter().filter(|n| n.starts_with("xl/media/")).count();
+    if imgs > 0 {
+        degrade.push(json!({ "feature": "嵌入图片", "count": imgs, "where": "xl/media/" }));
+    }
+    let charts = zip_names(files).iter().filter(|n| n.starts_with("xl/charts/")).count();
+    if charts > 0 {
+        degrade.push(json!({ "feature": "图表", "count": charts, "where": "xl/charts/" }));
+    }
+
+    Ok((format!("{}\n", md.join("\n")), degrade))
+}
+
+// ---------- pptx → md ----------
+
+fn parse_pptx(files: &[(String, Vec<u8>)]) -> Result<(String, Vec<Value>), String> {
+    let slide_re = regex::Regex::new(r"^ppt/slides/slide\d+\.xml$").unwrap();
+    let num_re = regex::Regex::new(r"slide(\d+)\.xml$").unwrap();
+    let mut slides: Vec<(usize, String)> = zip_names(files)
+        .into_iter()
+        .filter(|n| slide_re.is_match(n))
+        .filter_map(|n| {
+            num_re.captures(&n).and_then(|c| c.get(1)).and_then(|m| m.as_str().parse::<usize>().ok()).map(|k| (k, n))
+        })
+        .collect();
+    slides.sort_by_key(|(k, _)| *k);
+    if slides.is_empty() {
+        return Err("pptx 缺 ppt/slides/slideN.xml".into());
+    }
+    let mut md: Vec<String> = Vec::new();
+    for (i, (_, name)) in slides.iter().enumerate() {
+        let xml = zip_get(files, name).map(|b| String::from_utf8_lossy(b).to_string()).unwrap_or_default();
+        md.push(format!("## 第{}页", i + 1));
+        md.push(String::new());
+        let paras = re_match_all(&xml, r"(?s)<a:p>[\s\S]*?</a:p>");
+        let texts: Vec<String> = paras
+            .iter()
+            .map(|p| texts_of(p, "a:t").trim().to_string())
+            .filter(|t| !t.is_empty())
+            .collect();
+        // 第一行当页标题（加粗强调），其余当要点 —— 视觉块结构最小化，不猜版式
+        for (k, t) in texts.iter().enumerate() {
+            md.push(if k == 0 { format!("**{}**", t) } else { format!("- {}", t) });
+        }
+        md.push(String::new());
+    }
+    let mut degrade: Vec<Value> = Vec::new();
+    let notes = zip_names(files).iter().filter(|n| n.starts_with("ppt/notesSlides/")).count();
+    if notes > 0 {
+        degrade.push(json!({ "feature": "演讲者备注", "count": notes, "where": "ppt/notesSlides/" }));
+    }
+    let media = zip_names(files).iter().filter(|n| n.starts_with("ppt/media/")).count();
+    if media > 0 {
+        degrade.push(json!({ "feature": "嵌入图片", "count": media, "where": "ppt/media/" }));
+    }
+    let charts = zip_names(files).iter().filter(|n| n.starts_with("ppt/charts/")).count();
+    if charts > 0 {
+        degrade.push(json!({ "feature": "图表", "count": charts, "where": "ppt/charts/" }));
+    }
+    let joined = md.join("\n");
+    let collapsed = regex::Regex::new(r"\n{3,}")
+        .map(|re| re.replace_all(&joined, "\n\n").to_string())
+        .unwrap_or(joined);
+    Ok((format!("{}\n", collapsed.trim()), degrade))
+}
+
+// ---------- 统一入口 ----------
+
+fn detect_format(file_name: &str, buf: &[u8]) -> String {
+    let ext = std::path::Path::new(file_name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    if ext == "docx" || ext == "xlsx" || ext == "pptx" {
+        return ext;
+    }
+    // 扩展名不可信时按包内条目猜（.doc 老二进制格式不支持 → 抛错由调用方降级）
+    if buf.len() > 4 && rd32(buf, 0) == Some(0x04034b50) {
+        if let Ok((files, _)) = zip_read(buf) {
+            if zip_get(&files, "word/document.xml").is_some() {
+                return "docx".into();
+            }
+            if zip_get(&files, "xl/sharedStrings.xml").is_some()
+                || zip_names(&files).iter().any(|n| n.starts_with("xl/worksheets/"))
+            {
+                return "xlsx".into();
+            }
+            if zip_names(&files).iter().any(|n| n.starts_with("ppt/slides/")) {
+                return "pptx".into();
+            }
+        }
+    }
+    String::new()
+}
+
+struct ConvOut {
+    format: String,
+    md: String,
+    degrade: Vec<Value>,
+}
+impl std::fmt::Debug for ConvOut {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "ConvOut{{format:{}}}", self.format)
+    }
+}
+
+/// convert_to_md(buf, fileName) → 纯函数（不碰 fs）
+fn convert_to_md(buf: &[u8], file_name: &str) -> Result<ConvOut, (Value, String)> {
+    let format = detect_format(file_name, buf);
+    if format.is_empty() {
+        return Err((
+            json!(OFF_E_FORMAT),
+            "仅支持 .docx / .xlsx / .pptx（旧版 .doc/.xls/.ppt 请先另存为新格式）".to_string(),
+        ));
+    }
+    let (files, _) = zip_read(buf).map_err(|e| (json!(OFF_E_LOCAL_IO), e))?;
+    match format.as_str() {
+        "docx" => parse_docx(&files).map(|(md, d)| ConvOut { format, md, degrade: d }),
+        "xlsx" => parse_xlsx(&files).map(|(md, d)| ConvOut { format, md, degrade: d }),
+        _ => parse_pptx(&files).map(|(md, d)| ConvOut { format, md, degrade: d }),
+    }
+    .map_err(|e| (json!(OFF_E_LOCAL_IO), e))
+}
+
+/// 安全文件名：去掉路径分隔与非法字符，保留中文
+fn off_safe_base_name(name: &str) -> String {
+    let base = std::path::Path::new(name)
+        .file_name()
+        .and_then(|f| f.to_str())
+        .unwrap_or("import");
+    // 去掉 .docx/.xlsx/.pptx 扩展名（大小写不敏感，对齐原版 /\.(docx|xlsx|pptx)$/i）
+    let lower = base.to_lowercase();
+    let stem = if lower.ends_with(".docx") || lower.ends_with(".xlsx") || lower.ends_with(".pptx") {
+        &base[..base.len() - 5]
+    } else {
+        base
+    };
+    let cleaned: String = stem.chars().filter(|c| !matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|')).collect();
+    let t = cleaned.trim();
+    if t.is_empty() {
+        "import".to_string()
+    } else {
+        t.to_string()
+    }
+}
+
+/// officeOff 门控：Tauri 侧场景开关读 settings 的 officeOn（库 id → bool），缺省视为开启
+fn office_off_of(app: &AppHandle, lib: &Value) -> bool {
+    let lib_id = lib.get("id").and_then(|v| v.as_str()).unwrap_or("");
+    let s = load_settings(app);
+    let on = s
+        .get("officeOn")
+        .and_then(|v| v.as_object())
+        .and_then(|m| m.get(lib_id))
+        .and_then(|v| v.as_bool());
+    on == Some(false)
+}
+
+/// 导入一份文件到库内（office:import / office:convert 唯一实现）。
+/// app 参数保留（原版在此处调 ctx.scheduleIndex；Tauri 侧派生索引按需重建，无需对账）。
+#[allow(unused_variables)]
+fn office_import_files(
+    app: &AppHandle,
+    lib: &Value,
+    file_paths: &[String],
+    rel_dir: &str,
+) -> Result<Vec<Value>, String> {
+    let lib_path = lib_path_of(lib).unwrap_or_default();
+    let mut out: Vec<Value> = Vec::new();
+    for fp in file_paths {
+        let buf = fs::read(fp).map_err(|e| format!("读取失败：{}", e))?;
+        let conv = convert_to_md(&buf, fp).map_err(|(_, msg)| msg)?;
+        let base = off_safe_base_name(fp);
+        let dir = if rel_dir.trim_matches('/').is_empty() {
+            String::new()
+        } else {
+            format!("{}/", rel_dir.trim_matches('/'))
+        };
+        let mut rel_path = format!("{}{}.md", dir, base);
+        // 同名已存在 → 加序号，绝不静默覆盖
+        for n in 2..1000 {
+            let probe = safe_join(&lib_path, &rel_path).map_err(|_| "路径越界，已拒绝".to_string())?;
+            if !probe.exists() {
+                break;
+            }
+            rel_path = format!("{}{} ({}).md", dir, base, n);
+        }
+        let abs = safe_join(&lib_path, &rel_path).map_err(|_| "路径越界，已拒绝".to_string())?;
+        let head = format!(
+            "> 由 Office 文档导入：{}（格式 {}，只读转换，原文件未改动）\n\n",
+            std::path::Path::new(fp)
+                .file_name()
+                .and_then(|f| f.to_str())
+                .unwrap_or("import"),
+            conv.format
+        );
+        if let Some(parent) = abs.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        fs::write(&abs, format!("{}{}", head, conv.md)).map_err(|e| format!("写入失败：{}", e))?;
+        out.push(json!({
+            "src": fp, "docPath": rel_path, "format": conv.format,
+            "degrade": conv.degrade, "name": base
+        }));
+    }
+    Ok(out)
+}
+
+/// 库解析：libId 有值按 id 找，否则活动库
+fn office_lib_of(app: &AppHandle, lib_id: &Value) -> Option<Value> {
+    let id = lib_id.as_str().unwrap_or("");
+    if !id.is_empty() {
+        find_lib(app, id)
+    } else {
+        active_lib(app)
+    }
+}
+
+#[tauri::command]
+pub fn office_import(app: AppHandle, args: Vec<Value>) -> Value {
+    let a = args.first().cloned().unwrap_or(json!({}));
+    let lib = match office_lib_of(&app, a.get("libId").unwrap_or(&Value::Null)) {
+        Some(l) => l,
+        None => return off_fail(json!(OFF_E_LOCAL_IO), "未选择文档库"),
+    };
+    if office_off_of(&app, &lib) {
+        return off_fail(json!(OFF_E_OFF), "该库未开启办公文档能力（场景关闭）");
+    }
+    use tauri_plugin_dialog::DialogExt;
+    let picked = app
+        .dialog()
+        .file()
+        .add_filter("Office 文档", &["docx", "xlsx", "pptx"])
+        .blocking_pick_files();
+    let paths: Vec<String> = picked
+        .unwrap_or_default()
+        .iter()
+        .map(|f| f.to_string())
+        .collect();
+    if paths.is_empty() {
+        return off_ok(json!({ "canceled": true, "files": [] }));
+    }
+    let rel_dir = a.get("relDir").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    match office_import_files(&app, &lib, &paths, &rel_dir) {
+        Ok(files) => off_ok(json!({ "canceled": false, "files": files })),
+        Err(e) => off_fail(json!(OFF_E_LOCAL_IO), &e),
+    }
+}
+
+#[tauri::command]
+pub fn office_convert(app: AppHandle, args: Vec<Value>) -> Value {
+    let a = args.first().cloned().unwrap_or(json!({}));
+    let lib = match office_lib_of(&app, a.get("libId").unwrap_or(&Value::Null)) {
+        Some(l) => l,
+        None => return off_fail(json!(OFF_E_LOCAL_IO), "未选择文档库"),
+    };
+    if office_off_of(&app, &lib) {
+        return off_fail(json!(OFF_E_OFF), "该库未开启办公文档能力（场景关闭）");
+    }
+    let list: Vec<String> = a
+        .get("filePaths")
+        .and_then(|v| v.as_array())
+        .map(|arr| arr.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect())
+        .unwrap_or_default();
+    if list.is_empty() {
+        return off_fail(json!(OFF_E_PARAM), "未提供文件路径");
+    }
+    let rel_dir = a.get("relDir").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    match office_import_files(&app, &lib, &list, &rel_dir) {
+        Ok(files) => off_ok(json!({ "canceled": false, "files": files })),
+        Err(e) => off_fail(json!(OFF_E_LOCAL_IO), &e),
+    }
+}
+
+#[tauri::command]
+pub fn office_open_external(app: AppHandle, args: Vec<Value>) -> Value {
+    let a = args.first().cloned().unwrap_or(json!({}));
+    let lib = match office_lib_of(&app, a.get("libId").unwrap_or(&Value::Null)) {
+        Some(l) => l,
+        None => return off_fail(json!(OFF_E_LOCAL_IO), "未选择文档库"),
+    };
+    let lib_path = lib_path_of(&lib).unwrap_or_default();
+    let rel = a.get("rel").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let abs = match safe_join(&lib_path, &rel) {
+        Ok(p) => p,
+        Err(_) => return off_fail(json!(OFF_E_PATH_ESCAPE), "路径越界，已拒绝"),
+    };
+    if !abs.exists() {
+        return off_fail(json!(OFF_E_LOCAL_IO), "文件不存在");
+    }
+    use tauri_plugin_opener::OpenerExt;
+    match app.opener().open_path(abs.to_string_lossy().to_string(), None::<String>) {
+        Ok(_) => off_ok(json!({ "opened": true, "rel": rel })),
+        Err(e) => off_fail(json!(OFF_E_LOCAL_IO), &format!("系统未能打开：{}", e)),
+    }
+}
+
+/// 导出（md → docx / xlsx / pptx / md 副本）。★ 绝不回写原 md、绝不覆盖：一律 xxx-导出.ext。
+#[allow(unused_variables)]
+fn office_export_doc(app: &AppHandle, lib: &Value, rel: &str, format: &str, dry_run: bool) -> Result<Value, (Value, String)> {
+    let fmt = format.to_lowercase();
+    if !["docx", "xlsx", "pptx", "md"].contains(&fmt.as_str()) {
+        return Err((json!(OFF_E_PARAM), format!("不支持的导出格式：{}", fmt)));
+    }
+    let lower = rel.to_lowercase();
+    if !(lower.ends_with(".md") || lower.ends_with(".markdown") || lower.ends_with(".txt")) {
+        return Err((json!(OFF_E_PARAM), "只能导出 Markdown 文档".to_string()));
+    }
+    let lib_path = lib_path_of(lib).unwrap_or_default();
+    let src_abs = safe_join(&lib_path, rel).map_err(|_| (json!(OFF_E_PATH_ESCAPE), "路径越界，已拒绝".to_string()))?;
+    let md = fs::read_to_string(&src_abs).map_err(|e| (json!(OFF_E_LOCAL_IO), format!("读取失败：{}", e)))?;
+
+    let slash = rel.rfind('/').map(|i| i + 1).unwrap_or(0);
+    let dir = &rel[..slash];
+    let stem_full = &rel[slash..];
+    // 对齐原版 replace(/\.(md|markdown|txt)$/i, '')：只去一次后缀，大小写不敏感
+    let lower = stem_full.to_lowercase();
+    let stem = if lower.ends_with(".markdown") {
+        stem_full[..stem_full.len() - 9].to_string()
+    } else if lower.ends_with(".md") || lower.ends_with(".txt") {
+        stem_full[..stem_full.len() - 3].to_string()
+    } else {
+        stem_full.to_string()
+    };
+    let base = format!("{}-导出", stem);
+
+    let (buf, slides, degrade): (Vec<u8>, usize, Vec<Value>) = match fmt.as_str() {
+        "docx" => (off_build_docx(&md_to_blocks(&md)), 0, vec![]),
+        "xlsx" => (off_build_xlsx(&md_to_blocks(&md)), 0, vec![]),
+        "pptx" => {
+            let made = off_build_pptx(&md_to_blocks(&md), &stem);
+            (made.0, made.1, made.2)
+        }
+        _ => (md.clone().into_bytes(), 0, vec![]),
+    };
+
+    if dry_run {
+        return Ok(json!({ "rel": "", "format": fmt, "bytes": 0, "slides": slides, "degrade": degrade }));
+    }
+
+    let mut rel_path = format!("{}{}.{}", dir, base, fmt);
+    for n in 2..1000 {
+        let probe = safe_join(&lib_path, &rel_path).map_err(|_| (json!(OFF_E_PATH_ESCAPE), "路径越界，已拒绝".to_string()))?;
+        if !probe.exists() {
+            break;
+        }
+        rel_path = format!("{}{} ({}).{}", dir, base, n, fmt);
+    }
+    let abs = safe_join(&lib_path, &rel_path).map_err(|_| (json!(OFF_E_PATH_ESCAPE), "路径越界，已拒绝".to_string()))?;
+    if let Some(parent) = abs.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    fs::write(&abs, &buf).map_err(|e| (json!(OFF_E_LOCAL_IO), format!("写入失败：{}", e)))?;
+    Ok(json!({ "rel": rel_path, "format": fmt, "bytes": buf.len(), "slides": slides, "degrade": degrade }))
+}
+
+#[tauri::command]
+pub fn office_export(app: AppHandle, args: Vec<Value>) -> Value {
+    let a = args.first().cloned().unwrap_or(json!({}));
+    let lib = match office_lib_of(&app, a.get("libId").unwrap_or(&Value::Null)) {
+        Some(l) => l,
+        None => return off_fail(json!(OFF_E_LOCAL_IO), "未选择文档库"),
+    };
+    if office_off_of(&app, &lib) {
+        return off_fail(json!(OFF_E_OFF), "该库未开启办公文档能力（场景关闭）");
+    }
+    let rel = match a.get("rel").and_then(|v| v.as_str()) {
+        Some(r) if !r.is_empty() => r.to_string(),
+        _ => return off_fail(json!(OFF_E_PARAM), "缺少 rel（要导出的文档）"),
+    };
+    let format = a.get("format").and_then(|v| v.as_str()).unwrap_or("docx").to_string();
+    let dry_run = a.get("dryRun").and_then(|v| v.as_bool()).unwrap_or(false);
+    match office_export_doc(&app, &lib, &rel, &format, dry_run) {
+        Ok(r) => off_ok(r),
+        Err((code, msg)) => off_fail(code, &msg),
+    }
+}
+
+/// v3.3 REQ #2：库内 office 文档 → md 的只读转换预览（零副作用：不写盘、不建索引）
+#[tauri::command]
+pub fn office_preview(app: AppHandle, args: Vec<Value>) -> Value {
+    let a = args.first().cloned().unwrap_or(json!({}));
+    let rel = match a.get("rel").and_then(|v| v.as_str()) {
+        Some(r) if !r.is_empty() => r.to_string(),
+        _ => return off_fail(json!(OFF_E_PARAM), "缺少 rel（要预览的库内文档）"),
+    };
+    let lib = match office_lib_of(&app, a.get("libId").unwrap_or(&Value::Null)) {
+        Some(l) => l,
+        None => return off_fail(json!(OFF_E_LOCAL_IO), "未选择文档库"),
+    };
+    if office_off_of(&app, &lib) {
+        return off_fail(json!(OFF_E_OFF), "该库未开启办公文档能力（场景关闭）");
+    }
+    let lib_path = lib_path_of(&lib).unwrap_or_default();
+    let abs = match safe_join(&lib_path, &rel) {
+        Ok(p) => p,
+        Err(_) => return off_fail(json!(OFF_E_PATH_ESCAPE), "路径越界，已拒绝"),
+    };
+    let buf = match fs::read(&abs) {
+        Ok(b) => b,
+        Err(e) => return off_fail(json!(OFF_E_LOCAL_IO), &format!("读取失败：{}", e)),
+    };
+    match convert_to_md(&buf, &rel) {
+        Ok(r) => off_ok(json!({ "format": r.format, "md": r.md, "degrade": r.degrade })),
+        Err((code, msg)) => off_fail(code, &msg),
+    }
+}
+
+/// 剪藏：读剪贴板里的网页片段。★ 登记降级：Tauri 侧无 clipboard 插件 → 恒返回「剪贴板不可用」
+/// （与原版 ctx.clipboard 缺席时的兜底同形，前端已有该错误路径的文案）。
+#[tauri::command]
+pub fn office_clipboard_html(_args: Vec<Value>) -> Value {
+    off_fail(json!(OFF_E_LOCAL_IO), "剪贴板不可用")
+}
+
+// ---------- mdblocks：md → 块模型（对齐 office/mdblocks.js，导出侧共用） ----------
+
+#[derive(Clone)]
+struct OffRun {
+    text: String,
+    bold: bool,
+    ital: bool,
+    code: bool,
+}
+
+#[derive(Clone)]
+enum OffBlock {
+    H { level: usize, md_level: usize, runs: Vec<OffRun> },
+    P { quote: bool, runs: Vec<OffRun> },
+    Li { ordered: bool, runs: Vec<OffRun> },
+    Table { rows: Vec<Vec<String>> },
+    Code { text: String },
+}
+
+/// 行内切分：**粗** / *斜* / `码` → run 列表
+fn off_parse_inline(text: &str) -> Vec<OffRun> {
+    let re = regex::Regex::new(r"(\*\*([^*]+)\*\*)|(\*([^*]+)\*)|(`([^`]+)`)").unwrap();
+    let mut runs: Vec<OffRun> = Vec::new();
+    let mut last = 0usize;
+    for c in re.captures_iter(text) {
+        let m = c.get(0).unwrap();
+        let start = m.start();
+        if start > last {
+            runs.push(OffRun { text: text[last..start].to_string(), bold: false, ital: false, code: false });
+        }
+        if let Some(t) = c.get(2) {
+            runs.push(OffRun { text: t.as_str().to_string(), bold: true, ital: false, code: false });
+        } else if let Some(t) = c.get(4) {
+            runs.push(OffRun { text: t.as_str().to_string(), bold: false, ital: true, code: false });
+        } else if let Some(t) = c.get(6) {
+            runs.push(OffRun { text: t.as_str().to_string(), bold: false, ital: false, code: true });
+        }
+        last = m.end();
+    }
+    if last < text.len() {
+        runs.push(OffRun { text: text[last..].to_string(), bold: false, ital: false, code: false });
+    }
+    if runs.is_empty() {
+        runs.push(OffRun { text: String::new(), bold: false, ital: false, code: false });
+    }
+    runs
+}
+
+/// 表格行切分：按未转义的 | 切，去掉首尾空段，`\|` 还原成 |
+fn off_split_row(line: &str) -> Vec<String> {
+    let s = line.trim();
+    let body = s.strip_prefix('|').unwrap_or(s);
+    let body = body.strip_suffix('|').unwrap_or(body);
+    let mut cells: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let chars: Vec<char> = body.chars().collect();
+    let mut i = 0usize;
+    while i < chars.len() {
+        let ch = chars[i];
+        if ch == '\\' && i + 1 < chars.len() && chars[i + 1] == '|' {
+            cur.push('|');
+            i += 2;
+            continue;
+        }
+        if ch == '|' {
+            cells.push(cur.trim().to_string());
+            cur = String::new();
+            i += 1;
+            continue;
+        }
+        cur.push(ch);
+        i += 1;
+    }
+    cells.push(cur.trim().to_string());
+    cells
+}
+
+fn off_is_table_sep(line: &str) -> bool {
+    let a = regex::Regex::new(r"^\s*\|?[\s:-]*-[\s:-]*\|").unwrap().is_match(line);
+    let b = regex::Regex::new(r"^\s*\|?[\s:|-]+\|?\s*$").unwrap().is_match(line);
+    a && b
+}
+
+fn off_tbl_start(line: &str) -> bool {
+    regex::Regex::new(r"^\s*\|").unwrap().is_match(line)
+}
+
+/// 分隔线：原版 /^\s*([-*_])\1{2,}\s*$/ 含反向引用（regex crate 不支持），手工等价实现
+fn off_is_hr(line: &str) -> bool {
+    let t = line.trim();
+    if t.len() < 3 {
+        return false;
+    }
+    let first = t.chars().next().unwrap();
+    (first == '-' || first == '*' || first == '_') && t.chars().all(|c| c == first)
+}
+
+/// md → 块数组。无匹配时宁可当普通段落，也不猜。
+fn md_to_blocks(md: &str) -> Vec<OffBlock> {
+    let normalized = md.replace("\r\n", "\n").replace('\r', "\n");
+    let lines: Vec<&str> = normalized.split('\n').collect();
+    let mut blocks: Vec<OffBlock> = Vec::new();
+    let mut i = 0usize;
+    let fence_re = regex::Regex::new(r"^\s*```").unwrap();
+    let h_re = regex::Regex::new(r"^(#{1,6})\s+(.*)$").unwrap();
+    let li_re = regex::Regex::new(r"^\s*([-*+]|\d+[.)])\s+(.*)$").unwrap();
+    let quote_re = regex::Regex::new(r"^\s*>\s?(.*)$").unwrap();
+    while i < lines.len() {
+        let line = lines[i];
+        // 围栏代码块
+        if fence_re.is_match(line) {
+            // 围栏语言标记与 JS 版一样仅解析不落块（Code 块下游只用 text）
+            let _lang = line.trim_start_matches(|c: char| c.is_whitespace()).trim_start_matches("```").trim().to_string();
+            let mut buf: Vec<&str> = Vec::new();
+            i += 1;
+            while i < lines.len() && !fence_re.is_match(lines[i]) {
+                buf.push(lines[i]);
+                i += 1;
+            }
+            if i < lines.len() {
+                i += 1; // 跳过收尾围栏
+            }
+            blocks.push(OffBlock::Code { text: buf.join("\n") });
+            continue;
+        }
+        // 表格：当前行是 | 开头且下一行是分隔行
+        if off_tbl_start(line) && i + 1 < lines.len() && off_is_table_sep(lines[i + 1]) {
+            let mut rows = vec![off_split_row(line)];
+            i += 2;
+            while i < lines.len() && off_tbl_start(lines[i]) {
+                rows.push(off_split_row(lines[i]));
+                i += 1;
+            }
+            blocks.push(OffBlock::Table { rows });
+            continue;
+        }
+        // 标题
+        if let Some(c) = h_re.captures(line) {
+            let md_level = c.get(1).map(|m| m.as_str().len()).unwrap_or(1);
+            let text = c.get(2).map(|m| m.as_str()).unwrap_or("").trim().to_string();
+            blocks.push(OffBlock::H {
+                level: md_level.min(3),
+                md_level,
+                runs: off_parse_inline(&text),
+            });
+            i += 1;
+            continue;
+        }
+        // 列表项（有序 / 无序）
+        if let Some(c) = li_re.captures(line) {
+            let marker = c.get(1).map(|m| m.as_str()).unwrap_or("");
+            let ordered = marker.chars().next().map(|ch| ch.is_ascii_digit()).unwrap_or(false);
+            let text = c.get(2).map(|m| m.as_str()).unwrap_or("").trim().to_string();
+            blocks.push(OffBlock::Li { ordered, runs: off_parse_inline(&text) });
+            i += 1;
+            continue;
+        }
+        // 引用 → 普通段落（降级：md 的 > 不映射）
+        if let Some(c) = quote_re.captures(line) {
+            let text = c.get(1).map(|m| m.as_str()).unwrap_or("").trim().to_string();
+            blocks.push(OffBlock::P { quote: true, runs: off_parse_inline(&text) });
+            i += 1;
+            continue;
+        }
+        // 分隔线 / 空行 → 跳过
+        if off_is_hr(line) || line.trim().is_empty() {
+            i += 1;
+            continue;
+        }
+        // 普通段落（逐行 1:1，round-trip 才可比）
+        blocks.push(OffBlock::P { quote: false, runs: off_parse_inline(line.trim()) });
+        i += 1;
+    }
+    blocks
+}
+
+// ---------- zip 写容器（对齐 zipw.js；store 固定确定性输出） ----------
+
+/// CRC32（IEEE 802.3 多项式，表驱动）
+fn off_crc32(buf: &[u8]) -> u32 {
+    let mut table = [0u32; 256];
+    for (n, e) in table.iter_mut().enumerate() {
+        let mut c = n as u32;
+        for _ in 0..8 {
+            c = if c & 1 != 0 { 0xEDB88320 ^ (c >> 1) } else { c >> 1 };
+        }
+        *e = c;
+    }
+    let mut c: u32 = 0xFFFFFFFF;
+    for &b in buf {
+        c = table[((c ^ b as u32) & 0xFF) as usize] ^ (c >> 8);
+    }
+    c ^ 0xFFFFFFFF
+}
+
+/// 打 zip（store / method 0；固定 DOS 时间戳 → 同输入同字节，便于快照比对）。
+/// 与原版差异（登记）：原版 deflate=true 时按体积选 method 8，此处恒 store——
+/// 语义等价（Word/Excel/PowerPoint 均按 OPC 标准解包），确定性更强。
+fn zip_write(entries: &[(String, Vec<u8>)]) -> Vec<u8> {
+    const DOS_TIME: u16 = 0;
+    const DOS_DATE: u16 = 0x2821; // 2020-01-01
+    let mut locals: Vec<u8> = Vec::new();
+    let mut centrals: Vec<u8> = Vec::new();
+    let mut offset: u32 = 0;
+    for (name, raw) in entries {
+        let name_buf = name.as_bytes();
+        let crc = off_crc32(raw);
+        // local file header
+        locals.extend_from_slice(&0x04034b50u32.to_le_bytes());
+        locals.extend_from_slice(&20u16.to_le_bytes()); // version needed
+        locals.extend_from_slice(&0x0800u16.to_le_bytes()); // flags: UTF-8 文件名
+        locals.extend_from_slice(&0u16.to_le_bytes()); // method 0 = store
+        locals.extend_from_slice(&DOS_TIME.to_le_bytes());
+        locals.extend_from_slice(&DOS_DATE.to_le_bytes());
+        locals.extend_from_slice(&crc.to_le_bytes());
+        locals.extend_from_slice(&(raw.len() as u32).to_le_bytes());
+        locals.extend_from_slice(&(raw.len() as u32).to_le_bytes());
+        locals.extend_from_slice(&(name_buf.len() as u16).to_le_bytes());
+        locals.extend_from_slice(&0u16.to_le_bytes()); // extra len
+        locals.extend_from_slice(name_buf);
+        locals.extend_from_slice(raw);
+        // central directory
+        centrals.extend_from_slice(&0x02014b50u32.to_le_bytes());
+        centrals.extend_from_slice(&20u16.to_le_bytes());
+        centrals.extend_from_slice(&20u16.to_le_bytes());
+        centrals.extend_from_slice(&0x0800u16.to_le_bytes());
+        centrals.extend_from_slice(&0u16.to_le_bytes());
+        centrals.extend_from_slice(&DOS_TIME.to_le_bytes());
+        centrals.extend_from_slice(&DOS_DATE.to_le_bytes());
+        centrals.extend_from_slice(&crc.to_le_bytes());
+        centrals.extend_from_slice(&(raw.len() as u32).to_le_bytes());
+        centrals.extend_from_slice(&(raw.len() as u32).to_le_bytes());
+        centrals.extend_from_slice(&(name_buf.len() as u16).to_le_bytes());
+        centrals.extend_from_slice(&0u16.to_le_bytes()); // extra
+        centrals.extend_from_slice(&0u16.to_le_bytes()); // comment
+        centrals.extend_from_slice(&0u16.to_le_bytes()); // disk number start
+        centrals.extend_from_slice(&0u16.to_le_bytes()); // internal attrs
+        centrals.extend_from_slice(&0u32.to_le_bytes()); // external attrs
+        centrals.extend_from_slice(&offset.to_le_bytes());
+        centrals.extend_from_slice(name_buf);
+        offset += (30 + name_buf.len() + raw.len()) as u32;
+    }
+    let mut out = locals;
+    let cd_start = out.len() as u32;
+    out.extend_from_slice(&centrals);
+    let cd_size = out.len() as u32 - cd_start;
+    // EOCD
+    out.extend_from_slice(&0x06054b50u32.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes()); // this disk
+    out.extend_from_slice(&0u16.to_le_bytes()); // disk with CD
+    out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+    out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+    out.extend_from_slice(&cd_size.to_le_bytes());
+    out.extend_from_slice(&cd_start.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes()); // comment len
+    out
+}
+
+// ---------- OOXML 构建（对齐 ooxml.js + pptxw.js） ----------
+
+const OFF_NS_W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+const OFF_NS_R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+const OFF_NS_PKG_REL: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
+const OFF_NS_SML: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+const OFF_NS_A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
+const OFF_NS_P: &str = "http://schemas.openxmlformats.org/presentationml/2006/main";
+const OFF_CT: &str = "application/vnd.openxmlformats-officedocument.presentationml";
+const OFF_CT_NS: &str = "http://schemas.openxmlformats.org/package/2006/content-types";
+const OFF_XML_HEAD: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>";
+
+/// XML 文本转义（& < > " '）
+fn off_esc(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// 一个 run（bold / ital / code 三态）
+fn off_run_xml(r: &OffRun, force_mono: bool) -> String {
+    if r.text.is_empty() {
+        return String::new();
+    }
+    let mut props = String::new();
+    if r.bold {
+        props.push_str("<w:b/>");
+    }
+    if r.ital {
+        props.push_str("<w:i/>");
+    }
+    if r.code || force_mono {
+        props.push_str("<w:rFonts w:ascii=\"Consolas\" w:hAnsi=\"Consolas\"/>");
+    }
+    let rpr = if props.is_empty() { String::new() } else { format!("<w:rPr>{}</w:rPr>", props) };
+    // xml:space="preserve" 保前后空格
+    format!("<w:r>{}<w:t xml:space=\"preserve\">{}</w:t></w:r>", rpr, off_esc(&r.text))
+}
+
+fn off_para_xml(block: &OffBlock) -> String {
+    let runs_of = |runs: &[OffRun]| -> String {
+        let s: String = runs.iter().map(|r| off_run_xml(r, false)).collect();
+        if s.is_empty() {
+            "<w:r><w:t xml:space=\"preserve\"></w:t></w:r>".to_string()
+        } else {
+            s
+        }
+    };
+    match block {
+        OffBlock::H { level, runs, .. } => format!(
+            "<w:p><w:pPr><w:pStyle w:val=\"Heading{}\"/></w:pPr>{}</w:p>",
+            level,
+            runs_of(runs)
+        ),
+        OffBlock::Li { ordered, runs } => {
+            let num_id = if *ordered { 1 } else { 2 };
+            format!(
+                "<w:p><w:pPr><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"{}\"/></w:numPr></w:pPr>{}</w:p>",
+                num_id,
+                runs_of(runs)
+            )
+        }
+        OffBlock::P { quote, runs } => {
+            if *quote {
+                format!("<w:p><w:pPr><w:ind w:left=\"420\"/></w:pPr>{}</w:p>", runs_of(runs))
+            } else {
+                format!("<w:p>{}</w:p>", runs_of(runs))
+            }
+        }
+        _ => String::new(),
+    }
+}
+
+fn off_table_xml(rows: &[Vec<String>]) -> String {
+    let width = rows.iter().map(|r| r.len()).max().unwrap_or(1).max(1);
+    let mut out: Vec<String> = vec!["<w:tbl>".to_string()];
+    // 表格边框（不写 tblPr 时 Word 显示无框线）
+    let borders: String = ["top", "left", "bottom", "right", "insideH", "insideV"]
+        .iter()
+        .map(|k| format!("<w:{} w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"999999\"/>", k))
+        .collect();
+    out.push(format!(
+        "<w:tblPr><w:tblW w:w=\"0\" w:type=\"auto\"/><w:tblBorders>{}</w:tblBorders></w:tblPr>",
+        borders
+    ));
+    for r in rows {
+        out.push("<w:tr>".to_string());
+        for c in 0..width {
+            let cell = r.get(c).cloned().unwrap_or_default();
+            let run = if cell.is_empty() {
+                String::new()
+            } else {
+                off_run_xml(&OffRun { text: cell, bold: false, ital: false, code: false }, false)
+            };
+            out.push(format!(
+                "<w:tc><w:tcPr><w:tcW w:w=\"0\" w:type=\"auto\"/></w:tcPr><w:p>{}</w:p></w:tc>",
+                run
+            ));
+        }
+        out.push("</w:tr>".to_string());
+    }
+    out.push("</w:tbl>".to_string());
+    out.join("")
+}
+
+const OFF_CONTENT_TYPES_DOCX: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">\n<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>\n<Default Extension=\"xml\" ContentType=\"application/xml\"/>\n<Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>\n<Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/>\n<Override PartName=\"/word/numbering.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml\"/>\n</Types>";
+
+fn off_docx_static() -> Vec<(String, String)> {
+    vec![
+        (
+            "_rels/.rels".to_string(),
+            format!(
+                "{}\n<Relationships xmlns=\"{}\">\n<Relationship Id=\"rId1\" Type=\"{}/officeDocument\" Target=\"word/document.xml\"/>\n</Relationships>",
+                OFF_XML_HEAD, OFF_NS_PKG_REL, OFF_NS_R
+            ),
+        ),
+        (
+            "word/_rels/document.xml.rels".to_string(),
+            format!(
+                "{}\n<Relationships xmlns=\"{}\">\n<Relationship Id=\"rId1\" Type=\"{}/styles\" Target=\"styles.xml\"/>\n<Relationship Id=\"rId2\" Type=\"{}/numbering\" Target=\"numbering.xml\"/>\n</Relationships>",
+                OFF_XML_HEAD, OFF_NS_PKG_REL, OFF_NS_R, OFF_NS_R
+            ),
+        ),
+    ]
+}
+
+const OFF_STYLES_DOCX: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:styles xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">\n<w:docDefaults><w:rPrDefault><w:rPr>\n<w:rFonts w:ascii=\"Calibri\" w:hAnsi=\"Calibri\" w:eastAsia=\"宋体\"/>\n<w:sz w:val=\"22\"/></w:rPr></w:rPrDefault>\n<w:pPrDefault><w:pPr><w:spacing w:after=\"120\" w:line=\"300\" w:lineRule=\"auto\"/></w:pPr></w:pPrDefault></w:docDefaults>\n<w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style>\n<w:style w:type=\"paragraph\" w:styleId=\"Heading1\"><w:name w:val=\"heading 1\"/><w:basedOn w:val=\"Normal\"/>\n<w:pPr><w:outlineLvl w:val=\"0\"/><w:spacing w:before=\"240\" w:after=\"120\"/></w:pPr>\n<w:rPr><w:b/><w:sz w:val=\"36\"/></w:rPr></w:style>\n<w:style w:type=\"paragraph\" w:styleId=\"Heading2\"><w:name w:val=\"heading 2\"/><w:basedOn w:val=\"Normal\"/>\n<w:pPr><w:outlineLvl w:val=\"1\"/><w:spacing w:before=\"200\" w:after=\"100\"/></w:pPr>\n<w:rPr><w:b/><w:sz w:val=\"32\"/></w:rPr></w:style>\n<w:style w:type=\"paragraph\" w:styleId=\"Heading3\"><w:name w:val=\"heading 3\"/><w:basedOn w:val=\"Normal\"/>\n<w:pPr><w:outlineLvl w:val=\"2\"/><w:spacing w:before=\"160\" w:after=\"80\"/></w:pPr>\n<w:rPr><w:b/><w:sz w:val=\"28\"/></w:rPr></w:style>\n<w:style w:type=\"character\" w:styleId=\"CodeChar\"><w:name w:val=\"Code Char\"/>\n<w:rPr><w:rFonts w:ascii=\"Consolas\" w:hAnsi=\"Consolas\"/><w:sz w:val=\"20\"/></w:rPr></w:style>\n</w:styles>";
+
+const OFF_NUMBERING_DOCX: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:numbering xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">\n<w:abstractNum w:abstractNumId=\"1\"><w:lvl w:ilvl=\"0\"><w:start w:val=\"1\"/><w:numFmt w:val=\"decimal\"/><w:lvlText w:val=\"%1.\"/><w:lvlJc w:val=\"left\"/>\n<w:pPr><w:ind w:left=\"420\" w:hanging=\"360\"/></w:pPr></w:lvl></w:abstractNum>\n<w:abstractNum w:abstractNumId=\"2\"><w:lvl w:ilvl=\"0\"><w:start w:val=\"1\"/><w:numFmt w:val=\"bullet\"/><w:lvlText w:val=\"•\"/><w:lvlJc w:val=\"left\"/>\n<w:pPr><w:ind w:left=\"420\" w:hanging=\"360\"/></w:pPr></w:lvl></w:abstractNum>\n<w:num w:numId=\"1\"><w:abstractNumId w:val=\"1\"/></w:num>\n<w:num w:numId=\"2\"><w:abstractNumId w:val=\"2\"/></w:num>\n</w:numbering>";
+
+/// 块模型 → docx 包
+fn off_build_docx(blocks: &[OffBlock]) -> Vec<u8> {
+    let mut body: Vec<String> = Vec::new();
+    for b in blocks {
+        match b {
+            OffBlock::Table { rows } => body.push(off_table_xml(rows)),
+            OffBlock::Code { text } => {
+                // 代码块 → 每行一个等宽段落
+                for line in text.split('\n') {
+                    body.push(format!(
+                        "<w:p><w:r><w:rPr><w:rFonts w:ascii=\"Consolas\" w:hAnsi=\"Consolas\"/><w:sz w:val=\"20\"/></w:rPr><w:t xml:space=\"preserve\">{}</w:t></w:r></w:p>",
+                        off_esc(line)
+                    ));
+                }
+            }
+            other => body.push(off_para_xml(other)),
+        }
+    }
+    let doc = format!(
+        "{}\n<w:document xmlns:w=\"{}\"><w:body>{}<w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/><w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\" w:header=\"851\" w:footer=\"992\" w:gutter=\"0\"/></w:sectPr></w:body></w:document>",
+        OFF_XML_HEAD,
+        OFF_NS_W,
+        body.join("")
+    );
+    let mut entries: Vec<(String, Vec<u8>)> = vec![
+        ("[Content_Types].xml".to_string(), OFF_CONTENT_TYPES_DOCX.as_bytes().to_vec()),
+        ("word/document.xml".to_string(), doc.into_bytes()),
+        ("word/styles.xml".to_string(), OFF_STYLES_DOCX.as_bytes().to_vec()),
+        ("word/numbering.xml".to_string(), OFF_NUMBERING_DOCX.as_bytes().to_vec()),
+    ];
+    for (name, data) in off_docx_static() {
+        entries.push((name, data.into_bytes()));
+    }
+    zip_write(&entries)
+}
+
+// ---------- xlsx ----------
+
+fn off_sheet_name_of(blocks: &[OffBlock], idx: usize, table_no: usize) -> String {
+    for b in blocks[..idx].iter().rev() {
+        match b {
+            OffBlock::H { runs, .. } => {
+                let t: String = runs.iter().map(|r| r.text.clone()).collect();
+                let cleaned: String = t
+                    .chars()
+                    .filter(|c| !matches!(c, '\\' | '/' | '?' | '*' | '[' | ']' | ':'))
+                    .collect();
+                let t = cleaned.trim();
+                if !t.is_empty() {
+                    return t.chars().take(20).collect();
+                }
+                break;
+            }
+            OffBlock::Table { .. } => break, // 上一个表之前才找标题，避免两张表同名
+            _ => {}
+        }
+    }
+    format!("表{}", table_no)
+}
+
+fn off_col_name(i: usize) -> String {
+    let mut n = i + 1;
+    let mut s = String::new();
+    while n > 0 {
+        let r = (n - 1) % 26;
+        s.insert(0, (65 + r) as u8 as char);
+        n = (n - 1) / 26;
+    }
+    s
+}
+
+fn off_cell_xml(r#ref: &str, value: &str) -> String {
+    if value.is_empty() {
+        return String::new();
+    }
+    // 纯数字 → 数值单元格（Excel 才能求和）；其余走 inlineStr
+    let numeric = regex::Regex::new(r"^-?\d+(\.\d+)?$").unwrap();
+    if numeric.is_match(value) {
+        return format!("<c r=\"{}\"><v>{}</v></c>", r#ref, value);
+    }
+    format!(
+        "<c r=\"{}\" t=\"inlineStr\"><is><t xml:space=\"preserve\">{}</t></is></c>",
+        r#ref,
+        off_esc(value)
+    )
+}
+
+fn off_sheet_xml(rows: &[Vec<String>]) -> String {
+    let mut out: Vec<String> = vec![OFF_XML_HEAD.to_string(), format!("<worksheet xmlns=\"{}\"><sheetData>", OFF_NS_SML)];
+    for (ri, r) in rows.iter().enumerate() {
+        let cells: String = r
+            .iter()
+            .enumerate()
+            .map(|(ci, v)| off_cell_xml(&format!("{}{}", off_col_name(ci), ri + 1), v))
+            .collect();
+        out.push(format!("<row r=\"{}\">{}</row>", ri + 1, cells));
+    }
+    out.push("</sheetData></worksheet>".to_string());
+    out.join("")
+}
+
+/// 块模型 → xlsx 包。口径：每张表格一个 sheet；无表格时把全文按行塞进单个 sheet。
+fn off_build_xlsx(blocks: &[OffBlock]) -> Vec<u8> {
+    let mut tables: Vec<(usize, &Vec<Vec<String>>)> = Vec::new();
+    for (i, b) in blocks.iter().enumerate() {
+        if let OffBlock::Table { rows } = b {
+            tables.push((i, rows));
+        }
+    }
+    let mut sheets: Vec<(String, Vec<Vec<String>>)> = Vec::new();
+    if !tables.is_empty() {
+        for (k, (idx, rows)) in tables.iter().enumerate() {
+            sheets.push((off_sheet_name_of(blocks, *idx, k + 1), (*rows).clone()));
+        }
+    } else {
+        let mut lines: Vec<Vec<String>> = Vec::new();
+        for b in blocks {
+            match b {
+                OffBlock::Table { rows } => {
+                    for r in rows {
+                        lines.push(vec![r.join(" | ")]);
+                    }
+                }
+                OffBlock::Code { text } => lines.push(vec![text.clone()]),
+                OffBlock::H { runs, .. } | OffBlock::P { runs, .. } | OffBlock::Li { runs, .. } => {
+                    let txt: String = runs.iter().map(|r| r.text.clone()).collect();
+                    if !txt.is_empty() {
+                        lines.push(vec![txt]);
+                    }
+                }
+            }
+        }
+        if lines.is_empty() {
+            lines.push(vec!["（空文档）".to_string()]);
+        }
+        sheets.push(("正文".to_string(), lines));
+    }
+    // sheet 名去重（Excel 不允许同名）
+    let mut used: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for s in sheets.iter_mut() {
+        let orig = if s.0.is_empty() { "表".to_string() } else { s.0.clone() };
+        let mut name = orig.clone();
+        let mut n = 2;
+        while used.contains(&name) {
+            name = format!("{}({})", orig.chars().take(17).collect::<String>(), n);
+            n += 1;
+        }
+        used.insert(name.clone());
+        s.0 = name;
+    }
+    let rels_xlsx = format!(
+        "{}\n<Relationships xmlns=\"{}\">\n<Relationship Id=\"rId1\" Type=\"{}/officeDocument\" Target=\"xl/workbook.xml\"/>\n</Relationships>",
+        OFF_XML_HEAD, OFF_NS_PKG_REL, OFF_NS_R
+    );
+    let content_types = format!(
+        "{}\n<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">\n<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>\n<Default Extension=\"xml\" ContentType=\"application/xml\"/>\n<Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/>{}</Types>",
+        OFF_XML_HEAD,
+        sheets
+            .iter()
+            .enumerate()
+            .map(|(i, _)| format!(
+                "<Override PartName=\"/xl/worksheets/sheet{}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>",
+                i + 1
+            ))
+            .collect::<String>()
+    );
+    let workbook = format!(
+        "{}\n<workbook xmlns=\"{}\" xmlns:r=\"{}\"><sheets>{}</sheets></workbook>",
+        OFF_XML_HEAD,
+        OFF_NS_SML,
+        OFF_NS_R,
+        sheets
+            .iter()
+            .enumerate()
+            .map(|(i, (name, _))| format!(
+                "<sheet name=\"{}\" sheetId=\"{}\" r:id=\"rId{}\"/>",
+                off_esc(name),
+                i + 1,
+                i + 1
+            ))
+            .collect::<String>()
+    );
+    let wb_rels = format!(
+        "{}\n<Relationships xmlns=\"{}\">{}</Relationships>",
+        OFF_XML_HEAD,
+        OFF_NS_PKG_REL,
+        sheets
+            .iter()
+            .enumerate()
+            .map(|(i, _)| format!(
+                "<Relationship Id=\"rId{}\" Type=\"{}/worksheet\" Target=\"worksheets/sheet{}.xml\"/>",
+                i + 1,
+                OFF_NS_R,
+                i + 1
+            ))
+            .collect::<String>()
+    );
+    let mut entries: Vec<(String, Vec<u8>)> = vec![
+        ("[Content_Types].xml".to_string(), content_types.into_bytes()),
+        ("_rels/.rels".to_string(), rels_xlsx.into_bytes()),
+        ("xl/workbook.xml".to_string(), workbook.into_bytes()),
+        ("xl/_rels/workbook.xml.rels".to_string(), wb_rels.into_bytes()),
+    ];
+    for (i, (_, rows)) in sheets.iter().enumerate() {
+        entries.push((format!("xl/worksheets/sheet{}.xml", i + 1), off_sheet_xml(rows).into_bytes()));
+    }
+    zip_write(&entries)
+}
+
+// ---------- pptx ----------
+
+const OFF_SLIDE_W: u64 = 9144000;
+const OFF_SLIDE_H: u64 = 6858000;
+const OFF_PAD_X: u64 = 838200;
+const OFF_TITLE_Y: u64 = 365125;
+const OFF_TITLE_H: u64 = 1325563;
+const OFF_BODY_Y: u64 = 1825625;
+const OFF_BODY_H: u64 = 4351338;
+
+const OFF_EMPTY_TREE: &str = "<p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"0\" cy=\"0\"/><a:chOff x=\"0\" y=\"0\"/><a:chExt cx=\"0\" cy=\"0\"/></a:xfrm></p:grpSpPr>";
+
+/// 一个 `<a:p>`（★ 无属性 —— 读侧按 `<a:p>` 精确匹配）
+fn off_pptx_para(text: &str, sz: u32, bold: bool, mono: bool) -> String {
+    if text.is_empty() {
+        return String::new();
+    }
+    let b = if bold { " b=\"1\"" } else { "" };
+    let face = if mono { "<a:latin typeface=\"Consolas\"/><a:ea typeface=\"Consolas\"/>" } else { "" };
+    format!(
+        "<a:p><a:r><a:rPr lang=\"zh-CN\" sz=\"{}\"{}>{}</a:rPr><a:t>{}</a:t></a:r></a:p>",
+        sz,
+        b,
+        face,
+        off_esc(text)
+    )
+}
+
+fn off_sp_xml(id: u32, name: &str, x: u64, y: u64, cx: u64, cy: u64, paras: &str, anchor: &str) -> String {
+    let anchor_attr = if anchor.is_empty() { String::new() } else { format!(" anchor=\"{}\"", anchor) };
+    format!(
+        "<p:sp><p:nvSpPr><p:cNvPr id=\"{}\" name=\"{}\"/><p:cNvSpPr><a:spLocks noGrp=\"1\"/></p:cNvSpPr><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr{}><a:normAutofit/></a:bodyPr><a:lstStyle/>{}</p:txBody></p:sp>",
+        id,
+        off_esc(name),
+        x,
+        y,
+        cx,
+        cy,
+        anchor_attr,
+        paras
+    )
+}
+
+struct OffSlide {
+    title: String,
+    body: Vec<(String, bool)>, // (text, mono)
+}
+
+fn off_slide_xml(page: &OffSlide) -> String {
+    let title_paras = off_pptx_para(&page.title, 3200, true, false);
+    let body_paras: String = page.body.iter().map(|(t, mono)| off_pptx_para(t, 1800, false, *mono)).collect();
+    let shapes = off_sp_xml(
+        2,
+        "Title",
+        OFF_PAD_X,
+        OFF_TITLE_Y,
+        OFF_SLIDE_W - OFF_PAD_X * 2,
+        OFF_TITLE_H,
+        &title_paras,
+        "ctr",
+    ) + &if body_paras.is_empty() {
+        String::new()
+    } else {
+        off_sp_xml(3, "Body", OFF_PAD_X, OFF_BODY_Y, OFF_SLIDE_W - OFF_PAD_X * 2, OFF_BODY_H, &body_paras, "t")
+    };
+    format!(
+        "{}\n<p:sld xmlns:a=\"{}\" xmlns:r=\"{}\" xmlns:p=\"{}\"><p:cSld><p:spTree>{}{}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>",
+        OFF_XML_HEAD, OFF_NS_A, OFF_NS_R, OFF_NS_P, OFF_EMPTY_TREE, shapes
+    )
+}
+
+fn off_presentation_xml(slide_count: usize) -> String {
+    let ids: String = (0..slide_count)
+        .map(|i| format!("<p:sldId id=\"{}\" r:id=\"rId{}\"/>", 256 + i, i + 3))
+        .collect();
+    format!(
+        "{}\n<p:presentation xmlns:a=\"{}\" xmlns:r=\"{}\" xmlns:p=\"{}\" saveSubsetFonts=\"1\"><p:sldMasterIdLst><p:sldMasterId id=\"2147483648\" r:id=\"rId1\"/></p:sldMasterIdLst><p:sldIdLst>{}</p:sldIdLst><p:sldSz cx=\"{}\" cy=\"{}\"/><p:notesSz cx=\"{}\" cy=\"{}\"/></p:presentation>",
+        OFF_XML_HEAD, OFF_NS_A, OFF_NS_R, OFF_NS_P, ids, OFF_SLIDE_W, OFF_SLIDE_H, OFF_SLIDE_H, OFF_SLIDE_W
+    )
+}
+
+fn off_presentation_rels_xml(slide_count: usize) -> String {
+    let mut out = format!(
+        "<Relationship Id=\"rId1\" Type=\"{}/slideMaster\" Target=\"slideMasters/slideMaster1.xml\"/><Relationship Id=\"rId2\" Type=\"{}/theme\" Target=\"theme/theme1.xml\"/>",
+        OFF_NS_R, OFF_NS_R
+    );
+    for i in 0..slide_count {
+        out.push_str(&format!(
+            "<Relationship Id=\"rId{}\" Type=\"{}/slide\" Target=\"slides/slide{}.xml\"/>",
+            i + 3,
+            OFF_NS_R,
+            i + 1
+        ));
+    }
+    format!(
+        "{}\n<Relationships xmlns=\"{}\">{}</Relationships>",
+        OFF_XML_HEAD, OFF_NS_PKG_REL, out
+    )
+}
+
+const OFF_ROOT_RELS: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"ppt/presentation.xml\"/></Relationships>";
+
+const OFF_SLIDE_MASTER: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<p:sldMaster xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\"><p:cSld><p:bg><p:bgRef idx=\"1001\"><a:schemeClr val=\"bg1\"/></p:bgRef></p:bg><p:spTree><p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"0\" cy=\"0\"/><a:chOff x=\"0\" y=\"0\"/><a:chExt cx=\"0\" cy=\"0\"/></a:xfrm></p:grpSpPr></p:spTree></p:cSld><p:clrMap bg1=\"lt1\" tx1=\"dk1\" bg2=\"lt2\" tx2=\"dk2\" accent1=\"accent1\" accent2=\"accent2\" accent3=\"accent3\" accent4=\"accent4\" accent5=\"accent5\" accent6=\"accent6\" hlink=\"hlink\" folHlink=\"folHlink\"/><p:sldLayoutIdLst><p:sldLayoutId id=\"2147483649\" r:id=\"rId1\"/></p:sldLayoutIdLst></p:sldMaster>";
+
+const OFF_SLIDE_MASTER_RELS: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout\" Target=\"../slideLayouts/slideLayout1.xml\"/><Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme\" Target=\"../theme/theme1.xml\"/></Relationships>";
+
+const OFF_SLIDE_LAYOUT: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<p:sldLayout xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\" type=\"blank\" preserve=\"1\"><p:cSld name=\"空白\"><p:spTree><p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"0\" cy=\"0\"/><a:chOff x=\"0\" y=\"0\"/><a:chExt cx=\"0\" cy=\"0\"/></a:xfrm></p:grpSpPr></p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>";
+
+const OFF_SLIDE_LAYOUT_RELS: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster\" Target=\"../slideMasters/slideMaster1.xml\"/></Relationships>";
+
+fn off_slide_rels_xml() -> String {
+    format!(
+        "{}\n<Relationships xmlns=\"{}\"><Relationship Id=\"rId1\" Type=\"{}/slideLayout\" Target=\"../slideLayouts/slideLayout1.xml\"/></Relationships>",
+        OFF_XML_HEAD, OFF_NS_PKG_REL, OFF_NS_R
+    )
+}
+
+fn off_pptx_theme() -> String {
+    format!(
+        "{}\n<a:theme xmlns:a=\"{}\" name=\"Glean\"><a:themeElements><a:clrScheme name=\"Glean\"><a:dk1><a:sysClr val=\"windowText\" lastClr=\"000000\"/></a:dk1><a:lt1><a:sysClr val=\"window\" lastClr=\"FFFFFF\"/></a:lt1><a:dk2><a:srgbClr val=\"44546A\"/></a:dk2><a:lt2><a:srgbClr val=\"E7E6E6\"/></a:lt2><a:accent1><a:srgbClr val=\"4472C4\"/></a:accent1><a:accent2><a:srgbClr val=\"ED7D31\"/></a:accent2><a:accent3><a:srgbClr val=\"A5A5A5\"/></a:accent3><a:accent4><a:srgbClr val=\"FFC000\"/></a:accent4><a:accent5><a:srgbClr val=\"5B9BD5\"/></a:accent5><a:accent6><a:srgbClr val=\"70AD47\"/></a:accent6><a:hlink><a:srgbClr val=\"0563C1\"/></a:hlink><a:folHlink><a:srgbClr val=\"954F72\"/></a:folHlink></a:clrScheme><a:fontScheme name=\"Glean\"><a:majorFont><a:latin typeface=\"Calibri Light\"/><a:ea typeface=\"\"/><a:cs typeface=\"\"/></a:majorFont><a:minorFont><a:latin typeface=\"Calibri\"/><a:ea typeface=\"\"/><a:cs typeface=\"\"/></a:minorFont></a:fontScheme><a:fmtScheme name=\"Glean\"><a:fillStyleLst><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill></a:fillStyleLst><a:lnStyleLst><a:ln w=\"6350\" cap=\"flat\" cmpd=\"sng\" algn=\"ctr\"><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill><a:prstDash val=\"solid\"/></a:ln><a:ln w=\"12700\" cap=\"flat\" cmpd=\"sng\" algn=\"ctr\"><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill><a:prstDash val=\"solid\"/></a:ln><a:ln w=\"19050\" cap=\"flat\" cmpd=\"sng\" algn=\"ctr\"><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill><a:prstDash val=\"solid\"/></a:ln></a:lnStyleLst><a:effectStyleLst><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle></a:effectStyleLst><a:bgFillStyleLst><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill></a:bgFillStyleLst></a:fmtScheme></a:themeElements><a:objectDefaults/><a:extraClrSchemeLst/></a:theme>",
+        OFF_XML_HEAD, OFF_NS_A
+    )
+}
+
+fn off_pptx_content_types(slide_count: usize) -> String {
+    let mut ov = format!(
+        "<Override PartName=\"/ppt/presentation.xml\" ContentType=\"{}.presentation.main+xml\"/><Override PartName=\"/ppt/slideMasters/slideMaster1.xml\" ContentType=\"{}.slideMaster+xml\"/><Override PartName=\"/ppt/slideLayouts/slideLayout1.xml\" ContentType=\"{}.slideLayout+xml\"/><Override PartName=\"/ppt/theme/theme1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.theme+xml\"/>",
+        OFF_CT, OFF_CT, OFF_CT
+    );
+    for i in 0..slide_count {
+        ov.push_str(&format!(
+            "<Override PartName=\"/ppt/slides/slide{}.xml\" ContentType=\"{}.slide+xml\"/>",
+            i + 1,
+            OFF_CT
+        ));
+    }
+    format!(
+        "{}\n<Types xmlns=\"{}\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/>{}</Types>",
+        OFF_XML_HEAD, OFF_CT_NS, ov
+    )
+}
+
+/// 把页数组打成一条完整 OPC 包
+fn off_pack_pages(pages: &[OffSlide]) -> Vec<u8> {
+    let n = pages.len();
+    let mut entries: Vec<(String, Vec<u8>)> = vec![
+        ("[Content_Types].xml".to_string(), off_pptx_content_types(n).into_bytes()),
+        ("_rels/.rels".to_string(), OFF_ROOT_RELS.as_bytes().to_vec()),
+        ("ppt/presentation.xml".to_string(), off_presentation_xml(n).into_bytes()),
+        ("ppt/_rels/presentation.xml.rels".to_string(), off_presentation_rels_xml(n).into_bytes()),
+        ("ppt/slideMasters/slideMaster1.xml".to_string(), OFF_SLIDE_MASTER.as_bytes().to_vec()),
+        ("ppt/slideMasters/_rels/slideMaster1.xml.rels".to_string(), OFF_SLIDE_MASTER_RELS.as_bytes().to_vec()),
+        ("ppt/slideLayouts/slideLayout1.xml".to_string(), OFF_SLIDE_LAYOUT.as_bytes().to_vec()),
+        ("ppt/slideLayouts/_rels/slideLayout1.xml.rels".to_string(), OFF_SLIDE_LAYOUT_RELS.as_bytes().to_vec()),
+        ("ppt/theme/theme1.xml".to_string(), off_pptx_theme().into_bytes()),
+    ];
+    for (i, p) in pages.iter().enumerate() {
+        entries.push((format!("ppt/slides/slide{}.xml", i + 1), off_slide_xml(p).into_bytes()));
+        entries.push((format!("ppt/slides/_rels/slide{}.xml.rels", i + 1), off_slide_rels_xml().into_bytes()));
+    }
+    zip_write(&entries)
+}
+
+/// 块模型 → pptx 包。分页口径：一页对应一个 `##`，空文档也产出 1 页封面。
+/// 返回 (包字节, 页数, 降级清单)
+fn off_build_pptx(blocks: &[OffBlock], base_name: &str) -> (Vec<u8>, usize, Vec<Value>) {
+    if blocks.is_empty() {
+        return (
+            off_pack_pages(&[OffSlide { title: base_name.to_string(), body: vec![] }]),
+            1,
+            vec![json!({ "feature": "文档标题", "count": 1, "where": "第1页 · 文档没有一级标题，封面标题取文件名" })],
+        );
+    }
+    // 降级聚合：同 feature 累计 count，where 记首次出现的位置
+    let mut agg: Vec<(String, i64, String)> = Vec::new(); // (feature, count, where)
+    let bump = |feature: &str, page_no: usize, label: &str, add: i64, agg: &mut Vec<(String, i64, String)>| {
+        if let Some(hit) = agg.iter_mut().find(|(f, _, _)| f == feature) {
+            hit.1 += add;
+        } else {
+            agg.push((feature.to_string(), add, format!("第{}页 · {}", page_no, label)));
+        }
+    };
+    let mut pages: Vec<OffSlide> = vec![OffSlide { title: String::new(), body: vec![] }];
+    let mut page_no = 1usize;
+    let mut titled = false;
+    let mut deep_title = 0i64;
+    let mut deep_title_page = 0usize;
+    let mut inline_marks = 0i64;
+    let mut inline_marks_page = 0usize;
+    let mut images = 0i64;
+    let mut images_page = 0usize;
+
+    let mut cur_page = 0usize; // 指向 pages 最后一个
+    let img_re = regex::Regex::new(r"!\[([^\]]*)\]\(([^)]*)\)").unwrap();
+
+    for b in blocks {
+        match b {
+            OffBlock::H { level, md_level, runs } => {
+                let lv = if *md_level > 0 { *md_level } else { *level };
+                let txt: String = runs.iter().map(|r| r.text.clone()).collect();
+                if lv == 1 && !titled && pages.len() == 1 && pages[0].title.is_empty() {
+                    pages[0].title = txt;
+                    titled = true;
+                    continue;
+                }
+                if *level == 2 {
+                    pages.push(OffSlide { title: txt, body: vec![] });
+                    cur_page = pages.len() - 1;
+                    page_no = pages.len();
+                    continue;
+                }
+                if lv >= 4 {
+                    if deep_title_page == 0 {
+                        deep_title_page = page_no;
+                    }
+                    deep_title += 1;
+                }
+                // ### 与 ####+ 都并入当前页正文（文字不丢）
+                pages[cur_page].body.push((txt, false));
+            }
+            OffBlock::Li { runs, .. } | OffBlock::P { runs, .. } => {
+                // 行内：图片不嵌入只留 alt 文字；粗斜码不保留格式只留文字（D-65）
+                let mut out = String::new();
+                for r in runs.iter() {
+                    let mut t = r.text.clone();
+                    let imgs = img_re.find_iter(&t).count();
+                    if imgs > 0 {
+                        if images_page == 0 {
+                            images_page = page_no;
+                        }
+                        images += imgs as i64;
+                        t = img_re.replace_all(&t, "$1").to_string();
+                    }
+                    if r.bold || r.ital || r.code {
+                        if inline_marks_page == 0 {
+                            inline_marks_page = page_no;
+                        }
+                        inline_marks += 1;
+                    }
+                    out.push_str(&t);
+                }
+                pages[cur_page].body.push((out, false));
+            }
+            OffBlock::Table { rows } => {
+                bump("表格", page_no, "md 表格拍平成文本网格", 1, &mut agg);
+                let w = rows.iter().map(|r| r.len()).max().unwrap_or(0);
+                for r in rows {
+                    let mut cells = r.clone();
+                    while cells.len() < w {
+                        cells.push(String::new());
+                    }
+                    pages[cur_page].body.push((cells.join("  "), false));
+                }
+            }
+            OffBlock::Code { text } => {
+                bump("代码块", page_no, "代码块导出为等宽正文，高亮与缩进语意见 D-65", 1, &mut agg);
+                for ln in text.split('\n') {
+                    pages[cur_page].body.push((ln.to_string(), true));
+                }
+            }
+        }
+    }
+    // 行内格式 / 图片降级计数
+    if inline_marks > 0 {
+        bump("行内格式", if inline_marks_page == 0 { 1 } else { inline_marks_page }, "粗体/斜体/行内代码不保留格式，只留文字", inline_marks, &mut agg);
+    }
+    if images > 0 {
+        bump("图片", if images_page == 0 { 1 } else { images_page }, "图片不嵌入，只留 alt 文字", images, &mut agg);
+    }
+    // 无 `#` → 封面标题取文件名
+    if pages[0].title.is_empty() {
+        pages[0].title = if base_name.is_empty() { "未命名".to_string() } else { base_name.to_string() };
+        bump("文档标题", 1, "文档没有一级标题，封面标题取文件名", 1, &mut agg);
+    }
+    if deep_title > 0 {
+        bump("深层标题", if deep_title_page == 0 { 1 } else { deep_title_page }, "#### 及更深的标题并入当前页正文（文字不丢）", deep_title, &mut agg);
+    }
+    // 过滤空正文项
+    for pg in pages.iter_mut() {
+        pg.body.retain(|(t, _)| !t.is_empty());
+    }
+    let degrade: Vec<Value> = agg
+        .into_iter()
+        .map(|(f, c, w)| json!({ "feature": f, "count": c, "where": w }))
+        .collect();
+    (off_pack_pages(&pages), pages.len(), degrade)
+}
+
+// ==================== novel：创作内核写侧（对齐 novel/index.js + cardname.js） ====================
+// 通道 5 条：cardMove（升格/并入）/ cards（只读清单）/ outlineBuild（大纲落成）/ relScan（关系图扫库）
+// / submissionPacket（投稿出包落盘）。纪律：路径越界（safeJoin）、存在不覆盖、卡名同作品唯一。
+const NV_E_PARAM: i64 = 400;
+const NV_E_PATH_ESCAPE: i64 = 403;
+const NV_E_LOCAL_IO: i64 = 500;
+const NV_CARD_ROOT: &str = "设定";
+
+fn nv_ok(data: Value) -> Value {
+    json!({ "ok": true, "code": 0, "message": "成功", "data": data })
+}
+fn nv_fail(code: Value, message: &str, data: Value) -> Value {
+    json!({ "ok": false, "code": code, "message": message, "data": data })
+}
+
+fn nv_norm_rel(rel: &str) -> String {
+    rel.replace('\\', "/")
+}
+
+/// 该 rel 是否在设定册子树内（L0/L1/L2 任一）
+fn nv_is_card_file(rel: &str) -> bool {
+    let normalized = nv_norm_rel(rel);
+    let segs: Vec<&str> = normalized.split('/').filter(|s| !s.is_empty()).collect();
+    if segs.is_empty() {
+        return false;
+    }
+    if segs.len() == 1 {
+        let lower = segs[0].to_lowercase();
+        let stem = if lower.ends_with(".markdown") {
+            &segs[0][..segs[0].len() - 9]
+        } else if lower.ends_with(".md") {
+            &segs[0][..segs[0].len() - 3]
+        } else {
+            segs[0]
+        };
+        return stem == NV_CARD_ROOT;
+    }
+    segs[0] == NV_CARD_ROOT
+}
+
+/// L2 独立卡？（设定/册/卡.md 三层）
+fn nv_is_single_card_file(rel: &str) -> bool {
+    nv_norm_rel(rel).split('/').filter(|s| !s.is_empty()).count() >= 3
+}
+
+/// 提取文本里的卡名（顺序 = 出现顺序）。
+/// ① 独立卡（L2）：frontmatter `name:` → 否则文件名 stem；② 册内卡（L0/L1）：每个 `## ` 标题。
+fn nv_card_names_in(text: &str, rel: &str) -> Vec<String> {
+    let normalized = text.replace("\r\n", "\n");
+    let r = nv_norm_rel(rel);
+    if !nv_is_card_file(&r) {
+        return vec![];
+    }
+    if nv_is_single_card_file(&r) {
+        let segs: Vec<&str> = r.split('/').filter(|s| !s.is_empty()).collect();
+        let last = segs[segs.len() - 1];
+        let lower = last.to_lowercase();
+        let stem = if lower.ends_with(".markdown") {
+            last[..last.len() - 9].to_string()
+        } else if lower.ends_with(".md") {
+            last[..last.len() - 3].to_string()
+        } else {
+            last.to_string()
+        };
+        let mut name = String::new();
+        if normalized.starts_with("---") {
+            for line in normalized.split('\n').skip(1) {
+                if line.trim() == "---" {
+                    break;
+                }
+                if let Some(pos) = line.find(':') {
+                    if line[..pos].trim() == "name" {
+                        name = line[pos + 1..].trim().to_string();
+                        break;
+                    }
+                }
+            }
+        }
+        return vec![if name.is_empty() { stem } else { name }];
+    }
+    normalized
+        .split('\n')
+        .filter_map(|line| {
+            if let Some(rest) = line.strip_prefix("## ") {
+                let name = rest.trim();
+                if !name.is_empty() {
+                    return Some(name.to_string());
+                }
+            }
+            None
+        })
+        .collect()
+}
+
+/// 遍历设定册子树下的 .md（只读，用于卡名唯一性判定）。
+/// 根层只下钻「设定」目录；设定内逐层全下钻；跳过 . 开头项。
+fn nv_list_card_files(root: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    fn walk(abs: &Path, rel: &str, out: &mut Vec<String>) {
+        let ents = match fs::read_dir(abs) {
+            Ok(e) => e,
+            Err(_) => return,
+        };
+        for e in ents.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') {
+                continue;
+            }
+            let r = if rel.is_empty() { name.clone() } else { format!("{}/{}", rel, name) };
+            let a = abs.join(&name);
+            if a.is_dir() {
+                if name == NV_CARD_ROOT || !rel.is_empty() {
+                    walk(&a, &r, out);
+                }
+                continue;
+            }
+            let lower = name.to_lowercase();
+            if (lower.ends_with(".md") || lower.ends_with(".markdown")) && nv_is_card_file(&r) {
+                out.push(r);
+            }
+        }
+    }
+    walk(Path::new(root), "", &mut out);
+    out
+}
+
+fn nv_lib_of(app: &AppHandle, lib_id: &Value) -> Option<Value> {
+    let id = lib_id.as_str().unwrap_or("");
+    if !id.is_empty() {
+        find_lib(app, id)
+    } else {
+        active_lib(app)
+    }
+}
+
+/// 卡名唯一性：扫设定册子树（排除源文件），命中返回冲突 rel 清单
+fn nv_find_duplicates(lib_path: &str, name: &str, skip_rel: &str) -> Vec<String> {
+    let target = name.trim();
+    if target.is_empty() {
+        return vec![];
+    }
+    let mut rels: Vec<String> = Vec::new();
+    for rel in nv_list_card_files(lib_path) {
+        if rel == skip_rel {
+            continue;
+        }
+        let text = match fs::read_to_string(Path::new(lib_path).join(&rel)) {
+            Ok(t) => t,
+            Err(_) => continue,
+        };
+        if nv_card_names_in(&text, &rel).iter().any(|n| n == target) {
+            rels.push(rel);
+        }
+    }
+    rels
+}
+
+/// 单段名（目标卡名 / 文件名）：不许路径分隔符、不许 `..`
+fn nv_is_plain_name(s: &str) -> bool {
+    let v = s.trim();
+    if v.is_empty() || v == "." || v == ".." {
+        return false;
+    }
+    if v.contains('/') || v.contains('\\') {
+        return false;
+    }
+    !v.contains("..")
+}
+
+#[tauri::command]
+pub fn novel_card_move(app: AppHandle, args: Vec<Value>) -> Value {
+    let a = args.first().cloned().unwrap_or(json!({}));
+    let lib = match nv_lib_of(&app, a.get("libId").unwrap_or(&Value::Null)) {
+        Some(l) => l,
+        None => return nv_fail(json!(NV_E_LOCAL_IO), "未选择文档库", Value::Null),
+    };
+    let lib_path = match lib_path_of(&lib) {
+        Some(p) => p,
+        None => return nv_fail(json!(NV_E_LOCAL_IO), "未选择文档库", Value::Null),
+    };
+    let mode = if a.get("mode").and_then(|v| v.as_str()) == Some("merge") { "merge" } else { "promote" };
+    let from_rel = a.get("fromRel").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let to_rel = a.get("toRel").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let name = a.get("name").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    let content = a.get("content").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    if from_rel.is_empty() || to_rel.is_empty() || name.is_empty() {
+        return nv_fail(json!(NV_E_PARAM), "缺少参数（fromRel / toRel / name 必填）", Value::Null);
+    }
+    if content.is_empty() {
+        return nv_fail(json!(NV_E_PARAM), "内容为空", Value::Null);
+    }
+    if from_rel == to_rel {
+        return nv_fail(json!(NV_E_PARAM), "源与目标相同", Value::Null);
+    }
+    let from_abs = match safe_join(&lib_path, &from_rel) {
+        Ok(p) => p,
+        Err(_) => return nv_fail(json!(NV_E_PATH_ESCAPE), "路径越界，已拒绝", Value::Null),
+    };
+    let to_abs = match safe_join(&lib_path, &to_rel) {
+        Ok(p) => p,
+        Err(_) => return nv_fail(json!(NV_E_PATH_ESCAPE), "路径越界，已拒绝", Value::Null),
+    };
+    if !from_abs.exists() {
+        return nv_fail(json!(NV_E_LOCAL_IO), &format!("源文件不存在：{}", from_rel), Value::Null);
+    }
+    // ---- 前置校验（两种 mode 的分支只在这里）----
+    if mode == "promote" {
+        // 升格的目标是「一张新卡」：文件已存在 = 已经有这张卡，绝不覆盖
+        if to_abs.exists() {
+            return nv_fail(
+                json!("CARD_EXISTS"),
+                &format!("目标已存在，未覆盖：{}", to_rel),
+                json!({ "rels": [to_rel] }),
+            );
+        }
+    } else if !to_abs.exists() {
+        // 并入的目标是「已有的册」：不静默新建
+        return nv_fail(json!(NV_E_LOCAL_IO), &format!("目标册不存在：{}", to_rel), Value::Null);
+    }
+    // 卡名唯一（同作品内）：重名报错不静默
+    let dup = nv_find_duplicates(&lib_path, &name, &from_rel);
+    if !dup.is_empty() {
+        return nv_fail(
+            json!("CARD_DUP"),
+            &format!("卡名重复：{}（已在 {}）", name, dup.join(" / ")),
+            json!({ "rels": dup }),
+        );
+    }
+    // ---- 落盘（两种 mode 共用）----
+    if let Some(parent) = to_abs.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if mode == "merge" {
+        let mut base = fs::read_to_string(&to_abs).unwrap_or_default();
+        if !base.is_empty() && !base.ends_with('\n') {
+            base.push('\n');
+        }
+        let joined = if base.is_empty() { content.clone() } else { format!("{}\n{}", base, content) };
+        if fs::write(&to_abs, joined).is_err() {
+            return nv_fail(json!(NV_E_LOCAL_IO), "写入失败", Value::Null);
+        }
+    } else if fs::write(&to_abs, &content).is_err() {
+        return nv_fail(json!(NV_E_LOCAL_IO), "写入失败", Value::Null);
+    }
+    // ---- 源侧收尾 ----
+    let from_content = a.get("fromContent").and_then(|v| v.as_str()).map(|s| s.to_string());
+    let cleanup = || -> Result<(), String> {
+        match &from_content {
+            None => {
+                if mode == "merge" {
+                    fs::remove_file(&from_abs).map_err(|e| e.to_string())?;
+                }
+                Ok(())
+            }
+            Some(fc) => {
+                if fc.trim().is_empty() {
+                    fs::remove_file(&from_abs).map_err(|e| e.to_string())?; // 册子已被搬空 → 不留空壳
+                } else {
+                    fs::write(&from_abs, fc).map_err(|e| e.to_string())?;
+                }
+                Ok(())
+            }
+        }
+    };
+    if let Err(e) = cleanup() {
+        return nv_fail(json!(NV_E_LOCAL_IO), &format!("源文件收尾失败：{}", e), Value::Null);
+    }
+    nv_ok(json!({ "mode": mode, "from": from_rel, "to": to_rel, "name": name }))
+}
+
+/// 只读：设定册里现在有哪些卡（含重名冲突清单）
+#[tauri::command]
+pub fn novel_cards(app: AppHandle, args: Vec<Value>) -> Value {
+    let a = args.first().cloned().unwrap_or(json!({}));
+    let lib = match nv_lib_of(&app, a.get("libId").unwrap_or(&Value::Null)) {
+        Some(l) => l,
+        None => return nv_fail(json!(NV_E_LOCAL_IO), "未选择文档库", Value::Null),
+    };
+    let lib_path = match lib_path_of(&lib) {
+        Some(p) => p,
+        None => return nv_fail(json!(NV_E_LOCAL_IO), "未选择文档库", Value::Null),
+    };
+    let files = nv_list_card_files(&lib_path);
+    let mut cards: Vec<Value> = Vec::new();
+    let mut by_name: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for rel in &files {
+        let text = match fs::read_to_string(Path::new(&lib_path).join(rel)) {
+            Ok(t) => t,
+            Err(_) => continue,
+        };
+        for name in nv_card_names_in(&text, rel) {
+            cards.push(json!({ "name": name, "rel": rel }));
+            let entry = by_name.entry(name).or_default();
+            if !entry.contains(rel) {
+                entry.push(rel.clone());
+            }
+        }
+    }
+    let duplicates: Vec<Value> = by_name
+        .into_iter()
+        .filter(|(_, rels)| rels.len() > 1)
+        .map(|(n, rels)| json!({ "name": n, "rels": rels }))
+        .collect();
+    nv_ok(json!({ "files": files, "cards": cards, "duplicates": duplicates }))
+}
+
+/// 大纲「落成」：先全量校验 rel（一条非法 = 整批拒绝），再落盘（已存在即跳过，绝不覆盖）
+#[tauri::command]
+pub fn novel_outline_build(app: AppHandle, args: Vec<Value>) -> Value {
+    let a = args.first().cloned().unwrap_or(json!({}));
+    let lib = match nv_lib_of(&app, a.get("libId").unwrap_or(&Value::Null)) {
+        Some(l) => l,
+        None => return nv_fail(json!(NV_E_LOCAL_IO), "未选择文档库", Value::Null),
+    };
+    let lib_path = match lib_path_of(&lib) {
+        Some(p) => p,
+        None => return nv_fail(json!(NV_E_LOCAL_IO), "未选择文档库", Value::Null),
+    };
+    let outline_rel = a.get("outlineRel").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let creates: Vec<Value> = a.get("creates").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    let write_back: Option<String> = a.get("writeBack").and_then(|v| v.as_str()).map(|s| s.to_string());
+    if outline_rel.is_empty() {
+        return nv_fail(json!(NV_E_PARAM), "缺少参数（outlineRel 必填）", Value::Null);
+    }
+    let outline_abs = match safe_join(&lib_path, &outline_rel) {
+        Ok(p) => p,
+        Err(_) => return nv_fail(json!(NV_E_PATH_ESCAPE), "路径越界，已拒绝", Value::Null),
+    };
+    // ---- 第一遍：全量校验（任何一条越界 → 整批拒绝，一个文件都不写）----
+    let mut jobs: Vec<(String, PathBuf, String)> = Vec::new();
+    for item in &creates {
+        let rel = item.get("rel").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let content = item.get("content").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        if rel.is_empty() {
+            return nv_fail(json!(NV_E_PARAM), "create 缺 rel", Value::Null);
+        }
+        let abs = match safe_join(&lib_path, &rel) {
+            Ok(p) => p,
+            Err(_) => return nv_fail(json!(NV_E_PATH_ESCAPE), &format!("路径越界，已拒绝：{}", rel), Value::Null),
+        };
+        jobs.push((rel, abs, content));
+    }
+    // ---- 第二遍：落盘（已存在即跳过，绝不覆盖）----
+    let mut created: Vec<String> = Vec::new();
+    let mut skipped: Vec<String> = Vec::new();
+    for (rel, abs, content) in &jobs {
+        if abs.exists() {
+            skipped.push(rel.clone());
+            continue;
+        }
+        if let Some(parent) = abs.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if fs::write(abs, content).is_err() {
+            return nv_fail(json!(NV_E_LOCAL_IO), "写入失败", Value::Null);
+        }
+        created.push(rel.clone());
+    }
+    let mut wrote_back = false;
+    if let Some(wb) = write_back {
+        if let Some(parent) = outline_abs.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if fs::write(&outline_abs, wb).is_err() {
+            return nv_fail(
+                json!(NV_E_LOCAL_IO),
+                "大纲写回失败",
+                json!({ "created": created, "skipped": skipped }),
+            );
+        }
+        wrote_back = true;
+    }
+    nv_ok(json!({ "created": created, "skipped": skipped, "wroteBack": wrote_back }))
+}
+
+/// 关系图扫库（REQ-2206 的 ①）—— 只返回 `设定/` 子树下的卡片原文。范围就是这条通道的责任。
+#[tauri::command]
+pub fn novel_rel_scan(app: AppHandle, args: Vec<Value>) -> Value {
+    let a = args.first().cloned().unwrap_or(json!({}));
+    let lib = match nv_lib_of(&app, a.get("libId").unwrap_or(&Value::Null)) {
+        Some(l) => l,
+        None => return nv_fail(json!(NV_E_LOCAL_IO), "未选择文档库", Value::Null),
+    };
+    let lib_path = match lib_path_of(&lib) {
+        Some(p) => p,
+        None => return nv_fail(json!(NV_E_LOCAL_IO), "未选择文档库", Value::Null),
+    };
+    let mut sources: Vec<Value> = Vec::new();
+    for rel in nv_list_card_files(&lib_path) {
+        let text = match fs::read_to_string(Path::new(&lib_path).join(&rel)) {
+            Ok(t) => t,
+            Err(_) => continue,
+        };
+        sources.push(json!({ "rel": rel, "text": text }));
+    }
+    nv_ok(json!({ "sources": sources }))
+}
+
+/// 投稿出包：把渲染层算好的「正文副本 + 文件名 + 投稿信」只落盘。docx 复用 office 写侧同一实现。
+#[tauri::command]
+pub fn novel_submission_packet(app: AppHandle, args: Vec<Value>) -> Value {
+    let a = args.first().cloned().unwrap_or(json!({}));
+    let lib = match nv_lib_of(&app, a.get("libId").unwrap_or(&Value::Null)) {
+        Some(l) => l,
+        None => return nv_fail(json!(NV_E_LOCAL_IO), "未选择文档库", Value::Null),
+    };
+    let lib_path = match lib_path_of(&lib) {
+        Some(p) => p,
+        None => return nv_fail(json!(NV_E_LOCAL_IO), "未选择文档库", Value::Null),
+    };
+    let target = a.get("target").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    let file_name = a.get("fileName").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    let text = a.get("text").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let letter = a.get("letter").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    if target.is_empty() {
+        return nv_fail(json!(NV_E_PARAM), "缺少参数（target 必填）", Value::Null);
+    }
+    if file_name.is_empty() {
+        return nv_fail(json!(NV_E_PARAM), "缺少参数（fileName 必填）", Value::Null);
+    }
+    if !nv_is_plain_name(&target) {
+        return nv_fail(json!(NV_E_PATH_ESCAPE), &format!("目标名不能含路径分隔符或 `..`：{}", target), Value::Null);
+    }
+    if !nv_is_plain_name(&file_name) {
+        return nv_fail(json!(NV_E_PATH_ESCAPE), &format!("文件名不能含路径分隔符或 `..`：{}", file_name), Value::Null);
+    }
+    // 扩展名 / 格式一致性（CHG-17：扩展名必须是本通道真能产出的格式）
+    let ext: String = file_name
+        .rfind('.')
+        .map(|i| file_name[i + 1..].to_lowercase())
+        .unwrap_or_default();
+    let fmt_raw = a.get("format").and_then(|v| v.as_str()).unwrap_or("").to_lowercase();
+    let fmt = if fmt_raw.is_empty() { ext.clone() } else { fmt_raw };
+    if fmt != "docx" && fmt != "txt" {
+        return nv_fail(
+            json!(NV_E_PARAM),
+            &format!("不支持的出包格式：{}（只支持 docx / txt）", if fmt.is_empty() { "(空)" } else { &fmt }),
+            Value::Null,
+        );
+    }
+    if !ext.is_empty() && fmt == "docx" && ext != "docx" {
+        return nv_fail(json!(NV_E_PARAM), &format!("文件名扩展名与格式不一致：{} 不是 .docx", file_name), Value::Null);
+    }
+    if !ext.is_empty() && fmt == "txt" && ext == "docx" {
+        return nv_fail(json!(NV_E_PARAM), &format!("文件名扩展名与格式不一致：{} 是 .docx 但格式写成 txt", file_name), Value::Null);
+    }
+    if !ext.is_empty() && ext != "docx" && ext != "txt" {
+        return nv_fail(json!(NV_E_PARAM), &format!("投稿出包只支持 docx / txt：{}", file_name), Value::Null);
+    }
+
+    let dir_rel = format!("投稿/{}", target);
+    let dir_abs = match safe_join(&lib_path, &dir_rel) {
+        Ok(p) => p,
+        Err(_) => return nv_fail(json!(NV_E_PATH_ESCAPE), "路径越界，已拒绝", Value::Null),
+    };
+    let file_abs = match safe_join(&lib_path, &format!("{}/{}", dir_rel, file_name)) {
+        Ok(p) => p,
+        Err(_) => return nv_fail(json!(NV_E_PATH_ESCAPE), "路径越界，已拒绝", Value::Null),
+    };
+    let letter_abs = match safe_join(&lib_path, &format!("{}/投稿信.txt", dir_rel)) {
+        Ok(p) => p,
+        Err(_) => return nv_fail(json!(NV_E_PATH_ESCAPE), "路径越界，已拒绝", Value::Null),
+    };
+    let buf: Vec<u8> = if fmt == "docx" {
+        off_build_docx(&md_to_blocks(&text))
+    } else {
+        text.clone().into_bytes()
+    };
+    let mut files: Vec<Value> = Vec::new();
+    let _ = fs::create_dir_all(&dir_abs);
+    if fs::write(&file_abs, &buf).is_err() {
+        return nv_fail(json!(NV_E_LOCAL_IO), "写入失败", Value::Null);
+    }
+    files.push(json!({ "name": file_name, "bytes": buf.len() }));
+    if !letter.is_empty() {
+        if fs::write(&letter_abs, letter.as_bytes()).is_err() {
+            return nv_fail(json!(NV_E_LOCAL_IO), "写入失败", Value::Null);
+        }
+        files.push(json!({ "name": "投稿信.txt", "bytes": letter.len() }));
+    }
+    nv_ok(json!({ "dir": dir_rel, "files": files }))
+}
+
 #[cfg(test)]
 mod stats_tests {
     use super::*;
@@ -4291,5 +6488,147 @@ mod storyboard_tests {
         // 目录不存在 → 空数组（不是错误）
         assert!(sb_list_files(&root.join("不存在")).is_empty());
         let _ = fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
+mod office_novel_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn test_zip_round_trip() {
+        let entries = vec![
+            ("[Content_Types].xml".to_string(), "<?xml/>".as_bytes().to_vec()),
+            ("word/document.xml".to_string(), "中文内容 <w:t>测试</w:t>".as_bytes().to_vec()),
+        ];
+        let packed = zip_write(&entries);
+        // MZ.. 不对——zip 头是 PK\x03\x04
+        assert_eq!(rd32(&packed, 0), Some(0x04034b50));
+        let (files, unsupported) = zip_read(&packed).unwrap();
+        assert!(unsupported.is_empty());
+        assert_eq!(files.len(), 2);
+        assert_eq!(files[0].0, "[Content_Types].xml");
+        assert_eq!(files[1].1, "中文内容 <w:t>测试</w:t>".as_bytes());
+        // 确定性：同输入同字节（store + 固定 DOS 时间戳）
+        assert_eq!(zip_write(&entries), packed);
+    }
+
+    #[test]
+    fn test_docx_round_trip() {
+        let md = "# 主标题\n\n正文段落 **加粗** 与 *斜体*。\n\n- 无序项\n1. 有序项\n\n| a | b |\n| --- | --- |\n| 1 | 2 |";
+        let blocks = md_to_blocks(md);
+        let docx = off_build_docx(&blocks);
+        let conv = convert_to_md(&docx, "x.docx").unwrap();
+        assert_eq!(conv.format, "docx");
+        assert!(conv.md.contains("# 主标题"), "md={}", conv.md);
+        assert!(conv.md.contains("**加粗**"));
+        assert!(conv.md.contains("*斜体*"));
+        assert!(conv.md.contains("- 无序项"));
+        assert!(conv.md.contains("1. 有序项"));
+        assert!(conv.md.contains("| a | b |"));
+        assert!(conv.md.contains("| 1 | 2 |"));
+        assert!(conv.degrade.is_empty());
+    }
+
+    #[test]
+    fn test_xlsx_round_trip() {
+        let md = "说明行\n\n| 名字 | 数量 |\n| --- | --- |\n| 苹果 | 3 |\n| 香蕉 | 12 |";
+        let xlsx = off_build_xlsx(&md_to_blocks(md));
+        let conv = convert_to_md(&xlsx, "t.xlsx").unwrap();
+        assert_eq!(conv.format, "xlsx");
+        assert!(conv.md.contains("名字 | 数量"), "md={}", conv.md);
+        assert!(conv.md.contains("苹果"));
+        assert!(conv.md.contains("12"));
+    }
+
+    #[test]
+    fn test_pptx_round_trip() {
+        let md = "# 封面标题\n\n## 第一页\n要点一\n要点二\n\n## 第二页\n- 列表项";
+        let (buf, slides, degrade) = off_build_pptx(&md_to_blocks(md), "测试稿");
+        assert_eq!(slides, 3); // 封面 + 两页
+        assert!(degrade.is_empty());
+        let conv = convert_to_md(&buf, "p.pptx").unwrap();
+        assert_eq!(conv.format, "pptx");
+        assert!(conv.md.contains("**封面标题**"), "md={}", conv.md);
+        assert!(conv.md.contains("## 第1页"));
+        assert!(conv.md.contains("**第一页**"));
+        assert!(conv.md.contains("- 要点一"));
+        assert!(conv.md.contains("## 第2页"));
+        assert!(conv.md.contains("- 列表项"));
+    }
+
+    #[test]
+    fn test_mdblocks_parsing() {
+        // 引用降级为段；分隔线/空行跳过；h4~h6 保留 mdLevel 且 level clamp 3
+        let blocks = md_to_blocks("> 引用\n\n---\n\n#### 深层标题");
+        assert_eq!(blocks.len(), 2);
+        match &blocks[0] {
+            OffBlock::P { quote, .. } => assert!(*quote),
+            _ => panic!("引用应为 P 块"),
+        }
+        match &blocks[1] {
+            OffBlock::H { level, md_level, .. } => {
+                assert_eq!(*level, 3);
+                assert_eq!(*md_level, 4);
+            }
+            _ => panic!("应为 H 块"),
+        }
+        // 转义竖线的表格行
+        assert_eq!(off_split_row("| a \\| b | c |"), vec!["a | b", "c"]);
+        // 行内解析：先粗后斜
+        let runs = off_parse_inline("A **B** C *D* E `F`");
+        assert_eq!(runs.len(), 6);
+        assert!(runs[1].bold && !runs[1].ital);
+        assert!(runs[3].ital && !runs[3].bold);
+        assert!(runs[5].code);
+        assert_eq!(runs[3].text, "D");
+    }
+
+    #[test]
+    fn test_detect_and_reject() {
+        // 旧格式 / 未知 → FORMAT 415 拒绝
+        let err = convert_to_md(b"not a zip", "x.doc").unwrap_err();
+        assert_eq!(err.0, json!(OFF_E_FORMAT));
+        // 按包内条目猜格式（扩展名不可信时）
+        let docx = off_build_docx(&md_to_blocks("# t"));
+        assert_eq!(detect_format("mystery.bin", &docx), "docx");
+    }
+
+    #[test]
+    fn test_cardname_rules() {
+        assert!(nv_is_card_file("设定/主角册.md"));
+        assert!(nv_is_card_file("设定/主角/林晚.md"));
+        assert!(nv_is_card_file("设定.md")); // 根层单文件
+        assert!(!nv_is_card_file("大纲/主线.md"));
+        assert!(nv_is_single_card_file("设定/主角/林晚.md"));
+        assert!(!nv_is_single_card_file("设定/主角册.md"));
+        // L2 独立卡：frontmatter name 优先
+        let fm = "---\nname: 林晚\n类型: 主角\n---\n正文";
+        assert_eq!(nv_card_names_in(fm, "设定/主角/林晚.md"), vec!["林晚"]);
+        // L2 无 name → 文件名 stem
+        assert_eq!(nv_card_names_in("正文", "设定/主角/无名.md"), vec!["无名"]);
+        // L1 册内卡：## 标题
+        let book = "# 册\n\n## 卡A\n内容\n\n## 卡B\n内容";
+        assert_eq!(nv_card_names_in(book, "设定/册.md"), vec!["卡A", "卡B"]);
+        // 非设定树 → 空
+        assert!(nv_card_names_in("# 册\n\n## 卡A", "正文/册.md").is_empty());
+    }
+
+    #[test]
+    fn test_nv_plain_name() {
+        for bad in ["../x", "a/b", "a\\b", "..", ".", "a..b"] {
+            assert!(!nv_is_plain_name(bad), "应拒绝: {:?}", bad);
+        }
+        assert!(nv_is_plain_name("科幻世界"));
+        assert!(nv_is_plain_name("Sci-Fi 2026"));
+    }
+
+    #[test]
+    fn test_off_safe_base_name() {
+        assert_eq!(off_safe_base_name("D:/x/报告.docx"), "报告");
+        assert_eq!(off_safe_base_name("表.XLSX"), "表");
+        assert_eq!(off_safe_base_name("a<b>c?.pptx"), "abc");
+        assert_eq!(off_safe_base_name(""), "import");
     }
 }
