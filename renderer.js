@@ -559,7 +559,10 @@ window.addEventListener('unhandledrejection', (e) => {
 // ★ 渲染层默认值唯一真源（SETTINGS_DEFAULTS）。
 //   Electron 主进程 loadSettings 会用它兜底下发；Tauri 侧 settings_get 是**裸读 settings.json**、
 //   没有默认值合并，故 init 拿到后还要再补一次（见 init 里的 Object.assign）。
-const SETTINGS_DEFAULTS = { theme: 'auto', fontSize: 16, lineHeight: 2, mode: 'preview', sidebarView: 'list', syntaxHelp: true, scroll: {},
+// v3.5.3（真机反馈 #5）：默认主题从 'auto'（跟随系统）改为 'zhi'（纸 · 纯白，中性色组）。
+//   主理人拍板：拾穗的「出厂脸面」就是纸白。'auto' 仍是主题面板可选项（跟随系统卡在，不删）。
+//   ★ 只影响未写过 theme 的配置（新装 / settings.json 无 theme 键）；已持久化 'auto' 的老配置不被迁移。
+const SETTINGS_DEFAULTS = { theme: 'zhi', fontSize: 16, lineHeight: 2, mode: 'preview', sidebarView: 'list', syntaxHelp: true, scroll: {},
   // V3.6 R3/R4 新增（真正的默认值由主进程 loadSettings 兜底下发，此处仅为 init 前的访问安全）：
   //   previewCleanAuto = 预览档自动满幅总开关（默认开）；modeLastWritable = Ctrl+E 二值往返记忆的
   //   上次可写档（'edit'|'markdown'，无记忆回落 edit——消费点三元白名单，非法值安全）。
@@ -11105,6 +11108,15 @@ function binaryHint(name) {
  * SVG 也不注入 innerHTML —— 规格 §五 风险 3 的处置）。
  */
 function mediaFileUrl(rel) {
+  // ★ Tauri（WebView2）分支：前端 origin 是 http://tauri.localhost，file:// 子资源被 WebView2 拦截
+  //   （Electron 的 file:// 直连在此必挂 —— 真机「图片加载失败」截图即此因）。
+  //   走 Tauri asset 协议（tauri.conf.json assetProtocol enable + CSP img-src/media-src 含 http://asset.localhost）。
+  //   Electron 无 window.__TAURI__ → 恒走原 file:// 分支，行为零变化、零新增 IPC 通道。
+  if (window.__TAURI__ && window.__TAURI__.core && typeof window.__TAURI__.core.convertFileSrc === 'function') {
+    const base = String((libMeta && libMeta.path) || '').replace(/\\/g, '/').replace(/\/+$/, '').replace(/^\/+/, '');
+    const segs = String(rel || '').replace(/\\/g, '/').split('/').filter(Boolean);
+    return window.__TAURI__.core.convertFileSrc((base ? base + '/' : '') + segs.join('/'));
+  }
   const base = String((libMeta && libMeta.path) || '').replace(/\\/g, '/').replace(/\/+$/, '').replace(/^\/+/, '');
   const segs = String(rel || '').replace(/\\/g, '/').split('/').filter(Boolean).map(encodeURIComponent);
   return 'file:///' + base + '/' + segs.join('/');
@@ -23007,7 +23019,10 @@ function openScenePanel(anchor) {
   buildScenePanelBody(body, null);
   // v3.2 REQ #5：S(400) → M(600)。原档位没传 size，落 .modal--s，七个动作按钮挤在 400px 里竖排。
   //   ★ 不写死 .scene-panel 宽度：宽度真源只有弹窗档位（styles.css 三档），面板自适应。
-  openModal({ title: '切换场景', message: '选择场景：布局与默认项会变，你的文档一篇没动。', body: body, hideOk: true, cancelText: '关闭', size: 'm' });
+  //   v3.5.3（真机反馈 #4）：600px 相对它的内容高度仍显窄、且 #modal-body 无 max-height →
+  //   内容高过视口（截图实测超出屏幕）。升 L 档（800px）+ #modal-body .scene-panel 66vh 内滚
+  //   （styles.css v3.5.3 段；只作用本弹窗，不动共享 .modal--l / 嵌入态 .scene-panel）。
+  openModal({ title: '切换场景', message: '选择场景：布局与默认项会变，你的文档一篇没动。', body: body, hideOk: true, cancelText: '关闭', size: 'l' });
 }
 // —— v3.0 批 10（REQ-3001）：场景配置导出 ——
 //   scenes 由渲染层下发（场景表唯一真源在 renderer.js；主进程不持第二份）。

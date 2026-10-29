@@ -8106,3 +8106,34 @@ body:not(.sidebar-rail) #shell-row > .activity-rail { margin-right: calc(-1 * va
 .rail-tab { color: color-mix(in srgb, var(--text) 74%, var(--text-dim)); }
 /* 库切换入口与 rail 同一竖列，必须同亮度 —— 否则整列出现一个明显偏暗的方格 */
 .rail-lib { color: color-mix(in srgb, var(--text) 74%, var(--text-dim)); }
+
+/* ======================================================================
+   v3.5.3 真机反馈五条（2026-10-29）—— 只追加、不改被门禁逐字钉住的既有块
+   ====================================================================== */
+
+/* ---------- #1 命令面板搜索框：全局 input 边框盖掉平底设计 ----------
+   根因：input[type='text']（styles.css:656，特异性 0-1-1）> .cmd-input（0-1-0），
+   全局的 1px 圆角边框 + 7px 9px 内边距赢过 .cmd-input 的 border:none/13px 16px，
+   搜索框显示成突兀的圆角边框（真机截图 #1）。ID 提权收口，原 .cmd-input 块不动
+   （_check_v216_cmdpalette 逐字钉它）。 */
+#cmd-input {
+  border: none;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  padding: 13px 16px;
+}
+#cmd-input:focus { border-bottom-color: var(--accent); outline: none; }
+
+/* ---------- #3 文件夹展开态底色像「多选」----------
+   根因：.node.dir[data-open="1"] 的底色 = var(--accent-soft)，与 .node:hover / 选中态同一变量；
+   多个文件夹连续展开时整片米色，体感是「文件夹被多选」（真机截图 #3）。
+   展开反馈保留「左 2px 竖标 + accent caret」（原块不动，_check_v27 S02 钉它），
+   只把底色让位给 hover / 选中两态；:not(:hover) 让展开行悬停仍有反馈。 */
+.node.dir[data-open="1"]:not(.active):not(:hover) { background: transparent; }
+
+/* ---------- #4 切换场景弹窗：内容过高超出屏幕 ----------
+   升 L 档（renderer.js openScenePanel size:'l'）后，#modal-body 仍无 max-height，
+   场景卡 + 模板区把弹窗顶出视口。只作用独立弹窗形态（#modal-body 内），
+   设置壳「场景与模板」页的嵌入态 .scene-panel 不吃这条（它有自己的页面滚动）。 */
+#modal-body .scene-panel { max-height: 66vh; overflow-y: auto; }

@@ -681,7 +681,9 @@ function bootstrap() {
 
   function loadSettings() {
     const defaults = {
-      theme: 'auto', // auto | 具体主题 id（见 renderer.js 的 THEMES）
+      // v3.5.3：默认主题 'auto' → 'zhi'（纸 · 纯白；与 renderer.js SETTINGS_DEFAULTS 同步改，
+      //   两处是「同一默认的两个落点」，只改一处会出现平台默认不一致）。'auto' 仍是面板可选项。
+      theme: 'zhi', // auto | 具体主题 id（见 renderer.js 的 THEMES）
       fontSize: 16,
       lineHeight: 2,
       mode: 'preview', // preview | edit | markdown（v2.19 B7：二值扩三值；旧值 'read' 经 normalizeMode 归一到 preview）
