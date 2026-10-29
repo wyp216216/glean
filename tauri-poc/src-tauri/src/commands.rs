@@ -11,7 +11,7 @@
 //   Rust 侧从 `args: Vec<Value>` 按下标取参，避免逐个命名导致的迁移漂移。
 
 use base64::Engine as _;
-use chrono::{Datelike, Duration, Local, NaiveDate, TimeZone, Timelike};
+use chrono::{Datelike, Duration, Local, NaiveDate, TimeZone, Timelike, Utc};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
@@ -3347,6 +3347,470 @@ pub fn workbench_reveal(app: AppHandle, args: Vec<Value>) -> Value {
     }
 }
 
+// =====================================================================
+// prompts（自定义 Prompt 模板，替代 prompts:list / save / delete 3 通道）
+//
+// 存储：<app_data_dir>/prompts.json —— 数组，元素 { id, name, text, createdAt, updatedAt }
+//   · id = <ms 的 base36> + 3 位 base36 随机（同毫秒防撞）
+//   · 上限 50 条：新增超限**报错**（不静默丢弃）；按 id 更新不计入上限
+// 响应：{ ok, prompts } / { ok, prompt, prompts } / { ok:false, error }
+// 说明：name/text 长度按 Unicode 字符计（JS 侧是 UTF-16 码元，仅 emoji 场景有 ±1 差异）。
+// =====================================================================
+const PP_NAME_MAX: usize = 30;
+const PP_TEXT_MAX: usize = 2000;
+const PP_PROMPT_MAX: usize = 50;
+
+fn pp_str(v: Option<&Value>) -> String {
+    match v {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Null) | None => String::new(),
+        Some(other) => other.to_string(),
+    }
+}
+
+fn pp_base36(mut n: u64) -> String {
+    const D: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz";
+    if n == 0 {
+        return "0".to_string();
+    }
+    let mut out: Vec<u8> = Vec::new();
+    while n > 0 {
+        out.push(D[(n % 36) as usize]);
+        n /= 36;
+    }
+    out.reverse();
+    String::from_utf8(out).unwrap_or_default()
+}
+
+/// std 内可用的随机源（RandomState 每实例带随机种子），避免为一个 id 引入 rand crate。
+fn pp_rand_u64() -> u64 {
+    use std::collections::hash_map::RandomState;
+    use std::hash::{BuildHasher, Hasher};
+    let mut h = RandomState::new().build_hasher();
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    h.write_u64(nanos);
+    h.finish()
+}
+
+/// 生成不与 existing 冲突的 id
+fn pp_new_id(existing: &[Value]) -> String {
+    let ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let base = pp_base36(ms);
+    for _ in 0..50 {
+        let r = pp_rand_u64() % 46656;
+        let cand = format!("{}{:0>3}", base, pp_base36(r));
+        let clash = existing
+            .iter()
+            .any(|p| p.get("id").and_then(|v| v.as_str()) == Some(cand.as_str()));
+        if !clash {
+            return cand;
+        }
+    }
+    format!("{}-{}", base, pp_base36(pp_rand_u64()))
+}
+
+/// 入参校验：name 去空白后 1..30；text 去首尾空白后非空且 ≤2000（正文原样保留）
+fn pp_validate(input: &Value) -> Result<(String, String), String> {
+    let name = pp_str(input.get("name")).trim().to_string();
+    let text = pp_str(input.get("text"));
+    if name.is_empty() {
+        return Err("名称不能为空".to_string());
+    }
+    if name.chars().count() > PP_NAME_MAX {
+        return Err(format!("名称最多 {} 个字", PP_NAME_MAX));
+    }
+    if text.trim().is_empty() {
+        return Err("内容不能为空".to_string());
+    }
+    if text.chars().count() > PP_TEXT_MAX {
+        return Err(format!("内容最多 {} 个字", PP_TEXT_MAX));
+    }
+    Ok((name, text))
+}
+
+/// 归一持久化列表：丢非对象/缺 id 项，字段强制字符串，截断到上限（防手改 json 撑爆）
+fn pp_normalize(raw: &Value) -> Vec<Value> {
+    let arr = match raw.as_array() {
+        Some(a) => a,
+        None => return Vec::new(),
+    };
+    arr.iter()
+        .filter(|p| p.is_object())
+        .filter(|p| p.get("id").and_then(|v| v.as_str()).map(|s| !s.is_empty()).unwrap_or(false))
+        .map(|p| {
+            json!({
+                "id": pp_str(p.get("id")),
+                "name": pp_str(p.get("name")),
+                "text": pp_str(p.get("text")),
+                "createdAt": pp_str(p.get("createdAt")),
+                "updatedAt": pp_str(p.get("updatedAt")),
+            })
+        })
+        .take(PP_PROMPT_MAX)
+        .collect()
+}
+
+fn pp_now_iso() -> String {
+    Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
+}
+
+/// 新增或按 id 更新 → (list, prompt) 或 Err(错误文案)
+fn pp_upsert(list: &[Value], input: &Value, now_iso: &str) -> Result<(Vec<Value>, Value), String> {
+    let (name, text) = pp_validate(input)?;
+    let mut arr: Vec<Value> = list.to_vec();
+    let id = input
+        .get("id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    if !id.is_empty() {
+        let idx = arr
+            .iter()
+            .position(|p| p.get("id").and_then(|v| v.as_str()) == Some(id.as_str()));
+        let idx = match idx {
+            Some(i) => i,
+            None => return Err(format!("Prompt 不存在：{}", id)),
+        };
+        let created = arr
+            .get(idx)
+            .and_then(|p| p.get("createdAt"))
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| now_iso.to_string());
+        let next = json!({
+            "id": id, "name": name, "text": text,
+            "createdAt": created, "updatedAt": now_iso
+        });
+        arr[idx] = next.clone();
+        return Ok((arr, next));
+    }
+    if arr.len() >= PP_PROMPT_MAX {
+        return Err(format!("最多保存 {} 条 Prompt，请先删除后再新增", PP_PROMPT_MAX));
+    }
+    let next = json!({
+        "id": pp_new_id(&arr), "name": name, "text": text,
+        "createdAt": now_iso, "updatedAt": now_iso
+    });
+    arr.push(next.clone());
+    Ok((arr, next))
+}
+
+/// 按 id 删除
+fn pp_delete(list: &[Value], id: &str) -> Result<Vec<Value>, String> {
+    let mut arr: Vec<Value> = list.to_vec();
+    let idx = arr
+        .iter()
+        .position(|p| p.get("id").and_then(|v| v.as_str()) == Some(id));
+    let idx = match idx {
+        Some(i) => i,
+        None => return Err(format!("Prompt 不存在：{}", id)),
+    };
+    arr.remove(idx);
+    Ok(arr)
+}
+
+fn pp_file(app: &AppHandle) -> PathBuf {
+    app_data_dir(app).join("prompts.json")
+}
+
+fn pp_read(app: &AppHandle) -> Vec<Value> {
+    match fs::read_to_string(pp_file(app)) {
+        Ok(s) => match serde_json::from_str::<Value>(&s) {
+            Ok(v) => pp_normalize(&v),
+            Err(_) => Vec::new(), // 坏 JSON = 空列表（不崩）
+        },
+        Err(_) => Vec::new(), // 无文件 = 空列表
+    }
+}
+
+fn pp_write(app: &AppHandle, list: &[Value]) -> Result<(), String> {
+    let p = pp_file(app);
+    if let Some(dir) = p.parent() {
+        fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let body = serde_json::to_string_pretty(&Value::Array(list.to_vec())).map_err(|e| e.to_string())?;
+    fs::write(&p, body).map_err(|e| e.to_string())
+}
+
+// ==================== prompts:list ====================
+#[tauri::command]
+pub fn prompts_list(app: AppHandle, _args: Vec<Value>) -> Value {
+    json!({ "ok": true, "prompts": pp_read(&app) })
+}
+
+// ==================== prompts:save ====================
+#[tauri::command]
+pub fn prompts_save(app: AppHandle, args: Vec<Value>) -> Value {
+    let input = args.get(0).cloned().unwrap_or(Value::Null);
+    let input = if input.is_object() { input } else { json!({}) };
+    let now = pp_now_iso();
+    let (list, prompt) = match pp_upsert(&pp_read(&app), &input, &now) {
+        Ok(x) => x,
+        Err(e) => return json!({ "ok": false, "error": e }),
+    };
+    if let Err(e) = pp_write(&app, &list) {
+        return json!({ "ok": false, "error": format!("保存失败：{}", e) });
+    }
+    json!({ "ok": true, "prompt": prompt, "prompts": list })
+}
+
+// ==================== prompts:delete ====================
+#[tauri::command]
+pub fn prompts_delete(app: AppHandle, args: Vec<Value>) -> Value {
+    // 兼容两种入参：'<id>'（字符串）或 { id }（对象）
+    let raw = args.get(0).cloned().unwrap_or(Value::Null);
+    let id = match &raw {
+        Value::String(s) => s.clone(),
+        v if v.is_object() => v.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+        _ => String::new(),
+    };
+    let list = match pp_delete(&pp_read(&app), &id) {
+        Ok(x) => x,
+        Err(e) => return json!({ "ok": false, "error": e }),
+    };
+    if let Err(e) = pp_write(&app, &list) {
+        return json!({ "ok": false, "error": format!("删除失败：{}", e) });
+    }
+    json!({ "ok": true, "prompts": list })
+}
+
+// =====================================================================
+// storyboard（AI 素材产出目录，替代 storyboard:outputs / ensureDir / openOutput 3 通道）
+//
+// 目录布局：`<库>/素材/<分镜名>/`（分镜名 = 分镜卡标题，**不是**文档 rel）
+// 响应：{ ok, code, message, data }（错误码同 sync/errors.js）
+//   outputs   → data:{ dir, files:[{name,size,mtimeMs}] }；目录不存在 → 空数组（不是错误）
+//   ensureDir → data:{ dir, created, generate }；建目录 + 目录内自写 .gitignore（一行 `*`）
+//   openOutput→ data:{ path }；交系统默认程序打开
+//
+// ★ 已知降级（登记）：原版 ensureDir 带 adapter 时经 `ctx.gateInvoke` 调
+//   `glean.storyboard_generate`（AI 审批闸门 + 提示词编译）。Tauri 侧无 AI 链路 →
+//   **fail-closed**：返回 NOT_CONFIGURED，且**零副作用**（不建目录），与原版
+//   「先闸门、后落盘」的拒绝语义一致。
+// =====================================================================
+const SB_ROOT: &str = "素材";
+const SB_GITIGNORE: &str = ".gitignore";
+const SB_GITIGNORE_BODY: &str = "*\n";
+const SB_NAME_MAX: usize = 80;
+
+const SB_E_PARAM: i64 = 1001;
+const SB_E_NOT_CONFIGURED: i64 = 1002;
+const SB_E_LOCAL_IO: i64 = 1003;
+const SB_E_PATH_ESCAPE: i64 = 1006;
+const SB_E_FILE_NOT_FOUND: i64 = 4003;
+
+fn sb_ok(data: Value) -> Value {
+    json!({ "ok": true, "code": 0, "message": "成功", "data": data })
+}
+
+fn sb_fail(code: i64, message: &str) -> Value {
+    json!({ "ok": false, "code": code, "message": message, "data": Value::Null })
+}
+
+/// 分镜名净化：非法字符 → `_`，去尾点尾空格，超长截断。**判定顺序是契约的一部分**：
+///   trim → 非法字符替换 → 纯 `.`/`..` 判穿越（必须早于去尾点）→ 去尾点空格 → trim → 截断再削尾。
+fn sb_sanitize(title: &str) -> Result<(String, bool), &'static str> {
+    let mut s = title.trim().to_string();
+    if s.is_empty() {
+        return Err("empty");
+    }
+    // Windows 九个非法字符 + C0 控制字符
+    s = s
+        .chars()
+        .map(|c| {
+            if matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') || (c as u32) < 0x20 {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    if s == "." || s == ".." {
+        return Err("escape");
+    }
+    s = s.trim_end_matches(|c| c == '.' || c == ' ').to_string();
+    s = s.trim().to_string();
+    if s.is_empty() {
+        return Err("empty");
+    }
+    let mut truncated = false;
+    if s.chars().count() > SB_NAME_MAX {
+        s = s.chars().take(SB_NAME_MAX).collect::<String>();
+        s = s.trim_end_matches(|c| c == '.' || c == ' ').to_string();
+        truncated = true;
+        if s.is_empty() {
+            return Err("empty");
+        }
+    }
+    Ok((s, truncated))
+}
+
+/// 分镜名 → 库内相对目录（`素材/<分镜名>`）
+fn sb_material_rel(name: &str) -> String {
+    format!("{}/{}", SB_ROOT, name)
+}
+
+/// 列目录：不存在 / 不是目录 → 空数组（不是错误）；只收普通文件；跳过自写的 .gitignore
+fn sb_list_files(dir: &Path) -> Vec<Value> {
+    let mut out: Vec<Value> = Vec::new();
+    let rd = match fs::read_dir(dir) {
+        Ok(r) => r,
+        Err(_) => return out,
+    };
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        if name == SB_GITIGNORE {
+            continue; // 记账文件，不是「素材产出」
+        }
+        match e.file_type() {
+            Ok(t) if t.is_file() => {}
+            _ => continue,
+        }
+        if let Ok(m) = e.metadata() {
+            out.push(json!({
+                "name": name,
+                "size": m.len(),
+                "mtimeMs": ts_millis(&m) as f64
+            }));
+        }
+    }
+    out.sort_by(|a, b| {
+        a["name"].as_str().unwrap_or("").cmp(b["name"].as_str().unwrap_or(""))
+    });
+    out
+}
+
+/// 公共前置：分镜名净化 + 库存在 + 落在库内（safe_join 归一后判定）
+fn sb_resolve(app: &AppHandle, lib_id: &str, rel: &str) -> Result<(String, PathBuf), Value> {
+    let (name, _truncated) = match sb_sanitize(rel) {
+        Ok(x) => x,
+        Err("empty") => {
+            return Err(sb_fail(SB_E_PARAM, "分镜名为空（分镜卡标题必须是有效字符），已拒绝"))
+        }
+        Err(_) => return Err(sb_fail(SB_E_PARAM, "分镜名不合法（疑似目录穿越），已拒绝")),
+    };
+    let lib = match find_lib(app, lib_id) {
+        Some(l) => l,
+        None => return Err(sb_fail(SB_E_LOCAL_IO, "文档库不存在")),
+    };
+    let lib_path = match lib_path_of(&lib) {
+        Some(p) => p,
+        None => return Err(sb_fail(SB_E_LOCAL_IO, "文档库不存在")),
+    };
+    let dir = match safe_join(&lib_path, &sb_material_rel(&name)) {
+        Ok(d) => d,
+        Err(_) => return Err(sb_fail(SB_E_PATH_ESCAPE, "路径越界，已拒绝")),
+    };
+    Ok((name, dir))
+}
+
+// ==================== storyboard:outputs ====================
+#[tauri::command]
+pub fn storyboard_outputs(app: AppHandle, args: Vec<Value>) -> Value {
+    let a = args.get(0).cloned().unwrap_or(Value::Null);
+    let lib_id = a.get("libId").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let rel = a.get("rel").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let (_name, dir) = match sb_resolve(&app, &lib_id, &rel) {
+        Ok(x) => x,
+        Err(e) => return e,
+    };
+    sb_ok(json!({
+        "dir": dir.to_string_lossy().to_string(),
+        "files": sb_list_files(&dir)
+    }))
+}
+
+// ==================== storyboard:ensureDir ====================
+#[tauri::command]
+pub fn storyboard_ensure_dir(app: AppHandle, args: Vec<Value>) -> Value {
+    let a = args.get(0).cloned().unwrap_or(Value::Null);
+    let lib_id = a.get("libId").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let rel = a.get("rel").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let (_name, dir) = match sb_resolve(&app, &lib_id, &rel) {
+        Ok(x) => x,
+        Err(e) => return e,
+    };
+    let adapter = a
+        .get("adapter")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if !adapter.is_empty() {
+        // ★ 先闸门、后落盘：Tauri 侧无 AI 审批链路 → 直接拒，且不建目录（零副作用）
+        let mut v = sb_fail(
+            SB_E_NOT_CONFIGURED,
+            "该平台 API 未接入（Tauri 侧无 AI 审批链路）：未编译提示词、未创建素材目录",
+        );
+        v["denied"] = json!(false);
+        return v;
+    }
+    let existed = dir.exists();
+    if fs::create_dir_all(&dir).is_err() {
+        return sb_fail(SB_E_LOCAL_IO, "素材目录创建失败");
+    }
+    // git 隔离 ①：只在本分镜目录内写 .gitignore（内容一行 `*`），库根 .gitignore 不碰
+    if fs::write(dir.join(SB_GITIGNORE), SB_GITIGNORE_BODY).is_err() {
+        return sb_fail(
+            SB_E_LOCAL_IO,
+            "素材目录已建，但 .gitignore 写入失败（素材可能被提交）",
+        );
+    }
+    sb_ok(json!({
+        "dir": dir.to_string_lossy().to_string(),
+        "created": !existed,
+        "generate": Value::Null
+    }))
+}
+
+// ==================== storyboard:openOutput ====================
+#[tauri::command]
+pub fn storyboard_open_output(app: AppHandle, args: Vec<Value>) -> Value {
+    let a = args.get(0).cloned().unwrap_or(Value::Null);
+    let lib_id = a.get("libId").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let rel = a.get("rel").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let (_name, dir) = match sb_resolve(&app, &lib_id, &rel) {
+        Ok(x) => x,
+        Err(e) => return e,
+    };
+    let name = a.get("name").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    if name.is_empty() {
+        return sb_fail(SB_E_PARAM, "素材文件名不能为空");
+    }
+    // 文件名必须是**单段**：分隔符 / NUL / `.` / `..` 一律拒 —— 打开文件的路径不猜
+    if name.contains('\0') || name.contains('/') || name.contains('\\') || name == "." || name == ".." {
+        return sb_fail(SB_E_PATH_ESCAPE, "路径越界，已拒绝");
+    }
+    let abs = match safe_join(&dir.to_string_lossy(), &name) {
+        Ok(p) => p,
+        Err(_) => return sb_fail(SB_E_PATH_ESCAPE, "路径越界，已拒绝"),
+    };
+    // 二次收口：解析后必须仍在分镜目录内（Path 组件级比较，比字符串前缀可靠）
+    let root_abs = dir.clean();
+    let file_abs = abs.clean();
+    if file_abs != root_abs && !file_abs.starts_with(&root_abs) {
+        return sb_fail(SB_E_PATH_ESCAPE, "路径越界，已拒绝");
+    }
+    if !file_abs.is_file() {
+        return sb_fail(SB_E_FILE_NOT_FOUND, "素材文件不存在");
+    }
+    use tauri_plugin_opener::OpenerExt;
+    match app
+        .opener()
+        .open_path(file_abs.to_string_lossy().to_string(), None::<String>)
+    {
+        Ok(_) => sb_ok(json!({ "path": file_abs.to_string_lossy().to_string() })),
+        Err(_) => sb_fail(SB_E_LOCAL_IO, "系统播放器无法打开"),
+    }
+}
+
 #[cfg(test)]
 mod stats_tests {
     use super::*;
@@ -3685,5 +4149,147 @@ mod workbench_tests {
         assert_eq!(roots.len(), 2); // 重复库路径按 case_fold 归一后去重；null 不计
         assert!(wb_inside_any_root(&s, &wb_abs("E:/diary/sub")));
         assert!(!wb_inside_any_root(&s, &wb_abs("E:/other")));
+    }
+}
+
+#[cfg(test)]
+mod prompts_tests {
+    use super::*;
+
+    #[test]
+    fn test_pp_validate() {
+        assert_eq!(pp_validate(&json!({ "name": "", "text": "x" })).unwrap_err(), "名称不能为空");
+        assert_eq!(pp_validate(&json!({ "name": "  ", "text": "x" })).unwrap_err(), "名称不能为空");
+        assert!(pp_validate(&json!({ "name": "a".repeat(31), "text": "x" })).is_err());
+        assert_eq!(pp_validate(&json!({ "name": "n", "text": "   " })).unwrap_err(), "内容不能为空");
+        assert!(pp_validate(&json!({ "name": "n", "text": "x".repeat(2001) })).is_err());
+        let (n, t) = pp_validate(&json!({ "name": "  我的模板  ", "text": " 正文 " })).unwrap();
+        assert_eq!(n, "我的模板"); // name 折叠首尾空白
+        assert_eq!(t, " 正文 ");   // text 原样保留（仅校验时 trim）
+    }
+
+    #[test]
+    fn test_pp_normalize() {
+        assert!(pp_normalize(&json!("not-array")).is_empty());
+        let raw = json!([
+            { "id": "a", "name": 1, "text": null },
+            { "name": "缺 id" },
+            "不是对象",
+            { "id": "", "name": "空 id" },
+            { "id": "b", "name": "B", "text": "t", "createdAt": "c", "updatedAt": "u" }
+        ]);
+        let out = pp_normalize(&raw);
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0]["id"].as_str().unwrap(), "a");
+        assert_eq!(out[0]["name"].as_str().unwrap(), "1"); // 数字强转字符串
+        assert_eq!(out[0]["text"].as_str().unwrap(), "");
+        assert_eq!(out[1]["id"].as_str().unwrap(), "b");
+        // 截断到上限
+        let big: Vec<Value> = (0..60).map(|i| json!({ "id": format!("id{}", i) })).collect();
+        assert_eq!(pp_normalize(&Value::Array(big)).len(), PP_PROMPT_MAX);
+    }
+
+    #[test]
+    fn test_pp_upsert_new_and_update() {
+        let now = "2026-10-29T09:00:00.000Z";
+        let (list, p) = pp_upsert(&[], &json!({ "name": "甲", "text": "内容" }), now).unwrap();
+        assert_eq!(list.len(), 1);
+        let id = p["id"].as_str().unwrap().to_string();
+        assert!(!id.is_empty());
+        assert_eq!(p["createdAt"].as_str().unwrap(), now);
+
+        let later = "2026-10-30T09:00:00.000Z";
+        let (list2, p2) = pp_upsert(&list, &json!({ "id": id, "name": "甲改", "text": "新内容" }), later).unwrap();
+        assert_eq!(list2.len(), 1);
+        assert_eq!(p2["name"].as_str().unwrap(), "甲改");
+        assert_eq!(p2["createdAt"].as_str().unwrap(), now); // createdAt 保留
+        assert_eq!(p2["updatedAt"].as_str().unwrap(), later);
+
+        // 更新不存在的 id → 报错
+        assert!(pp_upsert(&list, &json!({ "id": "nope", "name": "x", "text": "y" }), now).is_err());
+    }
+
+    #[test]
+    fn test_pp_upsert_limit() {
+        let list: Vec<Value> = (0..PP_PROMPT_MAX)
+            .map(|i| json!({ "id": format!("id{}", i), "name": "n", "text": "t" }))
+            .collect();
+        let err = pp_upsert(&list, &json!({ "name": "新", "text": "x" }), "now").unwrap_err();
+        assert!(err.contains("最多保存"));
+        // 按 id 更新不计入上限
+        assert!(pp_upsert(&list, &json!({ "id": "id0", "name": "改名", "text": "t" }), "now").is_ok());
+    }
+
+    #[test]
+    fn test_pp_delete() {
+        let list = vec![json!({ "id": "a", "name": "甲", "text": "t" }), json!({ "id": "b", "name": "乙", "text": "t" })];
+        let out = pp_delete(&list, "a").unwrap();
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0]["id"].as_str().unwrap(), "b");
+        assert!(pp_delete(&list, "zzz").is_err());
+    }
+
+    #[test]
+    fn test_pp_new_id_unique() {
+        let mut list: Vec<Value> = Vec::new();
+        for _ in 0..20 {
+            let id = pp_new_id(&list);
+            assert!(!list.iter().any(|p| p["id"].as_str() == Some(id.as_str())), "id 撞了: {}", id);
+            list.push(json!({ "id": id }));
+        }
+    }
+}
+
+#[cfg(test)]
+mod storyboard_tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn test_sb_sanitize() {
+        assert_eq!(sb_sanitize("S01-山巅月下").unwrap(), ("S01-山巅月下".to_string(), false));
+        // 非法字符逐个替换
+        assert_eq!(sb_sanitize("a<b>c:d\"e|f?g*h").unwrap().0, "a_b_c_d_e_f_g_h");
+        assert_eq!(sb_sanitize("S01/山巅").unwrap().0, "S01_山巅");
+        // 尾点 / 尾空格削掉
+        assert_eq!(sb_sanitize("S01...").unwrap().0, "S01");
+        assert_eq!(sb_sanitize("  S01  ").unwrap().0, "S01");
+        // 纯 . / .. → escape（必须早于去尾点，否则 '..' 会先被削成空串、原因变成 empty）
+        assert_eq!(sb_sanitize(".").unwrap_err(), "escape");
+        assert_eq!(sb_sanitize("..").unwrap_err(), "escape");
+        // 空
+        assert_eq!(sb_sanitize("").unwrap_err(), "empty");
+        assert_eq!(sb_sanitize("   ").unwrap_err(), "empty");
+        assert_eq!(sb_sanitize("...").unwrap_err(), "empty");
+        // 超长截断
+        let long = "啊".repeat(SB_NAME_MAX + 10);
+        let (s, tr) = sb_sanitize(&long).unwrap();
+        assert!(tr);
+        assert_eq!(s.chars().count(), SB_NAME_MAX);
+    }
+
+    #[test]
+    fn test_sb_material_rel() {
+        assert_eq!(sb_material_rel("S01-山巅月下"), "素材/S01-山巅月下");
+    }
+
+    #[test]
+    fn test_sb_list_files() {
+        let root = std::env::temp_dir().join(format!("glean_sb_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::create_dir_all(root.join("子目录"));
+        fs::write(root.join("b.png"), "xx").unwrap();
+        fs::write(root.join("a.mp4"), "xxx").unwrap();
+        fs::write(root.join(SB_GITIGNORE), SB_GITIGNORE_BODY).unwrap();
+
+        let files = sb_list_files(&root);
+        let names: Vec<&str> = files.iter().map(|f| f["name"].as_str().unwrap()).collect();
+        // .gitignore 不列；子目录不列；按名排序
+        assert_eq!(names, vec!["a.mp4", "b.png"]);
+        assert_eq!(files[0]["size"].as_u64().unwrap(), 3);
+
+        // 目录不存在 → 空数组（不是错误）
+        assert!(sb_list_files(&root.join("不存在")).is_empty());
+        let _ = fs::remove_dir_all(&root);
     }
 }

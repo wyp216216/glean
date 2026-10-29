@@ -82,7 +82,15 @@
     workbenchRead: 'workbench_read',
     workbenchWrite: 'workbench_write',
     workbenchCreate: 'workbench_create',
-    workbenchReveal: 'workbench_reveal'
+    workbenchReveal: 'workbench_reveal',
+    // 自定义 Prompt 模板（prompts.json，3 通道）
+    promptsList: 'prompts_list',
+    promptsSave: 'prompts_save',
+    promptsDelete: 'prompts_delete',
+    // AI 素材产出目录（3 通道；带 adapter 时 fail-closed 返回 NOT_CONFIGURED）
+    storyboardOutputs: 'storyboard_outputs',
+    storyboardEnsureDir: 'storyboard_ensure_dir',
+    storyboardOpenOutput: 'storyboard_open_output'
   };
 
   // 已知未迁移模块前缀（这些通道还不存在于 Rust 侧）
@@ -91,7 +99,7 @@
     'aiAgents', 'aiRefs', 'aiOcr', 'aiImage', 'aiMcp', 'aiSession', 'aiTrace',
     'git', 'cloud', 'sync', 'getSync', 'setSync', 'clearSync', 'testSync', 'uploadImage',
     'novel', 'cards', 'tasks', 'excerpts', 'collections', 'milestones',
-    'storyboard', 'scene', 'office', 'prompts', 'assets'
+    'scene', 'office', 'assets'
   ];
 
   function isPending(method) {

@@ -67,6 +67,14 @@ pub fn run() {
             commands::workbench_write,
             commands::workbench_create,
             commands::workbench_reveal,
+            // 自定义 Prompt 模板（3 通道，prompts.json）
+            commands::prompts_list,
+            commands::prompts_save,
+            commands::prompts_delete,
+            // AI 素材产出目录（3 通道，纯文件 IO；带 adapter 时 fail-closed）
+            commands::storyboard_outputs,
+            commands::storyboard_ensure_dir,
+            commands::storyboard_open_output,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Glean Tauri PoC");
