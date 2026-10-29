@@ -58,6 +58,15 @@ pub fn run() {
             commands::history_read,
             commands::history_restore,
             commands::history_snapshot,
+            // 固定工作台（8 通道，纯文件 IO；替代 workbench:*）
+            commands::workbench_get,
+            commands::workbench_set,
+            commands::workbench_pick,
+            commands::workbench_browse,
+            commands::workbench_read,
+            commands::workbench_write,
+            commands::workbench_create,
+            commands::workbench_reveal,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Glean Tauri PoC");

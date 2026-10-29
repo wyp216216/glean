@@ -11,7 +11,7 @@
 //   Rust 侧从 `args: Vec<Value>` 按下标取参，避免逐个命名导致的迁移漂移。
 
 use base64::Engine as _;
-use chrono::{Datelike, Local, Timelike};
+use chrono::{Datelike, Duration, Local, NaiveDate, TimeZone, Timelike};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
@@ -2629,6 +2629,724 @@ pub fn history_snapshot(app: AppHandle, args: Vec<Value>) -> Value {
     json!({ "ok": true, "code": 0, "message": "成功", "data": { "id": id } })
 }
 
+// =====================================================================
+// workbench（固定工作台入口区，替代 workbench:* 共 8 条通道）
+//
+// 对齐 workbench/index.js：每类型（日记 / 摘抄笔记 / 会议周报 / 待办）绑定一个
+//   **固定绝对路径**（不随当前库切换），并可读写该目录内的文件。
+//   通道：get / set / pick / browse / read / write / create / reveal
+//
+// ★★ 路径守卫**不复用 safe_join**：它的前缀比较是**大小写敏感**的，而 Windows 文件系统
+//   大小写不敏感（`d:\` vs `D:\` 会被误判「路径越界」）。绑定路径是人手填/系统返回的，
+//   必踩。这里改 case_fold + 前缀判定，与 workbench/index.js 的 isInside 同口径。
+//
+// ★ 已知降级（登记）：原版 workbench:get 的 todo 档查 SQLite `tasks` 表（v3.4 REQ#8）。
+//   Tauri 侧无 SQLite（本机无 C 编译器，rusqlite 不可用）→ 回落 **md checkbox 扫描**，
+//   与 stats 的 todo 派生口径一致（同源自洽）。接通 tasks 表须等 SQLite 赛道决策。
+//
+// 失败口径：{ ok:false, code:<E.*>, error:'<短码>', message }（E 码同 sync/errors.js）
+// =====================================================================
+const WB_KEYS: [&str; 4] = ["diary", "note", "meeting", "todo"];
+// 扫描口径沿用 main.js 的 SKIP_DIRS / MAX_SCAN_DEPTH（与 workbench/index.js 一致）
+const WB_SKIP_DIRS: [&str; 4] = ["node_modules", ".git", ".workbuddy", "$RECYCLE.BIN"];
+const WB_MAX_SCAN_DEPTH: usize = 8;
+const WB_MAX_FILES: usize = 500;
+
+const WB_E_PARAM: i64 = 1001;
+const WB_E_LOCAL_IO: i64 = 1003;
+const WB_E_PATH_ESCAPE: i64 = 1006;
+const WB_E_FILE_NOT_FOUND: i64 = 4003;
+/// 保留以对齐 sync/errors.js 的错误码全集（当前所有失败路径都已显式带码，暂无兜底调用点）
+#[allow(dead_code)]
+const WB_E_UNKNOWN: i64 = 9001;
+
+fn wb_label(k: &str) -> &'static str {
+    match k {
+        "diary" => "日记",
+        "note" => "摘抄笔记",
+        "meeting" => "会议周报",
+        "todo" => "待办事项",
+        _ => "",
+    }
+}
+
+/// 未绑定时的回落目录名（相对当前库根）——与 renderer 的 TYPE_DEFS[].defPath 同源
+fn wb_def_path(k: &str) -> &'static str {
+    match k {
+        "diary" => "日记",
+        "note" => "笔记",
+        "meeting" => "会议",
+        "todo" => "待办",
+        _ => "",
+    }
+}
+
+fn wb_fail(code: i64, error: &str, message: &str) -> Value {
+    json!({ "ok": false, "code": code, "error": error, "message": message })
+}
+
+fn wb_is_key(k: &str) -> bool {
+    WB_KEYS.contains(&k)
+}
+
+/// Windows 下大小写归一（文件系统大小写不敏感）；其他平台保持原样。
+fn wb_case_fold(p: &str) -> String {
+    if cfg!(windows) {
+        p.to_lowercase()
+    } else {
+        p.to_string()
+    }
+}
+
+/// 绝对化 + 折叠 `./` `../`（等价 Node 的 path.resolve 的最小可用版）
+fn wb_abs(p: &str) -> PathBuf {
+    let t = p.trim();
+    let pb = PathBuf::from(t).clean();
+    if pb.is_absolute() {
+        pb
+    } else {
+        std::env::current_dir()
+            .map(|c| c.join(&pb).clean())
+            .unwrap_or(pb)
+    }
+}
+
+/// abs 是否落在 base 之下（含相等）——大小写不敏感 + 分隔符归一后的前缀判定。
+fn wb_is_inside(base: &Path, abs: &Path) -> bool {
+    let sep = if cfg!(windows) { "\\" } else { "/" };
+    let norm = |p: &Path| -> String {
+        let s = wb_case_fold(&p.to_string_lossy()).replace('/', sep);
+        s.trim_end_matches(sep).to_string()
+    };
+    let fb = norm(base);
+    let fa = norm(abs);
+    if fa == fb || fb.is_empty() {
+        return true;
+    }
+    fa.starts_with(&(fb + sep))
+}
+
+/// rel 合法性（纯字符串判定）：拒绝 空 / NUL / 以分隔符开头 / 盘符 / 任一段为 `..`。
+/// 判据是「按 / 与 \ 切段后任一段 === '..'」，不是子串匹配（`a..b.md` 是合法名）。
+fn wb_validate_rel(rel: &str) -> Result<String, &'static str> {
+    let s = rel.trim();
+    if s.is_empty() {
+        return Err("empty");
+    }
+    if s.contains('\0') {
+        return Err("escape");
+    }
+    if s.starts_with('/') || s.starts_with('\\') {
+        return Err("escape");
+    }
+    let b = s.as_bytes();
+    if b.len() >= 2 && b[1] == b':' {
+        return Err("escape"); // Windows 盘符
+    }
+    if s.split(|c: char| c == '/' || c == '\\').any(|seg| seg == "..") {
+        return Err("escape");
+    }
+    Ok(s.to_string())
+}
+
+struct WbDir {
+    name: String,
+    path: PathBuf,
+    rel: String,
+}
+
+struct WbFile {
+    name: String,
+    rel: String,
+    abs: PathBuf,
+    size: u64,
+    mtime: i64,
+}
+
+struct WbScan {
+    dirs: Vec<WbDir>,
+    files: Vec<WbFile>,
+    truncated: bool,
+}
+
+fn wb_is_doc_name(n: &str) -> bool {
+    let l = n.to_lowercase();
+    l.ends_with(".md") || l.ends_with(".markdown") || l.ends_with(".txt")
+}
+
+/// 递归扫描目录（深度 ≤8、文件数 ≤500）：只收子目录 + md/markdown/txt；跳过 SKIP_DIRS 与 `.` 开头项。
+/// 排序用字节序（JS 侧是 localeCompare('zh')，只影响展示顺序，集合一致）。
+fn wb_scan_dir(root: &Path) -> WbScan {
+    fn rec(dir: &Path, rel: &str, depth: usize, sc: &mut WbScan) {
+        if sc.truncated || depth > WB_MAX_SCAN_DEPTH {
+            return;
+        }
+        let rd = match fs::read_dir(dir) {
+            Ok(r) => r,
+            Err(_) => return,
+        };
+        let mut subdirs: Vec<(PathBuf, String)> = Vec::new();
+        for entry in rd.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') {
+                continue;
+            }
+            let child_rel = if rel.is_empty() {
+                name.clone()
+            } else {
+                format!("{}/{}", rel, name)
+            };
+            let ft = match entry.file_type() {
+                Ok(t) => t,
+                Err(_) => continue,
+            };
+            if ft.is_dir() {
+                if WB_SKIP_DIRS.iter().any(|s| *s == name) {
+                    continue;
+                }
+                let dabs = dir.join(&name);
+                sc.dirs.push(WbDir { name: name.clone(), path: dabs.clone(), rel: child_rel.clone() });
+                subdirs.push((dabs, child_rel));
+            } else if ft.is_file() && wb_is_doc_name(&name) {
+                let meta = entry.metadata().ok();
+                let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+                let mtime = meta.as_ref().map(ts_millis).unwrap_or(0);
+                let fabs = dir.join(&name);
+                sc.files.push(WbFile { name, rel: child_rel, abs: fabs, size, mtime });
+                if sc.files.len() >= WB_MAX_FILES {
+                    sc.truncated = true;
+                    return;
+                }
+            }
+        }
+        subdirs.sort_by(|a, b| a.1.cmp(&b.1));
+        for (d, r) in subdirs {
+            if sc.truncated {
+                return;
+            }
+            rec(&d, &r, depth + 1, sc);
+        }
+    }
+    let mut sc = WbScan { dirs: Vec::new(), files: Vec::new(), truncated: false };
+    rec(root, "", 0, &mut sc);
+    sc.dirs.sort_by(|a, b| a.rel.cmp(&b.rel));
+    sc.files.sort_by(|a, b| a.rel.cmp(&b.rel));
+    sc
+}
+
+/// 从文件名取日期（首个 `YYYY-MM-DD` 窗口；月/日越界 → None，与 JS DATE_RE 口径一致）。
+fn wb_day_from_name(name: &str) -> Option<NaiveDate> {
+    let b = name.as_bytes();
+    if b.len() < 10 {
+        return None;
+    }
+    for i in 0..=(b.len() - 10) {
+        let s = &b[i..i + 10];
+        if s[4] != b'-' || s[7] != b'-' {
+            continue;
+        }
+        if !s[0..4].iter().all(|c| c.is_ascii_digit())
+            || !s[5..7].iter().all(|c| c.is_ascii_digit())
+            || !s[8..10].iter().all(|c| c.is_ascii_digit())
+        {
+            continue;
+        }
+        let y: i32 = std::str::from_utf8(&s[0..4]).ok()?.parse().ok()?;
+        let mo: u32 = std::str::from_utf8(&s[5..7]).ok()?.parse().ok()?;
+        let d: u32 = std::str::from_utf8(&s[8..10]).ok()?.parse().ok()?;
+        if mo < 1 || mo > 12 || d < 1 || d > 31 {
+            return None;
+        }
+        return NaiveDate::from_ymd_opt(y, mo, d);
+    }
+    None
+}
+
+/// 文件日期：优先文件名日期，回落 mtime（本地自然日）
+fn wb_day_of_file(name: &str, mtime_ms: i64) -> Option<NaiveDate> {
+    if let Some(d) = wb_day_from_name(name) {
+        return Some(d);
+    }
+    if mtime_ms > 0 {
+        return Local.timestamp_millis_opt(mtime_ms).single().map(|dt| dt.date_naive());
+    }
+    None
+}
+
+/// GFM 任务列表行 `^\s*[-*+]\s+\[([ xX])\]` → Some(true)=已完成 / Some(false)=未完成 / None=不是任务行
+fn wb_todo_mark(line: &str) -> Option<bool> {
+    let t = line.trim_start();
+    let mut it = t.chars();
+    let bullet = it.next()?;
+    if bullet != '-' && bullet != '*' && bullet != '+' {
+        return None;
+    }
+    let rest = it.as_str();
+    if !rest.chars().next().map(|c| c.is_whitespace()).unwrap_or(false) {
+        return None;
+    }
+    let rest = rest.trim_start();
+    let rest = rest.strip_prefix('[')?;
+    let mut it2 = rest.chars();
+    let mark = it2.next()?;
+    if mark != ' ' && mark != 'x' && mark != 'X' {
+        return None;
+    }
+    if it2.next()? != ']' {
+        return None;
+    }
+    Some(mark != ' ')
+}
+
+/// 四类计数口径的**唯一实现**（对齐 computeCount）：
+///   todo    : 目录内所有 .md 的 GFM 任务行 → { open, done }
+///   diary   : 是否存在「今天」这一篇（文件名日期 或 文件头 400 字内出现 today 串）→ { today, total }
+///   meeting : 本周（周一 ~ 下周一）命中文件数（文件名日期 或 mtime）→ { week, total }
+///   note    : 文档总数 → { total }
+fn wb_compute_count(key: &str, dir: Option<&Path>, today: NaiveDate) -> Value {
+    let empty = match key {
+        "diary" => json!({ "today": false, "total": 0 }),
+        "note" => json!({ "total": 0 }),
+        "meeting" => json!({ "week": 0, "total": 0 }),
+        "todo" => json!({ "open": 0, "done": 0 }),
+        _ => json!({}),
+    };
+    if !wb_is_key(key) {
+        return empty;
+    }
+    let d = match dir {
+        Some(d) => d,
+        None => return empty,
+    };
+    if !d.is_dir() {
+        return empty;
+    }
+    let sc = wb_scan_dir(d);
+    let total = sc.files.len();
+
+    match key {
+        "note" => json!({ "total": total }),
+        "todo" => {
+            let mut open = 0i64;
+            let mut done = 0i64;
+            for f in sc.files.iter().filter(|f| f.name.to_lowercase().ends_with(".md")) {
+                let raw = match fs::read_to_string(&f.abs) {
+                    Ok(r) => r,
+                    Err(_) => continue,
+                };
+                for line in raw.split('\n') {
+                    match wb_todo_mark(line.trim_end_matches('\r')) {
+                        Some(true) => done += 1,
+                        Some(false) => open += 1,
+                        None => {}
+                    }
+                }
+            }
+            json!({ "open": open, "done": done })
+        }
+        "diary" => {
+            let today_s = today.format("%Y-%m-%d").to_string();
+            let mut has = false;
+            for f in &sc.files {
+                if let Some(day) = wb_day_from_name(&f.name) {
+                    if day == today {
+                        has = true;
+                        break;
+                    }
+                }
+                let head: String = fs::read_to_string(&f.abs)
+                    .map(|s| s.chars().take(400).collect())
+                    .unwrap_or_default();
+                if head.contains(&today_s) {
+                    has = true;
+                    break;
+                }
+            }
+            json!({ "today": has, "total": total })
+        }
+        "meeting" => {
+            let wd = today.weekday().num_days_from_monday() as i64;
+            let start = today - Duration::days(wd);
+            let end = start + Duration::days(7);
+            let mut week = 0i64;
+            for f in &sc.files {
+                if let Some(day) = wb_day_of_file(&f.name, f.mtime) {
+                    if day >= start && day < end {
+                        week += 1;
+                    }
+                }
+            }
+            json!({ "week": week, "total": total })
+        }
+        _ => empty,
+    }
+}
+
+/// 已绑定的绝对路径（settings.workbenchPaths[key] 非空 string）
+fn wb_bound(settings: &Value, key: &str) -> Option<String> {
+    settings
+        .get("workbenchPaths")
+        .and_then(|v| v.get(key))
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+/// 绑定路径唯一真源：已绑定 → 该绝对路径；未绑定 → 当前库 + typePaths[key] || DEF_PATH[key]
+fn wb_path_of(app: &AppHandle, settings: &Value, key: &str) -> Option<PathBuf> {
+    if let Some(b) = wb_bound(settings, key) {
+        return Some(wb_abs(&b));
+    }
+    let lib = active_lib(app)?;
+    let lib_path = lib_path_of(&lib)?;
+    let tp = settings
+        .get("typePaths")
+        .and_then(|v| v.get(key))
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let rel = tp.unwrap_or_else(|| wb_def_path(key).to_string());
+    Some(wb_abs(&Path::new(&lib_path).join(rel).to_string_lossy()))
+}
+
+/// allowed roots：已登记库根 + 已绑定目录（去重、绝对化、大小写折叠后比对）
+fn wb_allowed_roots(settings: &Value) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+    let push = |raw: &str, out: &mut Vec<PathBuf>, seen: &mut Vec<String>| {
+        let t = raw.trim();
+        if t.is_empty() {
+            return;
+        }
+        let r = wb_abs(t);
+        let k = wb_case_fold(&r.to_string_lossy());
+        if seen.iter().any(|x| *x == k) {
+            return;
+        }
+        seen.push(k);
+        out.push(r);
+    };
+    if let Some(libs) = settings.get("libraries").and_then(|v| v.as_array()) {
+        for l in libs {
+            if let Some(p) = l.get("path").and_then(|v| v.as_str()) {
+                push(p, &mut out, &mut seen);
+            }
+        }
+    }
+    for k in WB_KEYS {
+        if let Some(p) = settings.get("workbenchPaths").and_then(|v| v.get(k)).and_then(|v| v.as_str()) {
+            push(p, &mut out, &mut seen);
+        }
+    }
+    out
+}
+
+fn wb_inside_any_root(settings: &Value, abs: &Path) -> bool {
+    wb_allowed_roots(settings).iter().any(|r| wb_is_inside(r, abs))
+}
+
+/// 该绝对路径落在哪个已登记库内（无则 null）
+fn wb_find_lib_containing(settings: &Value, abs: &Path) -> Value {
+    if let Some(libs) = settings.get("libraries").and_then(|v| v.as_array()) {
+        for l in libs {
+            if let Some(p) = l.get("path").and_then(|v| v.as_str()) {
+                if wb_is_inside(&wb_abs(p), abs) {
+                    return json!({
+                        "id": l.get("id").cloned().unwrap_or(Value::Null),
+                        "name": l.get("name").cloned().unwrap_or(Value::Null)
+                    });
+                }
+            }
+        }
+    }
+    Value::Null
+}
+
+/// 解析 {key, rel} → 落点 abs（isInside + insideAnyRoot 双守卫）
+fn wb_resolve(app: &AppHandle, settings: &Value, key: &str, rel: &str) -> Result<PathBuf, Value> {
+    if !wb_is_key(key) {
+        return Err(wb_fail(WB_E_PARAM, "BAD_KEY", "未知工作台类型"));
+    }
+    let base = match wb_path_of(app, settings, key) {
+        Some(b) => b,
+        None => return Err(wb_fail(WB_E_PARAM, "NO_BASE", "未绑定且无当前库")),
+    };
+    let v = match wb_validate_rel(rel) {
+        Ok(s) => s,
+        Err("empty") => return Err(wb_fail(WB_E_PARAM, "BAD_REL", "rel 不能为空")),
+        Err(_) => return Err(wb_fail(WB_E_PATH_ESCAPE, "PATH_ESCAPE", "路径越界，已拒绝")),
+    };
+    let abs = base.join(&v).clean();
+    if !wb_is_inside(&base, &abs) {
+        return Err(wb_fail(WB_E_PATH_ESCAPE, "PATH_ESCAPE", "路径越界，已拒绝"));
+    }
+    if !wb_inside_any_root(settings, &abs) {
+        return Err(wb_fail(WB_E_PATH_ESCAPE, "PATH_ESCAPE", "路径越界，已拒绝")); // 双保险
+    }
+    Ok(abs)
+}
+
+// ==================== workbench:get ====================
+#[tauri::command]
+pub fn workbench_get(app: AppHandle, _args: Vec<Value>) -> Value {
+    let settings = load_settings(&app);
+    let today = Local::now().date_naive();
+    let items: Vec<Value> = WB_KEYS
+        .iter()
+        .map(|key| {
+            let p = wb_path_of(&app, &settings, key);
+            let exists = p.as_ref().map(|x| x.exists()).unwrap_or(false);
+            let is_dir = p.as_ref().map(|x| x.is_dir()).unwrap_or(false);
+            let inside_lib = match &p {
+                Some(pp) if exists => wb_find_lib_containing(&settings, pp),
+                _ => Value::Null,
+            };
+            let count = wb_compute_count(key, p.as_deref(), today);
+            json!({
+                "key": key,
+                "label": wb_label(key),
+                "path": p.map(|x| x.to_string_lossy().to_string()),
+                "exists": exists,
+                "isDir": is_dir,
+                "insideLib": inside_lib,
+                "fallback": wb_bound(&settings, key).is_none(),
+                "count": count
+            })
+        })
+        .collect();
+    json!({ "ok": true, "items": items })
+}
+
+// ==================== workbench:set ====================
+#[tauri::command]
+pub fn workbench_set(app: AppHandle, args: Vec<Value>) -> Value {
+    let a = args.get(0).cloned().unwrap_or(Value::Null);
+    let key = a.get("key").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    if !wb_is_key(&key) {
+        return wb_fail(WB_E_PARAM, "BAD_KEY", "未知工作台类型");
+    }
+    let mut settings = load_settings(&app);
+    if !settings.is_object() {
+        settings = json!({});
+    }
+    if !matches!(settings.get("workbenchPaths"), Some(Value::Object(_))) {
+        settings["workbenchPaths"] = json!({});
+    }
+    let raw = a.get("path");
+    let clear = match raw {
+        None | Some(Value::Null) => true,
+        Some(Value::String(s)) => s.is_empty(),
+        _ => false,
+    };
+    if clear {
+        settings["workbenchPaths"][key.as_str()] = Value::Null; // null = 恢复回落
+        save_settings(&app, &settings);
+        return json!({ "ok": true, "settings": settings });
+    }
+    let p = raw.and_then(|v| v.as_str()).unwrap_or("").to_string();
+    if !Path::new(&p).is_absolute() {
+        return wb_fail(WB_E_PARAM, "BAD_PATH", "必须是绝对路径");
+    }
+    let st = match fs::metadata(&p) {
+        Ok(m) => m,
+        Err(_) => return wb_fail(WB_E_PARAM, "BAD_PATH", "路径不存在"),
+    };
+    if !st.is_dir() {
+        return wb_fail(WB_E_PARAM, "BAD_PATH", "必须是目录");
+    }
+    let resolved = wb_abs(&p);
+    settings["workbenchPaths"][key.as_str()] = json!(resolved.to_string_lossy().to_string());
+    save_settings(&app, &settings);
+    json!({ "ok": true, "settings": settings })
+}
+
+// ==================== workbench:pick ====================
+#[tauri::command]
+pub fn workbench_pick(app: AppHandle, args: Vec<Value>) -> Value {
+    use tauri_plugin_dialog::DialogExt;
+    let start = args
+        .get(0)
+        .and_then(|v| v.get("startPath"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+    let mut b = app.dialog().file().set_title("选择工作台目录");
+    if let Some(s) = start {
+        b = b.set_directory(s);
+    }
+    match b.blocking_pick_folder() {
+        Some(p) => json!({ "ok": true, "path": p.to_string() }),
+        None => json!({ "ok": true, "path": null }),
+    }
+}
+
+// ==================== workbench:browse ====================
+#[tauri::command]
+pub fn workbench_browse(app: AppHandle, args: Vec<Value>) -> Value {
+    let a = args.get(0).cloned().unwrap_or(Value::Null);
+    let raw = a.get("path").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    if raw.is_empty() || !Path::new(&raw).is_absolute() {
+        return wb_fail(WB_E_PARAM, "BAD_PATH", "需要绝对路径");
+    }
+    let settings = load_settings(&app);
+    let abs = wb_abs(&raw);
+    if !wb_inside_any_root(&settings, &abs) {
+        return wb_fail(WB_E_PATH_ESCAPE, "PATH_ESCAPE", "路径越界，已拒绝"); // 只放行 allowed roots 之下
+    }
+    match fs::metadata(&abs) {
+        Ok(m) if m.is_dir() => {}
+        Ok(_) => return wb_fail(WB_E_PARAM, "BAD_PATH", "不是目录"),
+        Err(_) => return wb_fail(WB_E_FILE_NOT_FOUND, "FILE_NOT_FOUND", "目录不存在"),
+    }
+    let sc = wb_scan_dir(&abs);
+    json!({
+        "ok": true,
+        "dirs": sc.dirs.iter().map(|d| json!({
+            "name": d.name, "path": d.path.to_string_lossy().to_string(), "rel": d.rel
+        })).collect::<Vec<_>>(),
+        "files": sc.files.iter().map(|f| json!({
+            "name": f.name, "rel": f.rel, "abs": f.abs.to_string_lossy().to_string(),
+            "size": f.size, "mtime": f.mtime as f64
+        })).collect::<Vec<_>>(),
+        "truncated": sc.truncated
+    })
+}
+
+// ==================== workbench:read ====================
+#[tauri::command]
+pub fn workbench_read(app: AppHandle, args: Vec<Value>) -> Value {
+    let a = args.get(0).cloned().unwrap_or(Value::Null);
+    let key = a.get("key").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let rel = a.get("rel").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let settings = load_settings(&app);
+    let abs = match wb_resolve(&app, &settings, &key, &rel) {
+        Ok(x) => x,
+        Err(e) => return e,
+    };
+    if !abs.is_file() {
+        return wb_fail(WB_E_FILE_NOT_FOUND, "FILE_NOT_FOUND", "文件不存在");
+    }
+    match fs::read_to_string(&abs) {
+        Ok(c) => json!({ "ok": true, "content": c }),
+        Err(_) => wb_fail(WB_E_LOCAL_IO, "LOCAL_IO", "文件读取失败"),
+    }
+}
+
+// ==================== workbench:write ====================
+#[tauri::command]
+pub fn workbench_write(app: AppHandle, args: Vec<Value>) -> Value {
+    let a = args.get(0).cloned().unwrap_or(Value::Null);
+    let key = a.get("key").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let rel = a.get("rel").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let content = a.get("content").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let settings = load_settings(&app);
+    let abs = match wb_resolve(&app, &settings, &key, &rel) {
+        Ok(x) => x,
+        Err(e) => return e,
+    };
+    if let Some(parent) = abs.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if fs::write(&abs, &content).is_err() {
+        return wb_fail(WB_E_LOCAL_IO, "LOCAL_IO", "文件写入失败");
+    }
+    let mtime = fs::metadata(&abs).map(|m| ts_millis(&m)).unwrap_or(0);
+    json!({ "ok": true, "mtime": mtime as f64 })
+}
+
+// ==================== workbench:create ====================
+#[tauri::command]
+pub fn workbench_create(app: AppHandle, args: Vec<Value>) -> Value {
+    let a = args.get(0).cloned().unwrap_or(Value::Null);
+    let key = a.get("key").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let rel = a.get("rel").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let content = a.get("content").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let settings = load_settings(&app);
+    let abs = match wb_resolve(&app, &settings, &key, &rel) {
+        Ok(x) => x,
+        Err(e) => return e,
+    };
+    if abs.exists() {
+        return wb_fail(WB_E_PARAM, "EXISTS", "文件已存在");
+    }
+    if let Some(parent) = abs.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    // create_new = 不覆盖（原子），对齐 fs.writeFileSync flag:'wx'
+    match fs::OpenOptions::new().write(true).create_new(true).open(&abs) {
+        Ok(mut f) => {
+            use std::io::Write;
+            if f.write_all(content.as_bytes()).is_err() {
+                return wb_fail(WB_E_LOCAL_IO, "LOCAL_IO", "文件创建失败");
+            }
+        }
+        Err(e) => {
+            if e.kind() == std::io::ErrorKind::AlreadyExists {
+                return wb_fail(WB_E_PARAM, "EXISTS", "文件已存在");
+            }
+            return wb_fail(WB_E_LOCAL_IO, "LOCAL_IO", "文件创建失败");
+        }
+    }
+    json!({ "ok": true })
+}
+
+// ==================== workbench:reveal ====================
+// 只做「定位」，不改任何文件：
+//   文件 → reveal_item_in_dir（资源管理器选中 / Finder reveal）
+//   目录 → open_path（打开为窗口）
+//   ★ 失败文案一律固定串，绝不回传系统原文（原文含用户绝对路径，会经 toast/日志外泄）。
+#[tauri::command]
+pub fn workbench_reveal(app: AppHandle, args: Vec<Value>) -> Value {
+    let a = args.get(0).cloned().unwrap_or(Value::Null);
+    let rel = a.get("rel").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let key = a.get("key").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let settings = load_settings(&app);
+
+    let abs = if wb_is_key(&key) {
+        match wb_resolve(&app, &settings, &key, &rel) {
+            Ok(x) => x,
+            Err(e) => return e,
+        }
+    } else {
+        // 库内普通文档：以当前库为根，复用同一套守卫
+        let lib = match active_lib(&app) {
+            Some(l) => l,
+            None => return wb_fail(WB_E_PARAM, "NO_BASE", "未打开文档库"),
+        };
+        let lib_path = match lib_path_of(&lib) {
+            Some(p) => p,
+            None => return wb_fail(WB_E_PARAM, "NO_BASE", "未打开文档库"),
+        };
+        let v = match wb_validate_rel(&rel) {
+            Ok(s) => s,
+            Err("empty") => return wb_fail(WB_E_PARAM, "BAD_REL", "rel 不能为空"),
+            Err(_) => return wb_fail(WB_E_PATH_ESCAPE, "PATH_ESCAPE", "路径越界，已拒绝"),
+        };
+        let base = wb_abs(&lib_path);
+        let abs = base.join(&v).clean();
+        if !wb_is_inside(&base, &abs) || !wb_inside_any_root(&settings, &abs) {
+            return wb_fail(WB_E_PATH_ESCAPE, "PATH_ESCAPE", "路径越界，已拒绝");
+        }
+        abs
+    };
+
+    let is_file = abs.is_file();
+    let is_dir = abs.is_dir();
+    if !is_file && !is_dir {
+        return wb_fail(WB_E_FILE_NOT_FOUND, "FILE_NOT_FOUND", "文件或文件夹不存在");
+    }
+    if is_dir {
+        use tauri_plugin_opener::OpenerExt;
+        return match app.opener().open_path(abs.to_string_lossy().to_string(), None::<String>) {
+            Ok(_) => json!({ "ok": true, "kind": "dir" }),
+            Err(_) => wb_fail(WB_E_LOCAL_IO, "LOCAL_IO", "打开文件夹失败"),
+        };
+    }
+    match tauri_plugin_opener::reveal_item_in_dir(&abs) {
+        Ok(_) => json!({ "ok": true }),
+        Err(_) => wb_fail(WB_E_LOCAL_IO, "LOCAL_IO", "打开所在文件夹失败"),
+    }
+}
+
 #[cfg(test)]
 mod stats_tests {
     use super::*;
@@ -2824,5 +3542,148 @@ mod history_tests {
         assert!(snap_dir_of(&tmp, "..", "x.md").is_none());
         assert!(snap_dir_of(&tmp, "", "x.md").is_none());
         assert!(snap_dir_of(&tmp, "ok", "x.md").is_some());
+    }
+}
+
+#[cfg(test)]
+mod workbench_tests {
+    use super::*;
+    use std::fs;
+
+    fn wb_root(tag: &str) -> PathBuf {
+        let p = std::env::temp_dir().join(format!("glean_wb_{}_{}", tag, std::process::id()));
+        let _ = fs::remove_dir_all(&p);
+        let _ = fs::create_dir_all(&p);
+        p
+    }
+
+    #[test]
+    fn test_wb_validate_rel() {
+        assert_eq!(wb_validate_rel("").unwrap_err(), "empty");
+        assert_eq!(wb_validate_rel("   ").unwrap_err(), "empty");
+        assert_eq!(wb_validate_rel("/etc/passwd").unwrap_err(), "escape");
+        assert_eq!(wb_validate_rel("\\windows").unwrap_err(), "escape");
+        assert_eq!(wb_validate_rel("C:secret").unwrap_err(), "escape");
+        assert_eq!(wb_validate_rel("a/../b.md").unwrap_err(), "escape");
+        assert_eq!(wb_validate_rel("..\\x.md").unwrap_err(), "escape");
+        assert_eq!(wb_validate_rel("a\0b.md").unwrap_err(), "escape");
+        // 合法：名字含两个点但不是 `..` 段
+        assert_eq!(wb_validate_rel("a..b.md").unwrap(), "a..b.md");
+        assert_eq!(wb_validate_rel(" 日记/2026-10-29.md ").unwrap(), "日记/2026-10-29.md");
+    }
+
+    #[test]
+    fn test_wb_is_inside() {
+        let base = wb_abs("D:/docs/lib");
+        assert!(wb_is_inside(&base, &wb_abs("D:/docs/lib")));
+        assert!(wb_is_inside(&base, &wb_abs("D:/docs/lib/a/b.md")));
+        assert!(!wb_is_inside(&base, &wb_abs("D:/docs/libx/a.md"))); // 前缀陷阱
+        assert!(!wb_is_inside(&base, &wb_abs("D:/docs")));
+        // Windows 大小写不敏感：盘符/目录大小写不一致不应误判越界
+        if cfg!(windows) {
+            assert!(wb_is_inside(&base, &wb_abs("d:/DOCS/Lib/a.md")));
+        }
+    }
+
+    #[test]
+    fn test_wb_todo_mark() {
+        assert_eq!(wb_todo_mark("- [ ] 未完成"), Some(false));
+        assert_eq!(wb_todo_mark("- [x] 完成"), Some(true));
+        assert_eq!(wb_todo_mark("* [X] 完成"), Some(true));
+        assert_eq!(wb_todo_mark("  + [ ] 缩进的"), Some(false));
+        assert_eq!(wb_todo_mark("- [] 缺空格"), None);
+        assert_eq!(wb_todo_mark("- 普通列表"), None);
+        assert_eq!(wb_todo_mark("正文 - [ ] 不在行首不算"), None);
+        assert_eq!(wb_todo_mark("- [-] 非法标记"), None);
+    }
+
+    #[test]
+    fn test_wb_day_from_name() {
+        assert_eq!(wb_day_from_name("2026-10-29.md"), NaiveDate::from_ymd_opt(2026, 10, 29));
+        assert_eq!(wb_day_from_name("周记 2026-01-01 初稿.md"), NaiveDate::from_ymd_opt(2026, 1, 1));
+        assert_eq!(wb_day_from_name("2026-13-01.md"), None); // 月越界
+        assert_eq!(wb_day_from_name("无日期.md"), None);
+        assert_eq!(wb_day_from_name("2026-1-1.md"), None); // 非两位
+    }
+
+    #[test]
+    fn test_wb_scan_filters() {
+        let root = wb_root("scan");
+        let _ = fs::create_dir_all(root.join("子目录"));
+        let _ = fs::create_dir_all(root.join("node_modules"));
+        let _ = fs::create_dir_all(root.join(".hidden"));
+        fs::write(root.join("a.md"), "x").unwrap();
+        fs::write(root.join("b.txt"), "x").unwrap();
+        fs::write(root.join("c.png"), "x").unwrap();
+        fs::write(root.join("子目录/d.markdown"), "x").unwrap();
+        fs::write(root.join("node_modules/e.md"), "x").unwrap();
+        let sc = wb_scan_dir(&root);
+        let rels: Vec<String> = sc.files.iter().map(|f| f.rel.clone()).collect();
+        assert_eq!(rels, vec!["a.md", "b.txt", "子目录/d.markdown"]);
+        assert!(sc.dirs.iter().any(|d| d.name == "子目录"));
+        assert!(!sc.dirs.iter().any(|d| d.name == "node_modules"));
+        assert!(!sc.dirs.iter().any(|d| d.name == ".hidden"));
+        assert!(!sc.truncated);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_wb_compute_count_note_todo() {
+        let root = wb_root("count");
+        fs::write(root.join("a.md"), "- [ ] 甲\n- [x] 乙\n正文\n- [ ] 丙\n").unwrap();
+        fs::write(root.join("b.md"), "* [X] 丁\n").unwrap();
+        fs::write(root.join("c.txt"), "- [ ] 不算（非 md）\n").unwrap();
+        let today = Local::now().date_naive();
+
+        let note = wb_compute_count("note", Some(&root), today);
+        assert_eq!(note["total"].as_i64().unwrap(), 3);
+
+        let todo = wb_compute_count("todo", Some(&root), today);
+        assert_eq!(todo["open"].as_i64().unwrap(), 2);
+        assert_eq!(todo["done"].as_i64().unwrap(), 2);
+
+        // 目录不存在 / 未绑定 → 空计数（不 panic）
+        let none = wb_compute_count("todo", None, today);
+        assert_eq!(none["open"].as_i64().unwrap(), 0);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_wb_compute_count_diary_meeting() {
+        let root = wb_root("dm");
+        let today = Local::now().date_naive();
+        let name = format!("{}.md", today.format("%Y-%m-%d"));
+        fs::write(root.join(&name), "今天").unwrap();
+        fs::write(root.join("旧文档.md"), "无日期").unwrap();
+
+        let diary = wb_compute_count("diary", Some(&root), today);
+        assert!(diary["today"].as_bool().unwrap());
+        assert_eq!(diary["total"].as_i64().unwrap(), 2);
+
+        // meeting：文件名日期 = 今天 → 命中；「旧文档.md」无日期 → 回落 mtime（= 今天）→ 也命中
+        //   （口径对齐 dateOfFile：文件名日期优先，回落 mtime）
+        let meeting = wb_compute_count("meeting", Some(&root), today);
+        assert_eq!(meeting["week"].as_i64().unwrap(), 2);
+
+        // 未来日期不进本周
+        let far = today + Duration::days(30);
+        let meeting2 = wb_compute_count("meeting", Some(&root), far);
+        assert_eq!(meeting2["week"].as_i64().unwrap(), 0);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_wb_allowed_roots_dedup() {
+        let s = json!({
+            "libraries": [
+                { "id": "l1", "path": "D:/docs/lib" },
+                { "id": "l2", "path": "D:/docs/lib/" }
+            ],
+            "workbenchPaths": { "diary": "E:/diary", "note": null }
+        });
+        let roots = wb_allowed_roots(&s);
+        assert_eq!(roots.len(), 2); // 重复库路径按 case_fold 归一后去重；null 不计
+        assert!(wb_inside_any_root(&s, &wb_abs("E:/diary/sub")));
+        assert!(!wb_inside_any_root(&s, &wb_abs("E:/other")));
     }
 }

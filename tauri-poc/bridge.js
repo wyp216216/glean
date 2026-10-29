@@ -73,7 +73,16 @@
     historyList: 'history_list',
     historyRead: 'history_read',
     historyRestore: 'history_restore',
-    historySnapshot: 'history_snapshot'
+    historySnapshot: 'history_snapshot',
+    // 固定工作台 8 通道（纯文件 IO；todo 档回落 md checkbox 扫描，无 SQLite）
+    workbenchGet: 'workbench_get',
+    workbenchSet: 'workbench_set',
+    workbenchPick: 'workbench_pick',
+    workbenchBrowse: 'workbench_browse',
+    workbenchRead: 'workbench_read',
+    workbenchWrite: 'workbench_write',
+    workbenchCreate: 'workbench_create',
+    workbenchReveal: 'workbench_reveal'
   };
 
   // 已知未迁移模块前缀（这些通道还不存在于 Rust 侧）
@@ -81,7 +90,7 @@
     'aiGet', 'aiProviders', 'aiSet', 'aiTest', 'aiChat', 'aiAbort', 'aiTool', 'aiTools',
     'aiAgents', 'aiRefs', 'aiOcr', 'aiImage', 'aiMcp', 'aiSession', 'aiTrace',
     'git', 'cloud', 'sync', 'getSync', 'setSync', 'clearSync', 'testSync', 'uploadImage',
-    'workbench', 'novel', 'cards', 'tasks', 'excerpts', 'collections', 'milestones',
+    'novel', 'cards', 'tasks', 'excerpts', 'collections', 'milestones',
     'storyboard', 'scene', 'office', 'prompts', 'assets'
   ];
 
