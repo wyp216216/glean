@@ -1,0 +1,36 @@
+[package]
+name = "glean-tauri-poc"
+version = "0.1.0"
+description = "Glean Tauri PoC：验证 Electron -> Tauri 迁移可行性"
+authors = ["ruoyun"]
+edition = "2021"
+
+# 仅桌面端需要 rlib（Windows 链接器）；移动端额外需要 staticlib/cdylib。
+[lib]
+name = "glean_tauri_poc_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# 生产形态 DB 层：rusqlite（需 C 工具链：MSVC cl.exe/link.exe 或 MinGW gcc）。
+# 默认关闭（纯 Rust 可编译）；启用真实 SQLite 用 `cargo check/build --features real-db`。
+rusqlite = { version = "0.32", features = ["bundled"], optional = true }
+
+[features]
+default = []
+real-db = ["rusqlite"]
+
+[profile.release]
+# 与 Electron 便携版体积对比时，release 产物即最终二进制。
+opt-level = "z"          # 体积优先
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

@@ -1,0 +1,51 @@
+/*
+ * 把真实前端资源从 Electron 工程复制到 tauri-poc/frontend，并注入 bridge.js（在 renderer.js 之前）。
+ * 确定性脚本：仅复制前端运行时真正需要的子集，避免把整个 node_modules（含主进程依赖）带进 Tauri 包。
+ */
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const SRC = path.resolve(__dirname, '..');            // /d/project/excerpt-reader
+const DST = path.resolve(__dirname, 'frontend');
+
+const STATIC = ['renderer.js', 'styles.css', 'wysiwyg.js', 'icons.js', 'mindmap-edit.js'];
+const DIRS = ['fonts', 'lib', 'node_modules/katex/dist'];
+
+function cpDir(from, to) {
+  fs.mkdirSync(to, { recursive: true });
+  for (const e of fs.readdirSync(from, { withFileTypes: true })) {
+    const f = path.join(from, e.name);
+    const t = path.join(to, e.name);
+    if (e.isDirectory()) cpDir(f, t);
+    else fs.copyFileSync(f, t);
+  }
+}
+
+// 1) 静态文件
+for (const f of STATIC) {
+  fs.copyFileSync(path.join(SRC, f), path.join(DST, f));
+}
+
+// 2) 目录
+for (const d of DIRS) {
+  cpDir(path.join(SRC, d), path.join(DST, d));
+}
+
+// 3) 生成 index.html：注入 bridge.js 于 renderer.js 之前
+const orig = fs.readFileSync(path.join(SRC, 'index.html'), 'utf8');
+if (!orig.includes('bridge.js')) {
+  const injected = orig.replace(
+    /(<script src="renderer\.js"><\/script>)/,
+    '<script src="bridge.js"></script>\n  $1'
+  );
+  if (injected === orig) {
+    throw new Error('未找到 <script src="renderer.js"> 注入点');
+  }
+  fs.writeFileSync(path.join(DST, 'index.html'), injected, 'utf8');
+} else {
+  fs.copyFileSync(path.join(SRC, 'index.html'), path.join(DST, 'index.html'));
+}
+
+console.log('frontend 复制完成 ->', DST);
