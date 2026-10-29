@@ -30,6 +30,16 @@ set -u
 APP_ROOT="${APP_ROOT:-/d/project/excerpt-reader}"
 cd "$APP_ROOT" || { echo "APP_ROOT 不可用：$APP_ROOT" >&2; exit 1; }
 
+# ★ APP_EXE（2026-10-29 加）：验**打包产物**时用。
+#   默认起 node_modules/electron/dist/electron.exe + `.`（跑源码树）——那只证明源码能跑，
+#   证明不了 asar 里装对了东西（白名单漏文件 / 懒加载资源缺 / 版本串没滚，全在打包后才暴露）。
+#   传 APP_EXE=<便携版目录>/Glean.exe → 直接起打包后的 exe，脱开源码树，与用户手上的包同构。
+#   此时**不传 `.`**（exe 会自己吃同目录 resources/app.asar）。
+APP_EXE="${APP_EXE:-}"
+if [ -n "$APP_EXE" ]; then
+  [ -f "$APP_EXE" ] || { echo "APP_EXE 不存在：$APP_EXE" >&2; exit 1; }
+fi
+
 PROBE="${1:-}"
 PORT="${2:-9336}"
 
@@ -58,10 +68,20 @@ export NODE_PATH=C:/Users/71941/.workbuddy/binaries/node/workspace/node_modules
 #      用途（v2.19 B6）：主进程侧桩掉 shell.showItemInFolder，才能在不弹资源管理器的前提下取 ok:true。
 INSPECT_FLAG=""
 if [ -n "${PROBE_INSPECT_PORT:-}" ]; then INSPECT_FLAG="--inspect=${PROBE_INSPECT_PORT}"; fi
-env -u ELECTRON_RUN_AS_NODE -u NODE_OPTIONS \
-  "$APP_ROOT/node_modules/electron/dist/electron.exe" $INSPECT_FLAG . \
+if [ -n "$APP_EXE" ]; then
+  # 验包路径：起打包后的 Glean.exe，工作目录设成它所在目录（便携版按 CWD 找 outputs/ 与 resources/）
+  APP_BIN="$APP_EXE"
+  APP_ARG=""
+  APP_CWD="$(cd "$(dirname "$APP_EXE")" && pwd)"
+else
+  APP_BIN="$APP_ROOT/node_modules/electron/dist/electron.exe"
+  APP_ARG="."
+  APP_CWD="$APP_ROOT"
+fi
+(cd "$APP_CWD" && env -u ELECTRON_RUN_AS_NODE -u NODE_OPTIONS \
+  "$APP_BIN" $INSPECT_FLAG $APP_ARG \
   --remote-debugging-port="$PORT" --no-sandbox --user-data-dir="$PROFILE" \
-  > build-tmp/_probe_app.out 2>&1 &
+  > "$APP_ROOT/build-tmp/_probe_app.out" 2>&1) &
 APP_PID=$!
 sleep 9
 
