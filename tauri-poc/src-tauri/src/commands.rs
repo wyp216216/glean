@@ -478,10 +478,32 @@ pub fn tree_list(app: AppHandle, _args: Vec<Value>) -> Value {
     })
 }
 
+/// UTF-8 安全头部截断：按字节上限截取，但回退到最近的字符边界。
+///
+/// ★ 为什么必须有：`&raw[..raw.len().min(600)]` 是**按字节**切，中文一个字 3 字节，
+///   上限正好落在汉字中间时 Rust 直接 panic ——
+///   `end byte index 600 is not a char boundary; it is inside '。' (bytes 598..601 of string)`
+///   报错位置在 main 线程 → panic = abort → 进程 fail-fast 退出（Windows 0xC0000409）。
+///
+///   2026-10-29 真机：Tauri 版一启动就崩，因为它开机扫描真实库，
+///   只要库里有**任意一篇** md 的前 600 字节内出现跨边界中文就必崩。
+///   静态 `cargo check` 全绿、门禁全绿都拦不住这类错。
+///   字节数 ≠ 字符数，凡是「截前 N 字节」的地方都必须走这里。
+fn head_safe(raw: &str, max_bytes: usize) -> &str {
+    if raw.len() <= max_bytes {
+        return raw;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !raw.is_char_boundary(end) {
+        end -= 1;
+    }
+    &raw[..end]
+}
+
 fn parse_author(raw: &str) -> String {
     regex::Regex::new(r"\*\*作者：\*\*\s*(.+)")
         .ok()
-        .and_then(|re| re.captures(&raw[..raw.len().min(600)]))
+        .and_then(|re| re.captures(head_safe(raw, 600)))
         .and_then(|c| c.get(1))
         .map(|m| m.as_str().trim().to_string())
         .unwrap_or_default()
@@ -490,7 +512,7 @@ fn parse_author(raw: &str) -> String {
 fn parse_tags(raw: &str) -> Vec<String> {
     if let Some(c) = regex::Regex::new(r"\*\*标签：\*\*\s*(.+)")
         .ok()
-        .and_then(|re| re.captures(&raw[..raw.len().min(600)]))
+        .and_then(|re| re.captures(head_safe(raw, 600)))
         .and_then(|c| c.get(1))
     {
         return c
@@ -507,7 +529,7 @@ fn parse_tags(raw: &str) -> Vec<String> {
 fn parse_book_title(raw: &str) -> String {
     regex::Regex::new(r"\*\*书名：\*\*\s*(.+)")
         .ok()
-        .and_then(|re| re.captures(&raw[..raw.len().min(600)]))
+        .and_then(|re| re.captures(head_safe(raw, 600)))
         .and_then(|c| c.get(1))
         .map(|m| m.as_str().trim().to_string())
         .unwrap_or_default()
@@ -794,7 +816,7 @@ pub fn todo_scan(app: AppHandle, args: Vec<Value>) -> Value {
         };
         let file_title = regex::Regex::new(r"^\s*#\s+(.+)")
             .ok()
-            .and_then(|re| re.captures(&raw[..raw.len().min(400)]))
+            .and_then(|re| re.captures(head_safe(&raw, 400)))
             .and_then(|c| c.get(1))
             .map(|m| m.as_str().trim().to_string())
             .unwrap_or_else(|| f["name"].as_str().unwrap_or("").replace(".md", ""));
@@ -1723,7 +1745,7 @@ struct StatsIndex {
 
 fn todo_file_title(raw: &str, name: &str) -> String {
     let re = regex::Regex::new(r"(?m)^\s*#\s+(.+)$").unwrap();
-    if let Some(m) = re.captures(&raw[..raw.len().min(400)]) {
+    if let Some(m) = re.captures(head_safe(raw, 400)) {
         return m[1].trim().to_string();
     }
     name.trim_end_matches(".md")
@@ -1731,7 +1753,7 @@ fn todo_file_title(raw: &str, name: &str) -> String {
         .to_string()
 }
 fn parse_meeting_people(raw: &str) -> Vec<String> {
-    let head = &raw[..raw.len().min(4000)];
+    let head = head_safe(raw, 4000);
     let re1 = regex::Regex::new(r"(?m)^\|\s*参与人\s*\|\s*(.+?)\s*\|\s*$").unwrap();
     let re2 = regex::Regex::new(r"(?m)^\*{0,2}(?:参与人|参会人|与会人)\*{0,2}\s*[：:]\s*(.+)").unwrap();
     let m = re1.captures(head).or_else(|| re2.captures(head));

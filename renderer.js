@@ -556,7 +556,10 @@ window.addEventListener('unhandledrejection', (e) => {
 });
 
 // ===== 状态 =====
-let settings = { theme: 'auto', fontSize: 16, lineHeight: 2, mode: 'preview', sidebarView: 'list', syntaxHelp: true, scroll: {},
+// ★ 渲染层默认值唯一真源（SETTINGS_DEFAULTS）。
+//   Electron 主进程 loadSettings 会用它兜底下发；Tauri 侧 settings_get 是**裸读 settings.json**、
+//   没有默认值合并，故 init 拿到后还要再补一次（见 init 里的 Object.assign）。
+const SETTINGS_DEFAULTS = { theme: 'auto', fontSize: 16, lineHeight: 2, mode: 'preview', sidebarView: 'list', syntaxHelp: true, scroll: {},
   // V3.6 R3/R4 新增（真正的默认值由主进程 loadSettings 兜底下发，此处仅为 init 前的访问安全）：
   //   previewCleanAuto = 预览档自动满幅总开关（默认开）；modeLastWritable = Ctrl+E 二值往返记忆的
   //   上次可写档（'edit'|'markdown'，无记忆回落 edit——消费点三元白名单，非法值安全）。
@@ -591,6 +594,7 @@ let settings = { theme: 'auto', fontSize: 16, lineHeight: 2, mode: 'preview', si
   // v3.0 批 10（REQ-3003）：自建场景数组（每项与 SCENE_DEFS 同构 + custom:true）。
   //   真默认由主进程 loadSettings 兜底；归一（形状 + 白名单重建）见 normalizeUserScenes，写盘只走 persist()。
   userScenes: [] };
+let settings = Object.assign({}, SETTINGS_DEFAULTS);
 let libraries = [];
 let activeLibId = null;
 // v3.2 REQ #18（需求 #18）：当前库的名称 / 磁盘绝对路径 —— 底栏「库名/相对路径」与 title 绝对路径的真源。
@@ -29574,7 +29578,11 @@ function wireTableInline() {
 // ===== 启动 =====
 (async function init() {
   wireTableInline(); // 一次性接线内联表格编辑（监听器挂 contentEl / 工具条插「插入表格」钮；在文档渲染前就绪）
-  settings = await window.api.getSettings();
+  // ★ 缺键兜底（v3.5.3，Tauri 迁移真机暴露）：Electron 主进程 loadSettings 自带 defaults 合并，
+  //   但 Tauri 侧 settings_get 是裸读 settings.json —— 只要配置缺 scroll / libraries 之类键，
+  //   后面所有 settings.xxx 的下标访问当场崩（真机报 restoreScroll: Cannot read properties of undefined）。
+  //   以 SETTINGS_DEFAULTS 补齐；已有键以磁盘为准（Object.assign 后者覆盖前者）。
+  settings = Object.assign({}, SETTINGS_DEFAULTS, (await window.api.getSettings()) || {});
   // v2.19 A 批B（④）：把既有 localStorage v1 会话历史迁入主进程（首次一次；幂等；不清源）。
   //   起早不阻塞：迁移失败/无数据都静默（.catch 已吞），不影响启动。
   aiChatLogMigrateOnce();

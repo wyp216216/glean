@@ -134,7 +134,13 @@ section('S1. 归一骨架 normalizeMode()（step1 · 零行为变化）');
  * ========================================================================== */
 section('S2. 改名 read → preview（step2 · 文档模式域）');
 {
-  ok(/let settings = \{[^}]*\bmode: 'preview'/.test(R), 'S2-0 settings 默认 mode = \'preview\'');
+  // v3.5.3 重基线（Tauri 迁移）：默认真源从 `let settings = {…}` 抽成 SETTINGS_DEFAULTS 常量
+  //   —— Tauri 侧 settings_get 裸读文件不合并默认值，需在 init 用同一真源再补一次。
+  //   判据加强：不只查默认值里有 mode:'preview'，还要求 settings 确实由这个真源派生（否则常量成死代码）。
+  ok(/const SETTINGS_DEFAULTS = \{[^}]*\bmode: 'preview'/.test(R)
+    && /let settings = Object\.assign\(\{\}, SETTINGS_DEFAULTS\);/.test(R)
+    && /settings = Object\.assign\(\{\}, SETTINGS_DEFAULTS, \(await window\.api\.getSettings\(\)\) \|\| \{\}\);/.test(R),
+    'S2-0 settings 默认 mode = \'preview\'（真源 SETTINGS_DEFAULTS；初始值与 init 加载都从它派生）');
   ok(/let mode = 'preview';/.test(R), 'S2-1 初始 mode = \'preview\'');
   // v3.1 走查批次九重基线：加 currentRel 守卫（空库/未开文档不再算阅读态，顶栏「＋库」必须可达）
   // V3.6 R3 重基线（2026-10-23）：函数体追加 && previewCleanAutoOn()（满幅自动挂载开关收口），守卫语义不变。

@@ -75,7 +75,11 @@ section('B. B8-b：init 内 settings 加载后重同步两 AI 开关');
   const initAt = RNC.indexOf('async function init() {');
   ok(initAt >= 0, 'init() 存在');
   const initBody = RNC.slice(initAt, initAt + 40000);
-  const loadAt = initBody.indexOf('settings = await window.api.getSettings()');
+  // v3.5.3 重基线（Tauri 迁移）：加载行从 `settings = await api.getSettings()` 改成
+  //   `settings = Object.assign({}, SETTINGS_DEFAULTS, (await api.getSettings()) || {})`
+  //   （Tauri 侧 settings_get 裸读文件、无默认值合并，必须在渲染层补键）。
+  //   锚点收窄到「取设置」这个动作本身，不再绑死外围写法 —— 新旧两种写法都命中，语义反而更强。
+  const loadAt = initBody.indexOf('await window.api.getSettings()');
   ok(loadAt >= 0, 'init 内 settings 异步加载行存在');
   const after = initBody.slice(loadAt);
   ok(/aiDirectCb\.checked\s*=\s*aiDirectWriteOn\(\)/.test(after),
