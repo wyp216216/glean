@@ -352,7 +352,9 @@ section('E. 哨兵：门禁 readSrc 必须做换行归一（防「未来某天�
   //     所以当时仍读到 82 且 E2 全绿 —— 提交后复跑才涨到 83。属记账滞后，不是门禁口径变了。
   //   83 → 84（v3.5.4 加 _check_v354.js，读 renderer.js 断言 wysUserEdited 假 dirty 修复：
   //     isTrusted 置位 / 归一化静默回写分流 / 进出档生命周期 / 真编辑不回归）。
-  ok(rendererChks === 84,
+  //   84 → 85（v3.5.4 加 _check_v354_recall_stats.js，读 renderer.js 断言忆·复习统计面板：
+  //     命令面板入口 / 列表钮 / 样式三件套 / 真算法 eval 自证 + 3 处变异 hasTeeth）。
+  ok(rendererChks === 85,
     'E2 事实记录：切 renderer.js 的门禁总数（用于 E2b 缺口口径）', 'n=' + rendererChks);
 
   // ---- E2b 存量缺口如实记录（**不判红**，避免用「本轮范围」冒充「全仓已达标」）----

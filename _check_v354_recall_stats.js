@@ -38,8 +38,8 @@ function hasTeeth(name, pred, pristine, mutated) {
   ok(a && !b, '有牙自证：' + name + '（原样 PASS / 变异 FAIL）', 'pristine=' + a + ' mutated=' + b);
 }
 
-const src = readSrc('renderer.js');
-const css = readSrc('styles.css');
+const src = readSrc('renderer.js').replace(/\r\n/g, '\n');
+const css = readSrc('styles.css').replace(/\r\n/g, '\n');
 
 section('§1 渲染层接线');
 ok(src.includes('/* V354_RECALL_STATS_BEGIN */') && src.includes('/* V354_RECALL_STATS_END */'),
