@@ -78,11 +78,19 @@ section('B. 数据流锚点：DOM→md→CM→input 全链');
 // ============================================================
 ok(HAS(REN, 'function wysWriteBack()'), 'B1 wysWriteBack 存在');
 ok(HAS(REN, 'function flushWys()'), 'B2 flushWys 存在');
-ok(/contentEl\.addEventListener\('input'[\s\S]{0,200}wysFlushTimer = setTimeout/.test(REN),
+ok(/contentEl\.addEventListener\('input'[\s\S]{0,260}wysFlushTimer = setTimeout/.test(REN),
   'B3 contentEl input → 防抖回写（300ms）');
+// ★ v3.5.4 重基线（加强）：input 回调改签名为 (e)，且新增 isTrusted → wysUserEdited 置位
+//   （假 dirty 修复：没编辑过的文档切档不被「已修改」追问）。牙锚从回调签名改为整链判定。
+const B3_CHAIN = /contentEl\.addEventListener\('input', \(e\) => \{[\s\S]{0,120}e\.isTrusted\) wysUserEdited = true[\s\S]{0,160}wysFlushTimer = setTimeout/;
+ok(B3_CHAIN.test(REN),
+  'B3+ ★ v3.5.4 isTrusted 置位 wysUserEdited（真实用户输入才标脏）');
 hasTeeth('B3 防抖回写接线',
-  (src) => /contentEl\.addEventListener\('input'[\s\S]{0,200}wysFlushTimer = setTimeout/.test(src),
-  REN, REN.replace("contentEl.addEventListener('input', () => {", "contentEl.addEventListener('inputx', () => {"));
+  (src) => B3_CHAIN.test(src),
+  REN, REN.replace('wysFlushTimer = setTimeout(() => { wysFlushTimer = 0; wysWriteBack(); }, 300);', 'wysFlushTimer = 0;'));
+hasTeeth('B3+ isTrusted 置位',
+  (src) => /e\.isTrusted\) wysUserEdited = true/.test(src),
+  REN, REN.replace('if (e && e.isTrusted) wysUserEdited = true;', ''));
 ok(HAS(REN, 'const md = WYSIWYG.toMarkdown(contentEl);'), 'B4 回写调 WYSIWYG.toMarkdown');
 ok(HAS(REN, 'editorEl.value = md;'), 'B5 回写落 editorEl.value（CM 代理 = 唯一真源）');
 // ★ 用「三处都在、且顺序正确」判，不用固定字符窗口（注释一长窗口就不够 → 假红）

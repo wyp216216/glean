@@ -11306,6 +11306,7 @@ async function renderCurrent() {
       enhanceSbGenerate(contentEl);
       WYSIWYG.enter(contentEl);
       enhanceTables(contentEl);
+      wysUserEdited = false;   // v3.5.4：进档（或切新文档进档）重置——渲染本身不算用户编辑
       wysDomRel = currentRel;    // ★ 标记「contentEl 当前呈现的是哪一篇」——renderCurrent 靠它判「要不要重渲」
       contentEl.classList.remove('hidden');
       contentEl.classList.remove('doc-enter');
@@ -11422,6 +11423,7 @@ async function renderBinaryCurrent() {
       WYSIWYG.exit(contentEl);
       contentEl.classList.remove('wysiwyg-editing');
       wysDomRel = null;
+      wysUserEdited = false; // v3.5.4：同 setMode 出档口径
     }
     mode = 'preview';
     syncModeSeg('preview');   // ★ 字面量 'preview' 而非变量 mode：'syncModeSeg(mode);' 全仓唯一性属于启动 init 段（_check_v216_reader B10 靠它锚启动段）
@@ -11700,6 +11702,7 @@ async function setMode(m) {
     WYSIWYG.exit(contentEl);
     contentEl.classList.remove('wysiwyg-editing');
     wysDomRel = null;                    // 离开编辑档 → DOM 与磁盘内容不再对应，标记作废
+    wysUserEdited = false;               // v3.5.4：会话结束，编辑标记一并作废
   }
   const prevMode = mode; // v3.2 REQ #8：预览进出判定要用「切换前」的档位
   mode = m;
@@ -11771,6 +11774,11 @@ let wysFlushTimer = 0;
 //   避免用磁盘内容覆盖用户现场（含光标、选区、撤销栈、防抖窗口内的击键）。
 //   ★ 凡「内容来源换成磁盘」的地方（openFile / 保存后 / 外部改动）都要把它置 null 或更新。
 let wysDomRel = null;
+// v3.5.4：本档 WYSIWYG 会话里用户是否真的动过内容（isTrusted input 才置位）。
+//   用途：切档 flush 时若 md 与 currentRaw 不一致但用户没编辑过 → 那只是「渲染→反序列化」
+//   的往返归一化（turndown 的 * / hr / 换行风格等），不能当作用户改动标脏（假 dirty 会
+//   让没编辑过的文档切档后被「文档已修改，保存？」反复追问）。
+let wysUserEdited = false;
 function wysWriteBack() {
   if (!isWys() || !currentRel) return;
   const md = WYSIWYG.toMarkdown(contentEl);
@@ -11780,6 +11788,10 @@ function wysWriteBack() {
     return;
   }
   if (md === editorEl.value && md === currentRaw) return; // 无变化不折腾
+  // v3.5.4：用户没编辑过 → 这次差异是「渲染→反序列化」的归一化（turndown 风格 ≠ 原文风格）。
+  //   仍要静默回写 currentRaw/CM（结构性操作如插表格、保存链都依赖 currentRaw 与 DOM 一致），
+  //   但**不派发 input、不标脏** —— 没编辑过的文档切档不该被「已修改」追问。
+  //   真编辑路径（contentEl isTrusted input）必已置 wysUserEdited，走下方完整链。
   editorEl.value = md;               // CM 镜像（defineProperty 代理）
   // ★★★ 必须同步 currentRaw（v3.1 真机走查逮到：只写 CM 会被 renderCurrent 盖回去）
   //   renderCurrent 的 markdown 分支首行是 `editorEl.value = currentRaw`，
@@ -11787,14 +11799,16 @@ function wysWriteBack() {
   //   若这里不更新 currentRaw，刚 flush 进去的最后几键会被**整块覆盖回旧值**（静默丢字）。
   //   防抖路径不重渲，所以它一直是对的 —— 这正是「只有切档才丢」的成因。
   currentRaw = md;
+  if (!wysUserEdited) return;        // v3.5.4：归一化回写到此为止（不标脏）；结构性操作在调用点 markDirty()
   try { editorEl.dispatchEvent(new Event('input', { bubbles: true })); } catch (_) {}
 }
 function flushWys() {
   if (wysFlushTimer) { clearTimeout(wysFlushTimer); wysFlushTimer = 0; }
   wysWriteBack();
 }
-contentEl.addEventListener('input', () => {
+contentEl.addEventListener('input', (e) => {
   if (!isWys()) return;
+  if (e && e.isTrusted) wysUserEdited = true; // v3.5.4：只有真实用户输入算编辑（程序化 dispatch 不算）
   if (wysFlushTimer) clearTimeout(wysFlushTimer);
   wysFlushTimer = setTimeout(() => { wysFlushTimer = 0; wysWriteBack(); }, 300);
 });
