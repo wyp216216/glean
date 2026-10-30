@@ -23560,6 +23560,10 @@ function bubbleRingOn() { return !!(bubbleEl && bubbleEl.classList.contains('rin
 //   bubbleHidePtr = 上一次**显式收起**时的指针坐标（用来识别「指针根本没动」的伪 mouseenter）
 let bubblePtr = null;
 let bubbleHidePtr = null;
+// v3.5.5 修复：标记「环是否由悬停展开」—— 桌面端 mouseenter 已展开环后，
+// 紧随的 click 不应再 toggle 把它关掉（否则「点了球菜单闪没」= 用户感知的「按钮不起作用」）。
+// 触屏无 hover → 此标志恒 false → click 照常 toggle（开/关）。
+let bubbleHoverOpened = false;
 
 // v2.19 B-批1 B2：读「最小不重叠角距」（度）——真源是 styles.css 的 .bubble-ring `--bubble-step-min`
 //   （与 --r 同处，维持「几何常量只在 CSS」的既有契约）。读不到时兜底 29.92°（=2·asin((38·1.25/2)/92)）。
@@ -23765,6 +23769,7 @@ function showBubbleRing() {
 }
 function hideBubbleRing() {
   if (!bubbleEl) return;
+  bubbleHoverOpened = false; // 环被任何途径收起 → 重置悬停标志（与 onBubbleClick 的判定保持一致）
   if (bubbleHideTimer) { clearTimeout(bubbleHideTimer); bubbleHideTimer = 0; }
   bubbleEl.classList.remove('ring-on'); // ★ 「状态清除第一步」：先落终态，再做收尾
   if (bubbleBallEl) bubbleBallEl.setAttribute('aria-expanded', 'false');
@@ -24139,6 +24144,9 @@ function onBubbleUp() {
 function onBubbleClick(e) {
   if (e && e.stopPropagation) e.stopPropagation();
   if (bubbleSuppressClick) { bubbleSuppressClick = false; return; }
+  // v3.5.5 修复：悬停已展开的环，点击只确认（置回标志），不收环；
+  // 再次点击（标志已 false）才 toggle 收起。触屏无 hover → 标志恒 false → 直接 toggle 开/关。
+  if (bubbleHoverOpened) { bubbleHoverOpened = false; return; }
   toggleBubbleRing();
 }
 // 本体显隐（settings.bubbleOn，默认开）；zen 由 styles.css 的 body[data-zen='on'] 兜底隐藏
@@ -24159,8 +24167,9 @@ if (bubbleBallEl) {
   bubbleBallEl.addEventListener('mouseenter', () => {
     cancelBubbleHide();
     if (bubbleDrag) return;
-    if (bubbleHidePtr && bubblePtr && bubblePtr.x === bubbleHidePtr.x && bubblePtr.y === bubbleHidePtr.y) return;
-    showBubbleRing();
+  if (bubbleHidePtr && bubblePtr && bubblePtr.x === bubbleHidePtr.x && bubblePtr.y === bubbleHidePtr.y) return;
+  showBubbleRing();
+  bubbleHoverOpened = true; // 悬停展开的环：标记后，本次点击只确认、不收环（修复点球闪没）
   });
   bubbleBallEl.addEventListener('pointerdown', onBubbleDown);
 }
