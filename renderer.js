@@ -3014,6 +3014,14 @@ function renderExcerptStore() {
   btnReview.title = '忆：遮挡后半句先回忆，揭示后自评「记住了 / 没记住」，按间隔重排（每次 ' + RECALL_BATCH + ' 条）';
   btnReview.addEventListener('click', () => { openRecallSession(); });
   tools.appendChild(btnReview);
+  // v3.5.4：列表视图「复习统计」钮（与「忆」同区；只读 recallState，打开统计面板）
+  const btnRecallStats = document.createElement('button');
+  btnRecallStats.type = 'button';
+  btnRecallStats.className = 'ex-tool-btn';
+  btnRecallStats.textContent = '复习统计';
+  btnRecallStats.title = '查看「忆」的复习进度：连续打卡 / 掌握率 / 近 90 天活跃热力图';
+  btnRecallStats.addEventListener('click', () => { openRecallStats(); });
+  tools.appendChild(btnRecallStats);
   sec.appendChild(tools);
   // 标签 chips（前 10 个；点选筛选，再点取消）
   const chips = document.createElement('div');
@@ -3414,6 +3422,86 @@ async function openRecallSession() {
   });
 }
 /* V351_RECALL_END */
+
+/* V354_RECALL_STATS_BEGIN */
+// ===== v3.5.4（竞品对标补完）：「忆 · 复习统计」——把已有忆引擎的数据可视化 =====
+// 真缺口：v3.5.1 的「忆」只解决了「练」（遮挡→揭示→自评→按间隔重排），没有「看」。
+//   现有首页统计（ov-sums / heatmap）讲的是「摘录量」，不是「复习活跃度」。
+//   本面板**只读** settings.recallState（不写、不碰摘录本体），对标 Readwise/flomo 的复习进度 + 连续打卡。
+// 数据全来自 recallState：{ [id]: { box, due, last } }，box 0..4 对应 RECALL_GAPS=[0,1,3,7,21]。
+function recallStatsAggregate(stateMap, today) {
+  const ids = Object.keys(stateMap || {});
+  const enrolled = ids.length;
+  let reviewedToday = 0, mastered = 0;
+  const daySet = new Set();
+  const dayCount = {};
+  for (const id of ids) {
+    const s = stateMap[id];
+    if (!s) continue;
+    if (s.last) {
+      if (s.last === today) reviewedToday++;
+      daySet.add(s.last);
+      dayCount[s.last] = (dayCount[s.last] || 0) + 1;
+    }
+    if (Number(s.box) >= 3) mastered++;   // box 3/4 = 7/21 天间隔 → 视为「已掌握」
+  }
+  let streak = 0;
+  let cur = today;
+  if (!daySet.has(cur)) cur = recallDayAdd(cur, -1);  // 今天还没复习 → 从昨天往前数，避免「没做今天就归零」
+  while (daySet.has(cur)) { streak++; cur = recallDayAdd(cur, -1); }
+  const masteryRate = enrolled ? Math.round((mastered / enrolled) * 100) : 0;
+  return { enrolled, reviewedToday, streak, mastered, masteryRate, dayCount };
+}
+async function openRecallStats() {
+  const st = recallStateMap();
+  const today = todayISOStr();
+  const agg = recallStatsAggregate(st, today);
+  // 取真实摘录总数（用于「已加入 / 文库总量」上下文，只读）
+  let total = 0;
+  try { const res = await window.api.excerptsList({ libraryId: activeLibId }); if (res && res.ok) total = ((res.data && res.data.items) || []).length; } catch (_) {}
+  const wrap = document.createElement('div');
+  wrap.className = 'recall-wrap';
+  // KPI 行
+  const kpis = document.createElement('div');
+  kpis.className = 'rs-kpis';
+  const kpi = (n, l) => {
+    const c = document.createElement('div'); c.className = 'rs-kpi';
+    const nn = document.createElement('div'); nn.className = 'n'; nn.textContent = String(n);
+    const ll = document.createElement('div'); ll.className = 'l'; ll.textContent = l;
+    c.appendChild(nn); c.appendChild(ll); return c;
+  };
+  kpis.appendChild(kpi(agg.enrolled, '已加入「忆」'));
+  kpis.appendChild(kpi(agg.reviewedToday, '今日已复习'));
+  kpis.appendChild(kpi(agg.streak, '连续打卡(天)'));
+  kpis.appendChild(kpi(agg.masteryRate + '%', '掌握率'));
+  wrap.appendChild(kpis);
+  // 掌握进度条
+  const mast = document.createElement('div'); mast.className = 'rs-mastery';
+  const mt = document.createElement('div'); mt.className = 'ttl'; mt.textContent = '掌握进度：' + agg.mastered + ' / ' + agg.enrolled + ' 条已稳定（间隔 ≥7 天）';
+  const bar = document.createElement('div'); bar.className = 'rs-bar';
+  const fill = document.createElement('i'); fill.style.width = agg.masteryRate + '%';
+  bar.appendChild(fill); mast.appendChild(mt); mast.appendChild(bar);
+  wrap.appendChild(mast);
+  // 近 90 天热力图
+  const heat = document.createElement('div'); heat.className = 'rs-heat';
+  const ht = document.createElement('div'); ht.className = 'ttl'; ht.textContent = '近 90 天复习活跃（颜色越深 = 当天复习越多）';
+  const grid = document.createElement('div'); grid.className = 'rs-grid';
+  for (let i = 89; i >= 0; i--) {
+    const d = recallDayAdd(today, -i);
+    const c = (agg.dayCount[d] || 0);
+    const cell = document.createElement('div');
+    cell.className = 'rs-cell' + (c >= 3 ? ' l3' : c === 2 ? ' l2' : c === 1 ? ' l1' : '');
+    cell.title = d + (c ? '：复习 ' + c + ' 条' : '：无复习');
+    grid.appendChild(cell);
+  }
+  heat.appendChild(ht); heat.appendChild(grid);
+  wrap.appendChild(heat);
+  const hint = document.createElement('div'); hint.className = 'rs-hint';
+  hint.textContent = '数据来自「忆」的复习记录（' + agg.enrolled + ' 条在册 / 文库共 ' + total + ' 条摘录）。点「忆」开始今天的复习。';
+  wrap.appendChild(hint);
+  openModal({ title: '忆 · 复习统计', message: '', body: wrap, size: 'l', hideOk: true, cancelText: '关闭' });
+}
+/* V354_RECALL_STATS_END */
 
 // —— #25 一键插入当前文档（引用格式）——
 function insertExcerptToDoc(it) {
@@ -12128,6 +12216,8 @@ const CMD_ITEMS = [
   { id: 'view-todo',    group: '视图', label: '待办事项',           hint: '',             alias: '待办 任务 todo',           run: () => flushThenType('todo') },
   // v3.5.1（建议 6）：忆的全局入口（摘录面板里的「忆」钮同一个函数，不复制逻辑）
   { id: 'recall',       group: '视图', label: '忆 · 摘录主动回忆',   hint: '',             alias: '忆 回顾 复习 回忆 recall review 摘录 记忆',  run: () => openRecallSession() },
+  // v3.5.4：忆的复习统计面板（读取 recallState，只读不写，与复习引擎共用数据）
+  { id: 'recallStats',  group: '视图', label: '忆 · 复习统计',       hint: '',             alias: '忆 复习 统计 打卡 掌握 热力 recall stats 进度',  run: () => openRecallStats() },
   // v3.0 批 6b（T-18）：关系图入口。视图没有入口 = 建了没人能打开（与批 6a 的 outline/cardwall 同口径）
   { id: 'view-rel',     group: '视图', label: '关系图',             hint: '',             alias: '关系图 人物关系 图谱 relations graph',  run: () => flushThenView('rel') },
   // v3.0 批 6c（T-20）：写作台入口（同上：视图没有入口 = 建了没人能打开）

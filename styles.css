@@ -8083,6 +8083,23 @@ body:not(.sidebar-rail) #shell-row > .activity-rail { margin-right: calc(-1 * va
 .recall-ops .ex-tool-btn[disabled] { opacity: .5; cursor: default; }
 .recall-done { font-size: 14.5px; color: var(--text); line-height: 1.9; }
 
+/* ---------- v3.5.4：忆 · 复习统计面板（V354_RECALL_STATS；复用 --accent/--accent-soft/--line/--text-dim，零字面色值）---------- */
+.rs-kpis { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 4px; }
+.rs-kpi { flex: 1 1 120px; border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; background: var(--accent-soft); }
+.rs-kpi .n { font-size: 24px; font-weight: 600; color: var(--accent); line-height: 1.1; }
+.rs-kpi .l { font-size: 12px; color: var(--text-dim); margin-top: 6px; }
+.rs-mastery { margin-top: 16px; }
+.rs-mastery .ttl, .rs-heat .ttl { font-size: 13px; color: var(--text-dim); margin-bottom: 8px; }
+.rs-bar { height: 10px; border-radius: 6px; background: var(--line); overflow: hidden; }
+.rs-bar > i { display: block; height: 100%; background: var(--accent); }
+.rs-heat { margin-top: 16px; }
+.rs-grid { display: grid; grid-template-columns: repeat(15, 1fr); gap: 4px; }
+.rs-cell { aspect-ratio: 1 / 1; border-radius: 3px; background: var(--accent); opacity: .12; }
+.rs-cell.l1 { opacity: .35; }
+.rs-cell.l2 { opacity: .6; }
+.rs-cell.l3 { opacity: 1; }
+.rs-hint { margin-top: 14px; font-size: 12px; color: var(--text-dim); line-height: 1.7; }
+
 /* ---------- v3.5.2：图标提亮 + 命令面板分组图标（若云老师：图标改得明亮一些，和文档挂钩一点）----------
    ★ 原规则一字未改：文件通篇有「逐字正则钉 CSS 块」的门禁，改写已钉的块会让它们假红。
      这里一律**另起同选择器追加**，靠「同特异性 + 后出现」覆盖，回退只需删本段。 */
