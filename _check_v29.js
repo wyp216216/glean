@@ -1067,8 +1067,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       //   同时把「池仍是 12 项」单独立钉：REQ #19 只收窄「渲染集」，池与 5 处计数门禁都不许动。
       // ★ v3.5 #3 重基线（不删断言、改判更强）：daily 场景新增 excerpt（摘书工作台）→ 兜底集 7 → 8 项；
       //   池 12 → 13。判据形态不变（仍逐项相等 + 池计数单钉），只是口径随真实场景集更新。
-      ok(railIds().join('/') === 'diary/note/excerpt/todo/docs/search/recent/ai',
-        '★ v3.2 REQ #19：未声明场景的库 → rail 回落 daily 场景集（8 项，与新建库选日常记录一致；v3.5 加 excerpt）', railIds().join('/'));
+      ok(railIds().join('/') === 'diary/note/excerpt/todo/search/ai',
+        '★ v3.2 REQ #19：未声明场景的库 → rail 回落 daily 场景集（场景化重构 V1.0 改动2：日常记录隐藏 docs/recent，余 6 项）', railIds().join('/'));
       ok(ev('RAIL_TABS.length') === 13,
         '★ RAIL_TABS 池仍是 13 项（REQ #19 只改「给谁看哪几项」，不动池 → 各计数门禁同一口径；v3.5 池 13）',
         'pool=' + ev('RAIL_TABS.length'));

@@ -200,7 +200,7 @@ section('C. 值域：workbenchView / theme / rail / officeOn / exportFormat / se
     '★ 每场景 defaultTab ∈ 自身 railOrder（默认选中必可见）');
   ok(have && S.every((s) => s.railHidden.join(',') === POOL.filter((t) => s.railOrder.indexOf(t) < 0).join(',')),
     '★ railHidden === 标签池 − railOrder（精确补集，两字段不自相矛盾）');
-  ok(have && byKey.daily.railOrder.join(',') === 'diary,note,excerpt,todo,docs,search,recent,ai'
+  ok(have && byKey.daily.railOrder.join(',') === 'diary,note,excerpt,todo,search,ai'
     // v3.1 批次六（走查 #4）：write 挂 studio 专属标签、收起 recent/note
     // v3.5 #3：daily 挂 excerpt（摘书工作台，紧跟 note）；write 不挂（创作场景走 studio）
     && byKey.write.railOrder.join(',') === 'docs,studio,search,ai',

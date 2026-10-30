@@ -368,8 +368,8 @@ section('G. 有牙自证（6 颗，变异锚互不共用）');
       .every((s) => NEW3.every((id) => s.railOrder.indexOf(id) < 0));
   };
   hasTeeth('B4 生活场景被挂上工作族标签（死标签）', B4, R,
-    repAll(R, "railOrder: ['diary', 'note', 'excerpt', 'todo', 'docs', 'search', 'recent', 'ai']",
-      "railOrder: ['diary', 'note', 'excerpt', 'todo', 'task', 'docs', 'search', 'recent', 'ai']"));
+    repAll(R, "railOrder: ['diary', 'note', 'excerpt', 'todo', 'search', 'ai']",
+      "railOrder: ['diary', 'note', 'excerpt', 'todo', 'task', 'search', 'ai']"));
 
   const E1 = (src) => {
     let I = null;
