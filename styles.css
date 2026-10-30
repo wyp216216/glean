@@ -8083,6 +8083,44 @@ body:not(.sidebar-rail) #shell-row > .activity-rail { margin-right: calc(-1 * va
 .recall-ops .ex-tool-btn[disabled] { opacity: .5; cursor: default; }
 .recall-done { font-size: 14.5px; color: var(--text); line-height: 1.9; }
 
+/* v3.5.5 首启动引导动画（浮层 + 分步卡片；复用主题 token，减弱动效由 body[data-reduced-motion] 全局闸自动压制） */
+.ob-overlay { position: fixed; inset: 0; z-index: 9999; display: flex; align-items: center; justify-content: center;
+  background: rgba(20,16,12,0.45); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px);
+  animation: ob-overlay-in .35s ease both; }
+.ob-overlay.ob-out { animation: ob-overlay-out .32s ease forwards; }
+.ob-card { width: min(520px, 88vw); background: var(--panel); color: var(--text); border: 1px solid var(--line);
+  border-radius: 18px; padding: 30px 32px 26px; box-shadow: 0 24px 70px rgba(0,0,0,.28);
+  animation: ob-card-in .4s cubic-bezier(.2,.8,.25,1) both; }
+.ob-card.ob-card-out { animation: ob-card-out .32s cubic-bezier(.6,0,.7,1) forwards; }
+.ob-brand { display: flex; align-items: baseline; gap: 8px; margin-bottom: 18px; }
+.ob-logo { font-size: 22px; }
+.ob-name { font-size: 18px; font-weight: 700; letter-spacing: .5px; }
+.ob-sub { font-size: 12px; color: var(--text-dim); margin-left: auto; }
+.ob-dots { display: flex; gap: 7px; margin-bottom: 20px; }
+.ob-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--line); transition: all .3s ease; }
+.ob-dot.active { background: var(--accent); transform: scale(1.25); }
+.ob-dot.done { background: var(--accent); opacity: .5; }
+.ob-body { min-height: 152px; display: flex; flex-direction: column; align-items: center; text-align: center; }
+.ob-icon { font-size: 54px; margin: 6px 0 14px; animation: ob-icon-pop .5s cubic-bezier(.2,.8,.25,1) both; }
+.ob-title { font-size: 21px; font-weight: 700; margin: 0 0 12px; }
+.ob-desc { font-size: 15px; line-height: 1.85; color: var(--text); margin: 0; max-width: 42ch; }
+.ob-body.ob-swap .ob-icon, .ob-body.ob-swap .ob-title, .ob-body.ob-swap .ob-desc { animation: ob-step-in .34s ease both; }
+.ob-progress { height: 4px; background: var(--line); border-radius: 3px; overflow: hidden; margin: 22px 0 18px; }
+.ob-progress-bar { height: 100%; width: 0; background: var(--accent); border-radius: 3px;
+  transition: width .4s cubic-bezier(.2,.8,.25,1); }
+.ob-actions { display: flex; align-items: center; justify-content: space-between; }
+.ob-skip { background: transparent; border: none; color: var(--text-dim); cursor: pointer; font-size: 14px; padding: 8px 6px; }
+.ob-skip:hover { color: var(--text); }
+.ob-next { background: var(--accent); color: #fff; border: none; border-radius: 10px; padding: 10px 22px;
+  font-size: 15px; cursor: pointer; font-weight: 600; }   /* 前景固定白，依赖 --accent 背景对比 */
+.ob-next:hover { filter: brightness(1.06); }
+@keyframes ob-overlay-in { from { opacity: 0 } to { opacity: 1 } }
+@keyframes ob-overlay-out { from { opacity: 1 } to { opacity: 0 } }
+@keyframes ob-card-in { from { opacity: 0; transform: translateY(18px) scale(.97) } to { opacity: 1; transform: none } }
+@keyframes ob-card-out { from { opacity: 1; transform: none } to { opacity: 0; transform: translateY(10px) scale(.98) } }
+@keyframes ob-icon-pop { from { opacity: 0; transform: scale(.6) } to { opacity: 1; transform: none } }
+@keyframes ob-step-in { from { opacity: 0; transform: translateY(8px) } to { opacity: 1; transform: none } }
+
 /* ---------- v3.5.4：忆 · 复习统计面板（V354_RECALL_STATS；复用 --accent/--accent-soft/--line/--text-dim，零字面色值）---------- */
 .rs-kpis { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 4px; }
 .rs-kpi { flex: 1 1 120px; border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; background: var(--accent-soft); }

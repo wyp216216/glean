@@ -596,7 +596,8 @@ const SETTINGS_DEFAULTS = { theme: 'zhi', fontSize: 16, lineHeight: 2, mode: 'pr
   sceneOverrides: {},
   // v3.0 批 10（REQ-3003）：自建场景数组（每项与 SCENE_DEFS 同构 + custom:true）。
   //   真默认由主进程 loadSettings 兜底；归一（形状 + 白名单重建）见 normalizeUserScenes，写盘只走 persist()。
-  userScenes: [] };
+  userScenes: [],
+  onboarded: false };                          // v3.5.5：首启动引导是否已看过（引导动画一次性触发）
 let settings = Object.assign({}, SETTINGS_DEFAULTS);
 let libraries = [];
 let activeLibId = null;
@@ -12218,6 +12219,7 @@ const CMD_ITEMS = [
   { id: 'recall',       group: '视图', label: '忆 · 摘录主动回忆',   hint: '',             alias: '忆 回顾 复习 回忆 recall review 摘录 记忆',  run: () => openRecallSession() },
   // v3.5.4：忆的复习统计面板（读取 recallState，只读不写，与复习引擎共用数据）
   { id: 'recallStats',  group: '视图', label: '忆 · 复习统计',       hint: '',             alias: '忆 复习 统计 打卡 掌握 热力 recall stats 进度',  run: () => openRecallStats() },
+  { id: 'onboarding',  group: '视图', label: '引导 · 重新查看',     hint: '',             alias: '引导 新手 入门 教程 介绍 onboarding guide 引导动画 首次 帮助',  run: () => openOnboarding(true) },
   // v3.0 批 6b（T-18）：关系图入口。视图没有入口 = 建了没人能打开（与批 6a 的 outline/cardwall 同口径）
   { id: 'view-rel',     group: '视图', label: '关系图',             hint: '',             alias: '关系图 人物关系 图谱 relations graph',  run: () => flushThenView('rel') },
   // v3.0 批 6c（T-20）：写作台入口（同上：视图没有入口 = 建了没人能打开）
@@ -29833,7 +29835,85 @@ function wireTableInline() {
       document.body.removeEventListener('animationend', h);
     }
   });
+  // v3.5.5：首次启动引导动画（onboarded 未置位才弹；主 UI 稳定后延迟弹出，避免与 boot-enter 叠加闪烁）
+  if (!settings.onboarded) setTimeout(() => openOnboarding(false), 600);
 })();
+
+/* V355_ONBOARDING_BEGIN */
+// v3.5.5：首次启动引导动画（一次性，onboarded 标记防重弹）
+// 纯前端浮层，复用主题 token（--panel/--text/--accent/--line/--text-dim），零字面色值硬编码；
+// 减弱动效由产品全局闸 body[data-reduced-motion] 自动覆盖（transition/animation 时长压 0s → 静止显示）。
+const ONBOARDING_STEPS = [
+  { icon: '🌾', title: '欢迎来到拾穗 Glean', desc: '一个本地优先的知识库：你的摘录、摘抄、日记全部存在自己电脑上，数据完全自持，不上传、不绑定账号。' },
+  { icon: '✍️', title: '随手摘录', desc: '把书里、网页上散落的句子收拢成文档与卡片。支持 Markdown 与富文本双模式，写作与笔记同处一屏。' },
+  { icon: '📖', title: '沉浸式阅读', desc: '18 套主题随心切换——护眼绿、羊皮纸、暖黑、暮蓝……总有一款适合长时间阅读。' },
+  { icon: '🧠', title: '忆 · 主动回忆', desc: '把摘录变成可复习的记忆。间隔重复算法在合适的时间提醒你回顾，记得更牢（命令面板搜「忆」）。' },
+  { icon: '✨', title: 'AI 帮你整理', desc: '一键归纳长文、跨库引用问答、自动生成关系图。AI 是助手，内容始终在你手里。' },
+  { icon: '🚀', title: '开始使用', desc: '随时在命令面板搜「引导」可重新查看本介绍。现在，去收拢你的第一穗麦子吧。' },
+];
+
+function openOnboarding(force) {
+  if (!force && settings.onboarded) return;            // 已看过且不强制 → 不弹
+  if (document.getElementById('ob-overlay')) return;   // 防重入
+  let idx = 0;
+  let closed = false;
+  const overlay = document.createElement('div');
+  overlay.id = 'ob-overlay';
+  overlay.className = 'ob-overlay';
+  overlay.innerHTML =
+    '<div class="ob-card" id="ob-card">' +
+      '<div class="ob-brand"><span class="ob-logo">🌾</span><span class="ob-name">拾穗 Glean</span><span class="ob-sub">本地知识库 · 数据自持</span></div>' +
+      '<div class="ob-dots" id="ob-dots"></div>' +
+      '<div class="ob-body">' +
+        '<div class="ob-icon" id="ob-icon"></div>' +
+        '<h2 class="ob-title" id="ob-title"></h2>' +
+        '<p class="ob-desc" id="ob-desc"></p>' +
+      '</div>' +
+      '<div class="ob-progress"><div class="ob-progress-bar" id="ob-bar"></div></div>' +
+      '<div class="ob-actions">' +
+        '<button class="ob-skip" id="ob-skip">跳过</button>' +
+        '<button class="ob-next" id="ob-next">下一步</button>' +
+      '</div>' +
+    '</div>';
+  document.body.appendChild(overlay);
+  const dotsEl = overlay.querySelector('#ob-dots');
+  const iconEl = overlay.querySelector('#ob-icon');
+  const titleEl = overlay.querySelector('#ob-title');
+  const descEl = overlay.querySelector('#ob-desc');
+  const barEl = overlay.querySelector('#ob-bar');
+  const skipBtn = overlay.querySelector('#ob-skip');
+  const nextBtn = overlay.querySelector('#ob-next');
+
+  function render() {
+    const s = ONBOARDING_STEPS[idx];
+    iconEl.textContent = s.icon;
+    titleEl.textContent = s.title;
+    descEl.textContent = s.desc;
+    dotsEl.innerHTML = ONBOARDING_STEPS.map((_, i) =>
+      '<span class="ob-dot' + (i === idx ? ' active' : (i < idx ? ' done' : '')) + '"></span>').join('');
+    barEl.style.width = ((idx + 1) / ONBOARDING_STEPS.length * 100) + '%';
+    nextBtn.textContent = idx === ONBOARDING_STEPS.length - 1 ? '开始使用' : '下一步';
+    const body = overlay.querySelector('.ob-body');
+    body.classList.remove('ob-swap'); void body.offsetWidth; body.classList.add('ob-swap');
+  }
+  function esc(e) { if (e.key === 'Escape') finish(); }
+  function finish() {
+    if (closed) return; closed = true;
+    document.removeEventListener('keydown', esc);
+    overlay.classList.add('ob-out');
+    overlay.querySelector('#ob-card').classList.add('ob-card-out');
+    persist({ onboarded: true });   // 写盘：看过即标记，避免每次启动重弹
+    setTimeout(() => { overlay.remove(); }, 360);
+  }
+  nextBtn.addEventListener('click', () => {
+    if (idx < ONBOARDING_STEPS.length - 1) { idx++; render(); } else finish();
+  });
+  skipBtn.addEventListener('click', finish);
+  overlay.addEventListener('click', (e) => { if (e.target === overlay) finish(); });
+  document.addEventListener('keydown', esc);
+  render();
+}
+/* V355_ONBOARDING_END */
 
 /* V3_MEETING_UI_BEGIN */
 // ==================================================================
