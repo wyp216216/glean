@@ -301,6 +301,7 @@ section('E. 哨兵：门禁 readSrc 必须做换行归一（防「未来某天�
     '_check_v36_backlinks.js', // v3.6 R1 新增（切 renderer.js 断言反向链接区段：buildToc 两分支补判 / 竞态防护 / openFile 收口 / 静默守卫 / 4 处变异 hasTeeth）
     '_check_v36_backup.js',    // v3.6 R3 新增（切 renderer.js 断言设置中心备份页：SETTINGS_NAV 项 / buildBackupSettingsBody / 恢复文案 / 3 处变异 hasTeeth）
     '_check_v37_sharecard.js', // v3.7 P1-3 新增（切 renderer.js 断言摘录卡分享文案：buildShareCardText eval 真跑 / copyShareCard 剪贴板 / 命令面板入口 / 2 处变异 hasTeeth）
+    '_check_v38_shareimg.js',  // v3.8 P1-3 第二刀（切 renderer.js 断言摘录卡长图 PNG + 随机漫步：splitCardLines/buildShareCardModel/pickRandomEntry eval 真跑 / 双端存盘通道 / 3 处变异 hasTeeth）
   ];
   const ALL_CHECKS = TRACKED.filter((f) => /(^|\/)_check_[^/]*\.js$/.test(f));
   const normRe = /replace\(\s*\/\\r\\n\/g\s*,\s*['"]\\n['"]\s*\)/;
@@ -369,7 +370,10 @@ section('E. 哨兵：门禁 readSrc 必须做换行归一（防「未来某天�
   //     buildBackupSettingsBody / 恢复文案 / 立即备份·打开备份文件夹接线 / 3 处变异 hasTeeth）。
   //   89 → 90（v3.7 P1-3 加 _check_v37_sharecard.js，读 renderer.js 断言摘录卡分享文案：
   //     buildShareCardText eval 真跑格式 / copyShareCard 剪贴板写 + execCommand 兜底 / 命令面板分享卡入口 / 2 处变异 hasTeeth）。
-  ok(rendererChks === 90,
+  //   90 → 91（v3.8 P1-3 第二刀加 _check_v38_shareimg.js，读 renderer.js 断言摘录卡长图 PNG + 随机漫步：
+  //     splitCardLines 切行不丢字 / buildShareCardModel 与文案同口径 / pickRandomEntry 排除当前与 PDF /
+  //     双端存盘通道（Tauri export_save_bytes + Electron export:mindmap）/ 3 处变异 hasTeeth）。
+  ok(rendererChks === 91,
     'E2 事实记录：切 renderer.js 的门禁总数（用于 E2b 缺口口径）', 'n=' + rendererChks);
 
   // ---- E2b 存量缺口如实记录（**不判红**，避免用「本轮范围」冒充「全仓已达标」）----

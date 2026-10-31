@@ -12226,6 +12226,10 @@ const CMD_ITEMS = [
   { id: 'recallStats',  group: '视图', label: '忆 · 复习统计',       hint: '',             alias: '忆 复习 统计 打卡 掌握 热力 recall stats 进度',  run: () => openRecallStats() },
   // v3.7 P1-3 分享增强（第一刀）：复制摘录卡分享文案（当前文档，选中则只取选区）
   { id: 'share-card',  group: '工具', label: '复制摘录卡（分享文案）', hint: '', alias: '分享 摘录卡 卡片 复制 文案 引用 share card copy quote',  run: () => copyShareCard() },
+  // v3.8 第二刀：长图导出 + 图片剪贴板 + 随机漫步（对标 flomo 随机漫步 / 微信读书 笔记导出图片）
+  { id: 'share-card-img', group: '工具', label: '导出摘录卡图片（长图 PNG）', hint: '', alias: '分享 摘录卡 图片 长图 png 导出 share image card png',  run: () => exportShareCardImage() },
+  { id: 'share-card-copy-img', group: '工具', label: '复制摘录卡图片', hint: '', alias: '分享 摘录卡 图片 复制 剪贴板 copy image clipboard',  run: () => copyShareCardImage() },
+  { id: 'random-walk', group: '视图', label: '随机漫步 · 不期而遇', hint: '', alias: '随机 漫步 漫游 不期而遇 random walk shuffle serendipity',  run: () => randomWalk() },
   { id: 'onboarding',  group: '视图', label: '引导 · 重新查看',     hint: '',             alias: '引导 新手 入门 教程 介绍 onboarding guide 引导动画 首次 帮助',  run: () => openOnboarding(true) },
   // v3.0 批 6b（T-18）：关系图入口。视图没有入口 = 建了没人能打开（与批 6a 的 outline/cardwall 同口径）
   { id: 'view-rel',     group: '视图', label: '关系图',             hint: '',             alias: '关系图 人物关系 图谱 relations graph',  run: () => flushThenView('rel') },
@@ -25779,6 +25783,174 @@ async function copyShareCard() {
     } catch (_) { okd = false; }
   }
   toast(okd ? '已复制分享卡文案' : '复制失败：请手动选择后复制', !okd);
+}
+
+// ==================================================================
+// v3.8 P1-3 分享增强（第二刀）：摘录卡长图（PNG）+ 随机漫步
+//   ★ 仍本地纯前端：canvas 画卡 → 走既有存档通道（Tauri export_save_bytes / Electron export:mindmap），
+//     零联网、零新增 IPC。
+//   ★ splitCardLines / buildShareCardModel / pickRandomEntry 是纯函数（无 DOM/无 IO），门禁 eval 真跑，
+//     杜绝「锚字符串在、运行时却不对」。
+// ==================================================================
+// 按「字符宽度」切行（汉字≈1 格、ASCII≈0.55 格）：不依赖 canvas.measureText，可脱离 DOM 被门禁真跑
+function splitCardLines(text, maxChars) {
+  const cap = Math.max(4, Number(maxChars) || 27);
+  const out = [];
+  const paras = String(text == null ? '' : text).split(/\r?\n/);
+  for (let pi = 0; pi < paras.length; pi++) {
+    const p = String(paras[pi]).replace(/\s+$/, '');
+    if (!p.trim()) continue;
+    let line = '', w = 0;
+    for (const ch of p) {
+      const cw = /[\x00-\xff]/.test(ch) ? 0.55 : 1;
+      if (w + cw > cap && line) { out.push(line); line = ''; w = 0; }
+      line += ch; w += cw;
+    }
+    if (line) out.push(line);
+  }
+  return out;
+}
+// 卡片模型：直接复用 buildShareCardText（文案与图片同一口径，永不两套格式）
+function buildShareCardModel(opts) {
+  const text = buildShareCardText(opts);
+  const rows = String(text).split('\n');
+  const footer = rows.length > 1 ? rows[rows.length - 1] : '—— 拾穗 Glean';
+  const title = rows[0] || '（无标题）';
+  const body = rows.slice(1, rows.length - 1).join('\n').trim();
+  return { title: title, body: body, footer: footer, maxTitleChars: 16, maxBodyChars: 27, width: 1080 };
+}
+function cardTok(name, dflt) {
+  try {
+    const v = getComputedStyle(document.body).getPropertyValue(name).trim();
+    return v || dflt;
+  } catch (_) { return dflt; }
+}
+function hexAlpha(color, a) {
+  const c = String(color || '').trim();
+  const m = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.exec(c);
+  if (!m) return c || ('rgba(0,0,0,' + a + ')');
+  let h = m[1];
+  if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+  const r = parseInt(h.slice(0, 2), 16);
+  const g = parseInt(h.slice(2, 4), 16);
+  const b = parseInt(h.slice(4, 6), 16);
+  return 'rgba(' + r + ',' + g + ',' + b + ',' + a + ')';
+}
+// 画卡：1080 宽自适应高，颜色全取主题 token（浅色/深色主题都不白底黑字错配）
+function renderShareCardCanvas(model) {
+  const m = model || {};
+  const W = Number(m.width) > 0 ? Number(m.width) : 1080;
+  const PAD = 84, LH = 64, TLH = 74;
+  const titleLines = splitCardLines(m.title, m.maxTitleChars || 16);
+  const bodyLines = splitCardLines(m.body, m.maxBodyChars || 27);
+  const H = Math.max(640, PAD * 2 + titleLines.length * TLH + 28 + bodyLines.length * LH + 96);
+  const cv = document.createElement('canvas');
+  cv.width = W; cv.height = H;
+  const ctx = cv.getContext('2d');
+  if (!ctx) return cv;
+  const bg = cardTok('--bg', '#f7f5f0');
+  const fg = cardTok('--text', '#3a352c');
+  const ac = cardTok('--accent', '#92663c');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = ac;                       // 顶部主题色带
+  ctx.fillRect(0, 0, W, 8);
+  ctx.textBaseline = 'top';
+  ctx.fillStyle = ac;                       // 标题左侧竖条
+  ctx.fillRect(PAD - 30, PAD + 8, 6, Math.max(30, titleLines.length * TLH - 18));
+  ctx.fillStyle = fg;
+  ctx.font = 'bold 46px "Noto Serif SC", "Songti SC", serif';
+  let y = PAD;
+  for (let i = 0; i < titleLines.length; i++) { ctx.fillText(titleLines[i], PAD, y); y += TLH; }
+  y += 26;
+  ctx.fillStyle = hexAlpha(fg, 0.88);
+  ctx.font = '32px "Noto Sans SC", "Microsoft YaHei", sans-serif';
+  for (let j = 0; j < bodyLines.length; j++) { ctx.fillText(bodyLines[j], PAD, y); y += LH; }
+  ctx.fillStyle = hexAlpha(fg, 0.5);
+  ctx.font = '24px "Noto Sans SC", "Microsoft YaHei", sans-serif';
+  ctx.fillText(String(m.footer || '—— 拾穗 Glean'), PAD, H - PAD + 4);
+  return cv;
+}
+// 双端存盘：Tauri 走 export_save_bytes（Electron 没有该通道）；Electron 走 export:mindmap（通用存字节）
+async function savePngSmart(defaultName, base64) {
+  const api = (typeof window !== 'undefined' && window.api) || {};
+  if (typeof api.exportSaveBytes === 'function') {
+    try {
+      const r = await api.exportSaveBytes(defaultName, 'png', base64);
+      if (r) return r;
+    } catch (_) { /* 落到 export:mindmap */ }
+  }
+  if (typeof api.exportMindmap === 'function') {
+    try { return (await api.exportMindmap({ defaultName: defaultName, kind: 'png', base64: base64 })) || { ok: false }; }
+    catch (e) { return { ok: false, error: (e && e.message) || '保存失败' }; }
+  }
+  return { ok: false, error: '当前环境不支持保存图片' };
+}
+async function copyCanvasToClipboard(cv) {
+  try {
+    if (!navigator.clipboard || typeof window.ClipboardItem !== 'function') return false;
+    const blob = await new Promise((res) => cv.toBlob(res, 'image/png'));
+    if (!blob) return false;
+    await navigator.clipboard.write([new window.ClipboardItem({ 'image/png': blob })]);
+    return true;
+  } catch (_) { return false; }
+}
+async function exportShareCardImage() {
+  const src = currentShareSource();
+  if (!src) { toast('先打开一篇文档再导出摘录卡', true); return; }
+  try {
+    const model = buildShareCardModel(src);
+    if (!model.body) { toast('这篇文档没有可分享的正文', true); return; }
+    const cv = renderShareCardCanvas(model);
+    const dataUrl = cv.toDataURL('image/png');
+    const base = String(src.title || '摘录卡').replace(/[\\/:*?"<>|]/g, '_').slice(0, 40) || '摘录卡';
+    const r = await savePngSmart(base + '-摘录卡.png', String(dataUrl).split(',')[1] || '');
+    if (r && r.ok) { toast('已导出摘录卡图片' + (r.path ? '：' + r.path : '')); return; }
+    if (r && r.canceled) return;
+    const okd = await copyCanvasToClipboard(cv);
+    toast(okd ? '保存通道不可用，已复制图片到剪贴板' : ('导出失败：' + ((r && (r.error || r.message)) || '未知原因')), !okd);
+  } catch (err) {
+    toast('导出失败：' + (err && err.message), true);
+  }
+}
+async function copyShareCardImage() {
+  const src = currentShareSource();
+  if (!src) { toast('先打开一篇文档再复制分享卡', true); return; }
+  try {
+    const cv = renderShareCardCanvas(buildShareCardModel(src));
+    const okd = await copyCanvasToClipboard(cv);
+    toast(okd ? '已复制摘录卡图片，可直接粘贴到微信' : '当前环境不支持图片剪贴板，请改用「导出摘录卡图片」', !okd);
+  } catch (err) {
+    toast('复制失败：' + (err && err.message), true);
+  }
+}
+// 随机漫步：从库里随机捞一条（排除当前文档 / PDF），游走时不改原文、不写盘
+function pickRandomEntry(list, excludeRel, rnd) {
+  const pool = [];
+  const arr = list || [];
+  for (let i = 0; i < arr.length; i++) {
+    const it = arr[i];
+    if (!it || !it.file) continue;
+    if (excludeRel && it.file === excludeRel) continue;
+    if (/\.pdf$/i.test(String(it.file))) continue;
+    pool.push(it);
+  }
+  if (!pool.length) return null;
+  const r = typeof rnd === 'function' ? Number(rnd()) : Math.random();
+  const safe = isFinite(r) ? Math.min(0.999999, Math.max(0, r)) : 0;
+  return pool[Math.floor(safe * pool.length)];
+}
+async function randomWalk() {
+  if (typeof inReview === 'function' && inReview()) { toast('先处理完当前审阅，再随机漫步', true); return; }
+  const target = pickRandomEntry(items, currentRel);
+  if (!target) { toast('库里还没有可漫步的文档', true); return; }
+  const name = String(target.title || target.file || '').replace(/\.(md|markdown|txt)$/i, '');
+  try {
+    await openFile(target.file);
+    toast('随机漫步 · 不期而遇：' + name);
+  } catch (err) {
+    toast('打开失败：' + (err && err.message), true);
+  }
 }
 
 // ==================================================================
