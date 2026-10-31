@@ -12224,6 +12224,8 @@ const CMD_ITEMS = [
   { id: 'recall',       group: '视图', label: '忆 · 摘录主动回忆',   hint: '',             alias: '忆 回顾 复习 回忆 recall review 摘录 记忆',  run: () => openRecallSession() },
   // v3.5.4：忆的复习统计面板（读取 recallState，只读不写，与复习引擎共用数据）
   { id: 'recallStats',  group: '视图', label: '忆 · 复习统计',       hint: '',             alias: '忆 复习 统计 打卡 掌握 热力 recall stats 进度',  run: () => openRecallStats() },
+  // v3.7 P1-3 分享增强（第一刀）：复制摘录卡分享文案（当前文档，选中则只取选区）
+  { id: 'share-card',  group: '工具', label: '复制摘录卡（分享文案）', hint: '', alias: '分享 摘录卡 卡片 复制 文案 引用 share card copy quote',  run: () => copyShareCard() },
   { id: 'onboarding',  group: '视图', label: '引导 · 重新查看',     hint: '',             alias: '引导 新手 入门 教程 介绍 onboarding guide 引导动画 首次 帮助',  run: () => openOnboarding(true) },
   // v3.0 批 6b（T-18）：关系图入口。视图没有入口 = 建了没人能打开（与批 6a 的 outline/cardwall 同口径）
   { id: 'view-rel',     group: '视图', label: '关系图',             hint: '',             alias: '关系图 人物关系 图谱 relations graph',  run: () => flushThenView('rel') },
@@ -25710,6 +25712,74 @@ if (statusMmDual) statusMmDual.addEventListener('click', () => {
   if (!isRichEdit()) { toast('切到编辑模式（Ctrl+E）后可用脑图对照'); return; }
   setMindmapDual(!mindmapDualOn);
 });
+
+// ==================================================================
+// v3.7 P1-3 分享增强（第一刀）：摘录卡 · 生成分享文案并复制
+//   ★ 本地纯前端：不联网、不新增 IPC、不改原文；Electron/Tauri 行为一致（剪贴板）。
+//   ★ buildShareCardText 为纯函数（无 DOM/无 IO），供门禁 eval 真跑格式断言。
+// ==================================================================
+function buildShareCardText(opts) {
+  const o = opts || {};
+  const clean = (s) => String(s == null ? '' : s)
+    .replace(/```[\s\S]*?```/g, ' ')                 // 代码块整体占位
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')           // 图片
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')         // 链接 → 文字
+    .replace(/[#>*`_~]+/g, ' ')                       // 常见行内 Markdown 记号
+    .replace(/^\s*[-+]\s+/gm, ' ')                    // 列表符号
+    .replace(/\s+/g, ' ')
+    .trim();
+  const maxLen = Number(o.maxLen) > 0 ? Number(o.maxLen) : 200;
+  const rawTitle = String(o.title || '').trim();
+  const title = !rawTitle ? '(无标题)' : (/^《.*》$/.test(rawTitle) ? rawTitle : '《' + rawTitle + '》');
+  let body = clean(o.body);
+  if (body.length > maxLen) body = body.slice(0, maxLen).replace(/[，,、；;：:。.！!？?]?$/, '') + '…';
+  const author = String(o.author || '').trim();
+  const date = String(o.date || '').trim();
+  const brand = String(o.brand || '拾穗 Glean').trim();
+  const lines = [title];
+  if (author) lines.push(author);
+  lines.push('', body, '');
+  lines.push('—— ' + brand + (date ? ' · ' + date : ''));
+  return lines.join('\n');
+}
+// 取当前文档标题（文件名去扩展名）+ 正文（优先选区，否则全文）；无打开文档返回 null
+function currentShareSource() {
+  const rel = currentRel || '';
+  if (!rel) return null;
+  const base = rel.split('/').pop().replace(/\.(md|markdown|txt)$/i, '');
+  let body = '';
+  try {
+    body = (editorEl && typeof editorEl.value === 'string') ? editorEl.value : '';
+    if (editorEl && typeof editorEl.selectionStart === 'number'
+      && editorEl.selectionStart !== editorEl.selectionEnd) {
+      body = String(body).slice(editorEl.selectionStart, editorEl.selectionEnd);
+    }
+  } catch (_) { body = ''; }
+  const date = (typeof todayISOStr === 'function') ? todayISOStr() : new Date().toISOString().slice(0, 10);
+  return { title: base, body, date };
+}
+async function copyShareCard() {
+  const src = currentShareSource();
+  if (!src) { toast('先打开一篇文档再复制分享卡', true); return; }
+  let text = '';
+  try { text = buildShareCardText(src); } catch (_) { text = ''; }
+  if (!text) { toast('这篇文档没有可分享的正文', true); return; }
+  let okd = false;
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(text); okd = true;
+    }
+  } catch (_) { okd = false; }
+  if (!okd) {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.focus(); ta.select();
+      okd = document.execCommand('copy'); document.body.removeChild(ta);
+    } catch (_) { okd = false; }
+  }
+  toast(okd ? '已复制分享卡文案' : '复制失败：请手动选择后复制', !okd);
+}
 
 // ==================================================================
 // v3.2 REQ #12：脑图编辑引擎（双击改文字 / Tab 缩进 / Alt+↑↓ 同父重排 → 退出时行级最小补丁写回）
