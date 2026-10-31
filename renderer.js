@@ -17747,6 +17747,9 @@ function buildToc() {
   if (heads.length < 2) {
     btnToc.classList.add('hidden');
     tocPanelEl.classList.add('hidden');
+    tocPanelEl.innerHTML = ''; // v3.6 R1：清掉上一篇残留的标题/反链条目（有反链时本面板会被重新启用）
+    // v3.6 R1：标题不足 2 个也**可能有反向链接** → 异步补判（有反链则仍亮按钮，见 refreshTocBacklinks）
+    refreshTocBacklinks(0);
     return;
   }
   btnToc.classList.remove('hidden');
@@ -17761,6 +17764,42 @@ function buildToc() {
       e.preventDefault();
       h.scrollIntoView({ behavior: 'smooth', block: 'start' });
       tocPanelEl.classList.add('hidden');
+    });
+    tocPanelEl.appendChild(a);
+  });
+  refreshTocBacklinks(heads.length); // v3.6 R1：标题区段之后追加反链区段
+}
+// ===== v3.6 R1：反向链接区段（#toc-panel 底部，随文档打开/切换刷新） =====
+// 竞品对标（Obsidian 反链）：A 写了 [[B]]，打开 B 就能看到「被 A 引用」，点击跳回 A。
+//   数据走主进程 links:backlinks（复用搜索 mtime 缓存）；反链是**增益信息**——取数失败一律静默，
+//   绝不打扰阅读主链路（不 toast、不报红）。
+async function refreshTocBacklinks(headCount) {
+  if (!tocPanelEl || !currentRel || typeof window.api.backlinks !== 'function') return;
+  const relAtReq = currentRel; // 竞态防护：请求期间切了文档 → 结果作废
+  let items = [];
+  try {
+    const res = await window.api.backlinks({ libraryId: activeLibId, rel: relAtReq });
+    items = (res && res.items) || [];
+  } catch { return; }
+  if (!currentRel || currentRel !== relAtReq) return;
+  if (!items.length) {
+    if (headCount === 0) btnToc.classList.add('hidden'); // 无标题也无反链 → 维持既有隐藏口径
+    return;
+  }
+  if (headCount === 0) btnToc.classList.remove('hidden'); // 没标题但有反链 → 按钮也要亮
+  const head = document.createElement('div');
+  head.className = 'toc-bk-head';
+  head.textContent = '反向链接 · ' + items.length + ' 篇';
+  tocPanelEl.appendChild(head);
+  items.forEach((it) => {
+    const a = document.createElement('a');
+    a.className = 'toc-bk';
+    a.title = (it.snippet || '') + (it.line ? ('（第 ' + it.line + ' 行）') : '');
+    a.textContent = it.fromName || it.from;
+    a.addEventListener('click', (e) => {
+      e.preventDefault();
+      tocPanelEl.classList.add('hidden');
+      openFile(it.from); // 与 wikilink / 树点击同一条打开收口（openFile）
     });
     tocPanelEl.appendChild(a);
   });
@@ -21611,8 +21650,76 @@ const SETTINGS_NAV = [
   ]},
   { group: '数据', items: [
     { key: 'sync', label: '云同步与图床', alias: '同步 图床 github gitee 代理' },
+    { key: 'backup', label: '备份与恢复', alias: '备份 恢复 定时 数据安全 backup' },
   ]},
 ];
+
+// ===== v3.6 R3：设置中心 · 备份与恢复页 =====
+// 每库一行：最近备份时间 + 「立即备份」+「打开备份文件夹」。恢复说明写在页顶提示文案（不建恢复向导）。
+async function buildBackupSettingsBody(content) {
+  content.textContent = '载入中…';
+  let res = null;
+  try { res = await window.api.backupList(); } catch (e) {
+    content.textContent = '备份信息载入失败：' + (e && e.message ? e.message : '未知异常');
+    return;
+  }
+  content.innerHTML = '';
+  const tip = document.createElement('div');
+  tip.style.cssText = 'font-size:12.5px;line-height:1.9;color:var(--text-dim);margin-bottom:14px;';
+  tip.textContent = '每日自动备份：应用启动后检查，每库每天至多 1 份，保留最近 14 份，超出自动清理最旧。'
+    + '恢复方式：点「打开备份文件夹」，把对应日期的库副本整个复制回库目录即可（无需解压）。';
+  content.appendChild(tip);
+  const libs = (res && res.libs) || [];
+  if (!libs.length) {
+    const empty = document.createElement('div');
+    empty.style.cssText = 'font-size:13px;color:var(--text-dim);padding:20px 0;';
+    empty.textContent = '还没有文档库——先在顶栏「＋库」添加一个，备份会自动覆盖所有库。';
+    content.appendChild(empty);
+    return;
+  }
+  for (const lib of libs) {
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--line);'
+      + 'border-radius:9px;margin-bottom:8px;background:var(--panel);';
+    const info = document.createElement('div');
+    info.style.cssText = 'flex:1;min-width:0;';
+    const nm = document.createElement('div');
+    nm.style.cssText = 'font-size:13px;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+    nm.textContent = lib.name || lib.libraryId;
+    const st = document.createElement('div');
+    st.style.cssText = 'font-size:11.5px;color:var(--text-dim);margin-top:2px;';
+    st.textContent = lib.last ? ('最近备份：' + lib.last + ' · 共 ' + lib.count + ' 份') : '暂无备份';
+    info.appendChild(nm);
+    info.appendChild(st);
+    row.appendChild(info);
+    const mkBtn = (label, primary, fn) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = label;
+      b.style.cssText = 'font-size:12px;padding:6px 12px;border-radius:7px;cursor:pointer;'
+        + (primary
+          ? 'border:none;background:var(--accent);color:#fff;'
+          : 'border:1px solid var(--line);background:var(--panel);color:var(--text);');
+      b.addEventListener('click', fn);
+      return b;
+    };
+    row.appendChild(mkBtn('立即备份', true, async () => {
+      try {
+        const r = await window.api.backupNow({ libraryId: lib.libraryId });
+        if (r && r.ok) {
+          toast('已备份〈' + (lib.name || '') + '〉（' + (r.files || 0) + ' 个文件）');
+          buildBackupSettingsBody(content); // 刷新「最近备份」读数
+        } else {
+          toast('备份失败：' + ((r && r.message) || '未知错误'), true);
+        }
+      } catch (e) { toast('备份失败：' + (e && e.message ? e.message : '未知异常'), true); }
+    }));
+    row.appendChild(mkBtn('打开备份文件夹', false, async () => {
+      try { await window.api.backupOpenDir({ libraryId: lib.libraryId }); } catch {}
+    }));
+    content.appendChild(row);
+  }
+}
 
 // #res-panel 节点搬家的还原点（进入设置「专家·技能·MCP」页时记录原父节点）
 let settingsResPrevParent = null;
@@ -21720,6 +21827,8 @@ function openSettings(page) {
       const b = buildCloudCatalogBody();
       content.appendChild(b.wrap);
       b.load();
+    } else if (key === 'backup') {
+      buildBackupSettingsBody(content); // v3.6 R3：备份与恢复
     } else {
       buildSyncSettingsBody(content);
     }

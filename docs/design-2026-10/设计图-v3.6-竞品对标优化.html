@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Glean 拾穗 v3.6 · 竞品对标优化设计图</title>
+<style>
+  :root{
+    --bg:#faf9f6; --panel:#ffffff; --ink:#2d3436; --ink-2:#6b7280;
+    --accent:#4f6ef2; --amber:#d9a441; --line:#e7e4dd; --ok:#3a9e6f;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--ink);font-family:"Microsoft YaHei","PingFang SC",sans-serif;padding:40px 24px}
+  h1{font-size:26px;margin-bottom:6px}
+  .sub{color:var(--ink-2);font-size:14px;margin-bottom:36px}
+  .board{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:28px;margin-bottom:36px;box-shadow:0 1px 3px rgba(0,0,0,.04)}
+  .board h2{font-size:18px;margin-bottom:4px}
+  .board .note{color:var(--ink-2);font-size:13px;margin-bottom:18px}
+  svg{display:block;width:100%;height:auto}
+</style>
+</head>
+<body>
+
+<h1>Glean 拾穗 v3.6 · 竞品对标优化 — 交互设计图</h1>
+<div class="sub">依据《PRD-v3.6-竞品对标优化.md》R1 反向链接 / R2 搜索索引 / R3 定时备份 · 亮色系 · 2026-10-31</div>
+
+<!-- ══════════ 图 1：反向链接 ══════════ -->
+<div class="board">
+  <h2>图 1 · R1 反向链接面板（大纲面板扩展，虚线框为新增区段）</h2>
+  <div class="note">改动收敛在 #outline-pane 内部：不新增 rail 标签、不触碰 SCENE_DEFS / railHidden，与场景化重构 V1.0 零纠缠。点击反链条目 → 关闭当前文档并打开引用者。</div>
+  <svg viewBox="0 0 980 470" xmlns="http://www.w3.org/2000/svg">
+    <rect width="980" height="470" fill="#faf9f6" rx="10"/>
+    <!-- 窗口 -->
+    <rect x="30" y="24" width="920" height="420" rx="10" fill="#ffffff" stroke="#e7e4dd"/>
+    <rect x="30" y="24" width="920" height="34" rx="10" fill="#f3f1ec"/>
+    <circle cx="52" cy="41" r="5.5" fill="#ff5f57"/><circle cx="70" cy="41" r="5.5" fill="#febc2e"/><circle cx="88" cy="41" r="5.5" fill="#28c840"/>
+    <text x="490" y="46" text-anchor="middle" font-size="13" fill="#6b7280">读书笔记 · 2026-10</text>
+    <!-- rail -->
+    <rect x="30" y="58" width="46" height="386" fill="#f7f6f2"/>
+    <g fill="#b9b4a8">
+      <rect x="47" y="80" width="12" height="12" rx="3"/><rect x="47" y="112" width="12" height="12" rx="3"/>
+      <rect x="47" y="144" width="12" height="12" rx="3"/><rect x="47" y="176" width="12" height="12" rx="3"/>
+    </g>
+    <!-- 大纲面板（关注区） -->
+    <rect x="76" y="58" width="250" height="386" fill="#fbfaf7" stroke="#e7e4dd"/>
+    <text x="94" y="84" font-size="13" font-weight="bold" fill="#2d3436">大纲</text>
+    <g font-size="12" fill="#2d3436">
+      <rect x="94" y="98" width="180" height="22" rx="5" fill="#eceaf9"/>
+      <text x="104" y="113" fill="#4f6ef2">1. 卡夫卡《变形记》</text>
+      <text x="104" y="143">2. 摘录：格里高尔</text>
+      <text x="104" y="169">3. 联想到《人间失格》</text>
+      <text x="104" y="195">4. 下周讨论提纲</text>
+    </g>
+    <!-- 反向链接区段（新增，虚线框） -->
+    <rect x="86" y="216" width="230" height="216" rx="8" fill="#fdf8ee" stroke="#d9a441" stroke-dasharray="6 4" stroke-width="1.6"/>
+    <g>
+      <rect x="98" y="228" width="46" height="16" rx="4" fill="#d9a441"/>
+      <text x="103" y="240" font-size="10" fill="#fff">新增</text>
+      <text x="152" y="241" font-size="12.5" font-weight="bold" fill="#2d3436">反向链接 · 2 篇</text>
+      <rect x="98" y="256" width="206" height="52" rx="6" fill="#ffffff" stroke="#e7e4dd"/>
+      <text x="110" y="275" font-size="12" fill="#2d3436" font-weight="bold">十月读书小结.md</text>
+      <text x="110" y="294" font-size="11" fill="#6b7280">「联想到了 [[卡夫卡《变形记》]]」</text>
+      <rect x="98" y="316" width="206" height="52" rx="6" fill="#ffffff" stroke="#e7e4dd"/>
+      <text x="110" y="335" font-size="12" fill="#2d3436" font-weight="bold">现代主义书单.md</text>
+      <text x="110" y="354" font-size="11" fill="#6b7280">「入门首选 [[卡夫卡《变形记》]]」</text>
+      <text x="98" y="396" font-size="11" fill="#9ca3af">点击条目 → 跳转打开该文档</text>
+      <text x="98" y="416" font-size="11" fill="#9ca3af">空态：暂无反向链接</text>
+    </g>
+    <!-- 主阅读区示意 -->
+    <rect x="326" y="58" width="624" height="386" fill="#ffffff"/>
+    <text x="356" y="94" font-size="17" font-weight="bold" fill="#2d3436">卡夫卡《变形记》</text>
+    <g fill="#c9c5ba">
+      <rect x="356" y="112" width="540" height="9" rx="4"/><rect x="356" y="132" width="500" height="9" rx="4"/>
+      <rect x="356" y="152" width="560" height="9" rx="4"/><rect x="356" y="172" width="430" height="9" rx="4"/>
+      <rect x="356" y="204" width="550" height="9" rx="4"/><rect x="356" y="224" width="480" height="9" rx="4"/>
+    </g>
+    <rect x="356" y="248" width="300" height="9" rx="4" fill="#4f6ef2" opacity=".55"/>
+    <text x="356" y="288" font-size="11" fill="#9ca3af">正文中 [[wiki]] 前向链（已有能力，v2.x 补全输入）</text>
+    <!-- 标注箭头 -->
+    <path d="M 316 324 C 336 324 336 300 352 296" stroke="#d9a441" fill="none" stroke-width="1.4" stroke-dasharray="4 3"/>
+    <text x="700" y="330" font-size="12" fill="#d9a441">反向链接随写随见：A 写 [[B]]，打开 B 即见 A</text>
+  </svg>
+</div>
+
+<!-- ══════════ 图 2：搜索索引 ══════════ -->
+<div class="board">
+  <h2>图 2 · R2 全文搜索 mtime 增量索引（数据流）</h2>
+  <div class="note">搜索语义不变（正则扫描、命中格式不变），只消除重复 IO：首次全量建索引，之后每次搜索只重读 mtime 变化过的文件；文件数上限 60 → 5000。</div>
+  <svg viewBox="0 0 980 330" xmlns="http://www.w3.org/2000/svg">
+    <rect width="980" height="330" fill="#faf9f6" rx="10"/>
+    <!-- 用户请求 -->
+    <rect x="40" y="120" width="150" height="66" rx="10" fill="#ffffff" stroke="#4f6ef2" stroke-width="1.6"/>
+    <text x="115" y="148" text-anchor="middle" font-size="13" font-weight="bold" fill="#2d3436">用户搜索</text>
+    <text x="115" y="168" text-anchor="middle" font-size="11" fill="#6b7280">excerpts:search</text>
+    <!-- 索引层 -->
+    <rect x="270" y="70" width="220" height="170" rx="10" fill="#fdf8ee" stroke="#d9a441" stroke-width="1.6"/>
+    <text x="380" y="98" text-anchor="middle" font-size="13" font-weight="bold" fill="#2d3436">mtime 索引缓存（新增）</text>
+    <rect x="288" y="112" width="184" height="34" rx="6" fill="#ffffff" stroke="#e7e4dd"/>
+    <text x="380" y="133" text-anchor="middle" font-size="11" fill="#2d3436">路径 → mtime + 内容</text>
+    <rect x="288" y="154" width="88" height="30" rx="6" fill="#ffffff" stroke="#e7e4dd"/>
+    <text x="332" y="173" text-anchor="middle" font-size="11" fill="#3a9e6f">未变：直接用</text>
+    <rect x="384" y="154" width="88" height="30" rx="6" fill="#ffffff" stroke="#e7e4dd"/>
+    <text x="428" y="173" text-anchor="middle" font-size="11" fill="#d97706">变了：重读</text>
+    <text x="380" y="212" text-anchor="middle" font-size="11" fill="#9ca3af">删除的文件同步出索引</text>
+    <!-- 扫描 -->
+    <rect x="570" y="120" width="150" height="66" rx="10" fill="#ffffff" stroke="#e7e4dd"/>
+    <text x="645" y="148" text-anchor="middle" font-size="13" font-weight="bold" fill="#2d3436">正则扫描</text>
+    <text x="645" y="168" text-anchor="middle" font-size="11" fill="#6b7280">仅变更文件集</text>
+    <!-- 结果 -->
+    <rect x="790" y="120" width="150" height="66" rx="10" fill="#ffffff" stroke="#3a9e6f" stroke-width="1.6"/>
+    <text x="865" y="148" text-anchor="middle" font-size="13" font-weight="bold" fill="#2d3436">返回命中</text>
+    <text x="865" y="168" text-anchor="middle" font-size="11" fill="#6b7280">≤5000 文件 / 1000 命中</text>
+    <g stroke="#8a94a6" stroke-width="1.6" fill="none">
+      <path d="M190 153 H 270"/><path d="M490 153 H 570"/><path d="M720 153 H 790"/>
+    </g>
+    <polygon points="266,153 258,149 258,157" fill="#8a94a6"/>
+    <polygon points="566,153 558,149 558,157" fill="#8a94a6"/>
+    <polygon points="786,153 778,149 778,157" fill="#8a94a6"/>
+    <!-- 前后对比 -->
+    <rect x="40" y="262" width="440" height="46" rx="8" fill="#fdeaea"/>
+    <text x="60" y="290" font-size="12" fill="#b91c1c">改前：每次全量逐文件读盘 · 上限 60 文件 · 大库搜不到也搜得慢</text>
+    <rect x="500" y="262" width="440" height="46" rx="8" fill="#e8f5ee"/>
+    <text x="520" y="290" font-size="12" fill="#166534">改后：重复搜索只扫增量 · 覆盖 5000 文件 · 语义与命中格式不变</text>
+  </svg>
+</div>
+
+<!-- ══════════ 图 3：定时备份 ══════════ -->
+<div class="board">
+  <h2>图 3 · R3 每日定时全库备份（时序 + 设置中心入口）</h2>
+  <div class="note">启动时静默检查，一天一库一份，保留 14 份自动清理；设置中心可手动备份与打开备份目录。</div>
+  <svg viewBox="0 0 980 360" xmlns="http://www.w3.org/2000/svg">
+    <rect width="980" height="360" fill="#faf9f6" rx="10"/>
+    <!-- 时序 -->
+    <g font-size="12" fill="#2d3436">
+      <rect x="40" y="60" width="180" height="120" rx="10" fill="#ffffff" stroke="#4f6ef2" stroke-width="1.6"/>
+      <text x="130" y="88" text-anchor="middle" font-weight="bold">① 应用启动</text>
+      <text x="130" y="112" text-anchor="middle" font-size="11" fill="#6b7280">遍历各文档库</text>
+      <text x="130" y="132" text-anchor="middle" font-size="11" fill="#6b7280">读 backups 记录</text>
+      <text x="130" y="152" text-anchor="middle" font-size="11" fill="#6b7280">今天备过吗？</text>
+      <rect x="300" y="60" width="180" height="120" rx="10" fill="#ffffff" stroke="#e7e4dd"/>
+      <text x="390" y="88" text-anchor="middle" font-weight="bold">② 未备 → 静默打包</text>
+      <text x="390" y="112" text-anchor="middle" font-size="11" fill="#6b7280">库文件夹 → zip</text>
+      <text x="390" y="132" text-anchor="middle" font-size="11" fill="#6b7280">userData/backups/</text>
+      <text x="390" y="152" text-anchor="middle" font-size="11" fill="#6b7280">&lt;库&gt;/&lt;日期&gt;.zip</text>
+      <rect x="560" y="60" width="180" height="120" rx="10" fill="#ffffff" stroke="#e7e4dd"/>
+      <text x="650" y="88" text-anchor="middle" font-weight="bold">③ 保留 14 份</text>
+      <text x="650" y="112" text-anchor="middle" font-size="11" fill="#6b7280">超出自动清理最旧</text>
+      <text x="650" y="132" text-anchor="middle" font-size="11" fill="#6b7280">完成后 toast 提示</text>
+      <text x="650" y="152" text-anchor="middle" font-size="11" fill="#6b7280">不弹窗不阻塞</text>
+      <rect x="820" y="60" width="120" height="120" rx="10" fill="#fdf8ee" stroke="#d9a441" stroke-width="1.6"/>
+      <text x="880" y="88" text-anchor="middle" font-weight="bold">④ 已备过</text>
+      <text x="880" y="112" text-anchor="middle" font-size="11" fill="#6b7280">同日重复启动</text>
+      <text x="880" y="132" text-anchor="middle" font-size="11" fill="#6b7280">不重复备份</text>
+      <g stroke="#8a94a6" stroke-width="1.6" fill="none">
+        <path d="M220 120 H 300"/><path d="M480 120 H 560"/><path d="M740 120 H 820"/>
+      </g>
+      <polygon points="296,120 288,116 288,124" fill="#8a94a6"/>
+      <polygon points="556,120 548,116 548,124" fill="#8a94a6"/>
+      <polygon points="816,120 808,116 808,124" fill="#8a94a6"/>
+    </g>
+    <!-- 设置中心卡片 -->
+    <rect x="40" y="216" width="900" height="118" rx="10" fill="#ffffff" stroke="#e7e4dd"/>
+    <text x="64" y="244" font-size="13" font-weight="bold" fill="#2d3436">设置中心 · 数据安全（新增卡片）</text>
+    <rect x="64" y="258" width="270" height="60" rx="8" fill="#fbfaf7" stroke="#e7e4dd"/>
+    <text x="80" y="282" font-size="12" fill="#2d3436">读书笔记</text>
+    <text x="80" y="302" font-size="11" fill="#6b7280">最近备份：今天 08:12</text>
+    <rect x="354" y="258" width="270" height="60" rx="8" fill="#fbfaf7" stroke="#e7e4dd"/>
+    <text x="370" y="282" font-size="12" fill="#2d3436">长篇小说</text>
+    <text x="370" y="302" font-size="11" fill="#6b7280">最近备份：昨天 23:40</text>
+    <rect x="644" y="258" width="120" height="30" rx="6" fill="#4f6ef2"/>
+    <text x="704" y="278" text-anchor="middle" font-size="12" fill="#ffffff">立即备份</text>
+    <rect x="776" y="258" width="140" height="30" rx="6" fill="#ffffff" stroke="#d0d4dc"/>
+    <text x="846" y="278" text-anchor="middle" font-size="12" fill="#2d3436">打开备份文件夹</text>
+  </svg>
+</div>
+
+</body>
+</html>

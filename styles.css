@@ -2539,6 +2539,15 @@ body[data-ai-state='expanded']:not(.ai-narrow) #ai-pane { padding-right: var(--r
 #toc-panel a:hover { background: var(--accent-soft); color: var(--accent); }
 #toc-panel a.lv-h2 { padding-left: 22px; font-size: 12.5px; }
 #toc-panel a.lv-h3 { padding-left: 36px; font-size: 12px; color: var(--text-dim); }
+/* v3.6 R1：反向链接区段（#toc-panel 底部，随大纲浮层展示） */
+.toc-bk-head {
+  margin: 8px 4px 2px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  font-size: 11px;
+  color: var(--text-dim);
+}
+#toc-panel a.toc-bk { font-size: 12px; }
 
 /* ---------- 右键菜单 ---------- */
 .ctx-menu {

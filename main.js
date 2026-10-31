@@ -1259,6 +1259,31 @@ function bootstrap() {
     };
   }
 
+  // ---------- v3.6 R1：links（反向链接）模块依赖注入 ctx ----------
+  // 反链只读库内 md（模块内自含扫描与 mtime 缓存），无需 safeJoin/toRel。
+  function linksCtx() {
+    return {
+      activeLib,
+      findLib,
+      diag,
+    };
+  }
+
+  // ---------- v3.6 R3：backup（定时全库备份）模块依赖注入 ctx ----------
+  // 与 historyCtx 同口径，另注入 settings（backup:list 读库清单）/ shell（打开备份文件夹）/ notice（完成后 toast）。
+  function backupCtx() {
+    return {
+      userDataDir: () => app.getPath('userData'),
+      findLib,
+      settings,
+      shell,
+      notice: (text) => {
+        try { if (win && !win.isDestroyed()) win.webContents.send('app:notice', { text: String(text || ''), kind: 'info' }); } catch (_) {}
+      },
+      diag,
+    };
+  }
+
   // ---------- v2.16 M1-a：workbench 模块依赖注入 ctx ----------
   // 与 historyCtx 同口径，另注入 settings / saveSettings（workbench:set 需落盘）+ dialog / getWindow（workbench:pick 原生选择器）。
   // v2.19 B6：再注入 shell（workbench:reveal → shell.showItemInFolder；模块内零 require('electron')）。
@@ -2168,6 +2193,16 @@ function bootstrap() {
   //   ★ 非法正则**不吞**：抛 Error('BAD_REGEX: …') 让 invoke 变 rejection，渲染层按前缀出红字提示；
   //     主进程绝不返回半截结果、更不崩（面板层的试构造只是第一道闸，这里才是真闸）。
   //   ★ 长度闸：pattern 上限 200 字符 —— 防「超长正则 + 全库逐文件执行」把主进程拖死（读路径里最热的一条）。
+  // ---------- v3.6 R2：全文搜索 mtime 索引缓存 ----------
+  // 竞品对标（Obsidian/思源毫秒级搜索）：旧实现每次请求逐文件 readFileSync，上限 60 文件 ——
+  //   大库「搜不到 + 搜得慢」是结构性差距。这里按库缓存「路径 → { mtimeMs, raw }」：
+  //   每次请求先 stat 全清单（很便宜），mtime 没变的文件直接复用缓存内容，只有变更/新增的才重读，
+  //   消失的文件同步出缓存。**搜索语义零变化**：正则扫描、命中结构、行号游标全部保持旧行为
+  //   （命中格式是渲染层与门禁的既定契约，不能漂）。文件数上限 60 → 5000（受索引保护后放大覆盖面）。
+  // 失效：缓存按 libraryId 隔离（切库换缓存，绝不跨库串内容）；单文件 >2MB 不进缓存
+  //   （与版本快照同阈值，防内存膨胀，这类文件退化为实时读取扫描）。
+  const SEARCH_CACHE = new Map(); // libId → Map(absPath → { mtimeMs, raw })
+  const SEARCH_CACHE_FILE_MAX = 2 * 1024 * 1024;
   ipcMain.handle('excerpts:search', (_e, query) => {
     const lib = activeLib();
     const q = (query && typeof query === 'object') ? query : { kw: query };
@@ -2175,6 +2210,11 @@ function bootstrap() {
     const useRe = q.regex === true;
     if (!lib || !kw || !fs.existsSync(lib.path)) return [];
     if (kw.length > 200) throw new Error('BAD_QUERY: 关键词/正则过长（上限 200 字符）');
+    const cache = (() => {
+      let m = SEARCH_CACHE.get(lib.id);
+      if (!m) { m = new Map(); SEARCH_CACHE.set(lib.id, m); }
+      return m;
+    })();
     const extra = String(q.flags == null ? '' : q.flags).replace(/[^gimsuy]/g, '');
     // 未下发 flags 时沿用旧口径 'gi'（旧实现就是忽略大小写，普通搜索语义不能漂）；
     // 下发了就按下发值走（只补 g，matchAll 需要全局游标）。
@@ -2188,20 +2228,43 @@ function bootstrap() {
     } catch (err) {
       throw new Error('BAD_REGEX: ' + ((err && err.message) ? err.message : '正则表达式无效'));
     }
-    const MAX_FILES = 60;      // 命中文件数上限（不放大扫描面）
+    const MAX_FILES = 5000;    // 命中文件数上限（v3.6 R2：60 → 5000，mtime 索引兜底后不再需要激进截断）
     const MAX_PER_FILE = 200;  // 每文件命中明细上限 —— 口径要「所有命中」，这是防大文件打爆 IPC 的兜底
     const MAX_HITS = 1000;     // 全局命中兜底
     const CTX = 30;            // 前后文字符数
     const out = [];
     let hitTotal = 0;
-    for (const f of flatten(scanTree(lib.path, '', 0), [], '')) {
+    const files = flatten(scanTree(lib.path, '', 0), [], '');
+    // 先 stat 全清单做缓存增删（本轮见到的保留，消失的剔除），再按需读内容
+    const seen = new Set();
+    for (const f of files) {
+      const abs = safeJoin(lib.path, f.rel);
+      try {
+        const st = fs.statSync(abs);
+        seen.add(abs);
+        const hit = cache.get(abs);
+        if (hit && hit.mtimeMs === st.mtimeMs) continue; // 未变：缓存保留
+        cache.set(abs, { mtimeMs: st.mtimeMs, raw: null }); // 占位：内容在扫描时按需读
+      } catch {
+        cache.delete(abs); // 文件消失 → 出索引
+      }
+    }
+    for (const k of Array.from(cache.keys())) if (!seen.has(k)) cache.delete(k);
+    for (const f of files) {
       if (f.binary) continue; // v3.0 批 4：PDF 不进全文搜索（二进制按 utf8 读只会命中噪声）
       const abs = safeJoin(lib.path, f.rel);
       let raw = '';
       let mtime = 0;
       try {
-        raw = fs.readFileSync(abs, 'utf-8');
-        mtime = fs.statSync(abs).mtimeMs;
+        const st = fs.statSync(abs);
+        mtime = st.mtimeMs;
+        const hit = cache.get(abs);
+        if (hit && hit.raw != null) {
+          raw = hit.raw; // mtime 未变：直接用缓存内容（本轮搜索零读盘）
+        } else {
+          raw = fs.readFileSync(abs, 'utf-8');
+          if (st.size <= SEARCH_CACHE_FILE_MAX) cache.set(abs, { mtimeMs: mtime, raw });
+        }
       } catch {
         continue;
       }
@@ -3235,6 +3298,28 @@ function bootstrap() {
       diag('history 模块已挂载（4 通道）');
     } catch (err) {
       diag('history 模块挂载失败（历史版本不可用）: ' + (err && err.message));
+    }
+
+    // ---------- v3.6 R1：反向链接（links/ 模块，1 通道）----------
+    // [[wiki]] 双链补全的「进」向：谁引用了我（竞品对标 Obsidian 反链）。
+    // 1 条通道（links:backlinks）全在本模块内 register → main.js handle 计数不变。
+    // 挂载失败只降级（反链不可用），绝不阻塞窗口创建与任何文件读写。
+    try {
+      require('./links/index').register(ipcMain, linksCtx());
+      diag('links 模块已挂载（1 通道：links:backlinks）');
+    } catch (err) {
+      diag('links 模块挂载失败（反向链接不可用）: ' + (err && err.message));
+    }
+
+    // ---------- v3.6 R3：每日定时全库备份（backup/ 模块，3 通道 + 调度）----------
+    // 3 条通道（backup:now/list/openDir）全在本模块内 register → main.js handle 计数不变；
+    // .start() 启动每日调度（启动 30s 后首查，每 60min 轮询，每库每天至多 1 份，保留 14 份）。
+    // 挂载失败只降级（备份不可用），绝不阻塞窗口创建与任何文件读写。
+    try {
+      require('./backup/index').register(ipcMain, backupCtx()).start();
+      diag('backup 模块已挂载（3 通道：backup:now / backup:list / backup:openDir）');
+    } catch (err) {
+      diag('backup 模块挂载失败（定时备份不可用）: ' + (err && err.message));
     }
 
     // ---------- v2.16 M1-a：固定工作台入口区（workbench/ 模块，8 通道）----------

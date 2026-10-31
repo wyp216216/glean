@@ -176,7 +176,8 @@ section('通道总账：零新增 ipcMain.handle / preload invoke');
   const mh = (M.match(/ipcMain\.handle\(/g) || []).length;
   const pi = (fs.readFileSync(path.join(ROOT, 'preload.js'), 'utf8').match(/ipcRenderer\.invoke\(/g) || []).length;
   ok(mh === 36, 'main.js ipcMain.handle 恒 36', 'n=' + mh);
-  ok(pi === 166, 'preload ipcRenderer.invoke 恒 166', 'n=' + pi);
+  // v3.6：preload invoke 166 → 170（R1 links:backlinks + R3 backup:now/list/openDir，4 条经 preload 暴露）
+  ok(pi === 170, 'preload ipcRenderer.invoke 恒 170（v3.6 +4：backlinks/backup×3）', 'n=' + pi);
 }
 
 /* ---------- 收尾 ---------- */

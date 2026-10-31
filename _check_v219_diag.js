@@ -101,6 +101,12 @@ const MODS = [
   //   这类「数不对但没人发现」的事故已经发生过三次。
   //   启动脚本 _launch_check300.sh 里没有 tasks 的 chk（不伪造）→ 见 NOT_IN_LAUNCH。
   ['tasks', 'tasks/index.js'],
+  // ★ v3.6 R1 纳入：links（反向链接，1 通道 backlinks）。竞品对标 Obsidian 反链；新模块一律进本表。
+  //   启动脚本 _launch_check300.sh 里没有 links 的 chk（不伪造）→ 见 NOT_IN_LAUNCH。
+  ['links', 'links/index.js'],
+  // ★ v3.6 R3 纳入：backup（定时全库备份，3 通道 now / list / openDir）。竞品对标 Joplin/思源备份恢复。
+  //   启动脚本 _launch_check300.sh 里没有 backup 的 chk（不伪造）→ 见 NOT_IN_LAUNCH。
+  ['backup', 'backup/index.js'],
 ];
 
 // —— 启动脚本（_launch_check300.sh）本就不含 chk 的模块：§B 的独立证据链不覆盖它们 ——
@@ -108,7 +114,7 @@ const MODS = [
 //   但「白名单跳过了却其实已经补了 chk」也要红 —— 否则是「该查却跳过」。
 // ★ office 同理（批 8d 纳入）：`_launch_check300.sh` 里本来就没有 office 的 chk，
 //   按既有判据走反向钉，**不伪造**一条 chk 出来。
-const NOT_IN_LAUNCH = ['desktop-bubble', 'novel', 'office', 'storyboard', 'scene', 'tasks'];
+const NOT_IN_LAUNCH = ['desktop-bubble', 'novel', 'office', 'storyboard', 'scene', 'tasks', 'links', 'backup'];
 
 const MAIN = readSrc('main.js');
 const LAUNCH = readSrc('_launch_check300.sh');

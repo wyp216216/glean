@@ -21,6 +21,13 @@ contextBridge.exposeInMainWorld('api', {
   //   ★ 方法名与通道名**均未变**（不新增 API_METHODS 条目），旧字符串入参由主进程侧兼容判定，
   //     故 _check_v28.js / _check_v29.js / _probe_v29_view.js 三处闭集清单条目数不受影响。
   searchFulltext: (q) => ipcRenderer.invoke('excerpts:search', q),
+  // v3.6 R1：反向链接 —— { libraryId, rel } → { items: [{ from, fromName, snippet, line }] }，
+  //   大纲浮层 #toc-panel 底部反链区段消费；主进程侧复用搜索的 mtime 缓存。
+  backlinks: (args) => ipcRenderer.invoke('links:backlinks', args),
+  // v3.6 R3：定时全库备份 —— now 手动备份 / list 各库最近备份时间 / openDir 打开备份文件夹
+  backupNow: (args) => ipcRenderer.invoke('backup:now', args),
+  backupList: () => ipcRenderer.invoke('backup:list'),
+  backupOpenDir: (args) => ipcRenderer.invoke('backup:openDir', args),
 
   // 模板（v2.12：三层来源由主进程合并并在返回项带 source；createFromTemplate 新增第 5 参 vars
   // —— 模板自定义变量对象；旧 4 参调用不带 vars 时行为与之前完全一致）
