@@ -87,6 +87,9 @@ function backupLib(ctx, lib, opts) {
   if (!lib || !lib.path || !fs.existsSync(lib.path)) return { ok: false, message: '库不存在或目录不可用' };
   const today = dateStr(new Date());
   const dir = libBackupDir(ctx, lib.id);
+  // 保留窗口清理与「今天是否已备」无关（v3.6 探针抓出：skip 早退会让超限旧份永远清不掉），
+  //   故 trim 提前到 skip 判定之前——手动/自动/跳过三条路径都会跑。
+  trimOld(ctx, lib.id);
   if (!opts || !opts.force) {
     try { if (fs.existsSync(path.join(dir, today))) return { ok: true, skipped: true }; } catch {}
   }
@@ -103,7 +106,6 @@ function backupLib(ctx, lib, opts) {
     try { fs.rmSync(partial, { recursive: true, force: true }); } catch {}
     return { ok: false, message: (err && err.message) || '备份失败' };
   }
-  trimOld(ctx, lib.id);
   return { ok: true, dir: path.join(dir, today), files, date: today };
 }
 

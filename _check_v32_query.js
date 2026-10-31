@@ -88,8 +88,8 @@ ok(/line: curLine,/.test(SEG) && /raw\.charCodeAt\(i\) === 10/.test(SEG),
 ok(/before: raw\.slice\(Math\.max\(0, m\.index - CTX\), m\.index\)/.test(SEG)
   && /after: raw\.slice\(m\.index \+ len, m\.index \+ len \+ CTX\)/.test(SEG),
   'A9 \u2605 逐命中带前后文（各 30 字，CTX 常量单点）');
-ok(/mtime,\n/.test(SEG) && /mtime = fs\.statSync\(abs\)\.mtimeMs;/.test(SEG),
-  'A10 \u2605 返回项带 mtime（替换流程的写前校验基准，与 file:write 的 expectMtime 配对）');
+ok(/mtime,\n/.test(SEG) && (/mtime = fs\.statSync\(abs\)\.mtimeMs;/.test(SEG) || /mtime = st\.mtimeMs;/.test(SEG)),
+  'A10 \u2605 返回项带 mtime（替换流程的写前校验基准，与 file:write 的 expectMtime 配对；v3.6 R2 起 mtime 经 statSync 一次取出）');
 ok(/snippet: \(first\.before \+ first\.text \+ first\.after\)\.trim\(\)/.test(SEG),
   'A11 旧字段 snippet 保留（= 首个命中前后文合成串，旧渲染路径读它仍然正确）');
 
@@ -98,7 +98,7 @@ section('B. 行为级：真跑 handler（stub fs/scanTree/flatten/safeJoin，逐
 {
   let Hd = null;
   try {
-    const mk = new Function('fs', 'activeLib', 'scanTree', 'flatten', 'safeJoin',
+    const mk = new Function('fs', 'activeLib', 'scanTree', 'flatten', 'safeJoin', 'SEARCH_CACHE', 'SEARCH_CACHE_FILE_MAX',
       'let CAP = null;\n  const ipcMain = { handle: (name, fn) => { CAP = fn; } };\n'
       + SEG + '\n  return CAP;');
     const files = [
@@ -112,7 +112,10 @@ section('B. 行为级：真跑 handler（stub fs/scanTree/flatten/safeJoin，逐
       readFileSync: (p) => { if (!(p in CONTENT)) throw new Error('ENOENT'); return CONTENT[p]; },
       statSync: () => ({ mtimeMs: 1700000000000 }),
     };
-    Hd = mk(stubFs, () => ({ id: 'L1', path: '/lib' }), () => files, (a) => a, (b, r) => b + '/' + r);
+    // v3.6 R2：handler 引用 SEARCH_CACHE / SEARCH_CACHE_FILE_MAX（mtime 索引缓存），
+    //   stub 环境注入真 Map + 真实阈值（每次 mk 新建 → 缓存行为也可被行为级验证覆盖）。
+    Hd = mk(stubFs, () => ({ id: 'L1', path: '/lib' }), () => files, (a) => a, (b, r) => b + '/' + r,
+      new Map(), 2 * 1024 * 1024);
   } catch (e) {
     ok(false, 'B0 handler 切片可执行（拼装失败 = 门禁失去行为验证能力）', e.message);
   }

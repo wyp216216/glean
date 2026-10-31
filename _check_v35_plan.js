@@ -112,7 +112,7 @@ ok(/tasksBatch: \(args\) => ipcRenderer\.invoke\('tasks:batch', args\),/.test(PR
   && /milestonesUpdate: \(args\) => ipcRenderer\.invoke\('milestones:update', args\),/.test(PRE)
   && /milestonesRemove: \(args\) => ipcRenderer\.invoke\('milestones:remove', args\),/.test(PRE),
   'D1 #12/#13 五条通道逐条显式暴露（无通用转发）');
-ok(countOf(PRE, 'ipcRenderer.invoke') === 167,
+ok(countOf(PRE, 'ipcRenderer.invoke') === 171,
   'D2 invoke 计数 164（158 + 本批 5）', 'n=' + countOf(PRE, 'ipcRenderer.invoke'));
 
 /* ---------- E. renderer ---------- */

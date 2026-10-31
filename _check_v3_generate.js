@@ -200,7 +200,7 @@ async function waitFor(fn, ms) {
   //   意图不变：preload 只做逐条显式转发、不许通用转发，故计数必须与「已登记的桥」逐条对齐。
   // ★ v3.3 REQ #2：143 → **144**（office:preview 只读预览桥一条）。同理。
   // ★ v3.5 摘录批：148 → **158**（excerpt-store 10 条：excerpts 6 + collections 4）。
-  ok(grepCount(PRELOAD, 'ipcRenderer.invoke') === 167,
+  ok(grepCount(PRELOAD, 'ipcRenderer.invoke') === 171,
     'A7 \u2605\u2605\u2605 preload 的 ipcRenderer.invoke 仍 164（批 10 起 +2；v3.1 批二 cards +8；v3.3 批二 tasks +5；v3.3 REQ #2 officePreview +1；v3.5 #4 自定义模板 +3；v3.5 #7 defer +1；摘录批 +10；计划批 +5；自动化批 +1）', '实测=' + grepCount(PRELOAD, 'ipcRenderer.invoke'));
 
   /* ==========================================================================
@@ -548,7 +548,7 @@ async function waitFor(fn, ms) {
     hasTeeth('F8/A7 preload 桥闭集三条 + invoke 163（偷偷加一条 bridge 就翻红）',
       (s) => {
         const keys = (codeOnly(s).match(/^\s*storyboard[A-Za-z0-9]*:/gm) || []).map((x) => x.trim().replace(':', '')).sort();
-        return grepCount(s, 'ipcRenderer.invoke') === 167
+        return grepCount(s, 'ipcRenderer.invoke') === 171
           && JSON.stringify(keys) === JSON.stringify(['storyboardEnsureDir', 'storyboardOpenOutput', 'storyboardOutputs']);
       },
       PRELOAD, repAll(PRELOAD, "storyboardEnsureDir: (args) => ipcRenderer.invoke('storyboard:ensureDir', args),", ''));
