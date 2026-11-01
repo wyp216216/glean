@@ -74,8 +74,8 @@ section('A. REQ-C01（#7）日记视图不出「目录树 / 列表」两档');
     'renderer 有 viewToggleEl 常量（el(\'view-toggle\') 单点定位）');
   // A4 判据恰为 diary（写成 v !== 'tree' 会把列表视图也一起藏掉 → 结构性错误）
   const sv = region(R, 'function setView(v)', 'function enterTypeView');
-  ok(/if \(viewToggleEl\) viewToggleEl\.classList\.toggle\('hidden', v === 'diary'\);/.test(sv),
-    '★ setView 里判据恰为 v === \'diary\'（不是 v !== \'tree\'：那样列表视图会一起消失）');
+  ok(/if \(viewToggleEl\) viewToggleEl\.classList\.toggle\('hidden', v === 'diary' \|\| v === 'todo'\);/.test(sv),
+    '★ setView 里判据恰为 v === \'diary\' || v === \'todo\'（待办视图同样无切换钮；不是 v !== \'tree\'：那样列表视图会一起消失）');
   // A5 只隐藏容器、不碰同排「搜正文」勾选与 #list 宿主（日记内容渲染进 #list，藏了就是白屏）
   ok(/listEl\.classList\.toggle\('hidden', !inListPane\)/.test(sv)
     && /const inListPane = v === 'list' \|\| v === 'diary' \|\| v === 'note' \|\| v === 'meeting';/.test(sv),
@@ -84,12 +84,12 @@ section('A. REQ-C01（#7）日记视图不出「目录树 / 列表」两档');
     '「搜正文」勾选不随日记视图隐藏（同排但作用域不同，不在本条范围）');
 
   // ---- 有牙自证（变异锚为本条新增字符串，无共锚） ----
-  hasTeeth('日记视图隐藏切换钮（判据 diary → list 即红）',
-    (src) => /viewToggleEl\.classList\.toggle\('hidden', v === 'diary'\)/.test(src),
-    sv, repAll(sv, "v === 'diary'", "v === 'list'"));
+  hasTeeth('日记/待办视图隐藏切换钮（判据 diary||todo → 任一改掉即红）',
+    (src) => /viewToggleEl\.classList\.toggle\('hidden', v === 'diary' \|\| v === 'todo'\)/.test(src),
+    sv, repAll(sv, "v === 'diary' || v === 'todo'", "v === 'list' || v === 'note'"));
   hasTeeth('切换钮显隐行不可缺（整行删掉即红）',
     (src) => /viewToggleEl\.classList\.toggle\('hidden'/.test(src),
-    sv, repAll(sv, "if (viewToggleEl) viewToggleEl.classList.toggle('hidden', v === 'diary');", ''));
+    sv, repAll(sv, "if (viewToggleEl) viewToggleEl.classList.toggle('hidden', v === 'diary' || v === 'todo');", ''));
 }
 
 // ===========================================================================
@@ -336,7 +336,7 @@ section('G. REQ-C07（#19+#14）studio 日常不显示 + 点 studio 切主区');
     '★ 场景表损坏时的兜底同样不是全量池（否则「复活」全部标签）');
   // G2 池本身不动（5 处 12 计数门禁的真源）
   const pool = regionRaw(R, 'const RAIL_TABS = [', '];');
-  ok((pool.match(/\{ id: '/g) || []).length === 13,
+  ok((pool.match(/\{ id: '/g) || []).length === 14,
     '★ RAIL_TABS 池仍 13 项（REQ #19 只收窄「渲染集」，不动池；v3.5 #3 池 12 → 13）',
     'n=' + (pool.match(/\{ id: '/g) || []).length);
   // G3 syncStudioMain：view === 'studio' 优先接管（不看 currentRel）

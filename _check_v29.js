@@ -1069,7 +1069,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       //   池 12 → 13。判据形态不变（仍逐项相等 + 池计数单钉），只是口径随真实场景集更新。
       ok(railIds().join('/') === 'diary/note/excerpt/todo/search/ai',
         '★ v3.2 REQ #19：未声明场景的库 → rail 回落 daily 场景集（场景化重构 V1.0 改动2：日常记录隐藏 docs/recent，余 6 项）', railIds().join('/'));
-      ok(ev('RAIL_TABS.length') === 13,
+      ok(ev('RAIL_TABS.length') === 14,
         '★ RAIL_TABS 池仍是 13 项（REQ #19 只改「给谁看哪几项」，不动池 → 各计数门禁同一口径；v3.5 池 13）',
         'pool=' + ev('RAIL_TABS.length'));
       ok(railTab('studio') === undefined && railTab('meeting') === undefined,

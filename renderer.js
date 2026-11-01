@@ -838,24 +838,25 @@ const SCENE_TOOL_KEYS = ['office', 'writing', 'meeting', 'collect'];
 const SCENE_DEFS = [
   { key: 'daily', label: '日常记录', family: 'life',
     // ★ 场景化重构 V1.0 · 改动2（记录型场景隐藏文档库/文档列表）：日常记录属记录型场景，
-    //   隐藏 docs(文档库/文档列表) + recent(最近)，保留 search（D-3：记录场景文档库仍可检索）。
+    //   隐藏 docs(文档库) + doclist(文档列表) + recent(最近)，保留 search（D-3：记录场景文档库仍可检索）。
     //   railHidden 必须恒等于 池 − railOrder（门禁 B3 钉精确补集，且须按 RAIL_TABS 池顺序书写）。
     railOrder: ['diary', 'note', 'excerpt', 'todo', 'search', 'ai'],
-    railHidden: ['docs', 'recent', 'meeting', 'project', 'task', 'meetings', 'studio'],
+    railHidden: ['docs', 'doclist', 'recent', 'meeting', 'project', 'task', 'meetings', 'studio'],
     defaultTab: 'diary', typeKeys: ['diary', 'note', 'todo'], cardTypes: [], newDefault: 'diary',
     workbenchView: 'list', templateSet: 'daily', agent: '记录助手', theme: 'paper',
     tools: [], officeOn: false, exportFormat: 'md', searchSort: 'mtime', collapse: null },
   { key: 'collect', label: '素材收集', family: 'life',
-    // ★ 场景化重构 V1.0 · 改动2：素材收集同属记录型场景，隐藏 docs + recent，保留 search（D-3）。
+    // ★ 场景化重构 V1.0 · 改动2：素材收集同属记录型场景，隐藏 docs + doclist + recent，保留 search（D-3）。
     //   railHidden 按 RAIL_TABS 池顺序书写（精确补集门禁 B3 钉死）。
     railOrder: ['note', 'excerpt', 'search', 'ai'],
-    railHidden: ['docs', 'recent', 'diary', 'meeting', 'todo', 'project', 'task', 'meetings', 'studio'],
+    railHidden: ['docs', 'doclist', 'recent', 'diary', 'meeting', 'todo', 'project', 'task', 'meetings', 'studio'],
     defaultTab: 'note', typeKeys: ['note', 'clip', 'tag'], cardTypes: [], newDefault: 'note',
     workbenchView: 'cardwall', templateSet: 'collect', agent: '采集助手', theme: 'paper',
     tools: ['collect'], officeOn: false, exportFormat: 'md', searchSort: 'mtime', collapse: null },
   { key: 'office', label: '通用办公', family: 'work',
-    // ★ 批 7c：办公 = 工作总台 → protocol 三入口（project/task/meetings）都挂，紧跟 todo
-    railOrder: ['meeting', 'docs', 'todo', 'project', 'task', 'meetings', 'search', 'recent', 'ai'],
+    // ★ 批 7c：办公 = 工作总台 → protocol 三入口（project/task/meetings）都挂，紧跟 todo。
+    //   v3.8.1 #3：docs 之后紧贴 doclist（文档列表始终在文档库之下，二者同现）。
+    railOrder: ['meeting', 'docs', 'doclist', 'todo', 'project', 'task', 'meetings', 'search', 'recent', 'ai'],
     railHidden: ['diary', 'note', 'excerpt', 'studio'],
     defaultTab: 'meeting', typeKeys: ['meeting', 'doc', 'prd'], cardTypes: ['term', 'client'], newDefault: 'doc',
     workbenchView: 'list', templateSet: 'office', agent: '办公助手', theme: 'zhi',
@@ -864,14 +865,16 @@ const SCENE_DEFS = [
     // ★ 批 7c 收口补丁（主理人裁决，缺口 1 关闭）：项目管理场景**自己挂自己**且放第一位 ——
     //   「切到这个场景，第一眼该看到的就是它的主工作台」；railOrder 只是顺序数组，self-reference 无技术问题。
     //   同步把 project 从 railHidden 摘掉（railHidden 必须恒等于 池 − railOrder，门禁 B3 钉住精确补集）。
-    railOrder: ['project', 'todo', 'task', 'docs', 'meeting', 'search', 'recent', 'ai'],
+    //   v3.8.1 #3：docs 之后紧贴 doclist。
+    railOrder: ['project', 'todo', 'task', 'docs', 'doclist', 'meeting', 'search', 'recent', 'ai'],
     railHidden: ['diary', 'note', 'excerpt', 'meetings', 'studio'],
     defaultTab: 'todo', typeKeys: ['milestone', 'task', 'stakeholder'], cardTypes: ['project', 'colleague'], newDefault: 'task',
     workbenchView: 'list', templateSet: 'project', agent: '项目助手', theme: 'zhi',
     tools: ['office'], officeOn: true, exportFormat: 'docx', searchSort: 'due', collapse: null },
   { key: 'conference', label: '会议跟踪', family: 'work',
-    // ★ 批 7c：会议聚合入口 meetings 与既有 meeting（会议周报）相邻并存（裁决 A：两个 id 两种语义）
-    railOrder: ['meeting', 'meetings', 'todo', 'docs', 'search', 'recent', 'ai'],
+    // ★ 批 7c：会议聚合入口 meetings 与既有 meeting（会议周报）相邻并存（裁决 A：两个 id 两种语义）。
+    //   v3.8.1 #3：docs 之后紧贴 doclist。
+    railOrder: ['meeting', 'meetings', 'todo', 'docs', 'doclist', 'search', 'recent', 'ai'],
     railHidden: ['diary', 'note', 'excerpt', 'project', 'task', 'studio'],
     defaultTab: 'meeting', typeKeys: ['minutes', 'action'], cardTypes: ['client', 'colleague', 'term'], newDefault: 'meeting',
     workbenchView: 'list', templateSet: 'conference', agent: '会议助手', theme: 'zhi',
@@ -879,8 +882,9 @@ const SCENE_DEFS = [
   { key: 'write', label: '长篇创作', family: 'create',
     // v3.1 批次六（走查 #4）：创作 rail 大变 —— 挂「创作工作台」专属标签（studio），
     //   收起 recent / note（摘抄是素材收集场景的主入口，创作场景不默认露出）。
-    //   railHidden 恒等于 池(12) − railOrder（门禁 B3 钉精确补集）。
-    railOrder: ['docs', 'studio', 'search', 'ai'],
+    //   railHidden 恒等于 池(14) − railOrder（门禁 B3 钉精确补集）。
+    //   v3.8.1 #3：docs 之后紧贴 doclist（文档列表在文档库之下）。
+    railOrder: ['docs', 'doclist', 'studio', 'search', 'ai'],
     railHidden: ['recent', 'diary', 'note', 'excerpt', 'meeting', 'todo', 'project', 'task', 'meetings'],
     defaultTab: 'docs', typeKeys: ['chapter', 'character', 'setting'], cardTypes: ['character', 'faction', 'location', 'item'], newDefault: 'chapter',
     workbenchView: 'outline', templateSet: 'write', agent: '责编', theme: 'mo',
@@ -9254,7 +9258,9 @@ function setView(v) {
   //   理由：这两档换的是结构视图的「排列（全库）」，而日记由 renderDiary() 自渲染、不参与
   //   matchesFilters —— 摆在日记视图里既不代表当前排列，点了还会把用户拽去别的视图。
   //   只隐藏 .view-toggle 容器本身（同排的「搜正文」勾选对日记仍然有效，不动）。
-  if (viewToggleEl) viewToggleEl.classList.toggle('hidden', v === 'diary');
+  //   v3.8.1 #1（若云老师：待办不需要这几个）：待办视图同样不展示「目录树 / 列表」排列切换
+  //   （待办走独立 #todo-pane，与 tree/list 两档结构视图无关），否则待办面板会泄漏这两个切换钮。
+  if (viewToggleEl) viewToggleEl.classList.toggle('hidden', v === 'diary' || v === 'todo');
   // ★ v3.2 REQ #2：#type-chips 容器已删 → 此处不再有「胶囊只在列表视图可见」的显隐行。
   if (todoPaneEl) todoPaneEl.classList.toggle('hidden', v !== 'todo'); // v2.8 #4
   // v3.0 批 6a（P-5）：两个场景视图面板各自一档（与 #tree/#list/#todo-pane 同级 .pane 显隐族）
@@ -22744,7 +22750,13 @@ let railKbdRestoreFocus = false;
 //   ★ icon 取值域必须落在 icons.js 图标集内（_check_v2191_icons.js D5 逐值核对，防「映射到幽灵名」）。
 /* V219_B1B_RAILTABS_BEGIN */
 const RAIL_TABS = [
-  { id: 'docs', glyph: '\u25A4', icon: 'docs', title: '文档（点击展开 / 收起侧栏）' },
+  { id: 'docs', glyph: '\u25A4', icon: 'docs', title: '文档库（点击展开 / 收起侧栏）' },
+  // ★ v3.8.1（若云老师 #3：文档库 / 文档列表拆成两个独立 rail 图标，文档列表紧贴文档库之下）：
+  //   原单一 docs 标签既当「文档库（树）」又当「文档列表」，用户分不清也找不到列表入口；
+  //   拆出 doclist（icon 同名 doclist）专指「文档列表视图」，与 docs（文档库/树视图）并列。
+  //   所有出现 docs 的场景同步挂 doclist（紧贴 docs 之后）；记录型场景（daily/collect）二者同隐。
+  //   行为：点 docs → 结构视图 tree；点 doclist → 列表视图 list（详见 applySideTab 两 case）。
+  { id: 'doclist', glyph: '\u2261', icon: 'doclist', title: '文档列表（点击展开 / 收起侧栏）' },
   // v2.19.1（#6）：「最近」自第 7 位提到「文档」正下方 —— 二者同为「按时间找文档」的入口，相邻才顺手。
   //   ★ glyph 字段位置不变（仍是对象第二字段）：本仓 5 处既有门禁/探针按「id 后紧跟 glyph」的形态定位。
   //   ★ icon 由 'clock' 改 'history'：裸时钟与「待办」的 check-clock / check-box 在 20px 下难以分辨，
@@ -22796,7 +22808,7 @@ const RAIL_TABS = [
 // ★ v3.3 批二（#15 B1-2）：todo 的**短名保持「待办」不动** —— 它只是 rail / 场景预览行里的缩写
 //   （同「摘抄」之于摘抄笔记），完整语义由 RAIL_TABS 的 title「任务工作台（…）」承担；
 //   而场景预览行是 _check_v3_scene_switch.js 逐字钉的对外契约，为一个缩写去改那条字符串不划算。
-const RAIL_SHORT_LABELS = { docs: '文档', recent: '最近', search: '搜索', diary: '日记', note: '摘抄', excerpt: '摘书', meeting: '会议', todo: '待办', project: '项目', task: '任务', meetings: '会议台', ai: 'AI', studio: '创作' };
+const RAIL_SHORT_LABELS = { docs: '文档库', doclist: '文档列表', recent: '最近', search: '搜索', diary: '日记', note: '摘抄', excerpt: '摘书', meeting: '会议', todo: '待办', project: '项目', task: '任务', meetings: '会议台', ai: 'AI', studio: '创作' };
 // 场景胶囊短名（48px rail 内放不下全名；面板仍用 SCENE_DEFS 全名）
 const SCENE_SHORT_LABELS = { daily: '日常', collect: '素材', office: '办公', project: '项目', conference: '会议', write: '创作' };
 // 六拍第 6 拍：撤销窗口 5s（远超 toast 默认 3s，故 toastAction 会撤原计时重挂）
@@ -24671,13 +24683,22 @@ function applySideTab() {
   //   四类内容标签（3–6 路）走 enterTypeView（唯一入口）预置 view = key；其余路无额外副作用。
   //   ★ 幂等：view 已对齐时不重复 setView（防 setView↔applyCollapse 递归）。
   switch (settings.sideTab) {
-    case 'docs': // 1 文档：T1 内容
+    case 'docs': // 1 文档库：T1 内容（结构视图 = tree）
       // v3.5 走查①（真机反馈「切了没反应」）：从类型工作台（日记/摘抄/会议/待办）点回「文档」时，
       //   view 仍停在类型视图 → 侧栏 pane（#todo-pane 等）与主区都留在工作台，视觉上「标签切了、界面没切」
       //   （真机复现：rail 高亮 docs 但 tree=hid、todo-pane=VIS）。类型视图与 sideTab='docs' 的错位态
       //   只能由这条回切路径产生（setView 的对齐保证类型视图必写 sideTab）→ 拉回结构视图。
       //   与上方 studio 守卫同款：setView 先赋 view 再走链路，二次进入本 case 时 indexOf('tree')<0 直接落空，不递归。
+      //   v3.8.1 #3：docs / doclist 是两条并列的「结构内容」标签，各管一种视图（docs→tree、doclist→list）。
+      //   注意：此处【不能】用 `|| view === 'list'` 兜底——否则用户在 docs 下手动点「列表」(setView('list')→
+      //    persist 仍写 sideTab='docs') 会触发 applySideTab(docs) 把 list 又拉回 tree，造成「点列表没反应」
+      //   的递归（v29 #list 可见探针因此回红）。list/tree 的手动切换由 doclist 标签与 view-toggle 各自负责。
       if (TYPE_TAB_IDS.indexOf(view) >= 0) setView('tree');
+      break;
+    case 'doclist': // 14 文档列表：T1 内容（列表视图 = list）—— 与 docs 并列、紧贴其下（v3.8.1 #3）
+      //   语义 = 「文档列表视图」（全库文件一行行列出），与 docs（文档库/树视图）区分但同属结构内容档。
+      //   点文档列表：从类型视图或 tree 一律拉到 list；已在 list 则幂等（不递归）。
+      if (TYPE_TAB_IDS.indexOf(view) >= 0 || view === 'tree') setView('list');
       break;
     case 'search': // 2 全库搜索：上方 isSearch 已收口
       break;

@@ -111,6 +111,8 @@ function makeSwitchSandbox(src, opt) {
 // ★ 批 7c（REQ-2307）口径迁移：8 → 11（夹具必须与真实池同形，否则沙箱实跑是「另一套世界」）
 const TABS8 = [
   { id: 'docs', glyph: 'a', icon: 'docs', title: '文档' },
+  // v3.8.1 #3：池加 doclist（文档列表）—— 否则文档库/文档列表同现断言在沙箱里跑的是「另一套世界」
+  { id: 'doclist', glyph: 'q', icon: 'doclist', title: '文档列表' },
   { id: 'recent', glyph: 'b', icon: 'history', title: '最近' },
   { id: 'search', glyph: 'c', icon: 'search', title: '搜索' },
   { id: 'diary', glyph: 'd', icon: 'sun', title: '日记' },
@@ -345,7 +347,7 @@ section('H. 反向钉：RAIL_TABS 池子保持 11 项不动（隐藏 = 渲染时
   const re = /\{\s*id:\s*'([a-z]+)'/g;
   let m;
   while ((m = re.exec(rb))) ids.push(m[1]);
-  ok(ids.length === 13, '★ RAIL_TABS 恰 13 项（批 7c：11；批次六 +studio；v3.5 +excerpt；改池必须同步本夹具）', 'n=' + ids.length);
+  ok(ids.length === 14, '★ RAIL_TABS 恰 13 项（批 7c：11；批次六 +studio；v3.5 +excerpt；改池必须同步本夹具）', 'n=' + ids.length);
   ok((RNC.match(/RAIL_TABS\s*=\s*\[/g) || []).length === 1, '★ RAIL_TABS 全文唯一定义（无重赋值/无运行时改写）');
   const reg = region(R, WB, WE);
   ok(/RAIL_TABS\.map\(\(t\) => t\.id\)/.test(reg), 'scene 非法 → 回落 RAIL_TABS 原序全量（不空 rail）');
@@ -412,7 +414,7 @@ section('I. 沙箱实跑：applyScene 各路径（silent / toast / temp / undo /
   ok(X && X.getSession() === 'write', '★ temp=true → sessionSceneOverride = write');
   ok(X && X.effectiveLibSceneKey() === 'write', '有效场景 = 临时场景（库默认仍是 daily）');
   // v3.1 批次六（走查 #4）：write railOrder 改为挂 studio 专属标签、收起 recent/note
-  ok(X && X.sceneRailTabIds(X.effectiveLibSceneKey()).join(',') === 'docs,studio,search,ai',
+  ok(X && X.sceneRailTabIds(X.effectiveLibSceneKey()).join(',') === 'docs,doclist,studio,search,ai',
     '★ 单点出口即时反映临时场景的 rail 顺序', X ? X.sceneRailTabIds(X.effectiveLibSceneKey()).join(',') : '沙箱失败');
 
   // I4 undo：快照回滚（sideTab / 折叠态 / 会话）★ REQ-S09 起**不含 theme**
@@ -465,7 +467,7 @@ section('I. 沙箱实跑：applyScene 各路径（silent / toast / temp / undo /
   X = makeSwitchSandbox(R, { RAIL_TABS: inj, settings: S, libraries: libs(), activeLibId: 'L1' });
   if (X) X.applyScene('collect', { silent: true });
   // v3.1 批次六：11 → 12；v3.5 #3：12 → 13
-  ok(inj.length === 13, '★ 切换后注入池子仍 13 项（渲染时过滤，不改数组；批次六 +studio；v3.5 +excerpt）', 'n=' + inj.length);
+  ok(inj.length === 14, '★ 切换后注入池子仍 13 项（渲染时过滤，不改数组；批次六 +studio；v3.5 +excerpt）', 'n=' + inj.length);
 
   // I8 ★ 迁移策略（D-76）：老库（投影补了 scene:'daily' 但无 sceneDeclared）→ 按 daily 场景缺省集渲染；
   //    显式声明的库 → 场景过滤；老库 + 临时切 → 过滤生效（用户显式动作不等库声明）

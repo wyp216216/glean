@@ -193,7 +193,7 @@ section('C. 值域：workbenchView / theme / rail / officeOn / exportFormat / se
   const reR = /id: '([^']+)'/g;
   while ((m = reR.exec(rb))) POOL.push(m[1]);
   // v3.1 批次六：池 11 → 12（追加创作工作台直选标签 studio）；v3.5 #3：12 → 13（摘书工作台 excerpt）
-  ok(POOL.length === 13, 'RAIL_TABS 池提取自洽（13 标签；v3.1 批次六 12 → v3.5 #3 13）');
+  ok(POOL.length === 14, 'RAIL_TABS 池提取自洽（13 标签；v3.1 批次六 12 → v3.5 #3 13）');
   ok(have && S.every((s) => s.railOrder.every((t) => POOL.indexOf(t) >= 0)),
     '★ 每场景 railOrder ⊆ rail 13 标签池（不引用不存在的标签）');
   ok(have && S.every((s) => s.railOrder.indexOf(s.defaultTab) >= 0),
@@ -203,7 +203,7 @@ section('C. 值域：workbenchView / theme / rail / officeOn / exportFormat / se
   ok(have && byKey.daily.railOrder.join(',') === 'diary,note,excerpt,todo,search,ai'
     // v3.1 批次六（走查 #4）：write 挂 studio 专属标签、收起 recent/note
     // v3.5 #3：daily 挂 excerpt（摘书工作台，紧跟 note）；write 不挂（创作场景走 studio）
-    && byKey.write.railOrder.join(',') === 'docs,studio,search,ai',
+    && byKey.write.railOrder.join(',') === 'docs,doclist,studio,search,ai',
     '★ rail 顺序抽查两格（日常 / 长篇创作）对齐矩阵（daily 含 excerpt；write 不含）');
   // C4~C6 软差异三格逐场景
   ok(have && S.map((s) => s.officeOn).join(',') === 'false,false,true,true,true,false',

@@ -552,7 +552,7 @@ const AST = sliceBetween(R, 'function applySideTab() {', '\n}\n');
     && /id: 'recent'/.test(RAILB) && /id: 'ai'/.test(RAILB)
     && /id: 'project'/.test(RAILB) && /id: 'task'/.test(RAILB) && /id: 'meetings'/.test(RAILB)
     && /id: 'studio'/.test(RAILB) && /id: 'excerpt'/.test(RAILB)
-    && (RAILB.match(/\{ id: '/g) || []).length === 13,
+    && (RAILB.match(/\{ id: '/g) || []).length === 14,
     'H3 ★ M2-a③/M3/T4/M11/B1/7c/批次六/v3.5：RAIL_TABS = 13 项（既有八项 + 工作族三 + studio + excerpt；侧栏折叠白名单归一自动纳入新 tab）');
   hasTeeth('H3 RAIL_TABS 含 search',
     (src) => /id: 'search'/.test(sliceBetween(src, 'const RAIL_TABS = [', '];')),

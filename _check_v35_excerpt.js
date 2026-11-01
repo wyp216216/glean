@@ -54,7 +54,7 @@ section('A. RAIL_TABS：excerpt（摘书工作台）第 13 项');
   ok(/\{ id: 'excerpt', glyph: '\\u275E', icon: 'book-open'/.test(reg),
     'A1 ★ excerpt 项形态：glyph 第二字段（既有门禁锚） + icon=book-open');
   const ids = (reg.match(/\{ id: '([a-z-]+)'/g) || []).map((x) => x.replace(/\{ id: '|'/g, ''));
-  ok(ids.length === 13, 'A2 ★ 池恰 13 项（其余计数门禁同口径）', 'n=' + ids.length + ' → ' + ids.join(','));
+  ok(ids.length === 14, 'A2 ★ 池恰 13 项（其余计数门禁同口径）', 'n=' + ids.length + ' → ' + ids.join(','));
   ok(ids.indexOf('excerpt') === ids.indexOf('note') + 1, 'A3 ★★ excerpt 紧跟 note（摘书 = 摘抄的聚合台，池内必须相邻）',
     'note@' + ids.indexOf('note') + ' excerpt@' + ids.indexOf('excerpt'));
   ok(/excerpt: '摘书'/.test(R), 'A4 短名表 RAIL_SHORT_LABELS 含 excerpt → 摘书（场景预览行同源）');

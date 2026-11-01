@@ -95,7 +95,7 @@ const ALL_REQUIRED = [...new Set([...BUBBLE_REQUIRED, ...RAIL_REQUIRED, ...SHARE
      口径变了 → 收紧计数（一律不删断言）；再新增图标须同步本条。 */
 // v3.1 批次六：21（新增 studio —— 创作工作台 rail 标签的卡片墙四方块）
 // v3.2 REQ #4：22（新增 library —— #rail-lib 库入口图标，替代原「当前库首字」）
-const EXPECT_ICON_TOTAL = 23;
+const EXPECT_ICON_TOTAL = 24;
 
 /* ------------------------------------------------------------------ *
  * A. icons.js 本体规格（唯一真源）
@@ -386,7 +386,7 @@ section('D. rail 八标签：RAIL_TABS.icon → iconSvg 注入');
      （v2.19.1 #6：recent 的 icon 由 clock 改 history —— 「最近」与「待办」的图形必须一眼分得开） */
   // ★ 批 7c（REQ-2307）：11 项（新三标签紧跟 todo、ai 收尾；顺序精确归 _check_v3_rail11.js）
   const EXPECT_RAIL = [
-    ['docs', 'docs'], ['search', 'search'], ['diary', 'sun'], ['note', 'quote'],
+    ['docs', 'docs'], ['doclist', 'doclist'], ['search', 'search'], ['diary', 'sun'], ['note', 'quote'],
     ['meeting', 'calendar'], ['todo', 'check-box'], ['recent', 'history'],
     ['project', 'progress'], ['task', 'check-list'], ['meetings', 'calendar-stack'], ['ai', 'spark'],
     // v3.1 批次六（走查 #4）：场景专属标签 studio（创作工作台）
@@ -403,7 +403,7 @@ section('D. rail 八标签：RAIL_TABS.icon → iconSvg 注入');
   let mm;
   RE_RAIL_ITEM.lastIndex = 0;
   while ((mm = RE_RAIL_ITEM.exec(RA)) !== null) pairs[mm[1]] = mm[2];
-  ok(Object.keys(pairs).length === 13,
+  ok(Object.keys(pairs).length === 14,
     'D3 ★★ 13 标签逐项带 icon 字段（glyph 保留在第二字段：既有门禁按 { id: \'x\', glyph: 定位，删不得；v3.5 池 13）',
     'n=' + Object.keys(pairs).length);
 
@@ -552,7 +552,7 @@ section('E. 有牙自证（pristine PASS / mutated FAIL）');
       const got = {};
       let m;
       while ((m = re.exec(ra)) !== null) got[m[1]] = m[2];
-      if (Object.keys(got).length !== 13) return false; // 批 7c：11；v3.1 批次六：12；v3.5 #3：13
+      if (Object.keys(got).length !== 14) return false; // 批 7c：11；v3.1 批次六：12；v3.5 #3：13；v3.8.1 #3 拆 doclist：14
       return Object.keys(got).every((id) => names.indexOf(got[id]) >= 0);
     };
     hasTeeth('E6 rail icon 取值必须是既有图标名',
