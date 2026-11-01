@@ -584,6 +584,34 @@ function createGleanTools({ activeLib, settings, diag }) {
     return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate());
   }
 
+  // ---------- v3.7 P1-1：精选文库一键导入 ----------
+  // 把随包内置的 samples/ 古典名篇复制进当前库（只复制、不改写、已存在则跳过 —— 幂等）。
+  // 目标路径经 absOf 越库防护，绝不写出库外；零网络、零上报。
+  // 内置样本均为公版（先秦至宋，作者辞世逾百年），规避版权风险。
+  function importSample(opts) {
+    const lib = activeLib();
+    if (!lib || !fs.existsSync(lib.path)) return { ok: false, error: '未选择文档库：先在 Glean GUI 里添加并选中一个库。' };
+    const sampleDir = path.join(__dirname, '..', 'samples');
+    if (!fs.existsSync(sampleDir)) return { ok: false, error: '精选文库目录缺失（samples/ 未随包）' };
+    let files;
+    try { files = fs.readdirSync(sampleDir).filter((f) => /\.md$/i.test(f)); } catch (_) { return { ok: false, error: '读取精选文库失败' }; }
+    if (!files.length) return { ok: false, error: '精选文库为空' };
+    const want = (opts && typeof opts === 'object' && opts.name) ? String(opts.name).trim().replace(/\.md$/i, '') : '';
+    const targets = want
+      ? files.filter((f) => f.replace(/\.md$/i, '') === want)
+      : files;
+    if (want && !targets.length) return { ok: false, error: '未找到精选文献：' + want };
+    const copied = []; const skipped = [];
+    for (const f of targets) {
+      const abs = absOf(f);            // 复用越库防护（库内相对路径）
+      if (!abs) { skipped.push(f + '(越界)'); continue; }
+      if (fs.existsSync(abs)) { skipped.push(f + '(已存在)'); continue; }
+      try { fs.copyFileSync(path.join(sampleDir, f), abs); copied.push(f); }
+      catch (e) { skipped.push(f + '(写入失败)'); }
+    }
+    return { ok: true, copied: copied, skipped: skipped, total: files.length, requested: want || 'all' };
+  }
+
   // ---------- v3.4 REQ#2：AI 新建文件夹 ----------
   // ★ 有意不进 toolDefs()：toolDefs 是 MCP 服务端的对外暴露面（mcp-server.js 直接转发），
   //   写工具挂出去等于外部 MCP 客户端可无审批写盘。本函数只供 ai/index.js 的 GUI 工具注册表
@@ -747,7 +775,7 @@ function createGleanTools({ activeLib, settings, diag }) {
   // walk / absOf / textResult 留在闭包内，不外露
   // v3.0 批 9c：getCard 外露 —— 门禁要「真读盘取卡 vs 渲染层沙箱取卡」两侧各编译一次逐字节对表
   // v3.4 REQ#2：createFolder 外露（仅供 ai/index.js 注册 GUI 工具，不进 MCP toolDefs）
-  return { toolDefs, callTool, listDocs, readDoc, searchDocs, resolveDoc, diaryEntries, ensureDiary, todayISO, findStoryboardCard, getCard, createFolder };
+  return { toolDefs, callTool, listDocs, readDoc, searchDocs, resolveDoc, diaryEntries, ensureDiary, todayISO, findStoryboardCard, getCard, createFolder, importSample };
 }
 
 // v3.0 批 8c：行动项纯函数另导出（门禁沙箱实跑同一段源码；也便于别处复用同一口径）

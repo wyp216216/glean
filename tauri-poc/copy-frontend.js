@@ -11,7 +11,7 @@ const SRC = path.resolve(__dirname, '..');            // /d/project/excerpt-read
 const DST = path.resolve(__dirname, 'frontend');
 
 const STATIC = ['renderer.js', 'styles.css', 'wysiwyg.js', 'icons.js', 'mindmap-edit.js'];
-const DIRS = ['fonts', 'lib'];
+const DIRS = ['fonts', 'lib', 'samples'];
 
 function cpDir(from, to) {
   fs.mkdirSync(to, { recursive: true });

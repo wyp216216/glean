@@ -154,6 +154,17 @@ function runCli(payload, argv) {
       out('已在 Glean 中打开：' + hit.rel);
       break;
     }
+    case 'import': {
+      const sub = args.shift() || '--sample';
+      if (sub !== '--sample') { out('用法：glean import --sample [<篇名>]'); return payload.done(2); }
+      const name = args.shift() || '';
+      const r = gt.importSample(name ? { name: name } : {});
+      if (!r.ok) { out(r.error); return payload.done(1); }
+      out('精选文库导入完成（文库共 ' + r.total + ' 篇）：');
+      if (r.copied.length) out('  已导入 ' + r.copied.length + ' 篇：\n    ' + r.copied.join('\n    '));
+      if (r.skipped.length) out('  已跳过 ' + r.skipped.length + ' 篇（已存在/异常）：\n    ' + r.skipped.join('\n    '));
+      break;
+    }
     case 'diary': {
       const sub = args.shift() || 'list';
       if (sub === 'list') {
@@ -190,6 +201,7 @@ function runCli(payload, argv) {
         '  glean search <关键词>         搜索（默认搜正文，--json 输出 JSON）',
         '  glean read <路径|标题>        输出文档内容',
         '  glean open <路径|标题>        在 Glean GUI 中打开',
+        '  glean import --sample [<篇名>]  一键导入精选文库（古典名篇，开箱即用）',
         '  glean diary [list|日期]       查看日记',
         '  glean diary --append "内容"   向今日日记追加一段',
         '  glean mcp                     以 MCP stdio 服务运行',
