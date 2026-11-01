@@ -219,6 +219,8 @@ pub fn library_list(app: AppHandle, _args: Vec<Value>) -> Value {
                 "exists": Path::new(&path).exists(),
                 "scene": scene,
                 "sceneDeclared": declared,
+                "single": l.get("single"),
+                "singleFile": l.get("singleFile"),
             })
         })
         .collect();
@@ -271,6 +273,43 @@ pub fn library_add(app: AppHandle, args: Vec<Value>) -> Value {
             libs_arr.push(json!({
                 "id": id, "name": name, "path": target.to_string_lossy(),
                 "scene": scene, "sceneDeclared": LIB_SCENE_KEYS.contains(&scene),
+            }));
+            s["libraries"] = Value::Array(libs_arr);
+            s["activeLibraryId"] = Value::String(id.clone());
+            save_settings(&app, &s);
+            return json!({ "ok": true, "activeId": id, "created": true });
+        }
+        // 分支 C：单文件作用域（v3.8.2）—— 库外单文件不再把整文件夹登记为库，只把这一篇登记为单文件库；
+        //   tree_list 只枚举它自己，作用域 = 该文件自身（对齐 VS Code 单文件打开）。
+        if let Some(sf) = o.get("singleFile").and_then(|v| v.as_str()) {
+            let abs = Path::new(sf);
+            let parent = abs.parent().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
+            let base = abs.file_name().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
+            if base.is_empty() || parent.is_empty() {
+                return json!({ "ok": false, "error": "无法识别该文件的所在目录" });
+            }
+            // 去重：同一篇已登记过 → 复用（避免重复库条目）
+            for l in &libs_arr {
+                if l.get("single").and_then(|v| v.as_bool()).unwrap_or(false) {
+                    if let (Some(lp), Some(lsf)) = (lib_path_of(l), l.get("singleFile").and_then(|v| v.as_str())) {
+                        if Path::new(&lp).join(lsf).canonicalize().unwrap_or_default()
+                            == abs.canonicalize().unwrap_or_default() {
+                            s["activeLibraryId"] = l.get("id").cloned().unwrap_or(Value::Null);
+                            save_settings(&app, &s);
+                            return json!({ "ok": true, "activeId": l.get("id"), "reused": true });
+                        }
+                    }
+                }
+            }
+            let id = format!("lib-{}", now_ms());
+            libs_arr.push(json!({
+                "id": id.clone(),
+                "name": base,
+                "path": parent,
+                "single": true,
+                "singleFile": base,
+                "scene": "write",
+                "sceneDeclared": true,
             }));
             s["libraries"] = Value::Array(libs_arr);
             s["activeLibraryId"] = Value::String(id.clone());
@@ -469,6 +508,32 @@ pub fn tree_list(app: AppHandle, _args: Vec<Value>) -> Value {
     };
     if !Path::new(&path).exists() {
         return json!({ "library": json!({"id": lib.get("id"), "name": lib.get("name"), "path": path, "exists": false}), "tree": [], "flat": [] });
+    }
+    // 单文件库：tree_list 只枚举该文件自身（作用域 = 它自己，对齐 VS Code 单文件打开）
+    if lib.get("single").and_then(|v| v.as_bool()).unwrap_or(false) {
+        if let Some(sf) = lib.get("singleFile").and_then(|v| v.as_str()) {
+            let fabs = Path::new(&path).join(sf);
+            if fabs.exists() {
+                let stat = fs::metadata(&fabs).ok();
+                let (date, title) = parse_file_name(sf)
+                    .unwrap_or_else(|| ("".into(), sf.replace(".md", "").replace(".markdown", "")));
+                let node = json!({
+                    "kind": "file",
+                    "name": sf,
+                    "rel": sf,
+                    "size": stat.as_ref().map(|m| m.len()).unwrap_or(0),
+                    "mtime": stat.map(|m| m.modified().map(|t| t.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as f64).unwrap_or(0.0)).unwrap_or(0.0)).unwrap_or(0.0),
+                    "date": date,
+                    "title": title,
+                    "binary": is_binary_ext(sf),
+                });
+                return json!({
+                    "library": json!({"id": lib.get("id"), "name": lib.get("name"), "path": path, "exists": true}),
+                    "tree": [node.clone()],
+                    "flat": [node],
+                });
+            }
+        }
     }
     let tree = scan_tree(Path::new(&path), "", 0);
     json!({

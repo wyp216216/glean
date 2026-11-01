@@ -1097,6 +1097,8 @@ function bootstrap() {
       //   与「老库没这个字段」。若按值域判接管，老库升级后 rail 会静默少「会议周报」一个标签。
       //   ★ 只认原始值是白名单内原值 —— 新增库 create 分支显式写 scene，老库/同步库一律 false。
       sceneDeclared: LIB_SCENE_KEYS.indexOf(l.scene) >= 0,
+      single: l.single === true,
+      singleFile: l.singleFile || '',
     })),
     activeId: settings.activeLibraryId,
   }));
@@ -1183,6 +1185,29 @@ function bootstrap() {
       return { ok: true, activeId: lib.id, created: true };
     }
     /* V3_LIBADD_CREATE_END */
+
+    // v3.8.2：单文件作用域 —— 库外单文件不再把整文件夹登记为库，只把这一篇登记为单文件库
+    if (opts && typeof opts.singleFile === 'string' && opts.singleFile.trim()) {
+      const abs = path.resolve(String(opts.singleFile).trim());
+      let st = null;
+      try { st = fs.statSync(abs); } catch (_) { st = null; }
+      if (!st || !st.isFile()) return { ok: false, error: '文件不存在：' + abs };
+      const parent = path.dirname(abs);
+      const base = path.basename(abs);
+      const dup = settings.libraries.find((l) => l.single === true && path.resolve(l.path) === parent && l.singleFile === base);
+      if (dup) {
+        settings.activeLibraryId = dup.id;
+        saveSettings();
+        return { ok: true, activeId: dup.id, reused: true };
+      }
+      const lib = { id: 'lib-' + Date.now(), name: base, path: parent,
+        single: true, singleFile: base, scene: 'write', sceneDeclared: true };
+      settings.libraries.push(lib);
+      settings.activeLibraryId = lib.id;
+      saveSettings();
+      return { ok: true, activeId: lib.id, created: true };
+    }
+
     const res = await dialog.showOpenDialog(win, {
       title: '选择一个文件夹作为文档库',
       properties: ['openDirectory'],
@@ -1532,6 +1557,15 @@ function bootstrap() {
     const lib = activeLib();
     if (!lib || !fs.existsSync(lib.path)) {
       return { library: lib ? { id: lib.id, name: lib.name, path: lib.path, exists: false } : null, tree: [], flat: [] };
+    }
+    if (lib.single === true && lib.singleFile) {
+      const fabs = path.join(lib.path, lib.singleFile);
+      if (fs.existsSync(fabs)) {
+        const stat = fs.statSync(fabs);
+        const tree = [{ kind: 'file', name: lib.singleFile, rel: lib.singleFile,
+          size: stat.size, mtime: stat.mtimeMs, date: '', title: lib.singleFile.replace(/\.md$/i, ''), binary: false }];
+        return { library: Object.assign({}, lib, { exists: true }), tree, flat: tree };
+      }
     }
     setupWatch(lib.path);
     const tree = scanTree(lib.path, '', 0);

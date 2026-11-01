@@ -70,8 +70,8 @@ section('A. 外部打开单个文件（argv / 拖拽 / 打开方式）');
     'A7 ★ libOfAbs 用「归一 + 小写」只做判定，前缀必须带分隔符（防 C:\\a 命中 C:\\ab）');
   ok(/async function openExternalPath\(abs\)/.test(R_C) && /await openFile\(hit\.rel\)/.test(R_C),
     'A8 ★ 已在库内 → 走既有 openFile（不另写打开逻辑）');
-  ok(/await window\.api\.addLibrary\(\{ path: dirAbs \}\)/.test(R_C),
-    'A9 ★ 不在库内 → addLibrary({ path }) 只登记父目录');
+  ok(/await window\.api\.addLibrary\(\{ singleFile: p \}\)/.test(R_C),
+    'A9 ★ 不在库内 → addLibrary({ singleFile }) 单文件作用域（不登记文件夹、作用域=该文件自身）');
 
   // A10 主进程 path 分支不得写骨架（用户文件夹不能被塞模板）
   const pathBranch = (MAIN.match(/V351_LIBPATH_BEGIN[\s\S]*?V351_LIBPATH_END/) || [''])[0];

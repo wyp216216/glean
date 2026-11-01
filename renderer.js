@@ -11456,10 +11456,13 @@ async function openFile(rel, keepOverview) {
 /* V351_OPEN_PATH_BEGIN */
 // ===== v3.5.1：打开「外部的一个文件」（双击 .md / 右键打开方式 / 拖到窗口上）=====
 // 设计口径：
-//   ① 库是拾穗的唯一容器 → 文件在某个库内就切库 + 按 rel 打开（走既有 openFile，不另写打开逻辑）；
-//   ② 不在任何库内 → 问一次「把它的文件夹登记为库」，**只登记不改文件**（不写骨架、不建目录）；
+//   ① 库是拾穗的主要容器 → 文件在某个库内就切库 + 按 rel 打开（走既有 openFile，不另写打开逻辑）；
+//   ② 不在任何库内 → 作为「单文件作用域」直接打开（addLibrary({ singleFile }) 只登记这一篇，
+//      不弹确认、不登记整文件夹、不动用户目录）；作用域 = 该文件自身，对齐 VS Code 单文件打开；
 //   ③ 路径比较一律「分隔符归一 + 小写」只用于**判定**，切片仍用原串（Windows 路径大小写可能和用户输入不同，
 //      用归一后的串切会切出大小写不匹配的 rel，主进程 safeJoin 之后找不到文件）。
+//   v3.8.2：单文件库是挂了 single/singleFile 标记的库，tree_list 只枚举它自己，因此侧栏文档库/文档列表
+//     也只显示这一篇 ——「作用域就是它自己」的契约由 tree_list 的单文件分支锁死（见 _check_v382_singlefile.js）。
 function normSlash(p) { return String(p || '').replace(/\\/g, '/').replace(/\/+$/, ''); }
 function libOfAbs(abs) {
   const a = normSlash(abs);
@@ -11474,6 +11477,12 @@ function libOfAbs(abs) {
     : (Array.isArray(settings.libraries) ? settings.libraries : []);
   for (const l of libs) {
     if (!l || !l.path) continue;
+    // v3.8.2：单文件库按「精确文件」匹配（它的 path 是父目录，不能走前缀匹配，否则同目录其它文件会错挂到它名下）
+    if (l.single === true && l.singleFile) {
+      const la2 = normSlash(l.path + '/' + l.singleFile).toLowerCase();
+      if (la === la2) return { lib: l, rel: l.singleFile };
+      continue;
+    }
     const base = normSlash(l.path);
     if (!base) continue;
     if (la === base.toLowerCase()) continue;          // 文件不可能等于库根
@@ -11496,20 +11505,13 @@ async function openExternalPath(abs) {
     await openFile(hit.rel);
     return true;
   }
-  // ② 不在任何库内 → 问一次，只登记父目录
+  // ② 不在任何库内 → 作为「单文件作用域」直接打开（不登记文件夹、不弹确认；作用域 = 该文件自身，对齐 VS Code 单文件打开）
   const a = normSlash(p);
   const cut = a.lastIndexOf('/');
   const dirAbs = cut > 0 ? a.slice(0, cut) : '';
-  const dirName = dirAbs ? dirAbs.slice(dirAbs.lastIndexOf('/') + 1) : a;
   if (!dirAbs) { toast('无法识别该文件的所在目录', true); return false; }
-  const okAdd = await askConfirm(
-    '这篇不在文档库里',
-    '把「' + dirName + '」添加为文档库，然后打开《' + (a.slice(cut + 1)) + '》？\n只登记这个文件夹，不会改动里面的任何文件。',
-    '添加并打开'
-  );
-  if (!okAdd) return false;
-  const res = await window.api.addLibrary({ path: dirAbs });
-  if (!res || !res.ok) { toast('添加库失败：' + ((res && (res.error || res.message)) || '未知错误'), true); return false; }
+  const res = await window.api.addLibrary({ singleFile: p });
+  if (!res || !res.ok) { toast('打开失败：' + ((res && (res.error || res.message)) || '未知错误'), true); return false; }
   activeLibId = res.activeId;
   await loadLibraries();
   currentRel = null;
@@ -11518,7 +11520,7 @@ async function openExternalPath(abs) {
   autoExpandRootDirs();
   renderTree();
   const hit2 = libOfAbs(p);
-  if (!hit2) { toast('已添加库，但没定位到该文件：' + p, true); return false; }
+  if (!hit2) { toast('已建立单文件作用域，但没定位到该文件：' + p, true); return false; }
   await openFile(hit2.rel);
   return true;
 }
