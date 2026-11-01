@@ -800,13 +800,6 @@ body[data-sidebar-w='384'] { --sidebar-w: 384px; }
 }
 .type-ops-row:hover .tadd, .type-ops-row:focus-within .tadd { opacity: 1; }
 
-/* ⚲ 固定工作台绑定入口（能力 5）——常驻 #side-tools（原 #type-dock 顶部标题行「⚲ 固定工作台 · 绑定路径 + 绑定」钮
-   随 #type-dock 退役迁此）。JS 接线：#btn-type-bind → openWorkbenchBindPanel()（全仓唯一入口）。 */
-.type-bind-row { margin-top: 4px; }
-.type-bind { padding: 1px 8px; font-size: 10px; border: 1px solid var(--line);
-  background: transparent; color: var(--text-dim); border-radius: 999px; }
-.type-bind:hover, .type-bind:focus-visible { color: var(--accent); border-color: var(--accent); }
-
 /* 绑定面板 / 「更改路径」视图（同一 #modal-body 内切换） */
 .wb-panel { display: flex; flex-direction: column; gap: 8px; }
 .wb-hint { font-size: 11px; color: var(--text-dim); line-height: 1.6; }
@@ -1399,7 +1392,7 @@ body.win-maximized .win-controls:hover .tl-max::after { content: '⇲'; }
        · 1 档的 48px 侧栏宽字面（原 body.sidebar-rail #sidebar{width:48px}）→ 48px 真源迁 #activity-rail（--rail）；
        · 圆标条（#rail-dots 容器 / .rail-dots / renderRailDots / railDotTitle）→ 能力迁「文档」悬停浮层（#doc-peek）；
        · 1 档的 #type-dock 紧凑化 / 底部区竖排 / » 恢复钮（#btn-sb-restore）→ 宿主随面板隐藏，一并退役
-         （★ #type-dock 本身亦已于 v2.19 B1 整族退役，能力迁 #type-ops / #btn-type-bind）。
+         （★ #type-dock 本身亦已于 v2.19 B1 整族退役，能力迁 #type-ops；v3.7 起 #btn-type-bind 也已移除）。
    level 2 = body.sidebar-collapsed：沿用既有整收（margin-left:-264px + #sidebar-hotzone），一个字节不动。
    ⚠ 卡片列宽度 320 → 264px 的收窄与「轻卡片列」重排已由 M3-b 落地（--sidebar-w 已改 264px）。 */
 body.sidebar-rail #sidebar { display: none; }
@@ -1585,7 +1578,7 @@ body.side-tab-search #ai-res-pane { display: none; }
 /* v2.19 B1：原 v2.18 M3「T3 类型速记面板」（#type-pane，包 #type-dock）整族退役 ——
    types 档（body.side-tab-types）不再是 rail 标签（RAIL_TABS 已无该项，settings.sideTab 读到 'types' 回落 'docs'）。
    四类内容视图（diary/note/meeting/todo）升为 rail 直选标签，与 docs 同档：显 T1 内容 + 预置 view = key。
-   故此处不再有 side-tab-types 档位规则，#type-pane / #type-dock 选择器全删（能力 2–5 已迁 #type-ops / #btn-type-bind）。 */
+   故此处不再有 side-tab-types 档位规则，#type-pane / #type-dock 选择器全删（能力 2–5 已迁 #type-ops；v3.7 起 #btn-type-bind 亦移除）。 */
 
 /* ===== v2.18 T4：T4「最近」面板（#recent-pane）=====
    T4 面板与其余三档**互斥显隐**（body.side-tab-recent；非叠加，提案 §R3 L5）：

@@ -164,10 +164,10 @@ section('E. ★ 能力替身：原 5 项能力各有承接（无替代条数 = 0
   ok(/workbenchBadgeOf\(key\)/.test(codeOnly(R)) && /classList\.toggle\('wb-has'/.test(codeOnly(R)),
     'E4c ★ 能力4：徽标就地回写（paintWorkbenchInPlace：workbenchBadgeOf + .wb-has）');
   ok(/\.type-ops-row \.tc\.wb-has/.test(codeOnly(S)), 'E4b ★ 能力4：CSS 保留 .type-ops-row .tc.wb-has（有值强调）');
-  // 能力 5：⚲ 工作台绑定面板入口（常驻 #side-tools）
-  ok(/id="btn-type-bind"/.test(htmlCode(H)), 'E5 ★ 能力5：⚲ 工作台绑定钮常驻 #side-tools（index.html #btn-type-bind）');
-  ok(/el\('btn-type-bind'\)/.test(codeOnly(R)) && /openWorkbenchBindPanel\(\)/.test(codeOnly(sliceMark(R, '/* V219_B1B_BIND', 'V219_B1B_BIND_END */'))),
-    'E5b ★ 能力5：绑定钮 → openWorkbenchBindPanel()（全仓唯一入口复活）');
+  // 能力 5：⚲ 工作台绑定面板入口（v3.7 起已从 #side-tools 移除；入口改由类型操作条「更改路径」承接）
+  ok(!/id="btn-type-bind"/.test(htmlCode(H)), 'E5 ★ v3.7：⚲ 工作台绑定钮已从 #side-tools 移除（零残留）');
+  ok(!/V219_B1B_BIND_BEGIN/.test(R) && /function editTypePath\(key\)/.test(R) && /openWorkbenchBindPanel\(key\)/.test(R),
+    'E5b ★ v3.7：绑定钮接线块已移除；能力5 入口改由 editTypePath→openWorkbenchBindPanel(key) 承接（功能零丢失）');
 }
 
 /* ==========================================================================
@@ -227,9 +227,10 @@ section('Z. 有牙自证（原样 PASS / 变异 FAIL）');
   hasTeeth('E3 能力3 右键改路径',
     (src) => /editTypePath\(/.test(codeOnly(sliceMark(src, B_OPS, E_OPS))),
     R, repAll(R, 'editTypePath(key)', 'void 0'));
-  hasTeeth('E5 能力5 ⚲绑定入口',
-    (src) => /id="btn-type-bind"/.test(htmlCode(src)),
-    H, repAll(H, 'id="btn-type-bind"', 'id="btn-type-bind-x"'));
+  hasTeeth('E5 v3.7 ⚲绑定入口已移除',
+    (src) => !/id="btn-type-bind"/.test(htmlCode(src)),
+    H, repAll(H, '<div id="type-ops" class="type-ops hidden"></div>',
+      '<div id="type-ops" class="type-ops hidden"></div>\n          <button id="btn-type-bind" class="type-bind" type="button">⚲ 工作台绑定</button>'));
 }
 
 // ---------- 收尾 ----------

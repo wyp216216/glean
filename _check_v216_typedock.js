@@ -182,11 +182,15 @@ const PANEL_NAMES = ['openWorkbenchBindPanel', 'renderWorkbenchBindList', 'rende
 PANEL_NAMES.forEach((nm) => {
   ok(new RegExp('function ' + nm + '\\(').test(R), '9 ' + nm + '() 已实现');
 });
-// ★ v2.19 B1：原「顶部小标题行 .type-dock-head」退役 → 能力 5（⚲ 工作台绑定入口）迁 **#btn-type-bind 常驻 #side-tools**。
-ok(/el\('btn-type-bind'\)/.test(R) && /btnTypeBindEl\.addEventListener\('click'/.test(R),
-  "9b ★ v2.19 B1：绑定钮常驻 #side-tools（el('btn-type-bind') + click 接线；原 .type-dock-head 标题行已退役）");
-ok(/⚲ 工作台绑定/.test(H), '9c ★ v2.19 B1：绑定钮文案「⚲ 工作台绑定」（index.html）');
-ok(/title="固定工作台 · 管理四类绑定路径"/.test(H), '9d ★ v2.19 B1：绑定钮 title = 「固定工作台 · 管理四类绑定路径」');
+// ★ v3.7：⚲ 工作台绑定钮已从 #side-tools 移除（主理人拍板去掉）；能力 5 入口改由类型操作条「更改路径」承接（editTypePath→openWorkbenchBindPanel(key)），功能零丢失。
+ok(!/btn-type-bind/.test(H) && !/btnTypeBindEl/.test(R) && !/V219_B1B_BIND_BEGIN/.test(R),
+  "9b ★ v3.7：⚲ 工作台绑定钮已从 #side-tools 移除（零残留；原 .type-dock-head / #btn-type-bind 全退役）");
+ok(!/⚲ 工作台绑定/.test(H), '9c ★ v3.7：绑定钮文案已从 index.html 移除（零残留）');
+ok(!/title="固定工作台 · 管理四类绑定路径"/.test(H), '9d ★ v3.7：绑定钮 title 已从 index.html 移除（零残留）');
+// 有牙：把绑定钮复植到 index.html 末尾 → 9b 须翻红（防「删了断言却没删 DOM」的空绿；末尾追加避开共享锚）
+hasTeeth('9b ⚲绑定钮已移除（复植须翻红）',
+  (src) => !/btn-type-bind/.test(src),
+  H, H + '\n          <button id="btn-type-bind" class="type-bind" type="button">⚲ 工作台绑定</button>');
 // editTypePath 改为打开面板（不再是 askText）
 const EDIT_BODY = sliceBetween(R, 'async function editTypePath(key) {', '\n}');
 ok(EDIT_BODY.indexOf('openWorkbenchBindPanel(key)') >= 0 && EDIT_BODY.indexOf('askText(') < 0,
@@ -204,8 +208,8 @@ ok(/if \(!res\.path\) return; \/\/ 用户取消/.test(R), '9i ★ workbenchPick 
 // 失败短码 → 明确文案
 ok(/BAD_PATH: '路径不存在或不是文件夹'/.test(R) && /PATH_ESCAPE: '该路径不在允许范围内'/.test(R),
   '9j 失败短码给明确文案（BAD_PATH / PATH_ESCAPE）');
-// 面板 CSS 齐备（.type-ops-row / .type-bind / .wb-row / .wb-tree / .wb-btn 均在 B1 样式段内）
-['.type-ops-row', '.type-bind', '.wb-row', '.wb-tree', '.wb-btn', '.wb-foot'].forEach((sel) => {
+// 面板 CSS 齐备（.type-ops-row / .wb-row / .wb-tree / .wb-btn 均在 B1 样式段内；v3.7 移除死样式 .type-bind）
+['.type-ops-row', '.wb-row', '.wb-tree', '.wb-btn', '.wb-foot'].forEach((sel) => {
   ok(SEG.indexOf(sel) >= 0, '9k 面板样式 ' + sel + ' 在 v2.19 B1 样式段内');
 });
 // 有牙：把 editTypePath 改回 askText → 9e 翻红

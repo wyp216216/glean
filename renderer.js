@@ -12,7 +12,7 @@ const btnRemoveLib = el('btn-remove-lib');
 // v3.2 REQ #2：类型筛选胶囊整族退役 —— 原 `const typeChipsEl = el('type-chips')` 与 #type-chips 容器一并删除。
 //   列表视图恢复「结构视图 = 全库排列」语义；类型筛选唯一入口 = rail 类型标签（进类型视图）。
 // v2.19 B1：原 #type-dock（v2.7 R3 类型工具列）已随「类型速记」标签退役；其六件套能力迁至 #type-ops 操作条
-//   （typeOpsEl，见 renderTypeOps）+ #side-tools 内的「⚲ 工作台绑定」钮（#btn-type-bind）。
+//   （typeOpsEl，见 renderTypeOps）。v3.7：原 #side-tools 内「⚲ 工作台绑定」钮已移除，能力5 入口改由类型操作条「更改路径」承接。
 const treeEl = el('tree');
 const listEl = el('list');
 const todoPaneEl = el('todo-pane'); // v2.8 #4 待办聚合视图面板（与 #tree/#list 同级，不参与工具区折叠）
@@ -7469,7 +7469,7 @@ function applyFontSlots() {
 // ===== 阅读形式应用（02 §3）：行宽 / 栏数 / 纸张 / 模式 =====
 function resolvedContentWidth() {
   if (CONTENT_WIDTHS.includes(settings.contentWidth)) return settings.contentWidth;
-  return effectiveFontPreset().width; // null = 跟随主题预设（出厂解析值 720/640）
+  return 'full'; // v3.7：null = 跟随主题预设 → 出厂即满幅（主理人拍板行宽默认满幅；reset 同走满幅）
 }
 function applyContentWidth() {
   const w = resolvedContentWidth();
@@ -10491,7 +10491,7 @@ function renderTypeOps() {
   typeOpsEl.innerHTML = '';
   // v2.19 B1：原 #type-dock 单行六件套（图标 + 类名 + 计数 + 绑定路径 + ＋新建 + 右键改路径）就地承接 ——
   //   只渲染**当前 view** 的那一条（不再是一列四行；四类入口已升为 rail 标签）。
-  //   ★ 「⚲ 固定工作台 · 绑定路径 + 绑定」行（能力 5）不在此处 —— 它常驻 #side-tools（#btn-type-bind）。
+  //   ★ 「⚲ 固定工作台 · 绑定路径 + 绑定」行（能力 5）入口已迁类型操作条「更改路径」（renderTypeOps 内的 editTypePath）；v3.7 起 #side-tools 不再有独立绑定钮。
   const row = document.createElement('div');
   row.className = 'type-ops-row';
   row.dataset.wbKey = key; // 供 refreshWorkbench 就地回写（不重建整条，避免抖动）
@@ -10915,17 +10915,6 @@ async function editTypePath(key) {
   if (!d) return;
   await openWorkbenchBindPanel(key);
 }
-/* V219_B1B_BIND_BEGIN */
-// v2.19 B1：「⚲ 工作台绑定」钮 —— 常驻 #side-tools（能力 5 承接；原 #type-dock 顶部「绑定」钮随之退役）。
-//   全仓唯一入口 openWorkbenchBindPanel() 由此承接，不复用别的 DOM / 不新造通道。
-const btnTypeBindEl = el('btn-type-bind');
-if (btnTypeBindEl) {
-  btnTypeBindEl.addEventListener('click', (e) => {
-    e.stopPropagation(); // 防冒泡到 document 级「点空白关菜单」监听（同 btnExport 教训）
-    openWorkbenchBindPanel();
-  });
-}
-/* V219_B1B_BIND_END */
 
 // ===== 日期过滤（§14.4 点日期 → 过滤闭环）=====
 let currentDate = ''; // 'YYYY-MM-DD'；'' = 不过滤

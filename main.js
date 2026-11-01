@@ -708,7 +708,7 @@ function bootstrap() {
       readerMode: 'scroll', // scroll | paged（滚动位移式翻页）
       columns: 1, // 1 | 2（双栏，阅读区 ≥824px 才可用）
       paperCenter: null, // 纸张卡片化：null=跟随主题预设；true/false 手动覆盖
-      contentWidth: null, // 行宽：null=跟随主题预设；640 | 720 | 880 | 'full'
+      contentWidth: null, // 行宽：null=跟随主题预设→v3.7 起回退满幅（出厂即满幅）；640 | 720 | 880 | 'full'
       typewriter: false, // 打字机定位（仅编辑模式生效）
       zen: false, // 无干扰模式
       panelSections: { theme: true, font: true, reader: true, bg: true }, // 外观面板分区折叠状态

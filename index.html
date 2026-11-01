@@ -176,11 +176,6 @@
                列表视图改为「全库排列」，类型筛选的唯一入口是 rail 类型标签（进类型视图）。
                容器连同 renderTypeChips() 一并删除（不再留空壳）。 -->
           <div id="date-filter" class="date-filter hidden"></div>
-          <!-- v2.19 B1：⚲ 固定工作台绑定入口 —— 常驻 #side-tools（原 #type-dock 顶部「⚲ 固定工作台 · 绑定路径」行的
-               「绑定」钮随 #type-dock 退役迁到此处，全仓唯一入口 openWorkbenchBindPanel() 由此承接，能力零丢失）。 -->
-          <div class="type-bind-row">
-            <button id="btn-type-bind" class="type-bind" type="button" title="固定工作台 · 管理四类绑定路径">⚲ 工作台绑定</button>
-          </div>
         </div>
         <!-- v2.19 B1：类型操作条 —— view ∈ {diary,note,meeting,todo} 时显示（JS 收口，其余档 hidden）。
              承接原 #type-dock 单行的「图标 + 类名 + 计数徽标 + 绑定路径 + ＋新建 + 右键改路径」六件套
