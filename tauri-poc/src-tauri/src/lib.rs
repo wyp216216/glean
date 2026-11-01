@@ -1,9 +1,49 @@
 mod commands;
 
+use std::sync::Mutex;
+use tauri::Emitter;
+use tauri::Manager;
+use tauri_plugin_single_instance::init as single_instance_init;
+
+// v3.8：双击 .md 打开 —— 首启 argv / 已运行实例 argv 解析出的「待打开文件」暂存于此，
+//   前端就绪后 take_pending_open() 拉取（首启场景：setup 阶段 emit 可能丢，靠拉取兜底）；
+//   已运行实例场景由 single-instance 回调 emit("open-md") 即时推给前端（前端必已就绪）。
+struct AppState {
+    pending_open: Mutex<Option<String>>,
+}
+
+// 从 argv 里挑出第一个 .md/.markdown/.txt 路径（跳过 exe 自身——它不以这些后缀结尾）。
+fn parse_open_arg<I: Iterator<Item = String>>(mut args: I) -> Option<String> {
+    args.find(|a| {
+        let l = a.to_lowercase();
+        l.ends_with(".md") || l.ends_with(".markdown") || l.ends_with(".txt")
+    })
+}
+
+#[tauri::command]
+fn take_pending_open(state: tauri::State<AppState>) -> Option<String> {
+    state.pending_open.lock().unwrap().take()
+}
+
 pub fn run() {
+    // 首启携带的外部文件（双击 .md / 打开方式 / 拖到 exe 上）：先暂存，前端 ready 后拉取。
+    let boot_pending = parse_open_arg(std::env::args());
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(single_instance_init(|app, argv, _cwd| {
+            // 后续实例（应用已运行，用户又双击/拖入一个 .md）被拦截 → 转发给已运行实例。
+            if let Some(p) = parse_open_arg(argv.into_iter()) {
+                let state = app.state::<AppState>();
+                *state.pending_open.lock().unwrap() = Some(p.clone());
+                if let Some(win) = app.get_webview_window("main") {
+                    let _ = win.emit("open-md", p.clone());
+                    let _ = win.show();
+                    let _ = win.set_focus();
+                }
+            }
+        }))
+        .manage(AppState { pending_open: Mutex::new(boot_pending) })
         .invoke_handler(tauri::generate_handler![
             // 设置 / 诊断
             commands::settings_get,
@@ -119,6 +159,7 @@ pub fn run() {
             commands::cards_rel_remove,
             commands::cards_import_scan,
             commands::cards_layout,
+            take_pending_open,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Glean Tauri PoC");

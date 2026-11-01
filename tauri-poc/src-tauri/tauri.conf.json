@@ -39,6 +39,14 @@
       "icons/icon.ico",
       "icons/icon.png"
     ],
-    "shortDescription": "Glean 拾穗"
+    "shortDescription": "Glean 拾穗",
+    "fileAssociations": [
+      {
+        "ext": ["md", "markdown"],
+        "name": "Glean 文档",
+        "description": "Glean 拾穗 Markdown 文档",
+        "role": "Editor"
+      }
+    ]
   }
 }

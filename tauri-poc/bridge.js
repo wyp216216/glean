@@ -184,6 +184,25 @@
     return {
       get: function (_t, prop) {
         var name = String(prop);
+        // v3.8：双击 .md 打开（Tauri 侧唯一入口）。Electron 侧由 preload 的 onOpenPath 提供，此处仅 Tauri。
+        //   实现：① 监听主进程 single-instance 回调 emit 的 "open-md"（已运行实例双击新文件，前端必已就绪）；
+        //        ② 首启时前端就绪后主动 take_pending_open() 拉取（setup 阶段前端可能未 ready，事件会丢，靠拉取兜底）。
+        if (name === 'onOpenPath') {
+          return function (cb) {
+            if (!cb || typeof cb !== 'function') return;
+            if (TAURI && TAURI.event && typeof TAURI.event.listen === 'function') {
+              TAURI.event.listen('open-md', function (e) {
+                var p = e && e.payload;
+                if (p) cb(p);
+              });
+              if (invoke) {
+                invoke('take_pending_open', { args: [] }).then(function (p) {
+                  if (p) cb(p);
+                }).catch(function () {});
+              }
+            }
+          };
+        }
         return function () {
           var args = Array.prototype.slice.call(arguments);
           var cmd = REAL[name];
