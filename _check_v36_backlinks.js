@@ -68,7 +68,7 @@ section('§3 main.js 挂载链');
 ok(/function linksCtx\(\)/.test(main), 'linksCtx() 依赖注入已定义');
 ok(/require\('\.\/links\/index'\)\.register\(ipcMain, linksCtx\(\)\)/.test(main),
   'links/index.js register 接线存在');
-ok(/links 模块已挂载（1 通道：links:backlinks）/.test(main), 'diag 串「1 通道」与 MODS 表同源');
+ok(/links 模块已挂载（2 通道：links:backlinks \/ links:graph）/.test(main), 'diag 串「2 通道」与 MODS 表同源（v3.7 F1 links:graph 扩容，扩容不是退役）');
 ok(/links 模块挂载失败/.test(main), '挂载失败只降级（不阻塞主链路）');
 
 section('§4 preload 暴露');

@@ -107,6 +107,9 @@ const MODS = [
   // ★ v3.6 R3 纳入：backup（定时全库备份，3 通道 now / list / openDir）。竞品对标 Joplin/思源备份恢复。
   //   启动脚本 _launch_check300.sh 里没有 backup 的 chk（不伪造）→ 见 NOT_IN_LAUNCH。
   ['backup', 'backup/index.js'],
+  // ★ v3.7 F2 纳入：writeTrend（写作产出趋势，1 通道 daily）。竞品分析 G7；新模块一律进本表。
+  //   启动脚本 _launch_check300.sh 里没有 writeTrend 的 chk（不伪造）→ 见 NOT_IN_LAUNCH。
+  ['writeTrend', 'writeTrend/index.js'],
 ];
 
 // —— 启动脚本（_launch_check300.sh）本就不含 chk 的模块：§B 的独立证据链不覆盖它们 ——
@@ -114,7 +117,7 @@ const MODS = [
 //   但「白名单跳过了却其实已经补了 chk」也要红 —— 否则是「该查却跳过」。
 // ★ office 同理（批 8d 纳入）：`_launch_check300.sh` 里本来就没有 office 的 chk，
 //   按既有判据走反向钉，**不伪造**一条 chk 出来。
-const NOT_IN_LAUNCH = ['desktop-bubble', 'novel', 'office', 'storyboard', 'scene', 'tasks', 'links', 'backup'];
+const NOT_IN_LAUNCH = ['desktop-bubble', 'novel', 'office', 'storyboard', 'scene', 'tasks', 'links', 'backup', 'writeTrend'];
 
 const MAIN = readSrc('main.js');
 const LAUNCH = readSrc('_launch_check300.sh');

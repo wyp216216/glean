@@ -3300,15 +3300,27 @@ function bootstrap() {
       diag('history 模块挂载失败（历史版本不可用）: ' + (err && err.message));
     }
 
-    // ---------- v3.6 R1：反向链接（links/ 模块，1 通道）----------
-    // [[wiki]] 双链补全的「进」向：谁引用了我（竞品对标 Obsidian 反链）。
-    // 1 条通道（links:backlinks）全在本模块内 register → main.js handle 计数不变。
-    // 挂载失败只降级（反链不可用），绝不阻塞窗口创建与任何文件读写。
+    // ---------- v3.6 R1 + v3.7 F1：links（反向链接 + 全库图谱，2 通道）----------
+    // [[wiki]] 双链补全的「进」向：谁引用了我（竞品对标 Obsidian 反链）；
+    // v3.7 追加 links:graph（全库图数据，供关系图面板「全库」视图，复用同一套解析与 mtime 缓存）。
+    // 2 条通道（links:backlinks / links:graph）全在本模块内 register → main.js handle 计数不变。
+    // 挂载失败只降级（反链/全库图谱不可用），绝不阻塞窗口创建与任何文件读写。
     try {
       require('./links/index').register(ipcMain, linksCtx());
-      diag('links 模块已挂载（1 通道：links:backlinks）');
+      diag('links 模块已挂载（2 通道：links:backlinks / links:graph）');
     } catch (err) {
       diag('links 模块挂载失败（反向链接不可用）: ' + (err && err.message));
+    }
+
+    // ---------- v3.7 F2：写作产出趋势（writeTrend/ 模块，1 通道）----------
+    // 全库「产出随时间」活跃度视图（竞品分析 G7）：文件侧 mtime 口径，不碰 SQLite 落库层。
+    // 1 条通道（writeTrend:daily）全在本模块内 register → main.js handle 计数不变。
+    // 挂载失败只降级（趋势面板不可用），绝不阻塞窗口创建与任何文件读写。
+    try {
+      require('./writeTrend/index').register(ipcMain, linksCtx());
+      diag('writeTrend 模块已挂载（1 通道：writeTrend:daily）');
+    } catch (err) {
+      diag('writeTrend 模块挂载失败（写作趋势不可用）: ' + (err && err.message));
     }
 
     // ---------- v3.6 R3：每日定时全库备份（backup/ 模块，3 通道 + 调度）----------

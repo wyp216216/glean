@@ -120,7 +120,7 @@ section('C. 通道装配：三条桥 + main.js 句柄计数不动');
     && /templateDelete: \(args\) => ipcRenderer\.invoke\('templates:user:delete', args\),/.test(PRE)
     && /templateOpenDir: \(\) => ipcRenderer\.invoke\('templates:user:openDir'\),/.test(PRE),
     'C7 ★★ preload 三条桥逐条显式暴露（无通用转发）');
-  ok(countOf(PRE, 'ipcRenderer.invoke') === 171,
+  ok(countOf(PRE, 'ipcRenderer.invoke') === 173,
     'C8 preload invoke 计数 164（147 + tasks:defer + 摘录批 10 条 + 计划批 5 条；v3.5 需求批）', 'n=' + countOf(PRE, 'ipcRenderer.invoke'));
   // 通道名左右必须逐字对上（主进程 ↔ preload）——写错一个字运行时才炸
   for (const ch of ['templates:user:save', 'templates:user:delete', 'templates:user:openDir']) {

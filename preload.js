@@ -24,6 +24,12 @@ contextBridge.exposeInMainWorld('api', {
   // v3.6 R1：反向链接 —— { libraryId, rel } → { items: [{ from, fromName, snippet, line }] }，
   //   大纲浮层 #toc-panel 底部反链区段消费；主进程侧复用搜索的 mtime 缓存。
   backlinks: (args) => ipcRenderer.invoke('links:backlinks', args),
+  // v3.7 F1：全库图谱 —— { libraryId } → { nodes, edges, truncated }，
+  //   关系图面板「全库」视图消费；与 backlinks 同一套解析规则与 mtime 缓存。
+  linksGraph: (args) => ipcRenderer.invoke('links:graph', args),
+  // v3.7 F2：写作产出趋势 —— { libraryId, days } → { ok, code, data: { days, totals, streak } }，
+  //   命令面板「写作产出趋势」弹窗消费；文件侧 mtime 口径（G7）。
+  writeTrendDaily: (args) => ipcRenderer.invoke('writeTrend:daily', args),
   // v3.6 R3：定时全库备份 —— now 手动备份 / list 各库最近备份时间 / openDir 打开备份文件夹
   backupNow: (args) => ipcRenderer.invoke('backup:now', args),
   backupList: () => ipcRenderer.invoke('backup:list'),

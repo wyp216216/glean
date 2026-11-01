@@ -175,7 +175,7 @@ section('F. 零新通道 + 有牙自证');
   const hCount = (MAIN.match(/ipcMain\.handle\(/g) || []).length;
   ok(hCount === 36, 'F1 ★ main.js ipcMain.handle 仍为 36（v3.5.1 零新增通道）', 'n=' + hCount);
   const iCount = (PRE.match(/ipcRenderer\.invoke\(/g) || []).length;
-  ok(iCount === 170, 'F2 preload ipcRenderer.invoke 仍为 170（onOpenPath 走 .on；v3.6 +4：backlinks/backup×3）', 'n=' + iCount);
+  ok(iCount === 172, 'F2 preload ipcRenderer.invoke 仍为 172（onOpenPath 走 .on；v3.6 +4：backlinks/backup×3；v3.7 +2：linksGraph/writeTrendDaily）', 'n=' + iCount);
   ok((PRE.match(/ipcRenderer\.on\('app:open-path'/g) || []).length === 1,
     'F3 app:open-path 只有一个入向监听（不重复挂、不漏挂）');
 

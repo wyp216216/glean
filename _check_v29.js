@@ -1302,6 +1302,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const D1 = statsAgg.addDays(T, -1);
   const D2 = statsAgg.addDays(T, -2);
   const D3 = statsAgg.addDays(T, -3);
+  // [v3.7 边界修正 2026-11-01] 「本月」断言此前写死 T/D1/D2 同月 —— 月初（如 11-01）D2 落上月即红
+  //   （当日实测：monthDocs 期望 3 实得 2）。期望值改由同一月份归属口径现算（断言强度不变：
+  //   仍逐篇核对「本月」该计入几篇），跨月边界两边一致才绿。
+  const inMonthOfT = (d) => (String(d).slice(0, 7) === T.slice(0, 7) ? 1 : 0);
+  const monthDiaryDocs = inMonthOfT(T) + inMonthOfT(D1) + inMonthOfT(D2);
+  const monthMeetingDocs = inMonthOfT(T) + inMonthOfT(D2); // 会议两场：T 评审 + D2 周会
 
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'v29p1-'));
   const udPath = path.join(tmpRoot, 'userData');
@@ -1429,7 +1435,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   ok(Array.isArray(ovDiary.summaries) && ovDiary.summaries.length >= 4, 'diary summaries 4+ 项', ovDiary.summaries.map((s) => s.key).join(','));
   ok(ovDiary.summaries.find((s) => s.key === 'streakDays').value === 3, 'diary 连续记录 = 3 天（D1/D2/T 连成一片）',
     JSON.stringify(ovDiary.summaries.find((s) => s.key === 'streakDays')));
-  ok(ovDiary.summaries.find((s) => s.key === 'monthDocs').value === 3, 'diary 本月篇数 = 3');
+  ok(ovDiary.summaries.find((s) => s.key === 'monthDocs').value === monthDiaryDocs, 'diary 本月篇数 = ' + monthDiaryDocs + '（T/D1/D2 中落在本月 ' + monthDiaryDocs + ' 篇）');
   ok(ovDiary.charts.dailyWords && Array.isArray(ovDiary.charts.dailyWords.xAxis), 'diary.charts.dailyWords 轴/系列齐备');
   ok(ovDiary.charts.weeklyDocs && /^20\d\d-W\d\d$/.test(ovDiary.charts.weeklyDocs.xAxis[0] || ''), 'weeklyDocs 用 ISO 周轴');
   ok(ovDiary.charts.heatmap && ovDiary.charts.heatmap.series[0].data.length === 26 * 7, 'heatmap 26×7=182 格');
@@ -1453,7 +1459,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   const ovMeet = await call('stats:overview', { libraryId: 'lib-t', type: 'meeting' });
   ok(ovMeet.ok === true && ovMeet.type === 'meeting'
-    && ovMeet.summaries.find((s) => s.key === 'monthMeetings').value === 2, 'meeting 本月会议 = 2');
+    && ovMeet.summaries.find((s) => s.key === 'monthMeetings').value === monthMeetingDocs, 'meeting 本月会议 = ' + monthMeetingDocs + '（2 场都在 D2，跨月边界感知）');
   const closure = ovMeet.summaries.find((s) => s.key === 'closureRate').value;
   ok(typeof closure === 'number' && Math.abs(closure - 0.25) < 1e-9, '闭环率 = 1/4（分母只算待办小节内 checkbox）', String(closure));
   ok(ovMeet.summaries.find((s) => s.key === 'openTodos').value === 3, '未闭环待办 = 3');

@@ -3509,6 +3509,64 @@ async function openRecallStats() {
 }
 /* V354_RECALL_STATS_END */
 
+// ===== v3.7 F2（G7）：写作产出趋势 —— 全库「产出随时间」活跃度视图 =====
+// 纪律：与「忆 · 复习统计」同族 —— 只读弹窗，不写任何状态；数据全走主进程 writeTrend:daily
+//   （文件侧 mtime 口径，novel 正文等未落库文档也覆盖）；样式复用 .rs-kpis / .rs-kpi（零新 CSS）。
+// 口径（诚实声明，面板内注明）：「活跃」= 当日 mtime 有变化的库内 md；不是历史字数增量
+//   （无快照历史的旧文档算不出，不编造数据）。
+function writeTrendKpiRow(totals, streak) {
+  const kpis = document.createElement('div');
+  kpis.className = 'rs-kpis';
+  const kpi = (n, l) => {
+    const c = document.createElement('div'); c.className = 'rs-kpi';
+    const nn = document.createElement('div'); nn.className = 'n'; nn.textContent = String(n);
+    const ll = document.createElement('div'); ll.className = 'l'; ll.textContent = l;
+    c.appendChild(nn); c.appendChild(ll); return c;
+  };
+  const wan = (w) => (w >= 10000 ? (w / 10000).toFixed(1) + ' 万' : String(w));
+  kpis.appendChild(kpi(totals.docs, '全库文档'));
+  kpis.appendChild(kpi(wan(totals.words), '全库字数(当前)'));
+  kpis.appendChild(kpi(streak.current, '连续写作(天)'));
+  kpis.appendChild(kpi(streak.longest, '最长连续(天)'));
+  return kpis;
+}
+async function openWriteTrend() {
+  let data = { days: [], totals: { docs: 0, words: 0, skipped: 0 }, streak: { current: 0, longest: 0 } };
+  try {
+    const r = await window.api.writeTrendDaily({ libraryId: activeLibId, days: 90 });
+    if (r && r.ok && r.data) data = r.data;
+  } catch (_) { /* 取数失败走空态，不打扰 */ }
+  const wrap = document.createElement('div');
+  wrap.className = 'recall-wrap';
+  wrap.appendChild(writeTrendKpiRow(data.totals || { docs: 0, words: 0 }, data.streak || { current: 0, longest: 0 }));
+  // 近 90 天柱状图（与总览页同族：主进程算好序列，渲染层只呈现）
+  const ttl = document.createElement('div'); ttl.className = 'ttl'; ttl.style.margin = '10px 0 4px';
+  ttl.textContent = '近 90 天每日改动文档数';
+  wrap.appendChild(ttl);
+  const chartBox = document.createElement('div');
+  chartBox.style.cssText = 'width:100%;height:240px;';
+  wrap.appendChild(chartBox);
+  const hint = document.createElement('div'); hint.className = 'rs-hint';
+  hint.textContent = '口径：当日文件有改动（mtime）即计 1 篇；字数为全库当前值（>2MB 的大文件'
+    + ((data.totals && data.totals.skipped) ? '有 ' + data.totals.skipped + ' 个' : '')
+    + '只计活跃不计字数）。历史字数增量需版本快照支撑，暂不编造。';
+  wrap.appendChild(hint);
+  openModal({ title: '写作产出趋势', message: '', body: wrap, size: 'l', hideOk: true, cancelText: '关闭' });
+  try {
+    const chart = window.echarts.init(chartBox, null, { renderer: 'canvas' });
+    const ds = (data.days || []);
+    chart.setOption({
+      animation: false,
+      grid: { left: 34, right: 12, top: 14, bottom: 22 },
+      tooltip: { trigger: 'axis', confine: true },
+      xAxis: { type: 'category', data: ds.map((x) => x.date.slice(5)), axisLabel: { fontSize: 10 } },
+      yAxis: { type: 'value', minInterval: 1, axisLabel: { fontSize: 10 } },
+      series: [{ type: 'bar', data: ds.map((x) => x.docs), name: '改动文档数', barMaxWidth: 8 }],
+    }, true);
+  } catch (_) { /* 图表渲染失败不阻塞弹窗（汇总卡仍有数据） */ }
+}
+/* V37_WRITETREND_END */
+
 // —— #25 一键插入当前文档（引用格式）——
 function insertExcerptToDoc(it) {
   if (!isWritable() || !currentRel) { toast('先打开一篇可编辑的文档', true); return; }
@@ -4334,6 +4392,126 @@ const REL_LAYER_ORDER = ['labeled', 'strong', 'weak'];
 let relState = { nodes: [], links: [], visibility: { weak: false, strong: true, labeled: true } };
 let relChart = null;
 let relLoading = false;
+// v3.7 F1（G4）：全库图谱 —— relScope 'novel' = 设定子树（默认，基线行为不变）；'lib' = 全库文档。
+//   全库数据走 links:graph（与反链同一套解析/缓存），relLibData 做会话内缓存（切回来不重取）。
+let relScope = 'novel';
+let relLibData = null;
+
+/** v3.7 F1：视图切换（设定子树 / 全库）——两档分段按钮，复用 .rel-act 样式族 */
+function appendRelScopeToggle(bar, mk) {
+  const scopes = [['novel', '设定子树'], ['lib', '全库']];
+  for (const pair of scopes) {
+    const b = mk('button', 'rel-act' + (relScope === pair[0] ? ' on' : ''), pair[1]);
+    b.type = 'button';
+    b.title = pair[0] === 'novel'
+      ? '只画「设定/」子树的卡（原有行为）'
+      : '画全库文档的 [[双链]] 网络（解析规则与反向链接同一套）';
+    b.addEventListener('click', () => {
+      if (relScope !== pair[0]) { relScope = pair[0]; renderRelations(); }
+    });
+    bar.appendChild(b);
+  }
+}
+
+/** v3.7 F1：全库图谱视图 —— 节点=有边的文档（大小=度数），边=解析成功的双链；点节点打开文档 */
+function relLibOption(d) {
+  const maxDeg = d.nodes.reduce((m, n) => Math.max(m, n.degree || 0), 1);
+  return {
+    animation: false,
+    tooltip: {
+      show: true,
+      confine: true,
+      formatter: (p) => {
+        if (!p || p.dataType !== 'node') return '';
+        const it = p.data || {};
+        return it.name + '　入 ' + (it.inDegree || 0) + ' / 出 ' + (it.outDegree || 0);
+      },
+    },
+    series: [{
+      type: 'graph',
+      layout: 'force',
+      roam: true,
+      force: { repulsion: 220, edgeLength: 90, gravity: 0.08 },
+      // ★ edges 的 from/to 是 rel；echarts 以 name 为唯一键 → 经 relToName 映射后再喂
+      data: d.nodes.map((n) => ({
+        name: n.name,
+        rel: n.rel,
+        inDegree: n.inDegree,
+        outDegree: n.outDegree,
+        symbolSize: 12 + 18 * Math.sqrt((n.degree || 0) / (maxDeg || 1)),
+      })),
+      links: (d.edges || []).map((e) => {
+        const from = d.nodes.filter((n) => n.rel === e.from)[0];
+        const to = d.nodes.filter((n) => n.rel === e.to)[0];
+        if (!from || !to) return null;
+        return {
+          source: from.name, target: to.name,
+          lineStyle: { color: '#9aa4b2', width: 1, opacity: 0.55, curveness: 0.08 },
+        };
+      }).filter(Boolean),
+      label: { show: true, position: 'right', fontSize: 12 },
+      edgeSymbol: ['none', 'arrow'],
+      edgeSymbolSize: 6,
+      lineStyle: { color: '#9aa4b2', opacity: 0.6 },
+      emphasis: { focus: 'adjacency', lineStyle: { width: 2 } },
+    }],
+  };
+}
+
+/** v3.7 F1：全库图谱渲染路径（与 renderRelations 同一外壳：bar + canvas + 空态/上限提示） */
+async function renderLibRelations() {
+  if (!relPaneEl) return;
+  const mk = (tag, cls, text) => {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  };
+  relPaneEl.textContent = '';
+  const bar = mk('div', 'rel-bar');
+  appendRelScopeToggle(bar, mk);
+  const btnReload = mk('button', 'rel-act', '刷新');
+  btnReload.type = 'button';
+  btnReload.title = '重取全库图数据（改了双链之后用）';
+  btnReload.addEventListener('click', () => { relLibData = null; renderRelations(); });
+  bar.appendChild(btnReload);
+  relPaneEl.appendChild(bar);
+
+  if (!relLibData) {
+    let d = null;
+    try {
+      const r = await window.api.linksGraph({ libraryId: activeLibId });
+      if (r && r.data) d = r.data;
+      else if (r && Array.isArray(r.nodes)) d = r;
+    } catch (_) { d = null; }
+    relLibData = d || { nodes: [], edges: [], truncated: false };
+  }
+  const d = relLibData;
+  if (!d.nodes.length) {
+    relPaneEl.appendChild(mk('div', 'rel-empty',
+      '全库还没有 [[双链]]。在任意文档里写 [[另一个文档名]]，这里就会把整个库连成网（孤立文档不入图）。'));
+    return;
+  }
+  if (d.truncated) {
+    relPaneEl.appendChild(mk('div', 'rel-hint', '库内链接过多，只画联系最密的前 300 篇；要看更聚焦的网，换更小的库。'));
+  }
+  const box = mk('div', 'rel-canvas');
+  box.id = 'rel-canvas';
+  relPaneEl.appendChild(box);
+  relPaneEl.appendChild(mk('div', 'rel-hint', '节点大小 = 入+出（度数）；点节点 → 打开文档；拖拽/滚轮可平移缩放。'));
+  try {
+    if (relChart) { try { relChart.dispose(); } catch (_) { } relChart = null; }
+    relChart = window.echarts.init(box, null, { renderer: 'canvas' });
+    relChart.setOption(relLibOption(d), true);
+    relChart.on('click', (p) => {
+      if (!p || p.dataType !== 'node') return;
+      const rel = (p.data || {}).rel;
+      if (rel) openFile(rel);
+    });
+  } catch (e) {
+    relPaneEl.appendChild(mk('div', 'rel-empty', '全库图谱渲染失败：' + ((e && e.message) || e)));
+  }
+}
 
 /** 扫库 → 切片（既有 splitCards，唯一解析器）→ 卡清单（带 bodyLine，供行号换算） */
 function relationCardsOf(sources) {
@@ -4446,9 +4624,10 @@ function relOption() {
   };
 }
 
-/** 关系图视图（六步之 ⑥） */
+/** 关系图视图（六步之 ⑥；v3.7 F1 起 'lib' 档分流到全库图谱 renderLibRelations） */
 async function renderRelations() {
   if (!relPaneEl) return;
+  if (relScope === 'lib') { await renderLibRelations(); return; }
   await loadRelations();
   relPaneEl.textContent = '';
 
@@ -4459,6 +4638,7 @@ async function renderRelations() {
     return n;
   };
   const bar = mk('div', 'rel-bar');
+  appendRelScopeToggle(bar, mk);
   const counts = { weak: 0, strong: 0, labeled: 0 };
   for (const l of relState.links) if (counts[l.layer] != null) counts[l.layer]++;
   bar.appendChild(mk('span', 'rel-tip',
@@ -12224,6 +12404,8 @@ const CMD_ITEMS = [
   { id: 'recall',       group: '视图', label: '忆 · 摘录主动回忆',   hint: '',             alias: '忆 回顾 复习 回忆 recall review 摘录 记忆',  run: () => openRecallSession() },
   // v3.5.4：忆的复习统计面板（读取 recallState，只读不写，与复习引擎共用数据）
   { id: 'recallStats',  group: '视图', label: '忆 · 复习统计',       hint: '',             alias: '忆 复习 统计 打卡 掌握 热力 recall stats 进度',  run: () => openRecallStats() },
+  // v3.7 F2（G7）：写作产出趋势（全库 mtime 活跃度 + 连续写作天数）
+  { id: 'writeTrend',   group: '视图', label: '写作产出趋势',       hint: '',             alias: '写作 产出 趋势 活跃 字数 连续 打卡 writetrend trend',  run: () => openWriteTrend() },
   // v3.7 P1-3 分享增强（第一刀）：复制摘录卡分享文案（当前文档，选中则只取选区）
   { id: 'share-card',  group: '工具', label: '复制摘录卡（分享文案）', hint: '', alias: '分享 摘录卡 卡片 复制 文案 引用 share card copy quote',  run: () => copyShareCard() },
   // v3.8 第二刀：长图导出 + 图片剪贴板 + 随机漫步（对标 flomo 随机漫步 / 微信读书 笔记导出图片）
