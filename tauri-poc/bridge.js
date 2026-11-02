@@ -19,6 +19,35 @@
   var TAURI = window.__TAURI__;
   var invoke = TAURI && TAURI.core ? TAURI.core.invoke : null;
 
+  // v3.8.3 P1-1 GUI：精选文库一键导入 —— Tauri 侧清单（与 samples/ 文件名逐字一致；均为公版古典名篇，规避版权）
+  var SAMPLE_NAMES = ['蒹葭', '山居秋暝', '春江花月夜', '念奴娇过洞庭', '前赤壁赋', '饮酒其五', '岳阳楼记', '爱莲说'];
+  // Tauri 侧纯前端实现：复用既有 readFile / writeFile 通道（Rust 已实装），零新增 Rust command。
+  //   ① 先 readFile 判存在 → 已存在则跳过（幂等，绝不覆盖用户已改写内容）；
+  //   ② fetch 内置 samples（前端随包，frontend/samples，CSP connect-src 'self' 允许同源 fetch）；
+  //   ③ writeFile 写进当前库（safe_join 越库防护）。
+  function importSamplesClient() {
+    var copied = [], skipped = [], failed = [];
+    return SAMPLE_NAMES.reduce(function (chain, n) {
+      return chain.then(function () {
+        return window.api.readFile(n + '.md').then(function (ex) {
+          if (ex && ex.ok) { skipped.push(n + '(已存在)'); return; }
+          return fetch('samples/' + encodeURIComponent(n) + '.md').then(function (r) {
+            if (!r.ok) { skipped.push(n + '(缺失)'); return; }
+            return r.text().then(function (text) {
+              return window.api.writeFile(n + '.md', text).then(function (res) {
+                if (res && res.ok) copied.push(n);
+                else if (res && res.error === 'MTIME_CHANGED') skipped.push(n + '(冲突)');
+                else skipped.push(n + '(跳过)');
+              });
+            });
+          });
+        }).catch(function () { failed.push(n); });
+      });
+    }, Promise.resolve()).then(function () {
+      return { ok: true, copied: copied, skipped: skipped, failed: failed, total: SAMPLE_NAMES.length, requested: 'all' };
+    });
+  }
+
   // preload 方法名 -> tauri command 名（与 src-tauri/src/commands.rs / lib.rs 一一对应）
   var REAL = {
     // 设置 / 诊断
@@ -202,6 +231,10 @@
               }
             }
           };
+        }
+        // v3.8.3 P1-1 GUI：精选文库一键导入（Tauri 侧唯一入口，纯前端 fetch + 既有 writeFile 通道）
+        if (name === 'importSample') {
+          return function () { return importSamplesClient(); };
         }
         return function () {
           var args = Array.prototype.slice.call(arguments);

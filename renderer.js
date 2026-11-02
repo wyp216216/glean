@@ -11037,6 +11037,17 @@ function renderList(silent) {
       //    currentType 是合法引用（note/meeting/diary/todo 类型视图仍靠它），只删 kw。
       : (currentType ? '没有匹配的文档' : '暂无文档');
     listEl.appendChild(tip);
+    // v3.8.3 P1-1 GUI：冷启动空库首因体验 —— 库为空时给出一个明确的「一键导入精选文库」CTA（对标 Cubox 精选 / 西窗烛文库）
+    if (!currentDate && !currentType) {
+      const cta = document.createElement('button');
+      cta.type = 'button';
+      cta.id = 'import-sample-cta';
+      cta.className = 'empty-cta';
+      cta.textContent = '📚 一键导入精选文库（8 篇公版古典名篇）';
+      cta.title = '把内置的古典名篇复制进当前库，开箱即有内容可读';
+      cta.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); doImportSample(); });
+      listEl.appendChild(cta);
+    }
     return;
   }
   // v2.9 P3（§E4）：侧栏主体「分组维度」按视图分流——
@@ -12410,6 +12421,8 @@ const CMD_ITEMS = [
   { id: 'share-card-copy-img', group: '工具', label: '复制摘录卡图片', hint: '', alias: '分享 摘录卡 图片 复制 剪贴板 copy image clipboard',  run: () => copyShareCardImage() },
   { id: 'random-walk', group: '视图', label: '随机漫步 · 不期而遇', hint: '', alias: '随机 漫步 漫游 不期而遇 random walk shuffle serendipity',  run: () => randomWalk() },
   { id: 'onboarding',  group: '视图', label: '引导 · 重新查看',     hint: '',             alias: '引导 新手 入门 教程 介绍 onboarding guide 引导动画 首次 帮助',  run: () => openOnboarding(true) },
+  // v3.8.3 P1-1 GUI：精选文库一键导入（冷启动空库首因体验；对标 Cubox 精选 / 西窗烛文库；Tauri 走 bridge 前端 fetch+writeFile，Electron 走主进程 node importSample）
+  { id: 'import-sample', group: '文件', label: '导入精选文库（古典名篇）', hint: '', alias: '导入 精选 文库 古典 名篇 示例 sample 冷启动 开箱 公版 一键', run: () => doImportSample() },
   // v3.0 批 6b（T-18）：关系图入口。视图没有入口 = 建了没人能打开（与批 6a 的 outline/cardwall 同口径）
   { id: 'view-rel',     group: '视图', label: '关系图',             hint: '',             alias: '关系图 人物关系 图谱 relations graph',  run: () => flushThenView('rel') },
   // v3.0 批 6c（T-20）：写作台入口（同上：视图没有入口 = 建了没人能打开）
@@ -12442,6 +12455,24 @@ const CMD_ITEMS = [
   { id: 'sync-settings', group: '工具', label: '设置…',   hint: '', alias: '设置 同步 图床 AI 云端 云 账号 sync settings config', run: () => { openSyncSettings(); } },
   { id: 'git',           group: '工具', label: '库内 Git 提交 / 推送', hint: '', alias: 'git 提交 推送 版本 commit push',        run: () => { toggleGitPanel(null); } },
 ];
+
+// v3.8.3 P1-1 GUI：精选文库一键导入（命令面板 / 空库 CTA 共用入口）
+//   Tauri：window.api.importSample → bridge.js 前端 fetch('samples/...') + 既有 writeFile（越库防护 + 幂等）
+//   Electron：window.api.importSample → preload → 主进程 glean:importSample → node tools/glean-tools.importSample
+//   两者都复用同一套「已存在则跳过、绝不覆盖用户已改写内容」的语义（与 CLI glean import --sample 同源）。
+function doImportSample() {
+  if (typeof window.api.importSample !== 'function') { toast('当前版本不支持导入精选文库', true); return; }
+  toast('正在导入精选文库…');
+  window.api.importSample().then(function (r) {
+    if (!r || r.ok === false) { toast('导入失败：' + ((r && r.error) || '未知错误'), true); return; }
+    const c = (r.copied || []).length, s = (r.skipped || []).length, f = (r.failed || []).length;
+    let msg = '精选文库导入完成：新增 ' + c + ' 篇';
+    if (s) msg += '，已存在跳过 ' + s + ' 篇';
+    if (f) msg += '，失败 ' + f + ' 篇';
+    toast(msg);
+    if (typeof refresh === 'function') refresh();
+  }).catch(function (e) { toast('导入出错：' + ((e && e.message) || e), true); });
+}
 
 // v2.16 M4-4：承接被删的「插入 ▾」——把 MD_SYNTAX 全部项生成为命令面板「插入」分组条目。
 //   MD_SYNTAX 是唯一数据源（★ 禁止把 insert / tk 字面值抄进 CMD_ITEMS，防双真源）。
