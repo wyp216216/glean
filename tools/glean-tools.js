@@ -775,7 +775,54 @@ function createGleanTools({ activeLib, settings, diag }) {
   // walk / absOf / textResult 留在闭包内，不外露
   // v3.0 批 9c：getCard 外露 —— 门禁要「真读盘取卡 vs 渲染层沙箱取卡」两侧各编译一次逐字节对表
   // v3.4 REQ#2：createFolder 外露（仅供 ai/index.js 注册 GUI 工具，不进 MCP toolDefs）
-  return { toolDefs, callTool, listDocs, readDoc, searchDocs, resolveDoc, diaryEntries, ensureDiary, todayISO, findStoryboardCard, getCard, createFolder, importSample };
+  // v3.8.7 P1-2 Phase1：本地「相关摘录」推荐引擎（对标 Cubox「相关内容」/ Readwise「similar highlights」）
+  //   纯前端/纯本地可跑：基于词重叠（CJK 二元组 + 拉丁词）的 Jaccard 相似度，零外部依赖、零上传。
+  function tokenizeZh(text) {
+    const toks = [];
+    const cjk = String(text == null ? '' : text).match(/[一-鿿]{2,}/g) || [];
+    cjk.forEach(function (w) { for (let i = 0; i < w.length - 1; i++) toks.push(w.slice(i, i + 2)); });
+    const latin = String(text == null ? '' : text).toLowerCase().match(/[a-z0-9]{2,}/g) || [];
+    latin.forEach(function (w) { toks.push(w); });
+    return toks;
+  }
+  function relatedExcerpts(rel, opts) {
+    opts = opts || {};
+    const topN = opts.topN || 8;
+    const minScore = opts.minScore != null ? opts.minScore : 0.02;
+    const docs = listDocs() || [];
+    const cur = readDoc(rel);
+    if (cur == null) return [];
+    const curToks = tokenizeZh(cur);
+    if (!curToks.length) return [];
+    const curSet = {};
+    curToks.forEach(function (t) { curSet[t] = (curSet[t] || 0) + 1; });
+    const results = [];
+    for (let i = 0; i < docs.length; i++) {
+      const d = docs[i];
+      if (!d || !d.rel || d.rel === rel) continue;
+      const txt = readDoc(d.rel);
+      if (!txt) continue;
+      const toks = tokenizeZh(txt);
+      if (!toks.length) continue;
+      const set = {};
+      toks.forEach(function (t) { set[t] = (set[t] || 0) + 1; });
+      const inter = [];
+      for (const t in curSet) if (set[t]) inter.push(t);
+      if (!inter.length) continue;
+      let union = 0;
+      for (const t in curSet) union++;
+      for (const t in set) if (!curSet[t]) union++;
+      const score = inter.length / union; // Jaccard
+      if (score < minScore) continue;
+      // 共词按在基准文档中的词频排序，取前 6 个
+      const shared = inter.slice().sort(function (a, b) { return curSet[b] - curSet[a]; }).slice(0, 6);
+      results.push({ rel: d.rel, score: score, shared: shared });
+    }
+    results.sort(function (a, b) { return b.score - a.score; });
+    return results.slice(0, topN);
+  }
+
+  return { toolDefs, callTool, listDocs, readDoc, searchDocs, resolveDoc, diaryEntries, ensureDiary, todayISO, findStoryboardCard, getCard, createFolder, importSample, relatedExcerpts };
 }
 
 // v3.0 批 8c：行动项纯函数另导出（门禁沙箱实跑同一段源码；也便于别处复用同一口径）

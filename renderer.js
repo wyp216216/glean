@@ -12464,6 +12464,7 @@ const CMD_ITEMS = [
   { id: 'bubble-ask',  group: '文件', label: '就地查询',     hint: '',             alias: '就地 查询 悬浮球 抽屉 ask',  run: () => bubbleAskOpen('') },
   { id: 'diary-today', group: '视图', label: '打开今天日记', hint: '',             alias: '今天 日记 today diary',        run: () => diaryEnsure(todayISOStr()) },
   { id: 'random',      group: '视图', label: '随机打开一篇', hint: '',             alias: '随机 random',                  run: () => { const b = el('btn-random'); if (b) b.click(); } },
+  { id: 'related',     group: '视图', label: '相关摘录 · 他山之石', hint: '',         alias: '相关 摘录 相似 推荐 他山之石 related similar recommend 词重叠', run: () => doRelated() },
   { id: 'top',         group: '视图', label: '回到顶部',     hint: '',             alias: '顶部 回到顶部 top scroll',     run: () => readerEl.scrollTo({ top: 0, behavior: 'smooth' }) },
   // v3.0 外壳批次（REQ-S05 / U-14）：云同步与 Git 三件迁入底栏后，禅模式（#statusbar 被隐藏）
   //   下的能力兜底 —— 与既有 CMD_ITEMS 同口径：run 一律转调既有函数，不复制业务逻辑；
@@ -26186,6 +26187,96 @@ async function copyShareCardImage() {
     toast('复制失败：' + (err && err.message), true);
   }
 }
+// v3.8.7 P1-2 Phase1：本地「相关摘录」推荐（对标 Cubox「相关内容」/ Readwise「similar highlights」）
+//   复用既有 window.api.listExcerpts / readFile（零新增 Electron/Tauri 通道，IPC 计数保持 36）。
+//   纯本地词重叠（Jaccard）计算，不上传、不调用云端。
+function relTokenize(text) {
+  var toks = [];
+  var cjk = String(text || '').match(/[一-鿿]{2,}/g) || [];
+  cjk.forEach(function (w) { for (var i = 0; i < w.length - 1; i++) toks.push(w.slice(i, i + 2)); });
+  var latin = String(text || '').toLowerCase().match(/[a-z0-9]{2,}/g) || [];
+  latin.forEach(function (w) { toks.push(w); });
+  return toks;
+}
+function relScore(aText, bText) {
+  var A = relTokenize(aText), B = relTokenize(bText);
+  if (!A.length || !B.length) return { score: 0, shared: [] };
+  var sa = {}, sb = {};
+  A.forEach(function (t) { sa[t] = (sa[t] || 0) + 1; });
+  B.forEach(function (t) { sb[t] = (sb[t] || 0) + 1; });
+  var inter = [];
+  for (var t in sa) if (sb[t]) inter.push(t);
+  if (!inter.length) return { score: 0, shared: [] };
+  var union = 0;
+  for (var u in sa) union++;
+  for (var v in sb) if (!sa[v]) union++;
+  var shared = inter.slice().sort(function (x, y) { return sa[y] - sa[x]; }).slice(0, 6);
+  return { score: inter.length / union, shared: shared };
+}
+function relEsc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+async function doRelated() {
+  if (typeof inReview === 'function' && inReview()) { toast('先处理完当前审阅，再查看相关摘录', true); return; }
+  if (!currentRel) { toast('先打开一篇文档，再查看相关摘录', true); return; }
+  var cur = await window.api.readFile(currentRel);
+  var curText = cur && (cur.raw != null ? cur.raw : (cur.content != null ? cur.content : ''));
+  if (!curText) { toast('当前文档读取失败', true); return; }
+  var list;
+  try { list = await window.api.listExcerpts() || []; } catch (e) { list = (typeof items !== 'undefined' ? items : []); }
+  var pool = (list.length ? list : (typeof items !== 'undefined' ? items : [])).filter(function (it) {
+    return it && it.file && it.file !== currentRel && !/\.pdf$/i.test(String(it.file));
+  });
+  if (!pool.length) { toast('库里还没有其它文档可比对', true); return; }
+  var readings = await Promise.all(pool.map(function (it) {
+    return window.api.readFile(it.file).then(function (r) {
+      var t = r && (r.raw != null ? r.raw : (r.content != null ? r.content : ''));
+      return { it: it, text: t || '' };
+    }).catch(function () { return { it: it, text: '' }; });
+  }));
+  var scored = [];
+  readings.forEach(function (o) {
+    var r = relScore(curText, o.text);
+    if (r.score > 0) scored.push({ rel: o.it.file, title: o.it.title || o.it.file, score: r.score, shared: r.shared });
+  });
+  scored.sort(function (a, b) { return b.score - a.score; });
+  if (!scored.length) { toast('没有找到语义相关的摘录', true); return; }
+  showRelatedOverlay(scored.slice(0, 10));
+}
+function showRelatedOverlay(rows) {
+  var ov = document.getElementById('related-overlay');
+  if (!ov) {
+    ov = document.createElement('div');
+    ov.id = 'related-overlay';
+    ov.style.cssText = 'position:fixed;inset:0;z-index:9000;background:rgba(20,22,28,.55);display:flex;align-items:center;justify-content:center;';
+    document.body.appendChild(ov);
+    ov.addEventListener('click', function (e) { if (e.target === ov) ov.remove(); });
+  }
+  var box = document.createElement('div');
+  box.style.cssText = 'width:min(560px,92vw);max-height:80vh;overflow:auto;background:var(--bg,#fff);color:var(--fg,#222);border-radius:14px;padding:18px 20px;box-shadow:0 12px 40px rgba(0,0,0,.3);font-family:system-ui,"PingFang SC","Microsoft YaHei",sans-serif;';
+  var h = document.createElement('div');
+  h.style.cssText = 'font-size:16px;font-weight:700;margin-bottom:4px;';
+  h.textContent = '相关摘录 · 他山之石';
+  var sub = document.createElement('div');
+  sub.style.cssText = 'font-size:12px;opacity:.6;margin-bottom:12px;';
+  sub.textContent = '基于本地词重叠（Jaccard）计算，不上传、不调用云端';
+  box.appendChild(h); box.appendChild(sub);
+  rows.forEach(function (row, i) {
+    var item = document.createElement('div');
+    item.style.cssText = 'padding:10px 8px;border-top:1px solid rgba(128,128,128,.18);cursor:pointer;border-radius:8px;';
+    item.innerHTML = '<div style="display:flex;justify-content:space-between;gap:12px;">'
+      + '<span style="font-weight:600;">' + (i + 1) + '. ' + relEsc(String(row.title).replace(/\.(md|markdown|txt)$/i, '')) + '</span>'
+      + '<span style="opacity:.6;white-space:nowrap;">相关度 ' + (row.score * 100).toFixed(1) + '%</span></div>'
+      + (row.shared.length ? '<div style="font-size:12px;opacity:.65;margin-top:3px;">共词：' + relEsc(row.shared.join('、')) + '</div>' : '');
+    item.addEventListener('click', function () {
+      ov.remove();
+      if (typeof openFile === 'function') openFile(row.rel);
+      else if (window.api && window.api.openPath) window.api.openPath(row.rel);
+    });
+    box.appendChild(item);
+  });
+  ov.innerHTML = '';
+  ov.appendChild(box);
+}
+
 // 随机漫步：从库里随机捞一条（排除当前文档 / PDF），游走时不改原文、不写盘
 function pickRandomEntry(list, excludeRel, rnd) {
   const pool = [];

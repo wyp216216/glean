@@ -154,6 +154,20 @@ function runCli(payload, argv) {
       out('已在 Glean 中打开：' + hit.rel);
       break;
     }
+    case 'related': {
+      const key = args.shift();
+      if (!key) { out('用法：glean related <文档关键词或rel> [--top N] [--json]'); return payload.done(2); }
+      let hit = gt.resolveDoc(key);
+      if (!hit) { const s = gt.searchDocs(key, false); if (s.length) hit = { rel: s[0].rel }; }
+      if (!hit) { out('未找到可作为基准的文档：' + key); return payload.done(1); }
+      let topN = 8; const ti = args.indexOf('--top'); if (ti >= 0 && args[ti + 1]) topN = parseInt(args[ti + 1], 10) || 8;
+      const list = gt.relatedExcerpts(hit.rel, { topN: topN });
+      if (!list.length) { out('没有找到相关摘录（可换一篇文档作基准）'); break; }
+      asJson ? j(list) : out(list.map(function (r, i) {
+        return (i + 1) + '. ' + r.rel + '  (相关度 ' + (r.score * 100).toFixed(1) + '%)  共词：' + (r.shared || []).join('、');
+      }).join('\n'));
+      break;
+    }
     case 'import': {
       const sub = args.shift() || '--sample';
       if (sub !== '--sample') { out('用法：glean import --sample [<篇名>]'); return payload.done(2); }
