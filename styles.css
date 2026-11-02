@@ -1696,6 +1696,23 @@ body.side-tab-excerpt #ai-res-pane { display: none; }
 }
 .search-pane-input:focus { outline: none; border-color: var(--accent); }
 .search-pane-results { padding: 0 2px; }
+/* v3.8.4（若云老师真机反馈：记录场景没有文档列表）：搜索面板空态/零命中态「浏览全部文档」回路钮 ——
+   场景化改动2 隐藏 rail 的 docs/doclist/recent 后，这里是记录场景内唯一看得见的浏览回路。
+   全 token 零字面色值；hover 交给全局 button:hover 规则（accent 收口），不加 transition。 */
+.search-pane-browse {
+  display: block;
+  width: calc(100% - 20px);
+  margin: 10px 10px 4px;
+  padding: 7px 12px;
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: center;
+  cursor: pointer;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
 /* ===== v3.2 REQ #16（REQ-D01②④）：查询面板补「正则」开关、就地错误行与命中高亮 =====
    侧栏宽约 260px：input + 两个开关并排会把输入区压没 → 允许换行，input 独占首行。
    错误行用 --danger / --danger-bg 变量（18 主题全覆盖），字号沿用既有的 11px 档；

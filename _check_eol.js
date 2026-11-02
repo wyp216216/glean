@@ -305,6 +305,7 @@ section('E. 哨兵：门禁 readSrc 必须做换行归一（防「未来某天�
     '_check_v39_graph.js',     // v3.9 F1 新增（切 renderer.js 断言全库图谱：relScope 分流 / appendRelScopeToggle / relLibOption / linksGraph 通道 / 2 处变异 hasTeeth）
     '_check_v310_writetrend.js', // v3.10 F2 新增（切 renderer.js 断言写作产出趋势：openWriteTrend / writeTrendKpiRow eval 真跑 / CMD 条目 / 2 处变异 hasTeeth）
     '_check_v383_import_gui.js', // v3.8.3 P1-1 新增（切 renderer.js 断言精选文库 GUI 一键导入：CMD 条目 import-sample / doImportSample / 空库 CTA import-sample-cta）
+    '_check_v384_browse.js', // v3.8.4 新增（切 renderer.js 断言搜索面板「浏览全部文档」回路钮：helper / flushThenView('list') 单源 / 空态+零命中两挂载点 / railHidden 不回胖）
   ];
   const ALL_CHECKS = TRACKED.filter((f) => /(^|\/)_check_[^/]*\.js$/.test(f));
   const normRe = /replace\(\s*\/\\r\\n\/g\s*,\s*['"]\\n['"]\s*\)/;
@@ -379,7 +380,8 @@ section('E. 哨兵：门禁 readSrc 必须做换行归一（防「未来某天�
   //   ★ 口径补正：本跑实测 git ls-files 权威计数为 95（非 93）。v3.9/v3.10 两批门禁随仓时漏改此处（已知漏计反模式），
   //     本跑先把口径纠正到真实数，再记本批 +1：93（旧基线）→ 94（v3.9/v3.10 漏计补正）→ 95（v3.8.3 P1-1 加 _check_v383_import_gui.js）。
   //   95 的门禁读 renderer.js 断言精选文库 GUI 一键导入：CMD_ITEMS 条目 import-sample / doImportSample / 空库 CTA import-sample-cta / Tauri fetch+writeFile 接线 / 3 处算法有牙）。
-  ok(rendererChks === 95,
+  //   95 → 96（v3.8.4 加 _check_v384_browse.js：搜索面板「浏览全部文档」回路钮，场景化改动2 的可见兜底）。
+  ok(rendererChks === 96,
     'E2 事实记录：切 renderer.js 的门禁总数（用于 E2b 缺口口径）', 'n=' + rendererChks);
 
   // ---- E2b 存量缺口如实记录（**不判红**，避免用「本轮范围」冒充「全仓已达标」）----

@@ -24980,6 +24980,20 @@ function setSearchPaneErr(msg) {
   p.err.textContent = msg || '';
   p.err.classList.toggle('hidden', !msg);
 }
+// v3.8.4（若云老师真机反馈「记录场景没有文档列表」）：场景化收敛可以做「少」不能做「断」——
+//   记录型场景（daily/collect）按场景化 V1.0 改动2 隐藏了 rail 的 docs/doclist/recent，
+//   搜索是场景内唯一保留的「找内容」容器 → 在搜索面板的空态/零命中态补一条**看得见**的浏览回路：
+//   「浏览全部文档 →」一键进入列表视图。切换走 flushThenView（与 rail 点击 / 命令面板同一真源，先存后切）。
+//   全场景常显：工作场景 rail 虽已有文档列表标签，搜索空态的快捷入口无害且口径统一。
+function searchBrowseAllBtn() {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'search-pane-browse';
+  btn.textContent = '浏览全部文档 →';
+  btn.title = '进入文档列表视图（全库文件一行行列出）';
+  btn.addEventListener('click', function () { flushThenView('list'); });
+  return btn;
+}
 function renderSearchPane() {
   const p = searchPaneParts();
   if (!p || !p.inp || !p.out) return;
@@ -24993,6 +25007,7 @@ function renderSearchPane() {
     tip.className = 'empty-tip';
     tip.textContent = useRe ? '输入正则表达式，在文档名与正文中查询' : '输入关键词，在全库文档中查询';
     p.out.appendChild(tip);
+    p.out.appendChild(searchBrowseAllBtn()); // v3.8.4 空态浏览回路（记录场景文档列表的兜底入口）
     searchPaneHits = []; searchPaneKind = ''; updateReplaceScope();
     return;
   }
@@ -25070,6 +25085,7 @@ function renderSearchHits(out, hits, kind, q) {
     tip.className = 'empty-tip';
     tip.textContent = kind === 'body' ? '正文中没有匹配内容' : '没有匹配的文档';
     out.appendChild(tip);
+    out.appendChild(searchBrowseAllBtn()); // v3.8.4 零命中态浏览回路（找不到关键词时随手翻全库）
     return;
   }
   const label = document.createElement('div');
