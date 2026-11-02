@@ -1,0 +1,83 @@
+# 拾穗 Glean —— macOS 云构建（GitHub Actions）
+#
+# 为什么在 GitHub 上构建：Tauri 无法在 Windows 交叉编译 macOS 包（.app/.dmg 只能在
+# macOS 环境出），GitHub 免费提供 macOS runner，私有仓库也可用（mac runner 按 10 倍
+# 计费，本流程一次构建约 15~25 分钟 ≈ 消耗 150~250 分钟/月额度）。
+#
+# 用法：
+#   ① 手动触发：GitHub 仓库页 → Actions → "macOS 云构建" → Run workflow
+#   ② 打标签触发：git tag mac-v3.8.6 && git push origin mac-v6...（前缀 mac-v* 的 tag）
+# 产物：Actions 运行页底部 Artifacts 下载
+#   - Glean-macOS.dmg —— 安装镜像（Apple Silicon + Intel 双架构 universal）
+#   - Glean-macOS-app.zip —— 免安装版（解压即用）
+#
+# 注意：包未做 Apple 公证（无开发者证书）。首次打开若提示"无法验证开发者"，
+#       终端执行：xattr -cr /Applications/Glean.app 后即可正常打开。
+
+name: macOS 云构建
+
+on:
+  workflow_dispatch: # 手动触发
+  push:
+    tags:
+      - 'mac-v*' # 打 mac-v* 标签自动触发
+
+jobs:
+  build-macos:
+    runs-on: macos-14 # Apple Silicon runner
+    timeout-minutes: 45
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: 安装 Rust（双架构 target）
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Rust 编译缓存
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: tauri-poc/src-tauri
+
+      # 只为拿 katex/marked/highlight.js 给 copy-frontend.js 用；
+      # 跳过 electron 二进制下载（几十 MB 且 mac 构建用不到）
+      - name: 安装前端依赖（跳过 electron 二进制）
+        run: npm ci
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+
+      - name: 安装 Tauri CLI
+        run: npm install --no-audit --no-fund
+        working-directory: tauri-poc
+
+      - name: 拼装前端 bundle（与 Windows 出包同一构建期脚本）
+        run: node tauri-poc/copy-frontend.js
+
+      # bundle 目标用 CLI 覆盖为 app+dmg，不改 tauri.conf.json（那边 targets 钉的是 nsis，
+      # 由门禁逐字钉死，Windows 出包链不受影响）
+      - name: 构建 universal .app / .dmg
+        working-directory: tauri-poc
+        run: npx tauri build --target universal-apple-darwin --bundles app,dmg
+
+      - name: 收集产物
+        run: |
+          set -e
+          mkdir -p dist-mac
+          cp tauri-poc/src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg dist-mac/Glean-macOS.dmg
+          cd tauri-poc/src-tauri/target/universal-apple-darwin/release/bundle/macos
+          zip -r -q "$GITHUB_WORKSPACE/dist-mac/Glean-macOS-app.zip" Glean.app
+
+      - name: 上传 Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Glean-macOS
+          path: dist-mac/
+          retention-days: 30
