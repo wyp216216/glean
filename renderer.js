@@ -837,19 +837,23 @@ for (const t of THEMES) THEME_MAP[t.id] = t;
 const SCENE_TOOL_KEYS = ['office', 'writing', 'meeting', 'collect'];
 const SCENE_DEFS = [
   { key: 'daily', label: '日常记录', family: 'life',
-    // ★ 场景化重构 V1.0 · 改动2（记录型场景隐藏文档库/文档列表）：日常记录属记录型场景，
-    //   隐藏 docs(文档库) + doclist(文档列表) + recent(最近)，保留 search（D-3：记录场景文档库仍可检索）。
+    // ★ 场景化重构 V1.0 · 改动2：记录型场景隐藏 docs(文档库树) + recent(最近)，保留 search（D-3）。
+    //   ★ v3.8.6（若云老师二次反馈「选了文档库以后，下面没有能点出文档的按钮」）：改动2 把 doclist
+    //   也藏掉后，「切换文档库(#rail-lib) → 选库 → 没有任何可见入口点出文档」——检索≠浏览，逃生门
+    //   又不可见（v3.8.5 的搜索面板回路钮不在用户心智路径上）。故把 doclist(文档列表) 放回 rail
+    //   **首位**（紧跟库入口之下）：选完库，下面第一个图标就是「点出文档」。
     //   railHidden 必须恒等于 池 − railOrder（门禁 B3 钉精确补集，且须按 RAIL_TABS 池顺序书写）。
-    railOrder: ['diary', 'note', 'excerpt', 'todo', 'search', 'ai'],
-    railHidden: ['docs', 'doclist', 'recent', 'meeting', 'project', 'task', 'meetings', 'studio'],
+    railOrder: ['doclist', 'diary', 'note', 'excerpt', 'todo', 'search', 'ai'],
+    railHidden: ['docs', 'recent', 'meeting', 'project', 'task', 'meetings', 'studio'],
     defaultTab: 'diary', typeKeys: ['diary', 'note', 'todo'], cardTypes: [], newDefault: 'diary',
     workbenchView: 'list', templateSet: 'daily', agent: '记录助手', theme: 'paper',
     tools: [], officeOn: false, exportFormat: 'md', searchSort: 'mtime', collapse: null },
   { key: 'collect', label: '素材收集', family: 'life',
-    // ★ 场景化重构 V1.0 · 改动2：素材收集同属记录型场景，隐藏 docs + doclist + recent，保留 search（D-3）。
+    // ★ 场景化重构 V1.0 · 改动2：隐藏 docs + recent，保留 search（D-3）。
+    //   ★ v3.8.6：与 daily 同步恢复 doclist(文档列表) 到 rail 首位（素材也要能点出文档）。
     //   railHidden 按 RAIL_TABS 池顺序书写（精确补集门禁 B3 钉死）。
-    railOrder: ['note', 'excerpt', 'search', 'ai'],
-    railHidden: ['docs', 'doclist', 'recent', 'diary', 'meeting', 'todo', 'project', 'task', 'meetings', 'studio'],
+    railOrder: ['doclist', 'note', 'excerpt', 'search', 'ai'],
+    railHidden: ['docs', 'recent', 'diary', 'meeting', 'todo', 'project', 'task', 'meetings', 'studio'],
     defaultTab: 'note', typeKeys: ['note', 'clip', 'tag'], cardTypes: [], newDefault: 'note',
     workbenchView: 'cardwall', templateSet: 'collect', agent: '采集助手', theme: 'paper',
     tools: ['collect'], officeOn: false, exportFormat: 'md', searchSort: 'mtime', collapse: null },

@@ -307,6 +307,7 @@ section('E. 哨兵：门禁 readSrc 必须做换行归一（防「未来某天�
     '_check_v383_import_gui.js', // v3.8.3 P1-1 新增（切 renderer.js 断言精选文库 GUI 一键导入：CMD 条目 import-sample / doImportSample / 空库 CTA import-sample-cta）
     '_check_v384_browse.js', // v3.8.4 新增（切 renderer.js 断言搜索面板「浏览全部文档」回路钮：helper / flushThenView('list') 单源 / 空态+零命中两挂载点 / railHidden 不回胖）
     '_check_v385_listfix.js', // v3.8.5 新增（切 renderer.js 断言结构视图档位对齐根修：STRUCT_TABS_OK / persist docs + applyCollapse 手动收口 / doclist 停留不跳档 / 浏览钮走 onRailTabClick('doclist') / 3 处变异 hasTeeth）
+    '_check_v386_doclist_rail.js', // v3.8.6 新增（切 renderer.js 断言记录场景恢复「文档列表」rail 首位：daily/collect railOrder+精确补集 / case doclist→setView('list') / 2 处变异 hasTeeth）
   ];
   const ALL_CHECKS = TRACKED.filter((f) => /(^|\/)_check_[^/]*\.js$/.test(f));
   const normRe = /replace\(\s*\/\\r\\n\/g\s*,\s*['"]\\n['"]\s*\)/;
@@ -384,7 +385,9 @@ section('E. 哨兵：门禁 readSrc 必须做换行归一（防「未来某天�
   //   95 → 96（v3.8.4 加 _check_v384_browse.js：搜索面板「浏览全部文档」回路钮，场景化改动2 的可见兜底）。
   //   96 → 97（v3.8.5 加 _check_v385_listfix.js：结构视图档位对齐根修——tree→docs、list→docs/doclist、
   //     覆盖面板档 persist docs + applyCollapse 手动收口；浏览钮换 onRailTabClick('doclist')）。
-  ok(rendererChks === 97,
+  //   97 → 98（v3.8.6 加 _check_v386_doclist_rail.js：记录场景恢复「文档列表」rail 首位——
+  //     若云老师「选完文档库下面没有点出文档的按钮」产品裁决，daily/collect 档位+接线+2 变异）。
+  ok(rendererChks === 98,
     'E2 事实记录：切 renderer.js 的门禁总数（用于 E2b 缺口口径）', 'n=' + rendererChks);
 
   // ---- E2b 存量缺口如实记录（**不判红**，避免用「本轮范围」冒充「全仓已达标」）----

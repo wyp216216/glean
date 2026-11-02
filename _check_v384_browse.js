@@ -46,10 +46,11 @@ ok(/p\.out\.appendChild\(searchBrowseAllBtn\(\)\)/.test(R), '挂载点①：rend
 ok(/out\.appendChild\(searchBrowseAllBtn\(\)\)/.test(R), '挂载点②：renderSearchHits 零命中态（找不到即见）');
 ok((R.match(/appendChild\(searchBrowseAllBtn\(\)\)/g) || []).length === 2, '挂载点恰两处（空态 + 零命中），不重复挂', 'n=' + (R.match(/appendChild\(searchBrowseAllBtn\(\)\)/g) || []).length);
 
-// ---------- B 场景极简不回胖 ----------
-section('B 场景极简不回胖（railHidden 不动）');
-ok(/railHidden:\s*\['docs',\s*'doclist',\s*'recent'/.test(R), 'daily/collect 的 railHidden 仍含 docs/doclist/recent（方案 B 不恢复 rail 图标）');
-ok(/railOrder:\s*\['diary',\s*'note',\s*'excerpt',\s*'todo',\s*'search',\s*'ai'\]/.test(R), 'daily railOrder 仍为 6 图标极简档');
+// ---------- B 场景档位（v3.8.6 重基线：记录场景恢复 doclist 首位） ----------
+section('B 记录场景档位（v3.8.6：doclist 恢复到库入口正下方）');
+ok(/railOrder:\s*\['doclist',\s*'diary',\s*'note',\s*'excerpt',\s*'todo',\s*'search',\s*'ai'\]/.test(R), 'daily railOrder 首位 doclist（选完文档库，下面第一个就是点出文档）');
+ok(/railOrder:\s*\['doclist',\s*'note',\s*'excerpt',\s*'search',\s*'ai'\]/.test(R), 'collect railOrder 首位 doclist（同口径）');
+ok(/railHidden:\s*\['docs',\s*'recent',\s*'meeting',\s*'project',\s*'task',\s*'meetings',\s*'studio'\]/.test(R), 'daily railHidden 精确补集（docs 树/recent 仍隐藏，极简不回胖）');
 
 // ---------- C CSS ----------
 section('C CSS（styles.css，全 token 零字面色值）');
