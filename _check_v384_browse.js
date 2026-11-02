@@ -36,9 +36,12 @@ const R = norm(readSrc('renderer.js'));
 ok(/function searchBrowseAllBtn\(\)/.test(R), '定义 searchBrowseAllBtn（搜索面板浏览回路钮）');
 ok(/className\s*=\s*'search-pane-browse'/.test(R), '按钮挂 .search-pane-browse 样式类');
 ok(/textContent\s*=\s*'浏览全部文档 →'/.test(R), '按钮文案「浏览全部文档 →」可见可发现');
-// 单一真源：切换必须走 flushThenView('list')（与 rail 点击 / 命令面板同一钩子，先存后切）
+// 单一真源：切换必须走 onRailTabClick('doclist')（v3.8.5 重基线：等价真点「文档列表」标签——
+//   落 doclist 档 + applyCollapse 收口显隐 + setView('list') 由 case doclist 单源触发。
+//   原 flushThenView('list') 不动 sideTab → 列表渲进 body.side-tab-search 藏掉的隐藏面板，真机「点了没反应」）
 const fnBody = (R.split('function searchBrowseAllBtn()')[1] || '').split('\n}')[0];
-ok(/flushThenView\('list'\)/.test(fnBody), 'helper 内走 flushThenView(\'list\')（先存后切，单一真源）');
+ok(/onRailTabClick\('doclist'\)/.test(fnBody), 'helper 内走 onRailTabClick(\'doclist\')（标签语义单源，档位+显隐一起收口）');
+ok(!/flushThenView\('list'\)/.test(fnBody), '不再走 flushThenView(\'list\')（v3.8.4 版本会渲染进隐藏面板，已退役）');
 ok(/p\.out\.appendChild\(searchBrowseAllBtn\(\)\)/.test(R), '挂载点①：renderSearchPane 空态（无关键词即见）');
 ok(/out\.appendChild\(searchBrowseAllBtn\(\)\)/.test(R), '挂载点②：renderSearchHits 零命中态（找不到即见）');
 ok((R.match(/appendChild\(searchBrowseAllBtn\(\)\)/g) || []).length === 2, '挂载点恰两处（空态 + 零命中），不重复挂', 'n=' + (R.match(/appendChild\(searchBrowseAllBtn\(\)\)/g) || []).length);
@@ -63,10 +66,10 @@ if (m) {
 
 // ---------- D 算法有牙 ----------
 section('D 有牙自证（删切换接线 → 必须转红）');
-const R_MUT = R.replace("btn.addEventListener('click', function () { flushThenView('list'); });", "btn.addEventListener('click', function () {});");
+const R_MUT = R.replace("btn.addEventListener('click', function () { onRailTabClick('doclist'); });", "btn.addEventListener('click', function () {});");
 const fnBodyMut = (R_MUT.split('function searchBrowseAllBtn()')[1] || '').split('\n}')[0];
-ok(/flushThenView\('list'\)/.test(fnBody) && !/flushThenView\('list'\)/.test(fnBodyMut),
-  '变异自证：删掉 flushThenView(\'list\') 接线后 A 组断言必红（pristine=true / mutated=false）');
+ok(/onRailTabClick\('doclist'\)/.test(fnBody) && !/onRailTabClick\('doclist'\)/.test(fnBodyMut),
+  '变异自证：删掉 onRailTabClick(\'doclist\') 接线后 A 组断言必红（pristine=true / mutated=false）');
 
 console.log('\n----------------------------------------');
 console.log('浏览回路钮门禁：' + pass + ' 通过 / ' + fail + ' 失败');

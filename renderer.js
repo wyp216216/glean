@@ -9226,7 +9226,20 @@ function setView(v) {
   //   · 进四类内容视图 → 标签落到该类型标签（属 T1 内容档，面板可见；避免停在 search/recent/ai 档时把内容渲染进隐藏面板）；
   //   · 回结构视图（tree / list）→ 标签落回 docs（结构视图属「文档」标签；否则 applySideTab 的「类型档确保 view=key」会把用户拽回类型视图）。
   if (v === 'tree' || v === 'list') {
-    if (TYPE_TAB_IDS.indexOf(settings.sideTab) >= 0) persist({ sideTab: 'docs' });
+    // v3.8.5 修（真机：搜索面板「浏览全部文档」点了没反应）：结构视图不许渲染进隐藏面板。
+    //   原判据只处理类型档（TYPE_TAB_IDS），sideTab 停在 search/recent/ai/工作族/摘书 等「覆盖面板档」时
+    //   （body.side-tab-* 把 T1 整片藏掉），list 照样渲进 #list 但面板 display:none → 视觉上「点了没反应」
+    //   （数据与渲染都正常，坏在渲染目标不可见；命令面板「列表视图」从这些档发起同病）。
+    //   语义回正：tree 只属 docs；list 属 docs / doclist 两档（v3.8.1 #3 文档列表标签）；其余一律落回 docs。
+    //   ★ persist 只落盘不触发显隐 → 档位变化必须手动 applyCollapse()（applySideTab 在其内部收口）。
+    //   递归安全：applySideTab(docs) 的 case docs 只在 view ∈ TYPE_TAB_IDS 时 setView('tree')，
+    //   此处 view 已是 tree/list → 二次进入直接落空（24724 同款幂等判据）；list 停在 doclist 不落 docs，
+    //   文档列表标签不会跳档（24726 警示的「docs 拉回 tree」递归不成立：docs 档下 sideTab 已是 docs，不加 applyCollapse）。
+    const STRUCT_TABS_OK = v === 'tree' ? ['docs'] : ['docs', 'doclist'];
+    if (STRUCT_TABS_OK.indexOf(settings.sideTab) < 0) {
+      persist({ sideTab: 'docs' });
+      applyCollapse(); // 档位变了必须立即收口显隐（解除 body.side-tab-*），否则列表渲进隐藏面板
+    }
   } else if (TYPE_TAB_IDS.indexOf(v) >= 0) {
     if (settings.sideTab !== v) persist({ sideTab: v });
   }
@@ -24983,7 +24996,11 @@ function setSearchPaneErr(msg) {
 // v3.8.4（若云老师真机反馈「记录场景没有文档列表」）：场景化收敛可以做「少」不能做「断」——
 //   记录型场景（daily/collect）按场景化 V1.0 改动2 隐藏了 rail 的 docs/doclist/recent，
 //   搜索是场景内唯一保留的「找内容」容器 → 在搜索面板的空态/零命中态补一条**看得见**的浏览回路：
-//   「浏览全部文档 →」一键进入列表视图。切换走 flushThenView（与 rail 点击 / 命令面板同一真源，先存后切）。
+//   「浏览全部文档 →」一键进入列表视图。
+//   ★ v3.8.5 改走 onRailTabClick('doclist')：等价于真点侧栏「文档列表」标签——落 doclist 档
+//   （rail 高亮正确）、applyCollapse 立即收口显隐、setView('list') 由 case doclist 单源触发。
+//   （v3.8.4 的 flushThenView('list') 不动 sideTab → 列表渲进 body.side-tab-search 藏掉的面板，
+//   真机表现「点了没反应」；根修在 setView 的档位对齐，入口同步换成标签语义。）
 //   全场景常显：工作场景 rail 虽已有文档列表标签，搜索空态的快捷入口无害且口径统一。
 function searchBrowseAllBtn() {
   const btn = document.createElement('button');
@@ -24991,7 +25008,7 @@ function searchBrowseAllBtn() {
   btn.className = 'search-pane-browse';
   btn.textContent = '浏览全部文档 →';
   btn.title = '进入文档列表视图（全库文件一行行列出）';
-  btn.addEventListener('click', function () { flushThenView('list'); });
+  btn.addEventListener('click', function () { onRailTabClick('doclist'); });
   return btn;
 }
 function renderSearchPane() {
