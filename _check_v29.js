@@ -1107,6 +1107,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       ok(opsLabel() === '待办事项', '★ v2.19 B1：操作条只渲染「当前 view」那一条（.tn = 待办事项）', opsLabel());
 
       // ② 摘抄视图：复用 #list + 类型匹配集过滤（含三档作者分类）
+      // v3.9.2 #2：功能存储目录「首次进入弹输入路径弹窗」会中断 rail 切换 ——
+      //   探针预置四功能「跟随当前库」直入（不删断言，只加前置；真机用户仍会看到一次弹窗）。
+      ev("persist({ fnLib: { diary: '@active', note: '@active', meeting: '@active', writing: '@active' } })");
       fire(railTab('note'), 'click');
       await sleep(30);
       ok(ev("settings.sideTab") === 'note', '★ v2.19 B1：点 rail「摘抄笔记」标签 → settings.sideTab === \'note\'', 'sideTab=' + ev("settings.sideTab"));

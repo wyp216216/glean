@@ -243,7 +243,9 @@ hasTeeth('C5 rail 标签脱离循环',
     const b = (src.match(/function onRailTabClick\(id\) \{[\s\S]*?\n\}/) || [''])[0];
     return b.length > 50 && b.indexOf('toggleSidebar()') < 0;
   },
-  R, repAll(R, '  applyCollapse();\n}\n\nfunction toggleSidebar', '  toggleSidebar();\n  applyCollapse();\n}\n\nfunction toggleSidebar'));
+  // v3.9.2：onRailTabClick 尾部追加了 #2 功能绑定的 fnLibSyncTab / #4 卡顿埋点（try/catch 收尾），
+  //   变异锚从「函数尾」改钉「applyCollapse(); 调用点 + 其后 v3.9.2 注释」—— 注入仍落在函数体内。
+  R, repAll(R, '  applyCollapse();\n  // v3.9.2', '  toggleSidebar();\n  applyCollapse();\n  // v3.9.2'));
 
 // ============================================================================
 section('D. ★ v2.18 M1：rail 骨架（#shell-row 首子项）+ 圆标条退役 + 悬停浮层 #doc-peek');

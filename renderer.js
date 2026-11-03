@@ -597,6 +597,12 @@ const SETTINGS_DEFAULTS = { theme: 'zhi', fontSize: 16, lineHeight: 2, mode: 'pr
   // v3.0 批 10（REQ-3003）：自建场景数组（每项与 SCENE_DEFS 同构 + custom:true）。
   //   真默认由主进程 loadSettings 兜底；归一（形状 + 白名单重建）见 normalizeUserScenes，写盘只走 persist()。
   userScenes: [],
+  // v3.9.2（若云老师 #2）：功能存储目录绑定 —— { [功能键]: 绑定库 id | '@active' | '' }。
+  //   ''=未配置（首次进入该功能时弹「输入路径」询问一次）；'@active'=跟随当前库（不再问）；
+  //   其余=library id（进入功能自动切到绑定库，离开回切，见 fnLibSyncTab / ensureFnLib）。
+  //   只覆盖「会写 md 文档」的功能（diary/note/meeting/writing；excerpt 跟随 note）；
+  //   todo 数据在 SQLite（tasks 表）不存 md → 不弹窗（若云老师 #2 尾注口径）。
+  fnLib: { diary: '', note: '', meeting: '', writing: '' },
   onboarded: false };                          // v3.5.5：首启动引导是否已看过（引导动画一次性触发）
 let settings = Object.assign({}, SETTINGS_DEFAULTS);
 let libraries = [];
@@ -9105,6 +9111,9 @@ btnRemoveLib.addEventListener('click', async () => {
 //   返回 true = 切库已执行；false = 用户在 guardDirty 取消（调用方据此回弹下拉值）。
 async function switchLibrary(id) {
   if (!id) return false;
+  // v3.9.2 #2：手动切库 = 用户接管 —— 清掉「因进功能档自动切库」的回切记忆（否则离开功能档会被拽回旧库）。
+  //   自动切库路径（ensureFnLib / fnLibSyncTab）带 fnLibAutoSwitch 标记，不在此列。
+  if (!fnLibAutoSwitch) fnSwapPrevLibId = null;
   // v3.0 批 2（REQ-2005 + 边界 4）：未恢复的临时场景 → 先问再切（不静默丢弃；同场景不打扰）
   if (sessionSceneOverride && sessionSceneOverride !== sceneOfLib(id)) {
     const restore = await askConfirm('临时场景未恢复', '临时切到「' + sceneLabelOf(sessionSceneOverride) + '」还没恢复，要先恢复吗？', '恢复并切换');
@@ -11882,7 +11891,9 @@ function step(delta) {
 //   click 接线在下方 zen 段（el('zen-prev').addEventListener('click', () => step(-1))）早已存在，未动。
 btnRandom.addEventListener('click', () => {
   const seq = sequence();
-  if (!seq.length) return;
+  // v3.9.2（若云老师 #1「按钮无效」）：空序列原来静默 return —— 用户感知就是「点了没反应」。
+  //   有反馈才像按钮：没有可随机打开的文档时明确 toast 说清，而不是无声无息。
+  if (!seq.length) { toast('当前没有可随机打开的文档'); return; }
   openFile(seq[Math.floor(Math.random() * seq.length)]);
 });
 
@@ -12466,7 +12477,7 @@ const CMD_ITEMS = [
   { id: 'random',      group: '视图', label: '随机打开一篇', hint: '',             alias: '随机 random',                  run: () => { const b = el('btn-random'); if (b) b.click(); } },
   { id: 'related',     group: '视图', label: '相关摘录 · 他山之石', hint: '',         alias: '相关 摘录 相似 推荐 他山之石 related similar recommend 词重叠', run: () => doRelated() },
   { id: 'readonly-web', group: '文件', label: '导出只读网页 · 随行阅览', hint: '', alias: '导出 只读 网页 伴随 随行 阅览 readonly web export 多端 手机 平板 分享', run: () => doExportReadonly() },
-  { id: 'top',         group: '视图', label: '回到顶部',     hint: '',             alias: '顶部 回到顶部 top scroll',     run: () => readerEl.scrollTo({ top: 0, behavior: 'smooth' }) },
+  { id: 'top',         group: '视图', label: '回到顶部',     hint: '',             alias: '顶部 回到顶部 top scroll',     run: () => bubbleGoTop() },
   // v3.0 外壳批次（REQ-S05 / U-14）：云同步与 Git 三件迁入底栏后，禅模式（#statusbar 被隐藏）
   //   下的能力兜底 —— 与既有 CMD_ITEMS 同口径：run 一律转调既有函数，不复制业务逻辑；
   //   不设 needEdit / visible（设了等于换一种方式丢能力），hint 留空（这三条本来就没有快捷键）。
@@ -23879,6 +23890,19 @@ const bubbleEl = el('bubble');
 const bubbleBallEl = el('bubble-ball');
 const bubbleRingEl = el('bubble-ring');
 
+// v3.9.2（若云老师 #1「按钮无效」）：悬浮球「回到顶部」原实现只滚 #reader ——
+//   日记 / 摘抄笔记 / 列表 / 结构树等视图里 #reader 隐藏（display:none → offsetParent null），
+//   对隐藏元素 scrollTo 是无效果的空转 = 用户感知的「按钮无效」。
+//   修法：按「当前可见的主滚动容器」依次挑（阅读区 → 列表面板（含日记/摘抄/会议）→ 结构树），
+//   滚第一个可见者；全都不可见（工作台族视图）则明确 toast，不再无声无息。
+function bubbleGoTop() {
+  const cands = [readerEl, listEl, treeEl];
+  for (const c of cands) {
+    if (c && c.offsetParent) { c.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+  }
+  toast('当前视图没有可回到顶部的区域');
+}
+
 /* v2.18 M9_BUBBLE_CAPS_BEGIN */
 // 悬浮球动作环的**内容清单**：只列 CMD_ITEMS 的 id（★ 不写 label / 不写 run —— 单一真源）。
 //   needEdit 项（如 save）随 isWritable() 出现：**编辑档与 Markdown 档都在，仅预览档隐藏**
@@ -24620,7 +24644,127 @@ async function flushThenType(key) {
   if (!(await flushBeforeViewSwitch(key))) return;
   enterTypeView(key);
 }
+// ==================================================================
+// v3.9.2（若云老师 #2）：功能存储目录 —— 首次进入「会写 md 文档」的功能（日记/摘抄笔记/会议周报/创作工作台）
+//   弹「输入路径」弹窗，路径登记为独立库（复用 library:add 的 {path} 分支：目录需已存在、按路径去重、
+//   不写骨架、零新增通道），之后进入该功能自动切到绑定库（读写/搜索/统计全走既有 activeLib 管线），
+//   离开功能档时回切进入前的库；用户在功能档内手动切库 = 接管，不再自动回切。
+//   · 摘书工作台（excerpt）数据源 = 摘抄 → 跟随 note 的绑定，不单独弹窗；
+//   · 任务工作台（todo）数据在 SQLite（tasks 表）不存 md → 不弹窗（#2 尾注口径）；
+//   · 文档库/文档列表/查询/最近/AI 资源不存文档 → 不弹窗。
+//   settings.fnLib 取值：''=未配置（问一次）｜'@active'=跟随当前库（不再问）｜库 id=绑定。
+// ==================================================================
+const FN_LIB_LABELS = { diary: '日记', note: '摘抄笔记', meeting: '会议周报', writing: '创作工作台' };
+let fnSwapPrevLibId = null;   // 因进功能档自动切库前的活动库 id；离开功能档回切（null=无需回切）
+let fnLibAutoSwitch = false;  // 自动切库进行中标记（区分「我们切的」与「用户手动切的」）
+
+// rail 标签 → 功能键（excerpt 复用 note 的绑定）
+function fnLibKeyOf(tabId) {
+  if (tabId === 'excerpt') return 'note';
+  return FN_LIB_LABELS[tabId] ? tabId : '';
+}
+// 绑定的库 id（''=未绑定；绑定的库已删除 → 视同未配置，下次进入重新询问）
+function fnLibBoundId(fn) {
+  const m = settings.fnLib || {};
+  const v = m[fn];
+  if (!v || v === '@active') return '';
+  return (settings.libraries || []).some((l) => l && l.id === v) ? v : '';
+}
+function persistFnLib(fn, v) {
+  const m = Object.assign({}, settings.fnLib || {});
+  m[fn] = v;
+  persist({ fnLib: m });
+}
+// 首次进入：弹「输入路径」；返回 true = 可以继续进入该功能档（false = 用户取消，不进入）
+async function ensureFnLib(fn) {
+  const cur = (settings.fnLib || {})[fn] || '';
+  if (cur === '@active') return true;
+  if (fnLibBoundId(fn)) return true;
+  const body = document.createElement('div');
+  const hint = document.createElement('div');
+  hint.textContent = '该目录将作为「' + FN_LIB_LABELS[fn] + '」的文档存储目录（目录需已存在；绑定后可在「文档库」中看到它）。';
+  hint.style.cssText = 'font-size:12px;opacity:.75;margin-bottom:10px;line-height:1.7';
+  body.appendChild(hint);
+  const followWrap = document.createElement('label');
+  followWrap.style.cssText = 'display:flex;align-items:center;gap:6px;margin-top:8px;font-size:13px;cursor:pointer';
+  const followCk = document.createElement('input');
+  followCk.type = 'checkbox';
+  followWrap.appendChild(followCk);
+  const followTxt = document.createElement('span');
+  followTxt.textContent = '跟随当前文档库，不再询问';
+  followWrap.appendChild(followTxt);
+  body.appendChild(followWrap);
+  const r = await openModal({
+    title: FN_LIB_LABELS[fn] + ' · 文档存储目录',
+    message: '输入要绑定的目录完整路径：',
+    input: true,
+    value: '',
+    okText: '绑定该路径',
+    body,
+    onOk: () => {
+      if (followCk.checked) return { follow: true };
+      const p = el('modal-input').value.trim().replace(/[\\/]+$/, '');
+      if (!p) { toast('先输入目录路径，或勾选「跟随当前库」', true); return undefined; }
+      return { path: p };
+    },
+  });
+  if (!r) return false;                       // 取消 / ESC → 不进入该功能
+  if (r.follow) { persistFnLib(fn, '@active'); return true; }
+  const abs = r.path;
+  const key = abs.toLowerCase();
+  const existing = (settings.libraries || []).find((l) => String(l.path || '').toLowerCase() === key);
+  let libId = existing ? existing.id : '';
+  if (!libId) {
+    // v3.9.2：进入绑定流程前的活动库（addLibrary 有「置活动库」副作用 + loadLibraries 会同步
+    //   activeLibId，之后 activeLibId===bound 的比较会失效，故必须先记下回切点）
+    const prevActive = activeLibId;
+    fnLibAutoSwitch = true;
+    try {
+      const add = await window.api.addLibrary({ path: abs });
+      if (!add || !add.ok) { toast((add && add.error) || '目录登记失败', true); return false; }
+      libId = add.activeId;
+      // v3.9.2（探针 B5 实测）：lib-select 的 options 由模块级 libraries（loadLibraries）填充，
+      //   不同步会让下拉框 value 落空（选不中新库）——登记后立即 loadLibraries 收口。
+      await loadLibraries();
+      if (!settings.libraries || !settings.libraries.some((l) => l && l.id === libId)) {
+        settings.libraries = (libraries || []).concat();
+      }
+    } finally { fnLibAutoSwitch = false; }
+    persistFnLib(fn, libId);
+    if (prevActive && prevActive !== libId) {
+      if (!fnSwapPrevLibId) fnSwapPrevLibId = prevActive;
+      fnLibAutoSwitch = true;
+      try { await switchLibrary(libId); } finally { fnLibAutoSwitch = false; }
+    }
+    return true;
+  }
+  persistFnLib(fn, libId);
+  return true;
+}
+// 每次进入功能档都确保数据在绑定库上（重入 / 绑定库≠当前库时切库；首绑切库已在 ensureFnLib 内完成）
+async function ensureFnLibActive(fn) {
+  const bound = fnLibBoundId(fn);
+  if (!bound || bound === activeLibId) return;
+  if (!fnSwapPrevLibId) fnSwapPrevLibId = activeLibId;
+  fnLibAutoSwitch = true;
+  try { await switchLibrary(bound); } finally { fnLibAutoSwitch = false; }
+}
+// 离开功能档 → 回切进入前的库（进入侧切库由 ensureFnLib / ensureFnLibActive 负责）
+async function fnLibSyncTab(fn) {
+  if (fn) return;
+  if (fnSwapPrevLibId) {
+    const back = fnSwapPrevLibId;
+    fnSwapPrevLibId = null;
+    if (back && back !== activeLibId) {
+      fnLibAutoSwitch = true;
+      try { await switchLibrary(back); } finally { fnLibAutoSwitch = false; }
+    }
+  }
+}
+
 async function onRailTabClick(id) {
+  // v3.9.2 #4 卡顿定位埋点：rail 切换全程耗时 > 400ms 记入诊断日志（格式固定，供真机数据回收）
+  const _t0 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
   // 点当前标签且面板可见（态③）→ 收起面板（态①）；否则 → 选中该标签并确保面板可见（态③）。
   // 唯一真源仍是 settings.sidebarLevel（sidebarCollapsed 派生量同步双写）。
   if (settings.sideTab === id && sidebarLevelOf() === 0) {
@@ -24629,9 +24773,25 @@ async function onRailTabClick(id) {
     // v3.5 #43：切换前 flush 收口（原 v3.4 REQ#4/#5 的「切类型台先保存」扩为**所有标签切换**，
     //   且保存失败可取消切换 —— 不再「没存上也切走了」）。
     if (!(await flushBeforeViewSwitch(id))) return;
+    // v3.9.2 #2：功能档进入前先解析存储目录绑定（未配置 → 弹「输入路径」；取消 → 不进入、状态零污染），
+    //   随后确保数据落在绑定库上（重入切库；首绑切库在 ensureFnLib 内已完成）
+    const _fn = fnLibKeyOf(id);
+    if (_fn) {
+      if (!(await ensureFnLib(_fn))) return;
+      await ensureFnLibActive(_fn);
+    }
     persist({ sideTab: id, sidebarLevel: 0, sidebarCollapsed: false });
   }
   applyCollapse();
+  // v3.9.2 #2：功能档 ↔ 其它档边沿上的自动切库 / 回切（显隐已收口，切库异步补数据）。
+  //   失败不吞：console.warn 留现场（真机探针经 CDP consoleAPICalled 抓取），仍不阻断档位切换。
+  try { await fnLibSyncTab(fnLibKeyOf(id)); } catch (e) { console.warn('[fnlib] 切库/回切失败', e && e.message); }
+  // v3.9.2 #4：慢切换留痕（>400ms 记诊断日志；含 flush / 弹窗外的切库与重渲染耗时）
+  try {
+    const _t1 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+    const _ms = Math.round(_t1 - _t0);
+    if (_ms > 400) reportDiag('rail-switch', id + ' ' + _ms + 'ms');
+  } catch (_) {}
 }
 
 function toggleSidebar() {

@@ -8211,3 +8211,16 @@ body:not(.sidebar-rail) #shell-row > .activity-rail { margin-right: calc(-1 * va
    场景卡 + 模板区把弹窗顶出视口。只作用独立弹窗形态（#modal-body 内），
    设置壳「场景与模板」页的嵌入态 .scene-panel 不吃这条（它有自己的页面滚动）。 */
 #modal-body .scene-panel { max-height: 66vh; overflow-y: auto; }
+
+/* ---------- v3.9.2（若云老师 #3：选中效果再小巧一些）----------
+   选中态由「整块 34px 填色」收成「中央 ~22px 圆角小方贴」：
+   background-clip: content-box + padding 5px → 背景只涂内容盒（34 - 2×5 - 2×1 = 22px，
+   随 border-radius 圆角），图标/文字仍 flex 居中、配色不变；大投影一并收掉（更轻）。
+   ★ 另起同选择器追加，不改动上方被门禁逐字钉死的原块；box-shadow 不参与过渡（全仓红线），瞬时切换。 */
+.rail-tab.on,
+.rail-tab.on:hover {
+  padding: 5px;
+  background-clip: content-box;
+  border-color: transparent;
+  box-shadow: none;
+}

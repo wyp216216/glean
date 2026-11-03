@@ -696,6 +696,9 @@ function bootstrap() {
       // v3.0 批 10（REQ-3003）：自建场景（每项与 renderer SCENE_DEFS 条目同构 + custom:true）。
       //   主进程只保形状（Array 守卫在下方归一段），逐条白名单归一在渲染层 normalizeUserScenes。
       userScenes: [],
+      // v3.9.2（若云老师 #2）：功能存储目录绑定（与 renderer.js SETTINGS_DEFAULTS 同步）——
+      //   { [diary|note|meeting|writing]: '' | '@active' | 库id }；Object.assign 兜底即兼容旧配置，无需迁移。
+      fnLib: { diary: '', note: '', meeting: '', writing: '' },
       activeLibraryId: null,
       lastFile: null, // { libraryId, rel }
       // v2.18 T4：最近打开 / 置顶文档（Array<{ libraryId, rel, at }>；最新在前；recentDocs 截断 20）

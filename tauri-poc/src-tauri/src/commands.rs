@@ -279,6 +279,39 @@ pub fn library_add(app: AppHandle, args: Vec<Value>) -> Value {
             save_settings(&app, &s);
             return json!({ "ok": true, "activeId": id, "created": true });
         }
+
+        // 分支 A2（v3.9.2 若云老师 #2 功能存储目录）：{ path } —— 把**已存在的目录**登记为库。
+        //   对齐 main.js V351_LIBPATH 分支（v3.5.1 只落了 Electron 侧，Rust 侧此前漏移植——
+        //   落到分支 B 会弹阻塞式原生目录选择器，功能绑定链路全断；真机探针 _probe_v392 B5 实测抓到）。
+        //   与 create 分支的关键差别：**不建目录、不写骨架** —— 用户的文件夹不该被我们塞模板进去。
+        //   只做三件事：校验目录存在、按路径去重、置为活动库。
+        if let Some(p) = o.get("path").and_then(|v| v.as_str()).filter(|p| !p.trim().is_empty()) {
+            let trimmed = p.trim();
+            let abs = Path::new(trimmed);
+            if !abs.is_dir() {
+                return json!({ "ok": false, "error": format!("目录不存在：{}", trimmed) });
+            }
+            let abs_str = abs.to_string_lossy().to_string();
+            for l in &libs_arr {
+                if let Some(pp) = lib_path_of(l) {
+                    if Path::new(&pp).canonicalize().unwrap_or_default() == abs.canonicalize().unwrap_or_default() {
+                        s["activeLibraryId"] = l.get("id").cloned().unwrap_or(Value::Null);
+                        save_settings(&app, &s);
+                        return json!({ "ok": true, "activeId": l.get("id"), "reused": true });
+                    }
+                }
+            }
+            let id = format!("lib-{}", now_ms());
+            libs_arr.push(json!({
+                "id": id.clone(),
+                "name": abs.file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_default(),
+                "path": abs_str,
+            }));
+            s["libraries"] = Value::Array(libs_arr);
+            s["activeLibraryId"] = Value::String(id.clone());
+            save_settings(&app, &s);
+            return json!({ "ok": true, "activeId": id, "created": false, "added": true });
+        }
         // 分支 C：单文件作用域（v3.8.2）—— 库外单文件不再把整文件夹登记为库，只把这一篇登记为单文件库；
         //   tree_list 只枚举它自己，作用域 = 该文件自身（对齐 VS Code 单文件打开）。
         if let Some(sf) = o.get("singleFile").and_then(|v| v.as_str()) {
