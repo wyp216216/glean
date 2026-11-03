@@ -32,6 +32,10 @@ for (const f of STATIC) {
 //      放在 tauri-poc 根目录纳入版本库；此处拷入生成目录 frontend/（frontend/ 整体 gitignore）。
 fs.copyFileSync(path.join(__dirname, 'bridge.js'), path.join(DST, 'bridge.js'));
 
+// 1.2) readonly-export.js：P2-1 只读 Web 伴随视图构建器（UMD，后端/前端共用同一份源码）。
+//      前端经下方注入的 <script> 挂 window.GleanReadonly，与 bridge/tauri-render 同规矩。
+fs.copyFileSync(path.join(SRC, 'tools', 'readonly-export.js'), path.join(DST, 'readonly-export.js'));
+
 // 2) 目录
 for (const d of DIRS) {
   cpDir(path.join(SRC, d), path.join(DST, d));
@@ -85,6 +89,7 @@ if (!html.includes('bridge.js')) {
     + '  <script src="vendor/hljs-common.js"></script>\n'
     + '  <script src="bridge.js"></script>\n'
     + '  <script src="tauri-render.js"></script>\n'
+    + '  <script src="readonly-export.js"></script>\n'
     + '  $1'
   );
   if (html === orig) {

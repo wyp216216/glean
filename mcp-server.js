@@ -9,6 +9,7 @@
 const fs = require('fs');
 const path = require('path');
 const { createGleanTools } = require('./tools/glean-tools');
+const readonlyExport = require('./tools/readonly-export');
 
 // ---------- MCP stdio 主循环 ----------
 function runMcp(payload) {
@@ -179,6 +180,27 @@ function runCli(payload, argv) {
       if (r.skipped.length) out('  已跳过 ' + r.skipped.length + ' 篇（已存在/异常）：\n    ' + r.skipped.join('\n    '));
       break;
     }
+    case 'export': {
+      // P2-1 Phase1：导出只读 Web 伴随视图（单文件、零外部依赖、可手机/平板打开）
+      const outIdx = args.indexOf('--out');
+      const outPath = outIdx >= 0 && args[outIdx + 1] ? args[outIdx + 1] : '';
+      const r = readonlyExport.exportReadonly({ gt: gt, libPath: lib ? lib.path : '', libName: lib ? lib.name : '', outPath: outPath });
+      if (!r.ok) { out(r.error); return payload.done(1); }
+      out('只读伴随视图已生成：' + r.path + '（共 ' + r.count + ' 篇）');
+      out('提示：在该目录运行  glean serve  可在同一 Wi-Fi 下的手机/平板上浏览。');
+      break;
+    }
+    case 'serve': {
+      // P2-1 Phase1：本地静态服务（LAN），手机扫码/输 IP 即可只读浏览
+      const portIdx = args.indexOf('--port');
+      const port = portIdx >= 0 && args[portIdx + 1] ? parseInt(args[portIdx + 1], 10) || 8848 : 8848;
+      const fIdx = args.indexOf('--file');
+      const def = lib ? path.join(lib.path, 'glean-readonly.html') : '';
+      const filePath = (fIdx >= 0 && args[fIdx + 1]) ? args[fIdx + 1] : def;
+      const s = readonlyExport.serveReadonly({ filePath: filePath, port: port });
+      if (!s.ok) { out(s.error); return payload.done(1); }
+      return; // 常驻服务，保持进程不退出（Ctrl+C 终止）
+    }
     case 'diary': {
       const sub = args.shift() || 'list';
       if (sub === 'list') {
@@ -216,6 +238,8 @@ function runCli(payload, argv) {
         '  glean read <路径|标题>        输出文档内容',
         '  glean open <路径|标题>        在 Glean GUI 中打开',
         '  glean import --sample [<篇名>]  一键导入精选文库（古典名篇，开箱即用）',
+        '  glean export --readonly [--out <路径>]  导出只读网页伴随视图（单文件，可手机/平板打开）',
+        '  glean serve [--port 8848] [--file <html>]  本地静态服务，同 Wi-Fi 下手机/平板只读浏览',
         '  glean diary [list|日期]       查看日记',
         '  glean diary --append "内容"   向今日日记追加一段',
         '  glean mcp                     以 MCP stdio 服务运行',

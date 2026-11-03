@@ -12465,6 +12465,7 @@ const CMD_ITEMS = [
   { id: 'diary-today', group: '视图', label: '打开今天日记', hint: '',             alias: '今天 日记 today diary',        run: () => diaryEnsure(todayISOStr()) },
   { id: 'random',      group: '视图', label: '随机打开一篇', hint: '',             alias: '随机 random',                  run: () => { const b = el('btn-random'); if (b) b.click(); } },
   { id: 'related',     group: '视图', label: '相关摘录 · 他山之石', hint: '',         alias: '相关 摘录 相似 推荐 他山之石 related similar recommend 词重叠', run: () => doRelated() },
+  { id: 'readonly-web', group: '文件', label: '导出只读网页 · 随行阅览', hint: '', alias: '导出 只读 网页 伴随 随行 阅览 readonly web export 多端 手机 平板 分享', run: () => doExportReadonly() },
   { id: 'top',         group: '视图', label: '回到顶部',     hint: '',             alias: '顶部 回到顶部 top scroll',     run: () => readerEl.scrollTo({ top: 0, behavior: 'smooth' }) },
   // v3.0 外壳批次（REQ-S05 / U-14）：云同步与 Git 三件迁入底栏后，禅模式（#statusbar 被隐藏）
   //   下的能力兜底 —— 与既有 CMD_ITEMS 同口径：run 一律转调既有函数，不复制业务逻辑；
@@ -26187,6 +26188,40 @@ async function copyShareCardImage() {
     toast('复制失败：' + (err && err.message), true);
   }
 }
+// v3.9.0 P2-1 Phase1：只读 Web 伴随视图（对标 flomo 全平台的「随处可读」/ 多端只读）
+//   复用既有 window.api.listExcerpts / readFile / writeFile（零新增 Electron/Tauri 通道，IPC 计数保持 36）。
+//   仅把当前库导出为一份自包含 HTML（含浏览器端渲染器），离线可用、零上报；
+//   真机浏览走 `glean serve` 本地静态服务（同 Wi-Fi 下手机/平板打开）。构建器来自 window.GleanReadonly（copy-frontend 注入）。
+async function doExportReadonly() {
+  const B = (typeof window !== 'undefined' && window.GleanReadonly);
+  if (!B || typeof B.buildReadonlyHtml !== 'function') {
+    toast('当前环境不支持一键导出，请用命令行：glean export --readonly', true); return;
+  }
+  let list = [];
+  try { list = await window.api.listExcerpts() || []; } catch (e) { list = []; }
+  if (!list.length) { toast('当前库没有可导出的文档', true); return; }
+  const docs = [];
+  for (const it of list) {
+    const rel = it.file || it.rel;
+    if (!rel) continue;
+    try {
+      const r = await window.api.readFile(rel);
+      const raw = (r && r.ok && typeof r.raw === 'string') ? r.raw : (typeof r === 'string' ? r : '');
+      if (!raw) continue;
+      const title = (rel.split('/').pop() || rel).replace(/\.(md|markdown|txt)$/i, '');
+      docs.push({ rel: rel, title: title, raw: raw });
+    } catch (_) { /* 单个读失败跳过，不阻断整体导出 */ }
+  }
+  if (!docs.length) { toast('读取文档内容失败，无法导出', true); return; }
+  const libName = (typeof window !== 'undefined' && window.__LIB_NAME__) ? window.__LIB_NAME__ : 'Glean 文档库';
+  const html = B.buildReadonlyHtml({ libName: libName, docs: docs });
+  try {
+    const w = await window.api.writeFile('glean-readonly.html', html);
+    if (w && w.ok) toast('已生成 glean-readonly.html（' + docs.length + ' 篇）· 用 glean serve 在手机上打开', false);
+    else toast('导出失败：' + ((w && w.error) || '未知错误'), true);
+  } catch (e) { toast('导出失败：' + (e && e.message), true); }
+}
+
 // v3.8.7 P1-2 Phase1：本地「相关摘录」推荐（对标 Cubox「相关内容」/ Readwise「similar highlights」）
 //   复用既有 window.api.listExcerpts / readFile（零新增 Electron/Tauri 通道，IPC 计数保持 36）。
 //   纯本地词重叠（Jaccard）计算，不上传、不调用云端。
