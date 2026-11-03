@@ -389,7 +389,9 @@ section('E. 哨兵：门禁 readSrc 必须做换行归一（防「未来某天�
   //     若云老师「选完文档库下面没有点出文档的按钮」产品裁决，daily/collect 档位+接线+2 变异）。
   //   98 → 99（v3.9.1 加 _check_v391_note.js：P2-1 Phase2 碎片速记写回——读 renderer 只为断言
   //     doExportReadonly 渲染入口不被破坏（fs 直读），门禁本体不切 renderer 内容）。
-  ok(rendererChks === 99,
+  //   99 → 100（v3.9.2 加 _check_v392_fnlib.js 时 E2 漏记，v3.9.3 全量核数暴露——功能存储目录
+  //     引擎六函数断言 fs 直读 renderer.js。补记口径，非本轮新增。）
+  ok(rendererChks === 100,
     'E2 事实记录：切 renderer.js 的门禁总数（用于 E2b 缺口口径）', 'n=' + rendererChks);
 
   // ---- E2b 存量缺口如实记录（**不判红**，避免用「本轮范围」冒充「全仓已达标」）----

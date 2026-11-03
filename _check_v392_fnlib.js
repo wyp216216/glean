@@ -64,10 +64,16 @@ function runChecks(src) {
   res.push(['C ensureFnLibActive 每次进入都在档位落盘前执行（重入切库）',
     /await ensureFnLibActive\(_fn\);/.test(click) && click.indexOf('await ensureFnLibActive(_fn);') < iPersist]);
   res.push(['C fnLibSyncTab 在 applyCollapse 之后', iApply >= 0 && iSync >= 0 && iApply < iSync]);
-  res.push(['D 对话标题=功能名·文档存储目录', /title: FN_LIB_LABELS\[fn\] \+ ' · 文档存储目录'/.test(src)]);
-  res.push(['D okText=绑定该路径', /okText: '绑定该路径'/.test(src)]);
-  res.push(['D 跟随当前库勾选（不再询问）', src.indexOf('跟随当前文档库，不再询问') >= 0 && /if \(followCk\.checked\) return \{ follow: true \};/.test(src)]);
-  res.push(['D 空路径拦截（保持弹层打开）', /先输入目录路径，或勾选「跟随当前库」/.test(src) && /return undefined;/.test(extractFn(src, 'ensureFnLib'))]);
+  // v3.9.3 #3 重基线：旧「自制输入弹窗」按若云老师裁决退役（「要让他去选择路径，你还真让他输入啊」），
+  //   D 组由对话语义改写为**原生目录选择器语义**（旧断言 4 条退役，新断言 3 条接位，只换不删口径）。
+  res.push(['D 直接弹系统目录选择器（workbenchPick，Electron/Tauri 双端同通道）',
+    /await window\.api\.workbenchPick\(\{\}\)/.test(extractFn(src, 'ensureFnLib'))]);
+  res.push(['D 取消 / 关闭选择器 → 不进入（状态零污染）',
+    /if \(!pick \|\| !pick\.ok \|\| !pick\.path\) return false;/.test(extractFn(src, 'ensureFnLib'))]);
+  res.push(['D 旧输入弹窗已退役（函数体内无 openModal / modal-input / 跟随勾选）', (() => {
+    const fn = extractFn(src, 'ensureFnLib');
+    return fn.length > 0 && fn.indexOf('openModal') < 0 && fn.indexOf('modal-input') < 0 && fn.indexOf('跟随当前文档库') < 0;
+  })()]);
   res.push(['E 复用 addLibrary({ path }) 登记目录', /await window\.api\.addLibrary\(\{ path: abs \}\)/.test(src)]);
   res.push(['E 登记后 loadLibraries 收口（lib-select options 同步，探针 B5 教训）',
     /libId = add\.activeId;[\s\S]{0,200}await loadLibraries\(\);/.test(src)]);

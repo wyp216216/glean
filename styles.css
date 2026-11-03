@@ -8212,15 +8212,28 @@ body:not(.sidebar-rail) #shell-row > .activity-rail { margin-right: calc(-1 * va
    设置壳「场景与模板」页的嵌入态 .scene-panel 不吃这条（它有自己的页面滚动）。 */
 #modal-body .scene-panel { max-height: 66vh; overflow-y: auto; }
 
-/* ---------- v3.9.2（若云老师 #3：选中效果再小巧一些）----------
-   选中态由「整块 34px 填色」收成「中央 ~22px 圆角小方贴」：
-   background-clip: content-box + padding 5px → 背景只涂内容盒（34 - 2×5 - 2×1 = 22px，
-   随 border-radius 圆角），图标/文字仍 flex 居中、配色不变；大投影一并收掉（更轻）。
-   ★ 另起同选择器追加，不改动上方被门禁逐字钉死的原块；box-shadow 不参与过渡（全仓红线），瞬时切换。 */
+/* ---------- v3.9.3 #1（若云老师：小是小了，但美观性不足）----------
+   在 v3.9.2「22px 小方贴」基础上圆润化：padding 收到 4px（内贴 ~26px），
+   外贴 border-radius 提到 12px → 内贴背景圆角 = 12 − 4 = 8px，小方贴变**圆润胶囊**，
+   不再是生硬的小方块；配色仍走门禁钉住的基础块（accent 填色不变），投影保持收掉。
+   ★ 本块由 v3.9.2 同位置追加块原地升级（该块本身非门禁钉点）。 */
 .rail-tab.on,
 .rail-tab.on:hover {
-  padding: 5px;
+  padding: 4px;
   background-clip: content-box;
   border-color: transparent;
+  border-radius: 12px;
   box-shadow: none;
+}
+
+/* ---------- v3.9.3 #2（若云老师：悬浮球功能按键还是不起作用）----------
+   真机探针实测根因：全局规则 button:active:not(:disabled)（上方「§4095」附近）特异性
+   (0,2,1) 高于 .bubble-item:active 的 (0,2,0) → 按下瞬间 transform 被整体替换成 scale(0.97)，
+   rotate→translateX→anti-rotate 径向定位链被剥掉，条目沿 transition 从扇形位飞回球心
+   （实测 itemRect [1150,644]→[1172,736]）→ 指针下方命中目标从条目变成正文 →
+   mouseleave→pointerup 落在 #content → click 落在 BODY，条目的 click 监听器永远等不到
+   （= 用户感知的「点了没反应」）。本规则特异性 (0,3,1) 压回全局，按下保持径向链。
+   ★ 另起同选择器追加（上方 .bubble-item 块被门禁逐字钉死，不改动）。 */
+button.bubble-item:active:not(:disabled) {
+  transform: rotate(var(--a, 180deg)) translateX(var(--r)) rotate(calc(-1 * var(--a, 180deg))) scale(0.96);
 }

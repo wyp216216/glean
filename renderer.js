@@ -24680,37 +24680,12 @@ async function ensureFnLib(fn) {
   const cur = (settings.fnLib || {})[fn] || '';
   if (cur === '@active') return true;
   if (fnLibBoundId(fn)) return true;
-  const body = document.createElement('div');
-  const hint = document.createElement('div');
-  hint.textContent = '该目录将作为「' + FN_LIB_LABELS[fn] + '」的文档存储目录（目录需已存在；绑定后可在「文档库」中看到它）。';
-  hint.style.cssText = 'font-size:12px;opacity:.75;margin-bottom:10px;line-height:1.7';
-  body.appendChild(hint);
-  const followWrap = document.createElement('label');
-  followWrap.style.cssText = 'display:flex;align-items:center;gap:6px;margin-top:8px;font-size:13px;cursor:pointer';
-  const followCk = document.createElement('input');
-  followCk.type = 'checkbox';
-  followWrap.appendChild(followCk);
-  const followTxt = document.createElement('span');
-  followTxt.textContent = '跟随当前文档库，不再询问';
-  followWrap.appendChild(followTxt);
-  body.appendChild(followWrap);
-  const r = await openModal({
-    title: FN_LIB_LABELS[fn] + ' · 文档存储目录',
-    message: '输入要绑定的目录完整路径：',
-    input: true,
-    value: '',
-    okText: '绑定该路径',
-    body,
-    onOk: () => {
-      if (followCk.checked) return { follow: true };
-      const p = el('modal-input').value.trim().replace(/[\\/]+$/, '');
-      if (!p) { toast('先输入目录路径，或勾选「跟随当前库」', true); return undefined; }
-      return { path: p };
-    },
-  });
-  if (!r) return false;                       // 取消 / ESC → 不进入该功能
-  if (r.follow) { persistFnLib(fn, '@active'); return true; }
-  const abs = r.path;
+  // v3.9.3 #3（若云老师：「要让他去选择路径，你还真让他输入啊」）：不再弹自制输入弹窗，
+  //   **直接弹系统目录选择器**（window.api.workbenchPick，Electron/Tauri 双端同一通道）；
+  //   旧的跟随勾选与提示文案一并移除。取消 / 关闭选择器 = 不进入该功能、状态零污染。
+  const pick = await window.api.workbenchPick({});
+  if (!pick || !pick.ok || !pick.path) return false;
+  const abs = String(pick.path).trim().replace(/[\\/]+$/, '');
   const key = abs.toLowerCase();
   const existing = (settings.libraries || []).find((l) => String(l.path || '').toLowerCase() === key);
   let libId = existing ? existing.id : '';
