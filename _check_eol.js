@@ -387,7 +387,9 @@ section('E. 哨兵：门禁 readSrc 必须做换行归一（防「未来某天�
   //     覆盖面板档 persist docs + applyCollapse 手动收口；浏览钮换 onRailTabClick('doclist')）。
   //   97 → 98（v3.8.6 加 _check_v386_doclist_rail.js：记录场景恢复「文档列表」rail 首位——
   //     若云老师「选完文档库下面没有点出文档的按钮」产品裁决，daily/collect 档位+接线+2 变异）。
-  ok(rendererChks === 98,
+  //   98 → 99（v3.9.1 加 _check_v391_note.js：P2-1 Phase2 碎片速记写回——读 renderer 只为断言
+  //     doExportReadonly 渲染入口不被破坏（fs 直读），门禁本体不切 renderer 内容）。
+  ok(rendererChks === 99,
     'E2 事实记录：切 renderer.js 的门禁总数（用于 E2b 缺口口径）', 'n=' + rendererChks);
 
   // ---- E2b 存量缺口如实记录（**不判红**，避免用「本轮范围」冒充「全仓已达标」）----
