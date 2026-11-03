@@ -9768,7 +9768,12 @@ function ovPaint(type, res) {
   const sums = overviewEl.querySelector('.ov-sums');
   if (sums) {
     sums.innerHTML = '';
-    (res.summaries || []).forEach((s) => sums.appendChild(ovSumEl(s)));
+    // v3.9.4：summaries 只认数组（契约 = main.js 的 summaries[]）。Tauri 端 stats_overview 目前
+    //   返回对象形状（{todo: kpi}，Rust 端只实现了 todo KPI），此前直接 .forEach 炸掉整个 ovPaint
+    //   → 汇总区+图表区全空（真机探针 _probe_v394_exc 抓到 Uncaught (in promise)）。非数组按
+    //   「无汇总」处理，图表区走既有 ovIsEmpty 空卡降级，不再整页报废；Electron 数组原样不受影响。
+    const sumList = Array.isArray(res.summaries) ? res.summaries : [];
+    sumList.forEach((s) => sums.appendChild(ovSumEl(s)));
   }
   const charts = OV_CHARTS[type] || [];
   if (!window.echarts) {
@@ -24680,13 +24685,49 @@ async function ensureFnLib(fn) {
   const cur = (settings.fnLib || {})[fn] || '';
   if (cur === '@active') return true;
   if (fnLibBoundId(fn)) return true;
-  // v3.9.3 #3（若云老师：「要让他去选择路径，你还真让他输入啊」）：不再弹自制输入弹窗，
-  //   **直接弹系统目录选择器**（window.api.workbenchPick，Electron/Tauri 双端同一通道）；
-  //   旧的跟随勾选与提示文案一并移除。取消 / 关闭选择器 = 不进入该功能、状态零污染。
-  const pick = await window.api.workbenchPick({});
-  if (!pick || !pick.ok || !pick.path) return false;
-  const abs = String(pick.path).trim().replace(/[\\/]+$/, '');
-  const key = abs.toLowerCase();
+  // v3.9.4（若云老师：「要先弹出提示弹窗，在弹窗里面再进行路径选择，怎么可以直接就弹出路径选择」）：
+  //   恢复「先弹应用内提示弹窗」，弹窗里放「选择目录…」按钮 → 再触发系统目录选择器
+  //   （window.api.workbenchPick，Electron/Tauri 双端同一通道）。v3.9.3 的「裸弹选择器」退役。
+  //   弹窗内未选目录点「绑定」→ toast 拦截、弹层不关；取消弹窗 / 取消选择器 = 不进入该功能、状态零污染。
+  let abs = '';
+  const body = document.createElement('div');
+  const hint = document.createElement('div');
+  hint.textContent = '首次使用「' + FN_LIB_LABELS[fn] + '」，需要先指定它的文档存储目录（绑定后登记进「文档库」，读写自动切到该目录，离开功能档自动切回原库）。';
+  hint.style.cssText = 'font-size:12px;opacity:.75;margin-bottom:12px;line-height:1.7';
+  body.appendChild(hint);
+  const row = document.createElement('div');
+  row.style.cssText = 'display:flex;align-items:center;gap:10px;min-width:0';
+  const pickBtn = document.createElement('button');
+  pickBtn.type = 'button';
+  pickBtn.className = 'wb-btn';
+  pickBtn.textContent = '选择目录…';
+  const picked = document.createElement('span');
+  picked.style.cssText = 'flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;opacity:.85;direction:rtl;text-align:left';
+  picked.textContent = '（尚未选择）';
+  row.appendChild(pickBtn);
+  row.appendChild(picked);
+  body.appendChild(row);
+  pickBtn.addEventListener('click', async () => {
+    const r = await window.api.workbenchPick({});
+    if (r && r.ok && r.path) {
+      abs = String(r.path).trim().replace(/[\\/]+$/, '');
+      picked.textContent = abs;                      // direction:rtl → 长路径截头显尾
+      picked.title = abs;
+    }
+  });
+  const r = await openModal({
+    title: FN_LIB_LABELS[fn] + ' · 文档存储目录',
+    message: '请为该功能指定文档存储目录：',
+    size: 'm',
+    okText: '绑定该目录',
+    body,
+    onOk: () => {
+      if (!abs) { toast('请先点「选择目录…」选一个目录', true); return undefined; }
+      return { path: abs };
+    },
+  });
+  if (!r) return false;                       // 取消 / ESC → 不进入该功能
+  const key = r.path.toLowerCase();
   const existing = (settings.libraries || []).find((l) => String(l.path || '').toLowerCase() === key);
   let libId = existing ? existing.id : '';
   if (!libId) {

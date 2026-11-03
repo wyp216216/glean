@@ -213,6 +213,12 @@
     return {
       get: function (_t, prop) {
         var name = String(prop);
+        // v3.9.4：自有属性优先（target 上已有的注入/覆盖一律直达）——此前 get 陷阱永远返回
+        //   生成的 invoke 包装，连探针给 window.api 注入的 spy 都被无视（v3.9.4 真机诊断轮实锤：
+        //   spy 赋值 typeof=function 但调用仍打到真 Rust workbench_pick，原生对话框阻塞页面）。
+        //   语义修正对 Electron 侧零影响（那边是 preload 直暴露对象，本就无此层）。
+        var own = _t[prop];
+        if (own !== undefined) return own;
         // v3.8：双击 .md 打开（Tauri 侧唯一入口）。Electron 侧由 preload 的 onOpenPath 提供，此处仅 Tauri。
         //   实现：① 监听主进程 single-instance 回调 emit 的 "open-md"（已运行实例双击新文件，前端必已就绪）；
         //        ② 首启时前端就绪后主动 take_pending_open() 拉取（setup 阶段前端可能未 ready，事件会丢，靠拉取兜底）。

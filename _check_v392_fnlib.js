@@ -8,7 +8,9 @@
  *           ensureFnLib / fnLibSyncTab 全在；FN_LIB_LABELS 恰好四键（todo/search 等不在 → 不弹）
  *   C 接线顺序：onRailTabClick 里 ensureFnLib 在 persist({sideTab}) 之前（取消 → 状态零污染）；
  *               fnLibSyncTab 在 applyCollapse 之后（显隐先收口、切库异步补数据）
- *   D 对话语义：标题含「文档存储目录」、okText=绑定该路径、含「跟随当前库」勾选与空路径拦截
+ *   D 对话语义（v3.9.4 重基线）：先弹 openModal 提示弹窗（标题=功能名·文档存储目录），弹窗内
+ *               「选择目录…」按钮触发系统选择器 workbenchPick；未选目录点绑定 → toast 拦截；
+ *               取消弹窗 → 不进入（v3.9.2 输入框 / v3.9.3 裸选择器两版均已退役）
  *   E 登记复用：走 window.api.addLibrary({ path })（既有通道），不新增任何 invoke
  *   F 接管语义：switchLibrary 手动路径清 fnSwapPrevLibId（fnLibAutoSwitch 标记区分）
  *   G 通道约束：ipcMain.handle 计数保持 36（零新增通道）
@@ -64,16 +66,17 @@ function runChecks(src) {
   res.push(['C ensureFnLibActive 每次进入都在档位落盘前执行（重入切库）',
     /await ensureFnLibActive\(_fn\);/.test(click) && click.indexOf('await ensureFnLibActive(_fn);') < iPersist]);
   res.push(['C fnLibSyncTab 在 applyCollapse 之后', iApply >= 0 && iSync >= 0 && iApply < iSync]);
-  // v3.9.3 #3 重基线：旧「自制输入弹窗」按若云老师裁决退役（「要让他去选择路径，你还真让他输入啊」），
-  //   D 组由对话语义改写为**原生目录选择器语义**（旧断言 4 条退役，新断言 3 条接位，只换不删口径）。
-  res.push(['D 直接弹系统目录选择器（workbenchPick，Electron/Tauri 双端同通道）',
-    /await window\.api\.workbenchPick\(\{\}\)/.test(extractFn(src, 'ensureFnLib'))]);
-  res.push(['D 取消 / 关闭选择器 → 不进入（状态零污染）',
-    /if \(!pick \|\| !pick\.ok \|\| !pick\.path\) return false;/.test(extractFn(src, 'ensureFnLib'))]);
-  res.push(['D 旧输入弹窗已退役（函数体内无 openModal / modal-input / 跟随勾选）', (() => {
-    const fn = extractFn(src, 'ensureFnLib');
-    return fn.length > 0 && fn.indexOf('openModal') < 0 && fn.indexOf('modal-input') < 0 && fn.indexOf('跟随当前文档库') < 0;
-  })()]);
+  // v3.9.4 重基线：若云老师裁决「要先弹出提示弹窗，在弹窗里面再进行路径选择」——v3.9.3 的
+  //   「裸弹系统选择器」退役，改为 openModal 提示弹窗 + 弹窗内「选择目录…」按钮触发 workbenchPick
+  //   （v3.9.3 D 组 3 条退役，新 4 条接位，只换不删口径）。
+  const fnBody = extractFn(src, 'ensureFnLib');
+  res.push(['D 先弹提示弹窗（openModal，标题=功能名·文档存储目录）',
+    /title: FN_LIB_LABELS\[fn\] \+ ' · 文档存储目录'/.test(fnBody) && fnBody.indexOf('openModal') >= 0]);
+  res.push(['D 弹窗内「选择目录…」按钮触发系统选择器（workbenchPick 双端同通道）',
+    /pickBtn\.textContent = '选择目录…'/.test(fnBody) && /await window\.api\.workbenchPick\(\{\}\)/.test(fnBody)]);
+  res.push(['D 未选目录点「绑定」→ toast 拦截、弹层不关（onOk 返回 undefined）',
+    /if \(!abs\) \{ toast\('请先点「选择目录…」选一个目录', true\); return undefined; \}/.test(fnBody)]);
+  res.push(['D 取消弹窗 → 不进入（状态零污染）', /if \(!r\) return false;/.test(fnBody)]);
   res.push(['E 复用 addLibrary({ path }) 登记目录', /await window\.api\.addLibrary\(\{ path: abs \}\)/.test(src)]);
   res.push(['E 登记后 loadLibraries 收口（lib-select options 同步，探针 B5 教训）',
     /libId = add\.activeId;[\s\S]{0,200}await loadLibraries\(\);/.test(src)]);

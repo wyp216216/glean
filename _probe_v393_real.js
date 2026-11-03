@@ -95,21 +95,45 @@ async function main() {
 
     check('T4 全程无 JS 异常', exceptions.length === 0, exceptions.slice(0, 3).join(' | '));
 
-    // ---- A #1 rail 选中态胶囊化（此刻必有 .rail-tab.on）----
+    // ---- A #1 rail 选中态胶囊化（v3.9.4 诊断轮实锤：fresh start 可能无 .rail-tab.on → 先点一个非功能档标签）----
+    const ensured = await evalJs(`(function(){ if (document.querySelector('.rail-tab.on')) return 1; const t = [...document.querySelectorAll('.rail-tab')].find(x => (x.title || '').indexOf('文档') === 0); if (t) { t.click(); return 2; } return 0; })()`);
+    await sleep(1000);
     const stl = await evalJs(`(() => { const t = document.querySelector('.rail-tab.on'); if (!t) return null; const cs = getComputedStyle(t); return { pad: cs.paddingTop, rad: cs.borderRadius, clip: cs.backgroundClip }; })()`);
     check('A1 选中态胶囊化 padding=4px（内贴 ~26px）', stl && stl.pad === '4px', stl && stl.pad);
     check('A2 选中态外贴圆角 12px（内贴 8px 圆润胶囊）', stl && stl.rad === '12px', stl && stl.rad);
 
-    // ---- P #3 存储目录改原生选择器（前提：探针端已预置 fnLib.diary=''）----
+    // ---- P v3.9.4 存储目录：先提示弹窗 → 弹窗内「选择目录…」→ 绑定（前提：探针端已预置 fnLib.diary=''）----
     const railTab = (t) => `[...document.querySelectorAll('.rail-tab')].find(x => (x.title || '').indexOf(${JSON.stringify(t)}) === 0)`;
     await evalJs(railTab('日记（') + '.click()');
-    await sleep(900);
-    const modalStillHidden = await evalJs(`document.getElementById('modal-mask').classList.contains('hidden')`);
-    check('P1 未绑定进入日记：不再弹自制输入弹窗（原生选择器直弹）', modalStillHidden === true);
-    check('P2 选择器链路无 JS 异常', exceptions.length === 0, exceptions.slice(0, 2).join(' | '));
+    await sleep(1000);
+    const modalUp = await evalJs(`!document.getElementById('modal-mask').classList.contains('hidden')`);
+    const mTitle = await evalJs(`document.getElementById('modal-title').textContent`);
+    check('P1 先弹提示弹窗（标题=日记 · 文档存储目录）', modalUp === true && String(mTitle).indexOf('文档存储目录') >= 0, mTitle);
+    // 弹窗内未选目录点「绑定」→ 被拦截、弹层不关
+    await evalJs(`document.getElementById('modal-ok').click()`);
+    await sleep(600);
+    const stillUp = await evalJs(`!document.getElementById('modal-mask').classList.contains('hidden')`);
+    check('P2 未选目录点绑定 → 拦截且弹层不关', stillUp === true);
+    // spy workbenchPick 返回临时目录 → 弹窗内点「选择目录…」→ 路径回显 → 绑定
+    const tmpPick = 'D:\\glean-probe-fnlib-diary';
+    fs.mkdirSync(tmpPick, { recursive: true });
+    await evalJs(`window.api.workbenchPick = async () => ({ ok: true, path: ${JSON.stringify(tmpPick)} })`);
+    const hasBtn = await evalJs(`[...document.querySelectorAll('#modal-body button')].some(b => b.textContent.indexOf('选择目录') >= 0)`);
+    check('P3 弹窗内有「选择目录…」按钮', hasBtn === true);
+    await evalJs(`[...document.querySelectorAll('#modal-body button')].find(b => b.textContent.indexOf('选择目录') >= 0).click()`);
+    await sleep(700);
+    const shown = await evalJs(`(() => { const s = [...document.querySelectorAll('#modal-body span')].pop(); return s ? s.textContent : ''; })()`);
+    check('P4 选中路径回显到弹窗', String(shown).indexOf('glean-probe-fnlib-diary') >= 0, shown);
+    await evalJs(`document.getElementById('modal-ok').click()`);
+    await sleep(2500);                                  // addLibrary + loadLibraries + switchLibrary
+    const modalGone = await evalJs(`document.getElementById('modal-mask').classList.contains('hidden')`);
+    const diaryOn = await evalJs(`(document.querySelector('.rail-tab.on') || {}).title || ''`);
+    const libVal = await evalJs(`(document.getElementById('lib-select') || {}).value || ''`);
+    check('P5 绑定成功：弹窗关、进入日记档、活动库切到新目录库', modalGone === true && String(diaryOn).indexOf('日记（') === 0 && libVal !== '', 'on=' + diaryOn + ' lib=' + (libVal ? '已切' : '空'));
+    check('P6 全链路无 JS 异常', exceptions.length === 0, exceptions.slice(0, 2).join(' | '));
     console.log(out.join('\n'));
     console.log('----------------------------------------');
-    console.log('v3.9.3 真实指针探针：' + out.filter((l) => l.indexOf('PASS') === 0).length + ' 通过 / ' + out.filter((l) => l.indexOf('FAIL') === 0).length + ' 失败');
+    console.log('v3.9.4 真实指针探针：' + out.filter((l) => l.indexOf('PASS') === 0).length + ' 通过 / ' + out.filter((l) => l.indexOf('FAIL') === 0).length + ' 失败');
   } finally {
     try { if (ws) { ws.send(JSON.stringify({ id: 9999, method: 'Browser.close', params: {} })); await sleep(800); } } catch (_) {}
     try { execSync('taskkill /F /IM glean-tauri-poc.exe /T', { stdio: 'ignore' }); } catch (_) {}
@@ -117,6 +141,7 @@ async function main() {
     try {
       if (snap === null) fs.rmSync(SETTINGS, { force: true });
       else fs.writeFileSync(SETTINGS, snap);
+      try { fs.rmSync('D:\\glean-probe-fnlib-diary', { recursive: true, force: true }); } catch (_) {}
       console.log('settings.json 快照已恢复');
     } catch (e) { console.log('settings.json 恢复失败：' + e.message); process.exitCode = 1; }
   }
