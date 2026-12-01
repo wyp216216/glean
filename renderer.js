@@ -1,0 +1,6440 @@
+const el = (id) => document.getElementById(id);
+
+// ===== 元素引用 =====
+const libSelect = el('lib-select');
+const libPathEl = el('lib-path');
+// v2.5 R2：库路径行折叠（默认收起，切库自动展开 3s 收；点路径复制）
+// v2.6 R11：▾ 钮语义升级——不再手动开合路径行，改为「工具区整块折叠」钮（applySideFold）；
+// 路径行仍保留自动展开（切库 3s 收）与点击复制，只是入口改为折叠态展开后的可见区域。
+const btnLibPath = el('btn-lib-path');
+let libPathTimer = null;
+function toggleLibPath(force) {
+  if (!libPathEl) return;
+  const open = typeof force === 'boolean' ? force : !libPathEl.classList.contains('open');
+  libPathEl.classList.toggle('open', open);
+  if (libPathTimer) { clearTimeout(libPathTimer); libPathTimer = null; }
+  if (open === true && force === true) {
+    libPathTimer = setTimeout(() => toggleLibPath(false), 3000);
+  }
+}
+// v2.6 R11：侧栏工具区整块折叠（库路径/搜索/视图/搜正文/分类）——持久化 + 图标镜像
+function applySideFold() {
+  document.body.classList.toggle('side-tools-folded', !!settings.sidebarPanelFold);
+  if (btnLibPath) {
+    btnLibPath.title = settings.sidebarPanelFold
+      ? '展开工具区（库路径 / 搜索 / 视图 / 分类）'
+      : '收起工具区（库路径 / 搜索 / 视图 / 分类）';
+  }
+}
+function toggleSideFold() {
+  settings.sidebarPanelFold = !settings.sidebarPanelFold;
+  persist({ sidebarPanelFold: settings.sidebarPanelFold });
+  applySideFold();
+}
+// Ctrl+F / 悬浮球「搜索」入口：收起态先展开再聚焦（不然输入框摸不到）
+function ensureSideToolsOpen() {
+  if (settings.sidebarPanelFold) toggleSideFold();
+}
+if (btnLibPath) {
+  btnLibPath.addEventListener('click', (e) => { e.stopPropagation(); toggleSideFold(); });
+}
+if (libPathEl) {
+  libPathEl.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    const txt = libPathEl.textContent || '';
+    if (!txt || txt.startsWith('还没有')) return;
+    try { await navigator.clipboard.writeText(txt); toast('已复制库路径'); }
+    catch { toast('复制失败，请手动复制：' + txt, true); }
+  });
+  document.addEventListener('click', (e) => {
+    if (libPathEl.classList.contains('open') && !libPathEl.contains(e.target) && e.target !== btnLibPath) {
+      toggleLibPath(false);
+    }
+  });
+}
+const btnAddLib = el('btn-add-lib');
+const btnRemoveLib = el('btn-remove-lib');
+const searchEl = el('search');
+const fulltextEl = el('fulltext');
+const typeChipsEl = el('type-chips');
+const typeDockEl = el('type-dock'); // v2.7 R3：类型工具列（常显，不随工具区折叠）
+const treeEl = el('tree');
+const listEl = el('list');
+const dirTextEl = el('dir-text');
+const btnRandom = el('btn-random');
+
+const topbarTitle = el('now-title');
+const btnPrev = el('btn-prev');
+const btnNext = el('btn-next');
+const btnNewFile = el('btn-new-file');
+// v2.3 B8：原「编辑」单钮改为阅读/编辑分段滑块（06 §15.4）
+const modeSegEl = el('mode-seg');
+const btnModeRead = el('btn-mode-read');
+const btnModeEdit = el('btn-mode-edit');
+const btnSave = el('btn-save');
+const btnToc = el('btn-toc');
+const btnExport = el('btn-export');
+const btnTheme = el('btn-theme');
+const btnViewTree = el('btn-view-tree');
+const btnViewList = el('btn-view-list');
+const btnViewDiary = el('btn-view-diary'); // v2.4 F1 日记视图
+
+const readerEl = el('reader');
+const contentEl = el('content');
+const editorEl = el('editor');
+const emptyEl = el('empty-state');
+const tocPanelEl = el('toc-panel');
+const themePanelEl = el('theme-panel');
+const insertPanelEl = el('insert-panel');
+const syntaxBarEl = el('syntax-bar');
+const syntaxHintEl = el('syntax-hint');
+const ctxMenuEl = el('ctx-menu');
+const toastEl = el('toast');
+const statusFileEl = el('status-file');
+const statusCountEl = el('status-count');
+const statusDirtyEl = el('status-dirty');
+const statusPageEl = el('status-page');
+const statusColsBtn = el('status-cols');
+const statusZenBtn = el('status-zen');
+const zenHotzoneEl = el('zen-hotzone');
+const zenBarEl = el('zen-bar');
+const zenTitleEl = el('zen-title');
+const zenDirtyEl = el('zen-dirty');
+
+// v2.2 新增元素引用（§14）
+const btnPreview = el('btn-preview');
+const bgLayerEl = el('bg-layer');
+const previewPaneEl = el('preview-pane');
+const statusClockEl = el('status-clock');
+const calPanelEl = el('cal-panel');
+const dateFilterEl = el('date-filter');
+// v2.2 追加 #11/#12：状态栏全屏钮、快捷键面板
+const statusFullscreenEl = el('status-fullscreen');
+const statusShortcutsEl = el('status-shortcuts');
+const shortcutPanelEl = el('shortcut-panel');
+
+// ===== 全局错误捕获（诊断可见性）=====
+// 背景：此前多个功能「点了没反应」都是因为渲染层异常被静默吞掉，用户端零线索。
+// 这里兜住未捕获异常与 Promise 拒绝，写到用户数据目录的 diag.log，并给出可见提示（不打断操作）。
+let diagReported = Object.create(null);
+function reportDiag(kind, detail) {
+  const key = kind + '|' + String(detail).slice(0, 120);
+  if (diagReported[key]) return; // 同一错误只提示一次，避免刷屏
+  diagReported[key] = true;
+  try {
+    if (window.api && typeof window.api.appendDiag === 'function') {
+      window.api.appendDiag(kind, String(detail));
+    }
+  } catch (_) { /* 诊断通道本身失败不递归 */ }
+  try {
+    if (typeof toast === 'function') toast('运行异常（' + kind + '），详见 diag.log', true);
+  } catch (_) { /* toast 尚未就绪 */ }
+}
+window.addEventListener('error', (e) => {
+  const where = e.filename ? e.filename.split(/[\\/]/).pop() + ':' + e.lineno + ':' + e.colno : 'inline';
+  reportDiag('error', (e.message || 'unknown') + ' @ ' + where);
+});
+window.addEventListener('unhandledrejection', (e) => {
+  const r = e.reason;
+  reportDiag('unhandledrejection', (r && (r.stack || r.message)) || String(r));
+});
+
+// ===== 状态 =====
+let settings = { theme: 'auto', fontSize: 16, lineHeight: 2, mode: 'read', sidebarView: 'tree', syntaxHelp: true, scroll: {},
+  // v2.2 渲染层新增（真正的默认值由主进程 loadSettings 兜底下发，此处仅为 init 前的访问安全）
+  tagSelection: {},                                             // { [libraryId]: tagId | '' } 标签跨库记忆（§14.5）
+  sidebarCollapsed: false, topbarCollapsed: false,              // v2.4 C1/C2 界面收纳
+  sidebarPanelFold: false,                                      // v2.6 R11 侧栏工具区整块折叠（false=展开）
+  topbarCompact: true,                                          // v2.5 R1 顶栏次级控件收纳（默认极简）
+  mindmapStyle: 'mono',                                         // v2.5 R6 脑图风格
+  diaryTemplate: null,                                          // v2.4 F1 日记模板（null=内置兜底）
+  readingBg: { path: null, enabled: false, opacity: 12, blur: 0 }, // 阅读背景（§14.2）
+  previewOn: false,                                             // 编辑同步预览开关（§14.3）
+  fullscreenHintShown: false };                                 // v2.2 #11：首次进全屏提示只弹一次
+let libraries = [];
+let activeLibId = null;
+let tree = [];
+let flatFiles = [];
+let items = [];
+let templates = [];
+let currentRel = null;
+let currentRaw = '';
+let dirty = false;
+let mode = 'read';
+let view = 'tree';
+let currentType = '';
+const expanded = new Set();
+
+const LINE_HEIGHTS = [1.8, 2, 2.4];
+const FONT_MIN = 14;
+const FONT_MAX = 22;
+const TYPE_ORDER = ['现代散文随笔', '古典诗词文赋', '中外文学经典'];
+// v2.7 R3：类型工具列定义（17 需求 R3 拍板三类）。
+// type 列的取值 = 文档「**标签：**」行的首个标签（main.js parseTags → it.type），必须与
+// 主进程 TEMPLATES[].type 以及模板 body 里的标签行三处一致——同组模板统一打同一个标签，
+// 否则同类文档会散到不同列里。
+const TYPE_DEFS = [
+  { key: 'diary',   label: '日记',     icon: '☀', tpl: 'diary',   defPath: '日记' },
+  { key: 'note',    label: '摘抄笔记', icon: '❝', tpl: 'excerpt', defPath: '笔记' },
+  { key: 'meeting', label: '会议周报', icon: '👥', tpl: 'meeting', defPath: '会议' },
+];
+function typeDef(key) { return TYPE_DEFS.find((d) => d.key === key) || null; }
+// 归档路径（相对当前库）：用户可在类型工具列右键修改；缺省回落到定义里的 defPath
+function typePathOf(key) {
+  const m = (settings.typePaths && typeof settings.typePaths === 'object') ? settings.typePaths : {};
+  const d = typeDef(key);
+  const v = m[key];
+  return (typeof v === 'string' && v.trim())
+    ? v.trim().replace(/^[\\/]+/, '').replace(/[\\/]+$/, '')
+    : (d ? d.defPath : '');
+}
+function setTypePath(key, p) {
+  const m = Object.assign({}, settings.typePaths || {});
+  m[key] = p;
+  persist({ typePaths: m });
+}
+
+// ===== 设置持久化 =====
+let saveTimer = null;
+function persist(patch) {
+  Object.assign(settings, patch);
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => window.api.setSettings(patch), 400);
+}
+
+// ===== 主题 =====
+// id 与 styles.css 里的 body[data-theme='...'] 一一对应
+// sw = 卡片上的双色示意（背景 + 强调色），跟随系统项单独标
+const THEMES = [
+  // —— 基础配色 group:'basic'（v2.3 D17：18 套统一标注 group，向后兼容兜底归 basic）——
+  { id: 'paper', name: '米白', dark: false, group: 'basic', bg: '#f7f5f0', panel: '#efece4', text: '#3a352c', accent: '#9a6b3f' },
+  { id: 'sepia', name: '羊皮纸', dark: false, group: 'basic', bg: '#f6ecd8', panel: '#ece0c6', text: '#43382a', accent: '#a3672c' },
+  { id: 'green', name: '护眼绿', dark: false, group: 'basic', bg: '#e9f0e6', panel: '#dde7d9', text: '#30402f', accent: '#4a7c59' },
+  { id: 'celadon', name: '青瓷', dark: false, group: 'basic', bg: '#eef3f4', panel: '#e0e9ea', text: '#2c3d40', accent: '#2f7d86' },
+  { id: 'dark', name: '暖黑', dark: true, group: 'basic', bg: '#1f1d1a', panel: '#292622', text: '#d8d2c4', accent: '#c98f56' },
+  { id: 'night', name: '暮蓝', dark: true, group: 'basic', bg: '#1c2130', panel: '#252b3d', text: '#cdd6ea', accent: '#6f9ae0' },
+  { id: 'ink', name: '墨黑', dark: true, group: 'basic', bg: '#101010', panel: '#191919', text: '#e8e8e8', accent: '#c9a227' },
+  // —— 传统色谱 group:'classic' ——
+  { id: 'songyan', name: '松烟入墨', dark: true, group: 'classic', bg: '#2C363F', panel: '#333E48', text: '#D6ECF0', accent: '#FF8560', desc: '玄青底 · 月白字 · 朱砂点睛' },
+  { id: 'sujuan', name: '素绢春晓', dark: false, group: 'classic', bg: '#FCEFE8', panel: '#F5E4DA', text: '#425066', accent: '#146A96', desc: '鱼肚白底 · 黛蓝字 · 靛蓝点睛' },
+  { id: 'gongqiang', name: '宫墙暮雪', dark: true, group: 'classic', bg: '#3B2E36', panel: '#46363E', text: '#FFFDE8', accent: '#D4A843', desc: '绛紫底 · 象牙白字 · 赤金点睛' },
+  { id: 'yuguo', name: '雨过天青', dark: false, group: 'classic', bg: '#EDF4F3', panel: '#E0EDEB', text: '#22403C', accent: '#1F6F68', desc: '浅青底 · 深青字 · 清透极简' },
+  { id: 'dunhuang', name: '敦煌飞天', dark: true, group: 'classic', bg: '#3D2B1F', panel: '#4A372A', text: '#E8DCC5', accent: '#E8865C', desc: '赭褐底 · 胡粉字 · 矿物颜料层' },
+  { id: 'songci', name: '宋瓷冰裂', dark: false, group: 'classic', bg: '#D6E4E1', panel: '#C8DAD6', text: '#3A3A3A', accent: '#4A5B6A', desc: '粉青底 · 墨灰字 · 低饱和温润' },
+  { id: 'taoyao', name: '桃夭灼灼', dark: false, group: 'classic', bg: '#F8E8E8', panel: '#F1DCDC', text: '#4A3038', accent: '#A83A4A', desc: '退红底 · 紫檀字 · 春日明媚' },
+  { id: 'xinghan', name: '星汉灿烂', dark: true, group: 'classic', bg: '#1A1E28', panel: '#232936', text: '#D0D8E0', accent: '#D4A843', desc: '玄色底 · 月白字 · 星轨金属感' },
+  // —— 中性色 group:'neutral'（06 §15.1.1，色值与 styles.css 变量块一致）——
+  { id: 'mo', name: '墨', dark: true, group: 'neutral', bg: '#0A0A0A', panel: '#161616', text: '#EDEDED', accent: '#D8D2C4', dot: '#E8756A', desc: '纯黑 OLED 底 · 月白字 · 墨上落砂（层次靠 panel+line 边框，阴影只兜底浮层）' },
+  { id: 'zhi', name: '纸', tag: '纯白', dark: false, group: 'neutral', bg: '#FFFFFF', panel: '#F7F7F6', text: '#1F1F1F', accent: '#44403A', desc: '纯白打印纸底 · 暖墨灰点睛 · 白纸落墨' },
+  { id: 'yan', name: '岩', dark: false, group: 'neutral', bg: '#F5F5F4', panel: '#EBEAE7', text: '#262523', accent: '#57534E', desc: '柔灰底 · 深岩字 · 素净低噪（语义色独立调校，见 15.1.2 证据表）' },
+];
+const THEME_MAP = {};
+for (const t of THEMES) THEME_MAP[t.id] = t;
+
+// ===== 主题专属排版预设（02 §2.5）=====
+// 预设只动「正文字体 + 行宽 + 纸张居中」三个维度；字号/行距永远是用户全局值（F6）。
+// 用户在某维度手动设置后即脱离预设（per-维度覆盖，02 §3.2.7），null = 跟随主题。
+const THEME_FONT_PRESETS = {
+  paper:     { font: 'serif', width: 720, paper: false },
+  sepia:     { font: 'serif', width: 720, paper: false },
+  green:     { font: 'serif', width: 720, paper: false },
+  celadon:   { font: 'serif', width: 720, paper: false },
+  dark:      { font: 'ui',    width: 720, paper: false },
+  night:     { font: 'ui',    width: 720, paper: false },
+  ink:       { font: 'ui',    width: 720, paper: false },
+  songyan:   { font: 'kai',   width: 640, paper: true },
+  sujuan:    { font: 'kai',   width: 640, paper: true },
+  gongqiang: { font: 'kai',   width: 640, paper: true },
+  yuguo:     { font: 'serif', width: 640, paper: true },
+  dunhuang:  { font: 'kai',   width: 640, paper: true },
+  songci:    { font: 'serif', width: 640, paper: true },
+  taoyao:    { font: 'kai',   width: 640, paper: true },
+  xinghan:   { font: 'kai',   width: 640, paper: true },
+};
+const FONT_LABELS = { ui: '思源黑体', serif: '思源宋体', kai: '霞鹜文楷' };
+const COLS_MIN_WIDTH = 824; // 双栏可用断点：每栏 ≥340px（340×2 + 栏距 48 + 页边 96，02 §3.2.1）
+const CONTENT_WIDTHS = [640, 720, 880, 'full']; // 行宽四档（02 §3.2.6）
+
+// ===== v2.2 #12 快捷键一览（单一数据源）=====
+// 面板展示的键位必须与下方 document keydown 实际注册的一致——键位变更时同步改这里（否则会误导用户）。
+// 分组顺序：文件 / 视图 / 编辑 / 导航。
+const SHORTCUTS = [
+  { group: '文件', items: [
+    { keys: ['Ctrl', 'S'], label: '保存' },
+    { keys: ['Ctrl', 'E'], label: '切换编辑 / 阅读' },
+    { keys: ['Ctrl', 'N'], label: '新建文档' },
+    { keys: ['Ctrl', 'Shift', 'N'], label: '新建文件夹' },
+    { keys: ['Ctrl', 'F'], label: '搜索文档' },
+  ] },
+  { group: '视图', items: [
+    { keys: ['Ctrl', '\\'], label: '侧边栏 开/收' },
+    { keys: ['Ctrl', 'Shift', '\\'], label: '顶部工具栏 开/收' },
+    { keys: ['Ctrl', 'Shift', 'F'], label: '无干扰模式' },
+    { keys: ['Ctrl', 'Shift', 'P'], label: '同步预览（编辑模式）' },
+    { keys: ['F11'], label: '沉浸全屏' },
+    { keys: ['Esc'], label: '关闭面板 / 退出全屏' },
+  ] },
+  { group: '编辑', items: [
+    { keys: ['Ctrl', 'B'], label: '加粗所选（编辑模式）' },
+    { keys: ['Ctrl', '/'], label: 'Markdown 语法参考（编辑模式）' },
+    { keys: ['Tab'], label: '缩进两格（编辑模式）' },
+  ] },
+  { group: '导航', items: [
+    { keys: ['↑'], label: '上一篇（阅读模式）' },
+    { keys: ['↓'], label: '下一篇（阅读模式）' },
+  ] },
+];
+
+const mqDark = window.matchMedia('(prefers-color-scheme: dark)');
+
+// 把 settings.theme（可能是 'auto'）解析成实际要落到 data-theme 的值
+function effectiveTheme() {
+  if (settings.theme === 'auto') return mqDark.matches ? 'dark' : 'paper';
+  return THEME_MAP[settings.theme] ? settings.theme : 'paper';
+}
+
+function currentThemeLabel() {
+  if (settings.theme === 'auto') return '跟随系统' + (mqDark.matches ? '（深色）' : '（浅色）');
+  return (THEME_MAP[settings.theme] || THEME_MAP.paper).name;
+}
+
+function applyTheme() {
+  document.body.dataset.theme = effectiveTheme();
+  btnTheme.textContent = '◐ ' + currentThemeLabel();
+  btnTheme.title = '当前主题：' + currentThemeLabel() + '（点击切换）';
+  // 背景图不透明度按主题明暗分档：切主题后重算（超出档位时 clamp 并即时生效，§14.2）
+  if (typeof clampBgOpacity === 'function') { clampBgOpacity(); applyBackground(); }
+  applyTitleBarOverlay(); // v2.2 #13：顶栏（系统标题栏 overlay）配色随主题
+}
+
+// v2.2 #13：把当前主题配色下发给主进程 titleBarOverlay（色取 THEMES.panel —— 与顶栏实际底色
+// `--panel` 一致，避免控制钮色带与顶栏留色差；符号色取 THEMES.text）。
+// 通道缺失（老 preload / 探针）或 Win10 老版本不支持时静默跳过，应用内主题切换不受影响。
+function applyTitleBarOverlay() {
+  try {
+    const t = THEME_MAP[effectiveTheme()] || THEME_MAP.paper;
+    if (window.api && typeof window.api.setTitleBarOverlay === 'function') {
+      window.api.setTitleBarOverlay({ color: t.panel, symbolColor: t.text });
+    }
+  } catch (_) { /* 静默降级：系统标题栏不变，主题照常切 */ }
+}
+
+// ===== v2.3 动效全局：减弱动效闸 + 主题圆形扩散（06 §15.2.0 / §15.2.6）=====
+let sysReduceMotion = false; // 系统 prefers-reduced-motion（启动读一次；开关手动开启时覆盖系统值）
+let vtTransition = null;     // 进行中的 View Transition（B6：进行中再点 → skipTransition 重扩散）
+let reduceQuery = null;
+try {
+  reduceQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+  sysReduceMotion = !!reduceQuery.matches;
+  const onReduceChange = () => { sysReduceMotion = !!reduceQuery.matches; applyReducedMotion(); };
+  if (typeof reduceQuery.addEventListener === 'function') reduceQuery.addEventListener('change', onReduceChange);
+} catch (_) { reduceQuery = null; sysReduceMotion = false; }
+
+function motionReduce() {
+  // 手动开=强制减弱；手动关（false）=跟随系统（08 PRD §1 拍板 3 优先级）
+  return settings.reducedMotion === true || sysReduceMotion;
+}
+function motionHintText() {
+  return settings.reducedMotion === true
+    ? '已手动开启（覆盖系统设置）'
+    : (sysReduceMotion ? '跟随系统（系统已开启减弱动效）' : '跟随系统');
+}
+function applyReducedMotion() {
+  if (motionReduce()) document.body.dataset.reducedMotion = 'on';
+  else delete document.body.dataset.reducedMotion;
+}
+function setReducedMotion(on) {
+  settings.reducedMotion = !!on;
+  persist({ reducedMotion: !!on });
+  applyReducedMotion();
+  toast(on ? '减弱动效已开启' : '减弱动效已关闭（跟随系统）');
+  if (!themePanelEl.classList.contains('hidden')) renderThemePanel();
+}
+
+function themeCard(t) {
+  const card = document.createElement('div');
+  card.className = 'theme-card' + (settings.theme === t.id ? ' active' : '');
+  const sw = document.createElement('span');
+  sw.className = 'sw';
+  sw.style.background = t.bg;
+  const dot = document.createElement('i');
+  dot.style.background = t.dot || t.accent; // v2.3：中性套 sw 角标点可用独立 dot 色（墨=朱砂 #E8756A）
+  sw.appendChild(dot);
+  card.appendChild(sw);
+  const nm = document.createElement('span');
+  nm.className = 'nm';
+  nm.textContent = t.name + (t.tag ? '（' + t.tag + '）' : ''); // 「纸」副标注「纯白」（§15.1）
+  card.appendChild(nm);
+  const ck = document.createElement('span');
+  ck.className = 'ck';
+  ck.textContent = settings.theme === t.id ? '✓' : '';
+  card.appendChild(ck);
+  card.title = t.desc
+    ? t.name + '（' + (t.dark ? '深色' : '浅色') + '）· ' + t.desc
+    : t.name + '（' + (t.dark ? '浅色' : '深色') + '）';
+  card.addEventListener('click', (e) => pickTheme(t.id, e));
+  return card;
+}
+
+// ===== 外观面板（02 §2.6）：主题 / 正文字体 / 阅读 三分区，可折叠，状态存 settings.panelSections =====
+function sectionHead(title, key) {
+  const ps = Object.assign({ theme: true, font: true, reader: true }, settings.panelSections);
+  const collapsed = ps[key] === false;
+  const head = document.createElement('div');
+  head.className = 'sec-head' + (collapsed ? ' collapsed' : '');
+  head.setAttribute('role', 'button');
+  head.tabIndex = 0;
+  head.setAttribute('aria-expanded', String(!collapsed));
+  const label = document.createElement('span');
+  label.textContent = title;
+  const arrow = document.createElement('span');
+  arrow.className = 'sec-arrow';
+  arrow.textContent = '▾';
+  head.appendChild(label);
+  head.appendChild(arrow);
+  const body = document.createElement('div');
+  body.className = 'sec-body' + (collapsed ? ' collapsed' : '');
+  const toggle = () => {
+    const nowCollapsed = body.classList.toggle('collapsed');
+    head.classList.toggle('collapsed', nowCollapsed);
+    head.setAttribute('aria-expanded', String(!nowCollapsed));
+    if (!nowCollapsed) {
+      // 展开动效 150ms ease-out（02 §3.6），由 sec-open 类触发 opacity/transform 动画
+      body.classList.remove('sec-open');
+      void body.offsetWidth;
+      body.classList.add('sec-open');
+    }
+    const next = Object.assign({}, ps);
+    next[key] = !nowCollapsed;
+    settings.panelSections = next;
+    persist({ panelSections: next });
+  };
+  head.addEventListener('click', toggle);
+  head.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      toggle();
+    }
+  });
+  head.title = '点击折叠 / 展开该分区';
+  return { head, body };
+}
+
+// 读取 fonts.css 里定义的字体栈（样张「所见即所得」用，不在 JS 重复维护栈文本）
+function fontStackFor(slotKey) {
+  const v = getComputedStyle(document.documentElement).getPropertyValue('--font-' + slotKey);
+  return v.trim() || 'sans-serif';
+}
+
+function fontCard(value) {
+  const isFollow = value === null;
+  const active = isFollow ? !settings.fontBody : settings.fontBody === value;
+  const card = document.createElement('div');
+  card.className = 'theme-card font-card' + (active ? ' active' : '');
+  const sw = document.createElement('span');
+  sw.className = 'sw';
+  sw.textContent = '字';
+  const sampleKey = isFollow ? resolvedBodyFont() : value;
+  sw.style.fontFamily = fontStackFor(sampleKey);
+  card.appendChild(sw);
+  const meta = document.createElement('span');
+  meta.className = 'meta';
+  const nm = document.createElement('span');
+  nm.className = 'nm';
+  nm.textContent = isFollow ? '跟随主题' : FONT_LABELS[value];
+  const ds = document.createElement('span');
+  ds.className = 'ds';
+  const preset = effectiveFontPreset();
+  const themeName = (THEME_MAP[effectiveTheme()] || THEME_MAP.paper).name;
+  if (isFollow) {
+    // 「跟随主题」态：灰字显示当前主题预设名；自定义后标注（已自定义）（02 §2.6）
+    ds.textContent = settings.fontBody
+      ? '当前：' + FONT_LABELS[settings.fontBody] + '（已自定义）'
+      : themeName + ' · ' + (FONT_LABELS[preset.font] || '');
+  } else {
+    ds.textContent = value === 'serif' ? '衬线 · 书卷气' : '手书 · 屏幕优化';
+  }
+  meta.appendChild(nm);
+  meta.appendChild(ds);
+  card.appendChild(meta);
+  const ck = document.createElement('span');
+  ck.className = 'ck';
+  ck.textContent = active ? '✓' : '';
+  card.appendChild(ck);
+  card.title = isFollow
+    ? '正文与标题字体跟随当前主题预设（界面字体不开放切换）'
+    : nm.textContent + '（点击设为正文字体，标题联动）';
+  card.addEventListener('click', () => {
+    if (isFollow && !settings.fontBody) return;
+    settings.fontBody = value; // null = 跟随主题
+    persist({ fontBody: value });
+    applyFontSlots();
+    renderThemePanel();
+  });
+  return card;
+}
+
+function segControl(label, options, current, onPick, disabled, disabledTip) {
+  const row = document.createElement('div');
+  row.className = 'reader-row';
+  const lb = document.createElement('span');
+  lb.className = 'lb';
+  lb.textContent = label;
+  row.appendChild(lb);
+  const seg = document.createElement('div');
+  seg.className = 'view-toggle'; // 分段按钮组复用 .view-toggle 骨架（02 §3.1）
+  for (const opt of options) {
+    const b = document.createElement('button');
+    b.textContent = opt.label;
+    b.classList.toggle('active', opt.value === current);
+    if (disabled) {
+      b.disabled = true;
+      seg.title = disabledTip; // 禁用必须给原因（02 §3.5）
+    } else {
+      b.addEventListener('click', () => onPick(opt.value));
+    }
+    seg.appendChild(b);
+  }
+  row.appendChild(seg);
+  return row;
+}
+
+function chkControl(label, checked, onToggle, disabled, disabledTip, hint) {
+  const row = document.createElement('div');
+  row.className = 'reader-row';
+  const lab = document.createElement('label');
+  lab.className = 'chk';
+  if (disabled) lab.title = disabledTip;
+  const cb = document.createElement('input');
+  cb.type = 'checkbox';
+  cb.checked = checked;
+  cb.disabled = disabled;
+  cb.addEventListener('change', () => onToggle(cb.checked));
+  lab.appendChild(cb);
+  lab.appendChild(document.createTextNode(' ' + label));
+  row.appendChild(lab);
+  if (hint) {
+    const h = document.createElement('span');
+    h.className = 'reader-note';
+    h.style.margin = '0';
+    h.textContent = hint;
+    row.appendChild(h);
+  }
+  return row;
+}
+
+function resetRow(text, onClick) {
+  const row = document.createElement('div');
+  row.className = 'reader-row';
+  const b = document.createElement('button');
+  b.className = 'link-btn';
+  b.textContent = text;
+  b.addEventListener('click', onClick);
+  row.appendChild(b);
+  return row;
+}
+
+function renderThemePanel() {
+  themePanelEl.innerHTML = '';
+
+  // ── 分区一：主题（v2.3 A1：按 group 三组渲染，06 §15.1.3）──
+  const secTheme = sectionHead('主题 · 共 ' + THEMES.length + ' 套配色', 'theme');
+  const GROUPS = [
+    { key: 'basic', label: '基础配色' },
+    { key: 'classic', label: '传统色谱 · 取自中国传统色' },
+    { key: 'neutral', label: '中性色' },
+  ];
+  // 「跟随系统」卡固定在最前（随系统明暗在米白/暖黑间切换）
+  const grid = document.createElement('div');
+  grid.className = 'theme-grid';
+  const autoCard = document.createElement('div');
+  autoCard.className = 'theme-card' + (settings.theme === 'auto' ? ' active' : '');
+  autoCard.innerHTML =
+    '<span class="sw" style="background:linear-gradient(135deg,#f7f5f0 50%,#1f1d1a 50%)"></span>' +
+    '<span class="nm">跟随系统</span>' +
+    '<span class="ck">' + (settings.theme === 'auto' ? '✓' : '') + '</span>';
+  autoCard.title = '随系统明暗自动在「米白」与「暖黑」之间切换';
+  autoCard.addEventListener('click', (e) => pickTheme('auto', e));
+  grid.appendChild(autoCard);
+  for (const t of THEMES.filter((x) => (x.group || 'basic') === 'basic')) grid.appendChild(themeCard(t));
+  secTheme.body.appendChild(grid);
+  for (const g of GROUPS.slice(1)) {
+    const list = THEMES.filter((x) => (x.group || 'basic') === g.key);
+    if (!list.length) continue;
+    const sub = document.createElement('div');
+    sub.className = 'theme-sub';
+    sub.textContent = g.label;
+    secTheme.body.appendChild(sub);
+    const grid2 = document.createElement('div');
+    grid2.className = 'theme-grid';
+    for (const t of list) grid2.appendChild(themeCard(t));
+    secTheme.body.appendChild(grid2);
+  }
+  // v2.3 减弱动效开关（08 PRD §1 拍板 3）：与主题开关同区；手动开=强制，手动关=跟随系统
+  secTheme.body.appendChild(
+    chkControl('减弱动效', motionReduce(), (v) => setReducedMotion(v), false, '', motionHintText())
+  );
+  themePanelEl.appendChild(secTheme.head);
+  themePanelEl.appendChild(secTheme.body);
+
+  // ── 分区二：正文字体（3 卡；界面字体槽不开放切换）──
+  const secFont = sectionHead('正文字体', 'font');
+  const fontGrid = document.createElement('div');
+  fontGrid.className = 'theme-grid';
+  fontGrid.appendChild(fontCard(null));
+  fontGrid.appendChild(fontCard('serif'));
+  fontGrid.appendChild(fontCard('kai'));
+  secFont.body.appendChild(fontGrid);
+  const lic = document.createElement('div');
+  lic.className = 'reader-note';
+  lic.style.margin = '6px 0 0';
+  lic.textContent = '字体：思源黑体 / 思源宋体 / 霞鹜文楷（SIL OFL 1.1）';
+  lic.title = '许可文本见安装目录 fonts/LICENSE/';
+  secFont.body.appendChild(lic);
+  if (settings.fontBody) {
+    secFont.body.appendChild(resetRow('恢复跟随主题', () => resetThemeTypography('font')));
+  }
+  themePanelEl.appendChild(secFont.head);
+  themePanelEl.appendChild(secFont.body);
+
+  // ── 分区三：阅读（02 §3.1 控件选型）──
+  const secReader = sectionHead('阅读', 'reader');
+
+  secReader.body.appendChild(
+    segControl('阅读模式', [
+      { label: '滚动', value: 'scroll' },
+      { label: '翻页', value: 'paged' },
+    ], settings.readerMode, setReaderMode)
+  );
+
+  // 栏数：翻页/窄窗禁用 + tooltip 原因（02 §3.3 统一四件套）
+  const colsDisabled = settings.readerMode === 'paged' || !columnsAvailable();
+  const colsTip = settings.readerMode === 'paged'
+    ? '翻页模式不支持双栏'
+    : '阅读区宽度不足（需 ≥824px），无法开启双栏';
+  secReader.body.appendChild(
+    segControl('栏数', [
+      { label: '单栏', value: 1 },
+      { label: '双栏', value: 2 },
+    ], settings.columns, setColumns, colsDisabled, colsTip)
+  );
+
+  // 纸张居中：默认态灰字「跟随主题」；翻页下置灰
+  secReader.body.appendChild(
+    chkControl('纸张卡片化', resolvedPaper(), (v) => setPaperCenter(v),
+      settings.readerMode === 'paged', '翻页模式下始终整页显示',
+      settings.paperCenter === null ? '跟随主题' : '')
+  );
+
+  // 行宽四档；满幅附灰字注（02 §3.2.6）
+  secReader.body.appendChild(
+    segControl('行宽', [
+      { label: '窄', value: 640 },
+      { label: '标准', value: 720 },
+      { label: '宽', value: 880 },
+      { label: '满幅', value: 'full' },
+    ], resolvedContentWidth(), setContentWidth)
+  );
+  if (resolvedContentWidth() === 'full') {
+    const note = document.createElement('div');
+    note.className = 'reader-note';
+    note.textContent = '「满幅」超宽降低阅读舒适度';
+    secReader.body.appendChild(note);
+  }
+
+  // 打字机：仅编辑模式（02 §3.2.4）
+  secReader.body.appendChild(
+    chkControl('打字机定位（仅编辑模式）', settings.typewriter, (v) => setTypewriter(v),
+      mode !== 'edit', '仅编辑模式生效')
+  );
+
+  // 重置链：自定义态才出现（02 §3.2.7）
+  if (settings.contentWidth !== null || settings.paperCenter !== null) {
+    secReader.body.appendChild(resetRow('恢复跟随主题', () => resetThemeTypography('reader')));
+  }
+  themePanelEl.appendChild(secReader.head);
+  themePanelEl.appendChild(secReader.body);
+
+  // ── 分区四：阅读背景（§14.2）──
+  const secBg = sectionHead('阅读背景', 'bg');
+  const b = bgSettings();
+  const r = bgRange();
+  secBg.body.appendChild(chkControl('启用阅读背景', b.enabled, (v) => toggleReadingBg(v)));
+  if (b.path && bgDataUrl) {
+    const row = document.createElement('div');
+    row.className = 'bg-thumb-row';
+    const th = document.createElement('span');
+    th.className = 'bg-thumb';
+    th.style.backgroundImage = 'url("' + bgDataUrl + '")';
+    const meta = document.createElement('span');
+    meta.className = 'bg-thumb-meta';
+    const nm = bgMeta && bgMeta.name ? bgMeta.name : b.path;
+    meta.textContent = nm + (bgMeta && bgMeta.size ? ' · ' + Math.max(1, Math.round(bgMeta.size / 1024)) + 'KB' : '');
+    meta.title = b.path;
+    row.appendChild(th); row.appendChild(meta);
+    row.appendChild(linkBtn('更换', pickReadingBg));
+    row.appendChild(linkBtn('清除', clearReadingBg));
+    secBg.body.appendChild(row);
+  } else {
+    secBg.body.appendChild(resetRow('选择图片…', pickReadingBg));
+  }
+  const opacityVal = Math.max(r.min, Math.min(r.max, Math.round(b.opacity)));
+  secBg.body.appendChild(rangeRow('不透明度', r.min, r.max, 1, opacityVal, '%', setBgOpacity));
+  secBg.body.appendChild(rangeRow('模糊', 0, 20, 2, b.blur, 'px', setBgBlur));
+  const bgNote = document.createElement('div');
+  bgNote.className = 'reader-note';
+  bgNote.style.margin = '6px 0 0';
+  bgNote.textContent = '不透明度上限随主题明暗分档（浅色 ' + BG_OPACITY.light.max + '% / 深色 ' + BG_OPACITY.dark.max + '%）';
+  secBg.body.appendChild(bgNote);
+  themePanelEl.appendChild(secBg.head);
+  themePanelEl.appendChild(secBg.body);
+}
+
+function pickTheme(id, e) {
+  // v2.7 R4：迸发起点 = 点击坐标（键盘/程序化触发回落视口中心；下方圆形扩散复用同一组坐标）
+  const bx = (e && typeof e.clientX === 'number' && e.clientX) ? e.clientX : window.innerWidth / 2;
+  const by = (e && typeof e.clientY === 'number' && e.clientY) ? e.clientY : window.innerHeight / 2;
+  // B6 契约（06 §15.2.6）：startViewTransition 回调内同步完成
+  // ① data-theme 切换 ② THEME_MAP 预设变量写入 ③ applyTitleBarOverlay —— 三件事都在 applyCore 内同步做。
+  const applyCore = () => {
+    settings.theme = id;
+    applyTheme();
+    applyFontSlots();
+    applyReading();
+  };
+  const after = () => {
+    renderThemePanel();
+    if (mode === 'edit') updateSyntaxHint();
+    FX.burst(bx, by); // v2.7 R4 主题切换迸发：与 B6 圆形扩散同点起爆（减弱动效时自身短路，不绘制）
+  };
+  // ④ 减弱动效 / 不支持 View Transitions → skipTransition 语义：直接切色（PRD 拍板 7，try/catch 兜底）
+  if (motionReduce() || typeof document.startViewTransition !== 'function') {
+    applyCore();
+    after();
+    persist({ theme: id });
+    return;
+  }
+  // ① 扩散起点 = 点击坐标（键盘/程序化触发回落视口中心），半径 = 到最远角的距离 + 8px 余量
+  const W = window.innerWidth;
+  const H = window.innerHeight;
+  const cx = bx, cy = by; // v2.7 R4：与粒子迸发共用同一组起点坐标
+  const r = Math.hypot(Math.max(cx, W - cx), Math.max(cy, H - cy)) + 8;
+  const rootStyle = document.documentElement.style;
+  rootStyle.setProperty('--vt-x', Math.round(cx) + 'px');
+  rootStyle.setProperty('--vt-y', Math.round(cy) + 'px');
+  rootStyle.setProperty('--vt-r', Math.round(r) + 'px');
+  // ③ 进行中再点：取消旧 transition 后重新扩散（避免两场扩散叠加）
+  if (vtTransition) {
+    try { vtTransition.skipTransition(); } catch (_) { /* 已结束/环境异常 → 忽略 */ }
+    vtTransition = null;
+  }
+  try {
+    vtTransition = document.startViewTransition(applyCore);
+  } catch (_) {
+    vtTransition = null;
+    applyCore(); // 环境不支持 → 直接切色，不报错
+  }
+  persist({ theme: id });
+  after();
+}
+
+// v2.7 R1：主题面板统一入口（顶栏按钮 / 悬浮球共用），本次一并消掉两个根因——
+//   根因 A 定位锚失效：btnTheme 在收纳态（.compact-hide → display:none，topbarCompact 默认开）
+//     与顶栏收起态（#topbar max-height:0）几何全为 0，旧逻辑 Math.max(10, …) 把面板钉死在
+//     左上角 (10,10)。现改为「几何有效走锚点定位，几何无效（宽高为 0）则视口居中 + origin 回中心」。
+//   根因 B 代理点击被立刻关闭：悬浮球原用 el('btn-theme').click() 代理，合成事件继续冒泡到
+//     document 级浮层关闭监听（见下方 document click）——FAB 项既不在面板内也不是 btnTheme，
+//     面板刚打开就被同一次点击关掉，表现为「闪一下但设置不了」。现改为直调 openThemePanel，
+//     并在悬浮球项点击处 stopPropagation。
+function positionThemePanel(trigger) {
+  const pw = themePanelEl.offsetWidth || 268;
+  const ph = themePanelEl.offsetHeight || 320;
+  const maxX = window.innerWidth - pw - 10;
+  const maxY = window.innerHeight - ph - 10;
+  const r = (trigger && typeof trigger.getBoundingClientRect === 'function')
+    ? trigger.getBoundingClientRect() : null;
+  const anchored = !!(r && r.width > 0 && r.height > 0); // 收起态/收纳态几何为 0 → 视为无效锚点
+  if (anchored) {
+    themePanelEl.style.left = Math.max(10, Math.min(r.right - pw, maxX)) + 'px';
+    themePanelEl.style.top = Math.max(10, Math.min(r.bottom + 6, maxY)) + 'px';
+    setOrigin(themePanelEl, trigger);
+  } else {
+    // 脱锚兜底：视口居中（origin 归中心，视觉从面板中心展开）
+    themePanelEl.style.left = Math.max(10, Math.round((window.innerWidth - pw) / 2)) + 'px';
+    themePanelEl.style.top = Math.max(10, Math.round((window.innerHeight - ph) / 2)) + 'px';
+    themePanelEl.style.setProperty('--origin-x', '50%');
+    themePanelEl.style.setProperty('--origin-y', '50%');
+  }
+}
+function openThemePanel(trigger) {
+  tocPanelEl.classList.add('hidden');
+  hideInsertPanel();
+  renderThemePanel();
+  themePanelEl.classList.remove('hidden');
+  positionThemePanel(trigger || btnTheme);
+  playOpen(themePanelEl); // B4：浮层级淡入 + origin 对准触发钮
+}
+function toggleThemePanel(trigger) {
+  if (themePanelEl.classList.contains('hidden')) openThemePanel(trigger);
+  else hideThemePanel();
+}
+btnTheme.addEventListener('click', (e) => {
+  e.stopPropagation();
+  toggleThemePanel(btnTheme);
+});
+
+mqDark.addEventListener('change', () => {
+  if (settings.theme === 'auto') {
+    applyTheme();
+    if (!themePanelEl.classList.contains('hidden')) renderThemePanel();
+  }
+});
+
+// ===== 字号 / 行距 =====
+function applyTypography() {
+  document.documentElement.style.setProperty('--reader-fs', settings.fontSize + 'px');
+  document.documentElement.style.setProperty('--reader-lh', settings.lineHeight);
+}
+
+// ===== 字体槽（02 §2.4：最终值 = 用户手动设置 > 主题预设 > 出厂默认）=====
+// 与 --reader-fs 同构：JS 单点计算，inline 写在 html 上，body[data-theme] 不写字体声明。
+// 界面字体槽（--font-ui）不开放切换（产品决策），等宽槽固定系统栈。
+function effectiveFontPreset() {
+  return THEME_FONT_PRESETS[effectiveTheme()] || THEME_FONT_PRESETS.paper;
+}
+function resolvedBodyFont() {
+  if (settings.fontBody === 'serif' || settings.fontBody === 'kai' || settings.fontBody === 'ui') {
+    return settings.fontBody;
+  }
+  return effectiveFontPreset().font;
+}
+function applyFontSlots() {
+  const f = resolvedBodyFont();
+  document.documentElement.style.setProperty('--font-body', 'var(--font-' + f + ')');
+  // 标题槽跟随正文槽联动（02 §2.2）。正文=思源宋体为静态 Regular（02 §2.1 降级阶梯②），
+  // 标题回落界面族保持真实字重；正文=文楷（静态 400）时标题同文楷且不催粗体。
+  const head = f === 'serif' ? 'ui' : f;
+  document.documentElement.style.setProperty('--font-head', 'var(--font-' + head + ')');
+  document.documentElement.style.setProperty('--font-head-weight', f === 'kai' ? '400' : '600');
+}
+
+// ===== 阅读形式应用（02 §3）：行宽 / 栏数 / 纸张 / 模式 =====
+function resolvedContentWidth() {
+  if (CONTENT_WIDTHS.includes(settings.contentWidth)) return settings.contentWidth;
+  return effectiveFontPreset().width; // null = 跟随主题预设（出厂解析值 720/640）
+}
+function applyContentWidth() {
+  const w = resolvedContentWidth();
+  // 满幅档在消费式 min() 下即 100%-64px（永不溢出）
+  document.documentElement.style.setProperty('--content-max', w === 'full' ? '9999px' : w + 'px');
+}
+function resolvedPaper() {
+  if (typeof settings.paperCenter === 'boolean') return settings.paperCenter;
+  return !!effectiveFontPreset().paper; // null = 跟随主题（传统色谱默认开）
+}
+function applyPaper() {
+  document.body.dataset.paper = resolvedPaper() ? 'on' : 'off';
+}
+function columnsAvailable() {
+  return readerEl.clientWidth >= COLS_MIN_WIDTH;
+}
+function applyColumns() {
+  const on = settings.columns === 2 && settings.readerMode !== 'paged' && columnsAvailable();
+  document.body.dataset.columns = on ? '2' : '1';
+  syncStatusButtons();
+}
+function applyReading() {
+  applyContentWidth();
+  applyColumns();
+  applyPaper();
+  updatePageIndicator();
+}
+function setReaderMode(m) {
+  if ((m !== 'scroll' && m !== 'paged') || m === settings.readerMode) return;
+  settings.readerMode = m;
+  const patch = { readerMode: m };
+  if (m === 'paged' && settings.columns === 2) {
+    // 互斥（02 §3.3）：切翻页自动关双栏 + toast，禁止静默失败
+    settings.columns = 1;
+    patch.columns = 1;
+    toast('翻页模式不支持双栏，已切回单栏');
+  }
+  persist(patch);
+  applyReading();
+  renderThemePanel();
+}
+function setColumns(n) {
+  if (n !== 1 && n !== 2) return;
+  if (n === 2) {
+    if (settings.readerMode === 'paged') {
+      toast('翻页模式不支持双栏', true);
+      syncStatusButtons();
+      return;
+    }
+    if (!columnsAvailable()) {
+      toast('阅读区宽度不足（需 ≥824px），无法开启双栏');
+      syncStatusButtons();
+      return;
+    }
+  }
+  settings.columns = n;
+  persist({ columns: n });
+  applyColumns();
+  renderThemePanel();
+}
+function setContentWidth(w) {
+  if (!CONTENT_WIDTHS.includes(w)) return;
+  settings.contentWidth = w;
+  persist({ contentWidth: w });
+  applyContentWidth();
+  updatePageIndicator();
+  renderThemePanel();
+}
+function setPaperCenter(v) {
+  if (settings.readerMode === 'paged') {
+    // 语义转换置灰（02 §3.3）：翻页即整页纸张
+    toast('翻页模式下始终整页显示', true);
+    return;
+  }
+  settings.paperCenter = v;
+  persist({ paperCenter: v });
+  applyPaper();
+  renderThemePanel();
+  updatePageIndicator();
+  toast(v ? '纸张居中已开启' : '纸张居中已关闭');
+}
+// 阅读形式生效态自检：把当前「维度 → 实际生效值」回报给用户，
+// 避免再出现「点了没反应但也不知道为什么」的黑盒体验（02 §7.4 可见性要求）。
+function reportReadingState() {
+  if (mode !== 'read') {
+    toast('阅读形式仅在阅读模式下生效，先切到阅读模式', true);
+    return;
+  }
+  if (!currentRel) {
+    toast('先打开一篇文档再调整阅读形式', true);
+    return;
+  }
+  const w = resolvedContentWidth();
+  const wLabel = w === 'full' ? '整宽' : w + 'px';
+  const parts = [
+    '翻页 ' + (settings.readerMode === 'paged' ? '开' : '关'),
+    '行宽 ' + wLabel,
+    '栏数 ' + (document.body.dataset.columns === '2' ? '双栏' : '单栏'),
+  ];
+  if (settings.readerMode !== 'paged') parts.push('纸张居中 ' + (resolvedPaper() ? '开' : '关'));
+  toast('当前生效：' + parts.join(' · '));
+}
+function setTypewriter(v) {
+  settings.typewriter = v;
+  persist({ typewriter: v });
+  if (v) toast('打字机定位已开启（仅编辑模式生效）');
+}
+// 重置链（02 §3.2.7）：per-维度覆盖回归「跟随主题」并立即应用当前主题预设
+function resetThemeTypography(scope) {
+  const patch = {};
+  if (scope === 'font' || scope === 'all') {
+    settings.fontBody = null;
+    patch.fontBody = null;
+  }
+  if (scope === 'reader' || scope === 'all') {
+    settings.contentWidth = null;
+    settings.paperCenter = null;
+    patch.contentWidth = null;
+    patch.paperCenter = null;
+  }
+  persist(patch);
+  applyFontSlots();
+  applyReading();
+  toast('已恢复跟随主题');
+  renderThemePanel();
+}
+el('btn-fs-inc').addEventListener('click', () => {
+  settings.fontSize = Math.min(FONT_MAX, settings.fontSize + 1);
+  applyTypography();
+  persist({ fontSize: settings.fontSize });
+});
+el('btn-fs-dec').addEventListener('click', () => {
+  settings.fontSize = Math.max(FONT_MIN, settings.fontSize - 1);
+  applyTypography();
+  persist({ fontSize: settings.fontSize });
+});
+el('btn-lh').addEventListener('click', () => {
+  const idx = LINE_HEIGHTS.indexOf(settings.lineHeight);
+  settings.lineHeight = LINE_HEIGHTS[(idx + 1) % LINE_HEIGHTS.length];
+  applyTypography();
+  persist({ lineHeight: settings.lineHeight });
+});
+
+// ===== 阅读背景（§14.2）=====
+// 图片经主进程读为 dataURL（CSP img-src 含 data:，零 CSP 改动；file:// 走 IPC 兜底，D12 预案）
+const BG_OPACITY = { light: { min: 5, max: 30 }, dark: { min: 5, max: 15 } }; // 不透明度按主题明暗分档
+const BG_OPACITY_DEFAULT = 12;
+let bgDataUrl = '';
+let bgMeta = null;            // { name, size }
+let bgInvalidToasted = false; // 路径失效 toast 每会话只提示一次
+let bgHideTimer = null;
+
+function isDarkTheme() {
+  const t = THEME_MAP[effectiveTheme()];
+  return !!(t && t.dark);
+}
+function bgRange() {
+  return isDarkTheme() ? BG_OPACITY.dark : BG_OPACITY.light;
+}
+function bgSettings() {
+  if (!settings.readingBg || typeof settings.readingBg !== 'object') {
+    settings.readingBg = { path: null, enabled: false, opacity: BG_OPACITY_DEFAULT, blur: 0 };
+  }
+  const b = settings.readingBg;
+  if (typeof b.blur !== 'number') b.blur = 0;
+  if (typeof b.opacity !== 'number') b.opacity = BG_OPACITY_DEFAULT;
+  return b;
+}
+function persistBg() {
+  const b = bgSettings();
+  persist({ readingBg: { path: b.path, enabled: b.enabled, opacity: b.opacity, blur: b.blur } });
+}
+// 切主题超出该档上限时 clamp（§14.2 持久化条）
+function clampBgOpacity() {
+  const b = bgSettings();
+  const r = bgRange();
+  const c = Math.max(r.min, Math.min(r.max, Math.round(b.opacity || BG_OPACITY_DEFAULT)));
+  if (c !== b.opacity) { b.opacity = c; persistBg(); }
+  return c;
+}
+// 同步渲染：依据 enabled/path/bgDataUrl 落层。不做提示、不写盘（状态变更由调用方负责）。
+function applyBackground() {
+  const b = bgSettings();
+  clearTimeout(bgHideTimer);
+  const on = b.enabled && b.path && bgDataUrl;
+  if (!on) {
+    // 关闭：200ms 淡出后从 DOM 移除（走查 A5：非 opacity 0 常驻）
+    bgLayerEl.classList.remove('show');
+    bgLayerEl.style.opacity = '0';
+    document.body.dataset.bgImage = 'off';
+    bgHideTimer = setTimeout(() => {
+      if (!(bgSettings().enabled && bgSettings().path && bgDataUrl)) {
+        bgLayerEl.classList.add('hidden');
+        bgLayerEl.style.backgroundImage = '';
+      }
+    }, 220);
+    return;
+  }
+  const opacity = clampBgOpacity();
+  document.body.dataset.bgImage = 'on';
+  bgLayerEl.classList.remove('hidden');
+  bgLayerEl.style.backgroundImage = 'url("' + bgDataUrl + '")';
+  bgLayerEl.style.filter = b.blur > 0 ? 'blur(' + b.blur + 'px)' : 'none';
+  bgLayerEl.style.opacity = String(opacity / 100);
+  setTimeout(() => { if (bgSettings().enabled) bgLayerEl.classList.add('show'); }, 20);
+}
+async function loadBgData() {
+  const b = bgSettings();
+  if (!b.path) { bgDataUrl = ''; bgMeta = null; return false; }
+  try {
+    // 传已有路径 = 只读回 dataUrl，不弹对话框（同通道复用）
+    const r = await window.api.pickBackground(b.path);
+    if (r && r.ok && r.dataUrl) { bgDataUrl = r.dataUrl; bgMeta = { name: r.name, size: r.size }; return true; }
+  } catch (_) { /* 兜底见下 */ }
+  bgDataUrl = ''; bgMeta = null;
+  return false;
+}
+// 异步编排：载入数据 → 渲染；失效则置空 + 关开关 + toast（静默回纯色）
+async function refreshBackground() {
+  const b = bgSettings();
+  if (b.enabled && b.path) {
+    const okData = await loadBgData();
+    if (!okData && !bgInvalidToasted) {
+      bgInvalidToasted = true;
+      b.enabled = false; b.path = null; bgDataUrl = '';
+      persistBg();
+      toast('背景图片已失效，已恢复纯色', true);
+    }
+  } else {
+    bgDataUrl = ''; bgMeta = null;
+  }
+  applyBackground();
+}
+async function pickReadingBg() {
+  const r = await window.api.pickBackground();
+  if (!r || !r.ok) return; // 用户取消静默
+  bgDataUrl = r.dataUrl || '';
+  bgMeta = { name: r.name, size: r.size };
+  const b = bgSettings();
+  b.path = r.path;
+  b.enabled = true;
+  clampBgOpacity();
+  persistBg();
+  applyBackground();
+  if (!themePanelEl.classList.contains('hidden')) renderThemePanel();
+}
+function toggleReadingBg(v) {
+  const b = bgSettings();
+  if (v && !b.path) { pickReadingBg(); return; } // 未选图先引导选图
+  b.enabled = !!v;
+  persistBg();
+  applyBackground();
+  if (!themePanelEl.classList.contains('hidden')) renderThemePanel();
+}
+function clearReadingBg() {
+  const b = bgSettings();
+  b.path = null; b.enabled = false;
+  bgDataUrl = ''; bgMeta = null; bgInvalidToasted = false;
+  persistBg();
+  applyBackground();
+  if (!themePanelEl.classList.contains('hidden')) renderThemePanel();
+}
+function setBgOpacity(v) {
+  const b = bgSettings();
+  b.opacity = Math.max(bgRange().min, Math.min(bgRange().max, Math.round(v)));
+  persistBg();
+  applyBackground();
+}
+function setBgBlur(v) {
+  const b = bgSettings();
+  b.blur = Math.max(0, Math.min(20, Math.round(v)));
+  persistBg();
+  applyBackground();
+}
+// 滑杆行控件（复用 reader-row 心智；range 走 accent-color 变量）
+function rangeRow(label, min, max, step, value, unit, onInput) {
+  const row = document.createElement('div');
+  row.className = 'bg-slider-row';
+  const lb = document.createElement('span');
+  lb.className = 'lb';
+  lb.textContent = label;
+  const input = document.createElement('input');
+  input.type = 'range';
+  input.min = String(min); input.max = String(max); input.step = String(step); input.value = String(value);
+  const val = document.createElement('span');
+  val.className = 'val';
+  val.textContent = value + unit;
+  input.addEventListener('input', () => {
+    const v = Number(input.value) || 0;
+    val.textContent = v + unit;
+    onInput(v);
+  });
+  row.appendChild(lb); row.appendChild(input); row.appendChild(val);
+  return row;
+}
+function linkBtn(text, onClick) {
+  const b = document.createElement('button');
+  b.className = 'link-btn';
+  b.textContent = text;
+  b.addEventListener('click', onClick);
+  return b;
+}
+
+// ===== 编辑同步预览（§14.3）=====
+const PREVIEW_MIN_WIDTH = 720; // 阅读区 < 720px（约窗宽 < 1040px）自动关预览
+let previewTimer = null;
+let previewSeq = 0;
+let previewWidthToasted = false;
+function previewAvailable() {
+  return readerEl.clientWidth >= PREVIEW_MIN_WIDTH;
+}
+function enforcePreviewWidth() {
+  if (settings.previewOn && !previewAvailable()) {
+    settings.previewOn = false;
+    persist({ previewOn: false });
+    if (!previewWidthToasted) { previewWidthToasted = true; toast('窗口过窄，预览已暂时关闭'); }
+    return true;
+  }
+  return false;
+}
+function applyPreview() {
+  enforcePreviewWidth();
+  const want = mode === 'edit' && !!settings.previewOn && previewAvailable();
+  document.body.dataset.preview = want ? 'on' : 'off';
+  previewPaneEl.classList.toggle('hidden', !want);
+  btnPreview.classList.toggle('hidden', mode !== 'edit'); // 仅编辑模式显示（与「保存」同规则）
+  btnPreview.classList.toggle('active', !!settings.previewOn && mode === 'edit');
+  btnPreview.title = previewAvailable()
+    ? '编辑同步预览（Ctrl+Shift+P）'
+    : '窗口过窄，预览不可用（需阅读区 ≥720px）';
+  if (want) schedulePreviewRender(100);
+  applyMindmapDual(); // v2.5 R7：模式变化联动脑图对照（阅读态自动收起）
+}
+function schedulePreviewRender(delay) {
+  clearTimeout(previewTimer);
+  previewTimer = setTimeout(renderPreview, delay === undefined ? 300 : delay); // 输入停止 300ms（§14.3 防抖）
+}
+async function renderPreview() {
+  if (document.body.dataset.preview !== 'on') return;
+  const seq = ++previewSeq;
+  const content = editorEl.value || '';
+  let html = '';
+  try {
+    const r = await window.api.previewFile(content);
+    if (r && r.ok) html = r.html || '';
+  } catch (_) { html = ''; }
+  if (seq !== previewSeq) return; // 渲染在途时新输入合并（取最新内容，不排队）
+  const prevScroll = previewPaneEl.scrollTop; // v2.4 r3：重渲染后尽量保位
+  previewPaneEl.innerHTML = html;
+  buildPreviewMap();
+  previewSyncLock = 0;
+  syncPreviewFromEditor(true); // 渲染后按编辑器位置重新对齐
+  if (Math.abs(previewPaneEl.scrollTop - prevScroll) < 4) previewPaneEl.scrollTop = prevScroll;
+}
+
+// ===== v2.4 r3 编辑/预览滚动同频 =====
+// 映射：预览顶层块 ↔ 源码行，按「归一化文本单调匹配」建锚点表；
+// 同步：编辑器/预览滚动 → 相邻锚点线性插值出对侧位置；程序化滚动带 120ms 静默窗防回环。
+let previewMap = [];   // [{ line, el }]（line = 源码行号 0 起，el = 预览块元素）
+let previewSyncLock = 0;
+
+function previewNorm(s) {
+  return String(s).toLowerCase()
+    .replace(/[\s#>*`\-|_[\]()!~]/g, '')
+    .replace(/[“”"‘’，。；：？！、·…—'/]/g, '');
+}
+function buildPreviewMap() {
+  previewMap = [];
+  if (document.body.dataset.preview !== 'on') return;
+  const norm = (editorEl.value || '').split('\n').map(previewNorm);
+  let ptr = 0;
+  for (const el of previewPaneEl.children) {
+    const tEl = el.querySelector('li') || el; // 列表取第一项文本
+    const key = previewNorm(tEl.textContent || '').slice(0, 30);
+    if (!key) continue; // hr 等无文本块跳过
+    let found = -1;
+    for (let i = ptr; i < norm.length; i++) {
+      if (norm[i].length < 3) continue; // 跳过空/过短行（--- 等）
+      if (norm[i].includes(key) || (key.length > 6 && key.includes(norm[i].slice(0, 30)))) { found = i; break; }
+    }
+    if (found < 0) continue;
+    ptr = found + 1; // 单调推进：同文本多次出现按顺序匹配
+    previewMap.push({ line: found, el });
+  }
+}
+function editorLineHeight() {
+  const lh = parseFloat(getComputedStyle(editorEl).lineHeight);
+  if (isFinite(lh) && lh > 0) return lh;
+  return (parseFloat(getComputedStyle(editorEl).fontSize) || 16) * 1.6;
+}
+function previewTargetFor(line) {
+  if (!previewMap.length) {
+    // 无锚点（如纯代码文档）：按比例兜底
+    const max = previewPaneEl.scrollHeight - previewPaneEl.clientHeight;
+    const linesN = Math.max(1, (editorEl.value || '').split('\n').length - 1);
+    return Math.max(0, line / linesN) * Math.max(0, max);
+  }
+  const tops = previewMap.map((m) => m.el.offsetTop);
+  if (line <= previewMap[0].line) return Math.max(0, tops[0] - 12);
+  const last = previewMap.length - 1;
+  if (line >= previewMap[last].line) {
+    const max = previewPaneEl.scrollHeight - previewPaneEl.clientHeight;
+    return Math.max(tops[last] - 12, max);
+  }
+  for (let i = 0; i < last; i++) {
+    if (line >= previewMap[i].line && line <= previewMap[i + 1].line) {
+      const t = (line - previewMap[i].line) / Math.max(1, previewMap[i + 1].line - previewMap[i].line);
+      return tops[i] + t * (tops[i + 1] - tops[i]) - 12;
+    }
+  }
+  return null;
+}
+function syncPreviewFromEditor(force) {
+  if (document.body.dataset.preview !== 'on') return;
+  if (!force && Date.now() < previewSyncLock) return;
+  const line = editorEl.scrollTop / editorLineHeight();
+  const target = previewTargetFor(line);
+  if (target == null) return;
+  previewSyncLock = Date.now() + 120;
+  previewPaneEl.scrollTop = Math.max(0, target);
+}
+function syncEditorFromPreview() {
+  if (document.body.dataset.preview !== 'on') return;
+  if (Date.now() < previewSyncLock || !previewMap.length) return;
+  const st = previewPaneEl.scrollTop + 12;
+  const tops = previewMap.map((m) => m.el.offsetTop);
+  const linesN = Math.max(1, (editorEl.value || '').split('\n').length - 1);
+  let line = null;
+  if (st <= tops[0]) {
+    line = tops[0] > 0 ? previewMap[0].line * (st / tops[0]) : 0;
+  } else if (st >= tops[tops.length - 1]) {
+    const max = previewPaneEl.scrollHeight - previewPaneEl.clientHeight;
+    const tail = max > tops[tops.length - 1]
+      ? (st - tops[tops.length - 1]) / Math.max(1, max - tops[tops.length - 1]) : 0;
+    line = previewMap[previewMap.length - 1].line
+      + tail * Math.max(0, linesN - previewMap[previewMap.length - 1].line);
+  } else {
+    for (let i = 0; i < tops.length - 1; i++) {
+      if (st >= tops[i] && st < tops[i + 1]) {
+        const t = (st - tops[i]) / Math.max(1, tops[i + 1] - tops[i]);
+        line = previewMap[i].line + t * (previewMap[i + 1].line - previewMap[i].line);
+        break;
+      }
+    }
+  }
+  if (line == null) return;
+  previewSyncLock = Date.now() + 120;
+  editorEl.scrollTop = line * editorLineHeight();
+}
+editorEl.addEventListener('scroll', syncPreviewFromEditor);
+previewPaneEl.addEventListener('scroll', syncEditorFromPreview);
+function togglePreview() {
+  if (!previewAvailable()) { toast('窗口过窄，预览不可用（需阅读区 ≥720px）', true); return; }
+  settings.previewOn = !settings.previewOn;
+  persist({ previewOn: settings.previewOn });
+  previewWidthToasted = false;
+  if (settings.previewOn && mindmapDualOn) { mindmapDualOn = false; applyMindmapDual(); } // R7：与脑图对照互踢
+  applyPreview();
+  if (settings.previewOn) schedulePreviewRender(0);
+}
+btnPreview.addEventListener('click', (e) => {
+  e.stopPropagation(); // 防 document 级「点空白关菜单」误触（v1.5.1 教训）
+  togglePreview();
+});
+
+// ===== 状态栏日历时钟（§14.4）=====
+const WEEK_CN = ['日', '一', '二', '三', '四', '五', '六'];
+function pad2(n) { return (n < 10 ? '0' : '') + n; }
+function todayStr(d) { d = d || new Date(); return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
+let clockLastKey = '';
+function updateClock() {
+  const now = new Date();
+  const key = todayStr(now) + ' ' + now.getHours() + ':' + now.getMinutes();
+  if (key === clockLastKey) return; // 分钟值变化才写 DOM（防无谓重排）
+  clockLastKey = key;
+  statusClockEl.textContent =
+    todayStr(now) + ' 周' + WEEK_CN[now.getDay()] + ' ' + pad2(now.getHours()) + ':' + pad2(now.getMinutes());
+}
+// 日历打点数据：当前激活库 items 的 date 聚合（独立函数，日记本后期可插拔数据源 §14.4/D14）
+function getDayCounts() {
+  const m = Object.create(null);
+  for (const it of items) if (it.date) m[it.date] = (m[it.date] || 0) + 1;
+  return m;
+}
+let calYear = 0, calMonth = 0, calFocusDay = '';
+function openCalendar() {
+  const now = new Date();
+  calYear = now.getFullYear();
+  calMonth = now.getMonth();
+  calFocusDay = todayStr(now);
+  renderCalendar();
+  positionCalPanel();
+  calPanelEl.classList.remove('hidden');
+  playOpen(calPanelEl); // B4：浮层级淡入
+  setOrigin(calPanelEl, statusClockEl);
+  statusClockEl.classList.add('active');
+}
+function closeCalendar() {
+  closeFloat(calPanelEl, () => { calPanelEl.innerHTML = ''; }); // B4：关闭动效统一收口
+  statusClockEl.classList.remove('active');
+}
+function toggleCalendar() {
+  if (calPanelEl.classList.contains('hidden')) openCalendar();
+  else closeCalendar();
+}
+function positionCalPanel() {
+  const r = statusClockEl.getBoundingClientRect();
+  const w = calPanelEl.offsetWidth || 268;
+  const h = calPanelEl.offsetHeight || 320;
+  const left = Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8));
+  const top = Math.max(8, r.top - h - 8); // 锚定状态栏时钟上方
+  calPanelEl.style.left = left + 'px';
+  calPanelEl.style.top = top + 'px';
+}
+function shiftMonth(delta) {
+  calMonth += delta;
+  if (calMonth < 0) { calMonth = 11; calYear--; }
+  else if (calMonth > 11) { calMonth = 0; calYear++; }
+  renderCalendar();
+}
+function moveCalFocus(delta) {
+  const cur = new Date(calFocusDay + 'T00:00:00');
+  if (isNaN(cur.getTime())) return;
+  const nd = new Date(cur.getFullYear(), cur.getMonth(), cur.getDate() + delta);
+  calFocusDay = todayStr(nd);
+  if (nd.getMonth() !== calMonth) { calMonth = nd.getMonth(); calYear = nd.getFullYear(); }
+  renderCalendar();
+}
+function pickCalendarDay(ds) {
+  closeCalendar();
+  setDateFilter(ds); // 关面板 + 强制列表视图 + 按日过滤（§14.4 点日期 → 过滤闭环）
+  statusClockEl.focus(); // 关闭后焦点归还时钟（04 §六）
+}
+function renderCalendar() {
+  const counts = getDayCounts();
+  const today = todayStr();
+  const lib = libraries.find((l) => l.id === activeLibId);
+  calPanelEl.innerHTML = '';
+  const head = document.createElement('div');
+  head.className = 'cal-head';
+  const prev = document.createElement('button');
+  prev.textContent = '‹';
+  prev.title = '上一月（PgUp）';
+  prev.addEventListener('click', () => shiftMonth(-1));
+  const title = document.createElement('span');
+  title.className = 'cal-title';
+  title.textContent = calYear + ' 年 ' + (calMonth + 1) + ' 月';
+  const next = document.createElement('button');
+  next.textContent = '›';
+  next.title = '下一月（PgDn）';
+  next.addEventListener('click', () => shiftMonth(1));
+  head.appendChild(prev); head.appendChild(title); head.appendChild(next);
+  calPanelEl.appendChild(head);
+  const libNote = document.createElement('div');
+  libNote.className = 'cal-lib';
+  libNote.textContent = '摘抄：' + (lib ? lib.name : '—'); // 打点只反映当前库
+  calPanelEl.appendChild(libNote);
+  const grid = document.createElement('div');
+  grid.className = 'cal-grid';
+  for (const w of ['一', '二', '三', '四', '五', '六', '日']) {
+    const wd = document.createElement('div');
+    wd.className = 'cal-wd';
+    wd.textContent = w;
+    grid.appendChild(wd);
+  }
+  // 周一为第一列：getDay() 周日=0 → 偏移 (day+6)%7
+  const first = new Date(calYear, calMonth, 1);
+  const lead = (first.getDay() + 6) % 7;
+  const start = new Date(calYear, calMonth, 1 - lead);
+  for (let i = 0; i < 42; i++) {
+    const d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i);
+    const ds = todayStr(d);
+    const inMonth = d.getMonth() === calMonth;
+    const cell = document.createElement('button');
+    cell.className = 'cal-day'
+      + (inMonth ? '' : ' out')
+      + (ds === today ? ' today' : '')
+      + (counts[ds] ? ' has-dot' : '') // 打点走 CSS ::after，不挂子节点
+      + (ds === calFocusDay ? ' focus' : '');
+    cell.textContent = String(d.getDate());
+    cell.dataset.date = ds;
+    cell.title = ds + (counts[ds] ? '（' + counts[ds] + ' 篇）' : '');
+    cell.addEventListener('click', () => pickCalendarDay(ds));
+    grid.appendChild(cell);
+  }
+  calPanelEl.appendChild(grid);
+  const now = new Date();
+  if (calYear !== now.getFullYear() || calMonth !== now.getMonth()) {
+    const foot = document.createElement('div');
+    foot.className = 'cal-foot';
+    const back = document.createElement('button');
+    back.textContent = '回到今天';
+    back.addEventListener('click', () => { calYear = now.getFullYear(); calMonth = now.getMonth(); calFocusDay = todayStr(); renderCalendar(); });
+    foot.appendChild(back);
+    calPanelEl.appendChild(foot);
+  }
+}
+statusClockEl.addEventListener('click', (e) => {
+  e.stopPropagation(); // 防 document 级「点空白关面板」误关
+  toggleCalendar();
+});
+
+// ===== v2.2 #11 沉浸全屏 =====
+// 全屏态的「唯一可信来源」是主进程事件：F11 在主进程 before-input-event 拦截，按钮与 Esc 走 IPC，
+// 三条路径最终都触发 enter-/leave-full-screen → 事件回推，渲染层只做展示与首次提示。
+let isFullscreen = false;
+function applyFullscreenState(on) {
+  isFullscreen = !!on;
+  statusFullscreenEl.classList.toggle('active', isFullscreen);
+  statusFullscreenEl.title = isFullscreen ? '退出沉浸全屏（F11 / Esc）' : '沉浸全屏（F11）';
+  // 首次进全屏一次性提示（settings 记 flag，之后不再打扰）
+  if (isFullscreen && !settings.fullscreenHintShown) {
+    settings.fullscreenHintShown = true;
+    persist({ fullscreenHintShown: true });
+    toast('按 F11 或 Esc 退出全屏');
+  }
+}
+function toggleFullscreen() {
+  try {
+    if (window.api && typeof window.api.toggleFullscreen === 'function') window.api.toggleFullscreen();
+  } catch (_) { /* 通道缺失静默 */ }
+}
+statusFullscreenEl.addEventListener('click', (e) => {
+  e.stopPropagation();
+  toggleFullscreen();
+});
+try { if (window.api && typeof window.api.onFullscreenChanged === 'function') window.api.onFullscreenChanged(applyFullscreenState); } catch (_) {}
+
+// ===== v2.2 #12 快捷键面板 =====
+// 复用日历面板心智：单一数据源 SHORTCUTS 渲染，关闭三通道（Esc / 点外部 / 再点按钮）。
+function openShortcuts() {
+  renderShortcutPanel();
+  // v2.7 D2：必须先显示再定位——旧顺序在 hidden 态测量，offsetHeight 恒为 0 → 落到 || 360 兜底，
+  // 而面板实际高度更大时就从 top 向下溢出视口，盖住正文底部与状态栏（小窗口尤其明显）。
+  shortcutPanelEl.classList.remove('hidden');
+  positionShortcutPanel();
+  playOpen(shortcutPanelEl); // B4：浮层级淡入
+  setOrigin(shortcutPanelEl, statusShortcutsEl);
+  statusShortcutsEl.classList.add('active');
+}
+function closeShortcuts() {
+  closeFloat(shortcutPanelEl, () => { shortcutPanelEl.innerHTML = ''; }); // B4
+  statusShortcutsEl.classList.remove('active');
+}
+function toggleShortcuts() {
+  if (shortcutPanelEl.classList.contains('hidden')) openShortcuts();
+  else closeShortcuts();
+}
+function positionShortcutPanel() {
+  const r = statusShortcutsEl.getBoundingClientRect();
+  const w = shortcutPanelEl.offsetWidth || 288;
+  const maxH = Math.max(160, window.innerHeight - 56); // 状态栏 + 上下边距留白
+  const h = Math.min(shortcutPanelEl.offsetHeight || 360, maxH);
+  const left = Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8));
+  let top = r.top - h - 8; // 优先贴在按钮上方
+  if (top < 8) top = 8;    // 上方空间不足 → 贴顶；超高部分交给 CSS max-height + 内部滚动兜住
+  shortcutPanelEl.style.left = left + 'px';
+  shortcutPanelEl.style.top = top + 'px';
+}
+function renderShortcutPanel() {
+  shortcutPanelEl.innerHTML = '';
+  for (const g of SHORTCUTS) {
+    const title = document.createElement('div');
+    title.className = 'sc-group-title';
+    title.textContent = g.group;
+    shortcutPanelEl.appendChild(title);
+    for (const it of g.items) {
+      const row = document.createElement('div');
+      row.className = 'sc-row';
+      const label = document.createElement('span');
+      label.className = 'sc-label';
+      label.textContent = it.label;
+      const keys = document.createElement('span');
+      keys.className = 'sc-keys';
+      for (const k of it.keys) {
+        const kb = document.createElement('kbd');
+        kb.className = 'kbd';
+        kb.textContent = k;
+        keys.appendChild(kb);
+      }
+      row.appendChild(label);
+      row.appendChild(keys);
+      shortcutPanelEl.appendChild(row);
+    }
+  }
+}
+statusShortcutsEl.addEventListener('click', (e) => {
+  e.stopPropagation();
+  toggleShortcuts();
+});
+
+// ===== v2.3 B4 浮层/弹窗动效收口（06 §15.2.4）=====
+// 开启：playOpen 重挂动画类（重挂即重放，避免页面加载时空放一次）；弹窗级 slow，浮层级 normal。
+// 关闭：closeFloat 统一走 .is-closing（fast 档，修正 #2）；状态/Promise 同步先行，动画只管视觉。
+// 环境无 AnimationEvent（探针/老内核）或减弱动效 → 直接隐藏，零等待（探针断言依赖同步可见性）。
+// gen 计数：关闭动画进行中再次打开时旧关闭作废，防「新开的浮层被旧关闭藏掉」。
+function cancelClose(elm) {
+  if (!elm) return;
+  elm.__closing = false;
+  elm.__closeGen = (elm.__closeGen || 0) + 1;
+  elm.classList.remove('is-closing');
+}
+function playOpen(elm, slow) {
+  if (!elm) return;
+  cancelClose(elm);
+  elm.classList.remove('anim-pop', 'anim-pop-slow');
+  void elm.offsetWidth; // 强制 reflow 重启动画
+  elm.classList.add(slow ? 'anim-pop-slow' : 'anim-pop');
+}
+function closeFloat(elm, onDone, extraEls) {
+  if (!elm) return;
+  const gen = (elm.__closeGen || 0) + 1;
+  elm.__closeGen = gen;
+  const extras = Array.isArray(extraEls) ? extraEls.filter(Boolean) : [];
+  const finish = () => {
+    if (elm.__closeGen !== gen) return; // 已被新的打开/关闭接管
+    elm.__closing = false;
+    elm.classList.remove('is-closing');
+    elm.classList.add('hidden');
+    for (const x of extras) x.classList.remove('is-closing');
+    if (onDone) onDone();
+  };
+  if (elm.classList.contains('hidden')) { finish(); return; }
+  if (elm.__closing) return; // 关闭动画进行中防重入（§15.2.4）
+  if (typeof window.AnimationEvent !== 'function' || motionReduce()) { finish(); return; }
+  elm.__closing = true;
+  elm.classList.add('is-closing');
+  for (const x of extras) x.classList.add('is-closing');
+  let fired = false;
+  const timer = setTimeout(() => { if (fired) return; fired = true; finish(); }, 240);
+  elm.addEventListener('animationend', function h() {
+    if (fired) return;
+    fired = true;
+    clearTimeout(timer);
+    elm.removeEventListener('animationend', h);
+    finish();
+  });
+}
+// 浮层 transform-origin 四方位（§15.2.4）：按触发钮相对浮层的方位落 origin，使 scale 从触发钮方向展开
+// （钮在浮层下方 → origin 取浮层底边 100%，视觉从钮处长出；无法判定 → 50%/50%）。
+function setOrigin(elm, trigger) {
+  if (!elm || !trigger || typeof trigger.getBoundingClientRect !== 'function') return;
+  const tr = trigger.getBoundingClientRect();
+  const er = elm.getBoundingClientRect();
+  if (!er.width && !er.height) return; // 未布局（探针/首帧）→ 用默认值
+  elm.style.setProperty('--origin-y', tr.top > er.top + er.height / 2 ? '100%' : '0%');
+  elm.style.setProperty('--origin-x', tr.left < er.left + er.width / 2 ? '0%' : '100%');
+}
+
+// ===== 弹层：确认 / 输入 / 自定义内容 =====
+let modalResolve = null;
+// opts.onOk(value, api) 可自定义确定行为；opts.body 传入自定义 DOM
+function openModal({ title, message, input, value, okText, cancelText, wide, body, onOk, hideOk, size }) {
+  el('modal-title').textContent = title || '';
+  el('modal-message').textContent = message || '';
+  const box = el('modal-box');
+  // v2.5 §15 登记 2：公共弹窗三档尺寸加大 确认=S(400) / 输入=M(600) / 大内容=L(800)；wide 沿用 560
+  box.classList.remove('modal--s', 'modal--m', 'modal--l');
+  const tier = size || (wide ? null : (input ? 'm' : 's'));
+  if (tier) box.classList.add('modal--' + tier);
+  box.classList.toggle('wide', !!wide);
+  const bodyEl = el('modal-body');
+  bodyEl.innerHTML = '';
+  bodyEl.classList.toggle('hidden', !body);
+  if (body) bodyEl.appendChild(body);
+  const inputEl = el('modal-input');
+  inputEl.classList.toggle('hidden', !input);
+  inputEl.value = value || '';
+  const okBtn = el('modal-ok');
+  okBtn.textContent = okText || '确定';
+  okBtn.classList.toggle('hidden', !!hideOk);
+  el('modal-cancel').textContent = cancelText || '取消';
+  el('modal-cancel').classList.toggle('hidden', cancelText === null);
+  // B4：遮罩与弹窗本体一并重放开启动画（弹窗级 slow 档）
+  const maskEl = el('modal-mask');
+  cancelClose(maskEl);
+  maskEl.classList.remove('hidden');
+  playOpen(el('modal-box'), true);
+  if (input) {
+    inputEl.focus();
+    inputEl.select();
+  } else {
+    okBtn.focus();
+  }
+  return new Promise((resolve) => {
+    modalResolve = resolve;
+    modalOnOk = onOk || null;
+  });
+}
+let modalOnOk = null;
+function closeModal(result) {
+  modalOnOk = null;
+  if (modalResolve) {
+    const r = modalResolve;
+    modalResolve = null;
+    r(result); // Promise 同步返回（B4：动画只管视觉，不阻塞业务链路）
+  }
+  // B4 关闭动效：遮罩淡出 + 弹窗本体 pop-out；结束后再清空内容与 wide（避免动画中内容闪空）
+  closeFloat(el('modal-mask'), () => {
+    el('modal-box').classList.remove('wide', 'modal--s', 'modal--m', 'modal--l');
+    el('modal-box').classList.remove('anim-pop-slow', 'anim-pop');
+    el('modal-body').innerHTML = '';
+  }, [el('modal-box')]);
+}
+el('modal-ok').addEventListener('click', () => {
+  if (modalOnOk) {
+    const v = modalOnOk();
+    if (v === undefined) return; // 自定义校验未通过，保持弹层打开
+    closeModal(v);
+    return;
+  }
+  const inputVisible = !el('modal-input').classList.contains('hidden');
+  closeModal(inputVisible ? el('modal-input').value : true);
+});
+el('modal-cancel').addEventListener('click', () => closeModal(null));
+el('modal-input').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    el('modal-ok').click();
+  }
+  if (e.key === 'Escape') closeModal(null);
+});
+el('modal-mask').addEventListener('click', (e) => {
+  if (e.target === el('modal-mask')) closeModal(null);
+});
+function askText(title, value, message) {
+  return openModal({ title, message, input: true, value });
+}
+function askConfirm(title, message, okText) {
+  return openModal({ title, message, input: false, okText });
+}
+
+// ===== 新建文档：模板选择器 =====
+// 返回 { name, templateId } 或 null；先在弹层里选模板+填标题，再真正建文件
+function askNewDoc(defaultName, presetType) {
+  // v2.7 R3：从类型工具列进来时预选该类型的首选模板（日记→diary / 摘抄笔记→excerpt / 会议周报→meeting）
+  const inType = presetType ? templates.filter((t) => t.type === presetType) : [];
+  const prefTpl = presetType ? ((typeDef(presetType) || {}).tpl || '') : '';
+  const preferred = inType.find((t) => t.id === prefTpl) || inType[0];
+  let picked = preferred ? preferred.id
+    : (settings.lastTemplate && templates.some((t) => t.id === settings.lastTemplate) ? settings.lastTemplate : 'blank');
+  if (!templates.length) return Promise.resolve(null);
+
+  const wrap = document.createElement('div');
+  const body = document.createElement('div');
+  const inputWrap = document.createElement('div');
+  inputWrap.style.marginBottom = '12px';
+
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.placeholder = '输入文档标题（自动保存为 .md）';
+  input.value = defaultName || '';
+  input.id = 'tpl-name';
+  inputWrap.appendChild(input);
+
+  const grid = document.createElement('div');
+  grid.className = 'tpl-grid';
+
+  function refreshGrid() {
+    grid.innerHTML = '';
+    for (const t of templates) {
+      const card = document.createElement('div');
+      card.className = 'tpl-card' + (picked === t.id ? ' active' : '');
+      const ic = document.createElement('span');
+      ic.className = 'ic';
+      ic.textContent = t.icon || '·';
+      const meta = document.createElement('div');
+      meta.className = 'meta';
+      const nm = document.createElement('div');
+      nm.className = 'nm';
+      nm.textContent = t.name;
+      const ds = document.createElement('div');
+      ds.className = 'ds';
+      ds.textContent = t.desc || '';
+      meta.appendChild(nm);
+      meta.appendChild(ds);
+      card.appendChild(ic);
+      card.appendChild(meta);
+      card.addEventListener('click', () => {
+        picked = t.id;
+        refreshGrid();
+        refreshHint(); // v2.7 R3：切模板时同步「将归档到…」提示
+      });
+      grid.appendChild(card);
+    }
+  }
+  refreshGrid();
+
+  // v2.7 R3：把「模板 → 类型 → 归档路径」的关联显式告诉用户，免得新建完不知道文件落哪了
+  const hint = document.createElement('div');
+  hint.id = 'tpl-archive-hint';
+  hint.style.cssText = 'font-size:11px;color:var(--text-dim);margin:2px 0 0;';
+  function refreshHint() {
+    const t = templates.find((x) => x.id === picked);
+    hint.textContent = (t && t.type)
+      ? '将归档到「' + typePathOf(t.type) + '」（与「' + ((typeDef(t.type) || {}).label || '') + '」类型绑定；右键侧栏类型行可改路径）'
+      : '保存在当前目录';
+  }
+  refreshHint();
+
+  body.appendChild(inputWrap);
+  body.appendChild(grid);
+  body.appendChild(hint);
+  wrap.appendChild(body);
+
+  return openModal({
+    title: '新建文档',
+    message: '选一个模板作为起点，标题可以带路径分隔以外的任意字符。',
+    wide: true,
+    body: wrap,
+    okText: '创建',
+    onOk: () => {
+      const name = input.value.trim();
+      if (!name) {
+        toast('请填写文档标题', true);
+        input.focus();
+        return undefined;
+      }
+      return { name, templateId: picked };
+    },
+  }).then((r) => {
+    if (!r) return null;
+    // 让新建弹层里的输入框复位
+    return r;
+  });
+}
+
+// ===== toast（v2.3 B5：右下堆叠容器，同屏 3 条上限；错误 6s / 常规 3s——JS 计时非动效时长，不受字面量探针约束）=====
+const TOAST_MAX = 3;
+function removeToast(t) {
+  if (t && typeof t.remove === 'function') t.remove(); // Element.remove()：Chromium 130 原生支持，stub 兼容
+}
+function dismissToast(t, immediate) {
+  if (!t || t.__leaving) return;
+  clearTimeout(t.__timer);
+  if (immediate || typeof window.AnimationEvent !== 'function' || motionReduce()) {
+    removeToast(t); // 探针/老内核/减弱动效 → 同步移除（断言依赖确定性）
+    return;
+  }
+  t.__leaving = true;
+  t.classList.add('is-leaving');
+  let fired = false;
+  const timer = setTimeout(() => { if (fired) return; fired = true; removeToast(t); }, 200);
+  t.addEventListener('animationend', function h() {
+    if (fired) return;
+    fired = true;
+    clearTimeout(timer);
+    t.removeEventListener('animationend', h);
+    removeToast(t);
+  });
+}
+function toast(msg, isError) {
+  const item = document.createElement('div');
+  item.className = 'toast-item' + (isError ? ' error' : '');
+  item.textContent = msg;
+  toastEl.appendChild(item); // toastEl 即 #toast 堆叠容器
+  // 同屏 3 条上限：超出最早一条立即转入淡出（§15.2.5 硬规则）
+  const live = Array.prototype.filter.call(toastEl.children, (c) => !c.__leaving);
+  if (live.length > TOAST_MAX) dismissToast(live[0]);
+  item.__timer = setTimeout(() => dismissToast(item), isError ? 6000 : 3000);
+  return item;
+}
+
+// v2.6 R13 ⑥：状态栏文字切换 fadeSwap——同值不重播，异值换文案后重放 120ms 淡入；
+// 重挂前先摘类 + 强制 reflow，防快速连播时动画卡在半透明（D9 同族教训）。
+function fadeSwap(el, text) {
+  if (el.textContent === text) return;
+  el.textContent = text;
+  el.classList.remove('fade-swap');
+  void el.offsetWidth;
+  el.classList.add('fade-swap');
+  el.addEventListener('animationend', function h() {
+    el.classList.remove('fade-swap');
+    el.removeEventListener('animationend', h);
+  });
+}
+
+// ===== 库 =====
+async function loadLibraries() {
+  const res = await window.api.listLibraries();
+  libraries = res.libraries || [];
+  activeLibId = res.activeId;
+  libSelect.innerHTML = '';
+  for (const lib of libraries) {
+    const opt = document.createElement('option');
+    opt.value = lib.id;
+    opt.textContent = lib.exists ? lib.name : lib.name + '（路径不存在）';
+    libSelect.appendChild(opt);
+  }
+  if (activeLibId) libSelect.value = activeLibId;
+}
+
+btnAddLib.addEventListener('click', async () => {
+  if (!(await guardDirty())) return;
+  const res = await window.api.addLibrary();
+  if (!res.ok) return;
+  activeLibId = res.activeId;
+  await loadLibraries();
+  currentRel = null;
+  expanded.clear();
+  await refresh();
+  autoExpandRootDirs();
+  renderTree();
+  if (flatFiles.length) await openFile(resolveInitialFile());
+  if (res.reused) toast('该文件夹已在库列表中，已切换过去');
+});
+
+btnRemoveLib.addEventListener('click', async () => {
+  if (!activeLibId) return;
+  const lib = libraries.find((l) => l.id === activeLibId);
+  const ok = await askConfirm('移除文档库', '将「' + (lib ? lib.name : '') + '」从列表移除？磁盘文件不受影响。', '移除');
+  if (!ok) return;
+  const res = await window.api.removeLibrary(activeLibId);
+  activeLibId = res.activeId;
+  await loadLibraries();
+  currentRel = null;
+  expanded.clear();
+  await refresh();
+  if (flatFiles.length) await openFile(resolveInitialFile());
+});
+
+libSelect.addEventListener('change', async () => {
+  if (!(await guardDirty())) {
+    libSelect.value = activeLibId;
+    return;
+  }
+  activeLibId = libSelect.value;
+  await window.api.setActiveLibrary(activeLibId);
+  toggleLibPath(true); // R2：切库后自动展开路径提示，3s 自动收
+  currentRel = null;
+  expanded.clear();
+  await refresh();
+  autoExpandRootDirs();
+  renderTree();
+  if (flatFiles.length) await openFile(resolveInitialFile());
+});
+
+// ===== 视图切换 =====
+function setView(v) {
+  view = v;
+  btnViewTree.classList.toggle('active', v === 'tree');
+  btnViewList.classList.toggle('active', v === 'list');
+  btnViewDiary.classList.toggle('active', v === 'diary'); // v2.4 F1
+  treeEl.classList.toggle('hidden', v !== 'tree');
+  listEl.classList.toggle('hidden', v !== 'list');
+  typeChipsEl.classList.toggle('hidden', v !== 'list');
+  persist({ sidebarView: v });
+  if (v === 'tree') renderTree();
+  else if (v === 'diary') renderDiary();
+  else renderList();
+}
+btnViewTree.addEventListener('click', () => setView('tree'));
+btnViewList.addEventListener('click', () => setView('list'));
+btnViewDiary.addEventListener('click', () => setView('diary'));
+
+// ===== 数据刷新 =====
+async function refresh(silent) {
+  const treeRes = await window.api.listTree();
+  tree = treeRes.tree || [];
+  flatFiles = treeRes.flat || [];
+  const lib = treeRes.library;
+  if (lib) {
+    libPathEl.textContent = lib.path;
+    libPathEl.title = lib.path;
+    dirTextEl.textContent = lib.exists ? flatFiles.length + ' 篇 · ' + lib.name : '路径不存在：' + lib.path;
+  } else {
+    libPathEl.textContent = '还没有文档库，点「＋库」添加一个文件夹';
+    dirTextEl.textContent = '—';
+  }
+  const listRes = await window.api.listExcerpts();
+  items = listRes.items || [];
+  renderTypeChips();
+  renderTree();
+  if (view === 'list') renderList(silent); // v2.6 D9：silent=外部变更，不重播交错入场
+  if (view === 'diary') renderDiary(); // v2.4 F1：外部变更/新建后日记视图同步
+}
+
+function resolveInitialFile() {
+  const last = settings.lastFile;
+  if (last && last.libraryId === activeLibId && flatFiles.some((f) => f.rel === last.rel)) return last.rel;
+  return flatFiles[0].rel;
+}
+
+// ===== 目录树 =====
+function currentKw() {
+  return (searchEl.value || '').trim().toLowerCase();
+}
+
+function nodeMatches(node, kw) {
+  if (!kw) return true;
+  if (node.kind === 'file') {
+    return (node.title || '').toLowerCase().includes(kw) || node.name.toLowerCase().includes(kw);
+  }
+  return node.children.some((c) => nodeMatches(c, kw));
+}
+
+function renderTree() {
+  treeEl.innerHTML = '';
+  if (!flatFiles.length && !tree.length) {
+    const tip = document.createElement('div');
+    tip.className = 'empty-tip';
+    tip.textContent = activeLibId ? '这个库里还没有 markdown 文档，右键可新建' : '点上方「＋库」添加一个文件夹';
+    treeEl.appendChild(tip);
+    return;
+  }
+  const kw = currentKw();
+  renderNodes(tree, treeEl, 0, kw);
+  if (!treeEl.children.length) {
+    const tip = document.createElement('div');
+    tip.className = 'empty-tip';
+    tip.textContent = '没有匹配的文档';
+    treeEl.appendChild(tip);
+  }
+}
+
+function renderNodes(nodes, container, depth, kw) {
+  for (const node of nodes) {
+    if (!nodeMatches(node, kw)) continue;
+    const row = document.createElement('div');
+    row.className = 'node ' + (node.kind === 'dir' ? 'dir' : 'file');
+    if (node.kind === 'file' && node.rel === currentRel) row.classList.add('active');
+    row.dataset.rel = node.rel;
+    row.dataset.kind = node.kind;
+    row.style.paddingLeft = 6 + depth * 14 + 'px';
+
+    const caret = document.createElement('span');
+    caret.className = 'caret';
+    caret.textContent = node.kind === 'dir' ? (expanded.has(node.rel) || kw ? '▾' : '▸') : '·';
+    row.appendChild(caret);
+
+    const name = document.createElement('span');
+    name.className = 'name';
+    name.textContent = node.kind === 'dir' ? node.name : node.date ? node.date + '  ' + node.title : node.title;
+    row.appendChild(name);
+
+    if (node.kind === 'file') {
+      row.draggable = true;
+      row.addEventListener('dragstart', (e) => {
+        e.dataTransfer.setData('text/plain', node.rel);
+        e.dataTransfer.effectAllowed = 'move';
+      });
+      row.addEventListener('click', () => openFile(node.rel));
+    } else {
+      row.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        row.classList.add('drop-target');
+      });
+      row.addEventListener('dragleave', () => row.classList.remove('drop-target'));
+      row.addEventListener('drop', async (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        row.classList.remove('drop-target');
+        const srcRel = e.dataTransfer.getData('text/plain');
+        if (srcRel && srcRel !== node.rel) await moveEntry(srcRel, node.rel);
+      });
+      row.addEventListener('click', () => {
+        if (expanded.has(node.rel)) expanded.delete(node.rel);
+        else expanded.add(node.rel);
+        renderTree();
+      });
+    }
+    row.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      showCtxMenu(e.clientX, e.clientY, { kind: node.kind, rel: node.rel, name: node.name, title: node.title });
+    });
+    treeEl.appendChild(row);
+
+    if (node.kind === 'dir' && (expanded.has(node.rel) || kw)) {
+      renderNodes(node.children, container, depth + 1, kw);
+    }
+  }
+}
+
+function autoExpandRootDirs() {
+  if (expanded.size) return;
+  for (const n of tree) if (n.kind === 'dir') expanded.add(n.rel);
+}
+
+treeEl.addEventListener('dragover', (e) => {
+  if (e.target === treeEl) e.preventDefault();
+});
+treeEl.addEventListener('drop', async (e) => {
+  if (e.target !== treeEl) return;
+  e.preventDefault();
+  const srcRel = e.dataTransfer.getData('text/plain');
+  if (srcRel) await moveEntry(srcRel, '');
+});
+
+// ===== 列表模式 =====
+// 标签跨库（§14.5）：settings.tagSelection = { [libraryId]: tagId | '' }，'' = 全部
+const TAG_NONE = '__none__'; // 「未分类」筛选哨兵（it.type === ''）
+function currentTagMemory() {
+  const m = settings.tagSelection || {};
+  return m[activeLibId] || '';
+}
+function setTagMemory(tagId) {
+  const m = Object.assign({}, settings.tagSelection);
+  m[activeLibId] = tagId || '';
+  settings.tagSelection = m;
+  persist({ tagSelection: m }); // 点击即写（不等切库）
+}
+// 切库规则：新库存在同名标签 → 自动选中同名；不存在 → 回落「全部」并覆写记忆为 ''（不留幽灵意图）
+function syncTagSelection() {
+  const remembered = currentTagMemory();
+  if (!remembered) { currentType = ''; return; }
+  const exists = items.some((it) => (it.type || TAG_NONE) === remembered);
+  if (exists) currentType = remembered;
+  else { currentType = ''; setTagMemory(''); }
+}
+// 顺序：全部（固定第一）→ TYPE_ORDER 命中 → 其余标签按首次出现顺序 → 未分类（固定最后，仅计数>0 渲染）
+function orderedTypeKeys(counts) {
+  const seen = [];
+  for (const it of items) {
+    const t = it.type || TAG_NONE;
+    if (t !== TAG_NONE && !seen.includes(t)) seen.push(t);
+  }
+  return TYPE_ORDER.filter((t) => counts[t]).concat(seen.filter((t) => !TYPE_ORDER.includes(t)));
+}
+function renderTypeChips() {
+  syncTagSelection();
+  const counts = {};
+  let noneCount = 0;
+  for (const it of items) {
+    if (it.type) counts[it.type] = (counts[it.type] || 0) + 1;
+    else noneCount++;
+  }
+  typeChipsEl.innerHTML = '';
+  const defs = [{ key: '', label: '全部', count: items.length }]; // 空库也只保留「全部」
+  for (const t of orderedTypeKeys(counts)) defs.push({ key: t, label: t, count: counts[t] });
+  if (noneCount > 0) defs.push({ key: TAG_NONE, label: '未分类', count: noneCount });
+  for (const d of defs) {
+    const chip = document.createElement('button');
+    chip.className = 'chip' + (currentType === d.key ? ' active' : '');
+    // 标签名 >12 字 ellipsis + title 全量（§14.5 边界）
+    const long = d.label.length > 12;
+    chip.textContent = (long ? d.label.slice(0, 12) + '…' : d.label) + ' ' + d.count;
+    chip.title = long ? d.label + '（' + d.count + '）' : '';
+    chip.addEventListener('click', () => {
+      // 点已选 chip = 回「全部」（二次点击取消）
+      currentType = currentType === d.key ? '' : d.key;
+      setTagMemory(currentType);
+      renderTypeChips();
+      renderList();
+    });
+    typeChipsEl.appendChild(chip);
+  }
+  renderTypeDock(); // v2.7 R3：类型工具列与标签 chip 双向同步选中态
+}
+
+// ===== v2.7 R3：类型工具列 =====
+// 三类各一行：点击 = 按该类型筛选（等价于点同名标签 chip）；＋ = 用该类模板新建并归档；
+// 右键 = 改归档路径。计数与目录树 / 列表同源（都来自 items）。
+function renderTypeDock() {
+  if (!typeDockEl) return;
+  const counts = {};
+  for (const it of items) if (it.type) counts[it.type] = (counts[it.type] || 0) + 1;
+  typeDockEl.innerHTML = '';
+  for (const d of TYPE_DEFS) {
+    const path = typePathOf(d.key);
+    const row = document.createElement('div');
+    row.className = 'type-row' + (currentType === d.label ? ' active' : '');
+    row.title = d.label + ' · 归档到「' + path + '」\n点击筛选 · ＋ 新建 · 右键改路径';
+
+    const ic = document.createElement('span');
+    ic.className = 'ti';
+    ic.textContent = d.icon;
+    const nm = document.createElement('span');
+    nm.className = 'tn';
+    nm.textContent = d.label;
+    const ct = document.createElement('span');
+    ct.className = 'tc';
+    ct.textContent = String(counts[d.label] || 0);
+    const tp = document.createElement('span');
+    tp.className = 'tp';
+    tp.textContent = path;
+    const add = document.createElement('button');
+    add.type = 'button';
+    add.className = 'tadd';
+    add.textContent = '＋';
+    add.title = '新建一篇' + d.label + '（落到「' + path + '」）';
+    add.addEventListener('click', (e) => {
+      e.stopPropagation();
+      newFile('', { typeKey: d.key });
+    });
+    row.addEventListener('click', () => {
+      currentType = currentType === d.label ? '' : d.label;
+      setTagMemory(currentType);
+      if (view !== 'list') setView('list');
+      else { renderTypeChips(); renderList(); }
+      renderTypeDock();
+    });
+    row.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      editTypePath(d.key);
+    });
+    row.appendChild(ic);
+    row.appendChild(nm);
+    row.appendChild(ct);
+    row.appendChild(tp);
+    row.appendChild(add);
+    typeDockEl.appendChild(row);
+  }
+}
+// 类型归档路径配置入口：右键类型行（相对当前库的文件夹名，支持多级如 日记/2026）
+async function editTypePath(key) {
+  const d = typeDef(key);
+  if (!d) return;
+  const next = await askText('「' + d.label + '」归档路径', typePathOf(key), '相对当前库的文件夹名，如：日记');
+  if (next === null) return;
+  if (!String(next).trim()) { toast('路径不能为空', true); return; }
+  setTypePath(key, String(next).trim());
+  renderTypeDock();
+  toast('「' + d.label + '」归档到：' + typePathOf(key));
+}
+
+// ===== 日期过滤（§14.4 点日期 → 过滤闭环）=====
+let currentDate = ''; // 'YYYY-MM-DD'；'' = 不过滤
+function setDateFilter(date) {
+  currentDate = date || '';
+  renderDateFilter();
+  if (view !== 'list') setView('list');
+  else renderList();
+}
+function renderDateFilter() {
+  if (!dateFilterEl) return;
+  dateFilterEl.innerHTML = '';
+  if (!currentDate) { dateFilterEl.classList.add('hidden'); return; }
+  dateFilterEl.classList.remove('hidden');
+  const chip = document.createElement('button');
+  chip.className = 'chip active';
+  chip.textContent = '仅看 ' + currentDate + ' '; // 先写文字再插子节点（textContent setter 会清空 children）
+  const x = document.createElement('span');
+  x.className = 'x';
+  x.textContent = '×';
+  chip.appendChild(x);
+  chip.title = '清除日期过滤';
+  chip.addEventListener('click', () => setDateFilter(''));
+  dateFilterEl.appendChild(chip);
+}
+// 标签 + 日期联合过滤（供 renderList / sequence 共用，保证导航与列表一致）
+function matchesFilters(it, kw) {
+  if (kw && !(it.title.toLowerCase().includes(kw) || it.file.toLowerCase().includes(kw))) return false;
+  if (currentType && (currentType === TAG_NONE ? !!it.type : it.type !== currentType)) return false;
+  if (currentDate && it.date !== currentDate) return false;
+  return true;
+}
+
+// v2.5 R9：列表交错入场——前 12 项设 --i（delay = i×20ms 封顶），其余不动画
+function applyListStagger(animate) {
+  const items = listEl.querySelectorAll('.item');
+  for (let i = 0; i < items.length; i++) {
+    if (i < 12) items[i].style.setProperty('--i', String(i));
+    else break;
+  }
+  listEl.classList.remove('list-enter');
+  // v2.6 D9：静默刷新（目录监听等外部变更）不重播交错入场；
+  // 重播时挂 600ms 保险移除——杜绝动画被打断后条目停留在 opacity≈0 的「蒙雾」残留
+  if (animate === false) return;
+  void listEl.offsetWidth; // 重挂即重放
+  listEl.classList.add('list-enter');
+  clearTimeout(applyListStagger._t);
+  applyListStagger._t = setTimeout(() => {
+    listEl.classList.remove('list-enter');
+    updateListIndicator(true); // v2.7 D1：动画结束后补测兜底（渲染瞬间量到的是中间态）
+  }, 600);
+}
+function renderList(silent) {
+  const kw = currentKw();
+  listEl.innerHTML = '';
+  if (fulltextEl.checked && kw) {
+    renderFulltext(kw, silent);
+    return;
+  }
+  const shown = items.filter((it) => matchesFilters(it, kw));
+  if (!shown.length) {
+    const tip = document.createElement('div');
+    tip.className = 'empty-tip';
+    tip.textContent = currentDate
+      ? currentDate.slice(5) + ' 暂无摘抄' // 空日可点（§14.4）：不禁用，明确告知
+      : (kw || currentType ? '没有匹配的文档' : '暂无文档');
+    listEl.appendChild(tip);
+    return;
+  }
+  let lastGroup = null;
+  for (const it of shown) {
+    const group = it.type || '其它文档';
+    if (group !== lastGroup) {
+      lastGroup = group;
+      const count = shown.filter((x) => (x.type || '其它文档') === group).length;
+      const header = document.createElement('div');
+      header.className = 'type-header';
+      header.textContent = group + '（' + count + '）';
+      listEl.appendChild(header);
+    }
+    const div = document.createElement('div');
+    div.className = 'item' + (it.file === currentRel ? ' active' : '');
+    const t = document.createElement('div');
+    t.className = 't';
+    t.textContent = it.title;
+    const d = document.createElement('div');
+    d.className = 'd';
+    const bits = [];
+    if (it.dirRel) bits.push(it.dirRel);
+    if (it.author) bits.push(it.author);
+    if (it.date) bits.push(it.date);
+    d.textContent = bits.join(' · ') || it.name;
+    div.appendChild(t);
+    div.appendChild(d);
+    div.addEventListener('click', () => openFile(it.file));
+    div.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      showCtxMenu(e.clientX, e.clientY, { kind: 'file', rel: it.file, name: it.name, title: it.title });
+    });
+    listEl.appendChild(div);
+  }
+  applyListStagger(silent !== true); // v2.5 R9 交错入场；v2.6 D9 静默刷新不重播
+  updateListIndicator(true); // v2.3 B7：筛选/重渲后直接定位（无过渡，§15.2.7）
+}
+
+// ===== v2.3 B7 列表指示条（06 §15.2.7，修正 #8）=====
+// 全列表共享一条绝对定位竖条：translateY 过渡（normal 档），height 直接赋值不动画（只动 transform/opacity）。
+function updateListIndicator(instant, autoScroll) {
+  if (view !== 'list') return;
+  let bar = listEl.querySelector('.list-indicator');
+  if (!bar) {
+    bar = document.createElement('div');
+    bar.className = 'list-indicator';
+    listEl.appendChild(bar);
+  }
+  const active = listEl.querySelector('.item.active');
+  if (!active) { bar.classList.add('hidden'); return; }
+  bar.classList.remove('hidden');
+  const place = (noAnim) => {
+    // v2.7 D1：改用 offsetTop / offsetHeight（布局值，不受 transform 影响）替代 getBoundingClientRect。
+    // 交错入场动画进行中 rect 处于 translateY(8px) 中间态，hover 浮起还会再叠 -2px；竖条一旦按
+    // 中间态落位就再无纠正 → 表现为「高亮块与条目文字错位」。#list 是相对定位容器且为 .item 的
+    // offsetParent，故 offsetTop 与 rect 差值等价，但免疫一切 transform。
+    bar.style.height = active.offsetHeight + 'px'; // height 直接赋值（修正 #8），不参与过渡
+    if (noAnim) bar.classList.add('no-anim');
+    bar.style.transform = 'translateY(' + Math.round(active.offsetTop) + 'px)';
+    if (noAnim) requestAnimationFrame(() => bar.classList.remove('no-anim'));
+  };
+  // v2.4 D1：autoScroll=false（滚动中调用）时绝不回拉 —— 否则「用户滚动→active 滚出视区→
+  // scrollIntoView 拉回→再触发 scroll」死循环，滚动条被选中项钉死。自动滚只在选中/重渲那一刻做。
+  const pr = listEl.getBoundingClientRect();
+  const r = active.getBoundingClientRect();
+  if (autoScroll !== false && (r.top < pr.top || r.top + r.height > pr.top + listEl.clientHeight)) {
+    active.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    place(!!instant);
+    return;
+  }
+  place(!!instant);
+}
+// B2 滚动中清悬停：滚动容器挂 .is-scrolling，120ms 无滚动后移除（§15.2.2）
+let listScrollTimer = null;
+listEl.addEventListener('scroll', () => {
+  listEl.classList.add('is-scrolling');
+  updateListIndicator(true, false); // v2.4 D1：滚动中只挪指示条，不回拉（§12-D1）
+  clearTimeout(listScrollTimer);
+  listScrollTimer = setTimeout(() => listEl.classList.remove('is-scrolling'), 120);
+});
+
+async function renderFulltext(kw, silent) {
+  const hits = await window.api.searchFulltext(kw);
+  listEl.innerHTML = '';
+  if (!hits.length) {
+    const tip = document.createElement('div');
+    tip.className = 'empty-tip';
+    tip.textContent = '正文中没有匹配内容';
+    listEl.appendChild(tip);
+    return;
+  }
+  const label = document.createElement('div');
+  label.className = 'type-header';
+  label.textContent = '正文命中 ' + hits.length + ' 篇';
+  listEl.appendChild(label);
+  for (const h of hits) {
+    const div = document.createElement('div');
+    div.className = 'item' + (h.file === currentRel ? ' active' : '');
+    const t = document.createElement('div');
+    t.className = 't';
+    t.textContent = h.title;
+    const s = document.createElement('div');
+    s.className = 'snippet';
+    s.textContent = '…' + h.snippet + '…';
+    const d = document.createElement('div');
+    d.className = 'd';
+    d.textContent = h.file;
+    div.appendChild(t);
+    div.appendChild(s);
+    div.appendChild(d);
+    div.addEventListener('click', () => openFile(h.file));
+    listEl.appendChild(div);
+  }
+  applyListStagger(silent !== true); // v2.5 R9；v2.6 D9 静默刷新不重播
+  updateListIndicator(true);
+}
+
+// ===== 打开 / 渲染 =====
+function sequence() {
+  if (view === 'list' && !(fulltextEl.checked && currentKw())) {
+    const kw = currentKw();
+    return items.filter((it) => matchesFilters(it, kw)).map((it) => it.file);
+  }
+  return flatFiles.map((f) => f.rel);
+}
+
+async function openFile(rel) {
+  if (rel === currentRel) return;
+  if (!(await guardDirty())) return;
+  const res = await window.api.readFile(rel);
+  if (!res.ok) {
+    toast('打开失败：' + res.error, true);
+    return;
+  }
+  currentRel = rel;
+  currentRaw = res.raw;
+  dirty = false;
+  await renderCurrent();
+  persist({ lastFile: { libraryId: activeLibId, rel } });
+  renderTree();
+  if (view === 'list') renderList();
+}
+
+let lastDocEnterAt = 0; // v2.3 B3：上次进入文档的时刻（800ms 内连续切换取消动画，跨调用保持）
+async function renderCurrent() {
+  const meta = flatFiles.find((f) => f.rel === currentRel);
+  topbarTitle.textContent = meta ? meta.title : currentRel || '';
+  topbarTitle.title = currentRel || '';
+  if (!currentRel) { updateMindmapBtn(); return; }
+  if (mindmapOpen) closeMindmap(); // v2.4 F2：切换文档/模式时退出脑图，回到正常渲染
+
+  if (mode === 'edit') {
+    editorEl.value = currentRaw;
+    editorEl.classList.remove('hidden');
+    contentEl.classList.add('hidden');
+    emptyEl.style.display = 'none';
+    editorEl.focus();
+  } else {
+    const res = await window.api.readFile(currentRel);
+    contentEl.innerHTML = res.ok ? res.html : '<p>读取失败：' + res.error + '</p>';
+    // v2.3 B3：标题/正文级联淡入（§15.2.3）——>1MB 或 800ms 内连续切换时不挂 .doc-enter（取消条件渲染层判断）
+    const docTitle = contentEl.querySelector('h1');
+    if (docTitle) docTitle.classList.add('doc-title');
+    const tooBig = (currentRaw || '').length > 1048576;
+    const tooFast = Date.now() - lastDocEnterAt < 800;
+    lastDocEnterAt = Date.now();
+    if (!tooBig && !tooFast) {
+      contentEl.classList.remove('doc-enter');
+      void contentEl.offsetWidth; // 重挂类重启动画（连续切换时取消旧动画）
+      contentEl.classList.add('doc-enter');
+    } else {
+      contentEl.classList.remove('doc-enter');
+    }
+    contentEl.classList.remove('hidden');
+    editorEl.classList.add('hidden');
+    emptyEl.style.display = 'none';
+    buildToc();
+    updateMindmapBtn(); // v2.4 F2：md 文档阅读态才亮「脑图」钮
+    restoreScroll();
+  }
+  updateNav();
+  updateStatus();
+  applySyntaxBar();
+}
+
+function updateStatus() {
+  fadeSwap(statusFileEl, currentRel || '—'); // v2.6 R13：文件名切换淡入（同值不重播）
+  statusFileEl.title = currentRel || '';
+  statusDirtyEl.classList.toggle('hidden', !dirty);
+  if (!currentRel) {
+    statusCountEl.textContent = '';
+    return;
+  }
+  const text = mode === 'edit' ? editorEl.value : currentRaw;
+  const chars = text.replace(/\s/g, '').length;
+  const cjk = (text.match(/[\u4e00-\u9fa5]/g) || []).length;
+  const lines = text.split('\n').length;
+  statusCountEl.textContent = chars + ' 字（中文 ' + cjk + '）· ' + lines + ' 行';
+  updateZenBar();
+}
+
+function updateNav() {
+  const seq = sequence();
+  const idx = seq.indexOf(currentRel);
+  btnPrev.disabled = idx <= 0;
+  btnNext.disabled = idx === -1 || idx >= seq.length - 1;
+  updateZenBar();
+}
+
+function step(delta) {
+  const seq = sequence();
+  if (!seq.length) return;
+  const idx = seq.indexOf(currentRel);
+  const next = idx === -1 ? (delta > 0 ? 0 : seq.length - 1) : idx + delta;
+  if (next >= 0 && next < seq.length) openFile(seq[next]);
+}
+btnPrev.addEventListener('click', () => step(-1));
+btnNext.addEventListener('click', () => step(1));
+btnRandom.addEventListener('click', () => {
+  const seq = sequence();
+  if (!seq.length) return;
+  openFile(seq[Math.floor(Math.random() * seq.length)]);
+});
+
+// ===== 编辑模式 =====
+// v2.3 B8（06 §15.4）：分段滑块视觉由 syncModeSeg 呈现；setMode 只管状态与内容（业务零改动）。
+function syncModeSeg(m) {
+  if (!modeSegEl) return;
+  modeSegEl.dataset.mode = m;
+  btnModeRead.classList.toggle('active', m !== 'edit');
+  btnModeEdit.classList.toggle('active', m === 'edit');
+  btnModeRead.title = m !== 'edit' ? '当前：阅读模式' : '切换到阅读模式';
+  btnModeEdit.title = m === 'edit' ? '当前：编辑模式' : '切换到编辑模式（Ctrl+E）';
+}
+// B8 inFlight 锁：thumb 动画（normal=200ms）期间再触发 → 静默忽略，不弹 toast（§15.4.2）
+let modeInFlight = false;
+async function requestMode(m) {
+  if (modeInFlight || m === mode) return;
+  if (m === 'edit' && !currentRel) {
+    toast('先选一篇文档再编辑');
+    return;
+  }
+  modeInFlight = true;
+  try {
+    await setMode(m);
+  } finally {
+    const unlockMs = motionReduce() || typeof window.AnimationEvent !== 'function' ? 0 : 200;
+    if (unlockMs) setTimeout(() => { modeInFlight = false; }, unlockMs);
+    else modeInFlight = false;
+  }
+}
+async function setMode(m) {
+  if (m === 'edit' && !settings.syntaxHelp) {
+    // 关掉过提示的人再进编辑模式时，主动问一次要不要恢复
+    settings.syntaxHelp = true;
+  }
+  if (m !== 'edit' && settings.typewriter) {
+    // 退出编辑自动关打字机（02 §3.2.4），回阅读不残留滚动状态
+    settings.typewriter = false;
+    persist({ typewriter: false });
+    toast('已退出编辑，打字机定位已关闭');
+  }
+  mode = m;
+  syncModeSeg(m);
+  btnSave.classList.toggle('hidden', m !== 'edit');
+  editorEl.classList.toggle('hidden', m !== 'edit');
+  applySyntaxBar();
+  if (m !== 'edit') {
+    hideInsertPanel();
+    syntaxBarEl.classList.add('hidden');
+  }
+  persist({ mode: m, syntaxHelp: settings.syntaxHelp });
+  updatePageIndicator();
+  updateZenBar();
+  applyPreview(); // 编辑同步预览：切阅读自动收起，回编辑按记忆恢复（§14.3 生命周期）
+  if (themePanelEl && !themePanelEl.classList.contains('hidden')) renderThemePanel(); // 打字机禁用态随模式刷新
+  // B8 内容切换：与滑块并行淡入（§15.4.2 实现取「并行」；fast=120ms 与 Tab 切换同档）
+  if (readerEl) {
+    readerEl.classList.remove('mode-fade');
+    void readerEl.offsetWidth;
+    readerEl.classList.add('mode-fade');
+  }
+  if (currentRel) await renderCurrent();
+}
+btnModeRead.addEventListener('click', (e) => { e.stopPropagation(); requestMode('read'); });
+btnModeEdit.addEventListener('click', (e) => { e.stopPropagation(); requestMode('edit'); });
+
+editorEl.addEventListener('input', () => {
+  markDirty();
+  typewriterTick();
+  if (mode === 'edit' && settings.previewOn) schedulePreviewRender(); // 同步预览防抖 300ms（§14.3）
+  scheduleMindmapDualRender(); // v2.5 R7：脑图对照实时刷新（防抖 300ms / 大文档 600ms）
+});
+editorEl.addEventListener('click', () => {
+  updateSyntaxHint();
+  typewriterTick();
+});
+editorEl.addEventListener('keyup', (e) => {
+  if (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End') {
+    updateSyntaxHint();
+  }
+  typewriterTick();
+});
+
+async function save() {
+  if (!currentRel) return false;
+  if (mode !== 'edit') return true;
+  const res = await window.api.writeFile(currentRel, editorEl.value);
+  if (!res.ok) {
+    toast('保存失败：' + res.error, true);
+    return false;
+  }
+  currentRaw = editorEl.value;
+  dirty = false;
+  statusDirtyEl.classList.add('hidden');
+  updateStatus();
+  // v2.5 R9 心跳强调：保存成功 pulse 一次（animationend 移除，可重复触发）
+  if (btnSave && !btnSave.classList.contains('hidden')) {
+    btnSave.classList.remove('anim-pulse');
+    void btnSave.offsetWidth;
+    btnSave.classList.add('anim-pulse');
+    btnSave.addEventListener('animationend', () => btnSave.classList.remove('anim-pulse'), { once: true });
+  }
+  FX.sparkle(); // v2.7 R4 保存星屑：编辑区顶部轻微上浮（与上面的心跳脉冲一左一右，不冲突）
+  toast('已保存 ' + currentRel);
+  refreshSyncBar(); // 未同步改动数变化（§3.1 触发时机：任意文档保存后）
+  return true;
+}
+btnSave.addEventListener('click', save);
+
+async function guardDirty() {
+  if (!dirty) return true;
+  const choice = await askConfirm('有未保存的修改', '当前文档还有未保存的内容，继续操作将丢失这些修改。', '保存并继续');
+  if (choice === null) return false;
+  if (choice === true) return await save();
+  return true;
+}
+
+// ===== 编辑：Markdown 语法提示 =====
+
+// 语法参考：按分组，供「语法参考」弹层 + 「插入」面板共用
+const MD_SYNTAX = [
+  {
+    group: '标题与段落',
+    items: [
+      { tk: '# 空格', label: '一级标题', insert: '# ', wrapLine: true, demo: '# 标题', memo: '最多 6 级，## 二级、### 三级…' },
+      { tk: '空行', label: '分段', insert: '\n\n', demo: '段落之间空一行', memo: '不空行会被当成同一段' },
+      { tk: '---', label: '分隔线', insert: '\n---\n', demo: '---', memo: '三个短横单独一行' },
+      { tk: '> 空格', label: '引用块', insert: '> ', wrapLine: true, demo: '> 引用内容', memo: '连续多行各加一个 >' },
+    ],
+  },
+  {
+    group: '强调',
+    items: [
+      { tk: '**粗体**', label: '加粗', insert: '**', wrapSel: true, demo: '**重点**', memo: 'Ctrl+B 快捷键' },
+      { tk: '*斜体*', label: '斜体', insert: '*', wrapSel: true, demo: '*强调*', memo: '' },
+      { tk: '~~删除~~', label: '删除线', insert: '~~', wrapSel: true, demo: '~~作废~~', memo: '' },
+      { tk: '`代码`', label: '行内代码', insert: '`', wrapSel: true, demo: '`npm start`', memo: '反引号在键盘左上角' },
+    ],
+  },
+  {
+    group: '列表',
+    items: [
+      { tk: '- 空格', label: '无序列表', insert: '- ', wrapLine: true, memo: '子项缩进两个空格' },
+      { tk: '1. 空格', label: '有序列表', insert: '1. ', wrapLine: true, memo: '数字会自动递增' },
+      { tk: '- [ ]', label: '待办未完成', insert: '- [ ] ', wrapLine: true, memo: '阅读模式渲染成复选框' },
+      { tk: '- [x]', label: '待办已完成', insert: '- [x] ', wrapLine: true, memo: '' },
+    ],
+  },
+  {
+    group: '链接与图片',
+    items: [
+      { tk: '[文字](url)', label: '链接', insert: '[', wrapSel: true, tail: '](https://)', memo: '选中文字后点，直接套成链接' },
+      { tk: '![alt](url)', label: '图片', insert: '![图片描述](', tail: ')', memo: 'url 可以是本地路径或网址' },
+    ],
+  },
+  {
+    group: '代码块与表格',
+    items: [
+      { tk: '```js', label: '代码块', insert: '\n```js\n', tail: '\n```\n', memo: '开头的 ``` 后面可写语言名' },
+      { tk: '| 表格 |', label: '表格（3 列）', insert: '\n| 列1 | 列2 | 列3 |\n| --- | --- | --- |\n| ', tail: ' |  |  |\n', memo: '第二行 --- 是必需的分隔行' },
+    ],
+  },
+];
+
+// 行首特征 → 当前行的语法提示（编辑时实时更新）
+const LINE_RULES = [
+  { re: /^#\s+\S/, tip: '一级标题 <code># 标题</code>　再打一个 # 就是二级' },
+  { re: /^##\s+\S/, tip: '二级标题 <code>## 标题</code>　这是最常用的层级' },
+  { re: /^###\s+\S/, tip: '三级标题 <code>### 标题</code>　更深的层级会显得碎，慎用' },
+  { re: /^#{4,}\s/, tip: '四级及以下标题 <code>####</code>　阅读页不会出现在大纲里' },
+  { re: /^```/, tip: '代码块 <code>```语言名</code>　记得在结尾再写一行 <code>```</code> 闭合' },
+  { re: /^\s*[-*+]\s+\[[ xX]\]/, tip: '待办项 <code>- [ ] 未完成　- [x] 已完成</code>' },
+  { re: /^\s*[-*+]\s+/, tip: '无序列表 <code>- 内容</code>　子项缩进两个空格' },
+  { re: /^\s*\d+\.\s+/, tip: '有序列表 <code>1. 内容</code>　序号会自动递增，不用手动改' },
+  { re: /^\s*>\s?/, tip: '引用块 <code>&gt; 内容</code>　摘抄原文常用' },
+  { re: /^\s*\|.*\|/, tip: '表格行 <code>| 列1 | 列2 |</code>　分隔行用 <code>| --- | --- |</code>' },
+  { re: /^---+$/, tip: '分隔线 <code>---</code>' },
+  { re: /^\s*\[[ xX]\]\s*$/, tip: '这一行可以补成 <code>- [ ] 事项</code>，阅读页会渲染成复选框' },
+];
+
+function insertText(text, opts) {
+  opts = opts || {};
+  const value = editorEl.value;
+  const start = editorEl.selectionStart;
+  const end = editorEl.selectionEnd;
+  let out, selStart, selEnd;
+
+  if (opts.wrapSel) {
+    // 用标记包住选中内容
+    const selected = value.slice(start, end);
+    out = value.slice(0, start) + text + selected + (opts.tail || text) + value.slice(end);
+    selStart = start + text.length;
+    selEnd = start + text.length + selected.length;
+  } else if (opts.wrapLine) {
+    // 行首插入，光标留在标记之后
+    const lineStart = value.lastIndexOf('\n', start - 1) + 1;
+    out = value.slice(0, lineStart) + text + value.slice(lineStart);
+    selStart = selEnd = start + text.length;
+  } else if (opts.tail) {
+    out = value.slice(0, start) + text + (opts.tail || '') + value.slice(end);
+    selStart = selEnd = start + text.length;
+  } else {
+    out = value.slice(0, start) + text + value.slice(end);
+    selStart = selEnd = start + text.length;
+  }
+
+  editorEl.value = out;
+  editorEl.focus();
+  editorEl.selectionStart = selStart;
+  editorEl.selectionEnd = selEnd;
+  markDirty();
+  updateSyntaxHint();
+}
+
+function updateSyntaxHint() {
+  if (mode !== 'edit') return;
+  const pos = editorEl.selectionStart;
+  const value = editorEl.value;
+  const lineStart = value.lastIndexOf('\n', pos - 1) + 1;
+  const lineEnd = value.indexOf('\n', pos);
+  const line = value.slice(lineStart, lineEnd === -1 ? value.length : lineEnd);
+
+  let tip = '';
+  for (const r of LINE_RULES) {
+    if (r.re.test(line)) {
+      tip = r.tip;
+      break;
+    }
+  }
+  if (!tip) {
+    // 没命中行首规则时，看光标附近是否在标记中间
+    const before = value.slice(Math.max(0, pos - 3), pos);
+    const after = value.slice(pos, pos + 3);
+    if (/\*\*$/.test(before) || /^\*\*/.test(after)) tip = '粗体 <code>**文字**</code>';
+    else if (/`$/.test(before)) tip = '行内代码 <code>`代码`</code>';
+    else if (/\[$/.test(before)) tip = '链接 <code>[显示文字](网址)</code>';
+    else if (/!\[$/.test(before)) tip = '图片 <code>![描述](图片地址)</code>';
+    else if (/\{$/.test(before) && !/^\$/.test(after)) tip = '';
+    else tip = '普通段落　用 <code>**粗体**</code> <code>*斜体*</code> <code>`代码`</code> 做强调';
+  }
+  syntaxHintEl.innerHTML = tip;
+}
+
+// 「插入」面板
+function hideInsertPanel() {
+  closeFloat(insertPanelEl, () => { insertPanelEl.innerHTML = ''; }); // B4：关闭动效统一收口
+}
+function showInsertPanel() {
+  insertPanelEl.innerHTML = '';
+  for (const g of MD_SYNTAX) {
+    const gh = document.createElement('div');
+    gh.className = 'ip-group';
+    gh.textContent = g.group;
+    insertPanelEl.appendChild(gh);
+    for (const it of g.items) {
+      const row = document.createElement('div');
+      row.className = 'ip-item';
+      const tk = document.createElement('span');
+      tk.className = 'tk';
+      tk.textContent = it.tk;
+      const lb = document.createElement('span');
+      lb.className = 'lb';
+      lb.textContent = it.label;
+      row.appendChild(tk);
+      row.appendChild(lb);
+      row.title = it.memo ? it.label + '：' + it.memo : it.label;
+      row.addEventListener('click', () => {
+        insertText(it.insert, it);
+        hideInsertPanel();
+      });
+      insertPanelEl.appendChild(row);
+    }
+  }
+  insertPanelEl.classList.remove('hidden');
+  const r = el('btn-insert').getBoundingClientRect();
+  const maxY = window.innerHeight - insertPanelEl.offsetHeight - 10;
+  insertPanelEl.style.left = Math.max(10, Math.min(r.left, window.innerWidth - insertPanelEl.offsetWidth - 10)) + 'px';
+  insertPanelEl.style.top = Math.max(10, Math.min(r.bottom + 6, maxY)) + 'px';
+  playOpen(insertPanelEl); // B4：浮层级淡入 + origin 对准触发钮
+  setOrigin(insertPanelEl, el('btn-insert'));
+}
+
+el('btn-insert').addEventListener('click', (e) => {
+  e.stopPropagation();
+  const willShow = insertPanelEl.classList.contains('hidden');
+  hideCtxMenu();
+  hideThemePanel();
+  if (willShow) showInsertPanel();
+  else hideInsertPanel();
+});
+
+// 语法参考弹层
+function showSyntaxHelp() {
+  const box = document.createElement('div');
+  for (const g of MD_SYNTAX) {
+    const gh = document.createElement('div');
+    gh.className = 'ip-group';
+    gh.textContent = g.group;
+    box.appendChild(gh);
+    for (const it of g.items) {
+      const row = document.createElement('div');
+      row.className = 'ip-item';
+      const tk = document.createElement('span');
+      tk.className = 'tk';
+      tk.textContent = it.tk;
+      const lb = document.createElement('span');
+      lb.className = 'lb';
+      lb.innerHTML =
+        '<b>' + it.label + '</b>' +
+        (it.demo ? '　<code>' + it.demo.replace(/</g, '&lt;') + '</code>' : '') +
+        (it.memo ? '　<span style="color:var(--text-dim)">' + it.memo + '</span>' : '');
+      row.appendChild(tk);
+      row.appendChild(lb);
+      row.title = '点击插入';
+      row.addEventListener('click', () => {
+        closeModal(null);
+        insertText(it.insert, it);
+      });
+      box.appendChild(row);
+    }
+  }
+  openModal({
+    title: 'Markdown 语法参考',
+    message: '点任意一行可直接插入到当前光标处。',
+    // v2.7 R5：改走大档 L（800px / max-width 90vw / body 70vh）——原先的 wide 只有 560px，
+    // 比 v2.5 定稿的大档还窄 240px。wide 被同步设置面板共用，这里只换调用点，不动 wide 本体。
+    size: 'l',
+    body: box,
+    okText: '知道了',
+    cancelText: null,
+  });
+}
+
+el('btn-syntax-help').addEventListener('click', showSyntaxHelp);
+el('btn-syntax-close').addEventListener('click', () => {
+  settings.syntaxHelp = false;
+  syntaxBarEl.classList.add('hidden');
+  persist({ syntaxHelp: false });
+  toast('已隐藏语法提示，可在编辑模式下重新开启');
+});
+
+// ==================================================================
+// v2.7 R2 编辑器 AI（OpenAI 兼容自定义接入）
+// 口径（docs/v2/17 §六）：
+//   ① 凭据走主进程 safeStorage 加密（ai/ 模块），渲染层只拿 hasKey + keyTail，明文永不回传
+//   ② 请求由主进程代理（渲染层不带 key），SSE 流式经 ai:stream 事件回推
+//   ③ AI 结果先出 diff 预览，三键（替换选区 / 插入到光标 / 丢弃）才落盘——绝不直接覆盖文稿
+// ==================================================================
+const aiPaneEl = el('ai-pane');
+const aiLogEl = el('ai-log');
+const aiInputEl = el('ai-input');
+const aiModelEl = el('ai-model');
+const aiScopeEl = el('ai-scope');
+const aiSendBtn = el('ai-send');
+const aiStopBtn = el('ai-stop');
+const btnAi = el('btn-ai');
+
+const AI_ACTIONS = {
+  continue: '请接着下面这段内容继续写下去，保持同样的风格、语气与 Markdown 结构：',
+  rewrite: '请改写下面这段内容：保留原意与事实，语言更顺畅自然，Markdown 结构保持不变：',
+  summarize: '请用简洁的要点总结下面这段内容（保持 Markdown 列表格式）：',
+  translate: '请把下面这段内容翻译成中文；如果它已经是中文，则翻译成英文。只输出译文：',
+};
+const AI_ACTION_LABEL = { continue: '续写', rewrite: '改写', summarize: '总结', translate: '翻译' };
+const AI_SYSTEM = '你是 Markdown 文档编辑助手。直接输出处理后的 Markdown 正文，不要解释、不要客套、不要包裹代码围栏。';
+
+let aiCfg = { baseUrl: '', model: '', hasKey: false, keyTail: '' };
+let aiBusyReqId = '';    // 当前进行中的请求 id（'' = 空闲）
+let aiSeq = 0;
+let aiStreamHandler = null;
+
+function aiReady() { return !!(aiCfg.hasKey && aiCfg.baseUrl && aiCfg.model); }
+
+// 作用域：编辑模式且有选区 → 选中文本；否则整篇
+function aiScope() {
+  const raw = (mode === 'edit' ? editorEl.value : currentRaw) || '';
+  if (mode === 'edit' && typeof editorEl.selectionStart === 'number'
+    && editorEl.selectionEnd > editorEl.selectionStart) {
+    return { text: raw.slice(editorEl.selectionStart, editorEl.selectionEnd), selected: true };
+  }
+  return { text: raw, selected: false };
+}
+function renderAiScope() {
+  if (!aiScopeEl) return;
+  const s = aiScope();
+  const where = s.selected ? '选中文本' : (mode === 'edit' ? '整篇（未选中）' : '整篇');
+  aiScopeEl.textContent = '作用域：' + where + ' · ' + s.text.length + ' 字';
+}
+function renderAiModel() {
+  if (!aiModelEl) return;
+  aiModelEl.textContent = aiCfg.model || (aiCfg.hasKey ? '未设模型' : '未配置');
+  aiModelEl.title = aiCfg.baseUrl
+    ? (aiCfg.baseUrl + (aiCfg.model ? ' · ' + aiCfg.model : '') + (aiCfg.hasKey ? ' · Key 尾号 ' + aiCfg.keyTail : ''))
+    : '点右侧 ⚙ 配置接口地址 / 模型 / ApiKey';
+}
+async function loadAiConfig() {
+  try {
+    const c = await window.api.aiGetConfig();
+    if (c) aiCfg = Object.assign(aiCfg, c);
+  } catch (_) { /* 老版本主进程无此通道 → 保持未配置态 */ }
+  renderAiModel();
+}
+function aiLogEmpty() {
+  aiLogEl.innerHTML = '';
+  const tip = document.createElement('div');
+  tip.className = 'ai-empty';
+  tip.textContent = aiReady()
+    ? '选一段文字后点「续写 / 改写 / 总结 / 翻译」，或直接在下面输入指令。\nAI 结果会先给出变更预览，确认后才写入文档。'
+    : '还没配置 AI。点右上角 ⚙ 填入接口地址（baseURL）、模型名与 ApiKey——支持 OpenAI / DeepSeek / Kimi / 本地 Ollama 等一切 OpenAI 兼容端点。';
+  aiLogEl.appendChild(tip);
+}
+function aiAppendBubble(cls, text) {
+  if (aiLogEl.querySelector('.ai-empty')) aiLogEl.innerHTML = '';
+  const d = document.createElement('div');
+  d.className = 'ai-msg ' + cls;
+  d.textContent = text || '';
+  aiLogEl.appendChild(d);
+  aiLogEl.scrollTop = aiLogEl.scrollHeight;
+  return d;
+}
+function setAiBusy(on) {
+  if (aiSendBtn) aiSendBtn.classList.toggle('hidden', on);
+  if (aiStopBtn) aiStopBtn.classList.toggle('hidden', !on);
+}
+function openAiPane() {
+  if (aiPaneEl.classList.contains('open')) return;
+  aiPaneEl.classList.add('open');
+  if (!aiLogEl.childElementCount) aiLogEmpty();
+  renderAiScope();
+  renderAiModel();
+  if (aiReady()) setTimeout(() => { try { aiInputEl.focus(); } catch {} }, 60);
+}
+function closeAiPane() { aiPaneEl.classList.remove('open'); }
+function toggleAiPane() {
+  if (aiPaneEl.classList.contains('open')) closeAiPane();
+  else openAiPane();
+}
+
+// 行级 LCS diff（够用即止）：单侧 > 400 行退化为「整段替换」视图，避免 O(n·m) 卡顿
+function lineDiff(a, b) {
+  const A = String(a == null ? '' : a).split('\n');
+  const B = String(b == null ? '' : b).split('\n');
+  if (A.length > 400 || B.length > 400) {
+    return A.map((s) => ({ t: 'del', s })).concat(B.map((s) => ({ t: 'add', s })));
+  }
+  const n = A.length, m = B.length;
+  const dp = [];
+  for (let i = 0; i <= n; i++) dp.push(new Uint16Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      dp[i][j] = A[i] === B[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+  const out = [];
+  let i = 0, j = 0;
+  while (i < n && j < m) {
+    if (A[i] === B[j]) { out.push({ t: 'same', s: A[i] }); i++; j++; }
+    else if (dp[i + 1][j] >= dp[i][j + 1]) { out.push({ t: 'del', s: A[i] }); i++; }
+    else { out.push({ t: 'add', s: B[j] }); j++; }
+  }
+  while (i < n) out.push({ t: 'del', s: A[i++] });
+  while (j < m) out.push({ t: 'add', s: B[j++] });
+  return out;
+}
+// 落盘：编辑器 textarea 直接改写后补发一次 input 事件，
+// 让既有监听（脏标记 / 字数 / 编辑预览同步）全部走同一条路径，不另开分支
+function aiWriteEditor(text, how, wasSelected) {
+  const val = editorEl.value;
+  if (how === 'replace' && !wasSelected) {
+    editorEl.value = text;
+    editorEl.selectionStart = editorEl.selectionEnd = text.length;
+  } else if (how === 'replace') {
+    const s0 = editorEl.selectionStart, e0 = editorEl.selectionEnd;
+    editorEl.value = val.slice(0, s0) + text + val.slice(e0);
+    editorEl.selectionStart = s0;
+    editorEl.selectionEnd = s0 + text.length;
+  } else {
+    const pos = typeof editorEl.selectionEnd === 'number' ? editorEl.selectionEnd : val.length;
+    editorEl.value = val.slice(0, pos) + text + val.slice(pos);
+    editorEl.selectionStart = editorEl.selectionEnd = pos + text.length;
+  }
+  editorEl.focus();
+  try { editorEl.dispatchEvent(new Event('input', { bubbles: true })); } catch (_) { markDirty(); }
+  renderAiScope();
+  toast('已' + (how === 'replace' ? '替换' : '插入') + ' AI 结果');
+}
+function aiAppendDiff(before, after, scope) {
+  const rows = lineDiff(before, after);
+  const adds = rows.filter((r) => r.t === 'add').length;
+  const dels = rows.filter((r) => r.t === 'del').length;
+  const card = document.createElement('div');
+  card.className = 'ai-diff';
+  const head = document.createElement('div');
+  head.className = 'ai-diff-head';
+  head.textContent = '变更预览 · +' + adds + ' 行 / −' + dels + ' 行（确认后再写入）';
+  const body = document.createElement('div');
+  body.className = 'ai-diff-body';
+  for (const r of rows) {
+    const dl = document.createElement('div');
+    dl.className = 'dl ' + r.t;
+    dl.textContent = (r.t === 'add' ? '+ ' : r.t === 'del' ? '− ' : '  ') + r.s;
+    body.appendChild(dl);
+  }
+  const acts = document.createElement('div');
+  acts.className = 'ai-diff-actions';
+  const mk = (label, title, fn) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = label;
+    b.title = title;
+    b.addEventListener('click', fn);
+    acts.appendChild(b);
+  };
+  const canWrite = () => {
+    if (mode !== 'edit') { toast('先切到编辑模式（Ctrl+E）再写入', true); return false; }
+    return true;
+  };
+  mk(scope.selected ? '替换选区' : '替换全文', '用 AI 结果替换原文', () => {
+    if (canWrite()) aiWriteEditor(after, 'replace', scope.selected);
+  });
+  mk('插入到光标', '在光标处插入 AI 结果，原内容保留', () => {
+    if (canWrite()) aiWriteEditor(after, 'insert', false);
+  });
+  mk('丢弃', '不写入文档，仅保留在对话框里', () => { card.remove(); });
+  card.appendChild(head);
+  card.appendChild(body);
+  card.appendChild(acts);
+  aiLogEl.appendChild(card);
+  aiLogEl.scrollTop = aiLogEl.scrollHeight;
+}
+async function runAi(kind, cmd) {
+  if (aiBusyReqId) { toast('AI 正在生成，请等它结束或点「停止」', true); return; }
+  if (!aiReady()) { toast('请先配置 AI（接口地址 / 模型 / ApiKey）', true); openAiConfig(); return; }
+  const s = aiScope();
+  if (!s.text.trim()) { toast('当前没有可处理的文本', true); return; }
+  const label = (kind && AI_ACTION_LABEL[kind]) || '自定义指令';
+  aiAppendBubble('user', label + ' · ' + (s.selected ? '选中 ' + s.text.length + ' 字' : '整篇 ' + s.text.length + ' 字')
+    + (cmd ? '\n' + cmd : ''));
+  const bubble = aiAppendBubble('assistant pending', '生成中…');
+  aiBusyReqId = 'ai' + (++aiSeq);
+  setAiBusy(true);
+  let acc = '';
+  aiStreamHandler = (d) => {
+    if (!d || d.reqId !== aiBusyReqId) return;
+    acc += d.delta || '';
+    bubble.textContent = acc;
+    aiLogEl.scrollTop = aiLogEl.scrollHeight;
+  };
+  const instr = (kind && AI_ACTIONS[kind]) || (cmd || '请处理下面的内容：');
+  const messages = [
+    { role: 'system', content: AI_SYSTEM },
+    { role: 'user', content: instr + '\n\n---\n\n' + s.text },
+  ];
+  try {
+    const res = await window.api.aiChat(aiBusyReqId, messages);
+    aiStreamHandler = null;
+    if (!res || !res.ok) {
+      bubble.className = 'ai-msg error';
+      bubble.textContent = (res && res.error) || '请求失败';
+      return;
+    }
+    const text = res.text || acc;
+    bubble.className = 'ai-msg assistant';
+    bubble.textContent = text || '（AI 返回了空内容）';
+    if (text) aiAppendDiff(s.text, text, s);
+  } catch (err) {
+    bubble.className = 'ai-msg error';
+    bubble.textContent = '请求异常：' + ((err && err.message) || String(err));
+  } finally {
+    aiStreamHandler = null;
+    aiBusyReqId = '';
+    setAiBusy(false);
+  }
+}
+function aiField(label, inputEl, hint) {
+  const d = document.createElement('div');
+  d.style.cssText = 'margin-bottom:12px;';
+  const l = document.createElement('div');
+  l.textContent = label;
+  l.style.cssText = 'font-size:11px;color:var(--text-dim);margin-bottom:4px;';
+  inputEl.style.cssText = 'width:100%;box-sizing:border-box;';
+  d.appendChild(l);
+  d.appendChild(inputEl);
+  if (hint) {
+    const h = document.createElement('div');
+    h.textContent = hint;
+    h.style.cssText = 'font-size:10px;color:var(--text-dim);margin-top:4px;';
+    d.appendChild(h);
+  }
+  return d;
+}
+async function openAiConfig() {
+  await loadAiConfig();
+  const wrap = document.createElement('div');
+  const iBase = document.createElement('input');
+  iBase.type = 'text';
+  iBase.value = aiCfg.baseUrl || '';
+  iBase.placeholder = 'https://api.deepseek.com';
+  const iModel = document.createElement('input');
+  iModel.type = 'text';
+  iModel.value = aiCfg.model || '';
+  iModel.placeholder = 'deepseek-chat';
+  const iKey = document.createElement('input');
+  iKey.type = 'password';
+  iKey.placeholder = aiCfg.hasKey ? ('已配置（尾号 ' + aiCfg.keyTail + '），留空则保持不变') : 'sk-…';
+  wrap.appendChild(aiField('接口地址 baseURL', iBase, '填到 /v1 或直接填完整地址都行，会自动补 /v1/chat/completions'));
+  wrap.appendChild(aiField('模型名', iModel, '例：deepseek-chat / gpt-4o-mini / qwen2.5:7b（本地 Ollama）'));
+  wrap.appendChild(aiField('ApiKey', iKey, '加密存本机（Windows DPAPI），不明文落盘、不回显、不回传界面'));
+
+  const row = document.createElement('div');
+  row.style.cssText = 'display:flex;align-items:center;gap:10px;margin-top:4px;';
+  const btnTest = document.createElement('button');
+  btnTest.type = 'button';
+  btnTest.textContent = '测试连接';
+  const tip = document.createElement('span');
+  tip.style.cssText = 'font-size:11px;color:var(--text-dim);';
+  row.appendChild(btnTest);
+  row.appendChild(tip);
+  wrap.appendChild(row);
+
+  const saveNow = async () => {
+    const patch = { baseUrl: iBase.value.trim(), model: iModel.value.trim() };
+    if (iKey.value.trim()) patch.apiKey = iKey.value.trim();
+    const r = await window.api.aiSetConfig(patch);
+    if (r && r.ok) { aiCfg = Object.assign(aiCfg, r.config); renderAiModel(); }
+    return r;
+  };
+  btnTest.addEventListener('click', async () => {
+    tip.style.color = 'var(--text-dim)';
+    tip.textContent = '保存中…';
+    const s = await saveNow();
+    if (!s || !s.ok) {
+      tip.style.color = 'var(--danger)';
+      tip.textContent = (s && s.error) || '保存失败';
+      return;
+    }
+    tip.textContent = '测试中…';
+    const r = await window.api.aiTest();
+    if (r && r.ok) { tip.style.color = 'var(--accent)'; tip.textContent = '连接正常（模型：' + r.model + '）'; }
+    else { tip.style.color = 'var(--danger)'; tip.textContent = (r && r.error) || '测试失败'; }
+  });
+
+  openModal({
+    title: 'AI 设置',
+    message: '支持一切 OpenAI 兼容端点：只填 baseURL + 模型名 + ApiKey 即可。',
+    size: 'l',
+    body: wrap,
+    okText: '保存',
+    onOk: async () => {
+      const r = await saveNow();
+      if (!r || !r.ok) { toast((r && r.error) || '保存失败', true); return false; }
+      aiLogEmpty();
+      toast('AI 设置已保存');
+      return true;
+    },
+  });
+}
+try {
+  if (window.api && typeof window.api.onAiStream === 'function') {
+    window.api.onAiStream((d) => { if (aiStreamHandler) aiStreamHandler(d); });
+  }
+} catch (_) {}
+if (btnAi) btnAi.addEventListener('click', (e) => { e.stopPropagation(); toggleAiPane(); });
+el('ai-close').addEventListener('click', closeAiPane);
+el('ai-cfg').addEventListener('click', (e) => { e.stopPropagation(); openAiConfig(); });
+el('ai-quick').addEventListener('click', (e) => {
+  const b = e.target && e.target.closest ? e.target.closest('button[data-act]') : null;
+  if (!b) return;
+  runAi(b.dataset.act, '');
+});
+if (aiSendBtn) aiSendBtn.addEventListener('click', () => {
+  const cmd = aiInputEl.value.trim();
+  if (!cmd) { toast('先输入指令', true); aiInputEl.focus(); return; }
+  aiInputEl.value = '';
+  runAi('', cmd);
+});
+if (aiStopBtn) aiStopBtn.addEventListener('click', async () => {
+  if (!aiBusyReqId) return;
+  try { await window.api.aiAbort(aiBusyReqId); } catch (_) {}
+});
+if (aiInputEl) aiInputEl.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (aiSendBtn) aiSendBtn.click(); }
+});
+editorEl.addEventListener('keyup', () => { if (aiPaneEl.classList.contains('open')) renderAiScope(); });
+editorEl.addEventListener('mouseup', () => { if (aiPaneEl.classList.contains('open')) renderAiScope(); });
+
+function applySyntaxBar() {
+  syntaxBarEl.classList.toggle('hidden', mode !== 'edit' || !settings.syntaxHelp);
+  if (mode === 'edit' && settings.syntaxHelp) updateSyntaxHint();
+}
+
+function hideThemePanel() {
+  closeFloat(themePanelEl); // B4：关闭动效统一收口
+}
+
+function markDirty() {
+  dirty = true;
+  statusDirtyEl.classList.remove('hidden');
+  updateStatus();
+}
+
+// ===== 大纲（H1-H3）=====
+function buildToc() {
+  const heads = [...contentEl.querySelectorAll('h1, h2, h3')];
+  if (heads.length < 2) {
+    btnToc.classList.add('hidden');
+    tocPanelEl.classList.add('hidden');
+    return;
+  }
+  btnToc.classList.remove('hidden');
+  tocPanelEl.innerHTML = '';
+  heads.forEach((h, i) => {
+    h.id = h.id || 'sec-' + i;
+    const a = document.createElement('a');
+    a.href = '#';
+    a.className = 'lv-' + h.tagName.toLowerCase();
+    a.textContent = h.textContent;
+    a.addEventListener('click', (e) => {
+      e.preventDefault();
+      h.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      tocPanelEl.classList.add('hidden');
+    });
+    tocPanelEl.appendChild(a);
+  });
+}
+btnToc.addEventListener('click', () => {
+  tocPanelEl.classList.toggle('hidden');
+  const r = btnToc.getBoundingClientRect();
+  tocPanelEl.style.top = r.bottom + 6 + 'px';
+  tocPanelEl.style.right = Math.max(12, window.innerWidth - r.right) + 'px';
+});
+
+// ===== 滚动进度（F13）+ 翻页状态指示 =====
+let scrollTimer = null;
+readerEl.addEventListener('scroll', () => {
+  if (!currentRel) return;
+  updatePageIndicator();
+  clearTimeout(scrollTimer);
+  scrollTimer = setTimeout(() => {
+    const max = readerEl.scrollHeight - readerEl.clientHeight;
+    const ratio = max > 0 ? readerEl.scrollTop / max : 0;
+    settings.scroll[activeLibId + ':' + currentRel] = Math.round(ratio * 1000) / 1000;
+    persist({ scroll: settings.scroll });
+  }, 500);
+});
+function restoreScroll() {
+  // ratio × maxScroll：滚动/翻页两模式通用（F13 同一字段，02 §3.2.5）
+  const ratio = settings.scroll[activeLibId + ':' + currentRel] || 0;
+  requestAnimationFrame(() => {
+    const max = readerEl.scrollHeight - readerEl.clientHeight;
+    readerEl.scrollTop = max > 0 ? ratio * max : 0;
+  });
+}
+
+// ===== 翻页模式（02 §3.2.5 定稿：滚动位移式）=====
+function prefersReducedMotion() {
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+function lineHeightPx() {
+  const sample = contentEl.querySelector('p') || contentEl;
+  const v = parseFloat(getComputedStyle(sample).lineHeight);
+  if (v > 0) return v;
+  return (settings.fontSize || 16) * (settings.lineHeight || 2);
+}
+function pageStep() {
+  // 步长 = 视口高 × 90%，对齐行高整数倍避免切半行
+  const lh = lineHeightPx();
+  return Math.max(lh, Math.round((readerEl.clientHeight * 0.9) / lh) * lh);
+}
+let pageAnim = null;
+function pageTurn(dir) {
+  const max = readerEl.scrollHeight - readerEl.clientHeight;
+  if (max <= 0) return;
+  const target = Math.max(0, Math.min(max, readerEl.scrollTop + dir * pageStep()));
+  cancelAnimationFrame(pageAnim);
+  if (prefersReducedMotion()) {
+    readerEl.scrollTop = target;
+    return;
+  }
+  // 连续按键取消前一动画直接重跳（02 §3.2.5）；动效 200ms ease-in-out
+  const from = readerEl.scrollTop;
+  const dist = target - from;
+  if (dist === 0) return;
+  const dur = 200;
+  const t0 = performance.now();
+  const ease = (t) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
+  const tick = (now) => {
+    const p = Math.min(1, (now - t0) / dur);
+    readerEl.scrollTop = from + dist * ease(p);
+    if (p < 1) pageAnim = requestAnimationFrame(tick);
+  };
+  pageAnim = requestAnimationFrame(tick);
+}
+function updatePageIndicator() {
+  if (settings.readerMode !== 'paged' || mode !== 'read' || !currentRel) {
+    statusPageEl.classList.add('hidden');
+    return;
+  }
+  const max = readerEl.scrollHeight - readerEl.clientHeight;
+  const step = pageStep();
+  const total = Math.max(1, Math.ceil(max / step));
+  const cur = Math.min(total, Math.round(readerEl.scrollTop / step) + 1);
+  // 长文档 M>999 显示 999+ 防状态栏溢出（02 §3.5）
+  statusPageEl.textContent = '翻页 · 第 ' + cur + ' / ' + (total > 999 ? '999+' : total) + ' 屏';
+  statusPageEl.classList.remove('hidden');
+}
+
+// ===== 打字机定位（02 §3.2.4，textarea 上实现，不换内核）=====
+let twPausedUntil = 0;
+let twAnim = null;
+editorEl.addEventListener('wheel', () => {
+  // 用户滚轮抢占后 2s 暂停补偿（02 §3.2.4）
+  twPausedUntil = Date.now() + 2000;
+}, { passive: true });
+function tweenScroll(elm, target, dur) {
+  if (prefersReducedMotion()) {
+    elm.scrollTop = target;
+    return;
+  }
+  const from = elm.scrollTop;
+  const dist = target - from;
+  if (!dist) return;
+  const t0 = performance.now();
+  const ease = (t) => 1 - Math.pow(1 - t, 3); // ease-out
+  const tick = (now) => {
+    const p = Math.min(1, (now - t0) / dur);
+    elm.scrollTop = from + dist * ease(p);
+    if (p < 1) twAnim = requestAnimationFrame(tick);
+  };
+  twAnim = requestAnimationFrame(tick);
+}
+function typewriterTick() {
+  if (!(settings.typewriter && mode === 'edit')) return;
+  if (Date.now() < twPausedUntil) return;
+  const lh = parseFloat(getComputedStyle(editorEl).lineHeight) || 27;
+  const line = editorEl.value.slice(0, editorEl.selectionStart).split('\n').length - 1;
+  const target = Math.max(0, line * lh - editorEl.clientHeight * 0.4); // 锚定视口 40% 高
+  if (Math.abs(editorEl.scrollTop - target) > lh * 0.5) {
+    // 偏差 >0.5 行才补偿（防每键抖动），120ms ease-out
+    cancelAnimationFrame(twAnim);
+    tweenScroll(editorEl, target, 120);
+  }
+}
+
+// ===== 无干扰模式（02 §3.2.3）=====
+let zenHideTimer = null;
+function zenActive() {
+  return document.body.dataset.zen === 'on';
+}
+function enterZen(silent) {
+  document.body.dataset.zen = 'on';
+  settings.zen = true;
+  persist({ zen: true });
+  hideThemePanel();
+  tocPanelEl.classList.add('hidden');
+  hideInsertPanel();
+  hideCtxMenu();
+  zenHotzoneEl.classList.remove('hidden');
+  syncStatusButtons();
+  if (!silent) toast('无干扰模式 · 按 Esc 或移鼠标到顶部退出');
+}
+function exitZen() {
+  delete document.body.dataset.zen;
+  settings.zen = false;
+  persist({ zen: false });
+  zenBarEl.classList.remove('show');
+  zenBarEl.classList.add('hidden');
+  zenHotzoneEl.classList.add('hidden');
+  clearTimeout(zenHideTimer);
+  syncStatusButtons();
+}
+function toggleZen() {
+  if (zenActive()) exitZen();
+  else enterZen(false);
+}
+function showZenBar() {
+  if (!zenActive()) return;
+  clearTimeout(zenHideTimer);
+  updateZenBar();
+  zenBarEl.classList.remove('hidden');
+  requestAnimationFrame(() => requestAnimationFrame(() => zenBarEl.classList.add('show')));
+}
+function scheduleZenHide() {
+  // 移开 800ms 收回（02 §3.2.3），收回动效 200ms 由 CSS transition 承担
+  clearTimeout(zenHideTimer);
+  zenHideTimer = setTimeout(() => zenBarEl.classList.remove('show'), 800);
+}
+zenHotzoneEl.addEventListener('mouseenter', showZenBar);
+zenHotzoneEl.addEventListener('mouseleave', scheduleZenHide);
+zenBarEl.addEventListener('mouseenter', () => clearTimeout(zenHideTimer));
+zenBarEl.addEventListener('mouseleave', scheduleZenHide);
+el('zen-save').addEventListener('click', () => save());
+el('zen-prev').addEventListener('click', () => step(-1));
+el('zen-next').addEventListener('click', () => step(1));
+el('zen-exit').addEventListener('click', exitZen);
+statusZenBtn.addEventListener('click', toggleZen);
+statusColsBtn.addEventListener('click', () => setColumns(settings.columns === 2 ? 1 : 2));
+function updateZenBar() {
+  zenTitleEl.textContent = topbarTitle.textContent || '拾穗';
+  zenDirtyEl.classList.toggle('hidden', !dirty);
+  el('zen-save').classList.toggle('hidden', mode !== 'edit');
+  el('zen-prev').disabled = btnPrev.disabled;
+  el('zen-next').disabled = btnNext.disabled;
+}
+function syncStatusButtons() {
+  // 状态栏栏数钮：禁用态必有 tooltip 原因（02 §3.3 统一四件套）
+  statusColsBtn.textContent = settings.columns === 2 ? 'Ⅱ' : 'Ⅰ';
+  statusColsBtn.classList.toggle('active', settings.columns === 2);
+  const colsOk = settings.readerMode !== 'paged' && columnsAvailable();
+  statusColsBtn.disabled = !colsOk;
+  statusColsBtn.title = settings.readerMode === 'paged'
+    ? '翻页模式不支持双栏'
+    : !columnsAvailable()
+      ? '阅读区宽度不足（需 ≥824px），无法开启双栏'
+      : settings.columns === 2 ? '切换为单栏' : '切换为双栏';
+  statusZenBtn.classList.toggle('active', zenActive());
+  statusZenBtn.title = zenActive()
+    ? '退出无干扰模式（Esc / Ctrl+Shift+F）'
+    : '无干扰模式（Ctrl+Shift+F）';
+}
+
+// ===== 窄窗自动降级（02 §3.2.1）：低于断点回单栏 + toast，拉宽后不自动恢复 =====
+window.addEventListener('resize', () => {
+  if (settings.columns === 2 && settings.readerMode !== 'paged' && !columnsAvailable()) {
+    settings.columns = 1;
+    persist({ columns: 1 });
+    applyColumns();
+    toast('窗口变窄，已自动切回单栏');
+    if (!themePanelEl.classList.contains('hidden')) renderThemePanel();
+    return;
+  }
+  syncStatusButtons();
+  updatePageIndicator();
+});
+
+// v2.2 窄窗：预览自动关（§14.3，拉宽不自动恢复）+ 日历/快捷键浮层跟随重定位
+window.addEventListener('resize', () => {
+  enforcePreviewWidth();
+  applyPreview();
+  if (!calPanelEl.classList.contains('hidden')) positionCalPanel();
+  if (!shortcutPanelEl.classList.contains('hidden')) positionShortcutPanel();
+});
+
+// ===== 文件操作 =====
+function parentDirOf(rel) {
+  const i = rel.lastIndexOf('/');
+  return i === -1 ? '' : rel.slice(0, i);
+}
+
+async function newFile(parentRel, opts) {
+  if (!templates.length) {
+    try {
+      templates = (await window.api.listTemplates()) || [];
+    } catch {}
+  }
+  const typeKey = (opts && opts.typeKey) || '';
+  const picked = await askNewDoc('', typeKey);
+  if (!picked) return;
+  const tpl = templates.find((t) => t.id === picked.templateId);
+  // v2.7 R3：模板有类型归属、且未指定目录 → 自动归档到该类型的配置路径；
+  // 目录可能还没建，交主进程按需递归创建（ensureDir 仅在类型路径场景为 true，
+  // 其余场景保持「目录不存在即拒绝」的既有语义）。
+  let parent = parentRel || '';
+  let ensureDir = false;
+  if (!parent && tpl && tpl.type) { parent = typePathOf(tpl.type); ensureDir = true; }
+  const res = await window.api.createFromTemplate(parent, picked.name, picked.templateId, ensureDir);
+  if (!res.ok) {
+    toast('新建失败：' + res.error, true);
+    return;
+  }
+  if (parent) expanded.add(parent);
+  await refresh();
+  await openFile(res.rel);
+  toast('已创建 ' + res.rel + '（模板：' + (tpl ? tpl.name : '空白') + '）');
+}
+
+async function newFolder(parentRel) {
+  const name = await askText('新建文件夹', '', '输入文件夹名称');
+  if (name === null || !name.trim()) return;
+  const res = await window.api.createEntry(parentRel || '', name, 'dir');
+  if (!res.ok) {
+    toast('新建失败：' + res.error, true);
+    return;
+  }
+  expanded.add(res.rel);
+  await refresh();
+  toast('已创建文件夹 ' + res.rel);
+}
+
+async function renameEntry(rel, currentName) {
+  const name = await askText('重命名', currentName, '输入新名称');
+  if (name === null || !name.trim() || name === currentName) return;
+  const res = await window.api.renameEntry(rel, name);
+  if (!res.ok) {
+    toast('重命名失败：' + res.error, true);
+    return;
+  }
+  if (currentRel === rel) {
+    currentRel = res.rel;
+    persist({ lastFile: { libraryId: activeLibId, rel: res.rel } });
+  }
+  await refresh();
+  toast('已重命名为 ' + res.rel);
+}
+
+async function deleteEntry(rel) {
+  const ok = await askConfirm('删除到回收站', '将「' + rel + '」移入系统回收站？可随时从回收站还原。', '移入回收站');
+  if (!ok) return;
+  // v2.6 R13 ④：先播移出动画（fast 120ms，出场 ease-in），动画完再走 IPC；
+  // 找不到对应行（过滤态/日记视图）或动画被减弱动效闸关掉时兜底 200ms 放行。
+  const esc = (window.CSS && CSS.escape) ? CSS.escape(rel) : rel.replace(/"/g, '\\"');
+  const row = document.querySelector('[data-rel="' + esc + '"]');
+  if (row) {
+    const fxRect = row.getBoundingClientRect(); // v2.7 R4：先量尺寸，动画收尾瞬间按此位置碎裂
+    row.classList.add('is-leaving');
+    await new Promise((resolve) => {
+      let done = false;
+      const fin = () => {
+        if (done) return;
+        done = true;
+        FX.shatter(fxRect); // v2.7 R4 删除碎裂：条目散成粒子飘落（强化「入回收站」语义）
+        row.classList.remove('is-leaving');
+        resolve();
+      };
+      row.addEventListener('animationend', fin, { once: true });
+      setTimeout(fin, 200);
+    });
+  }
+  const res = await window.api.deleteEntry(rel);
+  if (!res.ok) {
+    toast('删除失败：' + res.error, true);
+    return;
+  }
+  const wasCurrent = currentRel === rel || (currentRel && currentRel.startsWith(rel + '/'));
+  if (wasCurrent) {
+    currentRel = null;
+    currentRaw = '';
+    dirty = false;
+    contentEl.classList.add('hidden');
+    editorEl.classList.add('hidden');
+    emptyEl.style.display = '';
+    topbarTitle.textContent = '';
+    statusFileEl.textContent = '—';
+    statusCountEl.textContent = '';
+    btnToc.classList.add('hidden');
+    updateMindmapBtn(); // v2.4 F2：无文档时脑图钮一并隐藏
+  }
+  await refresh();
+  toast('已移入回收站：' + rel);
+}
+
+async function moveEntry(srcRel, destDirRel) {
+  if (!srcRel || srcRel === destDirRel) return;
+  if (destDirRel && (destDirRel === srcRel || destDirRel.startsWith(srcRel + '/'))) {
+    toast('不能移动到自身内部', true);
+    return;
+  }
+  const res = await window.api.moveEntry(srcRel, destDirRel);
+  if (!res.ok) {
+    toast('移动失败：' + res.error, true);
+    return;
+  }
+  if (res.unchanged) return;
+  if (currentRel === srcRel) currentRel = res.rel;
+  if (destDirRel) expanded.add(destDirRel);
+  await refresh();
+  toast('已移动到 ' + (destDirRel || '库根目录'));
+}
+
+// D5 导出字体跟随：HTML 导出把用户当前正文槽字体栈写成文本内联（离线打开仍像样）；
+// PDF 走离屏窗口，随包 woff2 不在其加载上下文，维持系统字体栈（main.js EXPORT_CSS 默认值）
+function currentExportFontStack() {
+  const v = getComputedStyle(document.documentElement).getPropertyValue('--font-body');
+  return (v || '').trim();
+}
+
+async function doExport(kind, rel) {
+  if (!rel) {
+    toast('先选一篇文档', true);
+    return;
+  }
+  const fn = kind === 'pdf' ? window.api.exportPdf : window.api.exportHtml;
+  const res = kind === 'pdf' ? await fn(rel) : await fn(rel, currentExportFontStack());
+  if (!res.ok) {
+    if (!res.canceled) toast('导出失败：' + res.error, true);
+    return;
+  }
+  toast('已导出到 ' + res.path);
+}
+
+btnExport.addEventListener('click', (e) => {
+  // 必须阻止冒泡：同一 click 会继续冒到 document 级「点空白关菜单」监听，
+  // 而此刻菜单刚显示、e.target 又不在菜单内 → 菜单弹出即被立刻关闭（导出看起来"没反应"）。
+  e.stopPropagation();
+  const r = btnExport.getBoundingClientRect();
+  showCtxMenu(r.left - 60, r.bottom + 4, { kind: 'export', rel: currentRel });
+});
+
+// ===== 右键菜单 =====
+function hideCtxMenu() {
+  closeFloat(ctxMenuEl, () => { ctxMenuEl.innerHTML = ''; }); // B4：关闭动效统一收口
+}
+function addCtxItem(label, handler, danger) {
+  const item = document.createElement('div');
+  item.className = 'ctx-item' + (danger ? ' danger' : '');
+  item.textContent = label;
+  item.addEventListener('click', async () => {
+    hideCtxMenu();
+    await handler();
+  });
+  ctxMenuEl.appendChild(item);
+}
+function showCtxMenu(x, y, node) {
+  ctxMenuEl.innerHTML = '';
+  if (node.kind === 'export') {
+    addCtxItem('导出为 HTML', () => doExport('html', node.rel));
+    addCtxItem('导出为 PDF', () => doExport('pdf', node.rel));
+  } else if (node.kind === 'sync-image') {
+    // 图床上传（§5.1 + v2.1 §13.2）：平台感知守卫——Gitee 槽仅认令牌（账密/SSH 不适用 REST）
+    const st = lastSyncStatus;
+    const configured = st && st.configured && imageCredsReady();
+    if (!configured) {
+      addCtxItem('上传到图床（' + imagePlatformLabel() + ' 凭据未配置）', async () => {
+        toast(imagePlatformLabel() + ' 图床凭据未配置', true);
+        openSyncSettings();
+      });
+      return finishCtxMenu(x, y);
+    }
+    if (uploadingRels.has(node.path)) {
+      addCtxItem('上传中…', () => {});
+      return finishCtxMenu(x, y);
+    }
+    if (st.rateRemaining === 0) {
+      addCtxItem('上传到图床（余量已用完，' + fmtResetTime(st.rateResetAt) + ' 重置）', () => {
+        toast('API 余量已用完，' + fmtResetTime(st.rateResetAt) + ' 重置', true);
+      });
+      return finishCtxMenu(x, y);
+    }
+    addCtxItem('上传此图到图床', () => uploadAndReplace(node.path));
+  } else if (node.kind === 'dir') {
+    addCtxItem('新建文档', () => newFile(node.rel));
+    addCtxItem('新建文件夹', () => newFolder(node.rel));
+    addCtxItem('重命名', () => renameEntry(node.rel, node.name));
+    addCtxItem('删除（移入回收站）', () => deleteEntry(node.rel), true);
+  } else if (node.rel) {
+    addCtxItem('打开', () => openFile(node.rel));
+    addCtxItem('重命名', () => renameEntry(node.rel, node.name));
+    addCtxItem('导出为 HTML', () => doExport('html', node.rel));
+    addCtxItem('导出为 PDF', () => doExport('pdf', node.rel));
+    addCtxItem('删除（移入回收站）', () => deleteEntry(node.rel), true);
+  } else {
+    addCtxItem('新建文档', () => newFile(''));
+    addCtxItem('新建文件夹', () => newFolder(''));
+  }
+  ctxMenuEl.classList.remove('hidden');
+  const maxX = window.innerWidth - ctxMenuEl.offsetWidth - 8;
+  const maxY = window.innerHeight - ctxMenuEl.offsetHeight - 8;
+  ctxMenuEl.style.left = Math.max(8, Math.min(x, maxX)) + 'px';
+  ctxMenuEl.style.top = Math.max(8, Math.min(y, maxY)) + 'px';
+  playOpen(ctxMenuEl); // B4：菜单缩放淡入（鼠标触发，origin 用默认 50%/50%）
+}
+// sync-image 分支提前 return 用这个收尾（定位 + 显示）
+function finishCtxMenu(x, y) {
+  ctxMenuEl.classList.remove('hidden');
+  const maxX = window.innerWidth - ctxMenuEl.offsetWidth - 8;
+  const maxY = window.innerHeight - ctxMenuEl.offsetHeight - 8;
+  ctxMenuEl.style.left = Math.max(8, Math.min(x, maxX)) + 'px';
+  ctxMenuEl.style.top = Math.max(8, Math.min(y, maxY)) + 'px';
+  playOpen(ctxMenuEl);
+}
+
+treeEl.addEventListener('contextmenu', (e) => {
+  if (e.target !== treeEl) return;
+  e.preventDefault();
+  showCtxMenu(e.clientX, e.clientY, { kind: 'root', rel: '' });
+});
+listEl.addEventListener('contextmenu', (e) => {
+  if (e.target !== listEl) return;
+  e.preventDefault();
+  showCtxMenu(e.clientX, e.clientY, { kind: 'root', rel: '' });
+});
+document.addEventListener('click', (e) => {
+  if (!ctxMenuEl.classList.contains('hidden') && !ctxMenuEl.contains(e.target)) hideCtxMenu();
+  if (!tocPanelEl.classList.contains('hidden') && !tocPanelEl.contains(e.target) && e.target !== btnToc) {
+    tocPanelEl.classList.add('hidden');
+  }
+  if (!themePanelEl.classList.contains('hidden') && !themePanelEl.contains(e.target) && e.target !== btnTheme) {
+    hideThemePanel();
+  }
+  if (!insertPanelEl.classList.contains('hidden') && !insertPanelEl.contains(e.target) && e.target !== el('btn-insert')) {
+    hideInsertPanel();
+  }
+  if (!calPanelEl.classList.contains('hidden') && !calPanelEl.contains(e.target) && e.target !== statusClockEl) {
+    closeCalendar(); // 日历关闭三通道之一：点击面板外（§14.4）
+  }
+  if (!shortcutPanelEl.classList.contains('hidden') && !shortcutPanelEl.contains(e.target) && e.target !== statusShortcutsEl) {
+    closeShortcuts(); // v2.2 #12 快捷键面板：点击外部关闭
+  }
+});
+
+// ===== 搜索 =====
+let searchTimer = null;
+searchEl.addEventListener('input', () => {
+  clearTimeout(searchTimer);
+  const delay = fulltextEl.checked ? 350 : 0;
+  searchTimer = setTimeout(() => {
+    if (view === 'tree') renderTree();
+    else renderList();
+  }, delay);
+});
+fulltextEl.addEventListener('change', () => {
+  if (fulltextEl.checked && view === 'tree') setView('list');
+  else if (view === 'list') renderList();
+});
+
+btnNewFile.addEventListener('click', (e) => {
+  // 同 btnExport：不阻止冒泡则菜单弹出即被 document 级监听关掉（新建看起来"没反应"）。
+  e.stopPropagation();
+  // #6 缺陷根因修复：原实现把菜单硬编码在 (innerWidth-220, 60)，与按钮实际位置脱钩，
+  // 窗口尺寸/顶栏布局一变菜单就「跑偏」。改为锚定按钮矩形（与 btnExport 同款算法），
+  // showCtxMenu 内部再做「不越界」clamp，任何窗口尺寸下菜单都紧贴按钮下方。
+  const r = btnNewFile.getBoundingClientRect();
+  const parent = currentRel ? parentDirOf(currentRel) : '';
+  if (parent) showCtxMenu(r.left, r.bottom + 4, { kind: 'dir', rel: parent, name: parent });
+  else showCtxMenu(r.left, r.bottom + 4, { kind: 'root', rel: '' });
+});
+
+// ===== 快捷键 =====
+document.addEventListener('keydown', async (e) => {
+  const active = document.activeElement || {};
+  const inInput = ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName);
+  const mod = e.ctrlKey || e.metaKey;
+  if (e.key === 'Escape') {
+    // 优先级：面板/弹层 > 无干扰 > 沉浸全屏（v2.2 #11/#12 协调）——有弹层先关弹层，绝不被全屏退出抢先。
+    if (moreOpen) { closeMoreMenu(); return; } // v2.5 R1
+    if (!shortcutPanelEl.classList.contains('hidden')) {
+      closeShortcuts(); // v2.2 #12 快捷键面板 Esc = 关闭
+      statusShortcutsEl.focus(); // 焦点归还触发钮
+      return;
+    }
+    if (!calPanelEl.classList.contains('hidden')) {
+      closeCalendar(); // 日历 Esc = 关闭（§14.4）
+      statusClockEl.focus(); // 焦点归还时钟
+      return;
+    }
+    if (zenActive()) {
+      exitZen(); // 无干扰模式下 Esc 优先退出无干扰（02 §3.4）
+      return;
+    }
+    if (mindmapOpen) {
+      closeMindmap(); // v2.4 F2：脑图预览 Esc 返回阅读
+      return;
+    }
+    if (mindmapDualOn) { setMindmapDual(false); return; } // v2.5 R7：对照 Esc 收起
+    if (fabOpen) {
+      closeFab(); // v2.4 C3：悬浮球菜单 Esc 收起
+      return;
+    }
+    // 其它浮层是否开着：开着则只关它们（现有行为不变），不误退全屏
+    const hadPanel = !ctxMenuEl.classList.contains('hidden')
+      || !tocPanelEl.classList.contains('hidden')
+      || !themePanelEl.classList.contains('hidden')
+      || !insertPanelEl.classList.contains('hidden')
+      || !el('modal-mask').classList.contains('hidden');
+    hideCtxMenu();
+    tocPanelEl.classList.add('hidden');
+    hideThemePanel();
+    hideInsertPanel();
+    if (!hadPanel && isFullscreen) toggleFullscreen(); // v2.2 #11：无弹层且全屏态才退全屏
+    return;
+  }
+  // 日历面板键盘导航（§14.4，面板打开时）：←→ 切日、PgUp/PgDn 切月、Enter 选择
+  if (!calPanelEl.classList.contains('hidden')) {
+    if (e.key === 'ArrowLeft') { e.preventDefault(); moveCalFocus(-1); return; }
+    if (e.key === 'ArrowRight') { e.preventDefault(); moveCalFocus(1); return; }
+    if (e.key === 'PageUp') { e.preventDefault(); shiftMonth(-1); return; }
+    if (e.key === 'PageDown') { e.preventDefault(); shiftMonth(1); return; }
+    if (e.key === 'Enter') { e.preventDefault(); pickCalendarDay(calFocusDay); return; }
+  }
+  if (mod && e.shiftKey && e.key.toLowerCase() === 'p') {
+    // 编辑同步预览开关（§14.3）；仅编辑模式有意义
+    e.preventDefault();
+    if (mode === 'edit') togglePreview();
+    else toast('先进入编辑模式再开启预览');
+    return;
+  }
+  if (mod && e.shiftKey && e.key.toLowerCase() === 'f') {
+    // 无干扰开关，两模式通用（02 §3.4）；必须先于 Ctrl+F 判断
+    e.preventDefault();
+    toggleZen();
+    return;
+  }
+  if (mod && e.key === '\\') {
+    // v2.4 C1/C2：Ctrl+\ 侧边栏、Ctrl+Shift+\ 顶栏（收纳开关）
+    e.preventDefault();
+    if (e.shiftKey) toggleTopbar();
+    else toggleSidebar();
+    return;
+  }
+  if (mod && e.key.toLowerCase() === 's') {
+    e.preventDefault();
+    await save();
+    return;
+  }
+  if (mod && e.key.toLowerCase() === 'e') {
+    e.preventDefault();
+    if (!currentRel) toast('先选一篇文档再编辑');
+    else await requestMode(mode === 'edit' ? 'read' : 'edit'); // B8：与点击同路径（§15.4.2）
+    return;
+  }
+  if (mod && e.key.toLowerCase() === 'f') {
+    e.preventDefault();
+    ensureSideToolsOpen(); // v2.6 R11：工具区收起态先展开，否则搜索框摸不到
+    searchEl.focus();
+    searchEl.select();
+    return;
+  }
+  if (mod && e.shiftKey && e.key.toLowerCase() === 'n') {
+    e.preventDefault();
+    await newFolder(currentRel ? parentDirOf(currentRel) : '');
+    return;
+  }
+  if (mod && e.key.toLowerCase() === 'n') {
+    e.preventDefault();
+    await newFile(currentRel ? parentDirOf(currentRel) : '');
+    return;
+  }
+  if (mod && e.key.toLowerCase() === 'b' && mode === 'edit') {
+    e.preventDefault();
+    wrapSelection('**');
+    return;
+  }
+  if (e.key === '/' && mod && mode === 'edit') {
+    e.preventDefault();
+    showSyntaxHelp();
+    return;
+  }
+  if (e.key === 'Tab' && mode === 'edit' && document.activeElement === editorEl) {
+    e.preventDefault();
+    insertText('  ');
+    return;
+  }
+  if (inInput || mod) return;
+  // 翻页模式键位表（02 §3.4）：仅在阅读态生效，编辑态（textarea 聚焦）↑↓ 始终光标移动
+  if (mode === 'read' && settings.readerMode === 'paged') {
+    if (e.key === 'ArrowDown' || e.key === 'PageDown') {
+      e.preventDefault();
+      pageTurn(1);
+    } else if (e.key === 'ArrowUp' || e.key === 'PageUp') {
+      e.preventDefault();
+      pageTurn(-1);
+    } else if (e.key === ' ') {
+      e.preventDefault();
+      pageTurn(1);
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      step(-1); // ←→ 承接上下篇语义
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      step(1);
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      readerEl.scrollTop = 0;
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      readerEl.scrollTop = readerEl.scrollHeight;
+    }
+    return;
+  }
+  // 滚动模式：现状不变（↑↓ 上下篇，PgUp/PgDn/Space 浏览器默认）
+  if (e.key === 'ArrowDown') {
+    e.preventDefault();
+    step(1);
+  } else if (e.key === 'ArrowUp') {
+    e.preventDefault();
+    step(-1);
+  }
+});
+
+function wrapSelection(token) {
+  const start = editorEl.selectionStart;
+  const end = editorEl.selectionEnd;
+  const value = editorEl.value;
+  const selected = value.slice(start, end);
+  editorEl.value = value.slice(0, start) + token + selected + token + value.slice(end);
+  editorEl.selectionStart = start + token.length;
+  editorEl.selectionEnd = end + token.length;
+  dirty = true;
+  statusDirtyEl.classList.remove('hidden');
+  updateStatus();
+}
+
+// ===== 外部变更 =====
+let refreshing = false;
+async function onExternalChange() {
+  if (refreshing) return;
+  refreshing = true;
+  try {
+    const keep = currentRel;
+    await refresh(true); // v2.6 D9：外部变更静默刷新，不重播列表交错入场
+    if (!keep) return;
+    if (!flatFiles.some((f) => f.rel === keep)) return;
+    if (dirty) return; // 正在编辑时不覆盖内容
+    const res = await window.api.readFile(keep);
+    if (res.ok && res.raw !== currentRaw) {
+      currentRaw = res.raw;
+      await renderCurrent();
+      toast('检测到外部修改，已刷新');
+    }
+  } finally {
+    refreshing = false;
+  }
+}
+window.api.onExcerptsChanged(onExternalChange);
+
+// ============================================================
+// ===== 图床与文档同步（v2.0.0，规格 docs/v2/06，契约 docs/v2/03 §4.2）
+// 渲染层只发指令只收结果：token 永不出主进程，网络全走 IPC 中转
+// ============================================================
+
+// 错误码 → 提示语尾巴（06 §7 映射表）。message 本体来自后端（已脱敏），此处只补「怎么办」。
+const SYNC_ERR_TAIL = {
+  // v2.5 R8 §15.3.3：指路词对齐三 Tab 新页名（GitHub / Gitee / 通用），旧「凭据/图床/同步/高级」已不存在
+  1002: '请到「GitHub」或「Gitee」页配置仓库地址',
+  1004: '', 1005: '请到「GitHub」页重新粘贴令牌', 1006: '',
+  2001: '请到「通用」页检查网络或代理设置', 2002: '', 2003: '请到「通用」页检查代理地址',
+  3001: '请到「GitHub」页重新粘贴 PAT', 3002: '请确认已勾选该仓库且 Contents 为 Read and write', 3003: '',
+  4001: '请检查用户名/仓库名拼写与可见性', 4002: '请检查分支名（默认 main）',
+  4004: '', 4005: '请稍后再同步', 5002: '',
+  // v2.1 §13.5：SSH 通道错误（gitcli.classifyCliError）
+  1007: '请安装 git，或改用令牌方式',
+  3004: '请确认 ssh-agent 已加载密钥且已信任该主机（可运行 ssh -T git@github.com / git@gitee.com 自测）',
+  9001: '详见 diag.log',
+};
+function syncErrText(res) {
+  if (!res) return '同步出现问题';
+  const tail = SYNC_ERR_TAIL[res.code];
+  return res.message + (tail ? '（' + tail + '）' : '');
+}
+
+// ===== 同步状态条（§3）=====
+const syncBarEl = el('sync-bar');
+const syncInfoEl = el('sync-info');
+const syncIconEl = el('sync-icon');
+const syncTextEl = el('sync-text');
+const btnSyncNow = el('btn-sync-now');
+
+let syncBusy = false;          // 前端镜像 inFlight（按钮 spinner / 防重入）
+let lastSyncStatus = null;     // getSyncStatus 缓存
+let syncCfgCache = null;       // getSyncConfig 缓存（v2.1：图床平台感知守卫用）
+let pasteHintShown = false;    // 未配置时粘贴图提示每次会话只弹一次（§5.2）
+
+// v2.1 §13.2：图床槽平台感知（账密/SSH 都不适用于 REST 上传，仅令牌可用）
+function imageCredsReady() {
+  const cfg = syncCfgCache;
+  if (!cfg || !cfg.imageRepo || !cfg.imageRepo.enabled || !cfg.imageRepo.owner || !cfg.imageRepo.repo) return false;
+  const p = cfg.imageRepo.platform || 'github';
+  const a = (cfg.auth && cfg.auth[p]) || {};
+  return !!a.hasToken;
+}
+function imagePlatformLabel() {
+  const p = syncCfgCache && syncCfgCache.imageRepo ? (syncCfgCache.imageRepo.platform || 'github') : 'github';
+  return p === 'gitee' ? 'Gitee' : 'GitHub';
+}
+
+function fmtSyncTime(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (isNaN(d)) return '';
+  const now = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  const sameYear = d.getFullYear() === now.getFullYear();
+  return (sameYear ? '' : d.getFullYear() + '-') + pad(d.getMonth() + 1) + '-' + pad(d.getDate())
+    + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+}
+function fmtResetTime(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (isNaN(d)) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  return pad(d.getHours()) + ':' + pad(d.getMinutes());
+}
+
+function setSyncBarRunning(on) {
+  syncBarEl.classList.toggle('sync-running', !!on);
+  btnSyncNow.innerHTML = on ? '<span class="spin"></span>' : '⟳';
+  btnSyncNow.disabled = !!on;
+  btnSyncNow.title = on ? '同步中…' : '立即同步';
+}
+
+async function refreshSyncBar() {
+  try {
+    // v2.1：顺带刷新配置缓存（图床平台感知守卫依赖，双请求并行不加延迟）
+    const [res, cfgRes] = await Promise.all([
+      window.api.getSyncStatus({ libraryId: activeLibId }),
+      window.api.getSyncConfig(),
+    ]);
+    if (cfgRes.ok) syncCfgCache = cfgRes.data;
+    if (!res.ok) return;
+    lastSyncStatus = res.data;
+    renderSyncBar();
+  } catch (_) { /* 状态条静默，不打断主流程 */ }
+}
+
+function renderSyncBar() {
+  const s = lastSyncStatus;
+  if (syncBusy) return; // 进行中态由 setSyncBarRunning 接管
+  syncIconEl.textContent = '☁';
+  if (!s || !s.configured || (!s.hasToken && !s.bound)) {
+    syncInfoEl.classList.remove('disabled');
+    syncTextEl.innerHTML = '云同步未配置';
+    syncInfoEl.title = '点击打开同步与图床设置';
+    return;
+  }
+  // 冲突待处理优先级最高（§3.2 态 6：数据安全，accent 非错误）
+  if (s.conflictsPending > 0) {
+    syncTextEl.innerHTML = '<span class="num">' + s.conflictsPending + ' 个冲突待处理</span>';
+    syncInfoEl.title = '点击处理同步冲突';
+    return;
+  }
+  if (s.lastError && s.lastError.code) {
+    syncTextEl.innerHTML = '<span class="err">⚠ 同步失败</span>';
+    syncInfoEl.title = '上次同步失败：' + (s.lastError.message || '') + '。点击打开设置';
+    return;
+  }
+  const t = s.lastSyncedAt ? fmtSyncTime(s.lastSyncedAt) : '从未同步';
+  const dirtyPart = s.dirtyCount > 0
+    ? ' · <span class="num">' + s.dirtyCount + ' 处未同步</span>' : '';
+  syncTextEl.innerHTML = '上次同步 ' + t + dirtyPart;
+  syncInfoEl.title = (s.dirtyCount > 0 ? s.dirtyCount + ' 处改动待同步。' : '') + '点击打开同步与图床设置';
+}
+
+// ===== 「立即同步」五态（§3.3）=====
+async function onSyncNow() {
+  if (syncBusy) return;
+  const s = lastSyncStatus;
+  if (!s || !s.configured || (!s.hasToken && !s.bound)) {
+    openSyncSettings();
+    return;
+  }
+  if (s.conflictsPending > 0) {
+    // 先处理后同步（§3.4：防 .conflict 副本滚雪球）
+    await openConflictPanel(null);
+    return;
+  }
+  // 编辑态保护（§3.4：渲染层职责，主进程不管编辑态）
+  if (dirty && currentRel) {
+    const go = await askSyncWithDirty();
+    if (!go) return;
+  }
+  await doSyncNow();
+}
+
+// dirty 三按钮弹窗：「先保存并同步」/「仍然同步」/「取消」（§3.4）
+function askSyncWithDirty() {
+  const meta = flatFiles.find((f) => f.rel === currentRel);
+  const name = meta ? meta.title : currentRel;
+  const wrap = document.createElement('div');
+  const msg = document.createElement('div');
+  msg.className = 'conflict-hint';
+  msg.textContent = '编辑中的《' + name + '》未保存，同步拉取可能覆盖它。建议先保存或稍后同步。';
+  const row = document.createElement('div');
+  row.className = 'modal-actions';
+  const btnCancel = document.createElement('button');
+  btnCancel.textContent = '取消';
+  btnCancel.addEventListener('click', () => closeModal(null));
+  const btnForce = document.createElement('button');
+  btnForce.textContent = '仍然同步';
+  btnForce.addEventListener('click', () => closeModal('force'));
+  const btnSaveSync = document.createElement('button');
+  btnSaveSync.className = 'primary';
+  btnSaveSync.textContent = '先保存并同步';
+  btnSaveSync.addEventListener('click', () => closeModal('save'));
+  row.appendChild(btnCancel);
+  row.appendChild(btnForce);
+  row.appendChild(btnSaveSync);
+  wrap.appendChild(msg);
+  wrap.appendChild(row);
+  return openModal({
+    title: '同步前确认', wide: false, body: wrap, hideOk: true, cancelText: null,
+  }).then((r) => {
+    if (r === 'save') return save().then(() => true);
+    if (r === 'force') return true;
+    return false; // null（Esc / 点遮罩 / 取消）
+  });
+}
+
+async function doSyncNow(strategy) {
+  syncBusy = true;
+  setSyncBarRunning(true);
+  syncTextEl.innerHTML = '同步中…';
+  try {
+    const res = await window.api.syncNow({ libraryId: activeLibId, strategy: strategy || null });
+    if (res.ok && res.code === 0) {
+      const d = res.data || {};
+      toast('同步完成：推送 ' + (d.pushed || 0) + ' · 拉取 ' + (d.pulled || 0) + ' · 删除 ' + (d.deleted || 0));
+    } else if (res.ok && res.code === 6003) {
+      toast('已是最新，无变更');
+    } else if (res.ok && res.code === 6001) {
+      const d = res.data || {};
+      const list = d.conflicts || [];
+      toast('同步完成，' + list.length + ' 个冲突待处理', true);
+      await openConflictPanel(list);
+    } else if (!res.ok && res.code === 6005) {
+      // 首次同步本地远端均有内容：策略选择（§4.4，两卡无预选）
+      syncBusy = false;
+      setSyncBarRunning(false);
+      const pick = await askFirstSyncStrategy();
+      if (pick) return await doSyncNow(pick);
+      return; // 取消 = 不执行任何同步
+    } else {
+      toast(syncErrText(res), true);
+    }
+  } catch (e) {
+    toast('同步出现问题：' + (e && e.message ? e.message : '未知异常'), true);
+  } finally {
+    syncBusy = false;
+    setSyncBarRunning(false);
+    await refreshSyncBar();
+    // 同步可能拉取/删除了文件，刷新侧栏与当前文档
+    try { await onExternalChange(); } catch (_) {}
+  }
+}
+
+// 6005 首次同步策略：远端优先 / 本地优先，均无预选（重大意图显式选择，§4.4）
+function askFirstSyncStrategy() {
+  let picked = null;
+  const wrap = document.createElement('div');
+  const msg = document.createElement('div');
+  msg.className = 'conflict-hint';
+  msg.textContent = '本地库与远端仓库都有内容，且是第一次同步。请选择以哪边为准（另一边不会丢失）：';
+  const row = document.createElement('div');
+  row.className = 'sync-strategy';
+  const cards = [
+    { id: 'theirs', name: '远端优先', desc: '拉取远端内容；同名冲突文件自动生成冲突副本保护' },
+    { id: 'ours', name: '本地优先', desc: '推送本地内容；远端旧内容在仓库中打 tag 备份' },
+  ];
+  for (const c of cards) {
+    const card = document.createElement('div');
+    card.className = 's-card';
+    card.innerHTML = '<div class="s-name">' + c.name + '</div>' + c.desc;
+    card.addEventListener('click', () => {
+      picked = c.id;
+      row.querySelectorAll('.s-card').forEach((x) => x.classList.remove('active'));
+      card.classList.add('active');
+    });
+    row.appendChild(card);
+  }
+  const actions = document.createElement('div');
+  actions.className = 'modal-actions';
+  const btnCancel = document.createElement('button');
+  btnCancel.textContent = '取消';
+  btnCancel.addEventListener('click', () => closeModal(null));
+  const btnGo = document.createElement('button');
+  btnGo.className = 'primary';
+  btnGo.textContent = '开始同步';
+  btnGo.addEventListener('click', () => {
+    if (!picked) { toast('请先选择同步方向', true); return undefined; }
+    closeModal(picked);
+  });
+  actions.appendChild(btnCancel);
+  actions.appendChild(btnGo);
+  wrap.appendChild(msg);
+  wrap.appendChild(row);
+  wrap.appendChild(actions);
+  return openModal({ title: '首次同步', wide: false, body: wrap, hideOk: true, cancelText: null })
+    .then((r) => (r === 'theirs' || r === 'ours') ? r : null);
+}
+
+// ===== 同步与图床设置面板（§2）：modal.wide，失焦即存 =====
+function syncField(labelText, inputAttrs, validateFn) {
+  const wrap = document.createElement('div');
+  wrap.className = 'sync-field';
+  const label = document.createElement('label');
+  label.textContent = labelText;
+  const input = document.createElement('input');
+  input.type = inputAttrs.type || 'text';
+  if (inputAttrs.id) input.id = inputAttrs.id; // v2.3 A2：稳定 id 供跨 Tab 指路 focusField
+  if (inputAttrs.placeholder) input.placeholder = inputAttrs.placeholder;
+  if (inputAttrs.value !== undefined) input.value = inputAttrs.value || '';
+  const err = document.createElement('div');
+  err.className = 'field-err';
+  err.classList.add('hidden');
+  wrap.appendChild(label);
+  wrap.appendChild(input);
+  wrap.appendChild(err);
+  return { wrap, input, err, validateFn };
+}
+
+function openSyncSettings() {
+  if (syncBusy) { toast('同步进行中，请稍候', true); return; }
+  const wrap = document.createElement('div');
+  wrap.className = 'sync-settings'; // D5：骨架定高，切 Tab 弹窗尺寸不跳
+  let cfg = null;
+  let readOnly = false;
+  const savers = []; // 失焦即存登记表 [{collect, validate}]
+
+  const hint = document.createElement('div');
+  hint.className = 'conflict-hint';
+  hint.textContent = '载入中…';
+  wrap.appendChild(hint);
+
+  const modal = openModal({
+    title: '同步与图床设置', wide: true, body: wrap, okText: '关闭', cancelText: null,
+  });
+
+  (async () => {
+    // v2.1 §13.4：SSH 检测随面板打开时的 sync:status 一并返回（本地 spawn --version，毫秒级）
+    const [res, stRes] = await Promise.all([
+      window.api.getSyncConfig(),
+      window.api.getSyncStatus({ libraryId: activeLibId }),
+    ]);
+    if (!res.ok) {
+      hint.textContent = '配置载入失败：' + syncErrText(res);
+      return;
+    }
+    cfg = res.data;
+    readOnly = !!cfg.readOnly;
+    syncCfgCache = cfg;
+    // hasGitCli 三态：true=可用（带版本号）/false=null=按未检测到保守降级（§13.4）
+    const cliState = stRes.ok
+      ? { hasGitCli: stRes.data.hasGitCli === true, gitCliVersion: stRes.data.gitCliVersion || '' }
+      : { hasGitCli: false, gitCliVersion: '' };
+    wrap.innerHTML = '';
+    if (hint.parentNode) hint.remove();
+
+    // 配置版本更高 → 全面板只读黄条（§2.3）
+    if (readOnly) {
+      const ro = document.createElement('div');
+      ro.className = 'sync-readonly-bar anim-tada'; // v2.5 R9 摇头拒绝
+      ro.addEventListener('animationend', () => ro.classList.remove('anim-tada'), { once: true });
+      ro.textContent = '配置由新版应用创建，当前为只读。请升级拾穗';
+      wrap.appendChild(ro);
+    }
+
+    // ---- v2.5 R8：Tab 按平台重组（GitHub / Gitee / 通用），图床与绑定设置在平台页内平铺 ----
+    const TABS = [
+      { key: 'github', label: 'GitHub' },
+      { key: 'gitee', label: 'Gitee' },
+      { key: 'common', label: '通用' },
+    ];
+    const VALID_TABS = TABS.map((t) => t.key);
+    const panes = {};
+    const tabBtns = {};
+    const tabDots = {};
+    const tabBar = document.createElement('div');
+    tabBar.className = 'sync-tabs';
+    wrap.appendChild(tabBar);
+    let currentTab = null;
+    for (const t of TABS) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'sync-tab';
+      b.dataset.tab = t.key;
+      b.textContent = t.label;
+      const dot = document.createElement('i');
+      dot.className = 'tab-dot';
+      b.appendChild(dot);
+      b.addEventListener('click', () => switchTab(t.key));
+      tabBtns[t.key] = b;
+      tabDots[t.key] = dot;
+      tabBar.appendChild(b);
+    }
+    const tabIndicator = document.createElement('div');
+    tabIndicator.className = 'tab-indicator';
+    tabBar.appendChild(tabIndicator);
+    for (const t of TABS) {
+      const pane = document.createElement('div');
+      pane.className = 'sync-tabpane';
+      pane.hidden = true;
+      pane.dataset.pane = t.key;
+      panes[t.key] = pane;
+      wrap.appendChild(pane);
+    }
+
+    // 角标（§15.3.2，修正 #6：两态即全部——accent=就绪 / warning=未配置·告警；渲染层纯计算零新 IPC）
+    function tabReadiness() {
+      const auth = (cfg && cfg.auth) || {};
+      const ir = (cfg && cfg.imageRepo) || {};
+      const gh = auth.github || {};
+      const ge = auth.gitee || {};
+      const binds = Object.keys((cfg && cfg.syncBindings) || {})
+        .map((k) => cfg.syncBindings[k]).filter(Boolean);
+      return {
+        // v2.5 R8：按平台就绪（凭据有效字段非空；通用页恒就绪）
+        github: !!(gh.hasToken),
+        gitee: !!(ge.hasToken || ge.hasPassword),
+        common: true,
+      };
+    }
+    function renderTabBadges() {
+      const ready = tabReadiness();
+      for (const t of TABS) {
+        if (tabDots[t.key]) tabDots[t.key].classList.toggle('ok', !!ready[t.key]);
+      }
+    }
+    // Tab 指示条（§15.3.1：复用 B7 模式——translateX 过渡 + width 直接赋值）
+    function positionTabIndicator(noAnim) {
+      const b = tabBtns[currentTab];
+      if (!b) return;
+      if (noAnim) tabIndicator.classList.add('no-anim');
+      tabIndicator.style.width = (b.offsetWidth || 0) + 'px';
+      tabIndicator.style.transform = 'translateX(' + (b.offsetLeft || 0) + 'px)';
+      if (noAnim) requestAnimationFrame(() => tabIndicator.classList.remove('no-anim'));
+    }
+    function focusField(id) {
+      if (!id) return;
+      const f = wrap.querySelector('#' + id);
+      if (f && typeof f.focus === 'function') f.focus();
+    }
+    // 切 Tab（§15.3.4）：先触发当前 pane 失焦保存（不丢未失焦输入）→ 换页 → 120ms 单向淡入（修正 #4）
+    function switchTab(key, focusId, instant) {
+      if (!panes[key]) key = 'github'; // 非法/旧配置值回落 github
+      if (key === currentTab) { positionTabIndicator(!!instant); if (focusId) focusField(focusId); return; }
+      flushSavers();
+      currentTab = key;
+      for (const t of TABS) {
+        tabBtns[t.key].classList.toggle('active', t.key === key);
+        panes[t.key].hidden = t.key !== key;
+      }
+      const pane = panes[key];
+      if (!instant && !motionReduce()) {
+        pane.classList.remove('sync-tabpane');
+        void pane.offsetWidth;
+        pane.classList.add('sync-tabpane');
+      }
+      positionTabIndicator(!!instant);
+      renderTabBadges();
+      if (!instant) persist({ syncDialogTab: key }); // 记忆停留 Tab
+      if (focusId) focusField(focusId);
+    }
+    // 跨 Tab 指路（§15.3.3）：<a> 语义按钮 role=link，点击切 Tab + focus 目标输入框。
+    // 不用 href=javascript:（CSP default-src 'self' 会拦），键盘 Enter/Space 可触发。
+    // v2.5 R8：页名改三页（GitHub / Gitee / 通用）；1002 目标页随当前绑定平台走，值可为函数（延迟求值）。
+    const ERR_ROUTE = {
+      1002: () => {
+        const p = (binding && binding.platform) || 'github';
+        return {
+          tab: p,
+          focus: 'sync-bind-owner',
+          text: '前往「' + (p === 'gitee' ? 'Gitee' : 'GitHub') + '」页配置仓库',
+        };
+      },
+      1005: { tab: 'github', focus: 'sync-gh-token', text: '前往「GitHub」页重新粘贴令牌' },
+      2001: { tab: 'common', focus: 'sync-proxy', text: '前往「通用」页设置代理' },
+      2003: { tab: 'common', focus: 'sync-proxy', text: '前往「通用」页检查代理地址' },
+    };
+    function appendErrRoute(container, code) {
+      const raw = ERR_ROUTE[code];
+      const r = typeof raw === 'function' ? raw() : raw;
+      if (!r || !container) return;
+      container.appendChild(document.createTextNode(' '));
+      const a = document.createElement('a');
+      a.className = 'hint-link';
+      a.setAttribute('role', 'link');
+      a.tabIndex = 0;
+      a.textContent = r.text;
+      const go = () => switchTab(r.tab, r.focus);
+      a.addEventListener('click', go);
+      a.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); go(); }
+      });
+      container.appendChild(a);
+    }
+
+    // ---- 首次配置引导卡（§6 + v2.1 §13.6：双平台路线并列，单平台配齐即消失）----
+    const lib = libraries.find((l) => l.id === activeLibId);
+    const binding = cfg.syncBindings && activeLibId ? cfg.syncBindings[activeLibId] : null;
+    // 凭据就绪判定（§13.6 消失条件：图床槽与当前库绑定各自「所选平台凭据就绪」，混搭单配即算完成）
+    function credAvailable(platform) {
+      const a = (cfg.auth && cfg.auth[platform]) || {};
+      return !!a.hasToken;
+    }
+    function bindingCredReady(b) {
+      if (!b) return false;
+      const p = b.platform || 'github';
+      if (b.authMode === 'ssh') return cliState.hasGitCli === true;
+      if (p === 'gitee' && cfg.auth && cfg.auth.gitee && cfg.auth.gitee.hasPassword) return true;
+      return credAvailable(p);
+    }
+    const imgCfgOk = !!(cfg.imageRepo && cfg.imageRepo.enabled && cfg.imageRepo.owner && cfg.imageRepo.repo);
+    const bindCfgOk = !!(binding && binding.owner && binding.repo);
+    // v2.3 §15.3.1：引导卡收敛到凭据 Tab 空态——三区凭据字段全空才显示（消失条件比 v2.1 收窄）
+    const authAll = cfg.auth || {};
+    const credsAllEmpty = !(authAll.github && authAll.github.hasToken)
+      && !(authAll.gitee && (authAll.gitee.hasToken || authAll.gitee.hasPassword));
+    if (credsAllEmpty && !readOnly) {
+      const g = document.createElement('div');
+      g.className = 'sync-guide';
+      const gTitle = document.createElement('div');
+      gTitle.className = 'g-title';
+      gTitle.textContent = '首次配置（约 5 分钟）';
+      const gTabs = document.createElement('div');
+      gTabs.className = 'g-tabs';
+      const gBody = document.createElement('div');
+      const GUIDE_STEPS = {
+        github: '① 在 GitHub 建两个仓库：图床（Public）+ 笔记同步（Private）<br>'
+          + '② 生成 fine-grained PAT：仅勾这两个仓库，Contents 给 Read and write<br>'
+          + '③ 回到这里粘贴令牌并测试连接　',
+        gitee: '① 在 Gitee 建两个仓库：图床（Public）+ 笔记同步（Private，免费私有仓库）<br>'
+          + '② 生成私人令牌：Gitee → 设置 → 安全设置 → 私人令牌 → 勾选 projects 与 user_info<br>'
+          + '③ 回到这里粘贴令牌并测试连接　',
+      };
+      function renderGuideSteps(platform) {
+        gBody.innerHTML = GUIDE_STEPS[platform]
+          + '<span class="g-link">查看完整指引</span>';
+        gBody.querySelector('.g-link').addEventListener('click', () => { showSyncGuideFull(); });
+      }
+      const tabs = { github: null, gitee: null };
+      Object.keys(tabs).forEach((p) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'conflict-opt';
+        b.textContent = p === 'gitee' ? 'Gitee' : 'GitHub';
+        if (p === 'gitee') {
+          // 「国内更快」小徽标（§13.6：不打扰老用户，给新用户路径暗示）
+          const badge = document.createElement('span');
+          badge.className = 'g-badge';
+          badge.textContent = '国内更快';
+          b.appendChild(badge);
+        }
+        b.addEventListener('click', () => {
+          tabs.github.classList.toggle('active', p === 'github');
+          tabs.gitee.classList.toggle('active', p === 'gitee');
+          renderGuideSteps(p);
+        });
+        tabs[p] = b;
+        gTabs.appendChild(b);
+      });
+      tabs.github.classList.add('active'); // 默认 GitHub（既有用户基线）
+      renderGuideSteps('github');
+      g.appendChild(gTitle);
+      g.appendChild(gTabs);
+      g.appendChild(gBody);
+      panes.common.appendChild(g); // v2.5 R8：引导卡归通用页（双平台路线并列）
+    }
+
+    // ---- 分区小标题（复用 theme-sub 视觉；id 供凭据缺失黄条滚动定位 §13.2）----
+    // v2.3 A2：sub 落到指定 Tab pane（缺省落当前 wrap 顶层）
+    function sub(text, anchorId, paneKey) {
+      const d = document.createElement('div');
+      d.className = 'sync-sub';
+      d.textContent = text;
+      if (anchorId) d.id = anchorId;
+      // v2.5 R8：无 paneKey 则返回不挂载（由调用方装入平台 section 容器）
+      if (paneKey && panes[paneKey]) panes[paneKey].appendChild(d);
+      return d;
+    }
+    function disableAll() {
+      // Tab 切换钮保持可用（只读态仍允许查看各 Tab，字段本身只读）
+      wrap.querySelectorAll('input, button').forEach((x) => {
+        if (!x.classList.contains('sync-tab')) x.disabled = true;
+      });
+    }
+
+    // ---- 凭据区（v2.1 §13.1：单区 → 双平台顺序分组，非 Tab）----
+    // 密码显隐切换（与 PAT 同款交互）
+    function addPwToggle(f) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pw-toggle';
+      btn.textContent = '👁';
+      btn.title = '显示/隐藏';
+      btn.addEventListener('click', () => {
+        const show = f.input.type === 'password';
+        f.input.type = show ? 'text' : 'password';
+        btn.textContent = show ? '🙈' : '👁';
+      });
+      f.wrap.appendChild(btn);
+    }
+
+    // SSH 三态状态行（§13.4）：ssh 态「应用不保存任何密钥」安全承诺固定出现
+    function sshStatusLine() {
+      const line = document.createElement('div');
+      line.className = 'sync-ssh-line';
+      if (cliState.hasGitCli) {
+        line.innerHTML = '<span class="ssh-ok">✓</span> 检测到 git ' + (cliState.gitCliVersion || '')
+          + ' · 在同步仓库选 SSH 认证即使用系统 SSH 凭据（~/.ssh），应用不保存任何密钥';
+      } else {
+        line.textContent = '未检测到 git，SSH 同步需要安装 git；或改用令牌方式';
+      }
+      return line;
+    }
+
+    // 单平台令牌区（platform='github'|'gitee'，结构与 §2.2 失焦即存心智一致）
+    function renderTokenZone(platform, zone) {
+      zone.innerHTML = '';
+      const a = (cfg.auth && cfg.auth[platform]) || {};
+      const platLabel = platform === 'gitee' ? 'Gitee' : 'GitHub';
+      if (a.hasToken) {
+        const line = document.createElement('div');
+        line.className = 'sync-saved-line';
+        line.textContent = '已保存 · 尾号 ' + (a.tokenTail || '????')
+          + (a.username ? ' · 用户 ' + a.username : '');
+        const btnClear = document.createElement('button');
+        btnClear.className = 'btn-danger-text';
+        btnClear.textContent = '清除令牌';
+        btnClear.addEventListener('click', async () => {
+          const okc = await askConfirm('清除' + platLabel + '令牌', '清除后需重新粘贴令牌才能同步。确认清除？', '清除');
+          if (!okc) return;
+          const r = await window.api.clearSyncToken(platform);
+          if (r.ok) {
+            cfg.auth[platform] = { hasToken: false, tokenTail: null, username: '' };
+            renderTokenZone(platform, zone);
+            toast('令牌已清除');
+            refreshSyncBar();
+            renderTabBadges();
+          } else {
+            toast(syncErrText(r), true);
+          }
+        });
+        zone.appendChild(line);
+        zone.appendChild(btnClear);
+      } else {
+        const fUser = syncField('用户名（可选）', { value: a.username || '', placeholder: 'user', id: 'sync-' + (platform === 'gitee' ? 'ge' : 'gh') + '-user' });
+        const fPat = syncField(platLabel + (platform === 'gitee' ? ' 私人令牌' : ' PAT'), {
+          type: 'password',
+          id: 'sync-' + (platform === 'gitee' ? 'ge' : 'gh') + '-token',
+          placeholder: platform === 'gitee' ? '粘贴 Gitee 私人令牌' : '粘贴以 github_pat_ 开头的令牌',
+        });
+        addPwToggle(fPat);
+        const btnSave = document.createElement('button');
+        btnSave.className = 'primary';
+        btnSave.textContent = '保存令牌';
+        btnSave.addEventListener('click', async () => {
+          const pat = fPat.input.value.trim();
+          if (!pat) { toast('请先粘贴令牌', true); return; }
+          if (pat.length < 20) { toast('令牌长度异常，请完整复制', true); return; }
+          const username = fUser.input.value.trim();
+          // v2.1 §10.4：平台签名 (platform, pat, username)，用户名随令牌一并加密保存
+          const r = await window.api.setSyncToken(platform, pat, username);
+          if (r.ok) {
+            cfg.auth[platform] = { hasToken: true, tokenTail: r.data.tokenTail, username: r.data.username || username };
+            renderTokenZone(platform, zone);
+            toast(platLabel + ' 令牌已保存（尾号 ' + r.data.tokenTail + '）');
+            refreshSyncBar();
+            renderTabBadges();
+          } else {
+            toast(syncErrText(r), true);
+          }
+        });
+        const row = document.createElement('div');
+        row.className = 'sync-row';
+        row.appendChild(fUser.wrap);
+        row.appendChild(fPat.wrap);
+        row.appendChild(btnSave);
+        zone.appendChild(row);
+        const tip = document.createElement('div');
+        tip.className = 'field-hint';
+        tip.textContent = '令牌仅保存在本机加密存储，不会上传到任何地方';
+        zone.appendChild(tip);
+      }
+      zone.appendChild(sshStatusLine());
+    }
+
+    sub('GitHub 凭据', 'cred-github', 'github');
+    const ghNote = document.createElement('div');
+    ghNote.className = 'sync-cred-note';
+    ghNote.textContent = 'GitHub 已停用密码验证，仅支持令牌 / SSH';
+    panes.github.appendChild(ghNote);
+    const ghZone = document.createElement('div');
+    panes.github.appendChild(ghZone);
+    renderTokenZone('github', ghZone);
+
+    sub('Gitee 凭据', 'cred-gitee', 'gitee');
+    const gtZone = document.createElement('div');
+    panes.gitee.appendChild(gtZone);
+    renderTokenZone('gitee', gtZone);
+
+    // Gitee 账号密码块（§13.1：账密只管 git 同步、令牌才管图床——双现场之一，另一处在图床槽黄条）
+    const pwZone = document.createElement('div');
+    panes.gitee.appendChild(pwZone);
+    function renderPasswordZone() {
+      pwZone.innerHTML = '';
+      const a = (cfg.auth && cfg.auth.gitee) || {};
+      const head = document.createElement('div');
+      head.className = 'sync-cred-note';
+      head.textContent = 'Gitee 账号密码仅用于 git 同步；图床上传需 Gitee 私人令牌';
+      pwZone.appendChild(head);
+      if (a.hasPassword) {
+        const line = document.createElement('div');
+        line.className = 'sync-saved-line';
+        line.textContent = '已保存 · 尾号 ' + (a.passwordTail || '????')
+          + (a.username ? ' · 用户 ' + a.username : '');
+        const btnClear = document.createElement('button');
+        btnClear.className = 'btn-danger-text';
+        btnClear.textContent = '清除密码';
+        btnClear.addEventListener('click', async () => {
+          const okc = await askConfirm('清除 Gitee 密码', '清除后 SSH/令牌不受影响，密码同步需重新保存。确认清除？', '清除');
+          if (!okc) return;
+          const r = await window.api.clearSyncPassword();
+          if (r.ok) {
+            cfg.auth.gitee.hasPassword = false;
+            cfg.auth.gitee.passwordTail = null;
+            renderPasswordZone();
+            toast('密码已清除');
+            refreshSyncBar();
+            renderTabBadges();
+          } else {
+            toast(syncErrText(r), true);
+          }
+        });
+        pwZone.appendChild(line);
+        pwZone.appendChild(btnClear);
+      } else {
+        if (!a.hasToken) {
+          const pre = document.createElement('div');
+          pre.className = 'field-hint';
+          pre.textContent = '保存密码前需先粘贴 Gitee 私人令牌（连接测试与图床功能依赖令牌）';
+          pwZone.appendChild(pre);
+        }
+        const fPwUser = syncField('用户名', { value: a.username || '', placeholder: 'Gitee 用户名或邮箱', id: 'sync-ge-pw-user' });
+        const fPw = syncField('密码', { type: 'password', placeholder: 'Gitee 登录密码', id: 'sync-ge-pw' });
+        addPwToggle(fPw);
+        const btnSave = document.createElement('button');
+        btnSave.className = 'primary';
+        btnSave.textContent = '保存密码';
+        btnSave.addEventListener('click', async () => {
+          const username = fPwUser.input.value.trim();
+          const password = fPw.input.value;
+          if (!username) { toast('请输入用户名', true); return; }
+          if (!password) { toast('请输入密码', true); return; }
+          const r = await window.api.setSyncPassword(username, password);
+          if (r.ok) {
+            cfg.auth.gitee.hasPassword = true;
+            cfg.auth.gitee.passwordTail = r.data.passwordTail;
+            cfg.auth.gitee.username = username;
+            fPw.input.value = '';
+            renderPasswordZone();
+            toast('凭据已保存');
+            refreshSyncBar();
+            renderTabBadges();
+          } else {
+            toast(syncErrText(r), true);
+          }
+        });
+        const row = document.createElement('div');
+        row.className = 'sync-row';
+        row.appendChild(fPwUser.wrap);
+        row.appendChild(fPw.wrap);
+        row.appendChild(btnSave);
+        pwZone.appendChild(row);
+        const tip = document.createElement('div');
+        tip.className = 'field-hint';
+        tip.textContent = '密码仅保存在本机加密存储；建议优先使用私人令牌';
+        pwZone.appendChild(tip);
+      }
+    }
+    renderPasswordZone();
+
+    // ---- 图床仓库（全局）----
+    // ---- v2.5 R8：图床区装入平台 section（跟随图床槽平台重挂载到 GitHub/Gitee 页）----
+    const imgSection = document.createElement('div');
+    imgSection.appendChild(sub('图床仓库（全局，公开仓库）', 'slot-image'));
+    const ir = cfg.imageRepo || {};
+    const imgZone = document.createElement('div');
+    imgSection.appendChild(imgZone);
+
+    // 槽平台选择（§13.2：每槽独立平台，两枚小钮）+ 凭据缺失黄条（点击滚动定位凭据区）
+    const imgPlatRow = document.createElement('div');
+    imgPlatRow.className = 'sync-plat-row';
+    imgZone.appendChild(imgPlatRow);
+    const imgWarn = document.createElement('div');
+    imgZone.appendChild(imgWarn);
+    function renderImgPlat() {
+      imgPlatRow.innerHTML = '';
+      const p = ir.platform || 'github';
+      const label = document.createElement('span');
+      label.textContent = '平台';
+      imgPlatRow.appendChild(label);
+      ['github', 'gitee'].forEach((pl) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'conflict-opt' + (p === pl ? ' active' : '');
+        b.textContent = pl === 'gitee' ? 'Gitee' : 'GitHub';
+        b.addEventListener('click', async () => {
+          if (readOnly || p === pl) return;
+          const r = await window.api.setSyncConfig({ imageRepo: { platform: pl } });
+          if (!r.ok) { toast(syncErrText(r), true); return; }
+          cfg = r.data;
+          syncCfgCache = cfg;
+          Object.assign(ir, cfg.imageRepo || {});
+          renderImgPlat();
+          renderImgWarn();
+          reHomeSections(); // R8：图床槽平台变化 → 图床区搬到对应平台页
+          refreshSyncBar();
+        });
+        imgPlatRow.appendChild(b);
+      });
+      const hint = document.createElement('span');
+      hint.className = 'plat-hint';
+      hint.textContent = ir.enabled && ir.owner ? '' : 'Gitee 图床国内访问更快，可图床选 Gitee、同步选 GitHub';
+      imgPlatRow.appendChild(hint);
+    }
+    function renderImgWarn() {
+      imgWarn.innerHTML = '';
+      const p = ir.platform || 'github';
+      const platLabel = p === 'gitee' ? 'Gitee' : 'GitHub';
+      const needWarn = ir.enabled && ir.owner && ir.repo && !credAvailable(p);
+      if (!needWarn) return;
+      // 特化文案（§13.2：账密只管 git、令牌才管图床）双现场之一，另一处在 Gitee 凭据区
+      const text = p === 'gitee'
+        ? 'Gitee 图床需私人令牌（账号密码仅用于 git 同步），请到「Gitee」页粘贴令牌'
+        : platLabel + ' 凭据未配置，请到「' + platLabel + '」页完成配置';
+      const bar = document.createElement('div');
+      bar.className = 'sync-warn-bar';
+      bar.textContent = '⚠ ' + text;
+      bar.title = '点击前往' + platLabel + '页';
+      bar.addEventListener('click', () => {
+        switchTab(p, 'cred-' + p); // v2.5 R8：跨 Tab 指路按平台落到对应页（§15.3.3）
+      });
+      imgWarn.appendChild(bar);
+    }
+    renderImgPlat();
+    renderImgWarn();
+    const enWrap = document.createElement('div');
+    enWrap.className = 'sync-field';
+    const enLabel = document.createElement('label');
+    enLabel.style.display = 'flex';
+    enLabel.style.alignItems = 'center';
+    enLabel.style.gap = '6px';
+    const enChk = document.createElement('input');
+    enChk.type = 'checkbox';
+    enChk.id = 'sync-img-enabled';
+    enChk.checked = !!ir.enabled;
+    enLabel.appendChild(enChk);
+    enLabel.appendChild(document.createTextNode(' 启用图床'));
+    enWrap.appendChild(enLabel);
+    imgZone.appendChild(enWrap);
+    const fImgOwner = syncField('用户名', { value: ir.owner, placeholder: 'owner', id: 'sync-img-owner' });
+    const fImgRepo = syncField('仓库名', { value: ir.repo, placeholder: 'repo（如 images）', id: 'sync-img-repo' });
+    const rowImg1 = document.createElement('div');
+    rowImg1.className = 'sync-row';
+    rowImg1.appendChild(fImgOwner.wrap);
+    rowImg1.appendChild(fImgRepo.wrap);
+    imgZone.appendChild(rowImg1);
+    const fImgBranch = syncField('分支', { value: ir.branch || 'main', placeholder: 'main', id: 'sync-img-branch' });
+    const fImgPrefix = syncField('路径前缀', { value: ir.pathPrefix, placeholder: 'img', id: 'sync-img-prefix' });
+    const rowImg2 = document.createElement('div');
+    rowImg2.className = 'sync-row';
+    rowImg2.appendChild(fImgBranch.wrap);
+    rowImg2.appendChild(fImgPrefix.wrap);
+    imgZone.appendChild(rowImg2);
+    const fImgDomain = syncField('自定义域名（可选，https:// 开头）', { value: ir.customDomain || ir.cdnPrefix, placeholder: 'https://cdn.example.com', id: 'sync-img-domain' });
+    imgZone.appendChild(fImgDomain.wrap);
+    const btnBrowse = document.createElement('button');
+    btnBrowse.textContent = '浏览图床 →';
+    btnBrowse.style.marginTop = '8px';
+    btnBrowse.addEventListener('click', () => { closeModal(true); openImageBrowser(); });
+    imgZone.appendChild(btnBrowse);
+
+    // ---- v2.5 R8：同步区装入平台 section（跟随绑定平台重挂载）----
+    const syncSection = document.createElement('div');
+    syncSection.appendChild(sub('文档同步仓库（按库绑定，私有仓库）', 'slot-sync'));
+    const syncZone = document.createElement('div');
+    syncSection.appendChild(syncZone);
+    const libLine = document.createElement('div');
+    libLine.className = 'sync-saved-line';
+    libLine.textContent = '当前库：' + (lib ? lib.name : '（未选择库）');
+    syncZone.appendChild(libLine);
+
+    // 槽平台 + 认证方式（v2.1 §13.1/§13.2：后端契约存于 binding.platform / binding.authMode）
+    const bindPlatRow = document.createElement('div');
+    bindPlatRow.className = 'sync-plat-row';
+    syncZone.appendChild(bindPlatRow);
+    const bindModeRow = document.createElement('div');
+    bindModeRow.className = 'sync-plat-row';
+    syncZone.appendChild(bindModeRow);
+    const bindModeNote = document.createElement('div');
+    bindModeNote.className = 'sync-mode-note';
+    syncZone.appendChild(bindModeNote);
+    const bindWarn = document.createElement('div');
+    syncZone.appendChild(bindWarn);
+
+    function curBinding() {
+      return (cfg.syncBindings && cfg.syncBindings[activeLibId]) || {};
+    }
+    async function saveBinding(extra) {
+      const owner = fSyncOwner.input.value.trim();
+      const repo = fSyncRepo.input.value.trim();
+      const branch = fSyncBranch.input.value.trim() || 'main';
+      if (!owner || !repo) { toast('请先填写用户名与仓库名', true); return false; }
+      const patch = { syncBindings: { [activeLibId]: Object.assign({ owner, repo, branch }, extra) } };
+      const r = await window.api.setSyncConfig(patch);
+      if (!r.ok) { toast(syncErrText(r), true); return false; }
+      cfg = r.data;
+      syncCfgCache = cfg;
+      refreshSyncBar();
+      renderTabBadges();
+      return true;
+    }
+    function renderBindPlat() {
+      bindPlatRow.innerHTML = '';
+      const b = curBinding();
+      const p = b.platform || 'github';
+      const label = document.createElement('span');
+      label.textContent = '平台';
+      bindPlatRow.appendChild(label);
+      ['github', 'gitee'].forEach((pl) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'conflict-opt' + (p === pl ? ' active' : '');
+        btn.textContent = pl === 'gitee' ? 'Gitee' : 'GitHub';
+        btn.addEventListener('click', async () => {
+          // 实时读绑定（不依赖渲染时快照）：authMode 可能在本行渲染后被切换
+          const bNow = curBinding();
+          const pNow = bNow.platform || 'github';
+          if (readOnly || pNow === pl) return;
+          // 认证矩阵防线（§10.2）：平台切到 github 时 password 模式非法，同 patch 重置为 token
+          const extra = { platform: pl };
+          if (pl === 'github' && bNow.authMode === 'password') extra.authMode = 'token';
+          if (await saveBinding(extra)) {
+            renderBindPlat();
+            renderBindMode();
+            renderBindWarn();
+            reHomeSections(); // R8：绑定平台变化 → 同步区搬到对应平台页
+          }
+        });
+        bindPlatRow.appendChild(btn);
+      });
+    }
+    function renderBindMode() {
+      bindModeRow.innerHTML = '';
+      const b = curBinding();
+      const p = b.platform || 'github';
+      const mode = b.authMode || 'token';
+      const label = document.createElement('span');
+      label.textContent = '认证方式';
+      bindModeRow.appendChild(label);
+      const modes = [['token', '令牌']];
+      if (p === 'gitee') modes.push(['password', '账号密码']); // GitHub 无账密：不渲染（§13.1）
+      modes.push(['ssh', 'SSH']);
+      modes.forEach(([m, txt]) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'conflict-opt' + (mode === m ? ' active' : '');
+        btn.textContent = txt;
+        if (m === 'ssh' && !cliState.hasGitCli) {
+          btn.disabled = true;
+          btn.title = '未检测到 git，SSH 同步需要安装 git；或改用令牌方式';
+        }
+        btn.addEventListener('click', async () => {
+          const bNow = curBinding();
+          const modeNow = bNow.authMode || 'token';
+          if (readOnly || modeNow === m) return;
+          if (await saveBinding({ authMode: m })) {
+            renderBindPlat(); // 平台钮闭包需随新绑定刷新（password↔github 防线依赖）
+            renderBindMode();
+            renderBindWarn();
+          }
+        });
+        bindModeRow.appendChild(btn);
+      });
+      // 禁用必须给原因（04 §一）+ password 态「账密只管 git」双现场之二（§13.2）
+      bindModeNote.textContent = (!cliState.hasGitCli && mode !== 'ssh')
+        ? '未检测到 git，SSH 同步需要安装 git；或改用令牌方式'
+        : (mode === 'password' ? '账号密码仅用于 git 同步；图床上传需 Gitee 私人令牌' : '');
+    }
+    function renderBindWarn() {
+      bindWarn.innerHTML = '';
+      const b = curBinding();
+      if (!b.owner || !b.repo) return;
+      if (bindingCredReady(b)) return;
+      const p = b.platform || 'github';
+      const platLabel = p === 'gitee' ? 'Gitee' : 'GitHub';
+      const bar = document.createElement('div');
+      bar.className = 'sync-warn-bar';
+      bar.textContent = '⚠ ' + platLabel + ' 凭据未配置，请到「' + platLabel + '」页完成配置';
+      bar.title = '点击前往' + platLabel + '页';
+      bar.addEventListener('click', () => {
+        switchTab(p, 'cred-' + p); // v2.5 R8：跨 Tab 指路按平台落到对应页（§15.3.3）
+      });
+      bindWarn.appendChild(bar);
+    }
+    renderBindPlat();
+    renderBindMode();
+    renderBindWarn();
+
+    const fSyncOwner = syncField('用户名', { value: binding ? binding.owner : '', placeholder: 'owner', id: 'sync-bind-owner' });
+    const fSyncRepo = syncField('仓库名', { value: binding ? binding.repo : '', placeholder: 'repo（如 notes）', id: 'sync-bind-repo' });
+    const fSyncBranch = syncField('分支', { value: binding ? binding.branch : 'main', placeholder: 'main', id: 'sync-bind-branch' });
+    const rowSync = document.createElement('div');
+    rowSync.className = 'sync-row';
+    rowSync.appendChild(fSyncOwner.wrap);
+    rowSync.appendChild(fSyncRepo.wrap);
+    rowSync.appendChild(fSyncBranch.wrap);
+    syncZone.appendChild(rowSync);
+    // 其他库绑定摘要（只读）
+    const others = libraries.filter((l) => l.id !== activeLibId);
+    if (others.length) {
+      const sum = document.createElement('div');
+      sum.className = 'sync-bind-summary';
+      sum.textContent = '其他库：' + others.map((l) => {
+        const b = cfg.syncBindings && cfg.syncBindings[l.id];
+        return l.name + (b ? ' → ' + b.repo + ' ✓' : ' 未绑定');
+      }).join('，') + '（切换到对应库后可配置）';
+      syncZone.appendChild(sum);
+    }
+
+    // ---- 网络（通用页）----
+    sub('网络', null, 'common');
+    const fProxy = syncField('代理地址（空 = 跟随系统）', { value: cfg.proxy, placeholder: '如 http://127.0.0.1:7890', id: 'sync-proxy' });
+    panes.common.appendChild(fProxy.wrap);
+
+    // ---- 失焦即存（§2.2：patch 防抖，与 persist 同心智）----
+    // v2.3 A2 §15.3.4：切 Tab 前先 flush——浏览器 change/blur 在 pane 隐藏时可能不触发，
+    // 用「值未变则跳过」的 lastVal 快照做无副作用兜底保存
+    const REPO_RE = /^[A-Za-z\d](?:[A-Za-z\d._-]*)$/;
+    const USER_RE = /^[A-Za-z\d](?:[A-Za-z\d-]{0,37}[A-Za-z\d])?$/;
+    function wireSave(field, opts) {
+      const entry = {
+        field,
+        collect: opts.collect,
+        validate: opts.validate,
+        lastVal: field.input.value.trim(),
+        handler: null,
+      };
+      savers.push(entry);
+      entry.handler = async () => {
+        if (readOnly) return;
+        const v = field.input.value.trim();
+        entry.lastVal = v;
+        if (field.err) { field.err.classList.add('hidden'); field.input.classList.remove('invalid'); }
+        if (opts.validate) {
+          const bad = opts.validate(v);
+          if (bad) {
+            if (field.err) { field.err.textContent = bad; field.err.classList.remove('hidden'); }
+            field.input.classList.add('invalid');
+            return;
+          }
+        }
+        const patch = opts.collect(v);
+        if (!patch) return;
+        const r = await window.api.setSyncConfig(patch);
+        if (!r.ok) {
+          toast(syncErrText(r), true);
+          if (r.code === 1001 && field.err) { field.err.textContent = r.message; field.err.classList.remove('hidden'); field.input.classList.add('invalid'); }
+          return;
+        }
+        cfg = r.data;
+        if (opts.after) opts.after();
+        renderTabBadges();
+      };
+      field.input.addEventListener('change', entry.handler);
+      field.input.addEventListener('blur', entry.handler);
+    }
+    function flushSavers() {
+      for (const s of savers) {
+        if (s.handler && s.field.input.value.trim() !== s.lastVal) s.handler();
+      }
+    }
+    wireSave(fImgOwner, {
+      validate: (v) => (v && !USER_RE.test(v) ? '用户名格式不正确' : ''),
+      collect: (v) => ({ imageRepo: { owner: v } }),
+    });
+    wireSave(fImgRepo, {
+      validate: (v) => (v && (v === '.' || v === '..' || !REPO_RE.test(v)) ? '仓库名不能含 .. 等特殊字符' : ''),
+      collect: (v) => ({ imageRepo: { repo: v } }),
+    });
+    wireSave(fImgBranch, {
+      validate: (v) => (v && /[\s~^:\\]|(^|\/)\.\.($|\/)/.test(v) ? '分支名不能含空格、.. 等字符' : ''),
+      collect: (v) => ({ imageRepo: { branch: v } }),
+    });
+    wireSave(fImgPrefix, {
+      validate: (v) => (v && (v.split('/').some((seg) => seg === '..') ? '路径前缀不能含 .. 段' : '')),
+      collect: (v) => ({ imageRepo: { pathPrefix: v.replace(/^\/+|\/+$/g, '') } }),
+    });
+    wireSave(fImgDomain, {
+      validate: (v) => (v && !/^https:\/\//.test(v) ? '必须是 https:// 开头' : ''),
+      collect: (v) => ({ imageRepo: { customDomain: v, cdnPrefix: v } }),
+    });
+    function wireBinding(field, key) {
+      wireSave(field, {
+        validate: key === 'owner'
+          ? (v) => (v && !USER_RE.test(v) ? '用户名格式不正确' : '')
+          : (v) => (v && (v === '.' || v === '..' || !REPO_RE.test(v)) ? '仓库名不能含 .. 等特殊字符' : (key === 'branch' && v && /[\s~^:\\]/.test(v) ? '分支名不合法' : '')),
+        collect: (v) => {
+          // 四字段联动：凑齐 owner+repo → 写绑定（保留已存 platform/authMode）；清空 repo → 解绑
+          const owner = fSyncOwner.input.value.trim();
+          const repo = fSyncRepo.input.value.trim();
+          const branch = fSyncBranch.input.value.trim() || 'main';
+          if (!owner || !repo) return { syncBindings: { [activeLibId]: null } };
+          const cur = curBinding();
+          return { syncBindings: { [activeLibId]: {
+            owner, repo, branch,
+            platform: cur.platform || 'github',
+            authMode: cur.authMode || 'token',
+          } } };
+        },
+        after: () => { refreshSyncBar(); renderBindWarn(); renderBindMode(); },
+      });
+    }
+    wireBinding(fSyncOwner, 'owner');
+    wireBinding(fSyncRepo, 'repo');
+    wireBinding(fSyncBranch, 'branch');
+    wireSave(fProxy, {
+      validate: (v) => (v && !/^https?:\/\/[\w.:-]+$/.test(v) ? '格式：http(s)://host:port' : ''),
+      collect: (v) => ({ proxy: v }),
+    });
+    enChk.addEventListener('change', async () => {
+      if (readOnly) { enChk.checked = !enChk.checked; return; }
+      const r = await window.api.setSyncConfig({ imageRepo: { enabled: enChk.checked } });
+      if (!r.ok) { toast(syncErrText(r), true); enChk.checked = !enChk.checked; return; }
+      cfg = r.data;
+      refreshSyncBar();
+      renderTabBadges();
+    });
+
+    // ---- 连接测试（面板唯一 primary；随同步区走平台页）----
+    const btnTest = document.createElement('button');
+    btnTest.className = 'primary';
+    btnTest.textContent = '测试连接';
+    const testResult = document.createElement('div');
+    testResult.className = 'sync-test-result';
+    syncSection.appendChild(sub('连接测试', null));
+    syncSection.appendChild(btnTest);
+    syncSection.appendChild(testResult);
+    btnTest.addEventListener('click', async () => {
+      btnTest.disabled = true;
+      btnTest.textContent = '测试中…';
+      testResult.innerHTML = '';
+      try {
+        const r = await window.api.testSyncConnection('both');
+        if (!r.ok) {
+          testResult.innerHTML = '<span class="t-fail">✗ ' + syncErrText(r) + '</span>';
+          appendErrRoute(testResult, r.code); // v2.3 A2：跨 Tab 指路（§15.3.3）
+        } else {
+          const results = (r.data && r.data.results) || {};
+          // 平台文字徽标（§13.3：文字冗余不依赖图标）；rateRemaining 可能为 null（Gitee 无 x-ratelimit 头）
+          const badge = (p) => '<span class="plat-badge">' + (p === 'gitee' ? 'Gitee' : 'GitHub') + '</span>';
+          const line = (name, x) => {
+            if (!x) return '';
+            const pf = ' ' + badge(x.platform || 'github');
+            if (x.ok) {
+              const rr = (x.rateRemaining !== undefined && x.rateRemaining !== null)
+                ? ' · 本小时余量 ' + x.rateRemaining + ' 次' : '';
+              return '<div><span class="t-ok">✓ ' + name + '</span>' + pf + rr + '</div>';
+            }
+            if (x.code === 5001) {
+              return '<div class="t-rate">⚠ API 余量已用完' + (x.rateResetAt ? '，' + fmtResetTime(x.rateResetAt) + ' 重置' : '') + '</div>';
+            }
+            return '<div><span class="t-fail">✗ ' + name + '</span>' + pf + '：<span class="t-fail">' + syncErrText(x) + '</span></div>';
+          };
+          testResult.innerHTML = line('图床', results.image) + line('同步', results.sync);
+          const img = results.image;
+          if (img && img.rateRemaining !== undefined && img.rateRemaining !== null) {
+            if (img.rateRemaining === 0) btnTest.disabled = true;
+            else if (img.rateRemaining < 100) {
+              const lim = document.createElement('div');
+              lim.className = 'sync-limit';
+              lim.textContent = '本小时 API 余量 ' + img.rateRemaining + ' 次' + (img.rateResetAt ? '，' + fmtResetTime(img.rateResetAt) + ' 重置' : '');
+              testResult.parentNode.insertBefore(lim, testResult);
+            }
+          }
+        }
+      } finally {
+        btnTest.disabled = false;
+        btnTest.textContent = '测试连接';
+      }
+    });
+
+    // ---- 同步记录（默认折叠；随同步区走平台页）----
+    const hist = document.createElement('details');
+    hist.innerHTML = '<summary style="cursor:pointer;font-size:12px;color:var(--text-dim)">展开</summary>';
+    const histBody = document.createElement('div');
+    histBody.className = 'sync-history';
+    histBody.textContent = '载入中…';
+    hist.appendChild(histBody);
+    hist.addEventListener('toggle', async () => {
+      if (!hist.open || histBody.dataset.loaded) return;
+      const r = await window.api.getSyncHistory({ limit: 20 });
+      histBody.dataset.loaded = '1';
+      if (!r.ok) { histBody.textContent = syncErrText(r); return; }
+      const list = r.data || [];
+      histBody.innerHTML = list.length
+        ? list.map((h) => '<div><span class="sha">' + String(h.sha || '').slice(0, 7) + '</span>　'
+          + fmtSyncTime(h.date) + '　' + (h.message || '') + '</div>').join('')
+        : '暂无同步记录（首次同步后这里会显示提交历史）';
+    });
+    syncSection.appendChild(sub('同步记录', null));
+    syncSection.appendChild(hist);
+
+    // v2.5 R8：图床区/同步区按当前平台重挂载到对应平台页（初始与切换时各调一次）
+    function reHomeSections() {
+      const ip = (cfg.imageRepo && cfg.imageRepo.platform) || 'github';
+      const bp = (binding && binding.platform) || 'github';
+      (ip === 'gitee' ? panes.gitee : panes.github).appendChild(imgSection);
+      (bp === 'gitee' ? panes.gitee : panes.github).appendChild(syncSection);
+    }
+    reHomeSections();
+
+    if (readOnly) disableAll();
+
+    // 初始落位（§15.3.1：记忆停留 Tab；非法值回落 github；instant 避免开窗叠加动画）
+    switchTab(VALID_TABS.indexOf(settings.syncDialogTab) >= 0 ? settings.syncDialogTab : 'github', null, true);
+  })().catch((e) => {
+    hint.textContent = '配置载入失败：' + (e && e.message ? e.message : '未知异常');
+  });
+
+  return modal;
+}
+
+// 完整指引（§6：应用内呈现 7.2 四步文字，不离开应用）
+function showSyncGuideFull() {
+  const wrap = document.createElement('div');
+  const body = document.createElement('div');
+  body.style.cssText = 'font-size:12.5px;line-height:2;color:var(--text);';
+  body.innerHTML =
+    '<b>第一步：在 GitHub 建两个仓库</b><br>'
+    + '1. 图床仓库：New repository → 命名（如 images）→ 可见性选 <b>Public</b>（公开，图片才能通过链接访问）→ 勾选 Add a README → Create<br>'
+    + '2. 笔记同步仓库：New repository → 命名（如 notes）→ 可见性选 <b>Private</b>（私有）→ Create<br><br>'
+    + '<b>第二步：生成访问令牌（PAT）</b><br>'
+    + '1. github.com → 右上角头像 → Settings → 左侧最底 Developer settings<br>'
+    + '2. Personal access tokens → Fine-grained tokens → Generate new token<br>'
+    + '3. Repository access 选「Only select repositories」，把上面两个仓库都勾上<br>'
+    + '4. Permissions → Repository permissions → Contents 选「Read and write」<br>'
+    + '5. Generate token → 复制以 github_pat_ 开头的令牌（只显示这一次）<br><br>'
+    + '<b>第三步：回到拾穗</b><br>'
+    + '粘贴令牌 → 保存；分别填写图床与同步仓库的用户名/仓库名；点「测试连接」两项都变 ✓<br><br>'
+    + '<b>第四步：同步</b><br>'
+    + '点侧栏底部「⟳」立即同步；换电脑装好拾穗后重复第一步~第三步，点同步即可拉回全部笔记。<br><br>'
+    + '<b>用 Gitee（国内访问更快，可选）</b><br>'
+    + '1. 在设置里把图床/同步仓库的平台切换为 Gitee（两边可混搭）<br>'
+    + '2. Gitee → 设置 → 安全设置 → 私人令牌 → 勾选 projects 与 user_info → 生成令牌<br>'
+    + '3. 回到「Gitee 凭据」粘贴令牌；同步仓库也可选「账号密码」或「SSH」认证（SSH 需系统已安装 git）<br>'
+    + '4. 注意：账号密码仅用于 git 同步，图床上传仍需私人令牌。<br><br>'
+    + '常见问题：401/权限不足 = 检查令牌勾选与 Contents 权限；连不上 = 设置里填代理地址。';
+  wrap.appendChild(body);
+  openModal({ title: '图床与同步 · 完整指引', wide: true, body: wrap, okText: '我知道了', cancelText: null });
+}
+
+// ===== 冲突处理面板（§4）=====
+async function openConflictPanel(conflicts) {
+  // conflicts 为 null 时：从冲突副本现状拉（重启后补处理场景，只有 rel 可从磁盘枚举——
+  // 简化为提示用户重新同步生成清单；正常路径 sync:now 会带回完整 conflicts）
+  if (!conflicts || !conflicts.length) {
+    toast('检测到冲突副本。重新点一次「立即同步」会生成可处理的冲突清单', true);
+    return;
+  }
+  const choices = new Map(); // rel -> {choice, copyRel}
+  const failLines = new Map(); // rel -> 失败提示行元素
+  const wrap = document.createElement('div');
+  const hint = document.createElement('div');
+  hint.className = 'conflict-hint';
+  hint.textContent = '你的文件没有被覆盖。冲突双方都已保存，逐个选择保留哪一份即可。';
+  wrap.appendChild(hint);
+
+  for (const c of conflicts) {
+    const isModDel = c.type === 'delete-modify' || c.type === 'modify-delete';
+    const card = document.createElement('div');
+    card.className = 'conflict-card';
+    const head = document.createElement('div');
+    head.className = 'c-head';
+    const name = document.createElement('span');
+    name.className = 'c-name';
+    name.textContent = c.rel;
+    name.title = c.rel;
+    const type = document.createElement('span');
+    type.className = 'c-type';
+    type.textContent = isModDel ? '（一方已删除）' : '（内容冲突）';
+    head.appendChild(name);
+    head.appendChild(type);
+    card.appendChild(head);
+
+    const desc = document.createElement('div');
+    desc.className = 'c-desc';
+    desc.textContent = c.type === 'delete-modify' ? '本地已删除 · 远端有修改'
+      : c.type === 'modify-delete' ? '本地有修改 · 远端已删除'
+      : '本地与远端修改了同一区域';
+    card.appendChild(desc);
+
+    if (c.preview) {
+      const pre = document.createElement('div');
+      pre.className = 'c-preview';
+      pre.textContent = '远端版预览：' + c.preview;
+      pre.title = '点击展开 / 收起';
+      pre.addEventListener('click', () => pre.classList.toggle('expanded'));
+      card.appendChild(pre);
+    }
+
+    const opts = document.createElement('div');
+    opts.className = 'c-opts';
+    const OPTS = isModDel
+      ? [['both', '两者都要'], ['local', '保留删除'], ['remote', '恢复本地']]
+      : [['both', '两者都要'], ['local', '用本地'], ['remote', '用远端']];
+    // 默认预选「两者都要」——与后端静默默认一致，误确认也不丢数据（§4.3）
+    choices.set(c.rel, { choice: 'both', copyRel: c.copyRel });
+    const note = document.createElement('div');
+    note.className = 'c-both-note';
+    note.style.display = 'none';
+    for (const [val, label] of OPTS) {
+      const b = document.createElement('button');
+      b.className = 'conflict-opt' + (val === 'both' ? ' active' : '');
+      b.textContent = label;
+      b.addEventListener('click', () => {
+        choices.get(c.rel).choice = val;
+        opts.querySelectorAll('.conflict-opt').forEach((x) => x.classList.remove('active'));
+        b.classList.add('active');
+        note.style.display = val === 'both' ? 'block' : 'none';
+      });
+      opts.appendChild(b);
+    }
+    card.appendChild(opts);
+    note.textContent = '远端版将另存为 ' + c.rel.replace(/\.md$/i, '') + '.theirs-时间戳.md（或 .restored-）';
+    card.appendChild(note);
+    const failLine = document.createElement('div');
+    failLine.className = 'c-fail-reason';
+    failLine.classList.add('hidden');
+    card.appendChild(failLine);
+    failLines.set(c.rel, failLine);
+    wrap.appendChild(card);
+  }
+
+  const actions = document.createElement('div');
+  actions.className = 'modal-actions';
+  const btnLater = document.createElement('button');
+  btnLater.textContent = '稍后处理';
+  btnLater.addEventListener('click', () => closeModal(null));
+  const btnOk = document.createElement('button');
+  btnOk.className = 'primary';
+  btnOk.textContent = '确认处理 ' + conflicts.length + ' 项';
+  btnOk.addEventListener('click', async () => {
+    btnOk.disabled = true;
+    btnOk.textContent = '处理中…';
+    const failed = await resolveAllConflicts(conflicts, choices, failLines);
+    if (failed) {
+      btnOk.disabled = false;
+      btnOk.textContent = '确认处理 ' + conflicts.length + ' 项';
+      toast(failed + ' 项处理失败，详见各卡片提示', true);
+      await refreshSyncBar();
+      return;
+    }
+    closeModal(true);
+    toast('冲突处理完成');
+    await refreshSyncBar();
+    try { await onExternalChange(); } catch (_) {}
+  });
+  actions.appendChild(btnLater);
+  actions.appendChild(btnOk);
+  wrap.appendChild(actions);
+
+  // Esc / 点遮罩 = 稍后处理（closeModal(null)），数据在副本里安全（§4.3）
+  await openModal({
+    title: '同步冲突 · ' + conflicts.length + ' 个文件',
+    wide: true, body: wrap, hideOk: true, cancelText: null,
+  });
+}
+
+// 冲突面板确认动作：逐个调 resolveConflict，失败写到对应卡片的提示行
+async function resolveAllConflicts(conflicts, choices, failLines) {
+  let failed = 0;
+  for (const c of conflicts) {
+    const ch = choices.get(c.rel);
+    if (!ch) continue;
+    const r = await window.api.resolveConflict({ rel: c.rel, choice: ch.choice, libraryId: activeLibId });
+    if (!r.ok) {
+      failed++;
+      const line = failLines && failLines.get(c.rel);
+      if (line) { line.textContent = syncErrText(r); line.classList.remove('hidden'); }
+    }
+  }
+  return failed;
+}
+
+// ===== 图床：右键上传 / 粘贴上传 / 浏览（§5）=====
+const uploadingRels = new Set(); // 防同图重复上传（§5.1 菜单置灰）
+
+function isLocalImgPath(p) {
+  if (!p) return false;
+  const t = p.trim();
+  if (/^(https?:|data:|mailto:|#)/i.test(t)) return false;
+  return /\.(png|jpe?g|gif|webp|bmp|avif|svg|ico)$/i.test(t);
+}
+function stripFileUrl(src) {
+  try {
+    if (src.startsWith('file://')) return decodeURIComponent(src.replace(/^file:\/\/[^/]*/, ''));
+  } catch (_) {}
+  return src;
+}
+
+// 编辑态：光标所在行的图片路径（§5.1 入口 1）
+function editorLineImgAtCursor() {
+  if (mode !== 'edit') return null;
+  const pos = editorEl.selectionStart;
+  const before = editorEl.value.slice(0, pos);
+  const lineStart = before.lastIndexOf('\n') + 1;
+  const lineEnd = editorEl.value.indexOf('\n', pos);
+  const line = editorEl.value.slice(lineStart, lineEnd === -1 ? undefined : lineEnd);
+  const re = /!\[([^\]]*)\]\(([^)\s]+)\)/g;
+  let m, found = null;
+  while ((m = re.exec(line))) {
+    if (isLocalImgPath(m[2])) found = { path: m[2], alt: m[1] };
+  }
+  return found;
+}
+
+async function uploadAndReplace(oldPath) {
+  if (uploadingRels.has(oldPath)) { toast('正在上传该图片…', true); return; }
+  uploadingRels.add(oldPath);
+  toast('正在上传 ' + oldPath.split('/').pop() + '…');
+  try {
+    const r = await window.api.uploadImage({ rel: oldPath, libraryId: activeLibId });
+    if (!r.ok) { toast(syncErrText(r), true); return; }
+    const needle = '](' + oldPath + ')';
+    const replaced = '](' + r.data.url + ')';
+    if (mode === 'edit') {
+      if (editorEl.value.includes(needle)) {
+        editorEl.value = editorEl.value.split(needle).join(replaced);
+        markDirty();
+      }
+    } else if (currentRaw.includes(needle)) {
+      currentRaw = currentRaw.split(needle).join(replaced);
+      // 阅读态：正文重渲染（§5.1 图片节点原地刷新）
+      const res = await window.api.readFile(currentRel);
+      if (res.ok) { await window.api.writeFile(currentRel, currentRaw); currentRaw = currentRaw; }
+      await renderCurrent();
+    }
+    toast('已上传并替换为外链');
+  } finally {
+    uploadingRels.delete(oldPath);
+  }
+}
+
+// 编辑态右键：行内含本地图片语法才出现菜单项（保持菜单干净 §5.1）
+editorEl.addEventListener('contextmenu', (e) => {
+  const img = editorLineImgAtCursor();
+  if (!img) return; // 不拦截系统行为
+  e.preventDefault();
+  showCtxMenu(e.clientX, e.clientY, { kind: 'sync-image', path: img.path });
+});
+
+// 阅读态右键：img 且 src 指向库内文件（§5.1 入口 2）
+contentEl.addEventListener('contextmenu', (e) => {
+  const t = e.target;
+  if (!t || t.tagName !== 'IMG') return;
+  const src = stripFileUrl(t.getAttribute('src') || '');
+  if (!isLocalImgPath(src)) return;
+  e.preventDefault();
+  showCtxMenu(e.clientX, e.clientY, { kind: 'sync-image', path: src });
+});
+
+// 粘贴图片（§5.2）：图床已配置 → 自动上传，占位符原位替换；失败不丢图
+editorEl.addEventListener('paste', async (e) => {
+  if (mode !== 'edit') return;
+  const items = e.clipboardData && e.clipboardData.items;
+  if (!items) return;
+  let imgFile = null;
+  for (const it of items) {
+    if (it.type && it.type.startsWith('image/')) { imgFile = it.getAsFile(); break; }
+  }
+  if (!imgFile) return;
+  // v2.1 §13.2：平台感知守卫（图床槽平台=Gitee 且无 Gitee 令牌时不上传，账密不适用 REST）
+  const st = lastSyncStatus;
+  const cfgReady = st && st.configured && imageCredsReady();
+  if (!cfgReady) {
+    if (!pasteHintShown) {
+      pasteHintShown = true;
+      toast('可在同步设置中启用图床，粘贴的图片将自动转外链');
+    }
+    return; // 保留现状行为
+  }
+  e.preventDefault();
+  const placeholder = '![上传中…]()';
+  const pos = editorEl.selectionStart;
+  const v = editorEl.value;
+  editorEl.value = v.slice(0, pos) + placeholder + v.slice(editorEl.selectionEnd || pos);
+  editorEl.selectionStart = editorEl.selectionEnd = pos + placeholder.length;
+  markDirty();
+  try {
+    const dataUrl = await new Promise((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onload = () => resolve(fr.result);
+      fr.onerror = reject;
+      fr.readAsDataURL(imgFile);
+    });
+    const r = await window.api.uploadImageFromDataUrl({ dataUrl, libraryId: activeLibId });
+    if (!r.ok || !r.data || !r.data.url) {
+      editorEl.value = editorEl.value.replace(placeholder, '');
+      markDirty();
+      toast(syncErrText(r) + '；图片数据仍在剪贴板，可配置后重试', true);
+      return;
+    }
+    editorEl.value = editorEl.value.replace(placeholder, r.data.markdown || ('![](' + r.data.url + ')'));
+    markDirty();
+    toast('已上传并插入外链');
+  } catch (err) {
+    editorEl.value = editorEl.value.replace(placeholder, '');
+    markDirty();
+    toast('图片上传失败，数据仍在剪贴板，可重试', true);
+  }
+});
+
+// ===== 图床浏览（§5.4）=====
+async function openImageBrowser(page) {
+  page = page || 1;
+  const wrap = document.createElement('div');
+  const listZone = document.createElement('div');
+  listZone.className = 'img-list';
+  listZone.textContent = '载入中…';
+  wrap.appendChild(listZone);
+  openModal({
+    title: '图床文件', wide: true, body: wrap, okText: '关闭', cancelText: null,
+  });
+  const r = await window.api.listImageRepo({ page });
+  listZone.innerHTML = '';
+  if (!r.ok) {
+    if (r.code === 1002) {
+      listZone.innerHTML = '<div class="img-empty">图床还没配置<br>在「同步设置」里填好图床仓库再回来</div>';
+    } else {
+      const err = document.createElement('div');
+      err.className = 'img-empty';
+      err.textContent = syncErrText(r);
+      const retry = document.createElement('button');
+      retry.textContent = '重试';
+      retry.style.marginTop = '8px';
+      retry.addEventListener('click', () => { closeModal(true); openImageBrowser(page); });
+      err.appendChild(document.createElement('br'));
+      err.appendChild(retry);
+      listZone.appendChild(err);
+    }
+    return;
+  }
+  const data = r.data || {};
+  const items = data.items || [];
+  // 限流黄条（§5.3）
+  const st = lastSyncStatus;
+  if (st && st.rateRemaining !== undefined && st.rateRemaining < 100) {
+    const lim = document.createElement('div');
+    lim.className = 'sync-limit';
+    lim.textContent = st.rateRemaining === 0
+      ? 'API 余量已用完，' + fmtResetTime(st.rateResetAt) + ' 后重置'
+      : '本小时 API 余量 ' + st.rateRemaining + ' 次，' + fmtResetTime(st.rateResetAt) + ' 重置';
+    wrap.insertBefore(lim, listZone);
+  }
+  if (!items.length) {
+    listZone.innerHTML = '<div class="img-empty">图床还是空的<br>编辑器里右键本地图片试试「上传到图床」</div>';
+    return;
+  }
+  for (const it of items) {
+    const row = document.createElement('div');
+    row.className = 'img-row';
+    const p = document.createElement('span');
+    p.className = 'i-path';
+    p.textContent = it.path || it.name;
+    p.title = it.path || it.name || '';
+    const sz = document.createElement('span');
+    sz.className = 'i-size';
+    sz.textContent = it.size !== undefined ? Math.max(1, Math.round(it.size / 1024)) + ' KB' : '';
+    const cp = document.createElement('button');
+    cp.className = 'i-copy';
+    cp.textContent = '复制链接';
+    if (st && st.rateRemaining === 0) { cp.disabled = true; cp.title = 'API 余量已用完'; }
+    cp.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(it.downloadUrl || it.url || '');
+        toast('已复制');
+      } catch (_) {
+        toast('复制失败，请手动复制：' + (it.downloadUrl || it.url || ''), true);
+      }
+    });
+    row.appendChild(p);
+    row.appendChild(sz);
+    row.appendChild(cp);
+    listZone.appendChild(row);
+  }
+  // 分页
+  const pager = document.createElement('div');
+  pager.className = 'img-pager';
+  const btnPrevPage = document.createElement('button');
+  btnPrevPage.textContent = '上一页';
+  btnPrevPage.disabled = page <= 1;
+  const pageLabel = document.createElement('span');
+  pageLabel.textContent = '第 ' + page + ' 页';
+  const btnNextPage = document.createElement('button');
+  btnNextPage.textContent = '下一页';
+  btnNextPage.disabled = items.length < 30; // per_page=30（github-rest 默认）
+  btnPrevPage.addEventListener('click', () => { closeModal(true); openImageBrowser(page - 1); });
+  btnNextPage.addEventListener('click', () => { closeModal(true); openImageBrowser(page + 1); });
+  pager.appendChild(btnPrevPage);
+  pager.appendChild(pageLabel);
+  pager.appendChild(btnNextPage);
+  listZone.appendChild(pager);
+}
+
+// ===== 事件接线 =====
+syncInfoEl.addEventListener('click', () => {
+  if (syncBusy) return; // 进行中不重复开面板（§3.2 态 4）
+  if (lastSyncStatus && lastSyncStatus.conflictsPending > 0) { openConflictPanel(null); return; }
+  openSyncSettings();
+});
+btnSyncNow.addEventListener('click', (e) => {
+  // 阻止冒泡：防 document 级「点空白关菜单」监听误关（v1.5.1 教训）
+  e.stopPropagation();
+  onSyncNow();
+});
+
+// ==================================================================
+// v2.4 C1–C3 界面收纳：侧边栏 / 顶栏收起 + 边缘热区 + 悬浮球
+// ==================================================================
+const sidebarHotEl = el('sidebar-hotzone');
+const topbarHotEl = el('topbar-hotzone');
+const fabEl = el('fab');
+const fabBallEl = el('fab-ball');
+const fabMenuEl = el('fab-menu');
+const fabMaskEl = el('fab-mask');
+
+function applyCollapse() {
+  document.body.classList.toggle('sidebar-collapsed', !!settings.sidebarCollapsed);
+  document.body.classList.toggle('topbar-collapsed', !!settings.topbarCollapsed);
+  document.body.classList.remove('sidebar-peek', 'topbar-peek');
+}
+function toggleSidebar() {
+  persist({ sidebarCollapsed: !settings.sidebarCollapsed });
+  applyCollapse();
+  syncFabItems();
+}
+function toggleTopbar() {
+  persist({ topbarCollapsed: !settings.topbarCollapsed });
+  applyCollapse();
+  syncFabItems();
+}
+// peek：悬停热区临时展开，滑入面板后离开面板才收（relatedTarget 在面板内则保留）
+function wirePeek(hotEl, panelEl, cls) {
+  if (!hotEl || !panelEl) return;
+  hotEl.addEventListener('mouseenter', () => { if (zenActive()) return; document.body.classList.add(cls); });
+  hotEl.addEventListener('mouseleave', (e) => {
+    if (e.relatedTarget && panelEl.contains(e.relatedTarget)) return;
+    document.body.classList.remove(cls);
+  });
+  panelEl.addEventListener('mouseleave', () => document.body.classList.remove(cls));
+}
+wirePeek(sidebarHotEl, el('sidebar'), 'sidebar-peek');
+wirePeek(topbarHotEl, el('topbar'), 'topbar-peek');
+
+// ---------- v2.5 R1：顶栏次级控件收进「⋯」更多菜单 ----------
+const btnMore = el('btn-more');
+const moreMenuEl = el('more-menu');
+const TOPBAR_SECONDARY = ['btn-fs-dec', 'btn-fs-inc', 'btn-lh', 'btn-toc', 'btn-mindmap', 'btn-export', 'btn-theme'];
+let moreOpen = false;
+function applyTopbarCompact() {
+  const compact = !!settings.topbarCompact;
+  TOPBAR_SECONDARY.forEach((id) => {
+    const b = el(id);
+    if (b) b.classList.toggle('compact-hide', compact);
+  });
+  // v2.6 R12：布局开关移交常驻折叠钮（btn-topbar-fold），「⋯」全态可见只管功能项；
+  // body 类驱动折叠图标翻转，收回入口不再依赖「⋯」菜单（旧版全显时把 btn-more 藏了 = 回不去）
+  document.body.classList.toggle('topbar-secondary-folded', compact);
+  const foldBtn = el('btn-topbar-fold');
+  if (foldBtn) foldBtn.title = compact ? '展开功能按钮' : '收起功能按钮';
+  if (!compact) closeMoreMenu();
+}
+function toggleTopbarCompact() {
+  persist({ topbarCompact: !settings.topbarCompact });
+  applyTopbarCompact();
+}
+// 菜单项镜像源按钮状态（disabled/hidden/active），动作直接走源按钮 click（原 handler 零复制）
+function buildMoreMenu() {
+  if (!moreMenuEl) return;
+  moreMenuEl.innerHTML = '';
+  TOPBAR_SECONDARY.forEach((id) => {
+    const src = el(id);
+    if (!src) return;
+    const gone = src.classList.contains('hidden') || src.disabled;
+    const item = document.createElement('div');
+    item.className = 'ctx-item more-item' + (gone ? ' more-gone' : '') + (src.classList.contains('active') ? ' active' : '');
+    item.textContent = (src.title || id).replace(/（.*?）/, '');
+    if (!gone) {
+      item.addEventListener('click', () => { closeMoreMenu(); src.click(); });
+    }
+    moreMenuEl.appendChild(item);
+  });
+  // v2.6 R12：切换项移除——布局开关由常驻折叠钮（btn-topbar-fold）承担，「⋯」只管功能项
+}
+const btnTopbarFold = el('btn-topbar-fold');
+if (btnTopbarFold) btnTopbarFold.addEventListener('click', () => toggleTopbarCompact());
+function openMoreMenu() {
+  if (!moreMenuEl) return;
+  buildMoreMenu();
+  moreMenuEl.classList.remove('hidden');
+  moreOpen = true;
+}
+function closeMoreMenu() {
+  if (!moreMenuEl) return;
+  moreMenuEl.classList.add('hidden');
+  moreOpen = false;
+}
+if (btnMore) {
+  btnMore.addEventListener('click', (e) => { e.stopPropagation(); moreOpen ? closeMoreMenu() : openMoreMenu(); });
+}
+document.addEventListener('click', (e) => {
+  if (moreOpen && moreMenuEl && !moreMenuEl.contains(e.target) && e.target !== btnMore) closeMoreMenu();
+});
+
+// ==================================================================
+// v2.7 R4 粒子动效引擎（全屏单 canvas + 对象池）
+// 原则（延续 R13 六原则 + 性能预算）：
+//   ① 单层全屏 canvas，pointer-events:none，z-index 15（压在浮层之下、内容之上）
+//   ② 同屏 ≤ FX_MAX 粒（池化复用，满了丢最老的）；rAF 只在有活粒子时运行，清空即自动停，不常驻空转
+//   ③ 颜色每次从主题 Token 现取（--accent / --accent-soft / --text-dim），18 套主题自动适配
+//   ④ reduced-motion 总闸开启 → 一票否决，全部不绘制（fxAllowed()）
+//   ⑤ 悬浮球「待机呼吸」走纯 CSS（styles.css 动效区），不占 JS 帧
+// 四场景：主题切换迸发 / 保存星屑 / 菜单展开拖尾 / 删除碎裂
+// ==================================================================
+const fxLayerEl = el('fx-layer');
+const FX_MAX = 200;
+let fxCtx = null;
+let fxRaf = 0;
+let fxLast = 0;
+let fxParticles = [];
+
+if (fxLayerEl && typeof fxLayerEl.getContext === 'function') {
+  try { fxCtx = fxLayerEl.getContext('2d'); } catch (_) { fxCtx = null; }
+}
+function fxAllowed() { return !!fxCtx && !motionReduce(); }
+function fxToken(name, fallback) {
+  try {
+    const v = getComputedStyle(document.documentElement).getPropertyValue(name);
+    return (v && v.trim()) || fallback;
+  } catch (_) { return fallback; }
+}
+function fxResize() {
+  if (!fxCtx) return;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2); // 上限 2x，避免 4K 屏粒子层过大
+  const w = window.innerWidth, h = window.innerHeight;
+  fxLayerEl.width = Math.max(1, Math.floor(w * dpr));
+  fxLayerEl.height = Math.max(1, Math.floor(h * dpr));
+  fxLayerEl.style.width = w + 'px';
+  fxLayerEl.style.height = h + 'px';
+  fxCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+fxResize();
+window.addEventListener('resize', fxResize);
+
+function fxSpawn(x, y, o) {
+  const opt = o || {};
+  const ang = (opt.angle != null) ? opt.angle : Math.random() * Math.PI * 2;
+  const spd = (opt.speed != null) ? opt.speed : (0.6 + Math.random() * 1.8);
+  if (fxParticles.length >= FX_MAX) fxParticles.shift(); // 池满 → 丢最老，硬保证不超预算
+  fxParticles.push({
+    x, y,
+    vx: Math.cos(ang) * spd,
+    vy: Math.sin(ang) * spd,
+    life: (opt.life != null) ? opt.life : 700,
+    age: 0,
+    size: (opt.size != null) ? opt.size : (1.5 + Math.random() * 2.2),
+    color: opt.color || fxToken('--accent', '#9a6b3f'),
+    grav: (opt.grav != null) ? opt.grav : 0.012,
+    drag: (opt.drag != null) ? opt.drag : 0.985,
+    square: !!opt.square,
+  });
+}
+function fxTick(ts) {
+  if (!fxCtx) { fxRaf = 0; return; }
+  const dt = Math.min(48, (ts - fxLast) || 16);
+  fxLast = ts;
+  const w = window.innerWidth, h = window.innerHeight;
+  fxCtx.clearRect(0, 0, w, h);
+  const next = [];
+  for (const p of fxParticles) {
+    p.age += dt;
+    if (p.age >= p.life) continue;
+    p.vy += p.grav * dt;
+    p.vx *= p.drag;
+    p.vy *= p.drag;
+    p.x += p.vx * dt * 0.06;
+    p.y += p.vy * dt * 0.06;
+    const t = p.age / p.life;
+    const alpha = t < 0.15 ? (t / 0.15) : (1 - (t - 0.15) / 0.85);
+    fxCtx.globalAlpha = Math.max(0, Math.min(1, alpha));
+    fxCtx.fillStyle = p.color;
+    const s = Math.max(0.4, p.size * (1 - t * 0.5));
+    if (p.square) fxCtx.fillRect(p.x - s / 2, p.y - s / 2, s, s);
+    else { fxCtx.beginPath(); fxCtx.arc(p.x, p.y, s, 0, Math.PI * 2); fxCtx.fill(); }
+    next.push(p);
+  }
+  fxCtx.globalAlpha = 1;
+  fxParticles = next;
+  if (fxParticles.length) fxRaf = requestAnimationFrame(fxTick);
+  else { fxCtx.clearRect(0, 0, w, h); fxRaf = 0; } // 画完就停，不留常驻帧
+}
+function fxRun() {
+  if (!fxAllowed()) return;
+  if (!fxRaf) { fxLast = performance.now(); fxRaf = requestAnimationFrame(fxTick); }
+}
+
+const FX = {
+  // ① 主题切换迸发：从点击处炸开一圈主题色粒子，随 B6 圆形扩散一同消散
+  burst(x, y) {
+    if (!fxAllowed()) return;
+    const c = fxToken('--accent', '#9a6b3f');
+    const soft = fxToken('--accent-soft', c);
+    const n = 46;
+    for (let i = 0; i < n; i++) {
+      fxSpawn(x, y, {
+        angle: (i / n) * Math.PI * 2 + Math.random() * 0.22,
+        speed: 1.4 + Math.random() * 2.6,
+        life: 620 + Math.random() * 380,
+        size: 1.6 + Math.random() * 2.4,
+        color: (i % 3 === 0) ? soft : c,
+        grav: 0.018,
+      });
+    }
+    fxRun();
+  },
+  // ② 保存星屑：编辑区顶部轻微上浮（负重力 = 向上飘）
+  sparkle() {
+    if (!fxAllowed()) return;
+    let rect = { left: 40, top: 96, width: window.innerWidth - 80, height: 1 };
+    try {
+      if (editorEl && !editorEl.classList.contains('hidden')) rect = editorEl.getBoundingClientRect();
+    } catch (_) {}
+    const n = 22;
+    for (let i = 0; i < n; i++) {
+      fxSpawn(
+        rect.left + rect.width * (0.15 + Math.random() * 0.7),
+        rect.top + 6 + Math.random() * 12,
+        {
+          angle: -Math.PI / 2 + (Math.random() - 0.5) * 0.8,
+          speed: 0.5 + Math.random() * 1.2,
+          life: 900 + Math.random() * 600,
+          size: 1.2 + Math.random() * 1.8,
+          color: (i % 4 === 0) ? fxToken('--text-dim', '#888') : fxToken('--accent', '#9a6b3f'),
+          grav: -0.006, // 向上
+          drag: 0.99,
+        }
+      );
+    }
+    fxRun();
+  },
+  // ③ 菜单展开拖尾：沿环逐项洒出，与 12 项弹出节奏（14ms/项）同步
+  trail(cx, cy) {
+    if (!fxAllowed()) return;
+    const R = 96, n = 12;
+    for (let i = 0; i < n; i++) {
+      setTimeout(() => {
+        if (!fxAllowed()) return;
+        const ang = (i / n) * Math.PI * 2;
+        const x = cx - Math.sin(ang) * R;
+        const y = cy - Math.cos(ang) * R;
+        for (let k = 0; k < 3; k++) {
+          fxSpawn(x, y, {
+            speed: 0.3 + Math.random() * 0.8,
+            life: 420 + Math.random() * 260,
+            size: 1.1 + Math.random() * 1.4,
+            color: fxToken('--accent', '#9a6b3f'),
+            grav: -0.004,
+          });
+        }
+        fxRun();
+      }, i * 14);
+    }
+  },
+  // ④ 删除碎裂：条目移出动画收尾时碎成粒子飘落
+  shatter(rect) {
+    if (!fxAllowed() || !rect) return;
+    const n = 26;
+    const w = Math.max(1, rect.width), h = Math.max(1, rect.height);
+    for (let i = 0; i < n; i++) {
+      fxSpawn(rect.left + Math.random() * w, rect.top + Math.random() * h, {
+        angle: Math.PI / 2 + (Math.random() - 0.5) * 2.2,
+        speed: 0.4 + Math.random() * 1.1,
+        life: 520 + Math.random() * 420,
+        size: 1.4 + Math.random() * 2,
+        color: fxToken('--text-dim', '#888'),
+        grav: 0.03,
+        square: true,
+      });
+    }
+    fxRun();
+  },
+};
+
+// ---------- 悬浮球：环形菜单 + 可拖动（位置记忆 localStorage） ----------
+// v2.5 R3：6 项扩 12 项环绕一圈（360° 均布）；新增动作全部复用现有 handler
+const todayISOStr = () => {
+  const t = new Date(), p = (n) => String(n).padStart(2, '0');
+  return t.getFullYear() + '-' + p(t.getMonth() + 1) + '-' + p(t.getDate());
+};
+const FAB_ACTIONS = [
+  { id: 'save', icon: '⤓', title: '保存（Ctrl+S）', run: () => save() },
+  { id: 'mode', icon: '✎', title: '阅读 / 编辑切换（Ctrl+E）', run: () => {
+    if (!currentRel) { toast('先选一篇文档再编辑'); return; }
+    requestMode(mode === 'edit' ? 'read' : 'edit');
+  } },
+  { id: 'sidebar', icon: '☰', title: '侧边栏 开/收（Ctrl+\\）', run: toggleSidebar },
+  { id: 'topbar', icon: '▤', title: '顶部工具栏 开/收（Ctrl+Shift+\\）', run: toggleTopbar },
+  // v2.7 R1：不再代理 btn-theme.click()——合成事件继续冒泡会撞上 document 级关闭监听，
+  // 面板刚开就被关（「闪一下设置不了」）。改为直调统一入口，并把悬浮球项本身当作定位锚。
+  { id: 'theme', icon: '◐', title: '主题面板', run: () => openThemePanel(fabMenuEl.querySelector('[data-act="theme"]')) },
+  { id: 'search', icon: '⌕', title: '搜索文档', run: () => { const s = el('search'); if (s) { ensureSideToolsOpen(); s.focus(); s.select(); } } },
+  { id: 'diary', icon: '✦', title: '打开今天日记', run: () => diaryEnsure(todayISOStr()) },
+  { id: 'random', icon: '⚄', title: '随机打开一篇', run: () => { const b = el('btn-random'); if (b) b.click(); } },
+  { id: 'new', icon: '＋', title: '新建文档（Ctrl+N）', run: () => { const b = el('btn-new-file'); if (b) b.click(); } },
+  { id: 'zen', icon: '⛶', title: '无干扰模式（Ctrl+Shift+F）', run: () => { zenActive() ? exitZen() : enterZen(false); } },
+  { id: 'shortcuts', icon: '⌨', title: '快捷键一览', run: () => { const b = el('status-shortcuts'); if (b) b.click(); } },
+  { id: 'top', icon: '↑', title: '回到顶部', run: () => { if (readerEl) readerEl.scrollTo({ top: 0, behavior: 'smooth' }); } },
+];
+let fabOpen = false;
+function syncFabItems() {
+  if (!fabMenuEl) return;
+  const items = fabMenuEl.querySelectorAll('.fab-item');
+  items.forEach((b) => {
+    const act = FAB_ACTIONS.find((a) => a.id === b.dataset.act);
+    if (!act) return;
+    let on = false;
+    if (act.id === 'sidebar') on = !settings.sidebarCollapsed;
+    else if (act.id === 'topbar') on = !settings.topbarCollapsed;
+    else if (act.id === 'mode') on = mode === 'edit';
+    else if (act.id === 'diary') on = view === 'diary';      // R3 新增
+    else if (act.id === 'zen') on = zenActive();             // R3 新增
+    b.classList.toggle('active', on);
+  });
+}
+function fabPlaceItems() {
+  const N = FAB_ACTIONS.length;
+  // v2.6 D8：坐标系统一。CSS 里 .fab-item 是 absolute、基准是 #fab-menu（钉在球心），
+  // 所以写入的必须是「相对球心的偏移」——v2.5 误写视口坐标，实际环心变成 2×球心。
+  // 视口钳制改在「虚拟环心」上做：球贴角时环心向视口内平移（环完整、12 项不重叠），而非逐项拍扁。
+  const R = 96;
+  const vw = document.documentElement.clientWidth, vh = document.documentElement.clientHeight;
+  const fr = fabEl.getBoundingClientRect();
+  const cx = fr.left + fr.width / 2, cy = fr.top + fr.height / 2;
+  const M = R + 21; // 环外沿 113px（R+项半径17+阴影余量4）
+  const vcx = Math.min(Math.max(cx, M), Math.max(M, vw - M));
+  const vcy = Math.min(Math.max(cy, M), Math.max(M, vh - M));
+  const ox = vcx - cx, oy = vcy - cy; // 虚拟环心相对球心的平移量（球在视口内时为 0）
+  FAB_ACTIONS.forEach((a, i) => {
+    const ang = (i / N) * Math.PI * 2;
+    const dx = -Math.sin(ang) * R;
+    const dy = -Math.cos(ang) * R;
+    const b = fabMenuEl.querySelector('[data-act="' + a.id + '"]');
+    if (!b) return;
+    b.style.left = (ox + dx - 17) + 'px';
+    b.style.top = (oy + dy - 17) + 'px';
+  });
+}
+// v2.7 R6：滑入即展示的状态机
+//   fabOpen           浮层是否展开
+//   fabLocked         是否被点击锁定——锁定后指针移出不自动收（触屏无 hover，靠这条兜底）
+//   fabCloseTimer     移出后的延迟收起（180ms 消抖：穿越环上 12 项之间的空隙不误收）
+//   fabHoverSuppress  拖动结束后的短暂抑制，避免「拖完球就弹菜单」
+let fabLocked = false;
+let fabCloseTimer = null;
+let fabHoverSuppressUntil = 0;
+function cancelFabClose() {
+  if (fabCloseTimer) { clearTimeout(fabCloseTimer); fabCloseTimer = null; }
+}
+function scheduleFabClose() {
+  cancelFabClose();
+  if (fabLocked || !fabOpen) return;
+  fabCloseTimer = setTimeout(() => { if (!fabLocked) closeFab(); }, 180);
+}
+function openFab(withMask) {
+  fabOpen = true;
+  fabMenuEl.hidden = false;
+  fabPlaceItems();
+  requestAnimationFrame(() => fabMenuEl.classList.add('open'));
+  // v2.7 R6：滑入展开不挂遮罩——全屏遮罩会盖住环上空隙，指针扫过即被判「离开」而误收；
+  // 只有点击锁定态才挂遮罩（用于「点外部收起」）。
+  if (fabMaskEl) fabMaskEl.classList.toggle('open', !!withMask);
+  syncFabItems();
+  // v2.7 R4 菜单拖尾：沿 12 项弹出节奏逐项洒出粒子（滑入展开同样生效；减弱动效时自身短路）
+  try {
+    const r = fabEl.getBoundingClientRect();
+    FX.trail(r.left + r.width / 2, r.top + r.height / 2);
+  } catch (_) {}
+}
+function closeFab() {
+  fabOpen = false;
+  fabLocked = false;
+  cancelFabClose();
+  fabMenuEl.classList.remove('open');
+  if (fabMaskEl) fabMaskEl.classList.remove('open');
+  setTimeout(() => { if (!fabOpen) fabMenuEl.hidden = true; }, 180);
+}
+function toggleFab() {
+  if (fabLocked) { closeFab(); return; } // 已锁定 → 收起
+  fabLocked = true;                      // 未锁定（含滑入展开中）→ 锁定，并补挂遮罩
+  if (fabOpen) { if (fabMaskEl) fabMaskEl.classList.add('open'); }
+  else openFab(true);
+}
+function initFab() {
+  if (!fabEl || !fabBallEl || !fabMenuEl) return;
+  FAB_ACTIONS.forEach((a) => {
+    const b = document.createElement('button');
+    b.className = 'fab-item';
+    b.dataset.act = a.id;
+    b.title = a.title;
+    b.textContent = a.icon;
+    // v2.7 R1：stopPropagation 阻断冒泡到 document 级浮层关闭监听——否则本项刚打开的面板
+    // （主题面板等）会在同一次点击里被立刻关掉。
+    b.addEventListener('click', (e) => { e.stopPropagation(); closeFab(); a.run(); });
+    fabMenuEl.appendChild(b);
+  });
+  // v2.7 R6：click 与拖动分离——拖动落位后 pointerup 会置 suppressMoveClick，同一次手势不重复开合
+  let suppressMoveClick = false;
+  fabBallEl.addEventListener('click', () => { if (suppressMoveClick) return; toggleFab(); });
+  if (fabMaskEl) fabMaskEl.addEventListener('click', closeFab);
+  // v2.7 R6：滑入即展示——统一用 document mousemove 判定指针是否落在「球 / 环项」子树内。
+  // 不用 mouseenter/mouseleave：从球经环上 12 项之间的空隙再回到环项时，子树的 mouseenter
+  // 不会二次触发，180ms 消抖窗口无法被续命，菜单会误收。
+  document.addEventListener('mousemove', (e) => {
+    if (fabLocked) return;
+    if (Date.now() < fabHoverSuppressUntil) return;
+    if (fabEl.contains(e.target)) {
+      cancelFabClose();
+      if (!fabOpen) openFab(false);
+    } else if (fabOpen) {
+      scheduleFabClose();
+    }
+  });
+  // 拖动：>5px 位移算拖拽（不触发菜单）；位置记忆
+  let dragging = false, moved = false, sx = 0, sy = 0, ox = 0, oy = 0;
+  fabBallEl.addEventListener('pointerdown', (e) => {
+    dragging = true; moved = false;
+    sx = e.clientX; sy = e.clientY;
+    const r = fabEl.getBoundingClientRect();
+    ox = r.left; oy = r.top;
+    try { fabBallEl.setPointerCapture(e.pointerId); } catch {}
+  });
+  fabBallEl.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    const dx = e.clientX - sx, dy = e.clientY - sy;
+    if (!moved && Math.hypot(dx, dy) < 5) return;
+    moved = true;
+    const vw = document.documentElement.clientWidth, vh = document.documentElement.clientHeight;
+    const x = Math.min(Math.max(ox + dx, 4), vw - 44);
+    const y = Math.min(Math.max(oy + dy, 4), vh - 44);
+    fabEl.style.left = x + 'px';
+    fabEl.style.top = y + 'px';
+    fabEl.style.right = 'auto';
+    fabEl.style.bottom = 'auto';
+  });
+  fabBallEl.addEventListener('pointerup', () => {
+    dragging = false;
+    if (moved) {
+      // v2.7 R6：拖动即移动，不当作点击；顺带抑制「拖完就滑入展开」
+      suppressMoveClick = true;
+      setTimeout(() => { suppressMoveClick = false; }, 0);
+      fabHoverSuppressUntil = Date.now() + 400;
+      // v2.5 R9 跳跃确认：落位弹跳一次
+      fabBallEl.classList.remove('anim-bounce');
+      void fabBallEl.offsetWidth;
+      fabBallEl.classList.add('anim-bounce');
+      fabBallEl.addEventListener('animationend', () => fabBallEl.classList.remove('anim-bounce'), { once: true });
+      try { localStorage.setItem('glean.fab.pos', JSON.stringify({ x: fabEl.style.left, y: fabEl.style.top })); } catch {}
+    }
+  });
+  // 位置恢复
+  try {
+    const pos = JSON.parse(localStorage.getItem('glean.fab.pos') || 'null');
+    if (pos && pos.x && pos.y) { fabEl.style.left = pos.x; fabEl.style.top = pos.y; fabEl.style.right = 'auto'; fabEl.style.bottom = 'auto'; }
+  } catch {}
+}
+
+// ==================================================================
+// v2.4 F2 脑图预览：md 结构 → markmap（本地库，单色 accent 树）
+// ==================================================================
+const mindmapEl = el('mindmap');
+const mindmapSvg = el('mindmap-svg');
+const btnMindmap = el('btn-mindmap');
+let mindmapOpen = false;
+let mmInstance = null;
+let mmTransformer = null;
+
+function mindmapAvailable() {
+  return !!(typeof window !== 'undefined' && window.markmap && window.markmap.Markmap
+    && window.markmap.Transformer && window.d3);
+}
+function updateMindmapBtn() {
+  if (!btnMindmap) return;
+  const isMd = /\.(md|markdown)$/i.test(currentRel || '');
+  const usable = mindmapOpen || (isMd && !!(currentRaw && currentRaw.trim()) && mode === 'read');
+  btnMindmap.classList.toggle('hidden', !usable);
+  btnMindmap.classList.toggle('active', mindmapOpen);
+}
+function mindmapColor() {
+  const c = getComputedStyle(document.body).getPropertyValue('--accent').trim();
+  return c || '#8a8a8a';
+}
+function mindmapTok(name) {
+  const c = getComputedStyle(document.body).getPropertyValue(name).trim();
+  return c || '#8a8a8a';
+}
+// v2.5 R6：四套风格（全部从主题 Token 派生，零硬编码色值；setOptions+setData 运行时切换）
+const MINDMAP_STYLES = {
+  mono: { label: '极简单色', opts: () => ({ color: mindmapColor, colorFreezeLevel: 3, spacingVertical: 8 }) },
+  level: { label: '层级渐进', opts: () => {
+    const ramp = [mindmapTok('--accent'), mindmapTok('--text'), mindmapTok('--text-dim')];
+    return { color: (n) => ramp[Math.min(n && n.state && n.state.depth || 0, ramp.length - 1)], colorFreezeLevel: 0, spacingVertical: 8 };
+  } },
+  branch: { label: '分支着色', opts: () => {
+    const palette = ['--accent', '--hl-function', '--hl-string', '--hl-number', '--hl-type', '--hl-tag'].map(mindmapTok);
+    const idx = new Map(); let seq = 0;
+    return { color: (n) => {
+      const d = n && n.state && n.state.depth || 0;
+      if (d === 0) return palette[0];
+      const key = n.state.key != null ? n.state.key : String(n.state.id);
+      if (!idx.has(key)) idx.set(key, seq++);
+      return palette[idx.get(key) % palette.length];
+    }, colorFreezeLevel: 1, spacingVertical: 8 };
+  } },
+  board: { label: '黑板手绘', opts: () => ({ color: () => mindmapTok('--text-dim'), colorFreezeLevel: 3, spacingVertical: 16, spacingHorizontal: 64, paddingX: 24, lineWidth: () => 1 }) },
+};
+function mindmapStyleId() { return MINDMAP_STYLES[settings.mindmapStyle] ? settings.mindmapStyle : 'mono'; }
+// D10：markmap-view 期望 options.lineWidth 是函数（布局 spacing 回调会调用它）。
+// 数字/数组只在 Markmap.create 的 deriveOptions 路径被转换；setOptions 是浅合并、不转换，
+// 数字会直达布局代码抛 "lineWidth is not a function" 且残留不消失 → 进 opts 前一律归一化。
+function sanitizeMindmapOpts(o) {
+  if (o && o.lineWidth != null && typeof o.lineWidth !== 'function') delete o.lineWidth;
+  return o;
+}
+function applyMindmapStyle(id) {
+  if (!MINDMAP_STYLES[id] || !mmInstance) return;
+  settings.mindmapStyle = id;
+  persist({ mindmapStyle: id });
+  if (lastMindmapRoot) {
+    const o = Object.assign({ autoFit: true, duration: 250 }, MINDMAP_STYLES[id].opts());
+    // D10 自愈：旧版本可能已把实例 options.lineWidth 污染成数字（浅合并残留），切风格时强制归位
+    if (mmInstance.options && typeof mmInstance.options.lineWidth !== 'function') {
+      o.lineWidth = () => 2; // markmap-view 默认曲线的基准宽
+    }
+    mmInstance.setOptions(sanitizeMindmapOpts(o));
+    mmInstance.setData(lastMindmapRoot);
+    mmInstance.fit();
+  }
+  const sel = el('mindmap-style');
+  if (sel) sel.value = id;
+}
+let lastMindmapRoot = null; // R6：当前渲染树缓存（风格切换复用）
+function mindmapOptions() {
+  return sanitizeMindmapOpts(Object.assign({ autoFit: true, duration: 250 }, MINDMAP_STYLES[mindmapStyleId()].opts()));
+}
+// 统一渲染入口：全屏与对照两态共用（源文本 → transform → setData）
+function renderMindmapFrom(src) {
+  if (!mmTransformer) {
+    // 空插件集：脑图只吃标题+列表结构。katex/prism 内置插件会在运行时从 CDN 拉脚本，
+    // CSP（default-src 'self'）必拦 → 与其等它报错，不如一开始就不用（代码块降级纯文本节点）
+    mmTransformer = new window.markmap.Transformer([]);
+  }
+  const { root } = mmTransformer.transform(src);
+  lastMindmapRoot = root;
+  if (!mmInstance) {
+    mmInstance = window.markmap.Markmap.create(mindmapSvg, mindmapOptions(), root);
+  } else {
+    mmInstance.setOptions(mindmapOptions());
+    mmInstance.setData(root);
+    mmInstance.fit();
+  }
+}
+function openMindmap() {
+  if (!currentRaw || !currentRel) return;
+  if (!mindmapAvailable()) { toast('脑图组件未加载（lib/markmap）', true); return; }
+  try {
+    if (mindmapDualOn) setMindmapDual(false); // R7：全屏与对照互斥
+    renderMindmapFrom(currentRaw);
+    mindmapEl.classList.remove('hidden');
+    contentEl.classList.add('hidden');
+    emptyEl.style.display = 'none';
+    mindmapOpen = true;
+  } catch (err) {
+    toast('脑图生成失败：' + (err && err.message), true);
+    mindmapEl.classList.add('hidden');
+    contentEl.classList.remove('hidden');
+  }
+  updateMindmapBtn();
+}
+function closeMindmap() {
+  mindmapOpen = false;
+  if (mindmapEl) mindmapEl.classList.add('hidden');
+  if (mode === 'read' && currentRel) contentEl.classList.remove('hidden');
+  updateMindmapBtn();
+}
+function toggleMindmap() { mindmapOpen ? closeMindmap() : openMindmap(); }
+if (btnMindmap) btnMindmap.addEventListener('click', toggleMindmap);
+
+// ---- v2.5 R7：脑图对照模式（编辑态右栏 50%，与预览互踢；机制同 body[data-preview]）----
+let mindmapDualOn = false;
+let mindmapDualTimer = null;
+let mindmapDualSeq = 0;
+function mindmapDualWant() { return mode === 'edit' && mindmapDualOn && !!currentRel && mindmapAvailable(); }
+function applyMindmapDual() {
+  const want = mindmapDualWant();
+  document.body.dataset.mindmapDual = want ? 'on' : 'off';
+  // 对照态由本函数接管 #mindmap 显隐；全屏态（mindmapOpen）不受影响
+  if (!mindmapOpen) mindmapEl.classList.toggle('hidden', !want);
+  const sw = el('status-mmdual');
+  if (sw) sw.classList.toggle('active', mindmapDualOn);
+  if (want) scheduleMindmapDualRender(0);
+}
+function scheduleMindmapDualRender(delay) {
+  if (document.body.dataset.mindmapDual !== 'on') return;
+  clearTimeout(mindmapDualTimer);
+  const big = (editorEl.value || '').length > 200 * 1024; // R7 边界：超 200KB 防抖加长
+  mindmapDualTimer = setTimeout(async () => {
+    if (!mindmapAvailable() || !mindmapDualWant()) return;
+    const seq = ++mindmapDualSeq;
+    const src = editorEl.value || '';
+    try {
+      if (!mmTransformer) mmTransformer = new window.markmap.Transformer([]);
+      const { root } = mmTransformer.transform(src);
+      if (seq !== mindmapDualSeq) return; // 竞态丢弃
+      lastMindmapRoot = root;
+      mmInstance.setOptions(mindmapOptions());
+      mmInstance.setData(root);
+      mmInstance.fit();
+    } catch {}
+  }, delay === undefined ? (big ? 600 : 300) : delay);
+}
+function setMindmapDual(on) {
+  mindmapDualOn = on;
+  if (on && settings.previewOn) { settings.previewOn = false; persist({ previewOn: false }); applyPreview(); } // 与预览互踢
+  applyMindmapDual();
+}
+// 工具条事件（R5 导出 + R6 风格）
+const mindmapStyleSel = el('mindmap-style');
+if (mindmapStyleSel) {
+  mindmapStyleSel.value = mindmapStyleId();
+  mindmapStyleSel.addEventListener('change', () => applyMindmapStyle(mindmapStyleSel.value));
+}
+async function exportMindmap(format) {
+  if (!lastMindmapRoot || !mindmapSvg) { toast('先打开脑图再导出', true); return; }
+  try {
+    const clone = mindmapSvg.cloneNode(true);
+    clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+    const box = mindmapSvg.getBoundingClientRect();
+    const w = Math.max(1, Math.ceil(box.width)), h = Math.max(1, Math.ceil(box.height));
+    clone.setAttribute('width', w); clone.setAttribute('height', h);
+    // R5 关键：铺当前主题背景（不铺 → PNG 透明底，深色主题发出去看不清）
+    const bg = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+    bg.setAttribute('width', '100%'); bg.setAttribute('height', '100%');
+    bg.setAttribute('fill', mindmapTok('--bg'));
+    clone.insertBefore(bg, clone.firstChild);
+    const xml = new XMLSerializer().serializeToString(clone);
+    const base = (currentRel || '脑图').replace(/\.(md|markdown)$/i, '').split('/').pop();
+    if (format === 'svg') {
+      const r = await window.api.exportMindmap({ defaultName: base + '-脑图.svg', kind: 'svg', content: xml });
+      r && r.ok ? toast('已导出 ' + (r.path || 'SVG')) : (!r || !r.canceled) && toast((r && r.error) || '导出失败', true);
+      return;
+    }
+    // PNG：svg → img → canvas 2x
+    const img = new Image();
+    img.onload = async () => {
+      const cv = document.createElement('canvas');
+      cv.width = w * 2; cv.height = h * 2;
+      const ctx = cv.getContext('2d');
+      ctx.scale(2, 2);
+      ctx.drawImage(img, 0, 0, w, h);
+      const dataUrl = cv.toDataURL('image/png');
+      const r = await window.api.exportMindmap({ defaultName: base + '-脑图.png', kind: 'png', base64: dataUrl.split(',')[1] || '' });
+      r && r.ok ? toast('已导出 ' + (r.path || 'PNG')) : (!r || !r.canceled) && toast((r && r.error) || '导出失败', true);
+    };
+    img.onerror = () => toast('PNG 渲染失败', true);
+    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(xml);
+  } catch (err) {
+    toast('导出失败：' + (err && err.message), true);
+  }
+}
+const btnMmPng = el('mindmap-export-png');
+const btnMmSvg = el('mindmap-export-svg');
+if (btnMmPng) btnMmPng.addEventListener('click', () => exportMindmap('png'));
+if (btnMmSvg) btnMmSvg.addEventListener('click', () => exportMindmap('svg'));
+const statusMmDual = el('status-mmdual');
+if (statusMmDual) statusMmDual.addEventListener('click', () => {
+  if (mode !== 'edit') { toast('切到编辑模式（Ctrl+E）后可用脑图对照'); return; }
+  setMindmapDual(!mindmapDualOn);
+});
+
+// ==================================================================
+// v2.4 F1 日记本：日 / 月 / 年 三级视图 + 一键新建 + 模板
+// 存储约定：库内 日记/YYYY/YYYY-MM/YYYY-MM-DD.md（普通 md，同步/图床/导出零成本复用）
+// ==================================================================
+const DIARY_RE = /^日记\/(\d{4})\/(\d{4}-\d{2})\/(\d{4}-\d{2}-\d{2})(?:-\d+)?\.md$/;
+const DEFAULT_DIARY_TPL = '# {{date}} {{weekday}}\n\n## 今日\n\n## 摘录\n\n## 相关\n';
+let diaryNav = { level: 'day', year: null, month: null }; // day=某月逐日 / month=某年逐月 / year=全部年份
+
+function diaryList() {
+  const list = [];
+  for (const f of flatFiles) {
+    if (!f || !f.rel) continue;
+    const rel = String(f.rel).replace(/\\/g, '/');
+    const m = DIARY_RE.exec(rel);
+    if (m) list.push({ rel, date: m[3], year: m[1], month: m[2], mtime: f.mtime || 0 });
+  }
+  return list.sort((a, b) => (a.date < b.date ? 1 : -1));
+}
+function diaryWeekday(iso) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  if (!m) return '';
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return '周' + '日一二三四五六'[d.getDay()];
+}
+function diaryEnsure(dateISO) {
+  const tpl = settings.diaryTemplate || DEFAULT_DIARY_TPL;
+  return window.api.diaryEnsure(dateISO, tpl).then(async (r) => {
+    if (!r || !r.ok) { toast((r && r.error) || '创建失败', true); return; }
+    await refresh();
+    if (view !== 'diary') setView('diary');
+    else renderDiary();
+    await openFile(r.rel);
+  }).catch((err) => toast('日记创建失败：' + (err && err.message), true));
+}
+function editDiaryTemplate() {
+  const wrap = document.createElement('div');
+  const ta = document.createElement('textarea');
+  ta.className = 'diary-tpl-input';
+  ta.value = settings.diaryTemplate || DEFAULT_DIARY_TPL;
+  ta.rows = 10;
+  wrap.appendChild(ta);
+  openModal({
+    title: '日记模板',
+    message: '占位符：{{date}} = 日期，{{weekday}} = 星期。新日记按此模板创建。',
+    body: wrap,
+    size: 'l',
+    onOk: () => { persist({ diaryTemplate: ta.value }); return true; },
+  });
+}
+function renderDiary() {
+  if (view !== 'diary') return;
+  listEl.innerHTML = '';
+  const all = diaryList();
+  const today = new Date();
+  const p2 = (n) => String(n).padStart(2, '0');
+  const todayISO = today.getFullYear() + '-' + p2(today.getMonth() + 1) + '-' + p2(today.getDate());
+  const curYM = today.getFullYear() + '-' + p2(today.getMonth() + 1);
+
+  // ---- 头部：层级切换 + 今天 + 模板 ----
+  const head = document.createElement('div');
+  head.className = 'diary-head';
+  const tabs = document.createElement('div');
+  tabs.className = 'diary-tabs';
+  [['year', '年'], ['month', '月'], ['day', '日']].forEach(([lv, label]) => {
+    const b = document.createElement('button');
+    b.textContent = label;
+    b.classList.toggle('active', diaryNav.level === lv);
+    b.addEventListener('click', () => { diaryNav.level = lv; renderDiary(); });
+    tabs.appendChild(b);
+  });
+  head.appendChild(tabs);
+  const btnToday = document.createElement('button');
+  btnToday.textContent = '今天';
+  btnToday.title = '打开或新建今天的日记（' + todayISO + '）';
+  btnToday.addEventListener('click', () => diaryEnsure(todayISO));
+  head.appendChild(btnToday);
+  const btnTpl = document.createElement('button');
+  btnTpl.textContent = '模板';
+  btnTpl.title = '自定义新日记的初始内容';
+  btnTpl.addEventListener('click', editDiaryTemplate);
+  head.appendChild(btnTpl);
+  listEl.appendChild(head);
+
+  // ---- 三级视图 ----
+  const mkGroup = (label) => {
+    const g = document.createElement('div');
+    g.className = 'diary-group';
+    g.textContent = label;
+    listEl.appendChild(g);
+  };
+  const mkItem = (main, sub, onClick, cls) => {
+    const d = document.createElement('div');
+    d.className = 'diary-item' + (cls ? ' ' + cls : '');
+    const t = document.createElement('div');
+    t.className = 't';
+    t.textContent = main;
+    d.appendChild(t);
+    if (sub) {
+      const s = document.createElement('div');
+      s.className = 'd';
+      s.textContent = sub;
+      d.appendChild(s);
+    }
+    d.addEventListener('click', onClick);
+    listEl.appendChild(d);
+  };
+
+  if (diaryNav.level === 'year') {
+    const byYear = {};
+    all.forEach((e) => { byYear[e.year] = (byYear[e.year] || 0) + 1; });
+    const years = Object.keys(byYear).sort().reverse();
+    if (!years.length) {
+      const tip = document.createElement('div');
+      tip.className = 'empty-tip';
+      tip.textContent = '还没有日记。点「今天」写下第一篇；日记会存到库内 日记/ 年/月/日 目录。';
+      listEl.appendChild(tip);
+    }
+    years.forEach((y) => {
+      mkItem(y + ' 年', byYear[y] + ' 篇', () => { diaryNav.year = y; diaryNav.level = 'month'; renderDiary(); });
+    });
+  } else if (diaryNav.level === 'month') {
+    const year = diaryNav.year || String(today.getFullYear());
+    mkGroup(year + ' 年 · 12 个月（点月份看逐日）');
+    for (let m = 1; m <= 12; m++) {
+      const ym = year + '-' + p2(m);
+      const n = all.filter((e) => e.month === ym).length;
+      const label = m + ' 月' + (ym === curYM ? '（本月）' : '');
+      mkItem(label, n ? n + ' 篇' : '无', () => { diaryNav.month = ym; diaryNav.level = 'day'; renderDiary(); }, n ? '' : 'dim');
+    }
+  } else {
+    const month = diaryNav.month || curYM;
+    mkGroup(month.replace('-', ' 年 ') + ' 月（点日期打开）');
+    const items = all.filter((e) => e.month === month);
+    if (!items.length) {
+      const tip = document.createElement('div');
+      tip.className = 'empty-tip';
+      tip.textContent = '本月还没有日记。';
+      listEl.appendChild(tip);
+    }
+    items.forEach((e) => {
+      const title = (flatFiles.find((f) => String(f.rel).replace(/\\/g, '/') === e.rel) || {}).title || e.date;
+      mkItem(e.date.slice(5) + ' ' + diaryWeekday(e.date), title, () => openFile(e.rel));
+    });
+  }
+}
+
+// ---- wiki 链接：[[目标]] 点击跳转（主进程 marked 扩展渲染，此处解析库内文件） ----
+function resolveWikiTarget(t) {
+  const key = String(t || '').trim().replace(/\\/g, '/').replace(/\.(md|markdown)$/i, '');
+  if (!key) return null;
+  let f = flatFiles.find((x) => x.rel && String(x.rel).replace(/\\/g, '/').replace(/\.(md|markdown)$/i, '') === key);
+  if (f) return f.rel;
+  const base = key.split('/').pop();
+  f = flatFiles.find((x) => x.rel && String(x.rel).replace(/\\/g, '/').split('/').pop().replace(/\.(md|markdown)$/i, '') === base);
+  return f ? f.rel : null;
+}
+if (contentEl) {
+  contentEl.addEventListener('click', (e) => {
+    if (!e.target || !e.target.closest) return;
+    const a = e.target.closest('a.wikilink');
+    if (!a) return;
+    e.preventDefault();
+    const hit = resolveWikiTarget(a.getAttribute('data-wikilink'));
+    if (hit) openFile(hit);
+    else toast('未找到「' + a.getAttribute('data-wikilink') + '」对应的文档');
+  });
+}
+
+// ---- v2.4 F4 CLI `glean open`：主进程转发 --open-rel → 定位打开 ----
+if (window.api && window.api.onOpenRel) {
+  window.api.onOpenRel((rel) => {
+    if (rel && typeof openFile === 'function') openFile(rel);
+  });
+}
+
+// ===== 自定义 tooltip（v2.4 D2）=====
+// 接管全应用原生 title 气泡：系统气泡贴边弹出、遮挡按钮、不随主题。
+// 做法：hover 延迟 400ms 后摘掉 title（防系统气泡）→ 渲染 .tooltip；
+// 离开/滚动/点击时还原 title 并隐藏。定位永不遮挡触发钮（下→上→左右翻转）。
+const tipEl = el('tooltip');
+if (tipEl) {
+  const TIP_DELAY = 400;
+  const TIP_GAP = 6, TIP_MARGIN = 8;
+  let tipTimer = null;
+  let tipTarget = null;
+
+  function tipPlace() {
+    if (!tipTarget) return;
+    const r = tipTarget.getBoundingClientRect();
+    const vw = document.documentElement.clientWidth;
+    const vh = document.documentElement.clientHeight;
+    tipEl.style.left = '0px'; tipEl.style.top = '0px'; // 归零后再量，避免上一帧位置影响测量
+    const tw = tipEl.offsetWidth, th = tipEl.offsetHeight;
+    let left, top;
+    const below = r.bottom + TIP_GAP + th <= vh - TIP_MARGIN;
+    const above = r.top - TIP_GAP - th >= TIP_MARGIN;
+    if (below || above) {
+      top = below ? r.bottom + TIP_GAP : r.top - TIP_GAP - th;
+      left = r.left + r.width / 2 - tw / 2;
+    } else {
+      // 上下都放不下：右侧优先，再翻左侧；垂直方向贴着触发钮顶对齐并夹进视口
+      left = r.right + TIP_GAP;
+      if (left + tw > vw - TIP_MARGIN) left = r.left - TIP_GAP - tw;
+      top = Math.min(Math.max(r.top, TIP_MARGIN), Math.max(TIP_MARGIN, vh - TIP_MARGIN - th));
+    }
+    left = Math.min(Math.max(left, TIP_MARGIN), Math.max(TIP_MARGIN, vw - tw - TIP_MARGIN));
+    tipEl.style.left = Math.round(left) + 'px';
+    tipEl.style.top = Math.round(top) + 'px';
+  }
+
+  function tipShow(target) {
+    const txt = (target.getAttribute('data-tip') || target.getAttribute('title') || '').trim();
+    if (!txt) return;
+    // 摘掉原生 title：系统气泡从根上不再出现；离开时在 tipHide 还原
+    if (target.getAttribute('title') !== null) {
+      target.dataset.tipBak = target.getAttribute('title');
+      target.removeAttribute('title');
+    }
+    tipTarget = target;
+    tipEl.textContent = txt;
+    tipEl.hidden = false;
+    tipEl.classList.remove('show');
+    tipPlace();
+    requestAnimationFrame(() => { if (tipTarget === target) tipEl.classList.add('show'); });
+  }
+
+  function tipHide() {
+    clearTimeout(tipTimer);
+    tipEl.classList.remove('show');
+    tipEl.hidden = true;
+    if (tipTarget) {
+      if (tipTarget.dataset && tipTarget.dataset.tipBak !== undefined) {
+        tipTarget.setAttribute('title', tipTarget.dataset.tipBak);
+        delete tipTarget.dataset.tipBak;
+      }
+      tipTarget = null;
+    }
+  }
+
+  function tipSchedule(target) {
+    clearTimeout(tipTimer);
+    tipHide();
+    tipTimer = setTimeout(() => tipShow(target), TIP_DELAY);
+  }
+
+  document.addEventListener('mouseover', (e) => {
+    if (!e.target || !e.target.closest) return;
+    const t = e.target.closest('[title], [data-tip]');
+    if (!t || t === tipTarget || t.disabled) return;
+    tipSchedule(t);
+  });
+  document.addEventListener('mouseout', (e) => {
+    if (!tipTarget || !e.target || !e.target.closest) return;
+    if (!e.target.closest('[title], [data-tip]')) return;
+    // 移入同钮内部（子元素间移动）不隐藏
+    if (e.relatedTarget && tipTarget.contains(e.relatedTarget)) return;
+    if (e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest('[title], [data-tip]') === tipTarget) return;
+    tipHide();
+  });
+  document.addEventListener('focusin', (e) => {
+    if (!e.target || !e.target.closest) return;
+    const t = e.target.closest('[title], [data-tip]');
+    if (t && !t.disabled) tipSchedule(t); // 键盘导航也能看到提示（无障碍）
+  });
+  document.addEventListener('focusout', () => { if (tipTarget) tipHide(); });
+  // 滚动/点击/窗口尺寸变化：立刻收起（capture 捕获所有容器的滚动）
+  document.addEventListener('scroll', tipHide, true);
+  document.addEventListener('mousedown', tipHide, true);
+  window.addEventListener('resize', tipHide);
+  window.addEventListener('blur', tipHide);
+}
+
+// ===== 启动 =====
+(async function init() {
+  settings = await window.api.getSettings();
+  if (settings.syntaxHelp === undefined) settings.syntaxHelp = true;
+  // v2.2 主进程通知（userData 迁移回退等）→ toast
+  try { window.api.onAppNotice((msg) => toast(msg, true)); } catch (_) {}
+  applyTheme();
+  applyTypography();
+  applyFontSlots();
+  applyReading();
+  // 兼容旧数据：非编辑模式不应残留打字机开关（静默归一，不弹 toast）
+  mode = settings.mode === 'edit' ? 'edit' : 'read';
+  if (mode !== 'edit' && settings.typewriter) {
+    settings.typewriter = false;
+    persist({ typewriter: false });
+  }
+  syncModeSeg(mode); // v2.3 B8：分段滑块落位（重开无动画，§15.4.2）
+  btnSave.classList.toggle('hidden', mode !== 'edit');
+  editorEl.classList.toggle('hidden', mode !== 'edit');
+  applySyntaxBar();
+  applyReducedMotion(); // v2.3：减弱动效闸（手动开=强制，手动关=跟随系统，启动读一次系统值）
+  applyPreview(); // v2.2 #8：按记忆恢复编辑同步预览（窗宽允许时；阅读态隐藏）
+  syncStatusButtons();
+  // v2.2 #9：状态栏日历时钟（30s 轮询，分钟变化才写 DOM）
+  updateClock();
+  setInterval(updateClock, 30000);
+  // 无干扰状态恢复（启动静默进入，不弹 toast）
+  if (settings.zen) enterZen(true);
+  // v2.4 C1–C3：收纳状态恢复 + 悬浮球初始化
+  applyCollapse();
+  applySideFold(); // v2.6 R11：侧栏工具区折叠态恢复
+  applyTopbarCompact(); // v2.5 R1：顶栏次级控件收纳恢复
+  initFab();
+
+  try {
+    templates = (await window.api.listTemplates()) || [];
+  } catch {
+    templates = [];
+  }
+
+  await loadLibraries();
+  view = ['list', 'diary'].includes(settings.sidebarView) ? settings.sidebarView : 'tree'; // v2.4 F1：日记视图可恢复
+  setView(view);
+
+  await refresh();
+  renderDateFilter(); // v2.2 #9：日期过滤 chip 状态恢复
+  refreshSyncBar(); // 云同步状态条（§3.1 触发时机：应用启动）
+  loadAiConfig(); // v2.7 R2：AI 配置（不 await，不拖首屏；打开对话框时会再拉一次）
+  refreshBackground(); // v2.2 #7：阅读背景（异步载入图片数据后落层）
+  autoExpandRootDirs();
+  renderTree();
+  if (flatFiles.length) await openFile(resolveInitialFile());
+  else if (!activeLibId) {
+    libPathEl.textContent = '还没有文档库：点「＋库」选择一个文件夹开始';
+  }
+  // 双栏断点复核：启动时阅读区不足 824px 则静默降级（不弹 toast），拉宽后不自动恢复
+  if (settings.columns === 2 && !columnsAvailable()) {
+    settings.columns = 1;
+    persist({ columns: 1 });
+    applyColumns();
+  }
+  // v2.6 R13 ⑤：启动首帧进场——整窗 300ms 淡入一次；reduced-motion 全局闸自动覆盖为 0s
+  document.body.classList.add('boot-enter');
+  document.body.addEventListener('animationend', function h(e) {
+    if (e.target === document.body && e.animationName === 'boot-in') {
+      document.body.classList.remove('boot-enter');
+      document.body.removeEventListener('animationend', h);
+    }
+  });
+})();
