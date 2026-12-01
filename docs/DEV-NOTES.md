@@ -260,7 +260,7 @@ node ./node_modules/electron-builder/cli.js --win --dir -c.win.signAndEditExecut
 - 主进程 27 个 IPC 通道，preload 经 contextBridge 暴露白名单 API，渲染层开 CSP、无 nodeIntegration
 - 已禁用硬件加速并关闭 Chromium 沙箱（兼容远程桌面 / 无 GPU / 受限环境，缺这几项会白屏或闪退）
 - **保存的 mtime 不变式（v3.80.0 起）**：渲染层 `saveBaseMtime` = 「内存正文来自磁盘的哪个版本」，`save()` 拿它走 `file:write` 的 `opts.expectMtime`（主进程 1ms 容差，命中回 `MTIME_CHANGED` + 当前 mtime）。
-  **凡把正文来源换成磁盘、或本进程写了当前文档的地方，都必须同步刷新它**（`openFile` / `reloadCurrentFromDisk` / `onExternalChange` / 脑图退出写回 / 图床替换 / 加关系；改名搬动归 0）。漏一处 = 用户下次 Ctrl+S 收到假警报。改这一带先跑 `node _check_v3800_save_expect_mtime.js`。
+  **凡把正文来源换成磁盘、或本进程写了当前文档的地方，都必须同步刷新它**（`openFile` / `reloadCurrentFromDisk` / `onExternalChange` / 脑图退出写回 / 图床替换 / 加关系；改名搬动归 0）。漏一处 = 用户下次 Ctrl+S 收到假警报。改这一带先跑 `node _checks/_check_v3800_save_expect_mtime.js`。
 
 ## 排障
 
