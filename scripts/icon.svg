@@ -1,10 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
-  <!-- Glean 正式 logo 现代工具风（沿用麦穗图案，视觉风格对齐参考图：
-       浅灰白圆角底 + 靛蓝粗笔画 + 扁平极简，Windows 11 Fluent / 现代工具 App 观感）
-       底：冷调浅灰白渐变 #F7F9FE → #E8ECF8（近白、微冷调，替代原暖米黄）；
-       穗：靛蓝紫 #4B57D6（替代原棕褐麦金），笔画加粗到 4.2（原 3.6）、端点圆润，
-           秆/穗/叶同色一笔画，16px 档轮廓仍可辨。
-       改稿后重跑 pnpm run build:icon 即出 build/png 八档 + build/icon.ico + build/icon.png。 -->
+  <!-- Glean 直角抽象图标：拾穗拼音首字母 S，七段式纯直角笔画（横平竖直、无一处曲线）。
+       底：冷调浅灰白渐变 #F7F9FE → #E8ECF8（近白、微冷调）；
+       笔画：靛蓝紫 #4B57D6，miter 直角连接 + butt 平端点，16px 档轮廓可辨。
+       小尺寸变体见 icon-small.svg；改稿后重跑 pnpm run build:icon 即出 build/png 八档 + icon.ico + icon.png。 -->
   <defs>
     <linearGradient id="glean-bg" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#F7F9FE"/>
@@ -12,14 +10,12 @@
     </linearGradient>
   </defs>
   <rect x="0" y="0" width="256" height="256" rx="60" fill="url(#glean-bg)"/>
-  <g transform="translate(128,131) scale(2.62) translate(-32,-30)"
-     fill="none" stroke="#4B57D6" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M32 58 C 31 46 33 32 32 12"/>
-    <path d="M32 12 C 28.5 9 28.5 4.5 32 2 C 35.5 4.5 35.5 9 32 12 Z"/>
-    <path d="M32 22 C 37 20.5 41 16 42.5 10.5 C 37 12.5 33.5 17 32 22 Z"/>
-    <path d="M32 22 C 27 20.5 23 16 21.5 10.5 C 27 12.5 30.5 17 32 22 Z"/>
-    <path d="M32 33 C 38 31.5 42.5 26.5 44 20.5 C 38 23 34 28 32 33 Z"/>
-    <path d="M32 33 C 26 31.5 21.5 26.5 20 20.5 C 26 23 30 28 32 33 Z"/>
-    <path d="M32 44 Q 22 47 16 55 Q 27 53 32 46"/>
+  <g transform="translate(128,128) scale(3.6) translate(-32,-32)"
+     fill="none" stroke="#4B57D6" stroke-width="4.2" stroke-linecap="butt" stroke-linejoin="miter">
+    <path d="M12 6 L52 6"/>
+    <path d="M12 6 L12 32"/>
+    <path d="M12 32 L52 32"/>
+    <path d="M52 32 L52 58"/>
+    <path d="M52 58 L12 58"/>
   </g>
 </svg>
