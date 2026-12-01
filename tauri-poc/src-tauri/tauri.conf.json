@@ -1,0 +1,56 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Glean",
+  "version": "3.96.0",
+  "identifier": "com.ruoyun.glean.poc",
+  "build": {
+    "frontendDist": "../frontend",
+    "devUrl": "http://localhost:1420",
+    "beforeDevCommand": "node -e \"0\"",
+    "beforeBuildCommand": "node -e \"0\""
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Glean",
+        "width": 1280,
+        "height": 800,
+        "minWidth": 900,
+        "minHeight": 600,
+        "resizable": true,
+        "fullscreen": false,
+        "center": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data: blob: http://asset.localhost asset:; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; media-src 'self' http://asset.localhost asset:",
+      "assetProtocol": {
+        "enable": true,
+        "scope": ["**"]
+      }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/icon.ico",
+      "icons/icon.png",
+      "icons/icon.icns"
+    ],
+    "macOS": {
+      "minimumSystemVersion": "10.15"
+    },
+    "shortDescription": "Glean 拾穗",
+    "fileAssociations": [
+      {
+        "ext": ["md", "markdown"],
+        "name": "Glean 文档",
+        "description": "Glean 拾穗 Markdown 文档",
+        "role": "Editor"
+      }
+    ]
+  }
+}

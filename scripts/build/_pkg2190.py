@@ -1,0 +1,156 @@
+# -*- coding: utf-8 -*-
+"""v2.19.0 便携版装配。
+
+基座选择的依据（而不是直接跑 electron-builder ——dir）：
+   · DEV-NOTES 实录：本机 electron-builder --dir 会挂死（app-builder 静止 20 分钟）；
+     且本机 AppData 下的 electron-builder 缓存里已没有 winCodeSign（2026-10-08 被重建过），
+     非管理员下解压它还会因缺符号链接特权失败。
+   · 因此沿用 v2.9.0（_pkg290.py）已验证的做法：拿一个「完整可运行的 Electron 33 壳」当基座，
+     只覆盖 exe 与 resources/app.asar。
+   · 壳的合法性在下面第一条断言里**逐文件核**：与 node_modules/electron/dist 全量比对
+     （不只是核心 dll），差异只允许出现在「electron 默认名 → Glean.exe」「LICENSE 改名」
+     「default_app.asar 已移除」「version 文件已移除」四处。
+
+使用说明的沿用关系（累进，每版只增不减）：
+   shell（pkg270 的说明）头部是 2.7.0 文案，2.8/2.9 段是 _pkg290.py 时插进 pkg290 的，
+   2.10–2.18 段是 _pkg2180.py 时插进 pkg2180 的。
+   本脚本显式从 pkg2180 取说明正文（自动保住 2.8/2.9 + 2.10–2.18 两段），再做
+   2.18.0 → 2.19.0 改头 + 在「换电脑怎么用」前插入 2.19 段，形成累进变更说明。"""
+import os, shutil, hashlib
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+SHELL = os.path.join(ROOT, "build-tmp", "pkg270", "Glean-便携版-2.7.0")
+PREV = os.path.join(ROOT, "build-tmp", "pkg2180", "Glean-便携版-2.18.0")
+PKG = os.path.join(ROOT, "build-tmp", "pkg2190")
+DST = os.path.join(PKG, "Glean-便携版-2.19.0")
+ASAR = os.path.join(ROOT, "build-tmp", "app-2.19.0.asar")
+ELECTRON_DIST = os.path.join(ROOT, "node_modules", "electron", "dist")
+ELECTRON_EXE = os.path.join(ELECTRON_DIST, "electron.exe")
+NOTES = os.path.join(ROOT, "build-tmp", "_relnotes2190.txt")
+
+
+def md5(p):
+    return hashlib.md5(open(p, "rb").read()).hexdigest()
+
+
+assert os.path.isdir(SHELL), "缺壳基座 pkg270"
+assert os.path.isdir(PREV), "缺上一版 pkg290（取累进说明用）"
+assert os.path.isfile(ASAR), "先跑 scripts/build/_pack2190.js 打 asar"
+assert os.path.isfile(ELECTRON_EXE), "缺 node_modules/electron/dist/electron.exe"
+assert os.path.isfile(NOTES), "缺 build-tmp/_relnotes2190.txt"
+
+# ---------- 0. 壳合法性：与 electron/dist 全量逐文件核 ----------
+def relset(base):
+    out = {}
+    for r, d, fs in os.walk(base):
+        for f in fs:
+            p = os.path.join(r, f)
+            out[os.path.relpath(p, base).replace(os.sep, "/")] = md5(p)
+    return out
+
+ed, sh = relset(ELECTRON_DIST), relset(SHELL)
+IGNORED = {"electron.exe", "LICENSE", "resources/default_app.asar", "version"}
+# 壳里允许出现、electron/dist 里本来没有的条目（Glean 自有件 + 待替换的旧 asar）
+ALLOWED_EXTRA = {"Glean.exe", "LICENSE.electron.txt", "resources/app.asar",
+                 "glean.cmd", "glean-mcp.cmd", "使用说明.txt"}
+extra = sorted(set(sh) - set(ed))                 # 壳有、electron/dist 没有
+missing = sorted(set(ed) - set(sh) - IGNORED)     # electron/dist 有、壳却没有（真缺件）
+diff = sorted(k for k in (set(ed) & set(sh)) if ed[k] != sh[k])
+shell_extra_ok = all(x in ALLOWED_EXTRA or x.startswith("outputs/") for x in extra)
+print("壳文件数", len(sh), " electron/dist 文件数", len(ed))
+print("  壳有而 dist 无（应全是 Glean 自有件）:", "PASS" if shell_extra_ok else "FAIL")
+if not shell_extra_ok:
+    print("   意外条目:", [x for x in extra if not (x in ALLOWED_EXTRA or x.startswith("outputs/"))])
+assert not missing, "壳缺 electron 发行件：%s" % missing
+assert not diff, "壳内 %d 个文件与当前 electron/dist 不一致（版本串了？）：%s" % (len(diff), diff[:5])
+assert shell_extra_ok, "壳里有非预期的多余文件"
+print("  ✓ 壳与 node_modules/electron/dist 逐文件一致（差异仅 Glean.exe / LICENSE 改名 / default_app.asar / version）")
+
+if os.path.exists(PKG):
+    shutil.rmtree(PKG)
+shutil.copytree(SHELL, DST)
+
+# 1) Glean.exe：用当前 electron 发行 exe 覆盖（rcedit 随后补名称/版本/图标）
+shutil.copy2(ELECTRON_EXE, os.path.join(DST, "Glean.exe"))
+
+# 2) 换成按白名单 stage 的 asar
+shutil.copy2(ASAR, os.path.join(DST, "resources", "app.asar"))
+
+# 3) 样例库 outputs / CLI shim / 资源目录
+assert os.path.isdir(os.path.join(DST, "outputs")), "outputs 缺失"
+assert os.path.isdir(os.path.join(DST, "resources")), "resources 缺失"
+for f in ("glean.cmd", "glean-mcp.cmd"):
+    assert os.path.isfile(os.path.join(DST, f)), f + " 缺失"
+
+# 4) 使用说明：取上一版（2.18）正文（自动保住 2.10–2.18 + 2.8/2.9 段）→ 改头 → 插入 2.19 段
+prev_txt = open(os.path.join(PREV, "使用说明.txt"), encoding="utf-8").read()
+old_head = "Glean（拾穗）2.18.0 —— Markdown 文档管理编辑器（便携版）"
+new_head = "Glean（拾穗）2.19.0 —— Markdown 文档管理编辑器（便携版）"
+assert old_head in prev_txt, "上一版说明头部未匹配（期望 2.18.0 头）"
+txt = prev_txt.replace(old_head, new_head, 1)
+assert "「Glean-便携版-2.18.0」文件夹" in txt, "说明内文件夹名未匹配"
+txt = txt.replace("「Glean-便携版-2.18.0」文件夹", "「Glean-便携版-2.19.0」文件夹")
+mark = "\n换电脑怎么用\n"
+assert mark in txt, "插入锚点「换电脑怎么用」未找到"
+notes = open(NOTES, encoding="utf-8").read().strip("\n")
+txt = txt.replace(mark, "\n" + notes + "\n\n" + mark.strip("\n") + "\n", 1)
+assert ("2.19 版新增了什么" in txt and "2.10 – 2.18 版新增了什么" in txt
+        and "2.8 / 2.9 版新增了什么" in txt), "三段变更说明都应在正文里（累进：2.19 / 2.10–2.18 / 2.8 / 2.9）"
+open(os.path.join(DST, "使用说明.txt"), "w", encoding="utf-8", newline="\r\n").write(txt)
+
+# ---------- 核验 ----------
+print("\n便携版目录:", os.path.relpath(DST, ROOT))
+a1 = md5(os.path.join(DST, "resources", "app.asar"))
+a2 = md5(ASAR)
+print("app.asar  md5:", a1)
+print("打包 asar md5:", a2)
+print("asar 一致:", a1 == a2)
+e1 = md5(os.path.join(DST, "Glean.exe"))
+print("Glean.exe md5:", e1, "（此刻应等于 electron.exe，rcedit 补元信息后会变）")
+n = 0
+for r, d, fs in os.walk(DST):
+    n += len(fs)
+print("文件数:", n)
+print("顶层条目:", sorted(os.listdir(DST)))
+print("说明行数:", len(txt.splitlines()), " 字节:", os.path.getsize(os.path.join(DST, "使用说明.txt")))
+assert a1 == a2, "便携版内 app.asar 与打包产物不一致 —— 忘了换 asar 的高频事故"
+
+# ---------- 5. rcedit 补元信息与图标（必须早于 dist 拷贝，否则 dist 副本是未改的 exe） ----------
+RCEDIT = os.path.join(ROOT, "build-tmp", "tools", "rcedit-x64.exe")
+assert os.path.isfile(RCEDIT), (
+    "缺 rcedit-x64.exe。本机 electron-builder 缓存里的 winCodeSign 已被重建过（2026-10-08），"
+    "从 npmmirror 取一份：\n"
+    "  curl -sSL -o build-tmp/tools/wcs.7z "
+    "https://npmmirror.com/mirrors/electron-builder-binaries/winCodeSign-2.6.0/winCodeSign-2.6.0.7z\n"
+    "  7za e -y -obuild-tmp/tools build-tmp/tools/wcs.7z rcedit-x64.exe")
+before = md5(os.path.join(DST, "Glean.exe"))
+import subprocess
+r = subprocess.run([RCEDIT, os.path.join(DST, "Glean.exe"),
+                    "--set-icon", os.path.join(ROOT, "build", "icon.ico"),
+                    "--set-version-string", "ProductName", "Glean",
+                    "--set-version-string", "FileDescription", "Glean 拾穗 - Markdown 文档管理编辑器",
+                    "--set-file-version", "2.19.0",
+                    "--set-product-version", "2.19.0"],
+                   stdin=subprocess.DEVNULL, capture_output=True)
+assert r.returncode == 0, "rcedit 失败 rc=%s out=%s err=%s" % (
+    r.returncode, r.stdout.decode("utf-8", "replace"), r.stderr.decode("utf-8", "replace"))
+after = md5(os.path.join(DST, "Glean.exe"))
+assert after != before, "rcedit 跑完 exe 却没变化 —— 元信息没写进去"
+print("rcedit rc=0   exe md5 %s → %s" % (before[:12], after[:12]))
+
+# ---------- 6. 再拷一份到 dist（分发位；四方 md5 对表的第 ④ 方） ----------
+DIST_PKG = os.path.join(ROOT, "dist", "Glean-便携版-2.19.0")
+DIST_DST = os.path.join(DIST_PKG, "Glean-便携版-2.19.0")
+if os.path.exists(DIST_PKG):
+    shutil.rmtree(DIST_PKG)
+shutil.copytree(DST, DIST_DST)
+print("\ndist 副本:", os.path.relpath(DIST_DST, ROOT))
+for rel in ("resources/app.asar", "Glean.exe"):
+    h_pkg = md5(os.path.join(DST, rel)); h_dst = md5(os.path.join(DIST_DST, rel))
+    print("  %-20s pkg=%s dist=%s 一致=%s" % (rel, h_pkg[:12], h_dst[:12], h_pkg == h_dst))
+    assert h_pkg == h_dst, rel + " 两份不一致"
+n2 = 0
+for r, d, fs in os.walk(DIST_DST):
+    n2 += len(fs)
+print("  dist 副本文件数:", n2, "（应与便携版一致：%d）" % n)
+assert n2 == n, "dist 副本文件数与便携版不一致"

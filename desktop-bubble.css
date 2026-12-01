@@ -1,0 +1,99 @@
+/* ===== v2.19.1 快修：桌面浮动球改「小圆珠」=====
+   用户反馈：旧 80×80 方形图标球「太大、是方的」→ 对标豆包桌面球（约 44–52px 正圆）。
+
+   几何口径（与 desktop-bubble/index.js 的 BUBBLE_WIN / BUBBLE_ICON / BUBBLE_ICON_IMG 同源）：
+   · 球窗 56×56（透明 / 无边框 / 置顶）；球体 .dbubble-icon = 50×50 正圆（四周各留 3px）。
+     留 3px 的硬理由：hover scale(1.06) → 50×1.06 = 53px，必须 < 窗口 56，否则放大后被
+     窗口边界裁成方角；同时给 box-shadow 留一点外扩余量。
+   · 图标 .dbubble-img = 28×28 = 球体的 56%（落在 55–60% 区间），object-fit: contain。
+   · 形态：border-radius: 50% + aspect-ratio: 1/1 的正圆；背景色随主题（--panel，
+     经 body[data-theme] 18 套色板联动，机制不新增）。
+   · 硬约束不变：零字面色值（全走变量表）；时长/缓动只用 --motion-* / --ease-* Token。
+   ============================================================ */
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  background: transparent; /* 窗体透明（transparent:true）→ 页面底色也必须透明 */
+  overflow: hidden;
+  user-select: none;
+  /* flex 居中球体：把 .dbubble-icon 的 transform 全额让给 hover/drag 缩放态 */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 球体按钮：50×50 正圆，背景随主题，圆形柔和投影（色值走 --shadow，各主题自定深浅） */
+.dbubble-icon {
+  position: relative;
+  width: 50px;
+  height: 50px;
+  aspect-ratio: 1 / 1;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 50%;          /* ★ 正圆：任何方角背景/边框/内描边均不设 */
+  background: var(--panel);    /* 背景随主题（沿用既有主题跟随机制，不新写一套） */
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 4px 14px var(--shadow),
+              0 1px 3px var(--shadow); /* 圆形柔和投影（不外套方形 drop-shadow） */
+  cursor: pointer;
+  -webkit-app-region: no-drag; /* 不用系统拖拽（无边框窗走主进程 setPosition） */
+  transition: transform var(--motion-fast) var(--ease-out),
+              box-shadow var(--motion-fast) var(--ease-out),
+              background-color var(--motion-fast) var(--ease-out);
+}
+
+/* 悬停：轻微放大 + 投影略微加深（blur/offset 加大即「加深」，色仍走 --shadow） */
+.dbubble-icon:hover {
+  transform: scale(1.06);
+  box-shadow: 0 6px 16px var(--shadow),
+              0 2px 4px var(--shadow);
+}
+/* 按下：轻微回缩 */
+.dbubble-icon:active { transform: scale(0.97); }
+.dbubble-icon:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* 拖动中（is-dragging，desktop-bubble.js 拖拽起止加/摘）：
+   不放大、不加深，光标换抓取 —— 拖动时球不变形 */
+.dbubble-icon.is-dragging,
+.dbubble-icon.is-dragging:hover {
+  transform: none;
+  box-shadow: 0 4px 14px var(--shadow),
+              0 1px 3px var(--shadow);
+  cursor: grabbing;
+}
+
+/* 图标：球心居中，28px = 球体 50px 的 56%；万一图标本身带方角也裁成圆 */
+.dbubble-img {
+  display: block;
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+  border-radius: 50%;
+  pointer-events: none; /* 命中一律落在外层 button 上，避免 img 吃掉事件 */
+  -webkit-user-drag: none;
+  user-select: none;
+}
+
+/* 待机呼吸光晕（复用既有 --motion-breath；改成正圆贴球缘：-1px 内缩，hover 放大后仍不出窗） */
+.dbubble-icon::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: 50%;
+  border: 1px solid var(--accent);
+  opacity: 0;
+  pointer-events: none;
+  animation: dbubble-aura var(--motion-breath) var(--ease-inout) infinite;
+}
+@keyframes dbubble-aura {
+  0%, 100% { opacity: 0; }
+  50% { opacity: 0.32; }
+}
+body[data-reduced-motion] .dbubble-icon::after { animation: none; }
+/* ===== /v2.19.1 快修 ===== */

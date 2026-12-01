@@ -1,0 +1,65 @@
+[package]
+name = "glean-tauri-poc"
+version = "0.1.0"
+description = "Glean Tauri PoC：验证 Electron -> Tauri 迁移可行性"
+authors = ["ruoyun"]
+edition = "2021"
+
+# ★ 桌面出包必备（Tauri 官方模板标准段）：tauri build 会自动启用本特性，
+#   开启后窗口加载 frontendDist 内嵌资产；缺了它 exe 会退化成 dev 形态去连
+#   devUrl(http://localhost:1420)，用户看到 ERR_CONNECTION_REFUSED（3.76/3.79/3.83 首包即此坑）。
+[features]
+custom-protocol = ["tauri/custom-protocol"]
+
+# 仅桌面端需要 rlib（Windows 链接器）；移动端额外需要 staticlib/cdylib。
+[lib]
+name = "glean_tauri_poc_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["protocol-asset"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+# 双击 .md 打开：single-instance 捕获「已运行实例 + 新文件路径 argv」并转发给前端。
+tauri-plugin-single-instance = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+regex = "1"
+# v3.26.0 cloud sync：ed25519 目录签名验签（纯 Rust，可交叉编译；只「验」不「签」，私钥绝不进包）
+ed25519-dalek = "2"
+base64 = "0.22"
+# 统计：纯 Rust 派生索引（不依赖 SQLite/C 编译器）；chrono 取本地自然日。
+chrono = "0.4"
+# office：zip 读侧 inflate（纯 Rust，无 C 依赖）。写侧 store（method 0）自拼，不引压缩器。
+miniz_oxide = "0.8"
+# v3.16.0 AI 迁移：reqwest 流式（SSE）直连服务商；futures-util 供 bytes_stream；tokio time 供可中止退避。
+# v3.18.0 Android 出包：TLS 后端按平台分流（见下两段 target 依赖）——主段只留公共能力，
+#   桌面走 schannel、移动端走 rustls，否则 Android 交叉编译会去链 OpenSSL 直接失败。
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream"] }
+futures-util = "0.3"
+# v3.22.0：sync 供审批链路 oneshot（决议通道）、macros 供 select!（决议/超时/中止三路竞速）；
+#   time 原供可中止退避 + 120s 审批超时
+tokio = { version = "1", features = ["time", "sync", "macros"] }
+
+[target.'cfg(windows)'.dependencies]
+# v3.16.0：ApiKey 走 DPAPI 加密落盘（等价 Electron safeStorage，绝不降级明文）
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
+# Windows 保持 schannel（企业代理/自签根证书照旧生效，3.17.x 行为不变）
+reqwest = { version = "0.12", default-features = false, features = ["default-tls"] }
+
+[target.'cfg(not(windows))'.dependencies]
+# Android/Linux：rustls + 系统根证书（纯 Rust，无 C 依赖，可交叉编译）
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots"] }
+# v3.18.0：移动端没有 DPAPI，改用 AES-256-GCM + 应用私有目录密钥文件（不降级明文）
+aes-gcm = "0.10"
+
+[profile.release]
+# 与 Electron 便携版体积对比时，release 产物即最终二进制。
+opt-level = "z"          # 体积优先
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

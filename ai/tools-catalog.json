@@ -1,0 +1,419 @@
+{
+  "_note": "由 tools/catalog-export.js 从 Electron 真实注册表导出，勿手改。Rust 侧 include_str 同一文件。",
+  "ok": true,
+  "tools": [
+    {
+      "id": "glean.list_docs",
+      "wire": "glean__list_docs",
+      "title": "列出文档",
+      "source": "builtin",
+      "sideEffect": "read",
+      "enabled": true,
+      "displayName": "列出文档",
+      "summary": "列出当前文档库内的全部文档",
+      "examples": [
+        "库里都有哪些文档？",
+        "把最近的笔记列出来"
+      ],
+      "version": "1.0.0",
+      "origin": "builtin"
+    },
+    {
+      "id": "glean.search_notes",
+      "wire": "glean__search_notes",
+      "title": "搜索笔记",
+      "source": "builtin",
+      "sideEffect": "read",
+      "enabled": true,
+      "displayName": "搜索笔记",
+      "summary": "按关键词在库内做全文检索",
+      "examples": [
+        "搜一下「发行认证」相关的内容"
+      ],
+      "version": "1.0.0",
+      "origin": "builtin"
+    },
+    {
+      "id": "glean.read_note",
+      "wire": "glean__read_note",
+      "title": "读取笔记",
+      "source": "builtin",
+      "sideEffect": "read",
+      "enabled": true,
+      "displayName": "读取笔记",
+      "summary": "读取指定文档的正文内容",
+      "examples": [
+        "把「周报-10月.md」的内容读出来"
+      ],
+      "version": "1.0.0",
+      "origin": "builtin"
+    },
+    {
+      "id": "glean.recent_notes",
+      "wire": "glean__recent_notes",
+      "title": "最近修改",
+      "source": "builtin",
+      "sideEffect": "read",
+      "enabled": true,
+      "displayName": "最近修改",
+      "summary": "列出最近修改过的文档",
+      "examples": [
+        "我最近改过哪些文档？"
+      ],
+      "version": "1.0.0",
+      "origin": "builtin"
+    },
+    {
+      "id": "glean.list_diary",
+      "wire": "glean__list_diary",
+      "title": "列出日记",
+      "source": "builtin",
+      "sideEffect": "read",
+      "enabled": true,
+      "displayName": "列出日记",
+      "summary": "列出日记目录下的条目",
+      "examples": [
+        "这个月写了哪些日记？"
+      ],
+      "version": "1.0.0",
+      "origin": "builtin"
+    },
+    {
+      "id": "glean.append_diary",
+      "wire": "glean__append_diary",
+      "title": "追加日记",
+      "source": "builtin",
+      "sideEffect": "write",
+      "enabled": true,
+      "displayName": "追加日记",
+      "summary": "把一段内容追加到今天的日记里（会写盘，需你确认）",
+      "examples": [
+        "把上面的总结追加到今天的日记"
+      ],
+      "version": "1.0.0",
+      "origin": "builtin"
+    },
+    {
+      "id": "glean.meeting_extract_actions",
+      "wire": "glean__meeting_extract_actions",
+      "title": "抽取行动项",
+      "source": "builtin",
+      "sideEffect": "write",
+      "enabled": true,
+      "displayName": "抽取行动项",
+      "summary": "把会议纪要里能执行的事项追加到文档「待办」小节末尾（会写盘，需你确认）",
+      "examples": [
+        "把这份会议纪要的行动项抽出来",
+        "把决议整理成待办追加到纪要里"
+      ],
+      "version": "1.0.0",
+      "origin": "builtin"
+    },
+    {
+      "id": "glean.create_folder",
+      "wire": "glean__create_folder",
+      "title": "新建文件夹",
+      "source": "builtin",
+      "sideEffect": "write",
+      "enabled": true,
+      "displayName": "新建文件夹",
+      "summary": "在当前文档库内新建一个文件夹（会写盘，需你确认）",
+      "examples": [
+        "在库里建一个「项目资料」文件夹",
+        "在日记目录下建 2026 年的子文件夹"
+      ],
+      "version": "1.0.0",
+      "origin": "builtin"
+    },
+    {
+      "id": "glean.storyboard_generate",
+      "wire": "glean__storyboard_generate",
+      "title": "生成素材提示词",
+      "source": "builtin",
+      "sideEffect": "danger",
+      "enabled": true,
+      "displayName": "生成素材提示词",
+      "summary": "把这张分镜卡编译成平台提示词（会先弹审批卡；本步只编译提示词，不产生费用）",
+      "examples": [
+        "把这张分镜编译成 H3 的提示词",
+        "生成这个镜头的可灵提示词"
+      ],
+      "version": "1.0.0",
+      "origin": "builtin"
+    },
+    {
+      "id": "glean.scene_export",
+      "wire": "glean__scene_export",
+      "title": "导出场景配置",
+      "source": "builtin",
+      "sideEffect": "write",
+      "enabled": true,
+      "displayName": "导出场景配置",
+      "summary": "把自建场景（可选内置场景当前取值）导出成一个 JSON 文件（会先弹审批卡，再弹保存对话框）",
+      "examples": [
+        "把我的场景配置导出成文件"
+      ],
+      "version": "1.0.0",
+      "origin": "builtin"
+    },
+    {
+      "id": "glean.scene_import",
+      "wire": "glean__scene_import",
+      "title": "导入场景配置",
+      "source": "builtin",
+      "sideEffect": "write",
+      "enabled": true,
+      "displayName": "导入场景配置",
+      "summary": "从 JSON 文件（或受信任的云端来源）导入场景配置（会先弹审批卡，再弹文件选择框）",
+      "examples": [
+        "从文件导入场景配置"
+      ],
+      "version": "1.0.0",
+      "origin": "builtin"
+    },
+    {
+      "id": "net.hot_news",
+      "wire": "net__hot_news",
+      "title": "读取热搜榜",
+      "source": "builtin",
+      "sideEffect": "network",
+      "enabled": true,
+      "displayName": "读取热搜榜",
+      "summary": "读取实时热搜榜（每次联网都会先弹审批卡）",
+      "examples": [
+        "今天有什么热搜？"
+      ],
+      "version": "1.0.0",
+      "origin": "builtin"
+    },
+    {
+      "id": "net.fetch_url",
+      "wire": "net__fetch_url",
+      "title": "抓取网页",
+      "source": "builtin",
+      "sideEffect": "network",
+      "enabled": true,
+      "displayName": "抓取网页",
+      "summary": "打开一个网址并抓取正文（每次联网都会先弹审批卡）",
+      "examples": [
+        "帮我看看这个链接里写了什么"
+      ],
+      "version": "1.0.0",
+      "origin": "builtin"
+    },
+    {
+      "id": "cloud.sync_catalog",
+      "wire": "cloud__sync_catalog",
+      "title": "同步云端目录",
+      "source": "builtin",
+      "sideEffect": "network",
+      "enabled": true,
+      "displayName": "同步云端目录",
+      "summary": "从云端拉取专家 / 技能 / 连接器目录并更新本地缓存（会联网，需你确认）",
+      "examples": [
+        "把云端目录同步一下"
+      ],
+      "version": "1.0.0",
+      "origin": "builtin"
+    },
+    {
+      "id": "cloud.enable_entry",
+      "wire": "cloud__enable_entry",
+      "title": "启用云端条目",
+      "source": "builtin",
+      "sideEffect": "write",
+      "enabled": true,
+      "displayName": "启用云端条目",
+      "summary": "把一条云端专家 / 技能 / 连接器标记为本地已启用（会写入本地信任，需你确认）",
+      "examples": [
+        "启用这条云端技能"
+      ],
+      "version": "1.0.0",
+      "origin": "builtin"
+    },
+    {
+      "id": "office.import_doc",
+      "wire": "office__import_doc",
+      "title": "导入 Office 文档",
+      "source": "builtin",
+      "sideEffect": "write",
+      "enabled": true,
+      "displayName": "导入 Office 文档",
+      "summary": "把 docx / xlsx / pptx 转成 Markdown 存进当前库（只读转换、原文件不动，会写盘需你确认）",
+      "examples": [
+        "把 D:/季度总结.docx 导入到库里"
+      ],
+      "version": "1.0.0",
+      "origin": "builtin"
+    }
+  ],
+  "wireRead": [
+    {
+      "type": "function",
+      "function": {
+        "name": "glean__list_docs",
+        "description": "【Glean·只读】列出 Glean 当前文档库的全部文档（md / txt / json，相对路径 + 修改时间）",
+        "parameters": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "glean__search_notes",
+        "description": "【Glean·只读】按关键词搜索 Glean 摘抄库（默认搜文件名，fulltext=true 时同时搜正文），返回命中片段",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "query": {
+              "type": "string"
+            },
+            "fulltext": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "query"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "glean__read_note",
+        "description": "【Glean·只读】读取 Glean 库内指定文档全文。path 支持相对路径、文件名或标题",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "path"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "glean__recent_notes",
+        "description": "【Glean·只读】Glean 库内最近修改的 N 篇文档（默认 10）",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "limit": {
+              "type": "number"
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "glean__list_diary",
+        "description": "【Glean·只读】列出 Glean 日记（日记/YYYY/YYYY-MM/ 目录下按日期命名的文档）",
+        "parameters": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        }
+      }
+    }
+  ],
+  "wireWrite": [
+    {
+      "type": "function",
+      "function": {
+        "name": "glean__append_diary",
+        "description": "【Glean·可能写盘】向 Glean 某天的日记追加一段内容（默认今天；文件不存在会用模板创建）。只追加不修改已有内容",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "content": {
+              "type": "string"
+            },
+            "date": {
+              "type": "string",
+              "description": "YYYY-MM-DD，缺省今天"
+            }
+          },
+          "required": [
+            "content"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "glean__meeting_extract_actions",
+        "description": "【Glean·可能写盘】把模型抽出的行动项追加到某份**会议纪要**的「待办」小节末尾（只追加，不改既有行、不动其他段；非会议纪要一律拒绝）",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "rel": {
+              "type": "string",
+              "description": "会议纪要文档的相对路径"
+            },
+            "items": {
+              "type": "array",
+              "description": "行动项数组；每条 { text, owner?, due? }，due 用 YYYY-MM-DD",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "type": "string"
+                  },
+                  "owner": {
+                    "type": "string"
+                  },
+                  "due": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "text"
+                ]
+              }
+            }
+          },
+          "required": [
+            "rel",
+            "items"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "glean__create_folder",
+        "description": "【Glean·可能写盘】在 Glean 当前文档库内新建文件夹。parent 是父目录相对路径（缺省为库根，支持多级）；name 是文件夹名称（不能含 \\ / : * ? \" < > |）",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "parent": {
+              "type": "string",
+              "description": "父目录相对路径，缺省为库根；支持多级（如 \"日记/2026\"）"
+            },
+            "name": {
+              "type": "string",
+              "description": "文件夹名称（不含路径分隔符）"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "additionalProperties": false
+        }
+      }
+    }
+  ]
+}

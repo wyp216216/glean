@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>拾穗 · 云端后台</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <!-- 登录 / 注册 -->
+  <section id="auth-screen" class="auth-screen">
+    <div class="auth-card">
+      <div class="brand">
+        <span class="brand-mark">拾</span>
+        <div>
+          <h1>拾穗 · 云端后台</h1>
+          <p class="brand-sub">同步上来的原样文件，都在这里</p>
+        </div>
+      </div>
+
+      <div class="tabs-line" role="tablist">
+        <button id="tab-login" class="tab-btn active" type="button" role="tab" aria-selected="true">登录</button>
+        <button id="tab-register" class="tab-btn" type="button" role="tab" aria-selected="false">注册</button>
+      </div>
+
+      <form id="auth-form" autocomplete="on" novalidate>
+        <label class="field">
+          <span>邮箱</span>
+          <input id="email" name="email" type="email" inputmode="email" autocomplete="username" placeholder="you@example.com" required />
+        </label>
+        <label class="field">
+          <span>密码</span>
+          <input id="password" name="password" type="password" autocomplete="current-password" placeholder="至少 10 位，含字母与数字" required />
+        </label>
+        <label class="field" id="field-displayname" hidden>
+          <span>显示名（可留空）</span>
+          <input id="displayName" name="displayName" type="text" maxlength="40" autocomplete="nickname" placeholder="例如：若云" />
+        </label>
+        <label class="field" id="field-invite" hidden>
+          <span>邀请码（若站点要求）</span>
+          <input id="invite" name="invite" type="text" maxlength="200" autocomplete="off" placeholder="没有就留空" />
+        </label>
+        <p id="auth-error" class="form-error" role="alert" hidden></p>
+        <button id="auth-submit" class="btn btn-primary btn-block" type="submit">登录</button>
+        <p class="hint">首个注册的账号自动成为管理员。密码只以 scrypt 哈希存储，服务端永远看不到明文。</p>
+      </form>
+    </div>
+  </section>
+
+  <!-- 主界面 -->
+  <section id="app-screen" class="app-screen" hidden>
+    <header class="topbar">
+      <div class="brand small">
+        <span class="brand-mark">拾</span>
+        <strong>云端后台</strong>
+      </div>
+      <nav class="topnav" role="tablist">
+        <button class="nav-btn active" data-view="docs" type="button" role="tab" aria-selected="true">文档</button>
+        <button class="nav-btn" data-view="devices" type="button" role="tab" aria-selected="false">设备</button>
+        <button class="nav-btn" data-view="logs" type="button" role="tab" aria-selected="false">同步日志</button>
+      </nav>
+      <div class="topbar-right">
+        <span id="who" class="who"></span>
+        <button id="btn-logout" class="btn btn-ghost" type="button">退出</button>
+      </div>
+    </header>
+
+    <div class="layout">
+      <aside class="sidebar">
+        <div class="sidebar-head">
+          <span>我的库</span>
+          <button id="btn-new-lib" class="btn btn-ghost btn-xs" type="button" title="新建库">＋</button>
+        </div>
+        <ul id="lib-list" class="lib-list"></ul>
+      </aside>
+
+      <main class="main">
+        <!-- 文档视图 -->
+        <section id="view-docs" class="view">
+          <div class="view-head">
+            <div>
+              <h2 id="lib-title">选择一个库</h2>
+              <p id="lib-meta" class="meta"></p>
+            </div>
+            <div class="view-actions">
+              <input id="doc-filter" class="input" type="search" placeholder="按路径筛选…" aria-label="按路径筛选" />
+              <button id="btn-refresh" class="btn btn-ghost" type="button">刷新</button>
+            </div>
+          </div>
+
+          <div class="split">
+            <div class="table-wrap">
+              <table class="table" id="doc-table">
+                <thead>
+                  <tr><th>路径</th><th>类型</th><th class="num">大小</th><th>更新时间</th><th class="actions">操作</th></tr>
+                </thead>
+                <tbody id="doc-body"></tbody>
+              </table>
+              <p id="doc-empty" class="empty" hidden>这个库还没有同步上来的文档。PC 端跑一次同步就会出现在这里。</p>
+            </div>
+            <aside id="preview" class="preview" hidden>
+              <div class="preview-head">
+                <strong id="preview-title" class="preview-title"></strong>
+                <button id="btn-preview-close" class="btn btn-ghost btn-xs" type="button">关闭</button>
+              </div>
+              <pre id="preview-body" class="preview-body"></pre>
+            </aside>
+          </div>
+        </section>
+
+        <!-- 设备视图 -->
+        <section id="view-devices" class="view" hidden>
+          <div class="view-head">
+            <div>
+              <h2>登录设备</h2>
+              <p class="meta">吊销某台设备会同时作废它的登录会话与设备令牌</p>
+            </div>
+            <button id="btn-refresh-devices" class="btn btn-ghost" type="button">刷新</button>
+          </div>
+          <div class="table-wrap">
+            <table class="table">
+              <thead><tr><th>设备</th><th>平台</th><th>最近活跃</th><th>状态</th><th class="actions">操作</th></tr></thead>
+              <tbody id="device-body"></tbody>
+            </table>
+            <p id="device-empty" class="empty" hidden>还没有设备记录。</p>
+          </div>
+        </section>
+
+        <!-- 日志视图 -->
+        <section id="view-logs" class="view" hidden>
+          <div class="view-head">
+            <div>
+              <h2>同步日志</h2>
+              <p class="meta">最近 100 条：登录、上传、下载、删除、捕捉</p>
+            </div>
+            <button id="btn-refresh-logs" class="btn btn-ghost" type="button">刷新</button>
+          </div>
+          <div class="table-wrap">
+            <table class="table">
+              <thead><tr><th>时间</th><th>动作</th><th>库</th><th>路径</th><th class="num">字节</th><th>结果</th></tr></thead>
+              <tbody id="log-body"></tbody>
+            </table>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <div id="token-box" class="token-box" hidden>
+      <div class="token-card">
+        <h3>设备令牌（只显示这一次）</h3>
+        <p class="meta">把它填到移动端。关掉这个框就再也看不到了，丢了就重新签发。</p>
+        <code id="token-value" class="token-value"></code>
+        <div class="token-actions">
+          <button id="btn-token-copy" class="btn btn-primary" type="button">复制</button>
+          <button id="btn-token-close" class="btn btn-ghost" type="button">我已保存</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

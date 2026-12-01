@@ -1,0 +1,925 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <!-- v3.20.0（移动端重设计）：Android WebView 按设备宽度渲染——没有这行 Tauri 安卓端会按
+       desktop UA 宽度（≈980px）缩放排版，移动断点永不命中。仅加 meta，桌面端无感。 -->
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <!-- v2.14：img-src 最小放行 —— 只加本应用图床两个域名（GitHub raw / Gitee raw），**不放 https: 全域**。
+       真机实证（2026-10-08，CDP + securitypolicyviolation 采集器）：改动前 https 外链图被 img-src 拦死，
+       即「粘贴图 → 上传图床 → md 落外链」这条**既有链路**产出的图在预览里全是裂的（1×1 dataURL 基线通过，排除 harness 问题）。
+       图床外链形态见 sync/rest-github.js:24（https://raw.githubusercontent.com/…）与 sync/rest-gitee.js:30（https://gitee.com/…/raw/…）。
+       自定义图床（imageRepo.customDomain / cdnPrefix）不在白名单内 → 需另行追加，见 docs/v2.14/提案 §五.2。
+       断言钉死在 _check_v214_csp.js（白名单集合逐项相等，放宽即翻红）。 -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://*.githubusercontent.com https://gitee.com" />
+  <title>Glean · 拾穗</title>
+  <link rel="stylesheet" href="fonts/fonts.css" />
+  <!-- v2.12：CodeMirror 5 单文件随包（编辑器内核，替代 textarea）。禁 CDN —— 与 lib/markmap、lib/echarts 同款做法。
+       ★ 必须在 styles.css 之前引入：本应用对 .CodeMirror / 查找条的**主题变量覆盖**写在 styles.css 里（靠后者胜）。 -->
+  <link rel="stylesheet" href="lib/codemirror/lib/codemirror.css" />
+  <!-- v2.15 批2 KaTeX：数学公式样式。直接引 node_modules（一处版本零漂移，随 build.files 白名单入包）；
+       字体走 CSS 内相对路径 fonts/*（与 css 同目录），CSP 未声明 font-src → 回落 default-src 'self' 本地放行。 -->
+  <link rel="stylesheet" href="node_modules/katex/dist/katex.min.css" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- v2.16 M6 R2：顶栏提升为 body 直属的**全宽首行**（原先关在 #reader-wrap 内 → 左被侧栏顶、右被 AI 一等栏挡，横贯不满）。
+       其下 #shell-row 才是原来的三栏 flex 行（#sidebar | #reader-wrap | #ai-pane）。
+       ★ 本注释与 #topbar 之间、以及 #topbar 与其后的 #shell-row 开标签之间，不得出现任何 id 属性——
+         _check_v216_topbar.js 的 region 头尾判据依赖这两个串的最近邻关系。 -->
+  <!-- v2.16 M4-4：#syntax-bar（插入 ▾ / 光标语法提示 / AI / 语法参考 / ×）整条取消（设计稿 :1053）。
+       能力拆入：① #selbar 选区浮动工具条（M4-2）② #slash 斜杠命令（M4-3）③ Ctrl+K 命令面板「插入」组（本批）。
+       /img 行内提示迁宿主到 AI 面板 #ai-input 上方；AI 入口走 AI 面板折叠态 rail #ai-rail-ai / Ctrl+Shift+A / 命令面板（v2.19 B-批1 B4 已退役顶栏 #btn-ai-topbar）；语法参考只留 Ctrl+/（showSyntaxHelp 函数保留）。
+       （本注置于 #topbar 之前，避免污染 _check_v216_topbar.js topbarRegion 区间尾部的闭合判据。） -->
+  <!-- v2.16 M2-b1：顶栏三区化（.tb-left 品牌+导航 / .tb-mid 命令入口 / .tb-right 动作区）。
+       ★ 元素只归位、id 一个不删；次级 6 钮（TOPBAR_SECONDARY 中除 #btn-theme 外的 6 个）搬进
+         #topbar-tray（默认 hidden，由 #btn-topbar-fold 经 settings.topbarCompact 统一驱动）；
+         编辑态动作 #btn-preview / #btn-save 留主行（不随 topbarCompact 隐藏，见右区注释）。
+         （v2.19 B-批1 B4：原「#btn-ai-topbar 仍排在 #btn-theme 之前」顺序钉已随该钮退役 → 转反向钉：顶栏不再有 #btn-ai-topbar。） -->
+  <div id="topbar">
+    <div class="tb-left">
+      <!-- V3.6 R5：自绘 macOS 红绿灯三钮（titleBarOverlay 退役）。视觉 12px / 命中区 24×24（UI-1.2.1）；
+           容器 no-drag（同 #topbar button 既有放行清单），拖拽/双击最大化/Aero Snap 仍归顶栏 drag 区。 -->
+      <div class="win-controls" id="win-controls">
+        <button type="button" class="tl tl-close" title="关闭" aria-label="关闭"></button>
+        <button type="button" class="tl tl-min" title="最小化" aria-label="最小化"></button>
+        <button type="button" class="tl tl-max" title="最大化或还原" aria-label="最大化或还原"></button>
+      </div>
+      <span id="brand" class="brand" title="Glean · 拾穗">Glean<span class="brand-sub">拾穗</span></span>
+      <!-- v2.16 M2-b2：品牌右侧「当前库文档总数」徽标（设计稿 :667 的「8」）。数据来源＝
+           refresh() 里已算好的 flatFiles.length（与 #dir-text 同源，纯复用、不新造统计逻辑）。 -->
+      <span id="npin" class="tb-npin" title="当前库文档总数">0</span>
+      <span class="tb-sep" aria-hidden="true"></span>
+      <!-- v2.16 M2-b2：库切换自侧栏迁入顶栏左区（只搬 DOM）——renderer 侧
+           libSelect(renderer.js:4) / loadLibraries 填充(:2544-2551) / change 处理(:2585-2591) / activeLibId 一字未改。 -->
+      <select id="lib-select" title="切换文档库"></select>
+      <!-- v2.16 M2-b2b：库管理两钮自侧栏迁入顶栏左区（紧贴 #lib-select，构成「库切换」簇）。
+           id 一字未动 → renderer.js:2569-2598 的 btnAddLib / btnRemoveLib handler 零改动；
+           ⚠ 插入位置受 _check_v216_topbar.js 的 leftFirstGroupContiguous 约束 → 该判据的 want 数组
+           已同步扩为 8 项（见 §2），不得插到别处。 -->
+      <button id="btn-add-lib" class="tb-lib-btn" title="添加文档库（选择文件夹）">＋库</button>
+      <button id="btn-remove-lib" class="tb-lib-btn" title="从列表移除当前库（不删磁盘文件）">移除</button>
+      <!-- v3.2 REQ #10（需求 #10）：顶栏「☰ 侧栏 三档切换」钮**退役**（用户反馈顶栏钮太多）。
+           能力零丢失：三档循环仍有两个持久入口 —— Ctrl+\ 与命令面板「侧栏 三档切换」项，
+           外加 #sidebar-hotzone 悬停临时预览；toggleSidebar() 本体与快捷键路径一字未动。 -->
+      <!-- v3.2 REQ #9（需求 #9）：#mode-seg 整块（含三钮 id 与 .mode-thumb）自 .tb-left **物理迁入**
+           #reader-wrap 内的文档工具条（见下 #doc-toolbar）。理由：需求原文是「移动到」，且
+           预览态（body.reader-clean）下 #topbar 整条 max-height:0/visibility:hidden —— 三钮
+           原本在预览态**不可达**，唯一出口是 #zen-bar；迁进主区后阅读态也能直接切档。
+           ★ 只搬位置：三个 id（btn-mode-edit / btn-mode-preview / btn-mode-markdown）、
+             class、data-mode 初值、.mode-thumb 结构一字未改 → renderer 的 syncModeSeg 零改动。 -->
+      <!-- v2.16 M4-1a：#btn-prev/#btn-next/#now-title 与第二个 .tb-sep 已整体迁出——导航/标题职责由
+           #zen-bar 既有镜像三件套 #zen-prev/#zen-next/#zen-title 承接（早接线；M4-1a 起为唯一真源）。 -->
+    </div>
+    <div class="tb-mid">
+      <button id="cmd-trigger" class="tb-cmd" type="button" aria-label="命令面板（Ctrl+K）">
+        <span class="tb-cmd-ico" aria-hidden="true">⌕</span>
+        <span class="tb-cmd-text">搜索或输入命令…</span>
+        <kbd class="tb-cmd-kbd">Ctrl K</kbd>
+      </button>
+    </div>
+    <div class="tb-right">
+      <button id="btn-new-file" title="新建文档 · 选模板（Ctrl+N）">新建</button>
+      <!-- v3.12.2（REQ-3105）：「快速记录」从「新建」拆出为独立「速记」入口 —— 两条链路互不干扰，
+           新建恢复模板语义（先选类型/模板再建），速记保留「先写后归」的零门槛捕获（Ctrl+Alt+N）。 -->
+      <button id="btn-quick-note" title="速记 · 先写后归（Ctrl+Alt+N）">速记</button>
+      <!-- v3.91.0（界面优化问题清单 #4 顶栏按钮分组·重走查版）：右区主行三簇竖分隔。
+           ★ 现状勘误（2026-11-30 现场核实，清单原文 09-20 现状已过期）：「阅读·编辑分段」v3.2 REQ #9
+             已迁 #doc-toolbar；A-/A+/行距/大纲/导出 v2.16 M2-b1 起在次级托盘（本征即一组）；云/Git
+             v3.0 迁底栏；「日夜切换」现状是「◐ 主题」。重走查后的簇＝创建（新建/速记）｜编辑态
+             （分栏预览/保存）｜外观与入口（主题/⋯/收起钮），托盘自成第四簇（下拉形态无需线）。
+           ★ 分隔线零交互（aria-hidden 装饰 span；不在 #topbar button 的 no-drag 清单也不需要——
+             拖拽区内非交互元素保持 drag 语义，与左区既有 .tb-sep 同形态）。
+           ★ 本条恒显：阅读态它就是「创建簇｜外观簇」的分界。
+           ★ 第二条分隔线在 #btn-save 之后，只随编辑态簇显隐：#btn-save 带 .hidden 时由 CSS
+             相邻选择器隐藏，避免阅读态出现双竖线（见 styles.css v3.91.0 段）。 -->
+      <span class="tb-sep" aria-hidden="true"></span>
+      <!-- v3.2 REQ #9：原 B8 分段滑块已**整块**迁出顶栏 → 落到 #reader-wrap > #doc-toolbar（主区工具条）。
+           本区不再承载任何模式切换控件。 -->
+      <!-- v2.16 M2-b1：编辑态动作（预览 / 保存）**留在 .tb-right 主行、不进托盘**。
+           理由：二者可见性由编辑态驱动（class="hidden" + setMode/applyMode 逻辑），且**不属于**
+           TOPBAR_SECONDARY —— M2-b1 前「收起顶栏」（topbarCompact）从不隐藏它们。若放进托盘，
+           会被托盘开合连带隐藏 → 默认（topbarCompact 默认 true）编辑态看不到「保存 / 预览」= 能力回退，
+           且命令面板 CMD_ITEMS 并未覆盖这两个动作（无处兜底）。保持主行 = 与 M2-b1 前语义逐字一致。 -->
+      <button id="btn-preview" class="hidden" title="编辑同步预览（Ctrl+Shift+P）">分栏预览</button>
+      <button id="btn-save" class="hidden primary" title="保存（Ctrl+S）">保存</button>
+      <!-- v3.91.0：右区第二条簇分隔线（编辑态簇｜外观簇）。阅读态（分栏预览/保存均 .hidden）
+           时由 `#topbar #btn-save.hidden + .tb-sep{display:none}` 隐藏本条，不出现双竖线。 -->
+      <span class="tb-sep" aria-hidden="true"></span>
+      <!-- v2.19.1（#5 云 / Git 迁顶栏）：原侧栏底部 #sync-bar 整簇**只搬 DOM**上提至此，组成「云 / Git」小簇，
+           位置钉在 #btn-save 之后、#btn-theme 之前（§1k2 顺序钉）。
+           ★ 四个 id 一字不动（#sync-info / #sync-text / #btn-sync-now / #btn-git）→ renderer.js 侧
+             的事件接线（syncInfoEl / btnSyncNow / btnGit 各自 addEventListener 绑在**元素自身**，
+             不是原父容器上的事件委托）与刷新 #sync-text 文案的逻辑**零改动**。
+           ★ 事件链复核：① #sync-info 点击 → openSyncSettings()/openConflictPanel()；
+             ② #btn-git 点击 → toggleGitPanel(btnGit)（浮层 #git-panel 以该钮为锚）；
+             ③ #btn-sync-now 点击 → onSyncNow()。三者均绑自身 → 搬父不影响。
+           ★ ★ 拖拽区陷阱（本仓特有，别踩）：#topbar 是 -webkit-app-region:drag 的标题栏拖拽区，
+             #sync-info 是 <div>（不在 `#topbar button` 的 no-drag 兜底清单里）→ 必须由 CSS
+             `#topbar .sync-bar #sync-info{-webkit-app-region:no-drag}` 单独放行，否则点了没反应。
+           ★ 形态：#sync-info 收成「状态点 + 文字」；窄态由样式段降级为只留状态点（文字走 #sync-text 自身省略）。 -->
+      <!-- v3.0 外壳批次（REQ-S05）：云 / Git 簇整块迁入底栏 #statusbar（原 .tb-right 内），
+           id 与 renderer 接线零改动。 -->
+      <!-- v2.19 B-批1 B4：顶栏常驻 AI 入口 #btn-ai-topbar 已退役（能力由 AI 面板折叠态 rail
+           #ai-rail-ai + Ctrl+Shift+A + 命令面板 'ai' 项三重承接，零能力损失）。 -->
+      <button id="btn-theme" title="切换主题（多套配色）">◐ 主题</button>
+      <button id="btn-more" title="更多功能（字号 / 行距 / 大纲 / 脑图 / 导出 / 主题）">⋯</button>
+      <!-- v2.6 R12：常驻布局开关（面板折叠图标，CSS 绘制）——收回入口不再依赖「⋯」菜单，任何宽度下不被挤压 -->
+      <button id="btn-topbar-fold" title="收起功能按钮"><span class="fold-ico" aria-hidden="true"></span></button>
+      <!-- v2.16 M2-b1：次级工具托盘（默认 hidden；由 #btn-topbar-fold → applyTopbarCompact 统一开合）。
+           只承载「受 topbarCompact 管辖」的 6 个次级动作（TOPBAR_SECONDARY 里除 #btn-theme 外的 6 个）；
+           #btn-theme 仍留主行（M2-b1 前就如此）。 -->
+      <div id="topbar-tray" class="topbar-tray hidden" aria-label="次级工具">
+        <button id="btn-fs-dec" title="减小字号">A－</button>
+        <button id="btn-fs-inc" title="增大字号">A＋</button>
+        <button id="btn-lh" title="切换行距">行距</button>
+        <button id="btn-toc" class="hidden" title="文档大纲">大纲</button>
+        <button id="btn-mindmap" class="hidden" title="脑图预览（md 结构转思维导图，Esc 返回）">脑图</button>
+        <button id="btn-export" title="导出为 HTML / PDF">导出</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="shell-row">
+    <!-- v2.18 M1：常驻功能标签栏（rail，activity-bar 形态）——#shell-row 首子项，恒宽 48px（--rail）。
+         三态（复用 settings.sidebarLevel，档位值不变、语义升级）：
+           态③（默认，0）rail + 面板同显；态①（1，body.sidebar-rail）仅 rail，面板 display:none 让出 264px；
+           态②（2，body.sidebar-collapsed）rail 与面板同隐。
+         标签由 renderActivityRail() 渲染。v2.19 B1（四类内容视图与文档标签解绑）后为 **8 标签**：
+         docs / recent / search / diary / note / meeting / todo / ai —— 顺序改由 renderer 的 RAIL_TABS 单一真源定义。
+         （v2.19.1 #6：「最近」提到「文档」正下方；本条只描述现状，顺序断言的真源是 RAIL_TABS 与 _check_v219_b1b.js。）
+         ★ v2.19 B1：v2.18 M3 的 T3「类型速记」（#type-pane +#type-dock）已整族退役 ——
+           四类内容视图（日记 / 摘抄笔记 / 会议周报 / 待办事项）升为 rail 直选标签，不再「先点标签再点行」；
+           四类标签与 docs 同档（显 T1 内容：.sidebar-head/#tree/#list/#todo-pane），只预置 view = key，不新建 pane。
+         v2.18 M2：rail 顶部「库切换」入口（#rail-lib）+ 键盘可达性 —— 容器 role="toolbar" +
+         aria-orientation="vertical"（垂直 toolbar，按 APG 方向键用 ↑/↓；aria-label 补 role 后才生效）。
+         键盘模型见 renderer.js onRailKeydown（roving tabindex / Home·End / Enter·Space 激活；焦点≠选中）。 -->
+    <div id="activity-rail" class="activity-rail" role="toolbar" aria-orientation="vertical" aria-label="功能标签栏"></div>
+    <!-- v2.18 M1：「文档」标签的悬停浮层（承接 v2.16 M3-a 的 #rail-dots 圆标条能力；后者已退役）。
+         鼠标悬停 rail 的「文档」标签、且面板不可见（态①/态②）时弹出，内含同一份文档圆标列表
+         （首字圆标 / 分组标记 / 当前项 .on / tooltip 三件套 / 点击切文档）；态③面板可见时不弹（避免重复）。
+         position:fixed，由 openDocPeek() 定位；内容由 renderDocPeek() 填充。 -->
+    <div id="doc-peek" class="doc-peek hidden"></div>
+    <!-- v2.18 M2：rail 顶部「库切换」入口（#rail-lib）弹出的库列表浮层——承接拍板 #5「放」。
+         ★ 与 #doc-peek 同族：position:fixed + z-index:30，显隐/定位唯一真源 = openLibPeek/closeLibPeek；
+           刻意不碰 closeFloat（既有重入缺陷）。鼠标移出浮层即收（子树判定，见 renderLibPeek 接线）。
+         条目由 renderer.js 的 renderLibPeek() 填充（读同一份 libraries，与顶栏 #lib-select 同源；不复用其 DOM）。 -->
+    <div id="rail-lib-peek" class="rail-lib-peek hidden"></div>
+    <aside id="sidebar">
+      <div class="sidebar-head">
+        <!-- v2.16 M6 R4：侧栏内容折叠钮已删（用户拍板「没用」）→ 其单钮容器一并移除；
+             #side-tools（视图 / 日期 / 工作台绑定）常显，不再可折叠。
+             ★ v3.2 REQ #16（REQ-D01①）：原 #search 输入框与 #fulltext「搜正文」勾选**整族退役** ——
+               搜索三入口（侧栏标题过滤 / 侧栏正文搜索 / rail 全库搜索）合并为 rail 查询面板
+               （#search-pane，改名「查询」，支持普通 / 正则 / 替换）。释放的空间由视图切换行自然回收，
+               不塞新控件（主理人口径）。反向钉：_check_v32_query.js 断言 #search / #fulltext 全仓 0 引用。 -->
+        <div id="side-tools">
+          <div class="view-row">
+            <!-- v3.2 REQ #17：默认视图由「目录树」改「列表」——active 初值随默认值一起挪到列表钮，
+                 否则首帧会「列表内容 + 目录树钮高亮」错位（JS 的 setView 要等 init 跑完才校正）。 -->
+            <!-- v3.2 REQ #7：加 id 供 setView 单点显隐（日记视图不出这两档——日记由 renderDiary 自渲染，
+                 两档改的是结构视图的「排列（全库）」，摆在日记里点了只会跳走）。 -->
+            <div class="view-toggle" id="view-toggle">
+              <button id="btn-view-tree" title="目录树视图">目录树</button>
+              <button id="btn-view-list" class="active" title="列表视图（含类型分组）">列表</button>
+              <!-- v2.9 P2（UI 规范块 E §E1）：待办入口从 .view-toggle 第四段迁出。
+                   v2.19 B1：四个内容类型视图（日记 / 摘抄 / 会议 / 待办）的入口**升为 rail 标签**
+                   （RAIL_TABS 的 diary/note/meeting/todo 四项），点标签即进对应视图，
+                   不再经「类型速记」中间面板 —— 故此处不再提 #type-dock（该面板已退役）。 -->
+              <!-- v2.9 P2（同批，UI 规范块 E §E1）：日记入口一并从本排删除。
+                   .view-toggle 从此只留「结构视图」两档（目录树 / 列表）——这两档换的是「排列（全库）」；
+                   四个内容类型视图（日记 / 摘抄 / 会议 / 待办）的入口一律归 rail 类型标签，形态统一。
+                   view 值 'diary' 与 renderDiary() 渲染逻辑一字未动，只挪入口坐标。 -->
+            </div>
+            <!-- v3.15.0（若云老师 2026-11-11 反馈⑤）：「新建」从顶栏小字按钮升为侧栏一级入口——
+                 侧栏首行右侧放高对比主按钮（accent 实底），点击复用 #btn-new-file 同一模板选择链路，
+                 不新写创建逻辑（与组头「＋」同口径）。分组行小「＋」保留（就地建到该组）。 -->
+            <button type="button" id="btn-side-new" title="新建文档 · 选模板（Ctrl+N）">＋ 新建文档</button>
+          </div>
+          <!-- v3.2 REQ #2：类型筛选胶囊行（「全部 N / 未分类 N」）整族退役 ——
+               列表视图改为「全库排列」，类型筛选的唯一入口是 rail 类型标签（进类型视图）。
+               容器连同 renderTypeChips() 一并删除（不再留空壳）。 -->
+          <div id="date-filter" class="date-filter hidden"></div>
+        </div>
+        <!-- v2.19 B1：类型操作条 —— view ∈ {diary,note,meeting,todo} 时显示（JS 收口，其余档 hidden）。
+             承接原 #type-dock 单行的「图标 + 类名 + 计数徽标 + 绑定路径 + ＋新建 + 右键改路径」六件套
+             （能力 2–4 的真源），不新建 pane（四类视图仍渲染进 #tree/#list/#todo-pane 这套 T1 内容）。
+             ★ 空容器串，内容全 JS 生成（renderTypeOps）——不得往 HTML 写内容。 -->
+        <div id="type-ops" class="type-ops hidden"></div>
+      </div>
+      <!-- v2.19 B1：原 v2.18 M3 的 T3「类型速记」面板（#type-pane 包 #type-dock）已整族退役 ——
+           四类内容视图升为 rail 直选标签，中间面板与 .type-row 中间层一并取消（见 renderer RAIL_TABS / applySideTab）。 -->
+      <!-- v2.18 M1：v2.16 M3-a 的 #rail-dots 圆标条容器已退役（能力迁「文档」标签悬停浮层 #doc-peek，
+           见 #shell-row 顶部）；#btn-sb-restore » 恢复钮一并退役——「恢复完整侧栏」能力改由
+           2 个持久入口（rail 选中标签 / Ctrl+\）+ 命令面板「侧栏 三档切换」项 + 1 个热区临时预览
+           （#sidebar-hotzone → sidebar-peek）承接。★ v3.2 REQ #10 起顶栏 ☰ 已退役。 -->
+      <div id="tree" class="pane"></div>
+      <div id="list" class="pane hidden"></div>
+      <!-- v2.8 #4：待办聚合视图（规范五）——与 #tree/#list 同级的主数据面板；
+           阅读区不接管（currentRel 不动），条目勾选只回写状态位，内容改动回源文档。
+           结构：筛选行 + 分组容器（渲染层填充，见 renderTodo）。
+           v2.9 P2：入口由 .view-toggle 第四段迁出；v2.19 B1 起为 rail「待办事项」标签，本容器不变。 -->
+      <div id="todo-pane" class="pane hidden"></div>
+      <!-- v3.0 批 6a（§5.4 / P-5）：大纲视图 —— 与 #tree/#list / #todo-pane 同级的 .pane。
+           内容全 JS 生成（renderOutline）：「大纲.md」的标题树 × 磁盘比对 = 四态。
+           ★ 与设定册的「三层体量」是同一个思路（都从「一坨」长成「结构」），用户学一次就够。 -->
+      <div id="outline-pane" class="pane hidden"></div>
+      <!-- v3.0 批 6a（P-5）：卡片墙 —— 同级的 .pane；数据源 = 现有索引（flatFiles），
+           ★ 不新建索引、不新起扫描（切视图零 IO 增量）。 -->
+      <div id="cardwall-pane" class="pane hidden"></div>
+      <!-- v3.0 批 6b（§5.3 / T-18）：关系图 —— 同级的 .pane。
+           数据源 = 主进程 novel:relScan 只扫 `设定/` 子树（正文/大纲里的双链是引用，不进图）。
+           图构建是渲染层纯函数（V3_RELATIONS 区），本面板只做 ⑥ echarts.setOption。
+           ★ 三层边默认只显示「关系 / 标注」两档，正文里随手提的「提及」层默认收起。 -->
+      <div id="rel-pane" class="pane hidden"></div>
+      <!-- v3.0 批 6c（§5.5 / T-20）：写作台 —— 同级的 .pane。
+           ① 章节侧栏：扫**当前文档正文**的双链，列出本章提到的人物 / 地点；
+           未建卡项与关系图的占位节点同一个契约（placeholder:true），点一下就能建卡并预填卡名。
+           ② 卡片速查浮层见页面末尾的 #card-peek（不是本面板的子节点：浮层要相对视口定位）。
+           ③ AI 注入的**常驻数字**（R-09）在本面板顶部，由 renderWriting 填 #writing-inject-note。
+           内容全 JS 生成（renderWriting）——不得往 HTML 写内容。 -->
+      <div id="writing-pane" class="pane hidden"></div>
+      <!-- ============================================================
+           v3.1 批次二（REQ #12）：创作工作台（#studio-pane）—— 同级的 .pane
+           ★ 用户原话：「在点击创作模式的时候，里面有几个固定的页面，设定，然后里面分人物、
+             背景、等等，当然也有关系图，再往下就是正文创作」。
+           ★ 结构 = 顶部**固定分页条**（人物 / 势力 / 地点 / 物品 / 体系 / 事件 / 关系图 / 正文创作）
+             + 下方内容区（列表 / 卡片网格 / 关系图 / 正文入口）。
+           ★ 与既有 #writing-pane（写作台）的关系：写作台是「本章提到谁」的**侧栏速查**，
+             本面板是「整个作品有哪些设定」的**管理台**。两者共用同一份 cards 数据，
+             但职责不重叠 —— 不合并、不互相顶替（合并会把「边写边查」压成「跳走管理」）。
+           ★ 数据真源 = SQLite cards / card_relations（cards/index.js 8 通道）；
+             md 文件仍是真源，本面板改的是表的投影，**不静默改写 md**。
+           ★ 内容全 JS 生成（renderStudio）——不得往 HTML 写内容。
+           ============================================================ -->
+      <div id="studio-pane" class="pane hidden">
+        <div id="studio-tabs" class="studio-tabs" role="tablist" aria-label="创作工作台分页"></div>
+        <div id="studio-toolbar" class="studio-toolbar"></div>
+      </div>
+      <!-- v2.18 M2：T2 面板 —— 与 #tree/#list/#todo-pane **同级**（同一父容器
+           #sidebar），复用 .pane 显隐族。显隐唯一真源 = applySideTab()（按 settings.sideTab 互斥：
+           搜索档显本面板、隐 T1 内容；互斥而非叠加，提案 §R3 L5）。
+           ★ v3.2 REQ #16（REQ-D01①）已合并为全仓**唯一**查询入口，名为「查询」：
+             T1 的 #search（标题实时过滤）+ #fulltext（侧栏正文搜索）整族退役；
+             本面板承接三种模式 —— 普通查询（文档名/正文子串）/ 正则查询（忽略大小写，非法就地报错）/
+             替换（先查后替，命中明细逐条预览，全部替换走二次确认）。
+           ★ 与文档内查找 #cm-find 是两个层面：本面板的「替换」是全库写盘，#cm-find 只管当前文档。
+           初始带 hidden（防 FOUC）；结果区由 renderSearchPane() 填充（照 #list 卡片范式复用 .item / .snippet）。 -->
+      <div id="search-pane" class="pane hidden">
+        <div class="search-pane-bar">
+          <input id="search-pane-input" class="search-pane-input" type="search" placeholder="查询文档名或正文…" autocomplete="off" />
+          <label class="chk" title="勾选后在正文中搜索（全库扫正文，复用主进程 excerpts:search）"><input type="checkbox" id="search-pane-fulltext" class="search-pane-ft" /> 搜正文</label>
+          <!-- v3.2 REQ #16（REQ-D01②）：正则开关 —— 勾选后查询串按 RegExp 解释（忽略大小写）。
+               非法正则就地出红字（#search-pane-err role=alert），不发 IPC、不崩面板。 -->
+          <label class="chk" title="把查询串按正则表达式解释（忽略大小写；非法正则会就地提示，不会崩）"><input type="checkbox" id="search-pane-regex" class="search-pane-re" /> 正则</label>
+          <!-- v3.34.0 相关度检索 —— 空格分词多词召回 + BM25 变体排序 + 命中密度最高片段。
+               与「正则」互斥（词项切分与正则语义冲突）：勾本项自动取消正则，勾正则自动取消本项。 -->
+          <label class="chk" title="按相关度排序：空格分隔多个词（「阅读 笔记」两词分开也算命中），标题命中排前，给出命中最多的一段"><input type="checkbox" id="search-pane-ranked" class="search-pane-ranked" /> 相关度</label>
+        </div>
+        <!-- v3.2 REQ #16（REQ-D01③）：替换行 —— 先查后替：先查询拿到命中，每条命中在下方带替换预览，
+             用户填好替换串后点按钮 → 二次确认（显示作用域「全库 · N 篇 · M 处」+ 回滚口径）→ 逐文件写盘。
+             ★ 不设「仅当前文档」开关（产品裁决③）：范围**写在按钮文案里**（「全库替换（N 篇）」），不靠用户记忆。
+             ★ 替换串走原生 String.replace 语义：$1 $2 / $& / $$ 全部照原生，不做二次解析（裁决 ④）。 -->
+        <div class="search-pane-replace">
+          <input id="search-pane-repl" class="search-pane-repl" type="text" placeholder="替换为…（支持 $1 / $&amp;）" autocomplete="off" />
+          <button id="search-pane-repl-all" class="search-pane-replbtn" type="button" title="替换只作用于正文：先勾选「搜正文」并查询">全库替换</button>
+        </div>
+        <div id="search-pane-err" class="search-pane-err hidden" role="alert"></div>
+        <div id="search-pane-results" class="search-pane-results"></div>
+      </div>
+      <!-- v2.18 T4：T4「最近」标签的面板 —— 最近打开 + 置顶文档，**两分组卡片列**（上置顶 / 下最近）；
+           与 #tree/#list/#todo-pane/#search-pane **同级**（同一父容器 #sidebar），复用 .pane 显隐族。
+           显隐唯一真源 = applySideTab()（按 settings.sideTab 四路互斥：recent 档显本面板、隐其余三档内容）。
+           内容由 renderRecentPane() 填充（卡片复用 .item 族；置顶按钮 .pinbtn 照 .askai 悬浮范式）。
+           初始带 hidden（防 FOUC / 防「默认可见」回归，与 H1/H1b/H1c 同口径）。 -->
+      <div id="recent-pane" class="pane hidden"></div>
+      <!-- v2.18 M11（V18-09 二期 · T6）：T6「AI 资源」面板 —— 与 #tree/#list/#todo-pane/#search-pane/
+           #recent-pane 同级。承接原挂 #modal-body 的 #res-panel（Skill / MCP 三页签）。
+           显隐唯一真源 = applySideTab()（按 settings.sideTab 五路互斥：ai 档显本面板、隐其余四档内容）。
+           ★ 容器迁移（非克隆）：#res-panel 由 openAiLibManager() appendChild 进本面板；
+             不再经 openModal → 不再受 closeModal 抽空（治 v2.13 M2.3b 那类「共享单例 modal」问题）。
+           初始带 hidden（防 FOUC）。 -->
+      <div id="ai-res-pane" class="pane hidden"></div>
+      <!-- v3.0 批 7c（REQ-2307/2308）：工作族三面板 —— 与 #tree/#list/#todo-pane/#search-pane/
+           #recent-pane/#ai-res-pane **同级**（同一父容器 #sidebar），复用 .pane 显隐族。
+           显隐唯一真源 = applySideTab()（三档各自一路：project / task / meetings 档）。
+           ★ 内容全部由渲染层填充（renderProjectPane / renderTaskPane / renderMeetingsPane），
+             数据源只用既有索引（flatFiles + todoScan 出参），**不新起扫描、不新开 IPC**。
+           初始带 hidden（防 FOUC / 防「默认可见」回归，与 H1/H1b/H1c 同口径）。 -->
+      <div id="project-pane" class="pane hidden"></div>
+      <div id="task-pane" class="pane hidden"></div>
+      <div id="meetings-pane" class="pane hidden"></div>
+      <!-- v3.5 #3：摘书工作台 —— 与 #tree/#list/#todo-pane/#meetings-pane **同级**（同一父容器 #sidebar），
+           复用 .pane 显隐族。显隐唯一真源 = applySideTab()（excerpt 档一路，T1 内容由
+           body.side-tab-excerpt 整片隐藏；与 search/recent/ai 同款「独立面板档」）。
+           内容全部由渲染层填充（renderExcerptPane），数据源 = 全局 items（excerpts:list 已带
+           book/tags/type/words/date），**不新起扫描、不新开 IPC**。
+           初始带 hidden（防 FOUC / 防「默认可见」回归，与 H1/H1b/H1c 同口径）。 -->
+      <div id="excerpt-pane" class="pane hidden"></div>
+      <!-- v2.19.1（#5 云 / Git 迁顶栏）：原侧栏底部的「同步状态条」#sync-bar（含 #sync-info / #sync-text /
+           #btn-sync-now / #btn-git 四件）已整簇迁入顶栏 .tb-right（见 #topbar 右区）。
+           ★ 侧栏此处不再保留空壳：syncBarEl 仍非空（#sync-bar 本体随簇迁走，id 未变），
+             renderer.js 的 setSyncBarRunning() / doSyncNow() 对 syncBarEl 的取值与 getBoundingClientRect 零改动。
+           ★ 反向钉：_check_v216_topbar.js §1k2 断言 #sync-bar 不再位于 #sidebar 区间内。 -->
+      <div class="dir-hint">
+        <span id="dir-text">—</span>
+        <button id="btn-random" title="随机打开一篇">随机</button>
+      </div>
+    </aside>
+
+    <main id="reader-wrap">
+      <!-- v3.2 REQ #9（需求 #9）：文档工具条 —— md 视图三档（编辑 / 预览 / Markdown）从顶栏左区**搬进主区**。
+           显隐唯一真源 = syncDocToolbar()（renderer）：无文档 / 工作台五视图 / zen 态隐藏，
+           其余情况显示 —— 于是「预览态顶栏收起时仍可切档」这条缺陷由结构本身修掉。
+           ★ 放在 #reader 之前（#reader-wrap 是 flex column，工具条 flex:none 占一行、#reader 吃剩余高度），
+             不塞进 #reader 内部：那是 overflow-y:auto 滚动容器，工具条会跟着正文一起滚走。 -->
+      <div id="doc-toolbar" class="doc-toolbar hidden">
+        <div id="mode-seg" class="mode-seg" data-mode="preview" role="group" aria-label="编辑 / 预览 / Markdown 视图切换">
+          <span class="mode-thumb"></span>
+          <button id="btn-mode-edit" class="mode-opt" title="编辑视图（Ctrl+E）">编辑</button>
+          <button id="btn-mode-preview" class="mode-opt active" title="预览视图">预览</button>
+          <button id="btn-mode-markdown" class="mode-opt" title="Markdown 视图">Markdown</button>
+        </div>
+      </div>
+      <!-- v3.12.14 反馈#4（若云老师 2026-11-08）：编辑工作栏 —— 可写档（编辑 / Markdown）时出现在文档上方，
+           常用格式化动作一键直达（撤销/重做/标题/粗斜下删/引用/列表/代码/链接）。
+           放在 #doc-toolbar 之后（同 flex:none 一行），不进 #reader（那是滚动容器，工具栏会跟滚）。
+           显隐唯一真源 = syncEditToolbar()（renderer.js）；按钮由 buildEditToolbar() 生成。 -->
+      <div id="edit-toolbar" class="edit-toolbar hidden"></div>
+      <main id="reader">
+        <!-- v2.16 M4-1b：阅读态零 chrome 的品牌兜底（顶栏收起时左上角幽灵字标；悬停浮现条时由
+             #zen-bar 的品牌接管并置 opacity:0，避免重影）。#reader 是 position:relative，作绝对定位锚。 -->
+        <div id="ghost-brand" title="把鼠标移到顶缘或按 Alt 唤出工具栏">Glean 拾穗</div>
+        <!-- 阅读背景层（§14.2）：最底层，z-index 0，恒在内容层之下；关闭时整体移除渲染 -->
+        <div id="bg-layer" class="bg-layer hidden"></div>
+        <div id="empty-state">从左侧选择一篇文档开始阅读</div>
+        <!-- v3.1 走查批次八（#2/#3）：#studio-body 迁入主区（原在 #studio-pane 侧栏内）。
+             侧栏 = 选择（tabs + 搜索/新建工具条）；主区 = 详情展示 / 就地编辑（卡片网格、
+             关系、章节页、卡编辑器全在这里渲染，占满全宽不限 --content-max）。
+             显隐唯一真源 = syncStudioMain()（view==='studio' 且未打开文档）。 -->
+        <div id="studio-body" class="studio-body hidden"></div>
+        <!-- v2.9 P3（UI 规范块 E §E3/E4）：类型视图（日记/摘抄/会议；待办为增量）的右侧总览页。
+             接管边界（E3 五条）：仅在「进入类型视图且用户未主动打开文档」时显示；点条目 / Ctrl+E
+             进编辑立即让位给 #content；不写 settings.lastFile；zen 态不渲染；退出类型视图即隐藏。
+             内部结构由 renderOverview() 填充（摘要条 + 图表卡网格）。 -->
+        <!-- v3.10（若云老师 202611040925 迭代 #3/#4）：任务工作台主面板。
+             侧栏 #todo-pane 只留「菜单」（时间范围 / 状态 / 来源 / 统计），
+             任务列表、新建、编辑、删除、完成全在主区这一块宽栏里做 —— 窄栏塞不下。
+             显隐唯一真源 = updateOverview()（view==='todo' 且未进编辑/zen 时接管主区，
+             此时 #overview 与 #content 同时让位）。内容由 paintTodoBoard() 填充。 -->
+        <!-- v3.11（若云老师 202611041033 摘书工作台迭代 #6）：「摘书工作台居然没有自己的独立主面板首页」
+             主区独立工作台 —— 首页 / 列表 / 忆 三页；侧栏 #excerpt-pane 退化为菜单（文集 / 标签 / 时间）。
+             显隐唯一真源 = updateOverview()（sideTab==='excerpt' 且未在编辑/zen 时接管主区，
+             #overview / #content 同时让位）。内容由 renderExWb() 填充。 -->
+        <div id="excerpt-wb" class="excerpt-wb hidden"></div>
+        <div id="task-wb" class="task-wb hidden"></div>
+        <div id="overview" class="overview hidden"></div>
+        <article id="content" class="hidden"></article>
+        <!-- v2.18 M4：AI 变更内联审阅条（仅待审态可见）。
+             位置：#reader 内、#editor 之前（纵向在上，不覆盖编辑器；flex 列子项非 position:fixed）。
+             内容由 renderReviewBar() 填充（左「逐条 n/m」/ 右「全部放弃 + 全部确认 primary 末位」）。
+             显隐唯一真源 = setReviewMode()；hidden 初值防 FOUC。 -->
+        <div id="review-bar" class="hidden"></div>
+        <!-- v2.12：编辑器内核由 textarea 换为 CodeMirror 5（单文件随包 lib/codemirror/）。
+             本节点降级为 CM 的挂载容器，**保留原 id="editor" 与 class="hidden"**（结构变更最小化：
+             renderer.js 里 const editorEl = el('editor') 及全链路引用一字不动，CM 实例挂进本容器）。
+             隐藏/显隐、绝对铺满 #reader、预览分栏等既有 CSS 规则继续生效（见 styles.css #editor 段）。 -->
+        <div id="editor" class="hidden"></div>
+        <!-- v2.16 M4-2：选区浮动工具条（仅编辑态）。目的 = 为 M4-4「删 #syntax-bar」补替代品
+             （M4-4 已完成，#syntax-bar 已删）。9 个动作全部复用 v215 既有编辑函数（不另造写回口）；
+             按钮由 renderer.js 的 buildSelbar() 动态生成（照 showInsertPanel() 范式）。
+             定位走 position:fixed + cm.charCoords(pos,'window')（#reader 是 overflow-y:auto 滚动
+             容器、编辑态实际滚动在 CM 内层，absolute 锚点会漂）。空壳仅占位；显示/隐藏/定位的
+             唯一真源 = syncSelbar()。 -->
+        <div id="selbar" class="hidden"></div>
+        <!-- v3.1 批次三 REQ #16：就近问答输入框（「问 AI」不跳面板，就地出小输入框）。
+             用户拍板：「两者都要：下方放不下就翻上方」—— 与 #selbar 同一翻边策略
+             （优先选区上方 a.top - h - 8；上方 < 8 则落到 b.bottom + 8）。
+             ★ 与 #selbar 是两块独立浮层：selbar 9 动作里「✦ 问 AI」这一项改成打开本框，
+               其余 8 个格式化动作行为不变（mousedown preventDefault 保焦点那条规矩只属 selbar，
+               本框需要**真正拿到焦点**，所以绝不能继承 selbar 的容器级 preventDefault）。
+             控件由 renderer.js 的 buildAskbox() 生成；显隐唯一真源 = showAskbox()/hideAskbox()。 -->
+        <div id="ai-askbox" class="ai-askbox hidden" role="dialog" aria-label="就近问 AI"></div>
+        <!-- v2.16 M4-3：/ 斜杠命令菜单（仅编辑态）。为 M4-4「删 #syntax-bar」补齐另一半替代品
+             （M4-4 已完成，已删）。行首独占 '/' 触发；条目由 renderer.js 生成（照 showInsertPanel
+             范式 + mdSyntaxItem）；键盘由 #editor 捕获阶段 keydown 接管（ArrowUp/Down/Enter/Tab/Esc）；
+             定位 position:fixed + cm.charCoords(光标,'window')；显隐/过滤唯一真源 = syncSlash()。 -->
+        <div id="slash" class="hidden"></div>
+        <!-- 脑图预览（v2.4 F2）：与 #content 互斥；markmap 本地库渲染 -->
+        <div id="mindmap" class="hidden">
+          <svg id="mindmap-svg"></svg>
+          <!-- v2.5 R5/R6：脑图工具条（风格切换 + 导出），全屏/对照两态共用 -->
+          <div id="mindmap-toolbar">
+            <select id="mindmap-style" title="脑图风格">
+              <option value="mono">极简单色</option>
+              <option value="level">层级渐进</option>
+              <option value="branch">分支着色</option>
+              <option value="board">黑板手绘</option>
+            </select>
+            <button id="mindmap-export-png" title="导出为 PNG 图片（2x 高清）">PNG</button>
+            <button id="mindmap-export-svg" title="导出为 SVG 矢量图">SVG</button>
+          </div>
+        </div>
+        <!-- 编辑同步预览（§14.3）：仅编辑模式且开关开启时显示，右栏 50% -->
+        <div id="preview-pane" class="preview-pane hidden"></div>
+      </main>
+    </main>
+    <aside id="ai-pane" class="ai-pane" aria-label="AI 助手">
+      <div class="ai-head">
+        <span class="ai-title">AI 助手</span>
+        <span id="ai-busy-tag" class="ai-busy-tag hidden">生成中…</span>
+        <span id="ai-model" class="ai-model"></span>
+        <span class="flex-sp"></span>
+        <button id="ai-history" class="icon-btn" title="历史会话（回看过去的 AI 对话记录）">⟲</button>
+        <button id="ai-new-chat" class="icon-btn" title="新会话（清空对话历史与日志）">＋</button>
+        <button id="ai-cfg" class="icon-btn" title="打开设置（主题 / 场景 / AI / 专家·技能·MCP / 云端 / 同步）">⚙</button>
+        <!-- v3.14.4：一键换位——拖分隔条翻面的方向反直觉（往面板反方向拖过半宽才换边），补显式入口 -->
+        <button id="ai-side-flip" class="icon-btn" title="把 AI 面板移到另一侧（左 ⇄ 右）">⇄</button>
+        <button id="ai-collapse" class="icon-btn" data-icon="spark" title="收起 AI 栏（回到图标条）">»</button>
+      </div>
+      <!-- v2.10 块 A/B/C：专家选择器（全部只长在 AI 面板内） -->
+      <!-- v2.18 M11（V18-09 二期）：原顶排的 4 个动作按钮（技能库 / 引用文件 / 新建文档 / 删除文档）
+           已**迁入右缘活动栏 #ai-acts**（AI_ACT_ITEMS 单一真源，逐 id 同名）——顶排只留专家选择 + 状态。
+           ★ 该 4 项在 #ai-acts 里同在（id 见 renderer.js AI_ACT_ITEMS），单一入口不再并存。 -->
+      <div id="ai-agent-row" class="ai-agent-row">
+        <label class="ai-agent-label" for="ai-agent-sel">专家</label>
+        <select id="ai-agent-sel" title="选择专家：人设提示词来自 glean-ai/agents&#47;*.md"></select>
+      </div>
+      <div id="ai-refs-row" class="ai-refs-row hidden"></div>
+      <div id="ai-quick" class="ai-quick">
+        <button data-act="continue" title="接着写下去">续写</button>
+        <button data-act="rewrite" title="保留原意、语言更顺">改写</button>
+        <button data-act="summarize" title="提炼要点">总结</button>
+        <button data-act="translate" title="中英互译">翻译</button>
+      </div>
+      <!-- v2.18 M5（V18-09）：AI 专属工具栏（展开态右缘活动栏）＝ AI 面板的活动栏。
+           做壳期：入口清单由 renderer.js 的 AI_ACT_ITEMS 渲染、点击**复用既有函数**；
+           顶排 #ai-agent-row 的按钮本期不迁移（随二期），两处入口先并存。
+           ★ 与 rail 态 .ai-rail 是两块（互不干扰）：.ai-rail 只在折叠态出现。 -->
+      <div id="ai-acts" class="ai-acts" role="toolbar" aria-label="AI 工具栏"></div>
+      <div id="ai-log" class="ai-log"></div>
+      <div class="ai-foot">
+        <div id="ai-scope" class="ai-scope">作用域：未选中（整篇）</div>
+        <!-- v2.17：直接写入开关（默认关）——开启后 AI 结果免确认直接落到文档；只读作用域仍不写入 -->
+        <!-- v2.18 M4：语义升级（总表 §2.1 V18-02）—— 关（默认）= AI 结果进入**文档内审阅态**
+             （逐块 ✓/✗ + 全部确认/放弃，待审期真实文档不变）；开 = 跳过审阅直接落盘，
+             写盘前仍由 history 模块自动留快照，可在「版本历史」里回滚。 -->
+        <label id="ai-direct-row" class="ai-direct-row">
+          <input type="checkbox" id="ai-direct-write" />
+          <span>直接写入（跳过审阅）</span>
+        </label>
+        <!-- v2.17：联网查资料开关（默认关）——开启后本轮对话可调用热搜 / 抓网页工具（每次联网仍需你点头） -->
+        <label id="ai-net-row" class="ai-direct-row">
+          <input type="checkbox" id="ai-net-tools" />
+          <span>联网查资料（查新闻 / 打开链接）</span>
+        </label>
+        <!-- v2.15 M2：「我的指令」（自定义 Prompt 模板）——全部就地展开，零弹层 -->
+        <div id="ai-prompt-row" class="ai-prompt-row">
+          <label class="ai-prompt-label" for="ai-my-prompt-sel">指令</label>
+          <select id="ai-my-prompt-sel"></select>
+          <button id="ai-prompt-manage" class="link-btn" type="button">管理</button>
+        </div>
+        <div id="ai-prompt-mgr" class="ai-prompt-mgr hidden"></div>
+        <!-- v2.16 M4-4：`/img` 行内提示自 #syntax-bar 迁入 AI 面板，作 .ai-input-row 的前一兄弟。
+             语义 = AI 输入框旁的 `/img` 指令行内提示（仍由 updateImgSyntaxHint() 依 #ai-input 内容显隐）。
+             TODO(v2.16 M5)：随 #ai-pane 改 flex 一等栏，本条随之迁入对应页签。 -->
+        <span id="syntax-img-hint" class="hidden"></span>
+        <!-- v3.1 批次五 REQ #13：agents/skills/工具/MCP 调用入口 ——「＋」弹出菜单（仿通用 AI 客户端交互） -->
+        <div class="ai-input-row">
+          <button id="ai-plus" class="ai-plus" type="button" title="调用：专家 / 技能 / 内置工具 / MCP 连接器">＋</button>
+          <textarea id="ai-input" rows="2" placeholder="指挥 AI 操作这篇文档…（Enter 发送 / Shift+Enter 换行）"></textarea>
+          <button id="ai-send" class="primary" title="发送">发送</button>
+          <button id="ai-stop" class="hidden" title="中止生成">停止</button>
+        </div>
+        <div id="ai-plus-menu" class="ai-plus-menu hidden" role="menu" aria-label="调用菜单"></div>
+        <div class="ai-prompt-save">
+          <button id="ai-prompt-save" class="link-btn" type="button" title="把当前输入框内容存为指令">＋ 存为指令</button>
+        </div>
+        <div id="ai-prompt-save-form" class="ai-prompt-save-form hidden"></div>
+      </div>
+      <!-- v2.16 M5-b1：左缘分隔条（仅展开态显示；拖它调宽 300–560，宽度持久化 settings.aiPaneW） -->
+      <div class="ai-dock-divider" id="ai-dock-divider" title="拖动调整宽度（300–560）；朝反方向拖过一半宽 = 换到另一边" aria-hidden="true"></div>
+      <!-- v2.16 M5-b1：48px 图标条（rail 态）——设计规范 §5.1；仅 body[data-ai-state='rail'] / body.ai-narrow 显示 -->
+      <div class="ai-rail">
+        <!-- v3.84.0 返工：rail 图标弃 emoji 换 icons.js 同族 SVG（data-icon 单一真源 = icons.js；emoji 仅作 JS 未加载时的字面回落） -->
+        <div id="ai-rail-ai" class="ri on" data-icon="spark" title="展开 AI 栏" aria-label="AI 助手">✦</div>
+        <span class="rail-tip">AI</span>
+        <div class="sep"></div>
+        <div id="ai-rail-qa" class="ri" data-icon="message" title="文档问答" aria-label="文档问答">💬</div>
+        <div id="ai-rail-quick" class="ri" data-icon="zap" title="快捷指令" aria-label="快捷指令">⚡</div>
+        <div class="sp"></div>
+        <div id="ai-expand" class="ri" data-icon="chevrons-right" title="展开 AI 栏" aria-label="展开 AI 栏">»</div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- v2.19.1（#9 底栏贯通）：#statusbar 整块自 #reader-wrap **内部**上提为 body 直属的**全宽末行**
+       —— 与 #topbar（全宽首行）完全对称，横贯到左右边缘，不再被 #sidebar / #ai-pane 夹断。
+       ★ 只搬 #statusbar 本体：三栏结构（#shell-row 内 #sidebar | #reader-wrap | #ai-pane）一个字节未动；
+         `<main id="reader-wrap">` 本身未搬（它仍是三栏中段），故 #reader / #editor 的既有定位规则全部照旧。
+       ★ 子元素 id 一个不删、不改名（status-file / status-count / status-page / status-dirty /
+         status-cols / status-mmdual / status-zen / status-fullscreen / status-shortcuts / status-clock
+         + .flex-sp 弹性占位）→ renderer.js 的 el(...) 引用零改动。
+       ★ 高度分配真源在 styles.css：#shell-row{flex:1} 吃剩余高度、#statusbar{flex:0 0 auto} 贴底；
+         #statusbar 的 border-top 现横贯全宽（原只覆盖正文列）。
+       ★ 门禁：_check_v216_topbar.js §7g（body 直属末行 + 不在 #reader-wrap 内）随实现新增钉。 -->
+  <div id="statusbar">
+    <span id="status-file">—</span>
+    <!-- v3.0 外壳批次（REQ-S05 / U-14）：云 / Git 簇自顶栏 .tb-right 迁入（整块原样搬，id 一个未改）。
+         放在 status-file 之后、flex-sp 之前 → 视觉上归「状态信息组」，不吃右侧图标组的位置。
+         ★ 底栏不是 -webkit-app-region:drag 的拖拽区 → 原 #topbar 的 no-drag 放行规则随之退役。 -->
+    <div id="sync-bar" class="sync-bar">
+      <div id="sync-info" class="sync-info" title="打开设置">
+        <span id="sync-icon">☁</span>
+        <span id="sync-text" class="txt">云同步未配置</span>
+      </div>
+      <button id="btn-sync-now" title="立即同步">⟳</button>
+      <!-- v2.15 M3：库内 Git 提交 / 推送入口（浮层 #git-panel） -->
+      <button id="btn-git" title="库内 Git 提交 / 推送">Git</button>
+      <!-- v3.12.10（若云老师第五批 #5）：账号登录入口（微信扫码登录）。真实扫码需微信开放平台
+           「网站应用」资质（企业主体 appid + 后端回调域名），资质配置前弹窗内二维码区为占位引导；
+           账号态落 settings.account（renderer 持久化，双端同一管线）。 -->
+      <button id="btn-login" title="账号 · 微信扫码登录">登录</button>
+    </div>
+    <span class="flex-sp"></span>
+    <span id="status-count"></span>
+    <span id="status-page" class="hidden"></span>
+    <span id="status-dirty" class="dirty hidden">● 未保存</span>
+    <button id="status-cols" class="icon-btn" title="切换双栏">Ⅰ</button>
+    <button id="status-mmdual" class="icon-btn" title="脑图对照（编辑模式，与预览互斥）">❐</button>
+    <!-- v2.12 键位改向：无干扰（禅）模式从 Ctrl+Shift+F 挪到 Ctrl+Shift+Z -->
+    <button id="status-zen" class="icon-btn" title="无干扰模式（Ctrl+Shift+Z）">⛶</button>
+    <button id="status-fullscreen" class="icon-btn" title="沉浸全屏（F11）">⤢</button>
+    <button id="status-shortcuts" class="icon-btn" title="快捷键一览">⌨</button>
+    <button id="status-clock" class="status-clock" title="摘抄日历 · 点击查看"></button>
+  </div>
+
+  <div id="toc-panel" class="hidden"></div>
+  <!-- v2.16 M6 R3：主题面板浮层退役 → 改由共享大弹窗 openModal 承载（renderer.js openThemePanel）。
+       弹层容器复用 #modal-box（.modal--l），内容宿主 .theme-wrap 在打开函数内局部创建。 -->
+  <div id="insert-panel" class="hidden"></div>
+  <!-- v2.16 M2-a：命令面板（Ctrl+K，全局）。**不用 openModal**（共享单例弹层不可嵌套），自身即遮罩：
+       点 .cmd-box 以外关闭；列表由 renderer.js 的 renderCmdList 填充；Esc 走既有统一收口。 -->
+  <div id="cmd-palette" class="cmd-palette hidden" role="dialog" aria-modal="true" aria-label="命令面板">
+    <div class="cmd-box">
+      <input id="cmd-input" class="cmd-input" type="text" placeholder="输入命令…" autocomplete="off" spellcheck="false" aria-label="搜索命令" />
+      <div id="cmd-list" class="cmd-list" role="listbox" aria-label="命令列表"></div>
+    </div>
+  </div>
+  <!-- v2.12：文档内查找条（Ctrl+F 打开；编辑态）。能力：命中高亮 / n/m 计数 / 大小写·全词·正则 / 替换·全部替换。
+       控件由 renderer.js 的 buildFindBar() 填充；定位沿用本项目浮层惯例（position:fixed + getBoundingClientRect）。 -->
+  <div id="cm-find" class="cm-find hidden" role="search" aria-label="文档内查找"></div>
+  <div id="cal-panel" class="cal-panel hidden"></div>
+  <div id="shortcut-panel" class="shortcut-panel hidden"></div>
+  <!-- v2.15 M3：库内 Git 提交 / 推送面板（数据源 git:status/commit/push/log；非弹层，控件由 renderGitPanel 填充） -->
+  <div id="git-panel" class="git-panel hidden" role="dialog" aria-label="Git 提交与推送"></div>
+  <!-- ============================================================
+       v2.13 M1.3 · AI 资源管理面板容器（三页签：Agent / Skill / MCP，承 v2.11 R-B3）
+       来源：docs/v2.13/v2.13 UI 规范要点.md §D1 / §D5；
+             docs/v2.13/v2.13 主进程方案（tool use 与 MCP）.md §6.4
+       静态骨架，默认 hidden；运行期由 renderer.js 整体挂进「技能库」弹窗的 body 并去 hidden。
+       · Agent 页签：占位（属 v2.11 R-B3 剩余部分，本批 M1.3 未交付）
+       · Skill 页签：占位（既有「技能库」能力迁入，属 v2.11 R-B3 剩余部分；内容由 renderer.js 注入）
+       · MCP  页签：本批交付（块Ⅰ 服务端 = 实现 · step① / 块Ⅱ 外部服务器 = 占位 · step②）
+       ★ 零硬编码色值：全部走既有令牌；兼容全部 18 套主题。
+       ★ 默认选中 Skill（现有「技能库」用户行为零变化）；roving tabindex 见各 tab 的 tabindex 属性。
+       ============================================================ -->
+  <div id="res-panel" class="res-panel hidden">
+    <div class="res-tabs" role="tablist" aria-label="AI 资源">
+      <button type="button" class="res-tab" role="tab" id="res-tab-agent"
+              aria-controls="res-pane-agent" aria-selected="false" tabindex="-1"
+              >专家</button>
+      <button type="button" class="res-tab" role="tab" id="res-tab-skill"
+              aria-controls="res-pane-skill" aria-selected="true"
+              >技能</button>
+      <button type="button" class="res-tab" role="tab" id="res-tab-mcp"
+              aria-controls="res-pane-mcp" aria-selected="false" tabindex="-1"
+              >MCP</button>
+    </div>
+
+    <!-- Agent 页签：本批只落占位。★ 文案只声明「真正缺的东西」，不得写成会被相邻 Skill 页签
+         （fe-m13 注入的专家/技能清单）当场证伪的「整体未交付」式表述（同屏自相矛盾）。 -->
+    <div id="res-pane-agent" class="res-pane hidden" role="tabpanel"
+         aria-labelledby="res-tab-agent" tabindex="0">
+      <div class="ai-lib-tip">本页签的独立 Agent 管理（<code>tools:</code> 工具白名单编辑、删除、导入专家包）属 v2.11 R-B3 剩余部分——依赖 <code>ai:agents:delete</code> / <code>ai:agents:import</code> 通道（方案审查报告 G3 标记「通道缺失」），本批未交付。现有专家管理暂在 Skill 页签内提供。</div>
+    </div>
+
+    <!-- Skill 页签：本批只落占位（既有「技能库」弹窗能力迁入，属 v2.11 R-B3 剩余部分）；内容由 renderer.js 注入并替换下方占位文案 -->
+    <div id="res-pane-skill" class="res-pane" role="tabpanel"
+         aria-labelledby="res-tab-skill" tabindex="0">
+      <div class="ai-lib-tip">技能库（专家 / 技能）内容的迁入改造属 v2.11 R-B3 剩余部分，本批 M1.3 未交付。</div>
+    </div>
+
+    <!-- MCP 页签：本批交付（块Ⅰ 服务端 = 实现 · step① / 块Ⅱ 外部服务器 = 占位 · step②）
+         ★ 接线归后续里程碑（IPC ai:mcp:server:get / set / ensureShim / copyConfig，见 ④ §6.3）。
+         ★ 复用既有面板语言与类名：.ai-lib-group / .ai-lib-tip / .ai-lib-item /
+           .ai-lib-chk / .ai-lib-badge / .ai-lib-toolbar；仅新增 MCP 专属 .mcp-* 修饰类。
+         ★ 状态：本骨架按「收敛样例」（exposed 关 / allowAppend 关）渲染，用于展示两处必需样式
+           ——「停用态中性色（不表坏）」与「门控态 .is-gated」；运行期真实值由 ai:mcp:server:get 注入。 -->
+    <div id="res-pane-mcp" class="res-pane hidden" role="tabpanel"
+         aria-labelledby="res-tab-mcp" tabindex="0">
+
+    <!-- ===== 块Ⅰ · 服务端参数与开关（本期实现 · step①） ===== -->
+    <div id="mcp-sec-server" class="ai-lib-group">服务端（Glean 作为 MCP Server）</div>
+    <div class="ai-lib-tip">本机 AI 工具可通过此 server 读取你的笔记；<code>append_diary</code> 会追加日记，不会覆盖。</div>
+
+    <!-- ① exposed 总闸：关闭即拒服务（④ §6.1.1，fail-closed）。停用态中性 --text-dim、不表坏；
+         文案写实（说明「拒绝外部连接」，不要误表述为端口的开关）。on/off 两段文案并存，
+         接线时按状态切 hidden 并同步 aria-describedby。 -->
+    <div class="mcp-row">
+      <div class="mcp-row-main">
+        <div class="mcp-row-title">对外暴露服务</div>
+        <div class="mcp-row-hint hidden" id="mcp-exposed-on">已开启：外部 MCP 客户端可经 glean-mcp.cmd 连接。</div>
+        <div class="mcp-row-hint" id="mcp-exposed-off">已关闭：Glean 将拒绝来自外部 MCP 客户端的连接。</div>
+      </div>
+      <button type="button" id="mcp-exposed" class="mcp-switch" role="switch"
+              aria-checked="false" aria-describedby="mcp-exposed-off"
+              title="总闸：关闭后 --glean-mcp 无头分支拒绝服务">
+        <span class="mcp-switch-knob" aria-hidden="true"></span>
+      </button>
+    </div>
+
+    <!-- ② autoShim：仅控制是否自动生成 / 刷新 shim；已存在的 shim 不主动删除（④ §6.1.1） -->
+    <div class="mcp-row">
+      <div class="mcp-row-main">
+        <div class="mcp-row-title">自动生成 / 刷新 shim</div>
+        <div class="mcp-row-hint" id="mcp-auto-shim-hint">仅控制是否自动生成 / 刷新 glean-mcp.cmd；已存在的 shim 不主动删除。</div>
+      </div>
+      <button type="button" id="mcp-auto-shim" class="mcp-switch" role="switch"
+              aria-checked="true" aria-describedby="mcp-auto-shim-hint">
+        <span class="mcp-switch-knob" aria-hidden="true"></span>
+      </button>
+    </div>
+
+    <!-- ③ 只读参数（可复制）：传输方式 / 协议版本 / shim 路径（含 [复制]）/ 无头参数 -->
+    <div class="ai-lib-item">
+      <div class="mcp-kv"><span class="mcp-kv-k">传输方式</span><span class="mcp-kv-v">stdio</span></div>
+      <div class="mcp-kv"><span class="mcp-kv-k">协议版本</span><span class="mcp-kv-v">2024-11-05</span></div>
+      <div class="mcp-kv">
+        <span class="mcp-kv-k">shim 路径</span>
+        <span class="mcp-kv-v" id="mcp-shim-path" title="glean-mcp.cmd">glean-mcp.cmd</span>
+        <button type="button" id="mcp-copy-shim" class="mcp-copy" title="复制 shim 路径">复制</button>
+      </div>
+      <div class="mcp-kv"><span class="mcp-kv-k">无头参数</span><span class="mcp-kv-v">--glean-mcp</span></div>
+    </div>
+
+    <!-- ④ 暴露工具清单：checkbox 可裁剪（绑 toolAllow）
+         ★ 契约 C5 已回签：因后端支持裁剪，UI **必须**为可勾选，不采用只读列表（④ §6.1 / §6.4）。
+         每行带风险徽标，语言复用 §C3：read=「只读」(--text-dim) / write=「追加日记」(--warning)。 -->
+    <div id="mcp-sec-tools" class="ai-lib-group">暴露的工具</div>
+    <div class="ai-lib-item">
+      <label class="ai-lib-chk mcp-tool-row"><input type="checkbox" data-mcp-tool="list_docs" checked /><span class="mcp-tool-name">list_docs</span><span class="ai-lib-badge read">只读</span></label>
+      <label class="ai-lib-chk mcp-tool-row"><input type="checkbox" data-mcp-tool="search_notes" checked /><span class="mcp-tool-name">search_notes</span><span class="ai-lib-badge read">只读</span></label>
+      <label class="ai-lib-chk mcp-tool-row"><input type="checkbox" data-mcp-tool="read_note" checked /><span class="mcp-tool-name">read_note</span><span class="ai-lib-badge read">只读</span></label>
+      <label class="ai-lib-chk mcp-tool-row"><input type="checkbox" data-mcp-tool="recent_notes" checked /><span class="mcp-tool-name">recent_notes</span><span class="ai-lib-badge read">只读</span></label>
+      <label class="ai-lib-chk mcp-tool-row"><input type="checkbox" data-mcp-tool="list_diary" checked /><span class="mcp-tool-name">list_diary</span><span class="ai-lib-badge read">只读</span></label>
+      <!-- 第 6 行 = 唯一写入口 append_diary：带 .is-gated 门控视觉钩子（allowAppend 关闭时由接线切换） -->
+      <label class="ai-lib-chk mcp-tool-row is-gated"><input type="checkbox" data-mcp-tool="append_diary" checked /><span class="mcp-tool-name">append_diary</span><span class="ai-lib-badge">追加日记</span></label>
+      <!-- v3.86.0 第 7 行 = 写工具第二只 append_section（需求池 #3 补充候选收尾）：同挂 allowAppend 总闸 -->
+      <label class="ai-lib-chk mcp-tool-row is-gated"><input type="checkbox" data-mcp-tool="append_section" checked /><span class="mcp-tool-name">append_section</span><span class="ai-lib-badge">小节追加</span></label>
+    </div>
+
+    <!-- ⑤ allowAppend 独立总闸（v3.86.0 起管两只写工具：append_diary / append_section） -->
+    <div class="mcp-row">
+      <div class="mcp-row-main">
+        <div class="mcp-row-title">允许写入（append_diary / append_section）</div>
+        <div class="mcp-row-hint" id="mcp-allow-append-hint">总闸：关闭后 tools/list 不再返回 append_diary 与 append_section（上表第 6、7 行随之门控）。</div>
+      </div>
+      <button type="button" id="mcp-allow-append" class="mcp-switch" role="switch"
+              aria-checked="false" aria-describedby="mcp-allow-append-hint">
+        <span class="mcp-switch-knob" aria-hidden="true"></span>
+      </button>
+    </div>
+
+    <!-- ⑥ 绑定库信息：名称 + 路径；★ 必须显式标注这是「启动时」绑定的库（④ §6.2 libraryBinding） -->
+    <div class="ai-lib-item">
+      <div class="mcp-row-title">绑定库<span class="mcp-bind-flag">启动时</span></div>
+      <div class="mcp-kv"><span class="mcp-kv-k">名称</span><span class="mcp-kv-v" id="mcp-lib-name">—</span></div>
+      <div class="mcp-kv"><span class="mcp-kv-k">路径</span><span class="mcp-kv-v" id="mcp-lib-path">—</span></div>
+      <div class="ai-lib-tip">这是 server「启动时」绑定的库，可能与当前界面选中的库不同。</div>
+      <!-- ⑥b 无活动库等告警（④ §6.2 libraryBinding.warning；bound===false 时显示）——留空钩子，接线填充后去 hidden -->
+      <div class="mcp-lib-warning hidden" id="mcp-lib-warning"></div>
+    </div>
+
+    <!-- ⑦ 操作：生成配置 / 自检
+         · [生成配置] 走 M1.2 已交付的 copyConfig → 可用。
+         · [自检] 依赖 ai:mcp:server:probe，该通道归属 M1.4（可选，§8.1），本轮未交付
+           → 按 §D2 惯例「依赖待建通道 → 置灰 + tooltip『本轮未开放』」处理，
+             不留「看似可点、点了没反应」的空按钮（UX 缺陷）。
+           保留 id 供 M1.4 接线时去 disabled 即可。 -->
+    <div class="ai-lib-toolbar">
+      <button type="button" id="mcp-gen-config" title="生成外部客户端配置片段（Claude Desktop / 通用）">生成配置</button>
+      <span class="tip-hold" title="依赖待建通道（ai:mcp:server:probe，M1.4），本轮未开放"><button type="button" id="mcp-probe" disabled>自检</button></span>
+    </div>
+
+    <!-- ===== 块Ⅱ · 外部 MCP 服务器（本期占位 · step②） =====
+         整块灰置；不渲染任何连接行（避免「永远空的清单」）；全部控件 disabled + tooltip「下期开放」。
+         ⚠ disabled 元素不触发自定义 tooltip（renderer.js 跳过 t.disabled）→ 用 .tip-hold 外层承载 title。 -->
+    <div id="mcp-sec-client" class="ai-lib-group">外部 MCP 服务器</div>
+    <div class="mcp-off-zone" aria-disabled="true">
+      <div class="ai-lib-tip">外部 MCP 客户端连接管理将在后续版本开放（step②）。</div>
+      <div class="ai-lib-toolbar">
+        <span class="tip-hold" title="下期开放"><button type="button" disabled>测试连接</button></span>
+        <span class="tip-hold" title="下期开放"><button type="button" disabled>编辑</button></span>
+        <span class="tip-hold" title="下期开放"><button type="button" disabled>删除</button></span>
+        <span class="tip-hold" title="下期开放"><button type="button" disabled>+ 新建连接</button></span>
+      </div>
+    </div>
+  </div>
+  </div><!-- /#res-panel -->
+  <!-- v2.7 R2：编辑器 AI 侧边对话框（OpenAI 兼容自定义接入；请求走主进程代理，key 不进渲染层） -->
+  <div id="ctx-menu" class="ctx-menu hidden"></div>
+  <!-- v3.0 批 6c（REQ-2211 / §5.6）：卡片速查浮层 —— ② 不打断正文。
+       ★ 挂在 body 级（不放进 #sidebar）：浮层要相对**视口**定位（position:fixed），
+         放进侧栏会被 overflow 裁掉。显隐唯一真源 = showCardPeek / hideCardPeek（同步改 classList，
+         刻意不走 closeFloat —— 同 #doc-peek 的处置口径，规避其重入缺陷）。内容由 renderCardPeek 填。 -->
+  <div id="card-peek" class="card-peek hidden"></div>
+  <!-- v2.5 R1：顶栏次级控件收纳菜单 -->
+  <div id="more-menu" class="ctx-menu hidden"></div>
+  <div id="tooltip" class="tooltip" role="tooltip" hidden></div>
+  <!-- ============================================================
+       v2.18 M9（V18-10 路线 B）：应用内悬浮球（#bubble）
+       ★ 命名刻意**不复用 `fab` 词干**（总规划 §2 M9 判据④）：旧 #fab 整族于 v2.16 M5-a 退役，
+         其反向钉由 _check_v27.js / _check_v216_cmdpalette.js / _check_v216_rail.js / _check_asar* 多处把守
+         （断言「源码零 `fab*` 标识符」）—— 本批继续满足，故新族一律用 `bubble*`。
+       ★ 结构：球体 #bubble-ball（常驻钮）+ 动作环 #bubble-ring（滑入 / 点击展开）。
+         动作清单**不是第二套动作表**：环内容由 renderer.js 的 BUBBLE_CAPS 只列 id，
+         label / run / hint 一律运行期从现役 CMD_ITEMS 解析（单一真源；与 Ctrl+K 命令面板同源）。
+       ★ 显隐唯一真源 = renderer.js 的 showBubbleRing / hideBubbleRing（**同步**改 classList，无状态机）；
+         刻意**不走 closeFloat** —— 规避其已知「重入 + gen 校验 → 元素永久卡可见」缺陷
+         （同 #doc-peek / #rail-lib-peek 的处置口径）。
+       ★ 本体显隐 = applyBubble()（settings.bubbleOn，默认 true）；位置真源 = settings.bubblePos
+         （null = 默认右下角；拖拽结束写盘一次）。
+       ★ 色彩全走既有 token（零字面色值）；符号用纯文本字符（同 RAIL_TABS 的 glyph 口径，不用 emoji）。
+       ============================================================ -->
+  <div id="bubble" class="bubble">
+    <!-- 球体用真 <button>（语义标签红线：有语义标签就不得用 div 承接点击）；拖拽走 pointer 事件 -->
+    <button type="button" id="bubble-ball" class="bubble-ball"
+            aria-label="快捷动作（可拖动移动位置）" aria-haspopup="true" aria-expanded="false"
+            title="快捷动作 · 拖动可移动位置">&#10022;</button>
+    <!-- 动作环容器：340×340 **以球心为中心**（left/top 50% + 负 margin 半个边长），
+         整圈覆盖方位自适应的扇形；条目按 --a(角度) / --r(半径，CSS 侧) 绕球心排布 -->
+    <div id="bubble-ring" class="bubble-ring" role="toolbar" aria-label="快捷动作"></div>
+    <!-- v3.1 批次二 REQ #9：悬浮球「就地查询」抽屉
+         ★ 用户原话：「悬浮球的查询，点击后居然还是去原来的地方去查询，这样体验不好」。
+         ★ 结构 = 一个输入框 + 一块结果区，都贴在球体旁边（扇向反方向），**不跳侧栏**。
+         ★ 结果区用 role=log：查询结果陆续落地时读屏软件能announce（不是纯视觉装饰）。
+         ★ 默认 .hidden；显隐真源 = renderer.js 的 bubbleQueryOpen / bubbleQueryClose，
+           与动作环同一套「同步改 classList、不走 closeFloat」口径。 -->
+    <div id="bubble-ask" class="bubble-ask hidden" role="dialog" aria-label="就地查询">
+      <div class="bubble-ask-row">
+        <input type="text" id="bubble-ask-input" class="bubble-ask-input"
+               placeholder="在当前文档里查…" aria-label="查询关键词" autocomplete="off">
+        <button type="button" id="bubble-ask-go" class="bubble-ask-go" title="查询（Enter）">查</button>
+        <button type="button" id="bubble-ask-close" class="bubble-ask-close" title="关闭（Esc）" aria-label="关闭">×</button>
+      </div>
+      <div id="bubble-ask-out" class="bubble-ask-out" role="log" aria-live="polite"></div>
+      <div class="bubble-ask-foot">
+        <button type="button" id="bubble-ask-elsewhere" class="bubble-ask-link hidden">在侧栏搜索全部文档</button>
+      </div>
+    </div>
+  </div>
+  <!-- v3.78.0：RAG 私有知识库问答面板（悬浮球「RAG 问答」项打开；显隐真源 = renderer.js
+       ragChatOpen / ragChatClose，与 bubble-ask 同一套「同步改 classList、不走 closeFloat」口径）。
+       后端协议见《智能客服 Widget 接入文档》：POST {apiBase}/api/widget/chat SSE 流式；
+       传输走主进程 rag/ 模块（rag:chat / rag:abort / rag:stream），渲染层零外联（CSP 不动）。
+       kbId 按库绑定：settings.ragKbMap[activeLibId]，切库后发送时自动取当前库的绑定值。 -->
+  <div id="rag-chat" class="rag-chat hidden" role="dialog" aria-label="RAG 知识库问答">
+    <div class="rag-head">
+      <span class="rag-title">问库 · RAG</span>
+      <span id="rag-lib-badge" class="rag-lib-badge" title="当前库绑定的知识库（kbId），点⚙可改">未绑定库</span>
+      <span class="rag-flex"></span>
+      <button type="button" id="rag-cfg-btn" class="rag-cfg-btn" title="配置后端地址 / 本库知识库绑定" aria-label="配置">⚙</button>
+      <button type="button" id="rag-close" class="rag-close" title="关闭（Esc）" aria-label="关闭">×</button>
+    </div>
+    <div id="rag-cfg" class="rag-cfg hidden">
+      <label class="rag-cfg-row">后端地址
+        <input type="text" id="rag-api-base" placeholder="http://localhost:8000" autocomplete="off">
+      </label>
+      <label class="rag-cfg-row">本库 kbId
+        <input type="text" id="rag-kb-id" placeholder="留空 = 查全部启用知识库" autocomplete="off">
+      </label>
+      <div class="rag-cfg-hint">按库绑定：切换库后自动用该库绑定的 kbId 检索（知识库 ID 见 RAG 平台「文档管理」）。</div>
+    </div>
+    <div id="rag-msgs" class="rag-msgs" role="log" aria-live="polite"></div>
+    <div class="rag-input-row">
+      <textarea id="rag-input" class="rag-input" rows="2" placeholder="就当前库的资料提问…（Enter 发送 / Shift+Enter 换行）"></textarea>
+      <button type="button" id="rag-send" class="rag-send" title="发送（Enter）">问</button>
+    </div>
+  </div>
+  <!-- v2.7 R4：粒子动效层（全屏单 canvas，pointer-events:none，z-index 压在浮层之下） -->
+  <canvas id="fx-layer" aria-hidden="true"></canvas>
+  <div id="toast" class="toast-stack"></div>
+
+  <!-- v2.4 C1–C3 界面收纳：边缘热区（仅对应区域收起时出现） -->
+  <div id="sidebar-hotzone" class="edge-hotzone" title="展开侧边栏（Ctrl+\）"></div>
+  <div id="topbar-hotzone" class="edge-hotzone" title="展开顶部工具栏（Ctrl+Shift+\）"></div>
+
+  <!-- ============================================================
+       v3.20.0 移动端重设计（方案 A · 底部导航）：#mobile-tabbar
+       ★ 桌面端 display:none（styles.css 默认规则），仅在移动断点
+         @media (max-width:820px) 内出现（styles.css 末尾移动段）。
+       ★ 四页签与既有真源的映射（零新状态机，全部复用）：
+           文库 → settings.sideTab='doclist'（列表视图，手机上比目录树好按）走 onRailTabClick 全套副作用；
+           阅读 → 纯显隐（body.m-tab-read），无档位副作用；
+           待办 → settings.sideTab='todo' 走 onRailTabClick；
+           AI   → setAiPaneState('expanded')（AI 一等栏三态真源）。
+       ★ 显隐唯一真源 = renderer.js paintMobileTab()（body.m-tab-* 四类互斥 + .on 高亮）。
+       ★ 空容器串：文案写死四项（文库/阅读/待办/AI 是布局契约不是数据），图标走 iconSvg 同源。
+       ★ 门禁：_check_v3200_mobile_layout.js（tabbar 存在 / 桌面隐藏 / 四页签映射 / 断点规则）。
+       ============================================================ -->
+  <nav id="mobile-tabbar" role="tablist" aria-label="移动端主导航">
+    <button type="button" data-mtab="lib" aria-label="文库"><span class="mt-ico" data-micon="doclist"></span><span class="mt-txt">文库</span></button>
+    <button type="button" data-mtab="read" aria-label="阅读"><span class="mt-ico" data-micon="book-open"></span><span class="mt-txt">阅读</span></button>
+    <button type="button" data-mtab="todo" aria-label="待办"><span class="mt-ico" data-micon="check-box"></span><span class="mt-txt">待办</span></button>
+    <button type="button" data-mtab="ai" aria-label="AI 助手"><span class="mt-ico" data-micon="spark"></span><span class="mt-txt">AI</span></button>
+  </nav>
+
+  <!-- 无干扰模式：顶部 24px 热区 + 精简浮条（z-index 22，02 §3.2.3） -->
+  <div id="zen-hotzone" class="hidden"></div>
+  <div id="zen-bar" class="hidden">
+    <!-- V3.6 R5：阅读态红绿灯随浮现条出现（顶栏折叠时唯一关窗入口；macOS 全屏应用同构动线） -->
+    <div class="win-controls" id="win-controls-zen">
+      <button type="button" class="tl tl-close" title="关闭" aria-label="关闭"></button>
+      <button type="button" class="tl tl-min" title="最小化" aria-label="最小化"></button>
+      <button type="button" class="tl tl-max" title="最大化或还原" aria-label="最大化或还原"></button>
+    </div>
+    <span id="zen-title"></span>
+    <span id="zen-dirty" class="hidden">● 未保存</span>
+    <span class="flex-sp"></span>
+    <button id="zen-prev" title="上一篇">‹ 上一篇</button>
+    <button id="zen-next" title="下一篇">下一篇 ›</button>
+    <button id="zen-save" class="primary" title="保存（Ctrl+S）">保存</button>
+    <!-- v2.16 M4-1b1：阅读态零 chrome 下顶栏整条 visibility:hidden → #mode-seg 鼠标不可达，
+         故在浮现条补「切回编辑态」出口（与 #mode-seg 同路径 requestMode('edit')，带 modeInFlight 互斥） -->
+    <button id="zen-edit" class="hidden" title="切到编辑模式（Ctrl+E）">编辑</button>
+    <button id="zen-exit" title="退出无干扰模式（Esc / 再按 Ctrl+Shift+Z）">退出</button>
+  </div>
+
+  <div id="modal-mask" class="modal-mask hidden">
+    <div class="modal" id="modal-box">
+      <div class="modal-title" id="modal-title"></div>
+      <div class="modal-message" id="modal-message"></div>
+      <div class="modal-body" id="modal-body"></div>
+      <input id="modal-input" type="text" class="hidden" />
+      <div class="modal-actions">
+        <button id="modal-cancel">取消</button>
+        <button id="modal-ok" class="primary">确定</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- markmap 本地库（v2.4 F2 脑图）：顺序固定 d3 → view → lib，均挂 window.markmap / window.d3 -->
+  <script src="lib/markmap/d3.min.js"></script>
+  <script src="lib/markmap/markmap-view.js"></script>
+  <script src="lib/markmap/markmap-lib.js"></script>
+  <!-- v2.9 P3（UI 规范块 E §E8）：ECharts 本地随包，禁 CDN（CSP default-src 'self' 也不允许外部脚本）。
+       引入方式与上面 lib/markmap 下各文件完全一致：普通 <script> + 全局 echarts，不引入打包器。
+       ★ 规范 §E8 原定「按需构建 echarts.custom.min.js ≈380–460KB」，但本工程**无打包器**
+         （package.json 无 esbuild/rollup/vite，scripts 里也没有构建步骤），按需构建产物无法生成；
+         故取 npm 包完整 dist/echarts.min.js（≈1.07MB min / gzip ≈330KB）随包，功能全集。
+         体积代价已上报主理人（经验回写：无 bundler 时 §E8 的 380–460KB 不可达）。
+       ★ 必须在 renderer.js 之前加载（renderOverview 依赖全局 echarts 已就绪）。 -->
+  <script src="lib/echarts/echarts.min.js"></script>
+  <!-- ===== v2.12 编辑器内核：CodeMirror 5（单文件 UMD 随包，禁 CDN）=====
+       与上面 lib/markmap 与 lib/echarts 下各文件完全同款引入方式：普通 <script> + 全局 CodeMirror，不引入打包器。
+       ★ 全部必须在 renderer.js 之前（renderer.js 的 initCodeMirror() 依赖全局 CodeMirror 已就绪）。
+       ★ 三个 mode 文件是 markdown 高亮的运行时依赖：xml（markdown 内建 text/html = htmlMode）
+         + javascript（```javascript 围栏块）+ markdown 本体；缺 xml 则 markdown 模式降级为纯文本。
+       ★ addon 只取**运行时真正被 option 打开的 3 个**（各自有对应的构造参数，不是「备着」）：
+         closebrackets（autoCloseBrackets:true）/ matchbrackets（matchBrackets:true）
+         / placeholder（placeholder:'在此撰写 Markdown…'）。
+       ★ 已剔除未接线文件（避免白占体积 + 让 build.files 白名单与审查起噪）：addon 下的 search 与 dialog
+         两组（查找条自带 DOM，只借 CM 的 markText / posFromIndex 等装饰定位 API，未调 getSearchCursor
+         与 openDialog；dialog 仅 CM 自带搜索面板依赖，本应用不使用）。 -->
+  <script src="lib/codemirror/lib/codemirror.js"></script>
+  <script src="lib/codemirror/addon/edit/closebrackets.js"></script>
+  <script src="lib/codemirror/addon/edit/matchbrackets.js"></script>
+  <script src="lib/codemirror/addon/display/placeholder.js"></script>
+  <script src="lib/codemirror/mode/xml/xml.js"></script>
+  <script src="lib/codemirror/mode/javascript/javascript.js"></script>
+  <script src="lib/codemirror/mode/markdown/markdown.js"></script>
+  <!-- v3.1（REQ #7 WYSIWYG）：turndown HTML→md（UMD 全局 TurndownService，26KB 单文件随包）。
+       只在「WYSIWYG 编辑档保存」时用：contenteditable DOM → md 源码。加载失败不炸启动
+       （renderer 侧 typeof 检查，缺失时 WYSIWYG 档保存走降级提示）。纯本地 script，CSP 'self' 允许。 -->
+  <script src="lib/turndown/turndown.js"></script>
+  <!-- v2.19.1：图标集须先于 renderer.js 加载（renderer 的 renderBubbleRing / renderActivityRail
+       在渲染时就调全局 iconSvg()；顺序反了 → 图标全缺、只剩兜底空壳。纯本地 script，CSP 'self' 允许；
+       图标一律内联 <svg> 元素，不走 <img src>、不走 CDN、不引图标字体）。 -->
+  <script src="icons.js"></script>
+  <!-- v3.1（REQ #7）：WYSIWYG「预览即编辑」模块（挂 window.WYSIWYG；须先于 renderer.js ——
+       renderer 初始化时即读 WYSIWYG.available() 决定编辑档行为）。 -->
+  <script src="wysiwyg.js"></script>
+  <!-- v3.2（REQ #12）：脑图编辑纯逻辑核（挂 window.MindmapEdit；须先于 renderer.js ——
+       renderer 的脑图编辑段全走它：行索引 / 建树 / 节点绑定 / 行级补丁 / 缩进与换序。
+       单独成文件是为了能被门禁**真跑变异体**（node 里 require，不依赖 window）。 -->
+  <script src="mindmap-edit.js"></script>
+  <!-- v3.9.9（P1-2 Phase2）：问整库·带引用的本地检索核（挂 window.GleanQaCite；须先于 renderer.js）。
+       与 CLI `glean ask` 共用同一份纯函数 —— 同一把尺子量相关度，且能被门禁 node 里 require 真跑。 -->
+  <script src="qa-cite.js"></script>
+  <!-- v3.12.1（P2-3）：飞花令·摘抄接龙的纯函数核（挂 window.GleanFeihua；须先于 renderer.js）。
+       与 CLI `glean feihua` 共用同一份纯函数 —— 题库 = 你自己的摘抄库，同输入同序列可门禁真跑。 -->
+  <script src="feihua.js"></script>
+  <script src="renderer.js"></script>
+</body>
+</html>

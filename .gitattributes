@@ -1,0 +1,26 @@
+# 统一换行处理：文本一律 LF（含检出）、Windows 批处理保留 CRLF
+#
+# ★ 2026-10-08 修订：`* text=auto`（无 eol）在 Windows 检出为 CRLF、在 macOS 检出为 LF，
+#   同一份文档在不同机器上 md5 天然不同。而本项目的交付验收依赖「文档指纹（md5）锚定」，
+#   该差异会让所有指纹校验静默失效（本轮实测：v2.13 四稿 md5 在工作区全部对不上，
+#   而仓库内 blob 与签发指纹完全一致）——一度被误判为「文档被人改过」。
+#   故文本统一 eol=lf：跨平台一致，核验 md5 时无需再关心 autocrlf 与操作系统。
+#   详见 docs/v2.13 审查报告（设计与方案）.md §13「指纹计算口径（必读）」。
+* text=auto eol=lf
+*.sh text eol=lf
+*.py text eol=lf
+
+# Windows 批处理必须 CRLF（cmd.exe 对 LF 容错差）——更具体规则覆盖上面的 `*`
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+# 二进制资产
+*.woff2 binary
+*.otf binary
+*.png binary
+*.ico binary
+*.icns binary
+*.jpg binary
+*.gif binary
+*.zip binary
+*.asar binary

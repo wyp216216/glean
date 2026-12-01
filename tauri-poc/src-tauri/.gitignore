@@ -1,0 +1,8 @@
+# Rust
+/target
+/gen
+Cargo.lock
+
+# Tauri 生成
+/src-tauri/target
+/src-tauri/gen

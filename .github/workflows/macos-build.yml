@@ -1,0 +1,107 @@
+# 拾穗 Glean —— macOS 云构建（GitHub Actions）
+#
+# 为什么在 GitHub 上构建：Tauri 无法在 Windows 交叉编译 macOS 包（.app/.dmg 只能在
+# macOS 环境出），GitHub 提供 macOS runner（私有仓库按 10 倍计费，一次构建约 15~25 分钟
+# ≈ 消耗 150~250 分钟额度）。
+#
+# 用法：
+#   ① 手动触发：GitHub 仓库页 → Actions → "macOS 云构建" → Run workflow
+#   ② 打标签触发：git tag mac-v3.14.4 && git push origin mac-v3.14.4
+# 产物：Actions 运行页底部 Artifacts 下载
+#   - Glean-macOS.dmg —— 安装镜像（universal：Apple Silicon + Intel 双架构）
+#   - Glean-macOS-app.zip —— 免安装版（解压即用）
+#
+# 签名：ad-hoc（APPLE_SIGNING_IDENTITY=-）。arm64 上未签名二进制无法启动，所以必须签；
+#       但不是 Apple 公证证书 → 首次打开若提示"无法验证开发者"，终端执行：
+#       xattr -cr /Applications/Glean.app            （或右键 → 打开）
+#
+# 包管理：pnpm（根 lockfileVersion 9.0）。根 node_modules 只作为 copy-frontend.js 的
+#        katex / marked / highlight.js 来源，用 --ignore-scripts 跳过 electron/sharp 的
+#        原生下载与编译（mac 构建链一点都用不到，能省 3~5 分钟）。
+
+name: macOS 云构建
+
+on:
+  workflow_dispatch: # 手动触发
+  push:
+    tags:
+      - 'mac-v*' # 打 mac-v* 标签自动触发
+
+jobs:
+  build-macos:
+    runs-on: macos-14 # Apple Silicon runner
+    timeout-minutes: 45
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - name: 安装 Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            tauri-poc/pnpm-lock.yaml
+
+      - name: 安装 Rust（双架构 target）
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Rust 编译缓存
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: tauri-poc/src-tauri
+
+      - name: 环境自检
+        run: |
+          set -e
+          echo "node $(node -v) / pnpm $(pnpm -v) / $(rustc -vV | head -1)"
+          echo "xcode: $(xcodebuild -version | head -1)"
+
+      # 根依赖只为 copy-frontend.js 取 katex/marked/highlight.js 的 JS 源，
+      # 不需要 electron 二进制与 sharp 原生编译。
+      - name: 安装根依赖（跳过原生脚本）
+        run: pnpm install --ignore-scripts --no-frozen-lockfile
+
+      - name: 拼装前端 bundle（与 Windows 出包同一构建期脚本）
+        run: node tauri-poc/copy-frontend.js
+
+      - name: 安装 Tauri CLI
+        working-directory: tauri-poc
+        run: pnpm install --ignore-scripts --no-frozen-lockfile
+
+      # bundle 目标用 CLI 覆盖为 app+dmg，不改 tauri.conf.json（那边 targets 钉的是 nsis，
+      # 由门禁逐字钉死，Windows 出包链不受影响）。
+      # APPLE_SIGNING_IDENTITY=- → ad-hoc 签名，保证 arm64 能启动（未签名二进制在
+      # Apple Silicon 上会被内核直接拒绝执行）。
+      - name: 构建 universal .app / .dmg
+        working-directory: tauri-poc
+        env:
+          APPLE_SIGNING_IDENTITY: '-'
+        run: pnpm tauri build --target universal-apple-darwin --bundles app,dmg
+
+      - name: 收集产物
+        run: |
+          set -e
+          mkdir -p dist-mac
+          ls -la tauri-poc/src-tauri/target/universal-apple-darwin/release/bundle/dmg/
+          cp tauri-poc/src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg dist-mac/Glean-macOS.dmg
+          cd tauri-poc/src-tauri/target/universal-apple-darwin/release/bundle/macos
+          zip -r -q "$GITHUB_WORKSPACE/dist-mac/Glean-macOS-app.zip" Glean.app
+          cd "$GITHUB_WORKSPACE/dist-mac"
+          shasum -a 256 * | tee SHA256SUMS.txt
+          ls -lh
+
+      - name: 上传 Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Glean-macOS
+          path: dist-mac/
+          retention-days: 30

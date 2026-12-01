@@ -1,0 +1,147 @@
+// Prisma schema —— 拾穗 Glean 云端同步后台
+//
+// 口径：
+//  · 云端只存**原样文件**（md / txt / json / 图片），不做私有格式；DB 只做索引与账号。
+//  · SQLite 起步（本机零安装），切 MySQL 只改 provider + 重新 db:push（字段类型均已按跨库安全选型）。
+//  · SQLite 无 enum：状态位一律 String + 服务层 zod 枚举校验（不靠库约束，靠边界校验）。
+//  · 所有归属关系挂 ownerId / userId，越权访问在服务层按「不存在」处理（不泄露资源是否存在）。
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String    @id @default(cuid())
+  email        String    @unique
+  passwordHash String
+  displayName  String
+  role         String    @default("member") // owner | admin | member
+  status       String    @default("active") // active | disabled
+  createdAt    DateTime  @default(now())
+  lastLoginAt  DateTime?
+  failedLogins Int       @default(0)
+
+  libraries     Library[]
+  devices       Device[]
+  refreshTokens RefreshToken[]
+  logs          SyncLog[]
+  captures      Capture[]
+}
+
+model Library {
+  id        String   @id @default(cuid())
+  ownerId   String
+  name      String
+  rootLabel String   @default("main")
+  // 库级版本号：任何文档写入 / 删除 +1，客户端按 since=version 拉增量
+  version   Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  owner     User       @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  documents Document[]
+  logs      SyncLog[]
+  captures  Capture[]
+
+  @@unique([ownerId, name])
+  @@index([ownerId])
+}
+
+model Document {
+  id          String    @id @default(cuid())
+  libraryId   String
+  relPath     String
+  title       String
+  docKind     String    @default("md") // md | txt | json | binary
+  contentHash String
+  size        Int
+  mtimeMs     BigInt
+  // 相对 storage 根的原样文件路径（= libraryId/relPath），下载直接读盘
+  storageKey  String
+  version     Int       @default(1)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  deletedAt   DateTime?
+
+  library Library @relation(fields: [libraryId], references: [id], onDelete: Cascade)
+
+  @@unique([libraryId, relPath])
+  @@index([libraryId, updatedAt])
+}
+
+model Device {
+  id         String    @id @default(cuid())
+  userId     String
+  name       String
+  platform   String    @default("pc") // pc | android | web
+  // 设备令牌（给移动端等不方便走 cookie 的客户端）：只存 hash，明文只在签发时返回一次
+  tokenHash  String?
+  lastSeenAt DateTime?
+  createdAt  DateTime  @default(now())
+  revokedAt  DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model RefreshToken {
+  id        String    @id @default(cuid())
+  userId    String
+  // 只存 hash（sha256），泄库不等于可登录
+  tokenHash String    @unique
+  expiresAt DateTime
+  createdAt DateTime  @default(now())
+  revokedAt DateTime?
+  ip        String?
+  userAgent String?
+  // 归属设备：吊销设备时连同它的会话一起失效
+  deviceId  String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+  @@index([deviceId])
+}
+
+model SyncLog {
+  id        String   @id @default(cuid())
+  userId    String
+  libraryId String?
+  action    String // login | logout | register | upload | download | list | delete | device_revoke | capture
+  relPath   String?
+  ok        Boolean  @default(true)
+  bytes     Int?
+  message   String?
+  ip        String?
+  createdAt DateTime @default(now())
+
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  library Library? @relation(fields: [libraryId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([libraryId, createdAt])
+}
+
+model Capture {
+  id        String    @id @default(cuid())
+  userId    String
+  libraryId String
+  // 移动端捕捉 = 纯文本片段，落暂存区等 PC 拉取合并（移动端永不直接改真源）
+  text      String
+  source    String?
+  status    String    @default("pending") // pending | merged | discarded
+  createdAt DateTime  @default(now())
+  mergedAt  DateTime?
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  library Library @relation(fields: [libraryId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+  @@index([libraryId, status])
+}

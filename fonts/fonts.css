@@ -1,0 +1,48 @@
+/* ============================================================
+   fonts/fonts.css —— 字体随包分发（摘抄集 v1.5.0 · 需求①）
+   三个字体族全部 SIL OFL 1.1，许可文本见 fonts/LICENSE/：
+     - 思源黑体 CN VF（Source Han Sans CN VF，adobe-fonts/source-han-sans 2.005R）
+     - 思源宋体 CN（Source Han Serif CN，adobe-fonts/source-han-serif 2.003R）
+       ※ 按规格书 §2.1 降级阶梯②：VF 体积超预算，降为静态 Regular 单文件
+         （family 名不带 VF，与实际字形一致）；标题字重回落界面族
+         （--font-head 由 renderer.js 解析）
+     - 霞鹜文楷 GB Screen（LXGWWenKaiGBScreen v1.522，lxgw/LxgwWenKai-Screen，
+       官方 OFL 附加许可明确允许 woff2 格式转换）
+   等宽族不随包：维持系统栈（Cascadia Mono/Consolas），0 体积预算。
+
+   加载说明：相对路径 font-src 隐式被 CSP default-src 'self' 覆盖（02 §5 D4），
+   index.html 通过 <link href="fonts/fonts.css"> 引入，url() 相对本文件解析。
+   ============================================================ */
+
+@font-face {
+  font-family: "Source Han Sans CN VF";
+  src: url("SourceHanSansCN-VF.otf.woff2") format("woff2-variations");
+  font-weight: 250 900;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Source Han Serif CN";
+  src: url("SourceHanSerifCN-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "LXGW WenKai Screen";
+  src: url("LXGWWenKaiGBScreen.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+
+/* 字体栈常量：:root 只定义「字体是什么」，不含主题差异。
+   主题预设与用户覆盖的最终值（--font-body / --font-head / --font-head-weight）
+   由 renderer.js 的 applyFontSlots() 单点计算，以 inline style 写在 <html> 上，
+   与 --reader-fs / --reader-lh 同构；body[data-theme] 块不写任何字体声明（02 §2.4）。
+   栈的 fallback 链为 02 §2.3 定稿：文楷缺字回落随包思源宋体而非系统宋体。 */
+:root {
+  --font-ui: "Source Han Sans CN VF", "Microsoft YaHei", "PingFang SC", sans-serif;
+  --font-serif: "Source Han Serif CN", Georgia, "Songti SC", "SimSun", serif;
+  --font-kai: "LXGW WenKai Screen", "Source Han Serif CN", "KaiTi", "楷体", serif;
+  --font-mono: "Cascadia Mono", Consolas, "Courier New", "Microsoft YaHei", monospace;
+}

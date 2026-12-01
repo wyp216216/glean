@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  v3.51.0 macOS 兼容：Tauri 会把本文件与默认 Info.plist 合并（打包时生效，Windows 构建忽略）。
+
+  为什么必须有这几条：
+  macOS 10.15 起，「文稿 / 桌面 / 下载 / 外接卷」属于受 TCC 保护的位置。应用访问前系统要看
+  Info.plist 里有没有对应的用途说明——没有说明时**不会弹授权框**，而是直接让 read_dir 返回
+  空列表或 EPERM。表现就是：库加得进去（路径能登记），但树是空的、一篇文档都扫不到。
+  未签名 / ad-hoc 签名的开发包尤其明显，所以这几条是 mac 包能正常用的前提，不是可选美化。
+-->
+<plist version="1.0">
+<dict>
+    <key>NSDocumentsFolderUsageDescription</key>
+    <string>Glean 需要读取你放在「文稿」里的文档库，用来建立索引与全文搜索。文件不会被上传。</string>
+    <key>NSDesktopFolderUsageDescription</key>
+    <string>Glean 需要读取你放在「桌面」里的文档库，用来建立索引与全文搜索。文件不会被上传。</string>
+    <key>NSDownloadsFolderUsageDescription</key>
+    <string>Glean 需要读取你放在「下载」里的文档库，用来建立索引与全文搜索。文件不会被上传。</string>
+    <key>NSRemovableVolumesUsageDescription</key>
+    <string>Glean 需要读取你放在外接硬盘 / U 盘上的文档库，用来建立索引与全文搜索。文件不会被上传。</string>
+    <key>NSNetworkVolumesUsageDescription</key>
+    <string>Glean 需要读取你放在网络卷上的文档库，用来建立索引与全文搜索。文件不会被上传。</string>
+</dict>
+</plist>

@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- Glean 正式 logo v3.77.0 亮色温和版（用户反馈：暗色底太重，换亮色温和、更有工具感）
+       底：暖米白渐变 #FDF9F0 → #F1E6D0（素绢/米白系，出厂纸白同一色族）；
+       穗：温润麦金 #B08A55（秆/穗/叶同色一笔画），对比柔和但 16px 档轮廓可辨。
+       改稿后重跑 pnpm run build:icon 即出 build/png 八档 + build/icon.ico + build/icon.png。 -->
+  <defs>
+    <linearGradient id="glean-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FDF9F0"/>
+      <stop offset="1" stop-color="#F1E6D0"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="256" height="256" rx="56" fill="url(#glean-bg)"/>
+  <g transform="translate(128,131) scale(2.62) translate(-32,-30)"
+     fill="none" stroke="#B08A55" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M32 58 C 31 46 33 32 32 12"/>
+    <path d="M32 12 C 28.5 9 28.5 4.5 32 2 C 35.5 4.5 35.5 9 32 12 Z"/>
+    <path d="M32 22 C 37 20.5 41 16 42.5 10.5 C 37 12.5 33.5 17 32 22 Z"/>
+    <path d="M32 22 C 27 20.5 23 16 21.5 10.5 C 27 12.5 30.5 17 32 22 Z"/>
+    <path d="M32 33 C 38 31.5 42.5 26.5 44 20.5 C 38 23 34 28 32 33 Z"/>
+    <path d="M32 33 C 26 31.5 21.5 26.5 20 20.5 C 26 23 30 28 32 33 Z"/>
+    <path d="M32 44 Q 22 47 16 55 Q 27 53 32 46"/>
+  </g>
+</svg>
