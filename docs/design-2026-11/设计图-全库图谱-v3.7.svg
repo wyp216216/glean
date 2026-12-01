@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 420" font-family="'Segoe UI',system-ui,sans-serif">
+  <rect width="680" height="420" fill="#faf8f5"/>
+  <!-- 面板外框 -->
+  <rect x="30" y="24" width="620" height="372" rx="10" fill="#ffffff" stroke="#d9d2c7" stroke-width="1.5"/>
+  <!-- 头部 -->
+  <text x="52" y="56" font-size="16" font-weight="700" fill="#3a352e">关系图</text>
+  <!-- 分段切换 -->
+  <rect x="440" y="38" width="94" height="28" rx="6" fill="#efe9df" stroke="#d9d2c7"/>
+  <text x="487" y="57" font-size="13" fill="#6b6257" text-anchor="middle">设定子树</text>
+  <rect x="538" y="38" width="94" height="28" rx="6" fill="#4a6fa5"/>
+  <text x="585" y="57" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">全库</text>
+  <line x1="30" y1="80" x2="650" y2="80" stroke="#ece6db" stroke-width="1"/>
+  <!-- 画布区 -->
+  <rect x="46" y="96" width="588" height="284" rx="8" fill="#fbfaf7" stroke="#ece6db"/>
+  <!-- 边 -->
+  <g stroke="#b9c4d6" stroke-width="1.5">
+    <line x1="180" y1="200" x2="300" y2="140"/>
+    <line x1="180" y1="200" x2="280" y2="270"/>
+    <line x1="300" y1="140" x2="430" y2="180"/>
+    <line x1="280" y1="270" x2="430" y2="180"/>
+    <line x1="300" y1="140" x2="280" y2="270"/>
+    <line x1="430" y1="180" x2="545" y2="130"/>
+    <line x1="430" y1="180" x2="530" y2="280"/>
+    <line x1="130" y1="320" x2="280" y2="270"/>
+  </g>
+  <!-- 节点：大小=度数 -->
+  <g>
+    <circle cx="300" cy="140" r="20" fill="#4a6fa5"/><circle cx="300" cy="140" r="20" fill="none" stroke="#ffffff" stroke-opacity=".35"/>
+    <circle cx="430" cy="180" r="24" fill="#3d5e8c"/>
+    <circle cx="180" cy="200" r="16" fill="#7d94b8"/>
+    <circle cx="280" cy="270" r="18" fill="#6a83a8"/>
+    <circle cx="545" cy="130" r="12" fill="#9db0cb"/>
+    <circle cx="530" cy="280" r="10" fill="#a8b8ce"/>
+    <circle cx="130" cy="320" r="9" fill="#b3c1d4"/>
+  </g>
+  <g font-size="11" fill="#5a5348" text-anchor="middle">
+    <text x="300" y="172">写作方法论</text>
+    <text x="430" y="216">摘录整理</text>
+    <text x="180" y="228">日记索引</text>
+    <text x="280" y="300">人物设定</text>
+    <text x="545" y="153">书单</text>
+    <text x="530" y="302">周报</text>
+    <text x="130" y="341">随笔</text>
+  </g>
+  <!-- 底部说明 -->
+  <text x="52" y="404" font-size="11" fill="#8a8175">节点大小 = 度数（入+出）｜点节点打开文档｜悬停显「文件名 · 入 n / 出 m」｜节点上限 300</text>
+</svg>
