@@ -1,15 +1,15 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
-  <!-- Glean 小尺寸变体（≤48px 用）v3.77.0 亮色温和版：同主稿但笔画加粗（5.2）、去掉垂叶——16px 不糊。
-       底/穗配色与主稿同一套（暖米白渐变 + 麦金 #B08A55）。主稿见 icon.svg；改稿后重跑 pnpm run build:icon。 -->
+  <!-- Glean 小尺寸变体（≤48px 用）现代工具风：同主稿但笔画加粗（5.2）、去掉垂叶——16px 不糊。
+       底/穗配色与主稿同一套（冷调浅灰白渐变 + 靛蓝 #4B57D6）。主稿见 icon.svg；改稿后重跑 pnpm run build:icon。 -->
   <defs>
     <linearGradient id="glean-bg-s" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#FDF9F0"/>
-      <stop offset="1" stop-color="#F1E6D0"/>
+      <stop offset="0" stop-color="#F7F9FE"/>
+      <stop offset="1" stop-color="#E8ECF8"/>
     </linearGradient>
   </defs>
-  <rect x="0" y="0" width="256" height="256" rx="56" fill="url(#glean-bg-s)"/>
+  <rect x="0" y="0" width="256" height="256" rx="60" fill="url(#glean-bg-s)"/>
   <g transform="translate(128,131) scale(2.62) translate(-32,-30)"
-     fill="none" stroke="#B08A55" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round">
+     fill="none" stroke="#4B57D6" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round">
     <path d="M32 58 C 31 46 33 32 32 12"/>
     <path d="M32 12 C 28.5 9 28.5 4.5 32 2 C 35.5 4.5 35.5 9 32 12 Z"/>
     <path d="M32 22 C 37 20.5 41 16 42.5 10.5 C 37 12.5 33.5 17 32 22 Z"/>

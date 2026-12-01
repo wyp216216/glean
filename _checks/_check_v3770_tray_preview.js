@@ -88,12 +88,12 @@ ok(!/win\.on\('minimize'[\s\S]{0,200}win\.hide\(\)/.test(mainjs),
 
 /* ============================== §3 图标亮色改版 ============================== */
 section('§3 应用图标亮色温和改版');
-ok(/fill="url\(#glean-bg\)"/.test(iconSvg) && /#FDF9F0/.test(iconSvg) && /#F1E6D0/.test(iconSvg),
-  '主稿底：暖米白渐变（#FDF9F0 → #F1E6D0，素绢/米白系）');
-ok(/stroke="#B08A55"/.test(iconSvg) && !/#2C363F/.test(iconSvg),
-  '主稿穗：麦金 #B08A55；旧松烟深底 #2C363F 全稿退役');
-ok(/stroke-width="5\.2"/.test(iconSmallSvg) && /#B08A55/.test(iconSmallSvg) && !/#2C363F/.test(iconSmallSvg),
-  '小尺寸变体：笔画 5.2 加粗 + 同一麦金色（≤48px 16px 不糊口径延续）');
+ok(/fill="url\(#glean-bg\)"/.test(iconSvg) && /#F7F9FE/.test(iconSvg) && /#E8ECF8/.test(iconSvg),
+  '主稿底：冷调浅灰白渐变（#F7F9FE → #E8ECF8，微冷近白，替代原暖米白）');
+ok(/stroke="#4B57D6"/.test(iconSvg) && !/#2C363F/.test(iconSvg),
+  '主稿穗：靛蓝紫 #4B57D6；旧松烟深底 #2C363F 全稿退役');
+ok(/stroke-width="5\.2"/.test(iconSmallSvg) && /#4B57D6/.test(iconSmallSvg) && !/#2C363F/.test(iconSmallSvg),
+  '小尺寸变体：笔画 5.2 加粗 + 同一靛蓝色（≤48px 16px 不糊口径延续）');
 const pngSizes = [16, 32, 48, 64, 128, 256, 512, 1024];
 const missing = pngSizes.filter((s) => {
   const p = path.join(ROOT, 'build', 'png', 'icon-' + s + '.png');
@@ -124,9 +124,9 @@ hasTeeth('T2 close 拦截（抽掉 preventDefault → FAIL）',
 hasTeeth('T3 退出放行（before-quit 置位删除 → FAIL）',
   (src) => /app\.on\('before-quit', \(\) => \{ appQuitting = true; \}\);/.test(src),
   mainjs, mainjs.replace("app.on('before-quit', () => { appQuitting = true; });", "// 变异：置位丢失"));
-hasTeeth('T4 图标亮色（麦金换回旧深底 → FAIL）',
-  (src) => /#B08A55/.test(src) && !/#2C363F/.test(src),
-  iconSvg, iconSvg.replace(/#B08A55/g, '#2C363F'));
+hasTeeth('T4 图标亮色（靛蓝换回旧深底 → FAIL）',
+  (src) => /#4B57D6/.test(src) && !/#2C363F/.test(src),
+  iconSvg, iconSvg.replace(/#4B57D6/g, '#2C363F'));
 const tauri32Bytes = fs.readFileSync(path.join(ROOT, 'tauri-poc', 'src-tauri', 'icons', '32x32.png'));
 const build32Bytes = fs.readFileSync(path.join(ROOT, 'build', 'png', 'icon-32.png'));
 const drift32 = Buffer.from(build32Bytes); drift32[0] ^= 0xff; // 内存翻字节模拟漂移（不动真实文件）
