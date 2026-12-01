@@ -62,8 +62,6 @@ _vidframes/
 # 探针运行残留（profile/截图），不入库
 _probe_img_csp/
 tauri-poc/_android_*.png
-_audit2.js
-_audit_channels.js
 tauri-poc/Glean-Android-*.apk
 tauri-poc/Glean-Windows-*.exe
 
