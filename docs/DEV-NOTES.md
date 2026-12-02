@@ -324,3 +324,11 @@ node theme.test.js   # 主题色板完整性 + WCAG AA 对比度（164 项断言
 - **重基线两条硬教训**：① 批量改门禁脚本禁用 Python 文本模式写（Windows 翻 CRLF，`_check_eol.js` B3 红），必须二进制读写且以 git HEAD 行尾为准；② `ipcRenderer.invoke(`（187→188）与 `ipcRenderer.invoke`（188→189）两种口径分开滚，断言消息里的历史数字不能当期望值。
 - **版本钉边界**：指向源码历史注释的变异锚（如 `_check_v3970_modal_esc.js` 的 `v3.97.0 #31`）不随版本滚，只滚 F2 双源版本断言；否则牙死。
 - 设计方案：`docs/design-2026-12/设计方案-v3.97.1-主窗口置顶.md`。提交：`c8131fb` feat / `c5fb029` test / `c19fb9a` chore / 本条 docs。
+
+## v3.97.2（2026-12-02 周三开发轮）：需求池 #16 AI 用量尾缀起步（方案 1）
+- 真缺口：`ai/index.js` SSE 帧循环只取 `choices[0]`，provider 顶层 `usage` 逐字丢弃（源头未接）+ 渲染层无展示。落地＝`streamOnce` 采集顶层 usage（只认对象形态）→ `accUsage` 多轮数值累加（isFinite 守卫，没给的字段不算 0）→ agent loop 三 return 点与 `ai:chat` 单轮路径**条件展开**透传 → 主聊天成功路径气泡尾缀 `.ai-usage`（`toLocaleString() + ' tokens'`）。口径：provider 无 usage 不显示不写 0、精确值不加 ≈、其余 aiChat 消费方不扩散（方案 1 只做主聊天）。
+- **契约兼容关键**：返回体加字段用 `...(usage ? { usage } : {})` 展开——无 usage 时键集与旧版逐字节一致，`_check_v213_loop`/`_check_v219_a` 的 `{ok,text}` 键集断言原样回绿；首轮 `usage: usage || undefined` 显式键被键集断言逮住（`Object.keys` 含显式 undefined 键）。
+- 样式 `.ai-usage`：10px / `--text-dim` / 右对齐 / `nowrap`（压 `.ai-msg` 的 `pre-wrap` 继承），零新色值。
+- 验证：专项 `_check_v3972_ai_usage.js` 30/0（8 牙 + accUsage 行为真跑 3 例）；全量 `bash _all_checks.sh` **264/0**（10 门禁版本钉 3.97.1→3.97.2 二进制滚动）；smoke 243/0、theme 201/0、sync 181/0；真机探针 `_probe_v3972_ai_usage.py` 10/0 + 双主题截图（尾缀清晰无遮挡）。APK 与专项门禁结果见下。
+- APK：release `tauri-poc/Glean-Android-3.97.2-arm64.apk`（36,714,765 B，versionName 3.97.2 / versionCode 3097002，CN=Glean, OU=RuoYun，apksigner 签名校验过，cargo 48s + gradle 1m39s）；release 专项 `_check_v3134_android_release.js` **35/0 ALL GREEN**；旧 3.97.1 包移除。
+- **门禁牙写法两条**：① 抽函数切片按花括号配平截取（首个 `}` 在 for 循环体内，`indexOf('}')` 必截断）；② CSS 变异牙要替换**整条目标规则**（`replace('var(--text-dim)',…)` 命中文件首个同形串在别处，牙死）。
