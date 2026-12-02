@@ -18330,6 +18330,8 @@ const aiLogEl = el('ai-log');
 const aiInputEl = el('ai-input');
 const aiModelEl = el('ai-model');
 const aiScopeEl = el('ai-scope');
+// v3.97.3 #16 方案 2：底部「本会话累计 N tokens」状态行（0 / 无 usage 时整行隐藏）
+const aiUsageLineEl = el('ai-usage-line');
 const aiSendBtn = el('ai-send');
 const aiStopBtn = el('ai-stop');
 // v2.9 P4-B：面板头部「生成中…」标签（原顶栏常驻 AI 入口 #btn-ai-topbar 已随 v2.19 B-批1 B4 退役）
@@ -18384,7 +18386,14 @@ let aiToolHandler = null;
 const AI_HISTORY_MAX_ROUNDS = 20;
 const AI_HISTORY_MAX_MSGS = AI_HISTORY_MAX_ROUNDS * 2;
 let aiHistory = [];
-function aiHistoryClear() { aiHistory = []; }
+// v3.97.3 #16 方案 2：本会话累计用量（状态行口径）
+//   ★ 口径 = 各轮请求 usage.total_tokens 直接累加（prompt + completion，含每轮重发的上下文），
+//     不是「唯一内容字数」——只作粗略体量参考，不做计费对外承诺。
+//   ★ 阈值 = 2 × ai/compact.js 的 DEFAULT_BUDGET_CHARS（24000，本项目 token 口径 = 字符近似）：
+//     累计过 2 倍单请求预算即视为长会话，转 --warning 提示色 + tooltip 建议开新会话。
+const AI_USAGE_WARN_TOKENS = 48000;
+let aiUsageSessionTotal = 0;
+function aiHistoryClear() { aiHistory = []; aiUsageReset(); }
 // 纯函数：AI 结果与原文是否「实质无差异」（v2.17；供 aiAppendDiff 与门禁直跑）
 function aiDiffIsSame(before, after) {
   return String(before == null ? '' : before).trim() === String(after == null ? '' : after).trim();
@@ -18512,6 +18521,37 @@ function renderAiScope() {
     : (s.selected ? '选中文本' : (isWritable() ? '整篇（未选中）' : '整篇'));
   // v2.19 B8 §5.3：只读作用域加 🔒 标识（纯文案，零风险；只读 = 结果只给复制不给写入）
   aiScopeEl.textContent = '作用域：' + (s.readonly ? '🔒 ' : '') + where + ' · ' + s.text.length + ' 字';
+}
+// v3.97.3 #16 方案 2：状态行渲染（唯一真源 —— 显隐 / 文案 / 提示色都从这里出）
+//   ★ 累计 0 → 整行 hidden 且清空文本（provider 无 usage 时不显示、不写 0）
+//   ★ 超 AI_USAGE_WARN_TOKENS → is-warn（走主题 --warning），tooltip 附带「可开新会话」建议
+function renderAiUsageLine() {
+  if (!aiUsageLineEl) return;
+  const n = aiUsageSessionTotal;
+  if (!Number.isFinite(n) || n <= 0) {
+    aiUsageLineEl.textContent = '';
+    aiUsageLineEl.classList.add('hidden');
+    aiUsageLineEl.classList.remove('is-warn');
+    aiUsageLineEl.removeAttribute('title');
+    return;
+  }
+  const warn = n >= AI_USAGE_WARN_TOKENS;
+  aiUsageLineEl.textContent = '本会话累计 ' + n.toLocaleString() + ' tokens';
+  aiUsageLineEl.classList.remove('hidden');
+  aiUsageLineEl.classList.toggle('is-warn', warn);
+  aiUsageLineEl.title = '本会话各轮请求的 token 累加（prompt + completion，含每轮重发的上下文，仅供粗略参考）'
+    + (warn ? '\n会话较长，可点 ＋ 开新会话以缩短上下文' : '');
+}
+// 累计一轮用量：只认正数（非数值 / 0 / 负数一律不累加，避免 provider 缺字段被写成 0）
+function aiUsageAccrue(usage) {
+  const n = Number(usage && usage.total_tokens);
+  if (!Number.isFinite(n) || n <= 0) return;
+  aiUsageSessionTotal += n;
+  renderAiUsageLine();
+}
+function aiUsageReset() {
+  aiUsageSessionTotal = 0;
+  renderAiUsageLine();
 }
 function renderAiModel() {
   if (!aiModelEl) return;
@@ -19789,6 +19829,8 @@ function openAiChatHistory() {
         }
         const msgs = (sess.msgs || []).slice(-AI_HISTORY_MAX_MSGS).map((m) => ({ role: m.role, content: m.content }));
         aiHistory = msgs;
+        // v3.97.3 #16 方案 2：历史会话的过往用量未入账，累计从载入后重新起算（不伪造历史数字）
+        aiUsageReset();
         aiChatSession = { id: sess.id, t0: sess.t0, t1: sess.t1, doc: sess.doc || '', msgs: msgs.map((m) => ({ role: m.role, content: m.content })) };
         aiLogEmpty();
         aiAppendBubble('note', '已载入历史会话（' + msgs.length + ' 条 · ' + aiHistTime(sess.t1 || sess.t0) + '）。后续提问会接着这段继续。');
@@ -21662,6 +21704,8 @@ async function runAi(kind, cmd) {
       u.textContent = Number(res.usage.total_tokens).toLocaleString() + ' tokens';
       bubble.appendChild(u);
     }
+    // v3.97.3 #16 方案 2：本轮用量计入底部「本会话累计」状态行（无 usage 的 provider 不累计不显示）
+    aiUsageAccrue(res.usage);
     if (text) {
       // v2.15 第 2 件：**成功才累积**历史（失败 / 中止不进历史）；只记最终文本
       aiHistory.push({ role: 'user', content: userText });

@@ -3839,6 +3839,11 @@ body.ai-narrow #ai-pane .ai-dock-divider { display: none; }
 .ai-usage { font-size: 10px; color: var(--text-dim); text-align: right; margin-top: 4px; white-space: nowrap; }
 .ai-foot { flex: none; border-top: 1px solid var(--line); padding: 8px 12px; }
 .ai-scope { font-size: 10px; color: var(--text-dim); margin-bottom: 6px; }
+/* v3.97.3 #16 方案 2：ai-usage-line = AI 面板底部「本会话累计 N tokens」状态行
+   —— 与 .ai-scope 同族（10px / dim）；margin-top -2 压回 scope 的 6px 底距，两行读作一组状态。
+   is-warn 走主题 --warning（累计超单请求预算 2 倍）；18 主题自动跟随，零新色值。 */
+.ai-usage-line { font-size: 10px; color: var(--text-dim); margin: -2px 0 6px; }
+.ai-usage-line.is-warn { color: var(--warning); }
 /* v2.17：直接写入开关（.ai-foot 内，#ai-scope 之后） */
 .ai-direct-row {
   display: flex;

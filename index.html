@@ -460,6 +460,10 @@
       <div id="ai-log" class="ai-log"></div>
       <div class="ai-foot">
         <div id="ai-scope" class="ai-scope">作用域：未选中（整篇）</div>
+        <!-- v3.97.3 #16 方案 2：本会话累计用量状态行（与 #ai-scope 同族 10px status 语言）。
+             唯一真源 = renderer.js 的 renderAiUsageLine()：累计 0 / provider 未回 usage 时整行 hidden，
+             不写 0；超 AI_USAGE_WARN_TOKENS 转 --warning 提示色。 -->
+        <div id="ai-usage-line" class="ai-usage-line hidden" role="status" aria-live="polite"></div>
         <!-- v2.17：直接写入开关（默认关）——开启后 AI 结果免确认直接落到文档；只读作用域仍不写入 -->
         <!-- v2.18 M4：语义升级（总表 §2.1 V18-02）—— 关（默认）= AI 结果进入**文档内审阅态**
              （逐块 ✓/✗ + 全部确认/放弃，待审期真实文档不变）；开 = 跳过审阅直接落盘，
