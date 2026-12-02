@@ -603,6 +603,9 @@ function mkThreadPrune(items, cap) {
  * 口径（诚实边界）：
  *   · 只记「哪天回看过、一共几次」，条目 [上次回看日, 次数]；**不碰「忆」的 box/due**，
  *     不假装是间隔重复课程表——它是回看账，不是复习进度。
+ *   · v3.98.0（需求池 #37 落盘增量）：可选第三位 [上次回看日, 次数, 色]（'' = 没色，退化成两位）。
+ *     加位不是改义，`v` 不升；旧记录**只读不重写**，下次回看时才自然补上第三位。
+ *     落盘色只为「按色回看节奏」统计留料，显示口径仍以 marks 当前色为准——两处各司其职。
  *   · 身份 key 与年轮账本/批注同一把（mkLedgerKey(rel, quote)）：删掉重划算同一条。
  *   · 只写 <lib>/.glean-marks/review.json（随库走，与 ledger/notes/threads 同目录同惯例）；
  *     **绝不写回正文**。上限 2 万条，超出按上次回看日升序淘最旧。
@@ -611,7 +614,11 @@ function mkThreadPrune(items, cap) {
 const MK_REVIEW_MAX = 20000;      // 回看账条目上限（超出按上次回看日升序淘汰最旧）
 const MK_REVIEW_BATCH_MAX = 200;  // 单次上报上限（一次漫游会话最多记这么多条，防滥用）
 
-/** 回看条目规范化：[上次回看日, 次数]；坏条目当没有（一本坏账不能拖垮漫游排序） */
+/**
+ * 回看条目规范化：[上次回看日, 次数(, 色)]；坏条目当没有（一本坏账不能拖垮漫游排序）。
+ * v3.98.0：第三位色走 mkNormColor 同一张表（none/r/g/b/o/p），认不出的色键当没色 → 仍返回两位，
+ * 保证旧账与新账在「没色」这一态上逐字节同形。
+ */
 function mkReviewEntry(v) {
   if (!Array.isArray(v)) return null;
   var d = mkYmdDate(v[0]) ? String(v[0]) : '';
@@ -619,26 +626,33 @@ function mkReviewEntry(v) {
   var c = Math.round(Number(v[1]));
   if (!isFinite(c) || c < 1) c = 1;
   if (c > 999999) c = 999999;
-  return [d, c];
+  var col = v.length > 2 ? mkNormColor(v[2]) : '';
+  return col ? [d, c, col] : [d, c];
 }
 
 /**
- * 记一次回看：新 → [today, 1]；老 → 次数 +1、日期跟到 today（同一天则日期不动）。
- * 返回 { changed, count, date }：changed=false 表示今天已经记过这一条（次数照加，日期不变）。
+ * 记一次回看：新 → [today, 1(, 色)]；老 → 次数 +1、日期跟到 today（同一天则日期不动）。
+ * 返回 { changed, count, date, color }：changed=false 表示今天已经记过这一条（次数照加，日期不变）。
+ * v3.98.0 色口径：本次上报带色 → 写入/更新第三位；本次没带色 → 保留已有第三位（不拿空值抹掉旧色）。
  */
-function mkReviewSeen(items, key, today) {
+function mkReviewSeen(items, key, today, color) {
   var box = items || {};
   var k = String(key == null ? '' : key);
   var day = mkYmdDate(today) ? String(today) : '';
-  if (!k || !day) return { changed: false, count: 0, date: '' };
+  if (!k || !day) return { changed: false, count: 0, date: '', color: '' };
+  var col = mkNormColor(color);
   var cur = mkReviewEntry(box[k]);
   if (!cur) {
-    box[k] = [day, 1];
-    return { changed: true, count: 1, date: day };
+    var fresh = [day, 1];
+    if (col) fresh.push(col);
+    box[k] = fresh;
+    return { changed: true, count: 1, date: day, color: col };
   }
   var next = [cur[0] < day ? day : cur[0], cur[1] + 1];
+  var keep = col || cur[2] || '';
+  if (keep) next.push(keep);
   box[k] = next;
-  return { changed: true, count: next[1], date: next[0] };
+  return { changed: true, count: next[1], date: next[0], color: keep };
 }
 
 /** 回看账条数（面板 KPI 用；坏条目不算） */
@@ -713,15 +727,19 @@ function mkNoteMerge(dst, src) {
   return b.d > a.d ? { n: b.n, d: b.d } : { n: a.n, d: a.d };
 }
 
-/** 回看账撞键合并：[上次回看日, 次数] → 最晚日、次数相加（不丢任一侧的回看，上限同 mkReviewEntry） */
+/** 回看账撞键合并：[上次回看日, 次数(, 色)] → 最晚日、次数相加（不丢任一侧的回看，上限同 mkReviewEntry）；
+ *  色取「先到者优先」——与账本撞键合并同一句语言，没有第三位的旧条目原样不升位 */
 function mkReviewMerge(dst, src) {
   var a = mkReviewEntry(dst);
   var b = mkReviewEntry(src);
-  if (!a) return b ? [b[0], b[1]] : dst;
-  if (!b) return [a[0], a[1]];
+  if (!a) return b ? b.slice() : dst;
+  if (!b) return a.slice();
   var c = a[1] + b[1];
   if (c > 999999) c = 999999;
-  return [a[0] > b[0] ? a[0] : b[0], c];
+  var out = [a[0] > b[0] ? a[0] : b[0], c];
+  var col = a[2] || b[2] || '';
+  if (col) out.push(col);
+  return out;
 }
 
 /**
@@ -1310,10 +1328,11 @@ function register(ipcMain, ctx) {
     };
   });
 
-  // marks:reviewSet { libraryId?, items:[{rel,quote}|[rel,quote], ...] }
+  // marks:reviewSet { libraryId?, items:[{rel,quote,color?}|[rel,quote,color?], ...] }
   //   → { ok, code, message, data: { marked, dropped, total, capped, batchMax, unreadable } }
   //   v3.54.0 回看账：漫游把「这次真显示给你看的」批量上报一次，落 <lib>/.glean-marks/review.json。
   //   **绝不改正文**；同一句同一天重复上报只加次数、日期不动（渲染层已按会话去重，这里再兜一层）。
+  //   v3.98.0：条目可带第三位 color（'' / none / r g b o p），只落盘不参与权重；不带色时保留账上旧色。
   ipcMain.handle('marks:reviewSet', (_e, args) => {
     const a = args || {};
     const lib = ctx.findLib(a.libraryId) || ctx.activeLib();
@@ -1330,14 +1349,15 @@ function register(ipcMain, ctx) {
       const r = src[i];
       let rel = '';
       let quoteRaw = '';
-      if (Array.isArray(r)) { rel = r[0]; quoteRaw = r[1]; }
-      else if (r && typeof r === 'object') { rel = r.rel; quoteRaw = r.quote; }
+      let colorRaw = '';
+      if (Array.isArray(r)) { rel = r[0]; quoteRaw = r[1]; colorRaw = r[2]; }
+      else if (r && typeof r === 'object') { rel = r.rel; quoteRaw = r.quote; colorRaw = r.color; }
       rel = String(rel == null ? '' : rel).trim();
       // quote 必须过与列表同一条规范化（折叠空白 + 200 字截断）：否则同一句算出两把 key、账对不上
       const quote = mkStripQuote(quoteRaw);
       if (!rel || !quote) { dropped++; continue; }
       if (rel.indexOf('..') >= 0 || rel.indexOf('\u0000') >= 0 || path.isAbsolute(rel)) { dropped++; continue; }
-      const res = mkReviewSeen(items, mkLedgerKey(rel, quote), today);
+      const res = mkReviewSeen(items, mkLedgerKey(rel, quote), today, colorRaw);
       if (res.changed) marked++;
     }
     if (marked) {
@@ -1390,7 +1410,7 @@ module.exports = {
   mkThreadSave, mkThreadDel, mkThreadAlive, mkThreadList, mkThreadPrune,
   mkThreadsFileOf, mkReadThreads, mkWriteThreads,
   // v3.54.0 回看账（漫游按节奏翻）——门禁与探针直接 require 真跑
-  mkReviewEntry, mkReviewSeen, mkReviewCount, mkReviewPrune,
+  mkReviewEntry, mkReviewSeen, mkReviewCount, mkReviewPrune, mkReviewMerge,
   mkReviewFileOf, mkReadReview, mkWriteReview,
   // v3.73.0 划线身份键随改名/搬动迁移（需求池 #33）——门禁与探针直接 require 真跑
   mkShiftStores, mkShiftMarks,

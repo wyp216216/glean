@@ -5704,7 +5704,7 @@ function mkRenderPanelBody() {
           var rvs = document.createElement('span');
           rvs.className = 'mk-rv';
           rvs.textContent = '看过 ' + mark.rc + ' 次';
-          rvs.title = '上次回看 ' + (mark.rv || '—') + '（漫游记的账，只记日期与次数，不动「忆」的复习进度）';
+          rvs.title = '上次回看 ' + (mark.rv || '—') + '（漫游记的账，记日期、次数与颜色，不动「忆」的复习进度）';
           meta.appendChild(rvs);
         }
         var cp = document.createElement('button');
@@ -7488,6 +7488,8 @@ function mrRunStats(items, seenKeys, today) {
 var mrState = { items: [], all: [], color: '', idx: 0, seed: 0, seen: 0, host: null, onKey: null, pending: [], libId: '', seenKeys: [], done: false };
 
 // v3.54.0 回看账：漫游里「真显示出来」的条目进 pending，攒 5 条或关面板时一次性上报
+// v3.98.0（需求池 #37）：条目顺带上报当前色（'' = 没标色），落盘成 [日, 次数, 色] 的第三位——
+//   只给「按色回看节奏」统计留料，不改本会话的权重与排序。
 function mrMarkSeen(it) {
   if (!it || !it.rel || !it.quote) return;
   var k = String(it.rel) + '\u0000' + String(it.quote);
@@ -7497,7 +7499,7 @@ function mrMarkSeen(it) {
   for (var i = 0; i < mrState.pending.length; i++) {
     if (mrState.pending[i].k === k) return;   // 一次会话里来回翻，只记一次（次数含义 = 「几次会话里看到过」）
   }
-  mrState.pending.push({ k: k, rel: it.rel, quote: it.quote });
+  mrState.pending.push({ k: k, rel: it.rel, quote: it.quote, color: String(it.color || '') });
   if (mrState.pending.length >= 5) mrFlushSeen();
 }
 function mrFlushSeen() {
@@ -7591,7 +7593,7 @@ async function openMarksRoam() {
       + (mrState.color ? '当前只看「' + (MR_COLOR_LABELS[mrState.color] || '') + '」的 ' + n + ' 条，点上方「全部」回到全库。' : '')
       + '顺序按「多久没看 + 看过几次」加权：'
       + (n > 1 ? '还没回看过的 ' + neverRv + ' 条排在前面，看过的会往后退；点「换一批」重排。' : '这个范围里只有 1 条划线。')
-      + ' 回看记在库里 .glean-marks/review.json（只记日期与次数），不动「忆」的复习进度，也不改正文。'
+      + ' 回看记在库里 .glean-marks/review.json（记日期、次数与颜色），不动「忆」的复习进度，也不改正文。'
       + ' 翻到最后一条再按「下一条」＝本轮结算；随时点「结算本轮」看三笔账。';
   };
   // 切色：只筛不重扫；同一份账 + 同一个日种子重排 → 切回「全部」顺序还认得出来
@@ -7758,7 +7760,7 @@ async function openMarksRoam() {
     box.appendChild(nums);
     var h = document.createElement('div');
     h.className = 'mr-done-hint';
-    h.textContent = '账已记入库内 .glean-marks/review.json（只记日期与次数），明天这些划线的出场顺序会跟着变。';
+    h.textContent = '账已记入库内 .glean-marks/review.json（记日期、次数与颜色），明天这些划线的出场顺序会跟着变。';
     box.appendChild(h);
     var acts = document.createElement('div');
     acts.className = 'mr-done-actions';
