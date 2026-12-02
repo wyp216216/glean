@@ -1079,6 +1079,7 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
     let buf = '', full = '';
     const toolAcc = {};
     let finishReason = '';
+    let usage = null;   // v3.97.2 #16：SSE 顶层 usage（多数 provider 在最后一个 chunk 携带；无则保持 null，不写 0）
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
@@ -1094,8 +1095,9 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
         try {
           const j = JSON.parse(data);
           ch = j && j.choices && j.choices[0];
+          if (j && j.usage && typeof j.usage === 'object') usage = j.usage;   // v3.97.2 #16：只认 provider 实回的精确值
         } catch { continue; }
-        if (!ch) continue;
+        if (!ch && !usage) continue;
         const d = ch.delta || {};
         const delta = (d.content || ch.text) || '';                 // 与改前逐字等价：delta.content 优先，回退 ch.text
         if (delta) { full += delta; send('ai:stream', { reqId, delta: delta }); }
@@ -1105,7 +1107,19 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
         if (ch.finish_reason) finishReason = ch.finish_reason;
       }
     }
-    return { ok: true, text: full, toolCalls: finalizeToolCalls(toolAcc), finishReason, degraded };
+    return { ok: true, text: full, toolCalls: finalizeToolCalls(toolAcc), finishReason, degraded, ...(usage ? { usage } : {}) };
+  }
+
+  // v3.97.2 #16：多轮工具循环的用量累加。只累加数值字段（prompt/completion/total_tokens），
+  //   provider 没给的字段不出现、不算 0 —— 与「无 usage 不显示不写 0」口径一致。
+  function accUsage(acc, u) {
+    if (!u || typeof u !== 'object') return acc;
+    const out = acc ? Object.assign({}, acc) : {};
+    for (const k of ['prompt_tokens', 'completion_tokens', 'total_tokens']) {
+      const v = Number(u[k]);
+      if (Number.isFinite(v)) out[k] = (Number(out[k]) || 0) + v;
+    }
+    return out;
   }
 
   // ==================================================================
@@ -1197,6 +1211,7 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
     let turnsUsed = 0;
     let degradedSeen = false;
     let consecFail = 0;
+    let usageAcc = null;   // v3.97.2 #16：多轮用量累加（无 usage 的 provider 保持 null）
     const compactions = [];   // v2.19 A 批 A · ③：每次折叠的留痕（并入返回体，可解释）
 
     const wallTimer = setTimeout(() => {           // ★ 发射点 B：loop 墙钟
@@ -1235,11 +1250,12 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
           log('端点不支持 tools，已降级为纯文本重试（第 ' + turn + ' 轮）');
         }
         if (!r.ok) return { ok: false, code: r.code, error: r.error }; // 请求级失败向上抛
+        if (r.usage) usageAcc = accUsage(usageAcc, r.usage);   // v3.97.2 #16
         lastText = r.text || lastText;
         if (stop.aborted) break;
         const calls = r.toolCalls || [];
         if (!calls.length) {
-          return { ok: true, text: lastText, turns: turnsUsed, trace, degraded: degradedSeen || undefined, compactions: compactions.length ? compactions : undefined };
+          return { ok: true, text: lastText, turns: turnsUsed, trace, degraded: degradedSeen || undefined, compactions: compactions.length ? compactions : undefined, ...(usageAcc ? { usage: usageAcc } : {}) };
         }
 
         // ① assistant（带 tool_calls）先入队——顺序错会让下一轮 400；content 用 '' 不用 null
@@ -1324,9 +1340,9 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
     if (!stop.aborted && turnsUsed >= maxTurns) { stop.aborted = true; stop.reason = 'max-turns'; }
     if (stop.aborted) {
       send('ai:tool', { reqId, phase: 'aborted', reason: stop.reason, turn: turnsUsed }); // 唯一 aborted 发射口
-      return { ok: true, text: lastText, turns: turnsUsed, trace, aborted: stop.reason, degraded: degradedSeen || undefined, compactions: compactions.length ? compactions : undefined };
+      return { ok: true, text: lastText, turns: turnsUsed, trace, aborted: stop.reason, degraded: degradedSeen || undefined, compactions: compactions.length ? compactions : undefined, ...(usageAcc ? { usage: usageAcc } : {}) };
     }
-    return { ok: true, text: lastText, turns: turnsUsed, trace, degraded: degradedSeen || undefined, compactions: compactions.length ? compactions : undefined };
+    return { ok: true, text: lastText, turns: turnsUsed, trace, degraded: degradedSeen || undefined, compactions: compactions.length ? compactions : undefined, ...(usageAcc ? { usage: usageAcc } : {}) };
   }
 
   // ---------- v2.13 M2.3a：审批链路（④ §7.2 / §7.3 / §7.7） ----------
@@ -1604,7 +1620,7 @@ function createAi({ userDataDir, safeStorage, getWindow, diag, activeLib, safeJo
         // 零行为变更路径：不带工具（老调用 opts 缺省）→ 单轮，请求体/返回体与 v2.13 前逐字节一致
         const r = await streamOnce(reqId, c, key, url, messages, [], ac, false);
         if (!r.ok) return { ok: false, code: r.code, error: r.error };
-        return { ok: true, text: r.text };
+        return r.usage ? { ok: true, text: r.text, usage: r.usage } : { ok: true, text: r.text };
       } catch (err) {
         if (err && err.name === 'AbortError') return { ok: false, code: 1007, error: '已中止生成' };
         return { ok: false, code: 2001, error: '请求失败：' + ((err && err.message) || String(err)) };

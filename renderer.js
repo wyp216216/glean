@@ -21655,6 +21655,13 @@ async function runAi(kind, cmd) {
     const text = res.text || acc;
     bubble.className = 'ai-msg assistant';
     bubble.textContent = text || '（AI 返回了空内容）';
+    // v3.97.2 #16：provider 实回 usage 才在气泡尾部缀用量小字；无则不显示、不写 0（精确值，不加近似标记）
+    if (res.usage && Number(res.usage.total_tokens) > 0) {
+      const u = document.createElement('div');
+      u.className = 'ai-usage';
+      u.textContent = Number(res.usage.total_tokens).toLocaleString() + ' tokens';
+      bubble.appendChild(u);
+    }
     if (text) {
       // v2.15 第 2 件：**成功才累积**历史（失败 / 中止不进历史）；只记最终文本
       aiHistory.push({ role: 'user', content: userText });

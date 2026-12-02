@@ -3835,6 +3835,8 @@ body.ai-narrow #ai-pane .ai-dock-divider { display: none; }
 .ai-msg.assistant { background: var(--bg); border: 1px solid var(--line); color: var(--text); }
 .ai-msg.error { background: var(--bg); border: 1px solid var(--danger); color: var(--danger); }
 .ai-msg.pending { color: var(--text-dim); }
+/* v3.97.2 #16：ai-usage = AI 气泡尾部用量尾缀（provider 实回 usage 才出现；零新色值，走既有变量） */
+.ai-usage { font-size: 10px; color: var(--text-dim); text-align: right; margin-top: 4px; white-space: nowrap; }
 .ai-foot { flex: none; border-top: 1px solid var(--line); padding: 8px 12px; }
 .ai-scope { font-size: 10px; color: var(--text-dim); margin-bottom: 6px; }
 /* v2.17：直接写入开关（.ai-foot 内，#ai-scope 之后） */
