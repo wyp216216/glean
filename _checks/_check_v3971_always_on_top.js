@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * v3.97.1 专项门禁：需求池 #14 主窗口置顶（Always on Top）
+ * v3.97.2 专项门禁：需求池 #14 主窗口置顶（Always on Top）
  * 真缺口：全库 setAlwaysOnTop 只在桌面球窗（screen-saver 级）；主窗口本身无置顶能力。
  * 修法：球窗模块 register 内挂 win:set-always-on-top（main.js 顶层 handle 计数不变），
  *       preload 暴露 winSetAlwaysOnTop；CMD_ITEMS + BUBBLE_CAPS 加一格「窗口置顶」，
@@ -149,13 +149,13 @@ section('E 行为真跑：toggleAlwaysOnTop 四场景');
 
   // ---------- F 版本双源 + 前端镜像 ----------
   section('F 版本双源 + 镜像同步');
-  ok(/"version":\s*"3\.97\.1"/.test(PKG) && /"version":\s*"3\.97\.1"/.test(CONF),
-    'F1 ★ package.json / tauri.conf.json 双源 3.97.1');
-  ok(/3\.97\.1/.test(BRIDGE), 'F2 ★ bridge.js 版本占位由 copy-frontend 注入 3.97.1');
+  ok(/"version":\s*"3\.97\.2"/.test(PKG) && /"version":\s*"3\.97\.2"/.test(CONF),
+    'F1 ★ package.json / tauri.conf.json 双源 3.97.2');
+  ok(/3\.97\.2/.test(BRIDGE), 'F2 ★ bridge.js 版本占位由 copy-frontend 注入 3.97.2');
   ok(md5(REN) === md5(MIR_REN), 'F3 ★ Android 镜像 renderer.js 与主工程逐位一致');
   ok(md5(CSS) === md5(MIR_CSS), 'F4 ★ Android 镜像 styles.css 与主工程逐位一致');
 
-  console.log('\n----- v3.97.1 主窗口置顶门禁：' + pass + ' 通过 / ' + fail + ' 失败 -----');
+  console.log('\n----- v3.97.2 主窗口置顶门禁：' + pass + ' 通过 / ' + fail + ' 失败 -----');
   if (fail) { console.log('FAILED:\n  - ' + fails.join('\n  - ')); process.exit(1); }
   console.log('ALL GREEN');
 })().catch((e) => { console.error('真跑异常: ' + (e && e.stack || e)); process.exit(1); });
