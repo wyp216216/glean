@@ -133,7 +133,10 @@
           var cells = cellsOf(row), parts = [];
           for (var k = 0; k < colCount; k++) {
             var c = cells[k];
-            parts.push(c ? escapeCell(cellText(c).trim()) : '');
+            if (!c) parts.push('');
+            else if (node.hasAttribute('data-wd-copy')) {
+              parts.push(td.turndown(c).replace(/(^|[^\\])\|/g, '$1\\|').replace(/\r?\n/g, ' '));
+            } else parts.push(escapeCell(cellText(c).trim()));
           }
           return '| ' + parts.join(' | ') + ' |';
         }
@@ -158,6 +161,9 @@
         return lines.join('\n');
       },
     });
+    Object.keys(WD).forEach(function (key) {
+      td.addRule('wd-' + WD[key], holderReplacement(WD[key]));
+    });
     return td;
   }
 
@@ -171,7 +177,7 @@
   //      属性再丰富也救不了"空元素被判空白"——实测 <span data-wd data-wd-payload>$x$</span>
   //      若不含文本，turndown 直接输出 "前后"（占位整块蒸发，且不报错）。
   //      故 textContent 放一份**可见占位文字**，源码仍放属性（replacement 只读属性）。
-  var WD = { KATEX: 'katex', MERMAID: 'mermaid', VIDEO: 'video', CODE: 'code' };
+  var WD = { KATEX: 'katex', MERMAID: 'mermaid', VIDEO: 'video', CODE: 'code', INLINE: 'inline' };
   var HOLDER_TEXT = '\u2063'; // 不可见分隔符：只为让 turndown 认为节点非空，不会漏进正文
 
   function makeHolder(kind, payload) {
@@ -312,28 +318,28 @@
   }
 
   // ---- 主出口：DOM → md ----
-  function toMarkdown(root) {
+  function toMarkdown(root, options) {
     if (!root || !root.cloneNode) return null;
     if (!turndownAvailable()) return null;
     var work = root.cloneNode(true); // 永不动真 DOM
-    var holders = []
-      .concat(extractKatex(work))
-      .concat(extractMermaid(work))
-      .concat(extractVideo(work))
-      .concat(extractCode(work));
+    extractKatex(work);
+    extractMermaid(work);
+    extractVideo(work);
+    var forCopy = options && options.forCopy;
+    if (forCopy) {
+      work.querySelectorAll('a.wikilink, mark.md-mark').forEach(function (node) {
+        var wiki = node.tagName === 'A';
+        var payload = wiki ? '[[' + node.textContent + ']]' : '==' + node.textContent + '==';
+        node.replaceWith(makeHolder(WD.INLINE, payload));
+      });
+      work.querySelectorAll('table').forEach(function (table) { table.setAttribute('data-wd-copy', ''); });
+    } else extractCode(work);
     var s = svc();
-    s.addRule('wdKatex', holderReplacement(WD.KATEX));
-    s.addRule('wdMermaid', holderReplacement(WD.MERMAID));
-    s.addRule('wdVideo', holderReplacement(WD.VIDEO));
-    s.addRule('wdCode', holderReplacement(WD.CODE));
     var md;
     try {
       md = s.turndown(work);
     } catch (e) {
       return null;
-    } finally {
-      holders.length = 0;
-      // 规则只加不删会泄漏：本服务实例生命周期与页面同，同名 addRule 幂等覆盖，无需删
     }
     // ★★★ 后处理只做「归一」，**不做**"给围栏/公式补空行"（v3.1 真机走查踩过）
     //   曾写 /([^\n])\n(```)/g → $1\n\n$2 想补"围栏前空行"，但它分不清**开头**围栏和
@@ -342,7 +348,7 @@
     //   而真机实测 turndown 原样输出是 "代码块：```js\n…\n```最后一段"，块间隔由
     //   turndown 自己的 blankReplacement / 段落规则保证，根本不需要我们补。
     //   → 只保留空行归一 + HOLDER_TEXT 兜底清理。
-    md = md.replace(/\n{3,}/g, '\n\n');                    // 连续空行归一
+    if (!forCopy) md = md.replace(/\n{3,}/g, '\n\n');       // 复制时保留代码块里的连续空行
     if (md.indexOf(HOLDER_TEXT) >= 0) md = md.split(HOLDER_TEXT).join('');
     // ★ 补末尾换行：turndown 输出不带结尾换行，而源 md 几乎都有（POSIX 文本约定）。
     //   不补的话每次「进去改一个字再保存」都会削掉文件末尾那个换行 —— 属于擅自改写格式。

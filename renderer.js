@@ -12914,6 +12914,7 @@ function enhancePreCopy(root) {
     body.className = 'pre-card-body';
     const linesEl = document.createElement('div');
     linesEl.className = 'pre-lines';
+    if (code) linesEl.dataset.codeClass = code.className;
     let rowsHtml = '';
     for (let li = 0; li < lines.length; li++) {
       rowsHtml += '<div class="pre-row"><span class="pre-ln">' + (li + 1) + '</span><span class="pre-lc">' + lines[li] + '</span></div>';
@@ -16884,7 +16885,9 @@ function aiScopeSwitchedBubble(rel) {
 }
 
 let lastDocEnterAt = 0; // v2.3 B3：上次进入文档的时刻（800ms 内连续切换取消动画，跨调用保持）
+let readingMarkdown = null;
 async function renderCurrent() {
+  readingMarkdown = null;
   try { ttsStopOnRender(); } catch (_) {} // v3.35.0：切文档 / 进编辑 → 立即停（绝不跨文档续读）
   const meta = flatFiles.find((f) => f.rel === currentRel);
   // v2.16 M4-1a：不再写 DOM（#now-title 已迁出）——标题落模块级 currentTitle，由 updateZenBar() 落到 #zen-title
@@ -16973,6 +16976,7 @@ async function renderCurrent() {
   } else {
     const res = await window.api.readFile(currentRel);
     contentEl.innerHTML = res.ok ? res.html : '<p>读取失败：' + res.error + '</p>';
+    readingMarkdown = res.ok && /\.(md|markdown)$/i.test(res.rel || currentRel) ? res.raw : null;
     // v2.13：阅读态 mermaid 图/码增强（与预览态同一套 enhanceMermaid；失败回退到码视图）
     if (res.ok) enhanceMermaid(contentEl);
     // v3.12.11：阅读态围栏代码块「全选/复制」工具条（真机第六批：提示词块整块复制）
@@ -17414,6 +17418,7 @@ async function setMode(m) {
   //   ★ flush 要在 mode 赋值**前**（isWys() 还是旧值时执行回写）。
   if (isWys() && m !== 'edit') {
     flushWys();                          // 先把防抖窗口内的击键落到 CM/currentRaw
+    hideWysAsk();
     WYSIWYG.exit(contentEl);
     contentEl.classList.remove('wysiwyg-editing');
     wysDomRel = null;                    // 离开编辑档 → DOM 与磁盘内容不再对应，标记作废
@@ -25977,12 +25982,8 @@ function getWysAskEl() {
 }
 /** WYSIWYG 档选区跟随：有选区 → 小钮浮在选区上方；无选区 / 非编辑档 / zen → 收起。 */
 function syncWysAsk() {
-  const b = wysAskEl || null;
-  const show = isWys() && !zenActive();
-  if (!show) { if (b) b.classList.add('hidden'); return; }
-  const at = askboxSelection();
-  if (!at) { if (b) b.classList.add('hidden'); return; }
-  if (askboxOpen) { if (b) b.classList.add('hidden'); return; } // 框开着就别再放钮
+  const at = isWys() && !zenActive() && !askboxOpen ? askboxSelection() : null;
+  if (!at) { hideWysAsk(); return; }
   const el = getWysAskEl();
   el.classList.remove('hidden'); // 先可见才量得到尺寸
   const w = el.offsetWidth || 76;
@@ -41466,7 +41467,7 @@ function buildReadSelbar() {
     return b;
   };
   mk('❝ 摘录', '把这段文字收进摘抄（摘书工作台列表首条可见）', excerptFromReadingSel);
-  mk('⧉ 复制', '复制这段文字', copyReadingSel);
+  mk('⧉ 复制', '复制选中内容', copyReadingSel);
   mk('✦ 问 AI', '就这段文字问 AI（在 AI 面板输入框预填引用）', askAiAboutReadingSel);
   document.body.appendChild(bar);
   readSelbarEl = bar;
@@ -41538,7 +41539,7 @@ async function excerptFromReadingSel() {
 }
 
 function copyReadingSel() {
-  const text = readSelText;
+  const text = documentMarkdownForRange(readSelInfo()?.range) ?? readSelText;
   hideReadSelbar();
   if (!text) return;
   const done = () => toast('已复制');
@@ -41575,6 +41576,107 @@ document.addEventListener('mousedown', (e) => {
   hideReadSelbar();
 });
 /* V3124_READSEL_END */
+
+const documentCopyControls = '#doc-meta, .pre-card-head, .pre-ln, .md-mermaid-bar, .md-img-fb, [data-tbl-ctrl]';
+const documentCopyInputs = 'input, textarea, select, [contenteditable]';
+
+function canCopyDocumentMarkdown() {
+  if (contentEl.classList.contains('hidden')) return false;
+  if (isPreview()) return readingMarkdown !== null;
+  return isWys() && contentEl.isContentEditable && /\.(md|markdown)$/i.test(currentRel || '');
+}
+
+function isOtherCopyInput(target) {
+  const input = target.closest?.(documentCopyInputs);
+  return input && input !== contentEl;
+}
+
+function documentMarkdownForRange(range) {
+  if (!canCopyDocumentMarkdown() || !range || range.collapsed ||
+      !contentEl.contains(range.commonAncestorContainer)) return null;
+
+  // 公式和图表是整体。拖选从渲染图形内部开始或结束时，保留完整源码。
+  const scoped = range.cloneRange();
+  const parentOf = (node) => node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+  const atomic = (node) => {
+    const el = parentOf(node);
+    return el.closest('.katex-display') || el.closest('.katex, .katex-raw') ||
+      el.closest('.md-mermaid-graph')?.closest('.md-mermaid-wrap');
+  };
+  const first = atomic(range.startContainer);
+  const last = atomic(range.endContainer);
+  if (first) scoped.setStartBefore(first);
+  if (last) scoped.setEndAfter(last);
+
+  // 预览整篇直接用磁盘源码，编辑态始终从当前选区取内容，包含尚未保存的修改。
+  if (isPreview()) {
+    const before = document.createRange();
+    before.selectNodeContents(contentEl);
+    before.setEnd(scoped.startContainer, scoped.startOffset);
+    const after = document.createRange();
+    after.selectNodeContents(contentEl);
+    after.setStart(scoped.endContainer, scoped.endOffset);
+    const noDocumentContent = (part) => {
+      if (part.collapsed) return true;
+      const rest = part.cloneContents();
+      rest.querySelectorAll(documentCopyControls + ', .pre-src').forEach((el) => el.remove());
+      return !rest.textContent.trim() && !rest.querySelector('img, hr, figure.md-video, .katex, .md-mermaid-wrap');
+    };
+    if (noDocumentContent(before) && noDocumentContent(after)) return readingMarkdown;
+  }
+
+  const selection = document.createElement('div');
+  let fragment = scoped.cloneContents();
+  // cloneContents 不保留公共祖先，补回标题、链接、列表等原有标签。
+  for (let el = parentOf(scoped.commonAncestorContainer); el && el !== contentEl; el = el.parentElement) {
+    const wrapper = el.cloneNode(false);
+    wrapper.appendChild(fragment);
+    fragment = wrapper;
+  }
+  selection.appendChild(fragment);
+  selection.querySelectorAll(documentCopyControls).forEach((el) => el.remove());
+  selection.querySelectorAll('img[data-md-src]').forEach((img) => { img.setAttribute('src', img.dataset.mdSrc); });
+  // 卡片的可选内容是逐行分开的显示层，恢复成转换器认识的代码块。
+  selection.querySelectorAll('.pre-card').forEach((card) => {
+    const lines = card.querySelector('.pre-lines');
+    const selectedLines = lines ? Array.from(lines.querySelectorAll('.pre-row'), (row) =>
+      row.querySelector('.pre-lc')?.textContent || '') : [];
+    if (!selectedLines.length) { card.remove(); return; }
+    const pre = document.createElement('pre');
+    const code = document.createElement('code');
+    code.className = lines.dataset.codeClass || '';
+    code.textContent = selectedLines.join('\n');
+    pre.appendChild(code);
+    card.replaceWith(pre);
+  });
+  // 选区从有序列表中间开始时，保留原来的序号。
+  const orderedStarts = [];
+  for (let el = parentOf(scoped.startContainer); el && el !== contentEl; el = el.parentElement) {
+    if (el.tagName !== 'LI' || el.parentElement.tagName !== 'OL') continue;
+    const list = el.parentElement;
+    orderedStarts.unshift(list.start + Array.from(list.children).indexOf(el));
+  }
+  Array.from(selection.querySelectorAll('ol')).slice(0, orderedStarts.length)
+    .forEach((list, i) => { list.start = orderedStarts[i]; });
+
+  return WYSIWYG.toMarkdown(selection, { forCopy: true })?.trimEnd() || null;
+}
+
+contentEl.addEventListener('keydown', (e) => {
+  if (!canCopyDocumentMarkdown() || e.altKey || e.shiftKey || !(e.metaKey || e.ctrlKey) ||
+      e.key.toLowerCase() !== 'a' || isOtherCopyInput(e.target)) return;
+  e.preventDefault();
+  window.getSelection()?.selectAllChildren(contentEl);
+});
+
+document.addEventListener('copy', (e) => {
+  if (!e.clipboardData || isOtherCopyInput(e.target)) return;
+  const selected = window.getSelection();
+  const markdown = selected?.rangeCount ? documentMarkdownForRange(selected.getRangeAt(0)) : null;
+  if (markdown === null) return;
+  e.clipboardData.setData('text/plain', markdown);
+  e.preventDefault();
+});
 
 /* V31214_EDITTOOLBAR_BEGIN */
 // ===== v3.12.14 反馈#4（若云老师 2026-11-08）：编辑工作栏 =====

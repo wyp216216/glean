@@ -2158,7 +2158,8 @@ function bootstrap() {
             if (relFromRoot && isMaterialRel(relFromRoot) && SB_VIDEO_EXT_RE.test(relFromRoot)) {
               return sbVideoHtml(src, relFromRoot, a, t);
             }
-            return '<img src="' + escAttr(src) + '" alt="' + escAttr(a) + '"' + (t ? ' title="' + escAttr(t) + '"' : '') + '>';
+            const originalSrc = src === raw ? '' : ' data-md-src="' + escAttr(raw) + '"';
+            return '<img src="' + escAttr(src) + '" alt="' + escAttr(a) + '"' + (t ? ' title="' + escAttr(t) + '"' : '') + originalSrc + '>';
           },
         } : undefined,
       });

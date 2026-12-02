@@ -216,7 +216,8 @@
             if (relFromRoot && isMaterialRel(relFromRoot) && SB_VIDEO_EXT_RE.test(relFromRoot)) {
               return sbVideoHtml(src, relFromRoot, a, t2);
             }
-            return '<img src="' + escAttr(src) + '" alt="' + escAttr(a) + '"' + (t2 ? ' title="' + escAttr(t2) + '"' : '') + '>';
+            var originalSrc = src === rawHref ? '' : ' data-md-src="' + escAttr(rawHref) + '"';
+            return '<img src="' + escAttr(src) + '" alt="' + escAttr(a) + '"' + (t2 ? ' title="' + escAttr(t2) + '"' : '') + originalSrc + '>';
           },
         },
       });
