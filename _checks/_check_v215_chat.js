@@ -59,7 +59,10 @@ section('A. 会话历史状态与上限常量');
 ok(R.includes('const AI_HISTORY_MAX_ROUNDS = 20;'), '上限常量 = 20 轮', '');
 ok(R.includes('const AI_HISTORY_MAX_MSGS = AI_HISTORY_MAX_ROUNDS * 2;'), '条数上限 = 轮数 × 2（每轮 user + assistant）', '');
 ok(R.includes('let aiHistory = [];'), '会话历史为内存数组', '');
-ok(R.includes('function aiHistoryClear() { aiHistory = []; }'), '清空函数存在', '');
+// v3.97.3：函数体内新增用量累计复位（aiUsageReset），断言改看「函数体含清空动作」，
+// 不再硬锚整行字面（硬锚会把合法的合法扩展判成红）
+const clrBody = (R.match(/function aiHistoryClear\(\) \{([^}]*)\}/) || [])[1] || '';
+ok(/aiHistory = \[\]/.test(clrBody), '清空函数存在（函数体含 aiHistory = []）', '');
 
 // ---------- B ----------
 section('B. runAi 组装 messages（顺序：system → 历史 → user）');

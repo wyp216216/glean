@@ -122,16 +122,18 @@ ok(D1PRED(CSS), 'D1 ★ .ai-usage 走既有 --text-dim（零新色值）');
 hasTeeth('D1 变量色', D1PRED, CSS,
   CSS.replace('.ai-usage { font-size: 10px; color: var(--text-dim); text-align: right; margin-top: 4px; white-space: nowrap; }',
     '.ai-usage { font-size: 10px; color: #888888; text-align: right; margin-top: 4px; white-space: nowrap; }'));
-ok((CSS.match(/ai-usage/g) || []).length === 2, 'D2 ★ CSS 内 ai-usage 恰 2 处（注释锚 1 + 规则 1）',
-  'n=' + (CSS.match(/ai-usage/g) || []).length);
+// v3.97.3 收窄：原「全串 ai-usage 计数 = 2」会被新选择器 .ai-usage-line 撞红（子串计数污染），
+// 改为只数**精确规则选择器** `.ai-usage {`（本条只对自己的规则负责，ai-usage-line 归 v3973 专项）
+ok((CSS.match(/\.ai-usage \{/g) || []).length === 1, 'D2 ★ CSS 内 .ai-usage 规则恰 1 条（精确选择器计数）',
+  'n=' + (CSS.match(/\.ai-usage \{/g) || []).length);
 
 // ---------- E 镜像与版本钉 ----------
 section('E 镜像同步与版本钉');
 ok(md5(REN) === md5(MIR_REN), 'E1 ★ renderer.js 镜像 md5 SAME');
 ok(md5(CSS) === md5(MIR_CSS), 'E2 ★ styles.css 镜像 md5 SAME');
-ok(PKG.includes('"version": "3.97.2"') && CONF.includes('"version": "3.97.2"'),
-  'E3 ★ 版本双真源 = 3.97.2');
-hasTeeth('E3 版本钉', (s) => s.includes('"version": "3.97.2"'), PKG, PKG.replace('"version": "3.97.2"', '"version": "0.0.0"'));
+ok(PKG.includes('"version": "3.97.3"') && CONF.includes('"version": "3.97.3"'),
+  'E3 ★ 版本双真源 = 3.97.3');
+hasTeeth('E3 版本钉', (s) => s.includes('"version": "3.97.3"'), PKG, PKG.replace('"version": "3.97.3"', '"version": "0.0.0"'));
 
 console.log('\n========== 汇总 ==========');
 console.log('pass=' + pass + ' fail=' + fail + (fail ? '\nFAIL:\n' + fails.map((f) => '  - ' + f).join('\n') : '  ALL GREEN'));

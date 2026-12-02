@@ -12,9 +12,9 @@
  * 覆盖：
  *   A 主工程 CSS：.theme-sub 规则体 font-weight 600 / color --text-dim / font-size 10.5px / 留白口径保留
  *   B 层级不越界：父节 .sec-head 仍 --text-dim 无 600；色卡 .theme-card 仍 12px/400；.theme-sub 定义唯一
- *   C 前端镜像同步：tauri-poc/frontend/styles.css 同值 + bridge 版本 3.97.2
+ *   C 前端镜像同步：tauri-poc/frontend/styles.css 同值 + bridge 版本 3.97.3
  *   D 零新色值：v3.93.0 段内无十六进制字面色值；10.5px 在既有字号档
- *   E 版本双源 3.97.2
+ *   E 版本双源 3.97.3
  *
  * 牙（5 颗，变异 → 必须 FAIL）：
  *   T1 font-weight 600→400（层级回退）         T2 color --text-dim→--text（父节倒挂）
@@ -78,7 +78,7 @@ section('C. 前端镜像同步（进 APK 的真源）');
 const MSUB = ruleBody(MIRROR, SUB_SEL);
 ok(/font-weight:\s*600\b/.test(MSUB) && /color:\s*var\(--text-dim\)/.test(MSUB) && /font-size:\s*10\.5px\b/.test(MSUB),
   'C1 ★ 镜像 .theme-sub = 600 / --text-dim / 10.5px（与主工程一致）');
-ok(/3\.97\.2/.test(BRIDGE), 'C2 bridge.js 版本 3.97.2（copy-frontend 注入）');
+ok(/3\.97\.3/.test(BRIDGE), 'C2 bridge.js 版本 3.97.3（copy-frontend 注入）');
 
 // ---------- D. 零新色值 + 字号档 ----------
 section('D. 零新色值 + 字号档合规');
@@ -93,10 +93,10 @@ section('D. 零新色值 + 字号档合规');
 }
 
 // ---------- E. 版本双源 ----------
-// v3.97.2 重基线：版本钉 3.93.0 → 3.97.2（随版本滚动，断言口径不变）
-section('E. 版本双源 3.97.2');
-ok(/"version":\s*"3\.97\.2"/.test(PKG), 'E1 package.json 3.97.2');
-ok(/"version":\s*"3\.97\.2"/.test(CONF), 'E2 tauri.conf.json 3.97.2（双真源一致）');
+// v3.97.2 重基线：版本钉 3.93.0 → 3.97.3（随版本滚动，断言口径不变）
+section('E. 版本双源 3.97.3');
+ok(/"version":\s*"3\.97\.3"/.test(PKG), 'E1 package.json 3.97.3');
+ok(/"version":\s*"3\.97\.3"/.test(CONF), 'E2 tauri.conf.json 3.97.3（双真源一致）');
 
 // ---------- F. 变异牙 ----------
 section('F. ★ hasTeeth 5 组（变异 → 必须 FAIL）');
