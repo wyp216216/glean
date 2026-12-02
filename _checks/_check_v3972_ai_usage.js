@@ -131,9 +131,9 @@ ok((CSS.match(/\.ai-usage \{/g) || []).length === 1, 'D2 ★ CSS 内 .ai-usage �
 section('E 镜像同步与版本钉');
 ok(md5(REN) === md5(MIR_REN), 'E1 ★ renderer.js 镜像 md5 SAME');
 ok(md5(CSS) === md5(MIR_CSS), 'E2 ★ styles.css 镜像 md5 SAME');
-ok(PKG.includes('"version": "3.97.3"') && CONF.includes('"version": "3.97.3"'),
-  'E3 ★ 版本双真源 = 3.97.3');
-hasTeeth('E3 版本钉', (s) => s.includes('"version": "3.97.3"'), PKG, PKG.replace('"version": "3.97.3"', '"version": "0.0.0"'));
+ok(PKG.includes('"version": "3.98.0"') && CONF.includes('"version": "3.98.0"'),
+  'E3 ★ 版本双真源 = 3.98.0');
+hasTeeth('E3 版本钉', (s) => s.includes('"version": "3.98.0"'), PKG, PKG.replace('"version": "3.98.0"', '"version": "0.0.0"'));
 
 console.log('\n========== 汇总 ==========');
 console.log('pass=' + pass + ' fail=' + fail + (fail ? '\nFAIL:\n' + fails.map((f) => '  - ' + f).join('\n') : '  ALL GREEN'));

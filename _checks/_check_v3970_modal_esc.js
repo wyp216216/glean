@@ -98,11 +98,11 @@ hasTeeth('E1 input Esc stopPropagation',
     "if (e.key === 'Escape') closeModal(null);"));
 
 section('F 版本双源 + 镜像同步');
-ok(/"version":\s*"3\.97\.3"/.test(PKG), 'F1 package.json 3.97.3');
-ok(/"version":\s*"3\.97\.3"/.test(CONF), 'F2 tauri.conf.json 3.97.3（双真源一致）');
+ok(/"version":\s*"3\.98\.0"/.test(PKG), 'F1 package.json 3.98.0');
+ok(/"version":\s*"3\.98\.0"/.test(CONF), 'F2 tauri.conf.json 3.98.0（双真源一致）');
 hasTeeth('F2 双源版本',
-  (s) => /"version":\s*"3\.97\.3"/.test(s), CONF, CONF.replace('"version": "3.97.3"', '"version": "3.96.0"'));
-ok(/3\.97\.3/.test(BRIDGE), 'F3 bridge.js 版本 3.97.3（copy-frontend 注入）');
+  (s) => /"version":\s*"3\.98\.0"/.test(s), CONF, CONF.replace('"version": "3.98.0"', '"version": "3.96.0"'));
+ok(/3\.98\.0/.test(BRIDGE), 'F3 bridge.js 版本 3.98.0（copy-frontend 注入）');
 ok(REN === MIR, 'F4 主工程/镜像 renderer.js 完全一致（md5 同）');
 hasTeeth('F4 镜像一致', (pair) => pair[0] === pair[1], [REN, MIR], [REN, REN + '\n// 变异：镜像掉队']);
 

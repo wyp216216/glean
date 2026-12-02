@@ -124,8 +124,9 @@ ok(!/persist\s*\(/.test(SECT), '区段内零 persist（不落盘任何漫游状�
 ok(!/settings\./.test(SECT), '区段内零 settings 访问（不碰 recallState / 不改 box / 不改 due）');
 ok(!/recall/i.test(SECT.replace(/「忆」/g, '')), '区段内不引用「忆」的引擎函数（复习进度与回看彻底分开）');
 // v3.54.0：漫游开始记账（回看账 review.json）——但只允许这一个写通道，且必须把边界写明
-ok(/不动「忆」的复习进度/.test(SECT) && /只记日期与次数/.test(SECT),
-  '面板文案把边界写明（记的是账、不是复习进度，只记日期与次数）');
+// v3.98.0：账加了第三位颜色，文案跟着改成「记日期、次数与颜色」（说了颜色就不能再写「只记日期与次数」）
+ok(/不动「忆」的复习进度/.test(SECT) && /记日期、次数与颜色/.test(SECT),
+  '面板文案把边界写明（记的是账、不是复习进度，记日期、次数与颜色）');
 ok(/marksReviewSet/.test(SECT) && !/marksNoteSet|marksThreadSet|writeFile/.test(SECT),
   '★ 区段内唯一写通道是 marksReviewSet（不碰批注/收藏/正文写入）');
 ok(!/Math\.random/.test(PURE), '洗牌不用内置随机数（同一天同一库可复现，门禁可钉死）');
