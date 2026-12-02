@@ -341,3 +341,13 @@ node theme.test.js   # 主题色板完整性 + WCAG AA 对比度（164 项断言
 - 验证：专项 `_check_v3973_ai_usage_line.js` **40/0**（12 牙 + 行为真跑 9：`new Function` 原样抽三个函数 + stub classList 元素）；全量 `bash _all_checks.sh` **265/0 ALL GREEN**；smoke 243/0、theme 201/0、sync 181/0；真机探针 `_probe_v3973_usage_line.py` **16/0**（含 860px 窄窗单行 + paper/dark `--warning` 取值不同证随主题）+ 双截图肉眼复核。
 - APK：release `tauri-poc/Glean-Android-3.97.3-arm64.apk`（36,718,877 B，versionName 3.97.3 / versionCode 3097003 aapt 实核，CN=Glean, OU=RuoYun，apksigner 校验过，cargo+gradle 1m35s）；release 专项 `_check_v3134_android_release.js` **35/0 ALL GREEN**；旧 3.97.2 包移除。
 - **本轮四条教训**（已写进设计方案 §7）：① 版本钉滚动要两轮扫——裸值替换会把正则里 `3\.97\.2` 改成未转义的 `3.97.3`（断言变宽但全绿），必须用 `String.raw` 精确串补回（本轮补 10 门禁）；② 计数类断言一律锚精确选择器（`.ai-usage` 子串计数被新 `.ai-usage-line` 撞红）；③ 别整行硬锚函数体（`aiHistoryClear` 加复位就红），改断言「函数体含关键动作」；④ **探针几何断言必须先证容器有真实尺寸**——默认启动态是 AI rail，`.ai-foot` 0×0，`top >= bottom-1` 在 0 上恒真，首版就这么假绿过。
+
+## v3.98.0（2026-12-02 周三开发轮）：需求池 #37 按色回看统计·第一轮「落盘增量」
+- 基线说明：本轮基线 `b25fea7` 含外部贡献 PR #1「预览/编辑态复制 Markdown」（`226dc98`，未单独 bump 版本），由本轮统一 bump 3.98.0。
+- 真缺口（v3.61 遗留）：`review.json` 条目是 `[上次回看日, 次数]` 二元数组，**颜色不在账上**——按色筛选能筛，但看不出「红·疑问平均几天被翻到」。落地＝条目可选第三位 `[日, 次数, 色]`（`mkNormColor` 同表：none/r/g/b/o/p），`v` 仍为 1，**只增位不改义**。
+- 写入语义三条：本次带色 → 写/改第三位；本次没带色 → **保留旧色**（不拿空值抹历史）；新条没带色 → 仍是两位（旧格式逐字节兼容）。旧两位账**只读不重写**（不做批量迁移，下次回看那条才补位）。
+- 改动面：`mkReviewEntry` 第三位规范化；`mkReviewSeen` 收第 4 参 color（老调用方三参不破）；`mkReviewMerge` 撞键合并带色（先到者优先）并首次进导出面；`marks:reviewSet` 认 `{rel,quote,color}` 与 `[rel,quote,color]`；`mrMarkSeen` pending 上报当前色；三处文案改「记日期、次数与颜色」。权重/排序/筛选一行不动——色只落盘不参与算法。
+- 验证：专项 `_check_v3980_review_color.js` **42/0**（6 牙 + 纯函数真跑 13 + IPC 临时库真跑 9）；全量 `bash _all_checks.sh` **266/0 ALL GREEN**；smoke 243/0、theme 201/0、sync 181/0（2 组 E2E SKIP）；真机探针 `_probe_v3980_review_color.py` **13/0**（stub 回包三条色真开漫游面板：文案新口径、翻三页 pending 分别带 `g / '' / r`、卡片有真实尺寸、不横向溢出）+ paper/dark 双截图。
+- APK：release `tauri-poc/Glean-Android-3.98.0-arm64.apk`（36,718,873 B，versionName 3.98.0 / versionCode 3098000 aapt 实核，CN=Glean）cargo+gradle 1m39s；release 专项 **35/0 ALL GREEN**；旧 3.97.3 包移除。
+- **本轮四条教训**（见设计方案 §7）：① 门禁期望值要回到调用序列去数（C9 首跑按 3 次写、实际 4 次上报）；② 纯函数没进导出面就测不到（`mkReviewMerge` 本轮补导出）；③ 探针别假设首条是哪条（漫游是加权随机序，改成翻页收集 pending 看集合）；④ 欢迎层 `#ob-overlay` 可能晚于首屏插入，截图前要再 remove 一次。
+- 设计方案：`docs/design-2026-12/设计方案-v3.98-回看账颜色位.md`。提交：`e68e159` feat / `cc15d76` test / `96d0b11` chore / 本条 docs。
