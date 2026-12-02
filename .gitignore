@@ -81,3 +81,6 @@ _rebaseline_*.py
 _demand_pool_snapshot.md
 
 _probe_v3971_*.py
+
+_probe_v3972_*.py
+_probe_v3972_*.png
