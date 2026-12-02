@@ -79,3 +79,5 @@ server/data/
 # 一次性重基线脚本 / 临时快照：跑完即弃，不进版本库
 _rebaseline_*.py
 _demand_pool_snapshot.md
+
+_probe_v3971_*.py
