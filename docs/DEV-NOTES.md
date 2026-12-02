@@ -316,3 +316,11 @@ node theme.test.js   # 主题色板完整性 + WCAG AA 对比度（164 项断言
 - `excerpts:search` 返回**裸数组**，元素字段是 `file/title/date/snippet`
 - `library:add` 会弹原生目录选择框，返回 `{ok, activeId}`；测试里需先给 stub 的 `dialog.showOpenDialog` 注入目录
 - `export:html` / `export:pdf` 会弹原生保存框，测试里需给 `dialog.showSaveDialog` 注入路径
+
+## v3.97.1（2026-12-02 周三开发轮）：需求池 #14 主窗口置顶闭环
+- 真缺口：全库 `setAlwaysOnTop` 只在桌面球窗独立窗体（screen-saver 级）；主窗口无置顶入口。落地＝球窗模块 `register(ipcMain)` 内挂 `win:set-always-on-top`（**不进 main.js 顶层，handle 计数保持 38**）+ preload `winSetAlwaysOnTop` + 悬浮球动作环加一格「窗口置顶」（8→9，`step` 仍走 minStep 兜底，几何常量不动）+ `toggleAlwaysOnTop()` 以主进程实测态回写（窗口级，不进 settings，重启恢复默认不置顶）。Tauri/无桥平台明确 toast 降级，不假成功。
+- 新增 `pin` 图标（icons.js 唯一真源，currentColor 零新色值，`_check_v2191_icons.js` 总数 34→35）；置顶态样式 `.bubble-item[data-cmd="always-on-top"].is-on` 走 accent，含 hover 同权重守卫。图标态**就地切 class**，不重建动作环（避开「点球菜单闪没」D4 坑）。
+- 验证：专项 `_check_v3971_always_on_top.js` 31/0（6 牙）；全量 `bash _all_checks.sh` **263/0**；smoke 243/0、theme 201/0、sync 181/0；真机探针 `_probe_v3971_aot.py` 10/0 + paper/dark 双截图。APK release `Glean-Android-3.97.1-arm64.apk`（36M，versionName 3.97.1 / versionCode 3097001，CN=Glean）专项 35/0；旧 3.97.0 包移除。
+- **重基线两条硬教训**：① 批量改门禁脚本禁用 Python 文本模式写（Windows 翻 CRLF，`_check_eol.js` B3 红），必须二进制读写且以 git HEAD 行尾为准；② `ipcRenderer.invoke(`（187→188）与 `ipcRenderer.invoke`（188→189）两种口径分开滚，断言消息里的历史数字不能当期望值。
+- **版本钉边界**：指向源码历史注释的变异锚（如 `_check_v3970_modal_esc.js` 的 `v3.97.0 #31`）不随版本滚，只滚 F2 双源版本断言；否则牙死。
+- 设计方案：`docs/design-2026-12/设计方案-v3.97.1-主窗口置顶.md`。提交：`c8131fb` feat / `c5fb029` test / `c19fb9a` chore / 本条 docs。
