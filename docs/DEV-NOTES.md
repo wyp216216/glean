@@ -270,9 +270,11 @@ node ./node_modules/electron-builder/cli.js --win --dir -c.win.signAndEditExecut
 - **启动即静默退出（exit 0 无窗口）**：检查环境变量 `ELECTRON_RUN_AS_NODE`——被设为 1 时 Electron 会降级成纯 Node，应用不执行任何逻辑直接退出
 - **打包目录不完整**（缺 dll、启动即退）：上一次打包被中途杀掉会留下残件，删掉 `dist/win-unpacked` 重跑
 - **弹窗关不掉 / 关了却照做**（共享弹层 `#modal-mask`）：
-  - 关闭路径只有**两条** —— **点「取消」按钮** 或 **点遮罩**。`Esc` 关不掉（文档级 Esc 收口只认主题面板；
-    `#modal-input` 上的 Escape 监听只在输入框可见时挂得上）。
-  - 调用方**必须接住 `openModal()` 的返回值**：取消 / 点遮罩 都 resolve `null`，只有确认 resolve `true`。
+  - 关闭路径**三条**（v3.97.0 起）—— **点「取消」按钮** / **点遮罩** / **Esc**（文档级统一收口 `modalEscDismiss()`，
+    mask 可见即 closeModal(null)；主题面板、无 input 确认框、展示弹窗全覆盖）。v3.97.0 前 Esc 关不掉，
+    真缺口与修法见 `docs/design-2026-12/设计方案-v3.97-共享弹层Esc出口.md`。
+  - `#modal-input` 上的 Escape 就地收口并 stopPropagation（防同键冒泡到中央收口双响应）。
+  - 调用方**必须接住 `openModal()` 的返回值**：取消 / 点遮罩 / Esc 都 resolve `null`，只有确认 resolve `true`。
     `await openModal(...)` 之后不判返回值 = 用户以为自己取消了、动作却照样执行（批 8d 真实事故）。
   - 正例：`const go = await showPptxExportNotice(...); if (!go) return false;`
 - **模块整块没挂上**（点了没反应、`No handler registered for 'xxx:yyy'`）：
@@ -281,9 +283,11 @@ node ./node_modules/electron-builder/cli.js --win --dir -c.win.signAndEditExecut
 
 ## 待办 / 已知语义缺口
 
-- **统一弹层语义（未做）**：`#modal-mask` 类共享弹窗目前 `Esc` 关不掉，只有「点取消 / 点遮罩」。
-  要不要补文档级 Esc 出口，是**全 App 所有确认框**的语义变更（含危险操作确认），需单独立项评估，
-  不许零散地在某个弹窗里私自加。判据与现状见 `tests/walkthrough/batch8d-dom-facts.md` 第二节。
+- ~~**统一弹层语义（未做）**~~ ✅ **v3.97.0 已做**：`#modal-mask` 类共享弹窗补文档级 Esc 出口
+  （`modalEscDismiss()` 统一入口，mask 可见即 closeModal(null)）；审批弹层 `approveState` 独占 Esc=deny
+  前置 return 不变（安全红线）；git 面板游离监听并入中央收口消除双响应；input Esc 补 stopPropagation。
+  第 65 跑评估推翻「全 App 语义变更」顾虑，方案 1 升建议默认。设计见
+  `docs/design-2026-12/设计方案-v3.97-共享弹层Esc出口.md`，判据原档见 `tests/walkthrough/batch8d-dom-facts.md` 第二节。
 - **真机验收结论复核（未做）**：批 5 起 `office` 模块因 `clipboard` 未解构而**从未挂载成功**，
   故 REQ-2012 / REQ-2102~2105（Office 导入导出、剪藏）在批 5/6/7 的**真机验收结论全部作废**，
   需用**打包产物**（不是 dev）重做一遍全链路：docx/xlsx/pptx 导入 → 导出 → 剪藏 → PDF 交系统打开。
