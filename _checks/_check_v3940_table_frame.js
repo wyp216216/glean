@@ -1,5 +1,5 @@
 /* ============================================================================
- * _check_v3940_table_frame.js —— v3.96.0 专项门禁：问题清单 #6 表格外框提亮
+ * _check_v3940_table_frame.js —— v3.97.0 专项门禁：问题清单 #6 表格外框提亮
  *
  * 现场勘误（2026-11-30）：清单原文建议「th 加 --panel 底 + 600 字重；表格外框略提亮、内行线维持 --line」。
  *   逐条现场核实——①「th 底色 + 字重」v2.x 已实现（styles.css #content th { background: var(--panel); font-weight: 600 }）；
@@ -13,9 +13,9 @@
  *   A 阅读区 CSS：#content table outline 1px / color-mix(--text 18%, --line) / outline-offset:-1px
  *                  + 内线 th/td 仍 var(--line) + th 底 --panel/600 保留 + 定义唯一
  *   B 预览区 CSS：.preview-pane table 同款 outline 声明 + 内线未动 + 定义唯一
- *   C 镜像同步：主工程/镜像 md5 一致 + bridge 3.96.0
+ *   C 镜像同步：主工程/镜像 md5 一致 + bridge 3.97.0
  *   D 零新色值：v3.95.0 段内无 hex；color-mix 只消费既有 token（--text/--line）
- *   E 版本双源 3.96.0
+ *   E 版本双源 3.97.0
  *
  * 牙（5 颗，变异 → 必须 FAIL）：
  *   T1 阅读区 outline 移除（外框提亮丢失）        T2 color-mix 比例 18%→50%（派生色越界）
@@ -87,7 +87,7 @@ ok(cnt(S, PREVIEW_SEL + ' {') === 1, 'B5 ★ .preview-pane table 定义唯一', 
 // ---------- C. 前端镜像同步 ----------
 section('C. 前端镜像同步（进 APK 的真源）');
 ok(md5(S) === md5(MIRROR), 'C1 ★ 主工程/镜像 styles.css 逐位一致（md5 对表）');
-ok(/3\.96\.0/.test(BRIDGE), 'C2 bridge.js 版本 3.96.0（copy-frontend 注入）');
+ok(/3\.97\.0/.test(BRIDGE), 'C2 bridge.js 版本 3.97.0（copy-frontend 注入）');
 {
   const MP = ruleBody(MIRROR, PREVIEW_SEL);
   ok(MP.includes(MIX) && /outline-offset:\s*-1px/.test(MP), 'C3 ★ 镜像预览区同款 outline 声明');
@@ -107,9 +107,9 @@ section('D. 零新色值（派生色只消费既有 token）');
 }
 
 // ---------- E. 版本双源 ----------
-section('E. 版本双源 3.96.0');
-ok(/"version":\s*"3\.96\.0"/.test(PKG), 'E1 package.json 3.96.0');
-ok(/"version":\s*"3\.96\.0"/.test(CONF), 'E2 tauri.conf.json 3.96.0（双真源一致）');
+section('E. 版本双源 3.97.0');
+ok(/"version":\s*"3\.97\.0"/.test(PKG), 'E1 package.json 3.97.0');
+ok(/"version":\s*"3\.97\.0"/.test(CONF), 'E2 tauri.conf.json 3.97.0（双真源一致）');
 
 // ---------- F. 变异牙 ----------
 section('F. ★ hasTeeth 5 组（变异 → 必须 FAIL）');
