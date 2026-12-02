@@ -231,7 +231,7 @@ section('D. 纪律：零新增 Electron 通道、零新增 Rust command、随包
   const handles = (M.match(/ipcMain\.handle\(/g) || []).length;
   const invokes = (P.match(/ipcRenderer\.invoke\(/g) || []).length;
   ok(handles === 38, 'D1 ★★ ipcMain.handle 仍 36（本轮零新增通道）', 'n=' + handles);
-  ok(invokes === 187, 'D2 ★★ ipcRenderer.invoke 仍 172（改绑/新建全部复用既有通道）', 'n=' + invokes);
+  ok(invokes === 188, 'D2 ★★ ipcRenderer.invoke 仍 172（改绑/新建全部复用既有通道）', 'n=' + invokes);
   ok(!/invoke\('(fnlib|taskwb)[A-Za-z]*'/.test(P), 'D3 反向：没有为本轮另造 fnlib/taskwb 专用通道');
   ok(/'renderer.js', 'styles.css', 'wysiwyg.js', 'icons.js', 'mindmap-edit.js', 'qa-cite.js'/.test(CF),
     'D4 ★ Tauri 前端拷贝清单不变（本轮没加新静态文件，只改既有三件）');

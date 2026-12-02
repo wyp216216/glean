@@ -46,10 +46,10 @@ section('§1 通道总账（漫游纯渲染层：一条通道都不许新开）'
 ok((main.match(/ipcMain\.handle\(/g) || []).length === 38,
   'main.js ipcMain.handle 恒 38（漫游不新增 Electron 通道）',
   'n=' + (main.match(/ipcMain\.handle\(/g) || []).length);
-ok((pre.match(/ipcRenderer\.invoke\(/g) || []).length === 187,
+ok((pre.match(/ipcRenderer\.invoke\(/g) || []).length === 188,
   'preload ipcRenderer.invoke( 恒 183（复用 v3.39.0 的 marksList）',
   'n=' + (pre.match(/ipcRenderer\.invoke\(/g) || []).length);
-ok((pre.match(/ipcRenderer\.invoke/g) || []).length === 188,
+ok((pre.match(/ipcRenderer\.invoke/g) || []).length === 189,
   'preload 无括号口径恒 184', 'n=' + (pre.match(/ipcRenderer\.invoke/g) || []).length);
 let rustAll = '';
 try {

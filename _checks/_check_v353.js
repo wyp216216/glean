@@ -197,7 +197,7 @@ section('通道总账：零新增 ipcMain.handle / preload invoke');
   ok(mh === 38, 'main.js ipcMain.handle 恒 36', 'n=' + mh);
   // v3.6：preload invoke 166 → 172（R1 links:backlinks + R3 backup×3 + v3.7 linksGraph/writeTrendDaily）
   // v3.67.0：184 → 185（需求池 #21 遗留② GUI 断链清单 unresolvedLinks，通道仍在 links 模块内 register）
-  ok(pi === 187, 'preload ipcRenderer.invoke 恒 185（v3.6 +4：backlinks/backup×3；v3.7 +2：linksGraph/writeTrendDaily；v3.67.0 +1：unresolvedLinks）', 'n=' + pi);
+  ok(pi === 188, 'preload ipcRenderer.invoke 恒 185（v3.6 +4：backlinks/backup×3；v3.7 +2：linksGraph/writeTrendDaily；v3.67.0 +1：unresolvedLinks）', 'n=' + pi);
 }
 
 /* ---------- 收尾 ---------- */

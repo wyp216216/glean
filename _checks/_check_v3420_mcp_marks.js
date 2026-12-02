@@ -121,8 +121,8 @@ ok(/MK_MCP_LIMIT_DEFAULT = 40/.test(GT) && /MK_MCP_LIMIT_MAX = 200/.test(GT)
     }
   } catch (_) { rustAll = ''; }
   const rustCmds = (rustAll.match(/#\[tauri::command\]/g) || []).length;
-  ok(handle === 38 && inv === 187 && invAll === 188 && rustCmds === 173,
-    'A6 通道总账零漂移（handle 38 / invoke 183·184 / Rust 172）',
+  ok(handle === 38 && inv === 188 && invAll === 189 && rustCmds === 173,
+    'A6 通道总账零漂移（handle 38 / invoke 188·189 / Rust 173）',
     'handle=' + handle + ' invoke=' + inv + '/' + invAll + ' rust=' + rustCmds);
 })();
 

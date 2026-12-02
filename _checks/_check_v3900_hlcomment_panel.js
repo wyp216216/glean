@@ -117,14 +117,14 @@ ok(T.includes('--hl-comment 阅读区(vs --panel)'), 'C1 ★ 新组标题在位'
 ok(T.includes('cascade') && T.includes('--hl-comment'), 'C2 级联解析器在位（非逐主题裸断言）');
 
 // ---------- D. 版本双源 ----------
-section('D. 版本双源 3.97.0');
+section('D. 版本双源 3.97.1');
 const PKG = read('package.json');
 const CONF = read('tauri-poc/src-tauri/tauri.conf.json');
-ok(/"version":\s*"3\.97\.0"/.test(PKG), 'D1 package.json 3.97.0');
-ok(/"version":\s*"3\.97\.0"/.test(CONF), 'D2 tauri.conf.json 3.97.0（双真源一致）');
+ok(/"version":\s*"3\.97\.1"/.test(PKG), 'D1 package.json 3.97.1');
+ok(/"version":\s*"3\.97\.1"/.test(CONF), 'D2 tauri.conf.json 3.97.1（双真源一致）');
 // v3.92.0 重基线：D 段版本钉 3.91.0 → 3.92.0（随版本滚动，断言口径不变）
 // v3.93.0 重基线：D 段版本钉 3.92.0 → 3.93.0（随版本滚动，断言口径不变）
-// v3.97.0 重基线：版本钉 3.93.0 → 3.97.0（随版本滚动，断言口径不变）
+// v3.97.1 重基线：版本钉 3.93.0 → 3.97.1（随版本滚动，断言口径不变）
 
 // ---------- E. 变异牙 ----------
 section('E. ★ hasTeeth 5 组（变异 → 必须 FAIL）');

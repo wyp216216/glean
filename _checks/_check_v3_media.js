@@ -343,7 +343,7 @@ function loadSbFrom(src) {
   // ★ v3.3 REQ #2：143 → **144**（office:preview 只读预览桥一条）。同理。
   // ★ v3.5 #4：144 → **147**（自定义模板创建三条桥）。同理。
   // ★ v3.5 摘录批：148 → **158**（excerpt-store 10 条）。同理。
-  ok(grepCount(PRELOAD, 'ipcRenderer.invoke') === 188,
+  ok(grepCount(PRELOAD, 'ipcRenderer.invoke') === 189,
     'F1 \u2605\u2605\u2605 preload 的 ipcRenderer.invoke 计数 = 164（138 + 5 tasks + 1 officePreview + 3 自定义模板；计划批 +5；自动化批 +1）',
     '实测=' + grepCount(PRELOAD, 'ipcRenderer.invoke'));
   const exp = ['storyboardOutputs', 'storyboardEnsureDir', 'storyboardOpenOutput'];
@@ -491,7 +491,7 @@ function loadSbFrom(src) {
     // G17 preload 三条（v3.3 REQ #2：143 → 144；v3.5 #4：→ 147；v3.5 需求批：→ 148；摘录批：→ 158；
     //   牙的语义仍是「删一条 invoke 就红」—— 少一条即 157 ≠ 158）
     hasTeeth('F1/F2 preload 三条暴露（删掉一条 invoke 就掉到 162）',
-      (s) => grepCount(s, 'ipcRenderer.invoke') === 188
+      (s) => grepCount(s, 'ipcRenderer.invoke') === 189
         && exp.every((n) => new RegExp('\\b' + n + ':\\s*\\(args\\)\\s*=>\\s*ipcRenderer\\.invoke\\(\'storyboard:').test(s)),
       PRELOAD, repAll(PRELOAD, "storyboardOpenOutput: (args) => ipcRenderer.invoke('storyboard:openOutput', args),", ''));
 

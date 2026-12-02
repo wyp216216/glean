@@ -170,7 +170,7 @@ const handles = (MAIN.match(/ipcMain\.handle\(/g) || []).length;
 const invokes = (PRELOAD.match(/ipcRenderer\.invoke\(/g) || []).length;
 const rustCmds = (RUST.match(/#\[tauri::command\]/g) || []).length;
 ok(handles === 38, 'A21 ★ main ipcMain.handle 计数不变', 'n=' + handles);
-ok(invokes === 187, 'A22 ★ preload ipcRenderer.invoke 计数不变', 'n=' + invokes);
+ok(invokes === 188, 'A22 ★ preload ipcRenderer.invoke 计数不变', 'n=' + invokes);
 ok(rustCmds === 99, 'A23 ★ Rust #[tauri::command] 计数不变', 'n=' + rustCmds);
 ok(!/window\.open\(/.test(A), 'A24 区段内不出现 window.open');
 

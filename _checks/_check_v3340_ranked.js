@@ -84,7 +84,7 @@ section('§1 通道总账（本版刻意零新增通道）');
 ok((main.match(/ipcMain\.handle\(/g) || []).length === 38,
   'main.js ipcMain.handle 仍 38（相关度走 excerpts:search 的 ranked 分支，不开新通道）',
   'n=' + (main.match(/ipcMain\.handle\(/g) || []).length);
-ok((pre.match(/ipcRenderer\.invoke\(/g) || []).length === 187,
+ok((pre.match(/ipcRenderer\.invoke\(/g) || []).length === 188,
   'preload ipcRenderer.invoke 仍 178（searchFulltext 透传 q，不新增方法）',
   'n=' + (pre.match(/ipcRenderer\.invoke\(/g) || []).length);
 ok(!/^#\[tauri::command\]/m.test(rustSrc),

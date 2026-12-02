@@ -119,7 +119,7 @@ ok(/mark\.md-mark\s*\{[^}]*--accent-soft/.test(read('styles.css')), 'C2 ★ 样�
 // ---------- D 通道约束 ----------
 section('D 通道约束（本批纯前端字符串处理，零新增 IPC / 零新增 Rust command）');
 ok(countOf(MAIN, 'ipcMain.handle(') === 38, 'D1 Electron handle 计数不变（38）', 'n=' + countOf(MAIN, 'ipcMain.handle('));
-ok(countOf(PRELOAD, 'ipcRenderer.invoke(') === 187, 'D2 preload invoke 计数不变（174）', 'n=' + countOf(PRELOAD, 'ipcRenderer.invoke('));
+ok(countOf(PRELOAD, 'ipcRenderer.invoke(') === 188, 'D2 preload invoke 计数不变（174）', 'n=' + countOf(PRELOAD, 'ipcRenderer.invoke('));
 
 // ---------- 汇总 ----------
 console.log('\n=========================================');

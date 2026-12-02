@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * v3.97.0 门禁：#31 文档级 Esc 统一共享弹层出口
+ * v3.97.1 门禁：#31 文档级 Esc 统一共享弹层出口
  * 真缺口（批 8d 真机事实 + 第 65 跑评估）：
  *   ① 中央收口把 #modal-mask 计入 hadPanel，却只调 closeThemePanel()（内部判 themePanelOpen()），
  *      确认框/展示弹层这类「无 input 的 openModal」Esc 空操作且被 hadPanel 提前 return 吞掉。
@@ -98,11 +98,11 @@ hasTeeth('E1 input Esc stopPropagation',
     "if (e.key === 'Escape') closeModal(null);"));
 
 section('F 版本双源 + 镜像同步');
-ok(/"version":\s*"3\.97\.0"/.test(PKG), 'F1 package.json 3.97.0');
-ok(/"version":\s*"3\.97\.0"/.test(CONF), 'F2 tauri.conf.json 3.97.0（双真源一致）');
+ok(/"version":\s*"3\.97\.1"/.test(PKG), 'F1 package.json 3.97.1');
+ok(/"version":\s*"3\.97\.1"/.test(CONF), 'F2 tauri.conf.json 3.97.1（双真源一致）');
 hasTeeth('F2 双源版本',
-  (s) => /"version":\s*"3\.97\.0"/.test(s), CONF, CONF.replace('"version": "3.97.0"', '"version": "3.96.0"'));
-ok(/3\.97\.0/.test(BRIDGE), 'F3 bridge.js 版本 3.97.0（copy-frontend 注入）');
+  (s) => /"version":\s*"3\.97\.1"/.test(s), CONF, CONF.replace('"version": "3.97.1"', '"version": "3.96.0"'));
+ok(/3\.97\.1/.test(BRIDGE), 'F3 bridge.js 版本 3.97.1（copy-frontend 注入）');
 ok(REN === MIR, 'F4 主工程/镜像 renderer.js 完全一致（md5 同）');
 hasTeeth('F4 镜像一致', (pair) => pair[0] === pair[1], [REN, MIR], [REN, REN + '\n// 变异：镜像掉队']);
 

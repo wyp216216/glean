@@ -173,7 +173,7 @@ ok(/window\.GleanQaCite/.test(R), 'G13 渲染层经 window.GleanQaCite 取模块
 const HANDLE = (readSrc('main.js').match(/ipcMain\.handle\(/g) || []).length;
 const INVOKE = (readSrc('preload.js').match(/ipcRenderer\.invoke\(/g) || []).length;
 ok(HANDLE === 38, 'G14 main.js ipcMain.handle 计数仍为 36（零新增通道）', '实得 ' + HANDLE);
-ok(INVOKE === 187, 'G15 preload ipcRenderer.invoke 计数仍为 172', '实得 ' + INVOKE);
+ok(INVOKE === 188, 'G15 preload ipcRenderer.invoke 计数仍为 172', '实得 ' + INVOKE);
 ok(!/qaCite|askLibrary/i.test(readSrc('preload.js')), 'G16 preload 未新增 qa 相关方法');
 
 // ---------------- H. 随包 ----------------

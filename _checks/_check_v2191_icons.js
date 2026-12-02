@@ -80,7 +80,9 @@ const FILES = (PKGJ && PKGJ.build && PKGJ.build.files) || [];
    v2.19.1 #6：rail「最近」标签 icon 由 clock 改 history（辨识度）→ history 入列；clock 仍是合法图标名，保留登记不放松 */
 const BUBBLE_REQUIRED = ['search', 'save', 'sun', 'shuffle', 'palette', 'arrow-up',
   // v3.65.0（#25）：悬浮球「返回上一处」格用 arrow-left（arrow-up 的左向镜像）
-  'arrow-left'];
+  'arrow-left',
+  // v3.97.1（#14）：悬浮球「窗口置顶」格用 pin（图钉）
+  'pin'];
 // ★ 批 7c（REQ-2307）：三新标签图标登记 —— progress（项目/进度）/ check-list（任务清单）/ calendar-stack（会议聚合）
 const RAIL_REQUIRED = ['docs', 'search', 'quote', 'calendar', 'check-box', 'check-clock', 'clock', 'history', 'spark',
   'progress', 'check-list', 'calendar-stack',
@@ -104,7 +106,8 @@ const ALL_REQUIRED = [...new Set([...BUBBLE_REQUIRED, ...RAIL_REQUIRED, ...SHARE
 // v3.65.0（#25）：25（新增 arrow-left —— 悬浮球「返回上一处」格；= arrow-up 的左向镜像）
 // v3.84.0 R9：28（新增 paperclip / trash / cloud —— AI 活动栏弃 emoji 换同族 SVG）
 // v3.84.0 返工：34（新增 message / zap / chevrons-right / award / toolbox / plug —— AI 折叠 rail 与云端目录分组头弃 emoji）
-const EXPECT_ICON_TOTAL = 34;
+// v3.97.1（#14）：35（新增 pin —— 悬浮球「窗口置顶」格）
+const EXPECT_ICON_TOTAL = 35;
 
 /* ------------------------------------------------------------------ *
  * A. icons.js 本体规格（唯一真源）
@@ -132,7 +135,7 @@ let ICONS = null;
       '缺=' + (missReq.join(',') || '无'));
 
     /* v2.19.1 #6：数量断言随口径收紧 16 → 17（新增 history）。再新增图标须同步本条与 EXPECT_ICON_TOTAL。 */
-    ok(NAMES.length === EXPECT_ICON_TOTAL, 'A3b ★★ 图标总数恰 ' + EXPECT_ICON_TOTAL + '（16 → 17 history → 20 progress/check-list/calendar-stack → 21 studio → 22 v3.2 library → 23 v3.5 book-open → 25 v3.65 arrow-left[与 arrow-up 成镜像对] → 28 v3.84 paperclip/trash/cloud[AI 活动栏弃 emoji]）',
+    ok(NAMES.length === EXPECT_ICON_TOTAL, 'A3b ★★ 图标总数恰 ' + EXPECT_ICON_TOTAL + '（16 → 17 history → 20 progress/check-list/calendar-stack → 21 studio → 22 v3.2 library → 23 v3.5 book-open → 25 v3.65 arrow-left[与 arrow-up 成镜像对] → 28 v3.84 paperclip/trash/cloud[AI 活动栏弃 emoji] → 34 v3.84 返工 → 35 v3.97.1 pin[窗口置顶]）',
       'n=' + NAMES.length);
 
     /* v3.2 REQ #4 正向钉：library 真有非空图形（防「只改了 rail-lib 渲染、图标没加」→ 静默兜底小圆） */

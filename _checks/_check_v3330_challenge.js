@@ -146,7 +146,7 @@ ok(B.chgAggregate([], '2026-11-14', 0).goalMinutes === 1200, '空库 + 非法目
 section('§4 preload 暴露');
 ok(/sessionChallenge: \(args\) => ipcRenderer\.invoke\('session:challenge', args\)/.test(pre), 'preload sessionChallenge 已暴露');
 ok(/sessionChallengeGoal: \(args\) => ipcRenderer\.invoke\('session:challengeGoal', args\)/.test(pre), 'preload sessionChallengeGoal 已暴露');
-ok((pre.match(/ipcRenderer\.invoke\(/g) || []).length === 187, 'preload invoke 计数 = 178（176+2）',
+ok((pre.match(/ipcRenderer\.invoke\(/g) || []).length === 188, 'preload invoke 计数 = 178（176+2）',
   'n=' + (pre.match(/ipcRenderer\.invoke\(/g) || []).length);
 
 section('§5 Tauri 双端');

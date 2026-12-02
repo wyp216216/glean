@@ -53,10 +53,10 @@ section('§1 通道总账 + 新通道双端在册');
 ok((main.match(/ipcMain\.handle\(/g) || []).length === 38,
   'main.js ipcMain.handle 恒 38（noteSet 在 marks/index.js 内 register）',
   'n=' + (main.match(/ipcMain\.handle\(/g) || []).length);
-ok((pre.match(/ipcRenderer\.invoke\(/g) || []).length === 187,
+ok((pre.match(/ipcRenderer\.invoke\(/g) || []).length === 188,
   'preload ipcRenderer.invoke( = 183（181 + marksNoteSet）',
   'n=' + (pre.match(/ipcRenderer\.invoke\(/g) || []).length);
-ok((pre.match(/ipcRenderer\.invoke/g) || []).length === 188,
+ok((pre.match(/ipcRenderer\.invoke/g) || []).length === 189,
   'preload 无括号口径 = 184', 'n=' + (pre.match(/ipcRenderer\.invoke/g) || []).length);
 let rustAll = '';
 try {

@@ -75,3 +75,7 @@ server/data/
 # 根工程仍以 npm 为基线，两套锁文件分属不同 package，不构成「同一包两套锁」。
 !server/pnpm-lock.yaml
 !server/pnpm-workspace.yaml
+
+# 一次性重基线脚本 / 临时快照：跑完即弃，不进版本库
+_rebaseline_*.py
+_demand_pool_snapshot.md

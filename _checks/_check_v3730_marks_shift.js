@@ -105,7 +105,7 @@ const nHandle = (mainSrc.match(/ipcMain\.handle\(/g) || []).length;
 const pre = readSrc('preload.js');
 const nInvoke = (pre.match(/ipcRenderer\.invoke\(/g) || []).length;
 ok(nHandle === 38, 'main.js ipcMain.handle 恒 38（迁移搭改名/搬动的车，零新通道）', 'n=' + nHandle);
-ok(nInvoke === 187, 'preload ipcRenderer.invoke 计数不变（没为迁移另开通道）', 'n=' + nInvoke);
+ok(nInvoke === 188, 'preload ipcRenderer.invoke 计数不变（没为迁移另开通道）', 'n=' + nInvoke);
 ok(rd.indexOf('mkShift') < 0 && rd.indexOf('shiftMarks') < 0, '渲染层零改动：本单元不碰 UI / 不碰 relShift 链');
 ok(/mkWriteLedger\(libPath, out\.ledger, \w+\)/.test(marksSrc) && /mkWriteNotes\(libPath, out\.notes, \w+\)/.test(marksSrc)
   && /mkWriteReview\(libPath, out\.review, \w+\)/.test(marksSrc) && /mkWriteThreads\(libPath, out\.threads, \w+\)/.test(marksSrc),

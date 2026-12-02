@@ -199,7 +199,7 @@ section('§5 零新增通道 + Android 镜像逐位一致');
   const handles = (MAIN.match(/ipcMain\.handle\(/g) || []).length;
   const invokes = (PRE.match(/ipcRenderer\.invoke\(/g) || []).length;
   ok(handles === 38, 'main.js IPC 通道数不变（38）', 'got=' + handles);
-  ok(invokes === 187, 'preload invoke 数不变（187）', 'got=' + invokes);
+  ok(invokes === 188, 'preload invoke 数不变（187）', 'got=' + invokes);
   const mirror = readSrc('tauri-poc/frontend/renderer.js');
   ok(md5(mirror) === md5(REN), 'Android 镜像 tauri-poc/frontend/renderer.js 与主工程逐位一致', md5(REN).slice(0, 8));
 }

@@ -72,7 +72,7 @@ ok(/ragChat: \(reqId, payload\) => ipcRenderer\.invoke\('rag:chat', reqId, paylo
   'preload ragChat/ragAbort 转发在册');
 ok(/onRagStream: \(cb\) => ipcRenderer\.on\('rag:stream', \(_e, d\) => cb\(d\)\)/.test(preload),
   'preload onRagStream（ipcRenderer.on 不占 handle 计数，ai:stream 同口径）');
-ok((preload.match(/ipcRenderer\.invoke\(/g) || []).length === 187,
+ok((preload.match(/ipcRenderer\.invoke\(/g) || []).length === 188,
   'preload `ipcRenderer.invoke(` 计数 185→187（+ragChat/ragAbort）',
   String((preload.match(/ipcRenderer\.invoke\(/g) || []).length));
 ok(pkg.build && Array.isArray(pkg.build.files) && pkg.build.files.includes('rag/index.js'),
@@ -142,8 +142,8 @@ section('§3 wire 协议端到端（widget.js 同款 fixture 拼装）');
 section('§4 渲染层接线（悬浮球第 8 项 + 面板 DOM + 按库绑定）');
 ok(/\{ id: 'rag-chat',\s*group: '文件', label: 'RAG 问答'/.test(rend),
   'CMD_ITEMS rag-chat 在册（group 文件 / label RAG 问答）');
-ok(/const BUBBLE_CAPS = \['bubble-ask', 'rag-chat', 'save', 'diary-today', 'random', 'theme', 'nav-back', 'top'\];/.test(rend),
-  'BUBBLE_CAPS 8 项：rag-chat 第 2 位（两条「问」相邻成组，N=8 minStep 兜底）');
+ok(/const BUBBLE_CAPS = \['bubble-ask', 'rag-chat', 'save', 'diary-today', 'random', 'theme', 'always-on-top', 'nav-back', 'top'\];/.test(rend),
+  'BUBBLE_CAPS 9 项：rag-chat 第 2 位（两条「问」相邻成组，N=9 minStep 兜底）');
 ok(/'rag-chat': 'spark'/.test(rend), 'BUBBLE_ICONS rag-chat → spark（icons.js 现役键）');
 ok(/ragApiBase: '',/.test(rend) && /ragKbMap: \{\},/.test(rend)
   && /ragApiBase: '',/.test(mainjs) && /ragKbMap: \{\},/.test(mainjs),

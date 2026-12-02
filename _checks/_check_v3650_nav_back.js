@@ -101,8 +101,8 @@ ok(/rdInvalidate\(\); \} catch \(_\) \{\}[^\n]*\n\s*try \{ navReset\(\); \}/.tes
 ok(/\{ id: 'nav-back',\s+group: '导航', label: '返回上一处',\s+hint: 'Alt\+←'/.test(REN),
   'CMD_ITEMS 注册 nav-back（group=导航 / hint=Alt+←）');
 ok(/id: 'nav-back'[\s\S]{0,220}needBack: true/.test(REN), 'CMD 项带 needBack 标记（供悬浮球过滤死按钮）');
-ok(/const BUBBLE_CAPS = \['bubble-ask', 'rag-chat', 'save', 'diary-today', 'random', 'theme', 'nav-back', 'top'\]/.test(REN),
-  'BUBBLE_CAPS 含 nav-back 且位于 top 之前（位置类动作相邻成组；v3.78.0 第 2 位插 rag-chat，nav-back/top 相对位置不变）');
+ok(/const BUBBLE_CAPS = \['bubble-ask', 'rag-chat', 'save', 'diary-today', 'random', 'theme', 'always-on-top', 'nav-back', 'top'\]/.test(REN),
+  'BUBBLE_CAPS 含 nav-back 且位于 top 之前（v3.97.1 第 7 位插 always-on-top，nav-back/top 相对位置不变）');
 ok(/'nav-back': 'arrow-left'/.test(REN), 'BUBBLE_ICONS 映射 nav-back → arrow-left（纯展示层，不承载动作）');
 ok(/if \(it\.needBack && !navCanBack\(\)\) continue;/.test(REN), 'bubbleItems 按 needBack 过滤（栈空不出死按钮）');
 ok(/e\.key !== 'ArrowLeft'/.test(REN) && /navBack\(\);/.test(REN), 'Alt+← 加速键在场');
@@ -220,17 +220,17 @@ section('§3 ★ 真跑 navBack（试开成功才出栈 / 取消不出栈 / 返�
       '图标零字面色值（currentColor 描边 —— 18 套主题自动跟随，不新增配色）');
     ok(/stroke="currentColor"/.test(iconMod.iconSvg('arrow-left')), 'iconSvg 输出走 currentColor');
   }
-  section('§4b 入口一致性（8 项几何走 minStep 兜底）');
+  section('§4b 入口一致性（9 项几何走 minStep 兜底）');
   {
     const ids = (REN.match(/const BUBBLE_CAPS = \[([^\]]*)\];/) || [])[1].split(',').map((s) => s.trim().replace(/'/g, '')).filter(Boolean);
-    ok(ids.length === 8, '悬浮球现役 8 项（v3.78.0 +rag-chat）', ids.join('|'));
+    ok(ids.length === 9, '悬浮球现役 9 项（v3.97.1 +always-on-top）', ids.join('|'));
     ok(ids[ids.length - 1] === 'top' && ids[ids.length - 2] === 'nav-back', 'nav-back 紧邻 top（位置类动作成组）');
     ok(ids.filter((x) => x === 'nav-back').length === 1, '无重复项');
-    // 几何：N=8 → step=max(minStep 29.92, 180/7≈25.71)=29.92 → 张角 ≈209.4°（minStep 兜底防重叠，
+    // 几何：N=9 → step=max(minStep 29.92, 180/8=22.5)=29.92 → 张角 ≈239.4°（minStep 兜底防重叠，
     //   v2.19 B2 注记的「N 增大自动收紧」分支；整扇视口夹取由 clampBubbleFanAxis 承担，不缩半径）
     const step = Math.max(29.92, 180 / (ids.length - 1));
-    ok(Math.abs(step - 29.92) < 1e-9 && Math.abs(step * (ids.length - 1) - 29.92 * 7) < 1e-9,
-      '★ 8 项时 step=29.92°、张角≈209°（minStep 兜底防重叠，不缩半径）', 'step=' + step.toFixed(2));
+    ok(Math.abs(step - 29.92) < 1e-9 && Math.abs(step * (ids.length - 1) - 29.92 * 8) < 1e-9,
+      '★ 9 项时 step=29.92°、张角≈239°（minStep 兜底防重叠，不缩半径）', 'step=' + step.toFixed(2));
     ok(!/styles\.css/.test(BLOCK), '本轮零 CSS 改动（导航栈是纯行为，不碰主题/排版）');
   }
 

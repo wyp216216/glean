@@ -258,7 +258,7 @@ function main() {
 
   ok(/moveEntry: \(srcRel, destDirRel, opts\) => ipcRenderer\.invoke\('file:move', srcRel, destDirRel, opts\)/.test(preSrc),
     'S9 preload.moveEntry 透传第三参 opts（零新增通道，invoke 计数不变）');
-  ok((preSrc.match(/ipcRenderer\.invoke\(/g) || []).length === 187,
+  ok((preSrc.match(/ipcRenderer\.invoke\(/g) || []).length === 188,
     'S10 preload invoke 计数仍 185（本轮不加通道，51 个全局计数门禁无需重基线）',
     'n=' + (preSrc.match(/ipcRenderer\.invoke\(/g) || []).length);
   ok((mainSrc.match(/ipcMain\.handle\(/g) || []).length === 38,

@@ -110,6 +110,8 @@ contextBridge.exposeInMainWorld('api', {
   winMinimize: () => ipcRenderer.invoke('win:minimize'),
   winMaximizeRestore: () => ipcRenderer.invoke('win:maximize-restore'),
   winClose: () => ipcRenderer.invoke('win:close'),
+  // v3.97.1（需求池 #14）：主窗口置顶开关（窗口级，不持久化；返回主进程实测态）
+  winSetAlwaysOnTop: (on) => ipcRenderer.invoke('win:set-always-on-top', !!on),
   // 最大化态推送（绿钮图标切换）；返回退订函数
   onWinState: (cb) => {
     const l = (_e, s) => { try { cb(s); } catch (_) {} };

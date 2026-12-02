@@ -349,7 +349,7 @@ const runGuard = async () => {
   // ---------- D 通道约束 ----------
   section('D 通道约束（复用 searchFulltext，零新增 IPC / Rust command）');
   ok(countOf(MAIN, 'ipcMain.handle(') === 38, 'D1 Electron handle 计数不变（38）', 'n=' + countOf(MAIN, 'ipcMain.handle('));
-  ok(countOf(PRELOAD, 'ipcRenderer.invoke(') === 187, 'D2 preload invoke 计数不变（174）', 'n=' + countOf(PRELOAD, 'ipcRenderer.invoke('));
+  ok(countOf(PRELOAD, 'ipcRenderer.invoke(') === 188, 'D2 preload invoke 计数不变（174）', 'n=' + countOf(PRELOAD, 'ipcRenderer.invoke('));
   ok(/searchFulltext: 'excerpts_search'/.test(read('tauri-poc/bridge.js')), 'D3 Tauri 侧 searchFulltext 通道在位（无需新增 Rust command）');
 
   console.log('\n=========================================');

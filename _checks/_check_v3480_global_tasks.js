@@ -194,9 +194,9 @@ ok(/if k == "__readRoot" \{/.test(RUST_NC) && /read_root_set\(if ok \{ want \} e
 section('§4 通道总账恒定（本轮零新通道）');
 ok((main.match(/ipcMain\.handle\(/g) || []).length === 38,
   'main.js ipcMain.handle 恒 38', 'n=' + (main.match(/ipcMain\.handle\(/g) || []).length);
-ok((pre.match(/ipcRenderer\.invoke\(/g) || []).length === 187,
+ok((pre.match(/ipcRenderer\.invoke\(/g) || []).length === 188,
   'preload invoke( = 183', 'n=' + (pre.match(/ipcRenderer\.invoke\(/g) || []).length);
-ok((pre.match(/ipcRenderer\.invoke/g) || []).length === 188,
+ok((pre.match(/ipcRenderer\.invoke/g) || []).length === 189,
   'preload invoke 无括号 = 184', 'n=' + (pre.match(/ipcRenderer\.invoke/g) || []).length);
 
 // ============================================================

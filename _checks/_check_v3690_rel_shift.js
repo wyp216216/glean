@@ -125,7 +125,7 @@ function main() {
     const nHandle = (mainSrc.match(/ipcMain\.handle\(/g) || []).length;
     const nInvoke = (pre.match(/ipcRenderer\.invoke\(/g) || []).length;
     ok(nHandle === 38, 'main.js ipcMain.handle 恒 38（零新通道，换算走既有 opts）', 'n=' + nHandle);
-    ok(nInvoke === 187, 'preload ipcRenderer.invoke 计数不变（没为 rels 另开一条通道）', 'n=' + nInvoke);
+    ok(nInvoke === 188, 'preload ipcRenderer.invoke 计数不变（没为 rels 另开一条通道）', 'n=' + nInvoke);
     ok(/moveEntry: \(srcRel, destDirRel, opts\) => ipcRenderer\.invoke\('file:move', srcRel, destDirRel, opts\)/.test(pre)
       && /renameEntry: \(rel, newName, opts\) => ipcRenderer\.invoke\('file:rename', rel, newName, opts\)/.test(pre),
       'preload 只透传 opts（rels 搭既有通道的车，签名零变化）');

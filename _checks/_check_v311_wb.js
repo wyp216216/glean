@@ -255,7 +255,7 @@ section('C. 纪律：零新增 IPC / 零新增 Rust command / 依赖既有通道
 const handles = (M.match(/ipcMain\.handle\(/g) || []).length;
 const invokes = (P.match(/ipcRenderer\.invoke\(/g) || []).length;
 ok(handles === 38, 'D1a ipcMain.handle 仍 36（两个工作台没加通道）', 'n=' + handles);
-ok(invokes === 187, 'D1b ipcRenderer.invoke 仍 172', 'n=' + invokes);
+ok(invokes === 188, 'D1b ipcRenderer.invoke 仍 172', 'n=' + invokes);
 const loadFn = region(R, 'function exLoadData(quiet) {', '\n}\n');
 ok(/window\.api\.excerptsList\(/.test(loadFn) && /window\.api\.collectionsList\(/.test(loadFn),
   'D2a 摘书取数只用既有 excerptsList / collectionsList');

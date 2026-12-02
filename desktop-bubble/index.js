@@ -194,6 +194,23 @@ function createDesktopBubble(ctx) {
 
     ipcMain.handle('desktopBubble:activate', () => ({ ok: activateMainWindow() }));
 
+    // v3.97.1（需求池 #14）：主窗口置顶（Always on Top）。
+    // ★ 挂本模块 register（与 db/sync/marks 同口径），main.js 顶层 handle 计数不变。
+    // 窗口级状态，不进 settings 持久化，重启恢复默认不置顶（与 Logseq 一致）。
+    // ★ 不指定 level —— Electron 默认 floating，不盖全屏应用；球窗自身的 screen-saver 级只用于小球。
+    // ★ 不碰焦点行为与既有快捷键（红线自查）；返回主进程实测态，供渲染层回写而非自行假设。
+    ipcMain.handle('win:set-always-on-top', (_e, on) => {
+      const w = ctx.mainWindow ? ctx.mainWindow() : null;
+      if (!w || (typeof w.isDestroyed === 'function' && w.isDestroyed())) return false;
+      try {
+        w.setAlwaysOnTop(!!on);
+        return !!w.isAlwaysOnTop();
+      } catch (err) {
+        try { ctx.diag && ctx.diag('win:set-always-on-top 失败: ' + (err && err.message)); } catch (_) {}
+        return false;
+      }
+    });
+
     // ★ 探针/自检专用：最小化主窗（触发 minimize 事件 → 球窗出现）。
     //   走本模块 register（不动 main.js handle 计数）；语义 = 「请主窗进入最小化」。
     //   ★ 也服务于将来「最小化到桌面图标」的显式入口（当前仅有系统标题栏按钮）。

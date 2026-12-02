@@ -116,7 +116,7 @@ hasTeeth('§3 clamp 有牙（把上限改成 24h → 挂机断言 FAIL）',
 section('§4 preload 暴露');
 ok(/sessionTrack: \(args\) => ipcRenderer\.invoke\('session:track', args\)/.test(pre), 'preload sessionTrack 通道已暴露');
 ok(/sessionStats: \(args\) => ipcRenderer\.invoke\('session:stats', args\)/.test(pre), 'preload sessionStats 通道已暴露');
-ok((pre.match(/ipcRenderer\.invoke\(/g) || []).length === 187, 'preload invoke 计数 = 176（174+2）',
+ok((pre.match(/ipcRenderer\.invoke\(/g) || []).length === 188, 'preload invoke 计数 = 176（174+2）',
   'n=' + (pre.match(/ipcRenderer\.invoke\(/g) || []).length);
 
 section('§5 Tauri 双端');

@@ -111,7 +111,7 @@ ok(/ipcMain\.handle\('tasks:defer', \(_e, a\) => guard\(async \(\) => \{/.test(T
 }
 ok(/rowToTask[\s\S]*?sourceDocId: r\.source_doc_id == null \? '' : String\(r\.source_doc_id\)/.test(TK),
   'B13 rowToTask 出参带 sourceDocId / assignee（渲染层零 SQL）');
-ok(countOf(PRE, 'ipcRenderer.invoke') === 188,
+ok(countOf(PRE, 'ipcRenderer.invoke') === 189,
   'B14 preload invoke 计数 = 164（147 + tasks:defer + 摘录批 10 + 计划批 5 + 自动化批 1；V3.5 #4 基线 147）',
   'n=' + countOf(PRE, 'ipcRenderer.invoke'));
 ok(/tasksDefer: \(args\) => ipcRenderer\.invoke\('tasks:defer', args\)/.test(PRE),

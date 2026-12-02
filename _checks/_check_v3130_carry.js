@@ -67,7 +67,7 @@ const hCount = (R.match(/ipcMain\.handle\(/g) || []).length;
 const iCount = (PL.match(/ipcRenderer\.invoke\(/g) || []).length;
 const cmdCount = (RUST.match(/#\[tauri::command\]/g) || []).length;
 ok(hCount === 38, 'D1 Electron handle = 38（36+2）', 'n=' + hCount);
-ok(iCount === 187, 'D2 preload invoke = 174（172+2）', 'n=' + iCount);
+ok(iCount === 188, 'D2 preload invoke = 174（172+2）', 'n=' + iCount);
 ok(cmdCount === 99, 'D3 Rust command = 99（97+2）', 'n=' + cmdCount);
 
 // ---------- E v3.13.3 巡检修复（摘要口径对齐 + 读超时）----------

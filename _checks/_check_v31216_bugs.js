@@ -124,7 +124,7 @@ ok(/fnLib: \{ diary: '', note: '', meeting: '', writing: '' \},/.test(R) && /fnL
 section('D 通道约束（零新增 IPC / Rust command）');
 ok(countOf(MAIN, "ipcMain.handle(") === 38, 'D1 Electron ipcMain.handle 计数不变（36）',
   'n=' + countOf(MAIN, 'ipcMain.handle('));
-ok(countOf(read('preload.js'), 'invoke(') === 187, 'D2 preload invoke 暴露计数不变（172）',
+ok(countOf(read('preload.js'), 'invoke(') === 188, 'D2 preload invoke 暴露计数不变（172）',
   'n=' + countOf(read('preload.js'), 'invoke('));
 ok(/#\[tauri::command\]/.test(RUST) && (RUST.match(/#\[tauri::command\]/g) || []).length === 99,
   'D3 Rust command 计数不变（97）', 'n=' + (RUST.match(/#\[tauri::command\]/g) || []).length);

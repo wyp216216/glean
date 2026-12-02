@@ -134,7 +134,7 @@ function main() {
     const nHandle = (mainSrc.match(/ipcMain\.handle\(/g) || []).length;
     const nInvoke = (pre.match(/ipcRenderer\.invoke\(/g) || []).length;
     ok(nHandle === 38, 'main.js ipcMain.handle 恒 38（清单搭 opts.rels 的车，零新通道）', 'n=' + nHandle);
-    ok(nInvoke === 187, 'preload ipcRenderer.invoke 计数不变', 'n=' + nInvoke);
+    ok(nInvoke === 188, 'preload ipcRenderer.invoke 计数不变', 'n=' + nInvoke);
     ok(/v3\.72\.0（需求池 #36）/.test(rd), '渲染层口径注释在（撞键规则/库闸写死在案，别被后人当多余）');
   }
 

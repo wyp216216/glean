@@ -131,7 +131,7 @@ console.log('=== §4 真跑：railUserHiddenSet 取数口径（v3.84.0 必显口
 // ---------- §5 红线 + 变异有牙 ----------
 console.log('=== §5 红线与有牙 ===');
 ok((mSrc.match(/ipcMain\.handle\(/g) || []).length === 38, '零新通道：主进程 handle 仍 38');
-ok((pSrc.match(/ipcRenderer\.invoke\(/g) || []).length === 187, '零新通道：preload invoke 仍 185');
+ok((pSrc.match(/ipcRenderer\.invoke\(/g) || []).length === 188, '零新通道：preload invoke 仍 185');
 ok(!/require\('chokidar'\)|require\("chokidar"\)/.test(rSrc + mSrc), '不引入 chokidar（重依赖红线）');
 ok(/window\.api\.onExcerptsChanged\(onExternalChange\);/.test(rSrc), '既有 onExcerptsChanged 接线未动（复用主进程 fs.watch）');
 

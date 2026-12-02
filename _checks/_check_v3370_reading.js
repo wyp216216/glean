@@ -53,9 +53,9 @@ section('§1 通道总账（reading 模块 register，main.js handle 计数不�
 ok((main.match(/ipcMain\.handle\(/g) || []).length === 38,
   'main.js ipcMain.handle 恒 38（2 条通道全在 reading/index.js 内 register）',
   'n=' + (main.match(/ipcMain\.handle\(/g) || []).length);
-ok((pre.match(/ipcRenderer\.invoke\(/g) || []).length === 187,
+ok((pre.match(/ipcRenderer\.invoke\(/g) || []).length === 188,
   'preload ipcRenderer.invoke( = 183（178+2）', 'n=' + (pre.match(/ipcRenderer\.invoke\(/g) || []).length);
-ok((pre.match(/ipcRenderer\.invoke/g) || []).length === 188,
+ok((pre.match(/ipcRenderer\.invoke/g) || []).length === 189,
   'preload 无括号口径 = 183（两代口径同步核）');
 let rustAll = '';
 try {

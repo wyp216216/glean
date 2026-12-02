@@ -46,9 +46,9 @@ section('§1 通道总账不变（按色筛选纯前端现算，一个通道都�
 const handleCount = (main.match(/ipcMain\.handle\(/g) || []).length;
 ok(handleCount === 38, 'main.js ipcMain.handle 恒 38（按色筛选零新通道）', 'n=' + handleCount);
 const invParen = (pre.match(/ipcRenderer\.invoke\(/g) || []).length;
-ok(invParen === 187, 'preload ipcRenderer.invoke( = 184', 'n=' + invParen);
+ok(invParen === 188, 'preload ipcRenderer.invoke( = 184', 'n=' + invParen);
 const invAll = (pre.match(/ipcRenderer\.invoke/g) || []).length;
-ok(invAll === 188, 'preload 无括号口径 = 185', 'n=' + invAll);
+ok(invAll === 189, 'preload 无括号口径 = 189（v3.97.1 +winSetAlwaysOnTop）', 'n=' + invAll);
 let rustAll = '';
 try {
   const dir = path.join(ROOT, 'tauri-poc', 'src-tauri', 'src');

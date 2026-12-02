@@ -48,9 +48,9 @@ section('§1 通道总账（marks 模块 register，main.js handle 计数不变�
 ok((main.match(/ipcMain\.handle\(/g) || []).length === 38,
   'main.js ipcMain.handle 恒 38（1 条通道在 marks/index.js 内 register）',
   'n=' + (main.match(/ipcMain\.handle\(/g) || []).length);
-ok((pre.match(/ipcRenderer\.invoke\(/g) || []).length === 187,
+ok((pre.match(/ipcRenderer\.invoke\(/g) || []).length === 188,
   'preload ipcRenderer.invoke( = 183（180+1：marksList）', 'n=' + (pre.match(/ipcRenderer\.invoke\(/g) || []).length);
-ok((pre.match(/ipcRenderer\.invoke/g) || []).length === 188,
+ok((pre.match(/ipcRenderer\.invoke/g) || []).length === 189,
   'preload 无括号口径 = 184（两代口径同步核）', 'n=' + (pre.match(/ipcRenderer\.invoke/g) || []).length);
 let rustAll = '';
 try {

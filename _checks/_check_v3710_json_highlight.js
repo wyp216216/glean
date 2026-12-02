@@ -118,7 +118,7 @@ section('§1 接线与口径');
   const hCount = (mainSrc.match(/ipcMain\.handle\(/g) || []).length;
   const iCount = (preloadSrc.match(/ipcRenderer\.invoke\(/g) || []).length;
   ok(hCount === 38, 'main.js IPC handle 仍 38（零新增通道）', 'n=' + hCount);
-  ok(iCount === 187, 'preload invoke 仍 185（复用 file:preview）', 'n=' + iCount);
+  ok(iCount === 188, 'preload invoke 仍 185（复用 file:preview）', 'n=' + iCount);
 }
 
 // ==========================================================================

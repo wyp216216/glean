@@ -252,7 +252,7 @@ const runGuard = async () => {
   // ---------- D 通道约束 ----------
   section('D 通道约束（纯前端 + 复用 openModal/insertAtCursor，零新增 IPC / Rust command）');
   ok(countOf(MAIN, 'ipcMain.handle(') === 38, 'D1 Electron handle 计数不变（38）', 'n=' + countOf(MAIN, 'ipcMain.handle('));
-  ok(countOf(PRELOAD, 'ipcRenderer.invoke(') === 187, 'D2 preload invoke 计数不变（174）', 'n=' + countOf(PRELOAD, 'ipcRenderer.invoke('));
+  ok(countOf(PRELOAD, 'ipcRenderer.invoke(') === 188, 'D2 preload invoke 计数不变（174）', 'n=' + countOf(PRELOAD, 'ipcRenderer.invoke('));
 
   console.log('\n=========================================');
   console.log('RESULT: ' + pass + ' passed, ' + fail + ' failed');

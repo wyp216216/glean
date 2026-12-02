@@ -95,7 +95,7 @@ const hCount = (MAIN.match(/ipcMain\.handle\(/g) || []).length;
 const iCount = (PRELOAD.match(/ipcRenderer\.invoke\(/g) || []).length;
 const cmdCount = (RUST.match(/#\[tauri::command\]/g) || []).length;
 ok(hCount === 38, 'D1 main.js ipcMain.handle 计数 = 38（v3.13.0 +sync 两通道）', 'n=' + hCount);
-ok(iCount === 187, 'D2 preload ipcRenderer.invoke 计数 = 174（v3.13.0 +syncConfigGet/Set）', 'n=' + iCount);
+ok(iCount === 188, 'D2 preload ipcRenderer.invoke 计数 = 174（v3.13.0 +syncConfigGet/Set）', 'n=' + iCount);
 ok(cmdCount === 99, 'D3 commands.rs #[tauri::command] 计数 = 99（v3.13.0 +sync_config_get/set）', 'n=' + cmdCount);
 
 // ---------- E 运行时真值 ----------

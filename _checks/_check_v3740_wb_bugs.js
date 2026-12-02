@@ -78,7 +78,7 @@ console.log('=== §6 红线：零新增通道 / 渲染层不碰数据面 ===');
 const mainHandles = (fs.readFileSync(M, 'utf8').match(/ipcMain\.handle\(/g) || []).length;
 const preInvokes = (fs.readFileSync(P, 'utf8').match(/\binvoke\(/g) || []).length;
 ok(mainHandles === 38, '主进程 handle 仍 38（零新增通道）', 'n=' + mainHandles);
-ok(preInvokes === 187, 'preload invoke 仍 185', 'n=' + preInvokes);
+ok(preInvokes === 188, 'preload invoke 仍 185', 'n=' + preInvokes);
 ok(!/tasks:quick|milestones:attach|taskDrawer:/.test(rSrc), '渲染层零自制新通道调用');
 ok(!/mkShiftStores|relShiftApply/.test(sSrc), 'styles.css 不掺逻辑（纯排版层）');
 

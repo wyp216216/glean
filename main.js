@@ -4194,7 +4194,7 @@ function bootstrap() {
         preloadPath: () => path.join(__dirname, 'desktop-bubble-preload.js'),
       });
       desktopBubbleMod.register(ipcMain);
-      diag('desktop-bubble 模块已挂载（4 通道：get / activate / move / minimizeMain）');
+      diag('desktop-bubble 模块已挂载（5 通道：get / activate / setAlwaysOnTop / move / minimizeMain）');
       // 启动时同步一次（正常启动主窗未最小化 → 空操作；异常恢复场景可纠偏）
       desktopBubbleMod.syncVisibility();
     } catch (err) {

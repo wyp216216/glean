@@ -10439,3 +10439,13 @@ mark.md-mark.mk-flash { background: var(--accent); color: var(--panel); }
   background: var(--accent);
   color: var(--on-accent);
 }
+
+/* ===== v3.97.1（需求池 #14）：悬浮球「窗口置顶」格的状态色 =====
+   置顶开启时图钉染 accent（currentColor 继承到内联 SVG），区别于未置顶的中性 --text-dim。
+   权重 (0,3,0) 高于 .bubble-item:hover (0,2,0)，hover 仍保持置顶态；零新色值、18 主题通用。
+   几何（38 盒 / --r / margin / step）一字不动，窄窗表现仍由 clampBubbleFanAxis 兜底。 */
+.bubble-item[data-cmd="always-on-top"].is-on,
+.bubble-item[data-cmd="always-on-top"].is-on:hover {
+  color: var(--accent);
+  background: var(--accent-soft);
+}

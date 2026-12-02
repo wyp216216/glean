@@ -84,9 +84,9 @@ section('§1 通道总账（cover 走 excerpts:list 既有通道，零新增）'
 ok((main.match(/ipcMain\.handle\(/g) || []).length === 38,
   'main.js ipcMain.handle 恒 38（封面字段并入既有 excerpts:list，不开新通道）',
   'n=' + (main.match(/ipcMain\.handle\(/g) || []).length);
-ok((pre.match(/ipcRenderer\.invoke\(/g) || []).length === 187,
+ok((pre.match(/ipcRenderer\.invoke\(/g) || []).length === 188,
   'preload ipcRenderer.invoke( 恒 178', 'n=' + (pre.match(/ipcRenderer\.invoke\(/g) || []).length);
-ok((pre.match(/ipcRenderer\.invoke/g) || []).length === 188,
+ok((pre.match(/ipcRenderer\.invoke/g) || []).length === 189,
   'preload 无括号口径恒 179（两代口径同步核）');
 ok(!/(ipcRenderer\.invoke|window\.api\.)/.test(SECT),
   '渲染层区段内零 IPC 调用与零 window.api（偏好走 persist → settings:set 既有入口）');

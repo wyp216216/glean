@@ -90,9 +90,9 @@ const LONG = '这是一句没有任何标点符号的很长的中文段落需要
 section('§1 通道总账未动（本轮纯渲染层）');
 ok((main.match(/ipcMain\.handle\(/g) || []).length === 38,
   'main.js ipcMain.handle 恒 38（听读不开新通道）');
-ok((pre.match(/ipcRenderer\.invoke\(/g) || []).length === 187,
+ok((pre.match(/ipcRenderer\.invoke\(/g) || []).length === 188,
   'preload ipcRenderer.invoke( 恒 178');
-ok((pre.match(/ipcRenderer\.invoke/g) || []).length === 188,
+ok((pre.match(/ipcRenderer\.invoke/g) || []).length === 189,
   'preload 无括号口径恒 179（两代口径同步核）');
 ok(!/(ipcRenderer\.invoke|window\.api\.)/.test(SECT),
   '区段内零 IPC 调用与零 window.api（纯渲染层自证）');

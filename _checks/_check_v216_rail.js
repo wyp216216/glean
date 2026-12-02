@@ -1293,7 +1293,7 @@ ok(/require\('\.\/desktop-bubble\/index'\)\.createDesktopBubble\(/.test(jsNC(M))
     'K5c ★ 2 条关键 on 通道在场（persistPos 落盘 / theme 主题转推）');
   // ★ 计数钉：模块内 handle 恰好 4 条（防有人再加通道却忘了同步本门禁）
   const mh = (c.match(/ipcMain\.handle\(/g) || []).length;
-  ok(mh === 4, 'K5d ★★ 模块内 ipcMain.handle 计数 === 4（新通道必须同步本门禁）', 'count=' + mh);
+  ok(mh === 5, 'K5d ★★ 模块内 ipcMain.handle 计数 === 5（v3.97.1 #14 win:set-always-on-top 已同步）', 'count=' + mh);
 }
 
 // ---- K6 白名单六件套（白名单无兜底 → 缺一条即不进包）----

@@ -93,7 +93,7 @@ ok(/tasks 模块已挂载（12 通道：list \/ save \/ remove \/ toggle \/ defe
 section('C. preload');
 ok(/tasksBrief: \(args\) => ipcRenderer\.invoke\('tasks:brief', args\),/.test(PRE),
   'C1 #15 tasksBrief 逐条显式暴露');
-ok(countOf(PRE, 'ipcRenderer.invoke') === 188,
+ok(countOf(PRE, 'ipcRenderer.invoke') === 189,
   'C2 invoke 计数 164（163 + brief 1）', 'n=' + countOf(PRE, 'ipcRenderer.invoke'));
 
 /* ---------- D. renderer ---------- */

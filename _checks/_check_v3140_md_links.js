@@ -190,7 +190,7 @@ const handles = (MAIN.match(/ipcMain\.handle\(/g) || []).length;
 const invokes = (PRELOAD.match(/ipcRenderer\.invoke\(/g) || []).length;
 const rustCmds = (RUST.match(/#\[tauri::command\]/g) || []).length;
 ok(handles === 38, 'A23 ★ main ipcMain.handle 计数不变', 'n=' + handles);
-ok(invokes === 187, 'A24 ★ preload ipcRenderer.invoke 计数不变', 'n=' + invokes);
+ok(invokes === 188, 'A24 ★ preload ipcRenderer.invoke 计数不变', 'n=' + invokes);
 ok(rustCmds === 99, 'A25 ★ Rust #[tauri::command] 计数不变（v3.13.0 +sync_config_get/set 后基线 99）', 'n=' + rustCmds);
 
 // CSS

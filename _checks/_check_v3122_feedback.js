@@ -121,7 +121,7 @@ section('D 通道约束（零新增 Electron 通道）');
 const invCount = (P.match(/ipcRenderer\.invoke\(/g) || []).length;
 const hCount = (M.match(/ipcMain\.handle\(/g) || []).length;
 ok(hCount === 38, 'D1 主进程 ipcMain.handle 仍为 36（不新增顶层通道）', 'n=' + hCount);
-ok(invCount === 187, 'D2 preload ipcRenderer.invoke 仍为 172（不新增渲染层通道）', 'n=' + invCount);
+ok(invCount === 188, 'D2 preload ipcRenderer.invoke 仍为 172（不新增渲染层通道）', 'n=' + invCount);
 ok(!/wb-return|wbReturn:/.test(P), 'D3 preload 无 wb-return 之类新通道（快照纯内存）');
 
 console.log('\n----------------------------------------');

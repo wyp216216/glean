@@ -112,7 +112,7 @@ ok(/excerpt-store 模块已挂载（10 通道/.test(MAIN),
 
 /* ---------- D. preload ---------- */
 section('D. preload 显式暴露');
-ok(countOf(PRE, 'ipcRenderer.invoke') === 188,
+ok(countOf(PRE, 'ipcRenderer.invoke') === 189,
   'D1 preload invoke 计数 = 164（148 + excerpt-store 10 条 + 计划批 5 条）',
   'n=' + countOf(PRE, 'ipcRenderer.invoke'));
 {

@@ -121,7 +121,7 @@ teeth(dPred, R, "  takeOver(e);\n  if (!activeLibId)", "  e.preventDefault();\n 
 
 section('E 通道约束（本修零新增 IPC / 零新增 Rust command）');
 ok(countOf(MAIN, 'ipcMain.handle(') === 38, 'E1 Electron handle 计数不变（38）', 'n=' + countOf(MAIN, 'ipcMain.handle('));
-ok(countOf(PRELOAD, 'ipcRenderer.invoke(') === 187, 'E2 preload invoke 计数不变（174）', 'n=' + countOf(PRELOAD, 'ipcRenderer.invoke('));
+ok(countOf(PRELOAD, 'ipcRenderer.invoke(') === 188, 'E2 preload invoke 计数不变（174）', 'n=' + countOf(PRELOAD, 'ipcRenderer.invoke('));
 
 section('F 根因证据（CM5 自带 handlePaste 抢先插入）在库内可复核');
 ok(/function handlePaste\(e, cm\) \{[\s\S]{0,400}e\.preventDefault\(\);[\s\S]{0,400}applyTextInput\(cm, pasted, 0, null, "paste"\)/.test(LIB),

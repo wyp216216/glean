@@ -17902,6 +17902,9 @@ const CMD_ITEMS = [
   // v3.65.0（需求池 #25）：阅读态返回上一处 —— 沿双链读的回程。单一真源：run 只转调 navBack，
   //   needBack 让悬浮球环内「栈空时不渲染死按钮」（命令面板里保留并 toast 说明，不静默）。
   { id: 'nav-back',     group: '导航', label: '返回上一处',         hint: 'Alt+←',        alias: '返回 上一处 后退 回程 back prev 双链 来处', needBack: true, run: () => navBack() },
+  // v3.97.1（需求池 #14）：主窗口置顶 —— 窗口级开关（不持久化），入口在悬浮球动作环。
+  //   ★ run 只转调 toggleAlwaysOnTop（单一真源），label 由该函数按主进程实测态回写。
+  { id: 'always-on-top', group: '布局', label: '窗口置顶（开 / 关）', hint: '', alias: '窗口 置顶 最前 钉住 always on top pin', run: () => toggleAlwaysOnTop() },
   { id: 'mode-preview', group: '视图', label: '预览视图',           hint: '',             alias: '预览 阅读 模式 preview read', run: () => { const b = el('btn-mode-preview'); if (b) b.click(); } },
   { id: 'mode-edit',    group: '视图', label: '编辑视图',           hint: 'Ctrl+E',       alias: '编辑 模式 edit',           run: () => { const b = el('btn-mode-edit'); if (b) b.click(); } },
   { id: 'mode-markdown', group: '视图', label: 'Markdown 视图',     hint: '',             alias: '源码 markdown md 源码模式', run: () => { const b = el('btn-mode-markdown'); if (b) b.click(); } },
@@ -30980,7 +30983,10 @@ function bubbleGoTop() {
 //   v3.78.0：'rag-chat' 插在 'bubble-ask' 之后（两条「问」相邻成一组）→ 8 项；
 //     step = max(minStep, 180/7≈25.7°) = minStep 29.92° → 扇张角 ≈209°，minStep 兜底防重叠
 //     （v2.19 B2 注记的「N 增大自动收紧」分支，clampBubbleFanAxis 已把整扇夹进视口）。
-const BUBBLE_CAPS = ['bubble-ask', 'rag-chat', 'save', 'diary-today', 'random', 'theme', 'nav-back', 'top'];
+//   v3.97.1（#14）：'always-on-top' 插在 'nav-back' 之前（窗口/位置类相邻）→ 9 项；
+//     step = max(minStep, 180/8=22.5°) = minStep 29.92° → 扇张角 ≈239°，整扇仍由 clampBubbleFanAxis 夹进视口。
+//     ★ 只加一格，不改 .bubble-ring 几何常量（红线：窄窗表现不动）。
+const BUBBLE_CAPS = ['bubble-ask', 'rag-chat', 'save', 'diary-today', 'random', 'theme', 'always-on-top', 'nav-back', 'top'];
 /* v2.18 M9_BUBBLE_CAPS_END */
 
 /* v2.19.1：环内**图标名**映射（纯展示层）。
@@ -30988,7 +30994,38 @@ const BUBBLE_CAPS = ['bubble-ask', 'rag-chat', 'save', 'diary-today', 'random', 
      CMD_ITEMS（单一真源契约不动）—— 故此处**禁止**出现 label / run / hint 字段，
      也禁止往 CMD_ITEMS 里加 icon 字段（那会把展示细节污染进行为表，命令面板会跟着变）。
    ★ 缺项兜底 'dot'：映射漏项时 ring 仍可点、可读（aria-label 在），只是图形降级为小圆环。 */
-const BUBBLE_ICONS = { 'bubble-ask': 'search', 'rag-chat': 'spark', save: 'save', 'diary-today': 'sun', random: 'shuffle', theme: 'palette', 'nav-back': 'arrow-left', top: 'arrow-up' };
+const BUBBLE_ICONS = { 'bubble-ask': 'search', 'rag-chat': 'spark', save: 'save', 'diary-today': 'sun', random: 'shuffle', theme: 'palette', 'always-on-top': 'pin', 'nav-back': 'arrow-left', top: 'arrow-up' };
+
+/* V3971_ALWAYS_ON_TOP_BEGIN */
+// v3.97.1（需求池 #14）：主窗口置顶 —— 窗口级状态，不进 settings 持久化（重启恢复默认不置顶）。
+//   ★ 单一真源：状态以主进程实测回写为准（win.isAlwaysOnTop()），渲染层不自记臆测值。
+//   ★ 双线降级：Tauri / 无桥平台没有 winSetAlwaysOnTop → 明确 toast，不抛错、不假成功。
+let winAlwaysOnTop = false;
+async function toggleAlwaysOnTop() {
+  const api = (typeof window !== 'undefined') ? window.api : null;
+  if (!api || typeof api.winSetAlwaysOnTop !== 'function') {
+    toast('当前平台不支持主窗口置顶');
+    return false;
+  }
+  let actual = null;
+  try { actual = await api.winSetAlwaysOnTop(!winAlwaysOnTop); }
+  catch (_) { actual = null; }
+  if (actual === null) { toast('窗口置顶设置失败'); return false; }
+  winAlwaysOnTop = !!actual;
+  const cmd = CMD_ITEMS.find((x) => x.id === 'always-on-top');
+  if (cmd) cmd.label = winAlwaysOnTop ? '取消窗口置顶' : '窗口置顶（开 / 关）';
+  // ★ 图标态就地刷新：不重建整环（重建会让 click 链上的 hideBubbleRing 换节点，D4 坑）。
+  const b = bubbleRingEl && bubbleRingEl.querySelector('[data-cmd="always-on-top"]');
+  if (b) {
+    b.classList.toggle('is-on', winAlwaysOnTop);
+    const label = winAlwaysOnTop ? '取消窗口置顶' : '窗口置顶（开 / 关）';
+    b.title = label;
+    b.setAttribute('aria-label', label);
+  }
+  toast(winAlwaysOnTop ? '主窗口已置顶' : '已取消主窗口置顶');
+  return winAlwaysOnTop;
+}
+/* V3971_ALWAYS_ON_TOP_END */
 
 // id → CMD_ITEMS 项解析（★ 全部字段取自 CMD_ITEMS，本文件不复制 label / run）
 // v3.84.0 R9（若云老师 2026112801 #9「侧边栏没有的功能，悬浮球这边也要隐藏」）：
@@ -31187,6 +31224,8 @@ function renderBubbleRing() {
     const b = document.createElement('button'); // 语义 <button>（有语义标签就不用 div 承接点击）
     b.type = 'button';
     b.className = 'bubble-item';
+    // v3.97.1（#14）：置顶态图标染色（状态真源 winAlwaysOnTop，CSS 只负责表现）
+    if (it.id === 'always-on-top' && winAlwaysOnTop) b.classList.add('is-on');
     b.dataset.cmd = it.id;
     // ★ v2.19.1：条目正文由「中文 label」改为**内联 SVG 图标**（用户反馈：38×38 小圆里塞
     //   「打开今天日记」这类 label，文字严重溢出按钮）。图形只负责辨认，语义仍由 title /

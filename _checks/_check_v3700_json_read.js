@@ -119,7 +119,7 @@ section('§1 接线与口径（scanTree / file:read / 渲染层 / 后缀保留 /
   const hCount = (mainSrc.match(/ipcMain\.handle\(/g) || []).length;
   const iCount = (readSrc('preload.js').match(/ipcRenderer\.invoke\(/g) || []).length;
   ok(hCount === 38, 'main.js ipcMain.handle 计数不变（零新增通道）', 'n=' + hCount);
-  ok(iCount === 187, 'preload ipcRenderer.invoke 计数不变（零新增通道）', 'n=' + iCount);
+  ok(iCount === 188, 'preload ipcRenderer.invoke 计数不变（零新增通道）', 'n=' + iCount);
 }
 
 // ==========================================================================

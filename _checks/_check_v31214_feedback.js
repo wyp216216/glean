@@ -109,7 +109,7 @@ section('E 通道约束（零新增 Electron 通道）');
 const hCount = (MAIN.match(/ipcMain\.handle\(/g) || []).length;
 const invCount = (P.match(/ipcRenderer\.invoke\(/g) || []).length;
 ok(hCount === 38, 'E1 主进程 ipcMain.handle 仍为 36', 'n=' + hCount);
-ok(invCount === 187, 'E2 preload ipcRenderer.invoke 仍为 172', 'n=' + invCount);
+ok(invCount === 188, 'E2 preload ipcRenderer.invoke 仍为 172', 'n=' + invCount);
 
 // ---------- F CSS 纪律 ----------
 section('F CSS 纪律（本批追加块零字面色值）');
