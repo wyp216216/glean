@@ -332,3 +332,12 @@ node theme.test.js   # 主题色板完整性 + WCAG AA 对比度（164 项断言
 - 验证：专项 `_check_v3972_ai_usage.js` 30/0（8 牙 + accUsage 行为真跑 3 例）；全量 `bash _all_checks.sh` **264/0**（10 门禁版本钉 3.97.1→3.97.2 二进制滚动）；smoke 243/0、theme 201/0、sync 181/0；真机探针 `_probe_v3972_ai_usage.py` 10/0 + 双主题截图（尾缀清晰无遮挡）。APK 与专项门禁结果见下。
 - APK：release `tauri-poc/Glean-Android-3.97.2-arm64.apk`（36,714,765 B，versionName 3.97.2 / versionCode 3097002，CN=Glean, OU=RuoYun，apksigner 签名校验过，cargo 48s + gradle 1m39s）；release 专项 `_check_v3134_android_release.js` **35/0 ALL GREEN**；旧 3.97.1 包移除。
 - **门禁牙写法两条**：① 抽函数切片按花括号配平截取（首个 `}` 在 for 循环体内，`indexOf('}')` 必截断）；② CSS 变异牙要替换**整条目标规则**（`replace('var(--text-dim)',…)` 命中文件首个同形串在别处，牙死）。
+
+## v3.97.3（2026-12-02 周三开发轮）：需求池 #16 方案 2 本会话累计用量状态行
+- 真缺口：方案 1 只在单条气泡尾缀显示**本轮**用量，看不到「这条会话一共用掉多少」，长会话无体量提示。落地＝AI 面板底部 `#ai-usage-line`（`.ai-foot` 内、`#ai-scope` 之后、`#ai-direct-write` 之前，v217 D 段次序不破）：每轮成功 `aiUsageAccrue(res.usage)` 累加 `usage.total_tokens`，`renderAiUsageLine()` 为显隐/文案/提示色唯一真源。
+- 口径：累计 = 各轮 prompt+completion 直接相加（**含每轮重发的上下文**，tooltip 写明「仅供粗略参考」）；阈值 `AI_USAGE_WARN_TOKENS = 48000` = 2 × `ai/compact.js` `DEFAULT_BUDGET_CHARS`（24000，本项目 token 口径=字符近似）；`>=` 含等号转 `is-warn`（主题 `--warning`），并给「可开新会话」tooltip。0 / 无 usage 整行 `hidden`、清文本、**不写 0**。
+- 复位两处：`aiHistoryClear()`（新会话）与载入历史会话（`aiHistory = msgs` 后）——历史会话过往用量未入账，从载入后重新起算，不伪造历史数字。
+- 样式：`.ai-usage-line { 10px; var(--text-dim); margin:-2px 0 6px }` + `.ai-usage-line.is-warn { var(--warning) }`，零新色值；`-2px` 压回 `#ai-scope` 的 6px 底距。
+- 验证：专项 `_check_v3973_ai_usage_line.js` **40/0**（12 牙 + 行为真跑 9：`new Function` 原样抽三个函数 + stub classList 元素）；全量 `bash _all_checks.sh` **265/0 ALL GREEN**；smoke 243/0、theme 201/0、sync 181/0；真机探针 `_probe_v3973_usage_line.py` **16/0**（含 860px 窄窗单行 + paper/dark `--warning` 取值不同证随主题）+ 双截图肉眼复核。
+- APK：release `tauri-poc/Glean-Android-3.97.3-arm64.apk`（36,718,877 B，versionName 3.97.3 / versionCode 3097003 aapt 实核，CN=Glean, OU=RuoYun，apksigner 校验过，cargo+gradle 1m35s）；release 专项 `_check_v3134_android_release.js` **35/0 ALL GREEN**；旧 3.97.2 包移除。
+- **本轮四条教训**（已写进设计方案 §7）：① 版本钉滚动要两轮扫——裸值替换会把正则里 `3\.97\.2` 改成未转义的 `3.97.3`（断言变宽但全绿），必须用 `String.raw` 精确串补回（本轮补 10 门禁）；② 计数类断言一律锚精确选择器（`.ai-usage` 子串计数被新 `.ai-usage-line` 撞红）；③ 别整行硬锚函数体（`aiHistoryClear` 加复位就红），改断言「函数体含关键动作」；④ **探针几何断言必须先证容器有真实尺寸**——默认启动态是 AI rail，`.ai-foot` 0×0，`top >= bottom-1` 在 0 上恒真，首版就这么假绿过。

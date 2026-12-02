@@ -2,7 +2,7 @@
 
 > Windows 桌面端 Markdown 文档管理与编辑器 —— 把散落的笔记、摘抄、日记，收拢成一个完全属于自己的知识库。
 
-![Version](https://img.shields.io/badge/version-3.97.1-blue) ![License](https://img.shields.io/badge/license-Mulan%20PSL%202-green) ![Platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey)
+![Version](https://img.shields.io/badge/version-3.97.3-blue) ![License](https://img.shields.io/badge/license-Mulan%20PSL%202-green) ![Platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey)
 
 ## 简介
 
@@ -117,8 +117,10 @@ macOS（未签名开发包）：拿到 `Glean.app` 后先 `xattr -dr com.apple.q
 
 ## 版本
 
-当前版本 **v3.97.1**。近期更新：
+当前版本 **v3.97.3**。近期更新：
 
+- **v3.97.3**：AI 面板底部多了一行「本会话累计 N tokens」——看得见这条会话一共用掉多少。数字来自模型服务真实返回，各轮相加（含每轮重发的上下文，只作粗略参考）；不返回用量就不显示，也不编一个 0。累计偏高时会变色提示，想清空就点 ＋ 开新会话。换主题自动跟随，不新增任何色值。
+- **v3.97.2**：AI 回复气泡右下角会标出这次回答用了多少 tokens（模型服务真实返回值；服务不返回就不标）。
 - **v3.97.1**：悬浮球动作环新增「窗口置顶」开关（需求池 #14）——点一下把主窗口钉在最前，再点一下取消，图标会亮起表示已置顶。这个开关只在本次运行有效，重启后恢复默认不置顶；状态以系统实际结果为准，不乱记。不支持置顶的平台（如 Tauri 壳）点了会明确提示，不会假装成功。
 - **v3.97.0**：各类弹窗现在都能按 Esc 关闭了——确认框、展示弹窗、主题面板、git 面板统一走一个出口，按 Esc 等同点「取消」；危险操作的 Esc 仍然是「拒绝」，不会误确认；输入框里按 Esc 只关一次，不会重复触发。
 - **v3.96.0**：修好一个鼠标操作的小毛病——从侧栏「文档列表」图标往右移向弹出的文档气泡列表时，列表不再中途消失、条目可以正常点到。之前图标和气泡之间有 6 像素空隙，鼠标一穿过空隙程序就以为你离开了、立刻把列表收起来，现在加了短暂宽限并核对鼠标真实位置，只有真离开才收起；鼠标在图标和列表之间来回移动也不会闪。
