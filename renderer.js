@@ -13650,6 +13650,12 @@ function closeModal(result) {
     el('modal-body').innerHTML = '';
   }, [el('modal-box')]);
 }
+// V3970_MODAL_ESC_BEGIN
+// v3.97.0 #31：文档级 Esc 统一共享弹层出口（门禁与 GUI 共用的纯入口）。
+//   无条件 closeModal(null)：确认=true / 取消·遮罩·Esc=null 的既有契约不变；
+//   closeModal 内 modalResolve 一次性 + closeFloat 的 __closing 重入保护保证多次调用安全。
+function modalEscDismiss() { closeModal(null); }
+// V3970_MODAL_ESC_END
 el('modal-ok').addEventListener('click', () => {
   if (modalOnOk) {
     const v = modalOnOk();
@@ -13666,7 +13672,9 @@ el('modal-input').addEventListener('keydown', (e) => {
     e.preventDefault();
     el('modal-ok').click();
   }
-  if (e.key === 'Escape') closeModal(null);
+  // v3.97.0 #31：输入框内 Esc 仍由本监听就地收口；补 stopPropagation 防冒泡到
+  //   文档级统一收口造成同一次按键 closeModal 双响应（重入保护虽在，语义上只应关一次）。
+  if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeModal(null); }
 });
 el('modal-mask').addEventListener('click', (e) => {
   if (e.target === el('modal-mask')) closeModal(null);
@@ -25077,13 +25085,20 @@ document.addEventListener('keydown', async (e) => {
       || !insertPanelEl.classList.contains('hidden')
       || !cmdPaletteEl.classList.contains('hidden') // v2.16 M2-a：命令面板并入统一收口
       || !slashEl.classList.contains('hidden')      // v2.16 M4-3：/ 斜杠菜单（主动弹出面板，与 #selbar 的「附属态」语义不同）
-      || !el('modal-mask').classList.contains('hidden'); // v2.16 M6 R3：主题面板已并入共享弹层（#modal-mask 一并覆盖）
+      || !el('modal-mask').classList.contains('hidden') // v2.16 M6 R3：主题面板已并入共享弹层（#modal-mask 一并覆盖）
+      || !el('git-panel').classList.contains('hidden'); // v3.97.0 #31：git 面板并入统一收口（原游离监听双响应）
     hideCtxMenu();
     tocPanelEl.classList.add('hidden');
-    closeThemePanel();
+    // v3.97.0 #31：共享弹层统一 Esc 出口。原 closeThemePanel() 只判 themePanelOpen()，
+    //   确认框/展示弹层这类「无 input 的 openModal」按 Esc 时空操作、且被 hadPanel 提前 return 吞掉
+    //   （批 8d 真机事实：mask 仍可见、导出保持 pending）。改为只要 #modal-mask 可见就走
+    //   modalEscDismiss() → closeModal(null)：取消语义与点「取消」/点遮罩完全一致；主题面板
+    //   同为共享弹层，一并覆盖。approveState 独占分支在前置 return，安全红线不动。
+    if (!el('modal-mask').classList.contains('hidden')) modalEscDismiss();
     hideInsertPanel();
     closeCmdPalette(); // v2.16 M2-a：Esc 关命令面板（焦点从输入框收回 body）
     closeSlash();      // v2.16 M4-3：Esc 关 / 斜杠菜单
+    closeGitPanel();   // v3.97.0 #31：git 面板并入统一收口，与下方游离监听删除配套
     // v2.8 S1 复审修：本分支必须排在「先关浮层」之后。原实现把它插在浮层清理之前，
     // 于是待办视图开着主题面板/大纲/插入面板时按 Esc → 视图跳回 list 而浮层不关，
     // 违反上文自述优先级「有弹层先关弹层」。有关闭动作发生过就不再抢后续 Esc 语义。
@@ -27070,7 +27085,8 @@ document.addEventListener('click', function (e) {
   if (btnGit && (e.target === btnGit || btnGit.contains(e.target))) return;
   closeGitPanel();
 });
-document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeGitPanel(); });
+// v3.97.0 #31：git 面板 Esc 已并入中央统一收口（上方 hadPanel/closeGitPanel），
+//   删除此处的游离监听，消除「同一次 Esc 中央收口 + 游离监听双响应」。
 
 // v2.1 §13.2：图床槽平台感知（账密/SSH 都不适用于 REST 上传，仅令牌可用）
 function imageCredsReady() {
