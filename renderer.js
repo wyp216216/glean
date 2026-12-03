@@ -16600,8 +16600,32 @@ function renderDocPeek() {
       dot.type = 'button';
       dot.className = 'doc-dot' + (it.file === currentRel ? ' on' : '');
       dot.title = docDotTitle(it);
+      // v3.98.0（若云老师 2026-12-03：侧栏收起后气泡列表里分不清文件还是文件夹）：
+      //   条目升级两行——首行 file 图标 + 标题（这是文件），次行 folder 图标 + 所在文件夹
+      //   （在哪个文件夹，口径同 #list v3.85 的 it.dirRel）。dirRel 缺失不伪造次行。
+      //   图标 stroke=currentColor 吃 18 套主题，零字面色值；on 态继承 accent 高亮。
+      const top = document.createElement('span');
+      top.className = 'peek-dot-top';
+      const fIcon = document.createElement('span');
+      fIcon.className = 'item-icon peek-file-icon';
+      fIcon.setAttribute('aria-hidden', 'true');
+      fIcon.innerHTML = (typeof iconSvg === 'function') ? iconSvg('file', 13) : '';
+      top.appendChild(fIcon);
       const t = String(it.title || it.name || '').trim();
-      dot.textContent = t || '（无标题）';
+      top.appendChild(document.createTextNode(t || '（无标题）'));
+      dot.appendChild(top);
+      const dirRelText = it.dirRel ? String(it.dirRel) : '';
+      if (dirRelText) {
+        const sub = document.createElement('span');
+        sub.className = 'peek-dot-sub';
+        const dIcon = document.createElement('span');
+        dIcon.className = 'item-icon item-icon-folder peek-folder-icon';
+        dIcon.setAttribute('aria-hidden', 'true');
+        dIcon.innerHTML = (typeof iconSvg === 'function') ? iconSvg('folder', 12) : '';
+        sub.appendChild(dIcon);
+        sub.appendChild(document.createTextNode(dirRelText));
+        dot.appendChild(sub);
+      }
       dot.addEventListener('click', () => openFile(it.file));
       /* V219_B6_DOCPEEK_CTX_BEGIN */
       // v2.19 B6：浮层条目补右键（需求 §6.3 点名 —— 此前浮层条目无菜单）——

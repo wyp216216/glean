@@ -81,8 +81,8 @@ ok(/--font-mono\s*:/.test(fontsCss),
   '--font-mono 由 fonts/fonts.css 定义（全局加载），styles.css 未另立第二份定义');
 ok(!/--font-mono\s*:/.test(css0),
   'styles.css 内无 --font-mono 重复定义（令牌单一真源）');
-ok(idxContent + 1 === 2413 && idxPreview + 1 === 3596,
-  '行号不漂移（改写不插行）：#content code @2413 / .preview-pane code @3596',
+ok(idxContent + 1 === 2432 && idxPreview + 1 === 3615,
+  '行号不漂移（改写不插行）：#content code @2432 / .preview-pane code @3615',
   `actual @${idxContent + 1}/@${idxPreview + 1}`);
 // v3.85.0 显式重基线：2378/3535 → 2404/3561（styles.css 列表卡片 .item-icon 类型图标规则块 +26 行，位于两锚上方）
 // v3.89.0 显式重基线：2404/3561 → 2404/3574（styles.css 主题卡 .ck 徽标化规则块 +13 行，位于 2404 锚下方、3561 锚上方）
@@ -91,6 +91,7 @@ ok(idxContent + 1 === 2413 && idxPreview + 1 === 3596,
 // v3.93.0 显式重基线：2413/3586 → 2413/3589（styles.css #3 .theme-sub 注释 +3 行，位于 3586 锚上方、2413 锚下方）
 // v3.94.0 显式重基线：2413/3589 → 2413/3593（styles.css #6 表格外框注释 +4 行，位于 3589 锚上方、2413 锚下方）
 // v3.95.0 显式重基线：2413/3593 → 2413/3596（styles.css 键盘焦点环段 .node:focus-visible 并入 +3 行，位于两锚之间）
+// v3.98.0 显式重基线：2413/3596 → 2432/3615（styles.css .doc-dot 浮层条目两行化+图标样式段插入 +19 行，位于两锚上方）
 const mirror = readSrc('tauri-poc/frontend/styles.css');
 ok(md5(mirror) === md5(css0),
   'Android 镜像 tauri-poc/frontend/styles.css 与主工程逐位一致（md5 对表）');

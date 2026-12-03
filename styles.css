@@ -1593,7 +1593,10 @@ body.sidebar-collapsed.sidebar-peek .activity-rail { display: flex; }
   box-shadow: 0 6px 20px var(--shadow);
 }
 /* v3.12.9：条目由 32px 首字方标改整行标题行（与 .lib-peek-item 同构：透明底 / 描边悬停 / 高亮当前）；
-   12px 字号与 .lib-peek-item 同档；ellipsis 兜超长标题，不换行不撑宽浮层。 */
+   12px 字号与 .lib-peek-item 同档；ellipsis 兜超长标题，不换行不撑宽浮层。
+   v3.98.0（若云老师 2026-12-03）：气泡条目两行——首行 file 图标+标题，次行 folder 图标+所在文件夹。
+   ellipsis 从按钮下移到两个子 span（按钮本身不再是 nowrap，否则两行会被压成一行）；
+   图标 stroke=currentColor 吃主题、on 态继承 --on-accent，零字面色值。 */
 .doc-dot {
   display: block;
   width: 100%;
@@ -1601,9 +1604,6 @@ body.sidebar-collapsed.sidebar-peek .activity-rail { display: flex; }
   text-align: left;
   font-size: 12px;
   line-height: 1.5;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
   color: var(--text);
   background: transparent;
   border: 1px solid transparent;
@@ -1613,8 +1613,27 @@ body.sidebar-collapsed.sidebar-peek .activity-rail { display: flex; }
   transition: border-color var(--motion-fast) var(--ease-out),
               color var(--motion-fast) var(--ease-out);
 }
+.peek-dot-top,
+.peek-dot-sub {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.peek-dot-sub {
+  margin-top: 1px;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+.peek-dot-top .peek-file-icon,
+.peek-dot-sub .peek-folder-icon {
+  width: 13px;
+  height: 13px;
+  margin-right: 5px;
+}
 .doc-dot:hover { border-color: var(--accent); color: var(--accent); }
 .doc-dot.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.doc-dot.on .peek-dot-sub { color: var(--on-accent); }
 /* ===== /v2.18 M1 ===== */
 
 /* ===== v2.18 M2：T2 全库搜索面板（#search-pane）=====

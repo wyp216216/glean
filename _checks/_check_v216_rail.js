@@ -291,8 +291,9 @@ ok(/const shown = items\.filter\(\(it\) => matchesFilters\(it\)\);/.test(RR),
 ok(/dot\.className = 'doc-dot' \+ \(it\.file === currentRel \? ' on' : ''\);/.test(RR),
   'D6 ★ .on = 当前文档（currentRel）');
 // v3.12.9 重基线（若云老师 2026-11-07 #1「不要这样排列」）：首字圆点横排 → 竖排完整标题列表。
-ok(/dot\.textContent = t \|\| '（无标题）';/.test(RR),
-  'D7 ★ 竖排列表：整条完整标题（textContent 全名，非首字截取）；空标题回落「（无标题）」');
+// v3.98.0 重基线：气泡条目两行化，整条标题由 dot.textContent 改为 top.appendChild(createTextNode(t||'（无标题）'))；意图不变。
+ok(/top\.appendChild\(document\.createTextNode\(t \|\| '（无标题）'\)\);/.test(RR),
+  'D7 ★ 竖排列表：整条完整标题（createTextNode 全名，非首字截取）；空标题回落「（无标题）」');
 ok(RR.indexOf('Array.from(t)[0]') < 0 && RR.indexOf("'▾'") < 0,
   'D7b ★ 反向钉：首字截取（Array.from(t)[0]）与组末 ▾ 角标零残留（随竖排重排退役）');
 ok(/const g = listGroupOf\(it\);/.test(RR) && /buckets\.get\(g\.key\)\.items\.push\(it\);/.test(RR),
