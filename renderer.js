@@ -33181,6 +33181,17 @@ function renderSearchHits(out, hits, kind, q) {
 //   通道不变（excerpts:search + ranked:true），信封不变（仍是命中数组）；
 //   渲染侧只多三件：①多词高亮 ②词项命中 chip（≈ 标近义扩展）③相关度分 + 聚合片段。
 //   ★ 排序与打分全在主进程（search/index.js）：渲染层只呈现，不二次算分（避免两端口径漂）。
+// v3.99.0 #19：相关度上限启发式常量。信封不传总数，本值不取自运行时，与两端上限对表：
+//   Electron search/index.js DEFAULT_LIMIT=120 / Tauri search_ranked.rs DEFAULT_LIMIT=120，
+//   任一端改上限须三处同步（_check_v3990_ranked_limit_hint.js 有对表牙）。
+const RANKED_LIMIT_HINT = 120;
+// 标签行文案唯一真源（含 #19 截断提示）：结果条数达到上限时如实告知「可能还有更多」，
+//   承认启发式误差（恰好 120 篇会误报一句，远小于悄悄少给几十篇）。只在相关度模式出现。
+function rankedLabelText(n, terms) {
+  return '相关度排序 · ' + n + ' 篇'
+    + (terms.length > 1 ? ' · 词项 ' + terms.length + ' 个' : '')
+    + (n >= RANKED_LIMIT_HINT ? ' · 可能还有更多（已达 ' + RANKED_LIMIT_HINT + ' 条上限，缩小关键词更准）' : '');
+}
 function termsOfQuery(kw) {
   const raw = String(kw == null ? '' : kw).trim();
   if (!raw) return [];
@@ -33228,7 +33239,7 @@ function renderRankedHits(out, hits, q) {
   }
   const label = document.createElement('div');
   label.className = 'type-header';
-  label.textContent = '相关度排序 · ' + hits.length + ' 篇' + (terms.length > 1 ? ' · 词项 ' + terms.length + ' 个' : '');
+  label.textContent = rankedLabelText(hits.length, terms);
   out.appendChild(label);
   for (const h of hits) {
     const div = document.createElement('div');
