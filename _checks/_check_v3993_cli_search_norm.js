@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * v3.99.3 专项门禁：需求池 #18 第三小步 —— CLI/MCP searchDocs 检索归一化。
+ * v3.99.4 专项门禁：需求池 #18 第三小步 —— CLI/MCP searchDocs 检索归一化。
  * 只验证工具出口；名称搜索 compileQuery（正则语义）不在本轮范围。
  * 红线：匹配键复用 search/index.js normForMatch；rel/snippet/lineText 回显原文；
  *       文件名命中仍不带伪行号；工具面/参数/JSON 信封不扩。
@@ -104,10 +104,10 @@ try {
 } finally { fs.rmSync(fx, { recursive: true, force: true }); }
 
 section('D 版本双源');
-ok(/"version":\s*"3\.99\.3"/.test(PKG), 'D1 package.json 3.99.3');
-ok(/"version":\s*"3\.99\.3"/.test(CONF), 'D2 tauri.conf.json 3.99.3');
+ok(/"version":\s*"3\.99\.4"/.test(PKG), 'D1 package.json 3.99.4');
+ok(/"version":\s*"3\.99\.4"/.test(CONF), 'D2 tauri.conf.json 3.99.4');
 console.log('\n============================================');
-console.log('v3.99.3 CLI/MCP 检索归一化门禁：' + pass + ' 通过 / ' + fail + ' 失败');
+console.log('v3.99.4 CLI/MCP 检索归一化门禁：' + pass + ' 通过 / ' + fail + ' 失败');
 if (fail) { console.log('失败清单：'); fails.forEach((f) => console.log('  - ' + f)); }
 console.log(fail === 0 ? 'ALL GREEN' : 'FAILED');
 console.log('============================================');

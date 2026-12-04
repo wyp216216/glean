@@ -62,14 +62,14 @@ ok(/\.theme-card\.active \.nm \{ font-weight: 600; \}/.test(S),
   'B5 ★ 选中卡名称加粗 600');
 
 // ---------- C. 版本双源 ----------
-section('C. 版本双源 3.99.3');
+section('C. 版本双源 3.99.4');
 const PKG = read('package.json');
 const CONF = read('tauri-poc/src-tauri/tauri.conf.json');
-ok(/"version":\s*"3\.99\.3"/.test(PKG), 'C1 package.json 3.99.3');
-ok(/"version":\s*"3\.99\.3"/.test(CONF), 'C2 tauri.conf.json 3.99.3（双真源一致）');
+ok(/"version":\s*"3\.99\.4"/.test(PKG), 'C1 package.json 3.99.4');
+ok(/"version":\s*"3\.99\.4"/.test(CONF), 'C2 tauri.conf.json 3.99.4（双真源一致）');
 // v3.92.0 重基线：C 段版本钉 3.91.0 → 3.92.0（随版本滚动，断言口径不变）
 // v3.93.0 重基线：C 段版本钉 3.92.0 → 3.93.0（随版本滚动，断言口径不变）
-// v3.97.2 重基线：版本钉 3.93.0 → 3.99.3（随版本滚动，断言口径不变）
+// v3.97.2 重基线：版本钉 3.93.0 → 3.99.4（随版本滚动，断言口径不变）
 
 // ---------- D. 变异牙 ----------
 section('D. ★ hasTeeth 5 组（变异 → 必须 FAIL）');
