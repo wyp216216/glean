@@ -33044,6 +33044,22 @@ function searchBrowseAllBtn() {
   btn.addEventListener('click', function () { onRailTabClick('doclist'); });
   return btn;
 }
+// v3.99.4（需求池 #18 第四小步）：名称搜索过滤纯入口。字面模式匹配键归一化——
+//   与 CLI searchDocs（tools/glean-tools.js，v3.99.3）同表同口径（normForMatch 双侧后 includes，
+//   normForMatch 已含 toLowerCase，字面子串语义与原 RegExp 'i' 等价）；正则模式不接：
+//   归一化会改写正则源文本（字符类/量词的意图被破坏），与红线②一致留原文。
+//   空归一化查询（如纯组合音标被去记号后为空）不命中——对齐 CLI `if (!k) return []` 守卫。
+//   高亮仍走原文正则（appendHl）：归一化命中但原文不命中时无高亮色块，列表照常显示（诚实边界）。
+function nameSearchFilter(q, kw, useRe, files) {
+  const useNorm = !useRe;
+  const nq = useNorm ? normForMatch(String(kw == null ? '' : kw).trim()) : '';
+  return (Array.isArray(files) ? files : []).filter((f) => {
+    const t = String(f.title || '');
+    const r = String(f.rel || '');
+    if (useNorm) return !!nq && (normForMatch(t).includes(nq) || normForMatch(r).includes(nq));
+    return q.test(t) || q.test(r);
+  });
+}
 function renderSearchPane() {
   const p = searchPaneParts();
   if (!p || !p.inp || !p.out) return;
@@ -33075,7 +33091,8 @@ function renderSearchPane() {
   if (rankedOn) { return searchPaneRanked(kw, p.out); }
   if (p.ft && p.ft.checked) { return searchPaneBody(kw, p.out, useRe, repl); } // 全库正文查询（复用 excerpts:search 单源）
   // 文档名 / 路径查询（轻量、即时；全库范围 = 当前库 flatFiles）
-  const hits = flatFiles.filter((f) => q.test(String(f.title || '')) || q.test(String(f.rel || '')))
+  // v3.99.4：过滤逻辑抽纯入口 nameSearchFilter（字面模式匹配键归一化，正则模式原样）
+  const hits = nameSearchFilter(q, kw, useRe, flatFiles)
     .map((f) => ({ file: f.rel, title: f.title, snippet: '', mtime: f.mtime || 0 }));
   searchPaneHits = hits;   // ★ 名字命中不含正文：替换按钮据此**不**解锁（见 updateReplaceScope）
   searchPaneKind = 'name';
