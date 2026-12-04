@@ -368,3 +368,11 @@ node theme.test.js   # 主题色板完整性 + WCAG AA 对比度（164 项断言
 - APK：release `Glean-Android-3.99.1-arm64.apk`（36,718,861 B，versionName 3.99.1 / versionCode 3099001 aapt 实核，CN=Glean 签名校验过，cargo + gradle 1m48s），release 专项 **35/0**；旧 3.99.0 包移除。
 - **本轮三条教训**：① 版本钉滚动「先滚转义点 → 保护 v 前缀历史锚 → 滚裸值」Python 二进制脚本，14 文件一次到位、残留仅 v3.99.0 注释锚；② 改主工程 renderer.js 后必跑 `copy-frontend.js`（镜像 md5 对表一致）；③ 欢迎层 `#ob-overlay` 由定时器反复插回，截图前 remove 仍叠字——功能断言不受影响。
 - 设计方案：`docs/design-2026-12/设计方案-v3.99.1-检索归一化全角音标.md`。
+
+## v3.99.2（2026-12-04 周五开发轮）：需求池 #18 第二小步——相关度检索双端同表
+- 续接 v3.99.1：同一归一化表接到相关度检索 JS 侧（`search/index.js`）与 Rust 侧（`search_ranked.rs`）。JS：新增 `MATCH_FOLD_MAP` + `normForMatch` Node 侧副本（与 renderer.js 真源同表，门禁抽双源 9 向量真跑对表钉一致），`tokenize` 词项、`readDoc` 匹配键（缓存 `lower`→`norm`）、标题/路径匹配键、近义扩展命中长度全部归一化。Rust：新依赖 `unicode-normalization = "0.1"`（rust-lang 官方纯 Rust 零 C 依赖），`norm_for_match` 用 `nfkd()`（≡ JS NFKC→NFD 规范等价）+ 去 U+0300..036F + `nfc()` + 小写 + 10 键 match，附 `#[cfg(test)]` 行为测试 2 条。
+- 红线全保：匹配键归一化、snippet/行号/回显走原文（raw/norm 长度等切原文、不等退归一化串）；正则入口与 CLI/MCP `glean-tools.js` 留第三小步；信封字段全集零改动（门禁逐字段断言）。
+- **本轮抓到的双端分叉**：Rust 片段切片长度比较按字节会让全角文档永远退回归一化串（字节差 3 倍）而 JS 切原文——改 `chars().count()`（= JS UTF-16 码元口径，BMP 内一致），门禁负向断言 + 牙双钉。
+- 验证：专项 `_check_v3992_search_norm.js` **51/0**（6 牙含 3 真跑牙 + 临时库端到端 8 + 双源对表 + Rust 静态 16）；全量 `bash _all_checks.sh` **270/0 ALL GREEN**（15 门禁版本钉 3.99.1→3.99.2 二进制滚动，v3991 D3/D4「双端未接」重基线为「已接、v3992 钉」）；`cargo test --lib v3992` 2/0、既有 rank 11/0；smoke 243/0、theme 201/0、sync 181/0。渲染层零改动，不出新探针（Ctrl+K 面 v3.99.1 已覆盖）。
+- APK：release `Glean-Android-3.99.2-arm64.apk`（36,842,707 B，versionName 3.99.2 / versionCode 3099002 aapt 实核，CN=Glean 签名校验过，cargo + gradle 2m45s）；release 专项 `_checks/_check_v3134_android_release.js` **35/0**；旧 3.99.1 包移除。注意：Cargo.lock 归 .gitignore（Tauri 线 lock 不进 git 的既有口径），unicode-normalization 只随 Cargo.toml 入库。
+- 设计方案：`docs/design-2026-12/设计方案-v3.99.2-相关度检索双端归一化.md`。
