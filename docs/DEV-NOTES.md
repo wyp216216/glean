@@ -351,3 +351,12 @@ node theme.test.js   # 主题色板完整性 + WCAG AA 对比度（164 项断言
 - APK：release `tauri-poc/Glean-Android-3.98.0-arm64.apk`（36,718,873 B，versionName 3.98.0 / versionCode 3098000 aapt 实核，CN=Glean）cargo+gradle 1m39s；release 专项 **35/0 ALL GREEN**；旧 3.97.3 包移除。
 - **本轮四条教训**（见设计方案 §7）：① 门禁期望值要回到调用序列去数（C9 首跑按 3 次写、实际 4 次上报）；② 纯函数没进导出面就测不到（`mkReviewMerge` 本轮补导出）；③ 探针别假设首条是哪条（漫游是加权随机序，改成翻页收集 pending 看集合）；④ 欢迎层 `#ob-overlay` 可能晚于首屏插入，截图前要再 remove 一次。
 - 设计方案：`docs/design-2026-12/设计方案-v3.98-回看账颜色位.md`。提交：`e68e159` feat / `cc15d76` test / `96d0b11` chore / 本条 docs。
+
+## v3.99.0（2026-12-04 周五开发轮）：需求池 #19 相关度检索截断如实告知
+- 真缺口：`search/index.js` `ranked()` 收尾 `out.slice(0, limit)` 直接返数组、无总数（信封纪律「不换通道、不换信封」），渲染层 120 条上限悄悄截断无感知；Tauri 侧 `search_ranked.rs` 同源 `DEFAULT_LIMIT=120`。
+- 落地＝渲染层纯入口 `rankedLabelText(n, terms)`（标签行文案唯一真源）+ `RANKED_LIMIT_HINT=120`（与 Electron/Tauri 两端 DEFAULT_LIMIT 三处对表，任一端改上限三处同步，门禁有对表牙）+ `renderRankedHits` 接线；`n>=120` 追加「可能还有更多（已达 120 条上限，缩小关键词更准）」（数字引常量）。方案 1 渲染层启发式：恰好 120 篇误报一句属可接受误差（登记默认值），不换信封不加 total。
+- 红线三条：`excerpts:search` 通道与信封零改动（handler 分支行原样）；提示只在相关度模式，字面/正则「正文命中/文档名命中 N 篇」与气泡「文档 N 篇」一字不动；零新色值/零依赖/零主进程改动。
+- 验证：专项 `_check_v3990_ranked_limit_hint.js` 25/0（6 牙：阈值翻转/三元被砍/接线/双端对表/信封行 + F 段版本双源）；全量 `bash _all_checks.sh` **268/0 ALL GREEN**（13 门禁版本钉 3.98.0→3.99.0 Python 二进制滚动、残留 0；五门禁 v3.98.0 历史注释不滚）；smoke 243/0、theme 201/0、sync 181/0（2 组 SKIP）；真机探针 `_probe_v3990_ranked_hint.py` **10/0**（真实 `#search-pane-results` 直调生产 `renderRankedHits`：n=80 逐字不变 / n=120 整句 / n=121 单词不拼词项段 / 标签实高 / 容器不溢出 / 120 条真渲染）+ paper/dark 双截图肉眼复核。
+- **流程坑复刻**：改主工程 renderer.js 后忘跑 `copy-frontend.js`，镜像 md5 门禁一波 11 红——修复动作先于新门禁写完，老规矩「改主工程必同步副本」再次自证。
+- APK：release `Glean-Android-3.99.0-arm64.apk`（见台账 v3.99.0 节）；release 专项 35/0。
+- 设计方案：`docs/design-2026-12/设计方案-v3.99-相关度截断提示.md`。

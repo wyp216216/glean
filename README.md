@@ -2,7 +2,7 @@
 
 > Windows 桌面端 Markdown 文档管理与编辑器 —— 把散落的笔记、摘抄、日记，收拢成一个完全属于自己的知识库。
 
-![Version](https://img.shields.io/badge/version-3.98.0-blue) ![License](https://img.shields.io/badge/license-Mulan%20PSL%202-green) ![Platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey)
+![Version](https://img.shields.io/badge/version-3.99.0-blue) ![License](https://img.shields.io/badge/license-Mulan%20PSL%202-green) ![Platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey)
 
 ## 简介
 
@@ -117,8 +117,9 @@ macOS（未签名开发包）：拿到 `Glean.app` 后先 `xattr -dr com.apple.q
 
 ## 版本
 
-当前版本 **v3.98.0**。近期更新：
+当前版本 **v3.99.0**。近期更新：
 
+- **v3.99.0**：相关度搜索结果达到 120 条上限时，标题行会如实补一句「可能还有更多（已达 120 条上限，缩小关键词更准）」——不再悄悄少给你几十篇（需求池 #19；恰好 120 篇会多提醒一句，属可接受误差）。其他搜索模式的文案不变。
 - **v3.98.0**：回看账开始记「颜色」了（需求池 #37）——漫游时那条划线的颜色会随日期、次数一起记进库里的 `review.json`，为后续「红·疑问平均几天被翻到」这类按色统计攒数据。老账不受影响（只增一位，历史记录原样保留，下次回看到那条才顺带补上）；同一句只在你这次真看到时记，没标色的不会凭空补一个颜色。另外，侧栏收起后把鼠标移到「文档」上弹出的气泡列表，现在每条能分清是文件还是文件夹了——标题前有个文件图标，下面一行带文件夹图标标出它所在的位置；图标跟着主题走，当前文档照旧高亮。
 - **v3.97.3**：AI 面板底部多了一行「本会话累计 N tokens」——看得见这条会话一共用掉多少。数字来自模型服务真实返回，各轮相加（含每轮重发的上下文，只作粗略参考）；不返回用量就不显示，也不编一个 0。累计偏高时会变色提示，想清空就点 ＋ 开新会话。换主题自动跟随，不新增任何色值。
 - **v3.97.2**：AI 回复气泡右下角会标出这次回答用了多少 tokens（模型服务真实返回值；服务不返回就不标）。
