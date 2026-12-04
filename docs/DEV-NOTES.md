@@ -384,3 +384,12 @@ node theme.test.js   # 主题色板完整性 + WCAG AA 对比度（164 项断言
 - APK：本轮仅 Node 工具层，不涉及前端 UI/渲染层/Android 工程，按规则不出包、不跑 release 专项。
 - 遗留：#18 只剩名称搜索 `compileQuery`，正则模式不得直接归一化，留待入口分流评估。
 - 设计方案：`docs/design-2026-12/设计方案-v3.99.3-CLI检索归一化.md`。实现与门禁提交：`57b37cd`。
+
+## v3.99.4（2026-12-04 周五开发轮）：需求池 #18 第四小步——名称搜索字面模式归一化（#18 全闭环）
+- 续接前三小步（Ctrl+K / 相关度双端 / CLI/MCP），接 GUI 搜索面板「文档名/路径查询」最后一个入口。`renderer.js` 新增纯入口 `nameSearchFilter(q, kw, useRe, files)`：字面模式双侧 `normForMatch` 后 `includes`（与 CLI `searchDocs` 同表同口径；normForMatch 已含 toLowerCase，字面子串语义 ≡ 原 `'i'` 正则），**空归一化查询守卫**（纯组合音标 U+0301 去记号后为空串，不守卫会全命中——对齐 CLI `if (!k) return []`）。
+- **正则模式裁决不接**：归一化会改写正则源文本（字符类/量词意图被破坏），红线②，不可分流补救——登记表中「compileQuery 正则语义需先评估」至此关闭，#18 全闭环。
+- 高亮诚实边界：`appendHl` 仍走原文正则——归一化命中但原文不命中时无 mark 色块、列表照常显示；标题原文含全角串时照常高亮。标题/rel 回显原文，结果形状逐字段原样，IPC 与信封零改动。
+- 验证：专项 `_check_v3994_name_norm.js` **32/0**（4 牙：空守卫/归一化接线/正则分支/查表真源）；全量 **272/0 ALL GREEN**；smoke/theme/sync/EOL 全绿；真机探针 `_probe_v3994_name_norm.py` **20/0** + paper/dark 双截图（探针直调生产 nameSearchFilter + renderSearchHits）。
+- APK：release `Glean-Android-3.99.4-arm64.apk`（36,846,800 B，versionName 3.99.4 / versionCode 3099004 aapt 实核，CN=Glean 签名校验过，cargo + gradle 2m27s）；release 专项 **35/0 ALL GREEN**；旧 3.99.2 实包移除。
+- **本轮三条教训**：① 门禁 fixture 要防「rel 原文恰好含归一化结果」兜底——首版两颗牙死（alpha-report.md 含 'alpha'、strasse-plan.md 含 'strasse'，变异后 rel 侧原文 includes 仍命中），改全角标题 fixture（'Ｒｅｐｏｒｔ 卡' + rel 'rep-card.md' + rel 'straße-plan.md'）后咬死；② 探针高亮断言先推演正则语义——标题原文含全角串时原文正则本来就命中，「无 mark」只在标题半角 + rel 归一化命中组合出现，首版断言方向反了；③ **版本滚动后必须重跑 copy-frontend.js**——bridge.js 版本占位是滚动前注入的 3.99.3，首轮全量 10 红全是「bridge.js 版本 3.99.4」断言（G3/C3），重跑镜像同步即回绿。
+- 设计方案：`docs/design-2026-12/设计方案-v3.99.4-名称搜索归一化.md`。提交：`068fe8a` feat / `9880cdc` test / `a9e3f5d` chore / 本条 docs。
