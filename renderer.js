@@ -18084,14 +18084,36 @@ for (const m44It of m44InsertItems()) CMD_ITEMS.push(m44It);
 const CMD_DOC_MAX = 10;
 const CMD_RECENT_BOOST = 3;
 
+// v3.99.1（需求池 #18 第一小步）：匹配用归一化纯函数。只作用于**匹配键**——
+//   绝不回写原文 / 命中回显文本 / 行号定位 / snippet（红线①）；正则查询不走此路（红线②）。
+//   NFKC 折全角（ＡＢＣ/１２３/全角括号）→ NFD 拆音标 + 去组合记号（café→cafe）
+//   → toLowerCase → 特殊字母查表（照 Obsidian 折叠表，零第三方依赖 / 零网络）。
+//   纯函数（无副作用、不读全局），门禁与 GUI 共用同一份逻辑零第二套。
+const MATCH_FOLD_MAP = {
+  'ø': 'o', 'ł': 'l', 'đ': 'd', 'ð': 'd', 'ħ': 'h', 'ı': 'i',
+  'ß': 'ss', 'æ': 'ae', 'œ': 'oe', 'þ': 'th'
+};
+function normForMatch(s) {
+  let t = String(s == null ? '' : s)
+    .normalize('NFKC')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '').normalize('NFC')
+    .toLowerCase();
+  let out = '';
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    out += MATCH_FOLD_MAP[c] !== undefined ? MATCH_FOLD_MAP[c] : c;
+  }
+  return out;
+}
+
 // v3.58.0（需求池 #6，对标 Typora 1.14.15「Improve Quick Open for large folders」）：
 //   子序列模糊匹配打分。**纯函数**（无副作用、不读全局），便于门禁 new Function 真跑。
 //   判据：q 的每个字符按序出现在 s 中（允许跳字），**全部命中**才算匹配，否则 -1。
 //   打分：每命中 +1；相邻连读额外 +2 且连读越长加得越多（"abc" 连读 ≫ 散落命中）；
 //         首字符命中 +3；整串子串命中再 +12 —— 保证「标题里就写着这个词」永远压过「散落跳字」。
 function cmdFuzzyScore(q, s) {
-  const Q = String(q == null ? '' : q).toLowerCase();
-  const S = String(s == null ? '' : s).toLowerCase();
+  const Q = normForMatch(q);
+  const S = normForMatch(s);
   if (!Q || !S || Q.length > S.length) return -1;
   let score = 0;
   let qi = 0;
