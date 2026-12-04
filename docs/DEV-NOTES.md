@@ -360,3 +360,11 @@ node theme.test.js   # 主题色板完整性 + WCAG AA 对比度（164 项断言
 - **流程坑复刻**：改主工程 renderer.js 后忘跑 `copy-frontend.js`，镜像 md5 门禁一波 11 红——修复动作先于新门禁写完，老规矩「改主工程必同步副本」再次自证。
 - APK：release `Glean-Android-3.99.0-arm64.apk`（见台账 v3.99.0 节）；release 专项 35/0。
 - 设计方案：`docs/design-2026-12/设计方案-v3.99-相关度截断提示.md`。
+
+## v3.99.1（2026-12-04 周五开发轮）：需求池 #18 检索归一化第一小步（全角折半 + 音标折叠接 Ctrl+K）
+- 取件理由：#18 登记方案 1（四入口 + Rust 双端）改动量中，按「一轮最小单元」拆两步；第一步只做纯函数 + Ctrl+K 单入口，可独立验收。其余候选 #37 第二轮（等攒数据）、#8（双击执行红线 + 字数 KPI 卡点）、#27（P2 改动大）均不满足最小完整交付。
+- 落地＝`V351_CMDK_CONTENT` 块内新增 `MATCH_FOLD_MAP`（10 特殊字母查表，照 Obsidian 口径）+ `normForMatch(s)` 纯函数：NFKC 折全角 → NFD 去组合音标 → NFC 回拼 → toLowerCase → 查表；`cmdFuzzyScore` 的 Q/S 由 `String(x).toLowerCase()` 改走该纯函数，打分算法一字不动。红线：只作用于匹配键（回显 label/alias 走原文）、正则入口不动、双端 `search/index.js` 与 `search_ranked.rs` 零改动、零新色值零依赖零主进程。
+- 验证：专项 `_check_v3991_norm_match.js` **34/0**（A 静态 6 + B 纯函数真跑 11 + C 接线行为 5 + D 红线 5 + E 4 牙变异 + F 版本双源 3）；全量 `bash _all_checks.sh` **269/0 ALL GREEN**（14 门禁版本钉 3.99.0→3.99.1 滚动）；smoke 243/0、theme 201/0、sync 181/0（2 组 SKIP）；真机探针 `_probe_v3991_norm_match.py` **15/0**（真实浏览器 String.normalize + Ctrl+K 面板真展开 + paper/dark 双截图，欢迎层叠字属美观不影响断言）。
+- APK：release `Glean-Android-3.99.1-arm64.apk`（36,718,861 B，versionName 3.99.1 / versionCode 3099001 aapt 实核，CN=Glean 签名校验过，cargo + gradle 1m48s），release 专项 **35/0**；旧 3.99.0 包移除。
+- **本轮三条教训**：① 版本钉滚动「先滚转义点 → 保护 v 前缀历史锚 → 滚裸值」Python 二进制脚本，14 文件一次到位、残留仅 v3.99.0 注释锚；② 改主工程 renderer.js 后必跑 `copy-frontend.js`（镜像 md5 对表一致）；③ 欢迎层 `#ob-overlay` 由定时器反复插回，截图前 remove 仍叠字——功能断言不受影响。
+- 设计方案：`docs/design-2026-12/设计方案-v3.99.1-检索归一化全角音标.md`。
