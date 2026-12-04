@@ -25,6 +25,21 @@ const linksStore = require('../links/index');
 
 const SKIP_DIRS = new Set(['node_modules', '.git', '.workbuddy', '$RECYCLE.BIN']);
 const MAX_DEPTH = 8;
+
+// v3.99.3（需求池 #18 第三小步）：归一化匹配键 → 原文 UTF-16 边界表。
+// 全角/音标/ß 等折叠前后长度可能不同，不能拿 norm 的 idx 直接切 raw（会截错字）。
+// 逐码点累计归一化长度；整串对表失败时返回 null，调用方退回归栏原文，绝不回显归一化文本。
+function normRawOffsets(raw) {
+  const text = String(raw == null ? '' : raw);
+  const offsets = [0];
+  let rawPos = 0;
+  for (const ch of text) {
+    const n = searchStore.normForMatch(ch).length;
+    for (let j = 0; j < n; j++) offsets.push(rawPos + ch.length);
+    rawPos += ch.length;
+  }
+  return offsets.length === searchStore.normForMatch(text).length + 1 ? offsets : null;
+}
 const DIARY_DIR = '日记';
 const DIARY_RE = /^日记\/(\d{4})\/(\d{4}-\d{2})\/(\d{4}-\d{2}-\d{2})(?:-\d+)?\.md$/;
 
@@ -809,29 +824,41 @@ function createGleanTools({ activeLib, settings, diag }) {
   }
 
   function searchDocs(kw, fulltext) {
-    const k = String(kw || '').trim().toLowerCase();
+    // v3.99.3（需求池 #18 第三小步）：CLI/MCP 与 GUI/相关度检索共用 search/index.js
+    //   的归一化真源（全角折半 + 音标折叠）；只改匹配键，rel/snippet/lineText 仍回显原文。
+    const k = searchStore.normForMatch(String(kw || '').trim());
     if (!k) return [];
     const hits = [];
     for (const d of listDocs()) {
-      const nameHit = d.rel.toLowerCase().includes(k);
+      const nameHit = searchStore.normForMatch(d.rel).includes(k);
       let snippet = '';
       let lineNo = 0;
       let lineText = '';
       if (!nameHit || fulltext) {
         const raw = readDoc(d.rel);
         if (!raw) continue;
-        const lower = raw.toLowerCase();
-        const idx = lower.indexOf(k);
+        const norm = searchStore.normForMatch(raw);
+        const idx = norm.indexOf(k);
         if (idx < 0) { if (!nameHit) continue; } else {
-          const start = Math.max(0, idx - 30);
-          snippet = raw.slice(start, idx + k.length + 60).replace(/\s+/g, ' ');
-          // v3.59.0（需求池 #4）：命中行号 + 行文本 —— CLI --lines 输出 rel:line: 文本（grep 式），
-          //   --json 消费方直接拿 line 字段定位；文件名命中（无正文匹配）不带行号。
-          const before = raw.slice(0, idx);
-          lineNo = before.split('\n').length;
-          let lineEnd = raw.indexOf('\n', idx);
-          if (lineEnd < 0) lineEnd = raw.length;
-          lineText = raw.slice(before.lastIndexOf('\n') + 1, lineEnd).trim();
+          const offsets = normRawOffsets(raw);
+          const at = offsets ? offsets[idx] : -1;
+          const endAt = offsets ? offsets[Math.min(offsets.length - 1, idx + k.length)] : -1;
+          if (at >= 0 && endAt >= at) {
+            const start = Math.max(0, at - 30);
+            snippet = raw.slice(start, endAt + 60).replace(/\s+/g, ' ');
+            // v3.59.0（需求池 #4）：命中行号 + 行文本 —— CLI --lines 输出 rel:line: 文本（grep 式），
+            //   --json 消费方直接拿 line 字段定位；文件名命中（无正文匹配）不带行号。
+            const before = raw.slice(0, at);
+            lineNo = before.split('\n').length;
+            let lineEnd = raw.indexOf('\n', at);
+            if (lineEnd < 0) lineEnd = raw.length;
+            lineText = raw.slice(before.lastIndexOf('\n') + 1, lineEnd).trim();
+          } else {
+            // 归一化边界无法对回原文时，只退回归栏原文；宁可少上下文，也不把归一化串当原文输出。
+            lineNo = norm.slice(0, idx).split('\n').length;
+            lineText = raw.split('\n')[lineNo - 1].trim();
+            snippet = lineText;
+          }
         }
       }
       const hitItem = { rel: d.rel, mtime: d.mtime, snippet };

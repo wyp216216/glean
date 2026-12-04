@@ -89,15 +89,15 @@ hasTeeth('E6 主进程信封行', (s) => /return require\('\.\/search\/index'\)\
   M, M.replace("return require('./search/index').ranked(lib.path, { kw, limit: q.limit });",
     "return require('./search/index').ranked(lib.path, { kw, limit: 500 });"));
 
-section('F 版本双源 3.99.2');
+section('F 版本双源 3.99.3');
 const PKG = read('package.json');
 const CONF = read('tauri-poc/src-tauri/tauri.conf.json');
 const BRIDGE = read('tauri-poc/frontend/bridge.js');
-ok(/"version":\s*"3\.99\.2"/.test(PKG) && /"version":\s*"3\.99\.2"/.test(CONF),
-  'F1 版本双真源 = 3.99.2');
-ok(/3\.99\.2/.test(BRIDGE), 'F2 bridge.js 版本占位由 copy-frontend 注入 3.99.2');
-hasTeeth('F3 版本双源', (s) => /"version":\s*"3\.99\.2"/.test(s),
-  PKG, PKG.replace('"version": "3.99.2"', '"version": "0.0.0"'));
+ok(/"version":\s*"3\.99\.3"/.test(PKG) && /"version":\s*"3\.99\.3"/.test(CONF),
+  'F1 版本双真源 = 3.99.3');
+ok(/3\.99\.3/.test(BRIDGE), 'F2 bridge.js 版本占位由 copy-frontend 注入 3.99.3');
+hasTeeth('F3 版本双源', (s) => /"version":\s*"3\.99\.3"/.test(s),
+  PKG, PKG.replace('"version": "3.99.3"', '"version": "0.0.0"'));
 
 console.log('\n============================================');
 console.log('v3.99.0 相关度截断提示门禁：' + pass + ' 通过 / ' + fail + ' 失败');

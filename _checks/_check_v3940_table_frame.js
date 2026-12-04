@@ -15,7 +15,7 @@
  *   B 预览区 CSS：.preview-pane table 同款 outline 声明 + 内线未动 + 定义唯一
  *   C 镜像同步：主工程/镜像 md5 一致 + bridge 3.98.0
  *   D 零新色值：v3.95.0 段内无 hex；color-mix 只消费既有 token（--text/--line）
- *   E 版本双源 3.99.2
+ *   E 版本双源 3.99.3
  *
  * 牙（5 颗，变异 → 必须 FAIL）：
  *   T1 阅读区 outline 移除（外框提亮丢失）        T2 color-mix 比例 18%→50%（派生色越界）
@@ -87,7 +87,7 @@ ok(cnt(S, PREVIEW_SEL + ' {') === 1, 'B5 ★ .preview-pane table 定义唯一', 
 // ---------- C. 前端镜像同步 ----------
 section('C. 前端镜像同步（进 APK 的真源）');
 ok(md5(S) === md5(MIRROR), 'C1 ★ 主工程/镜像 styles.css 逐位一致（md5 对表）');
-ok(/3\.99\.2/.test(BRIDGE), 'C2 bridge.js 版本 3.99.2（copy-frontend 注入）');
+ok(/3\.99\.3/.test(BRIDGE), 'C2 bridge.js 版本 3.99.3（copy-frontend 注入）');
 {
   const MP = ruleBody(MIRROR, PREVIEW_SEL);
   ok(MP.includes(MIX) && /outline-offset:\s*-1px/.test(MP), 'C3 ★ 镜像预览区同款 outline 声明');
@@ -107,9 +107,9 @@ section('D. 零新色值（派生色只消费既有 token）');
 }
 
 // ---------- E. 版本双源 ----------
-section('E. 版本双源 3.99.2');
-ok(/"version":\s*"3\.99\.2"/.test(PKG), 'E1 package.json 3.99.2');
-ok(/"version":\s*"3\.99\.2"/.test(CONF), 'E2 tauri.conf.json 3.99.2（双真源一致）');
+section('E. 版本双源 3.99.3');
+ok(/"version":\s*"3\.99\.3"/.test(PKG), 'E1 package.json 3.99.3');
+ok(/"version":\s*"3\.99\.3"/.test(CONF), 'E2 tauri.conf.json 3.99.3（双真源一致）');
 
 // ---------- F. 变异牙 ----------
 section('F. ★ hasTeeth 5 组（变异 → 必须 FAIL）');

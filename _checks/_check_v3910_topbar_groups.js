@@ -101,14 +101,14 @@ section('D. v3.91.0 CSS 段零新色值');
 }
 
 // ---------- E. 版本双源 ----------
-section('E. 版本双源 3.99.2');
+section('E. 版本双源 3.99.3');
 const PKG = read('package.json');
 const CONF = read('tauri-poc/src-tauri/tauri.conf.json');
-ok(/"version":\s*"3\.99\.2"/.test(PKG), 'E1 package.json 3.99.2');
-ok(/"version":\s*"3\.99\.2"/.test(CONF), 'E2 tauri.conf.json 3.99.2（双真源一致）');
+ok(/"version":\s*"3\.99\.3"/.test(PKG), 'E1 package.json 3.99.3');
+ok(/"version":\s*"3\.99\.3"/.test(CONF), 'E2 tauri.conf.json 3.99.3（双真源一致）');
 // v3.92.0 重基线：E 段版本钉 3.91.0 → 3.92.0（随版本滚动，断言口径不变）
 // v3.93.0 重基线：E 段版本钉 3.92.0 → 3.93.0（随版本滚动，断言口径不变）
-// v3.97.2 重基线：版本钉 3.93.0 → 3.99.2（随版本滚动，断言口径不变）
+// v3.97.2 重基线：版本钉 3.93.0 → 3.99.3（随版本滚动，断言口径不变）
 
 // ---------- F. 变异牙 ----------
 section('F. ★ hasTeeth 5 组（变异 → 必须 FAIL）');

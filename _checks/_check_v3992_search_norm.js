@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * v3.99.2 门禁：需求池 #18 第二小步 —— 检索归一化接相关度检索双端
+ * v3.99.3 门禁：需求池 #18 第二小步 —— 检索归一化接相关度检索双端
  * 背景：v3.99.1 只接了 Ctrl+K（renderer.js normForMatch）；本轮把同一函数接到
  *   相关度检索 JS 侧（search/index.js：tokenize / readDoc 匹配键 / 标题路径）与
  *   Rust 侧（search_ranked.rs norm_for_match，unicode-normalization NFKD ≡ JS NFKC→NFD）。
@@ -215,14 +215,14 @@ section('F 有牙变异自证');
   hasTeeth('Rust sliceSrc 字符数比较', (src) => /r\.raw\.chars\(\)\.count\(\) == r\.norm\.chars\(\)\.count\(\)/.test(src), RS, m6);
 }
 
-section('G 版本双源 3.99.2');
-ok(/"version":\s*"3\.99\.2"/.test(PKG), 'G1 package.json 3.99.2');
-ok(/"version":\s*"3\.99\.2"/.test(CONF), 'G2 tauri.conf.json 3.99.2（双真源一致）');
-hasTeeth('G2 版本钉', (s) => /"version":\s*"3\.99\.2"/.test(s), CONF, CONF.replace('"version": "3.99.2"', '"version": "3.99.1"'));
-ok(/3\.99\.2/.test(BRIDGE), 'G3 bridge.js 版本占位由 copy-frontend 注入 3.99.2');
+section('G 版本双源 3.99.3');
+ok(/"version":\s*"3\.99\.3"/.test(PKG), 'G1 package.json 3.99.3');
+ok(/"version":\s*"3\.99\.3"/.test(CONF), 'G2 tauri.conf.json 3.99.3（双真源一致）');
+hasTeeth('G2 版本钉', (s) => /"version":\s*"3\.99\.3"/.test(s), CONF, CONF.replace('"version": "3.99.3"', '"version": "3.99.1"'));
+ok(/3\.99\.3/.test(BRIDGE), 'G3 bridge.js 版本占位由 copy-frontend 注入 3.99.3');
 
 console.log('\n============================================');
-console.log('v3.99.2 检索归一化双端门禁：' + pass + ' 通过 / ' + fail + ' 失败');
+console.log('v3.99.3 检索归一化双端门禁：' + pass + ' 通过 / ' + fail + ' 失败');
 if (fail) { console.log('失败清单：'); fails.forEach((f) => console.log('  - ' + f)); }
 console.log(fail === 0 ? 'ALL GREEN' : 'FAILED');
 console.log('============================================');

@@ -16,7 +16,7 @@
  *   B 行为真跑（从 renderer.js 原样抽 V3950 段进 new Function，DOM stub 真跑 12 断言）
  *   C 镜像同步：主工程/镜像 renderer.js + styles.css md5 一致 + bridge 3.98.0
  *   D styles.css：.node:focus-visible 并进全局焦点环段 + v3.95.0 段零新色值
- *   E 版本双源 3.99.2
+ *   E 版本双源 3.99.3
  *
  * 牙（5 颗，变异 → 对应断言必须 FAIL）：
  *   T1 ↑↓ 步进改 0（移动失效）        T2 → 展开分支拆除（expanded.add/renderTree/refocus 丢失）
@@ -196,7 +196,7 @@ if (GOOD) {
 section('C. 前端镜像同步（进 APK 的真源）');
 ok(md5(R) === md5(MR), 'C1 ★ 主工程/镜像 renderer.js 逐位一致（md5 对表）');
 ok(md5(S) === md5(MS), 'C2 主工程/镜像 styles.css 逐位一致（md5 对表）');
-ok(/3\.99\.2/.test(BRIDGE), 'C3 bridge.js 版本 3.99.2（copy-frontend 注入）');
+ok(/3\.99\.3/.test(BRIDGE), 'C3 bridge.js 版本 3.99.3（copy-frontend 注入）');
 ok(segOf(MR).indexOf('function treeKeyNavigate') > -1, 'C4 ★ 镜像含 V3950 段（同段同逻辑）');
 
 // ---------- D. styles.css 焦点环 ----------
@@ -217,9 +217,9 @@ section('D. styles.css 焦点环并入全局段 + 零新色值');
 }
 
 // ---------- E. 版本双源 ----------
-section('E. 版本双源 3.99.2');
-ok(/"version":\s*"3\.99\.2"/.test(PKG), 'E1 package.json 3.99.2');
-ok(/"version":\s*"3\.99\.2"/.test(CONF), 'E2 tauri.conf.json 3.99.2（双真源一致）');
+section('E. 版本双源 3.99.3');
+ok(/"version":\s*"3\.99\.3"/.test(PKG), 'E1 package.json 3.99.3');
+ok(/"version":\s*"3\.99\.3"/.test(CONF), 'E2 tauri.conf.json 3.99.3（双真源一致）');
 
 // ---------- F. 变异牙（5 颗，变异 → 对应断言必须 FAIL） ----------
 section('F. ★ hasTeeth 5 组（变异 → 必须 FAIL）');
