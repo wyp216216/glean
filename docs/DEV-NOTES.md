@@ -376,3 +376,11 @@ node theme.test.js   # 主题色板完整性 + WCAG AA 对比度（164 项断言
 - 验证：专项 `_check_v3992_search_norm.js` **51/0**（6 牙含 3 真跑牙 + 临时库端到端 8 + 双源对表 + Rust 静态 16）；全量 `bash _all_checks.sh` **270/0 ALL GREEN**（15 门禁版本钉 3.99.1→3.99.2 二进制滚动，v3991 D3/D4「双端未接」重基线为「已接、v3992 钉」）；`cargo test --lib v3992` 2/0、既有 rank 11/0；smoke 243/0、theme 201/0、sync 181/0。渲染层零改动，不出新探针（Ctrl+K 面 v3.99.1 已覆盖）。
 - APK：release `Glean-Android-3.99.2-arm64.apk`（36,842,707 B，versionName 3.99.2 / versionCode 3099002 aapt 实核，CN=Glean 签名校验过，cargo + gradle 2m45s）；release 专项 `_checks/_check_v3134_android_release.js` **35/0**；旧 3.99.1 包移除。注意：Cargo.lock 归 .gitignore（Tauri 线 lock 不进 git 的既有口径），unicode-normalization 只随 Cargo.toml 入库。
 - 设计方案：`docs/design-2026-12/设计方案-v3.99.2-相关度检索双端归一化.md`。
+
+## v3.99.3（2026-12-04 周五开发轮）：需求池 #18 第三小步——CLI/MCP 检索归一化
+- 续接前两轮，`tools/glean-tools.js` 的 `searchDocs` 查询词/文件名/正文匹配键统一复用 `search/index.js::normForMatch`；不复制折叠表、不扩工具面、不改参数与 JSON 信封，纯文件名命中仍无行号。
+- 长度变化样本（全角、`ß→ss`、`ﬃ→ffi`）不能拿 norm 下标直切 raw：新增 `normRawOffsets` 逐码点建原文边界表；整串对表失败退回归栏原文，不回显归一化串。snippet/lineText/rel 均保原文。
+- 验证：新门禁 `_check_v3993_cli_search_norm.js` **27/0（3 真跑牙）**；既有 CLI 36/0、相关度双端 51/0、Ctrl+K 34/0、截断提示 25/0；全量 `bash _all_checks.sh` **271/0 ALL GREEN**；`node --check tools/glean-tools.js` 通过。
+- APK：本轮仅 Node 工具层，不涉及前端 UI/渲染层/Android 工程，按规则不出包、不跑 release 专项。
+- 遗留：#18 只剩名称搜索 `compileQuery`，正则模式不得直接归一化，留待入口分流评估。
+- 设计方案：`docs/design-2026-12/设计方案-v3.99.3-CLI检索归一化.md`。实现与门禁提交：`57b37cd`。

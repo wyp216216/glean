@@ -2,7 +2,7 @@
 
 > Windows 桌面端 Markdown 文档管理与编辑器 —— 把散落的笔记、摘抄、日记，收拢成一个完全属于自己的知识库。
 
-![Version](https://img.shields.io/badge/version-3.99.2-blue) ![License](https://img.shields.io/badge/license-Mulan%20PSL%202-green) ![Platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey)
+![Version](https://img.shields.io/badge/version-3.99.3-blue) ![License](https://img.shields.io/badge/license-Mulan%20PSL%202-green) ![Platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey)
 
 ## 简介
 
@@ -117,8 +117,9 @@ macOS（未签名开发包）：拿到 `Glean.app` 后先 `xattr -dr com.apple.q
 
 ## 版本
 
-当前版本 **v3.99.2**。近期更新：
+当前版本 **v3.99.3**。近期更新：
 
+- **v3.99.3**：CLI 与 MCP 搜索也支持全角/音标归一化了——输入 `abc` 能找到 `ＡＢＣ`，输入 `cafe` 能找到 `café`；文件名、摘要和行文本仍显示原文，`ß`、连字这类长度变化的匹配也不会截错字（需求池 #18 第三步；名称搜索的正则入口仍留待评估）。
 - **v3.99.2**：上一步的「搜索写法归一」接进了**相关度检索**（侧栏「相关度排序」入口）——输入 `abc` 能搜到正文里的 `ＡＢＣ`、输入 `cafe` 能搜到 `café`，标题和路径同理；桌面端与 Android 端同一套归一表，结果完全一致。你看到的摘要仍显示正文原文，行号定位不变（需求池 #18 第二步；CLI/MCP 搜索与名称搜索留第三步）。
 - **v3.99.1**：按 Ctrl+K 找文档时，输入全角字母数字（`ＡＢＣ１２３`）或带音标的外文名（`café`、`Straße`）也能找到了——搜索前会先把这些写法归一成普通形式再比对，你看到的文件名和正文原文一字不改（需求池 #18 第一步；目前只接通了 Ctrl+K 文档直达，其它搜索入口后续跟进）。
 - **v3.99.0**：相关度搜索结果达到 120 条上限时，标题行会如实补一句「可能还有更多（已达 120 条上限，缩小关键词更准）」——不再悄悄少给你几十篇（需求池 #19；恰好 120 篇会多提醒一句，属可接受误差）。其他搜索模式的文案不变。
