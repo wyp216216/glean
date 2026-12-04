@@ -108,9 +108,11 @@ ok(/out\.push\(\{[\s\S]*?label: h\.title,[\s\S]*?alias: rel,/.test(BLK),
 {
   const S = read('search/index.js');
   const RS = read('tauri-poc/src-tauri/src/search_ranked.rs');
-  ok(!/normForMatch/.test(S), 'D3 search/index.js 未接本轮归一化（双端留第二小步）');
-  ok(!/normForMatch/.test(RS), 'D4 search_ranked.rs 未接本轮归一化');
-  ok(/function compileQuery|new RegExp|\.test\(/.test(R), 'D5 正则匹配入口在场且本轮未改（红线②）');
+  // v3.99.2 重基线：第一小步时「双端未接」的负向断言随第二小步落地翻转，
+  //   改判「已接、双端同表由 _check_v3992_search_norm.js 钉」。
+  ok(/function normForMatch\(s\) \{/.test(S), 'D3 search/index.js 已接 Node 侧副本（第二小步，_check_v3992 钉双端）');
+  ok(/norm_for_match/.test(RS), 'D4 search_ranked.rs 已接 norm_for_match（Rust 同表，_check_v3992 钉）');
+  ok(/function compileQuery|new RegExp|\.test\(/.test(R), 'D5 正则匹配入口在场且未接归一化（红线②）');
 }
 
 section('E 有牙变异自证');
@@ -135,10 +137,10 @@ section('E 有牙变异自证');
   }, BLK, m3);
 }
 
-section('F 版本双源 3.99.1');
-ok(/"version":\s*"3\.99\.1"/.test(PKG), 'F1 package.json 3.99.1');
-ok(/"version":\s*"3\.99\.1"/.test(CONF), 'F2 tauri.conf.json 3.99.1（双真源一致）');
-hasTeeth('F2 版本钉', (s) => /"version":\s*"3\.99\.1"/.test(s), CONF, CONF.replace('"version": "3.99.1"', '"version": "3.96.0"'));
+section('F 版本双源 3.99.2');
+ok(/"version":\s*"3\.99\.2"/.test(PKG), 'F1 package.json 3.99.2');
+ok(/"version":\s*"3\.99\.2"/.test(CONF), 'F2 tauri.conf.json 3.99.2（双真源一致）');
+hasTeeth('F2 版本钉', (s) => /"version":\s*"3\.99\.2"/.test(s), CONF, CONF.replace('"version": "3.99.2"', '"version": "3.96.0"'));
 
 console.log('\n============================================');
 console.log('v3.99.1 检索归一化门禁：' + pass + ' 通过 / ' + fail + ' 失败');
