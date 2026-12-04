@@ -149,9 +149,9 @@ section('E 行为真跑：toggleAlwaysOnTop 四场景');
 
   // ---------- F 版本双源 + 前端镜像 ----------
   section('F 版本双源 + 镜像同步');
-  ok(/"version":\s*"3\.99\.0"/.test(PKG) && /"version":\s*"3\.99\.0"/.test(CONF),
+  ok(/"version":\s*"3\.99\.1"/.test(PKG) && /"version":\s*"3\.99\.1"/.test(CONF),
     'F1 ★ package.json / tauri.conf.json 双源 3.98.0');
-  ok(/3\.99\.0/.test(BRIDGE), 'F2 ★ bridge.js 版本占位由 copy-frontend 注入 3.99.0');
+  ok(/3\.99\.1/.test(BRIDGE), 'F2 ★ bridge.js 版本占位由 copy-frontend 注入 3.99.1');
   ok(md5(REN) === md5(MIR_REN), 'F3 ★ Android 镜像 renderer.js 与主工程逐位一致');
   ok(md5(CSS) === md5(MIR_CSS), 'F4 ★ Android 镜像 styles.css 与主工程逐位一致');
 
