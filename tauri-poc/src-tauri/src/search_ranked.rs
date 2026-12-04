@@ -15,6 +15,7 @@ use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use unicode_normalization::UnicodeNormalization; // v3.99.2 检索归一化（NFKD/NFC，与 JS normForMatch 同表）
 
 // ---------- 与 JS 常量逐条对齐（改动必须双端同改 + 门禁牙）----------
 const MAX_TERMS: usize = 8;
@@ -80,15 +81,48 @@ fn synonyms_of(term: &str) -> Vec<String> {
     Vec::new()
 }
 
+/// v3.99.2（需求池 #18 第二小步）：匹配用归一化纯函数 —— 与 JS search/index.js normForMatch
+/// 同表同语义（GUI 真源是 renderer.js v3.99.1 的同名函数，双源一致性由 _check_v3992 门禁钉）。
+/// NFKD 折全角 + 拆音标 → 去 U+0300..=U+036F 组合记号 → NFC → to_lowercase → 特殊字母查表。
+/// 只作用于**匹配键**——绝不回写原文 / 回显文本 / 行号定位（红线①）；正则查询不走此路（红线②）。
+fn norm_for_match(s: &str) -> String {
+    let t: String = s
+        .nfkd()
+        .filter(|c| !('\u{0300}'..='\u{036f}').contains(c))
+        .collect::<String>()
+        .nfc()
+        .collect::<String>()
+        .to_lowercase();
+    let mut out = String::with_capacity(t.len());
+    for c in t.chars() {
+        match c {
+            'ø' => out.push('o'),
+            'ł' => out.push('l'),
+            'đ' => out.push('d'),
+            'ð' => out.push('d'),
+            'ħ' => out.push('h'),
+            'ı' => out.push('i'),
+            'ß' => out.push_str("ss"),
+            'æ' => out.push_str("ae"),
+            'œ' => out.push_str("oe"),
+            'þ' => out.push_str("th"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
 /// 查询串 → 词项（保序、去重、截断）。切分：空白（含全角）+ 中英文逗号/顿号/分号。
 fn tokenize(kw: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let normalized = kw.replace(['\u{3000}', ',', '，', '、', '；', ';'], " ");
     for part in normalized.split_whitespace() {
-        let trimmed = part
-            .trim_matches(|c| matches!(c, '"' | '\'' | '“' | '”' | '‘' | '’' | '「' | '」'))
-            .to_lowercase();
-        let trimmed = trimmed.trim().to_string();
+        // v3.99.2（需求池 #18 第二小步）：词项归一化取代裸 to_lowercase——全角折半 + 音标折叠
+        //   后再匹配。只作用于匹配键；回显 / 行号 / snippet 仍走原文（红线①）。
+        let folded = norm_for_match(
+            part.trim_matches(|c| matches!(c, '"' | '\'' | '“' | '”' | '‘' | '’' | '「' | '」')),
+        );
+        let trimmed = folded.trim().to_string();
         if trimmed.is_empty() {
             continue;
         }
@@ -317,7 +351,7 @@ struct Row {
     hits: Vec<(usize, usize, usize)>,
     exact_total: usize,
     raw: String,
-    lower: String,
+    norm: String,
 }
 
 /// 相关度检索主入口（commands.rs 委托；参数与 JS ranked(root, {kw, limit}) 同）
@@ -359,14 +393,14 @@ pub fn rank_search(root: &str, kw: &str, limit: Option<usize>) -> Result<Value, 
             Ok(r) => r,
             Err(_) => continue,
         };
-        let lower = raw.to_lowercase();
-        let title_lower = d.title.to_lowercase();
-        let path_lower = d.rel.to_lowercase();
+        let norm = norm_for_match(&raw);
+        let title_lower = norm_for_match(&d.title);
+        let path_lower = norm_for_match(&d.rel);
         let mut entries: Vec<(String, usize, bool, bool, usize, String)> = Vec::new();
         let mut hits: Vec<(usize, usize, usize)> = Vec::new();
         let mut exact_total = 0usize;
         for (ti, t) in terms.iter().enumerate() {
-            let (count, pos) = occurrences(&lower, t, MAX_POS_PER_TERM);
+            let (count, pos) = occurrences(&norm, t, MAX_POS_PER_TERM);
             let in_title = title_lower.contains(t.as_str());
             let in_path = path_lower.contains(t.as_str());
             if count > 0 {
@@ -382,17 +416,20 @@ pub fn rank_search(root: &str, kw: &str, limit: Option<usize>) -> Result<Value, 
             let mut near_count = 0usize;
             let mut near_via = String::new();
             let mut near_pos: Vec<usize> = Vec::new();
+            let mut near_len = 0usize;
             for syn in synonyms_of(t) {
-                let (sc, sp) = occurrences(&lower, &syn, MAX_POS_PER_TERM);
+                let syn_n = norm_for_match(&syn);
+                let (sc, sp) = occurrences(&norm, &syn_n, MAX_POS_PER_TERM);
                 if sc > near_count {
                     near_count = sc;
                     near_via = syn;
                     near_pos = sp;
+                    near_len = syn_n.len();
                 }
             }
             if near_count > 0 {
                 for p in &near_pos {
-                    hits.push((*p, near_via.len(), ti));
+                    hits.push((*p, near_len, ti));
                 }
                 entries.push((t.clone(), 0, false, false, near_count, near_via));
             }
@@ -406,7 +443,7 @@ pub fn rank_search(root: &str, kw: &str, limit: Option<usize>) -> Result<Value, 
             hits,
             exact_total,
             raw,
-            lower,
+            norm,
         });
     }
 
@@ -459,11 +496,14 @@ pub fn rank_search(root: &str, kw: &str, limit: Option<usize>) -> Result<Value, 
             matched as f64 / terms.len() as f64
         };
         score *= COVERAGE_FLOOR + (1.0 - COVERAGE_FLOOR) * coverage;
-        // 片段切片优先用原文（大小写好看）；raw/lower 长度不齐时退回 lower（索引安全优先）
-        let slice_src: &str = if r.raw.len() == r.lower.len() {
+        // 片段切片优先用原文（大小写好看）；raw/norm 字符数不齐时退回 norm（索引安全优先，
+        //   v3.99.2 起匹配键是归一化串——同一纪律：宁可退回也不错位）。
+        //   ★ 按 chars().count() 比较（=JS 的 UTF-16 码元数口径，BMP 内一致），
+        //     不能按字节比较：全角折半后字节差 3 倍会让 Rust 永远退回 norm、JS 却切原文，双端体感分叉。
+        let slice_src: &str = if r.raw.chars().count() == r.norm.chars().count() {
             &r.raw
         } else {
-            &r.lower
+            &r.norm
         };
         let snips = pick_windows(slice_src, &r.hits, MAX_WINDOWS);
         let first = snips.first().cloned().unwrap_or(Value::Null);
@@ -623,6 +663,39 @@ mod tests {
         // 精确命中（标题含「任务清单」）必须排在近义扩展之前
         assert_eq!(arr[0]["file"].as_str().unwrap(), "2026-04-04_任务清单.md");
         assert_eq!(arr[1]["termHits"][0]["near"].as_bool().unwrap(), true);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    // ---------- v3.99.2（需求池 #18 第二小步）norm_for_match 行为真跑 ----------
+    #[test]
+    fn t_v3992_norm_fullwidth_diacritics() {
+        // 全角折半（字母/数字/括号）
+        assert_eq!(norm_for_match("ＡＢＣ１２３（测试）"), "abc123(测试)");
+        assert_eq!(norm_for_match("ＸＹＺ"), "xyz");
+        // 音标折叠 + 特殊字母查表
+        assert_eq!(norm_for_match("Café"), "cafe");
+        assert_eq!(norm_for_match("Ø ß Æ Œ"), "o ss ae oe");
+        // 恒等：普通 ASCII 不变
+        assert_eq!(norm_for_match("hello 123"), "hello 123");
+    }
+
+    #[test]
+    fn t_v3992_rank_norm_cross_hit() {
+        // 端到端：文档写全角 ＡＢＣ，用半角 abc 能命中；snippet 回显仍是原文全角
+        let base = std::env::temp_dir().join(format!("glean-rank-norm-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        fs::write(
+            base.join("2026-12-04_全角文档.md"),
+            "# ＡＢＣ 计划\n\n全文里有 ＸＹＺ 字样。\n",
+        )
+        .unwrap();
+        let root = base.to_string_lossy().to_string();
+        let v = rank_search(&root, "abc", None).unwrap();
+        let arr = v.as_array().unwrap();
+        assert_eq!(arr.len(), 1);
+        assert_eq!(arr[0]["matchCount"].as_u64().unwrap(), 1);
+        assert!(arr[0]["snippet"].as_str().unwrap().contains("ＸＹＺ"));
         let _ = fs::remove_dir_all(&base);
     }
 }

@@ -33,6 +33,10 @@ ed25519-dalek = "2"
 base64 = "0.22"
 # 统计：纯 Rust 派生索引（不依赖 SQLite/C 编译器）；chrono 取本地自然日。
 chrono = "0.4"
+# v3.99.2 检索归一化（需求池 #18 第二小步）：unicode-normalization（rust-lang 官方、
+#   纯 Rust、零 C 依赖，可交叉编译）。NFKD ≡ JS 的 NFKC→NFD（规范等价），
+#   与 search/index.js normForMatch 同表同语义（双端对齐由 _check_v3992 门禁钉）。
+unicode-normalization = "0.1"
 # office：zip 读侧 inflate（纯 Rust，无 C 依赖）。写侧 store（method 0）自拼，不引压缩器。
 miniz_oxide = "0.8"
 # v3.16.0 AI 迁移：reqwest 流式（SSE）直连服务商；futures-util 供 bytes_stream；tokio time 供可中止退避。

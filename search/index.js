@@ -20,7 +20,8 @@
  *     q.ranked === true 时委托（信封仍是数组，降级语义与旧通道完全一致）。
  *   · 旧路径（字面量/正则）逐字不动：全库替换、剪藏判重探针都挂在旧语义上。
  *   · 双端同语义：Rust 侧 tauri-poc/src-tauri/src/search_ranked.rs 逐条对齐本文件常量
- *     （WINDOW / EDGE / TITLE_BONUS / PATH_BONUS / NEAR_WEIGHT / COVERAGE_FLOOR）。
+ *     （WINDOW / EDGE / TITLE_BONUS / PATH_BONUS / NEAR_WEIGHT / COVERAGE_FLOOR）；
+ *     v3.99.2 起归一化也双端同表（normForMatch ↔ Rust norm_for_match，unicode-normalization NFKD）。
  *
  * 纪律：本模块可被 Node 直接 require（无 electron 依赖、无全局状态外泄），
  *   门禁与功能探针拿临时库直调 ranked()，测的是真 IO 真算法，不是替身。
@@ -92,6 +93,7 @@ const SYN_MAP = (() => {
 /**
  * 查询串 → 词项数组（保序、去重、截断）。
  * 切分：空白（含全角空格）+ 中英文逗号/顿号/分号。引号只是用户习惯，剥掉不进词。
+ * v3.99.2：切出的词经 normForMatch 归一化（全角折半 + 音标折叠 + 小写）再进词表。
  * @param {string} kw
  * @returns {string[]}
  */
@@ -100,7 +102,10 @@ function tokenize(kw) {
   if (!raw) return [];
   const out = [];
   for (let part of raw.split(/[\s\u3000,，、;；]+/)) {
-    part = part.replace(/^["'“”‘’「」]+|["'“”‘’「」]+$/g, '').trim().toLowerCase();
+    part = part.replace(/^["'“”‘’「」]+|["'“”‘’「」]+$/g, '').trim();
+    // v3.99.2（需求池 #18 第二小步）：词项归一化取代裸 toLowerCase——全角折半 + 音标折叠
+    //   后再匹配。只作用于匹配键；回显 / 行号 / snippet 仍走原文（红线①）。Rust 侧同表。
+    part = normForMatch(part);
     if (!part) continue;
     if (part.length > MAX_TERM_LEN) part = part.slice(0, MAX_TERM_LEN);
     if (out.indexOf(part) >= 0) continue;
@@ -114,6 +119,30 @@ function tokenize(kw) {
 function synonymsOf(term) {
   const list = SYN_MAP.get(term);
   return list ? list.slice(0, 2) : [];
+}
+
+// v3.99.2（需求池 #18 第二小步）：匹配用归一化纯函数（Node 侧副本）。
+//   与 renderer.js 的 normForMatch（v3.99.1 GUI 侧真源）同表同语义，双副本一致性由
+//   _check_v3992_search_norm.js 抽双源真跑对表强制（改任一侧必须双侧同步）。
+//   NFKC 折全角（ＡＢＣ/１２３/全角括号）→ NFD 拆音标 + 去 U+0300-036F 组合记号（café→cafe）
+//   → NFC → toLowerCase → 特殊字母查表（照 Obsidian 折叠表，零第三方依赖 / 零网络）。
+//   红线①：只作用于**匹配键**——绝不回写原文 / 命中回显文本 / 行号定位 / snippet 切片真源；
+//   红线②：正则查询不走此路。
+const MATCH_FOLD_MAP = {
+  'ø': 'o', 'ł': 'l', 'đ': 'd', 'ð': 'd', 'ħ': 'h', 'ı': 'i',
+  'ß': 'ss', 'æ': 'ae', 'œ': 'oe', 'þ': 'th'
+};
+function normForMatch(s) {
+  let t = String(s == null ? '' : s)
+    .normalize('NFKC')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '').normalize('NFC')
+    .toLowerCase();
+  let out = '';
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    out += MATCH_FOLD_MAP[c] !== undefined ? MATCH_FOLD_MAP[c] : c;
+  }
+  return out;
 }
 
 /**
@@ -235,8 +264,9 @@ function walkDocs(root, rel, depth, acc) {
   return acc;
 }
 
-// 正文缓存：abs → { mtime, size, raw, lower }，mtime+size 不变不重读（与旧通道 mtime 缓存同思路）
-// ★ 原文与 lower 都留：匹配走 lower（大小写无关），片段切片走 raw（大写原文才好看）。
+// 正文缓存：abs → { mtime, size, raw, norm }，mtime+size 不变不重读（与旧通道 mtime 缓存同思路）
+// ★ 原文与归一化匹配键都留：匹配走 norm（v3.99.2：全角/音标/大小写无关，normForMatch），
+//   片段切片走 raw（raw/norm 长度相等时才切原文；不等退回 norm，索引安全优先）。
 const TEXT_CACHE = new Map();
 let cacheChars = 0;
 function dropCache() {
@@ -244,8 +274,8 @@ function dropCache() {
   cacheChars = 0;
 }
 /**
- * 读正文（原文 + lower）。超 2MB 的大文件/读失败 → null，跳过该篇。
- * @returns {{raw:string, lower:string}|null}
+ * 读正文（原文 + 归一化匹配键）。超 2MB 的大文件/读失败 → null，跳过该篇。
+ * @returns {{raw:string, norm:string}|null}
  */
 function readDoc(abs, size, mtime) {
   const hit = TEXT_CACHE.get(abs);
@@ -253,10 +283,10 @@ function readDoc(abs, size, mtime) {
   if (size > MAX_DOC_BYTES) return null;
   let raw = '';
   try { raw = fs.readFileSync(abs, 'utf-8'); } catch { return null; }
-  const lower = raw.toLowerCase();
-  const cost = raw.length + lower.length;
+  const norm = normForMatch(raw);
+  const cost = raw.length + norm.length;
   if (cacheChars + cost > CACHE_MAX_CHARS) dropCache();
-  const item = { mtime, size, raw, lower };
+  const item = { mtime, size, raw, norm };
   if (cost <= CACHE_MAX_CHARS) {
     TEXT_CACHE.set(abs, item);
     cacheChars += cost;
@@ -290,15 +320,15 @@ function ranked(rootPath, opts) {
   for (const d of docs) {
     const text = readDoc(d.abs, d.size, d.mtime);
     if (!text) continue;
-    const lower = text.lower;
-    const titleLower = String(d.title || '').toLowerCase();
-    const pathLower = String(d.rel || '').toLowerCase();
+    const norm = text.norm;
+    const titleLower = normForMatch(d.title);
+    const pathLower = normForMatch(d.rel);
     const entries = [];
     const hits = [];
     let exactTotal = 0;
     for (let ti = 0; ti < terms.length; ti++) {
       const t = terms[ti];
-      const occ = occurrences(lower, t, MAX_POS_PER_TERM);
+      const occ = occurrences(norm, t, MAX_POS_PER_TERM);
       const inTitle = titleLower.indexOf(t) >= 0;
       const inPath = pathLower.indexOf(t) >= 0;
       if (occ.count > 0) {
@@ -313,17 +343,19 @@ function ranked(rootPath, opts) {
       let nearCount = 0;
       let nearVia = '';
       let nearPos = [];
+      let nearLen = 0;
       for (const syn of synonymsOf(t)) {
-        const so = occurrences(lower, syn, MAX_POS_PER_TERM);
-        if (so.count > nearCount) { nearCount = so.count; nearVia = syn; nearPos = so.pos; }
+        const synN = normForMatch(syn);
+        const so = occurrences(norm, synN, MAX_POS_PER_TERM);
+        if (so.count > nearCount) { nearCount = so.count; nearVia = syn; nearPos = so.pos; nearLen = synN.length; }
       }
       if (nearCount > 0) {
-        for (const p of nearPos) hits.push({ pos: p, len: nearVia.length, termIdx: ti });
+        for (const p of nearPos) hits.push({ pos: p, len: nearLen, termIdx: ti });
         entries.push({ t, count: 0, inTitle: false, inPath: false, near: nearCount, via: nearVia });
       }
     }
     if (!entries.length) continue;
-    rows.push({ doc: d, entries, hits, exactTotal, raw: text.raw, lower });
+    rows.push({ doc: d, entries, hits, exactTotal, raw: text.raw, norm });
   }
 
   // ---------- 文档频率（只看精确命中：近义不该抬高主词的稀缺度）----------
@@ -363,8 +395,9 @@ function ranked(rootPath, opts) {
     if (score <= 0) continue;
     const coverage = terms.length ? matched / terms.length : 0;
     score *= (COVERAGE_FLOOR + (1 - COVERAGE_FLOOR) * coverage);
-    // 片段切片用原文（大写不被 lower 抹掉）；个别 Unicode 让 raw/lower 长度不齐时退回 lower（索引安全优先）
-    const sliceSrc = (r.raw && r.raw.length === r.lower.length) ? r.raw : r.lower;
+    // 片段切片用原文（大写不被抹掉）；个别 Unicode 让 raw/norm 长度不齐时退回 norm（索引安全优先，
+    //   v3.99.2 起匹配键是归一化串，长度不齐概率比纯 lower 略高——同一纪律：宁可退回也不错位）
+    const sliceSrc = (r.raw && r.raw.length === r.norm.length) ? r.raw : r.norm;
     const snips = pickWindows(sliceSrc, r.hits, MAX_WINDOWS);
     const first = snips[0];
     out.push({
@@ -396,6 +429,8 @@ module.exports = {
   pickWindows,
   walkDocs,
   dropCache,
+  normForMatch,
+  MATCH_FOLD_MAP,
   CONST: {
     MAX_TERMS, MAX_TERM_LEN, MAX_QUERY_LEN, MAX_DOC_BYTES,
     WINDOW, EDGE, MAX_WINDOWS, TITLE_BONUS, PATH_BONUS, NEAR_WEIGHT, COVERAGE_FLOOR,
