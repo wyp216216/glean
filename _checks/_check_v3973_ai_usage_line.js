@@ -178,10 +178,10 @@ ok(E1PRED(MIR_H), 'E1 ★ index.html 镜像含状态行节点（镜像注入 scr
 hasTeeth('E1 镜像节点', E1PRED, MIR_H, MIR_H.replace('id="ai-usage-line"', 'id="ai-usage-line-x"'));
 ok(md5(REN) === md5(MIR_REN), 'E2 ★ renderer.js 镜像 md5 SAME');
 ok(md5(CSS) === md5(MIR_CSS), 'E3 ★ styles.css 镜像 md5 SAME');
-const E4PRED = (s) => /"version":\s*"3\.98\.0"/.test(s);
-ok(E4PRED(PKG) && E4PRED(CONF), 'E4 ★ 版本双真源 = 3.98.0');
-hasTeeth('E4 版本双源', E4PRED, PKG, PKG.replace('"version": "3.98.0"', '"version": "0.0.0"'));
-ok(/3\.98\.0/.test(BRIDGE), 'E5 ★ bridge.js 版本占位由 copy-frontend 注入 3.98.0');
+const E4PRED = (s) => /"version":\s*"3\.99\.0"/.test(s);
+ok(E4PRED(PKG) && E4PRED(CONF), 'E4 ★ 版本双真源 = 3.99.0');
+hasTeeth('E4 版本双源', E4PRED, PKG, PKG.replace('"version": "3.99.0"', '"version": "0.0.0"'));
+ok(/3\.99\.0/.test(BRIDGE), 'E5 ★ bridge.js 版本占位由 copy-frontend 注入 3.99.0');
 
 console.log('\n========== 汇总 ==========');
 console.log('pass=' + pass + ' fail=' + fail + (fail ? '\nFAIL:\n' + fails.map((f) => '  - ' + f).join('\n') : '  ALL GREEN'));

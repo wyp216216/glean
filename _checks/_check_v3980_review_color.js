@@ -182,10 +182,10 @@ ok(/记日期、次数与颜色，不动「忆」的复习进度/.test(REN) && /
 section('E 镜像同步与版本钉');
 ok(md5(path.join(ROOT, 'renderer.js')) === md5(path.join(ROOT, 'tauri-poc/frontend/renderer.js')),
   'E1 ★ renderer.js 镜像 md5 SAME（Android 包拿到同一份上报逻辑）');
-const E2 = (s) => /"version":\s*"3\.98\.0"/.test(s);
-ok(E2(PKG) && E2(CONF), 'E2 ★ 版本双真源 = 3.98.0');
-hasTeeth('E2 版本双源', E2, PKG, PKG.replace('"version": "3.98.0"', '"version": "0.0.0"'));
-ok(/3\.98\.0/.test(BRIDGE), 'E3 ★ bridge.js 版本占位由 copy-frontend 注入 3.98.0');
+const E2 = (s) => /"version":\s*"3\.99\.0"/.test(s);
+ok(E2(PKG) && E2(CONF), 'E2 ★ 版本双真源 = 3.99.0');
+hasTeeth('E2 版本双源', E2, PKG, PKG.replace('"version": "3.99.0"', '"version": "0.0.0"'));
+ok(/3\.99\.0/.test(BRIDGE), 'E3 ★ bridge.js 版本占位由 copy-frontend 注入 3.99.0');
 ok(MIR_REN === REN, 'E4 镜像逐字节一致（防「主工程改了、Tauri 包里没改」）');
 
 console.log('\n========== 汇总 ==========');
