@@ -31008,7 +31008,18 @@ function renderLibPeek() {
     const b = document.createElement('button'); // 语义 <button>（非 div@click，红线 02 §5.6）
     b.type = 'button';
     b.className = 'lib-peek-item' + (lib.id === activeLibId ? ' on' : '');
-    b.textContent = lib.exists ? lib.name : lib.name + '（路径不存在）';
+    // v3.99.4（若云老师 2026-12-05：库气泡里分不清哪些是文件夹、哪些是文件）：
+    //   库有两态——single===true 是「单文件库」（打开单篇 md，口径同 main.js:1840），
+    //   普通库是「文件夹库」。条目前置图标：file = 单文件库 / folder = 文件夹库。
+    //   图标 stroke=currentColor 吃 18 套主题，零字面色值；on 态继承 --on-accent。
+    //   exists=false 保留「（路径不存在）」文字（路径状态与类型状态是两个独立维度）。
+    const libIcon = document.createElement('span');
+    libIcon.className = 'item-icon' + (lib.single === true ? '' : ' item-icon-folder');
+    libIcon.setAttribute('aria-hidden', 'true');
+    libIcon.innerHTML = (typeof iconSvg === 'function')
+      ? iconSvg(lib.single === true ? 'file' : 'folder', 13) : '';
+    b.appendChild(libIcon);
+    b.appendChild(document.createTextNode(lib.exists ? lib.name : lib.name + '（路径不存在）'));
     b.title = lib.name;
     b.addEventListener('click', async (ev) => {
       ev.stopPropagation();
